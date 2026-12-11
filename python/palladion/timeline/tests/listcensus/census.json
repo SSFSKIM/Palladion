@@ -2,18 +2,19 @@
  "corpus": {
   "cases": 773,
   "compiled": 429,
-  "decided": 384,
+  "decided": 383,
   "stops": {
-   "two edits with no proven order": 18,
-   "the model stops": 27
+   "two edits with no proven order": 17,
+   "the model stops": 27,
+   "a Succession holds a Succession under a member": 2
   },
-  "differing_boundaries": 517,
+  "differing_boundaries": 514,
   "record_agrees_with": {
-   "model": 517
+   "model": 514
   },
   "classes": {
-   "order: held once [record agrees with: model]": 179,
-   "Manim draws: another entry [record agrees with: model]": 142,
+   "order: held once [record agrees with: model]": 177,
+   "Manim draws: another entry [record agrees with: model]": 141,
    "Manim draws: own entry [record agrees with: model]": 103,
    "order: held several [record agrees with: model]": 63,
    "Manim draws: foreground [record agrees with: model]": 37,
@@ -21,23 +22,117 @@
   }
  },
  "suite": {
-  "compiles": 8761,
+  "compiles": 8764,
   "native_shapes": {
-   "none": 8694,
+   "none": 8697,
    "anchored": 52,
    "anchored+cue+narration": 13,
    "anchored+narration": 2
   },
   "stops": {
-   "decided": 7749,
+   "decided": 6355,
+   "not on the table: AnimationBuilder": 471,
    "the model stops (Manim raises, or a play it does not port)": 391,
-   "unported: is a class written outside the SDK": 250,
-   "order not proven": 243,
-   "unported: makes a layout call": 115,
+   "order not proven": 203,
+   "not on the table: GeneratedVideo": 143,
+   "unported: makes a layout call": 114,
+   "not on the table: Create": 108,
+   "on the table, played as another model class: Write": 62,
+   "not on the table: Rotate": 54,
+   "not on the table: Homotopy": 50,
+   "not on the table: PhaseFlow": 49,
+   "not on the table: ApplyPointwiseFunction": 39,
+   "not on the table: SpringTo": 32,
+   "a Succession holding a Succession": 27,
+   "not on the table: Show": 25,
+   "not on the table: ApplyMatrix": 24,
+   "not on the table: FadeToColor": 23,
+   "not on the table: MoveAlongPath": 22,
+   "not on the table: ComplexHomotopy": 22,
+   "not on the table: GrowFromCenter": 21,
+   "not on the table: Hide": 21,
+   "not on the table: ApplyWave": 19,
+   "not on the table: DrawBorderThenFill": 18,
+   "not on the table: Probe": 17,
+   "not on the table: Wiggle": 16,
+   "not on the table: Slide": 16,
+   "not on the table: CyclicReplace": 15,
+   "not on the table: Animation": 15,
+   "not on the table: GrowFromPoint": 14,
+   "not on the table: ShowIncreasingSubsets": 14,
+   "not on the table: SpinInFromNothing": 14,
+   "not on the table: GrowFromEdge": 13,
+   "not on the table: Uncreate": 13,
+   "not on the table: ApplyComplexFunction": 13,
+   "not on the table: Hold": 13,
+   "not on the table: Add": 12,
+   "not on the table: Swap": 12,
+   "not on the table: Write": 12,
+   "not on the table: Replace": 12,
+   "not on the table: GrowArrow": 10,
+   "not on the table: ScaleInPlace": 10,
+   "not on the table: ShrinkToCenter": 10,
+   "not on the table: Rotating": 10,
+   "not on the table: Circumscribe": 10,
+   "not on the table: Flash": 8,
+   "not on the table: Blink": 8,
+   "not on the table: Broadcast": 8,
+   "not on the table: Fade": 8,
+   "not on the table: _Unsuspending": 8,
+   "not on the table: ShowPassingFlash": 7,
+   "not on the table: SpiralIn": 7,
    "unported: replaces its source where Manim's keeps it": 7,
+   "not on the table: ReplacementTransformish": 7,
+   "not on the table: ApplyPointwiseFunctionToCenter": 6,
+   "not on the table: Morphish": 6,
+   "not on the table: CleanUp": 6,
+   "not on the table: FadeLike": 6,
+   "not on the table: MatchingLike": 6,
+   "not on the table: Owns": 6,
+   "not on the table: SteadyTrim": 6,
+   "not on the table: FocusOn": 5,
+   "not on the table: Bend": 5,
+   "not on the table: Sees": 5,
+   "not on the table: ShowPassingFlashWithThinningStrokeWidth": 4,
+   "not on the table: SmoothedVectorizedHomotopy": 4,
+   "not on the table: Grows": 4,
+   "not on the table: Delegate": 4,
+   "not on the table: Follow": 4,
+   "not on the table: TrimTo": 3,
+   "not on the table: Dim": 3,
+   "not on the table: Drives": 3,
+   "not on the table: IntroduceAt": 3,
+   "not on the table: LaggedStartMap": 3,
+   "not on the table: _Remove": 2,
+   "not on the table: Eased": 2,
+   "not on the table: Turn": 2,
+   "not on the table: FollowsTime": 2,
+   "not on the table: ReplaceThenFront": 2,
+   "not on the table: BringToBack": 2,
+   "not on the table: ReplaceFamily": 2,
    "one frame: a set-up before a clean-up": 2,
-   "unported: introduces what is not its subject": 1,
-   "unported: takes off other than": 1,
+   "not on the table: Introducing": 1,
+   "on the table, played as another model class: Unwrite": 1,
+   "not on the table: _Offset": 1,
+   "not on the table: PilotReplacementTransform": 1,
+   "not on the table: MatrixTransform": 1,
+   "not on the table: FadeOut": 1,
+   "not on the table: FromCopy": 1,
+   "not on the table: _Front": 1,
+   "not on the table: Reveal": 1,
+   "not on the table: ScaleTween": 1,
+   "not on the table: Tilt": 1,
+   "not on the table: SpinAboutOut": 1,
+   "not on the table: SpinAboutOutInArrays": 1,
+   "not on the table: Log": 1,
+   "not on the table: Direct": 1,
+   "not on the table: Steady": 1,
+   "not on the table: Plain": 1,
+   "not on the table: FadesTo": 1,
+   "not on the table: Lifting": 1,
+   "not on the table: BringOnAtEnd": 1,
+   "not on the table: RemoveAndLift": 1,
+   "not on the table: BringToFront": 1,
    "frame-loop limit": 1,
    "unported: declares its own": 1
   }
@@ -45,65 +140,76 @@
  "suite_native_shaped": {
   "compiles": 63,
   "stops": {
-   "decided": 31,
-   "unported: is a class written outside the SDK": 22,
-   "order not proven": 8,
-   "unported: makes a layout call": 2
+   "decided": 15,
+   "not on the table: SpringTo": 13,
+   "not on the table: Show": 11,
+   "order not proven": 6,
+   "not on the table: Hide": 4,
+   "not on the table: Morphish": 3,
+   "not on the table: Hold": 3,
+   "not on the table: GeneratedVideo": 2,
+   "unported: makes a layout call": 2,
+   "not on the table: Probe": 1,
+   "not on the table: BringToFront": 1,
+   "not on the table: ReplacementTransformish": 1,
+   "not on the table: Write": 1
   },
   "note": "narration, anchors or cues; the tests written for the stops left out"
  },
  "supported_examples": {
-  "order not proven": 2,
-  "decided": 2
+  "decided": 2,
+  "not on the table: SpringTo": 1,
+  "not on the table: AnimationBuilder": 1
  },
  "natives": {
   "compiles": 776,
   "stops": {
-   "order not proven": 776
+   "order not proven": 774,
+   "a Succession holding a Succession": 2
   }
  },
  "engine_reading": {
-  "pairs": 6611,
-  "not_built": 1253,
+  "pairs": 5604,
+  "not_built": 1081,
   "boundaries": {
    "corpus tests | not built": [
-    934,
+    928,
     0
    ],
    "corpus tests | order: neither": [
-    96,
-    91
+    95,
+    90
    ],
    "corpus tests | order: unnamed": [
-    6451,
-    1936
+    6434,
+    1931
    ],
    "corpus tests | order: verdict as today's": [
     64,
     64
    ],
    "corpus tests | order: verdict differs from today's": [
-    918,
-    581
+    901,
+    575
    ],
    "corpus tests | presence: neither": [
     178,
     163
    ],
    "corpus tests | presence: unnamed": [
-    8749,
-    2399
+    8643,
+    2386
    ],
    "corpus tests | presence: verdict as today's": [
-    251,
-    226
+    246,
+    221
    ],
    "corpus tests | presence: verdict differs from today's": [
-    1043,
-    662
+    1038,
+    657
    ],
    "hand-written | not built": [
-    319,
+    153,
     0
    ],
    "hand-written | order: neither": [
@@ -111,72 +217,36 @@
     2
    ],
    "hand-written | order: unnamed": [
-    44,
-    18
-   ],
-   "hand-written | order: verdict as today's": [
-    7,
-    7
+    23,
+    11
    ],
    "hand-written | order: verdict differs from today's": [
-    43,
-    13
-   ],
-   "hand-written | presence: neither": [
-    1,
-    1
-   ],
-   "hand-written | presence: unnamed": [
-    23,
-    15
-   ],
-   "hand-written | presence: verdict as today's": [
-    3,
+    9,
     3
    ],
-   "hand-written | presence: verdict differs from today's": [
-    6,
-    4
+   "hand-written | presence: unnamed": [
+    11,
+    5
    ]
   },
   "neither_by_reading": {
-   "corpus tests | a frame the next step shares, drawn as that step's verdict there and after": 274,
+   "corpus tests | a frame the next step shares, drawn as that step's verdict there and after": 273,
    "hand-written | the verdict in list order, the draw sorted by authored z_index": 3,
-   "hand-written | the verdict names a node that draws nothing": 1,
-   "hand-written | a frame the next step shares, drawn as that step's verdict there and after": 1
+   "hand-written | the verdict names a node that draws nothing": 1
   },
   "neither_unexplained": [],
   "hand_written_verdict_differs": {
    "carried": {
-    "boundaries": 24,
+    "boundaries": 6,
     "tests": [
-     "test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
-     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
-     "test_a_member_under_an_owner_that_may_move_during_the_spring_is_refused[after]",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
-     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
-     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
-     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup",
-     "test_the_evaluated_package_equals_manim_at_every_frame[Create",
      "test_the_target_family_takes_the_slot_in_its_own_order"
     ]
    },
-   "entry": {
-    "boundaries": 21,
-    "tests": [
-     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
-     "test_a_member_under_an_owner_moves_by_the_shared_displacement_in_the_scene",
-     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
-     "test_springing_the_collection_both_times_builds_and_starts_where_the_first_left",
-     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
-     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup"
-    ]
-   },
    "clean-up": {
-    "boundaries": 4,
+    "boundaries": 3,
     "tests": [
-     "test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
      "test_the_target_family_takes_the_slot_in_its_own_order"

@@ -33,6 +33,7 @@ CAUSES = [  # a stop's cause, by the start of `listpresence`'s wording (the firs
     ("the model stops: ", "the model stops (Manim raises, or a play it does not port)"),
     ("the timeline's plays run", "frame-loop limit"),
     ("an owner whose members the author edited", "an owner's members edited where Manim kept them"),
+    ("a Succession holds a Succession", "a Succession holding a Succession"),
 ]
 
 
@@ -42,6 +43,10 @@ def cause(stop) -> str:
     for start, name in CAUSES:
         if stop.startswith(start):
             return name
+    if "is not a class the model plays" in stop:
+        return "not on the table: " + stop.split(" is not a class")[0]
+    if "is played here as the model's" in stop:
+        return "on the table, played as another model class: " + stop.split(" is played here")[0]
     for part in ("is a class written outside the SDK", "replaces its source where Manim's keeps it", "declares its own", "makes a layout call", "poses a member", "has presence of its own",
                  "is not an animation", "introduces what is not its subject", "takes off other than",
                  "declares "):
