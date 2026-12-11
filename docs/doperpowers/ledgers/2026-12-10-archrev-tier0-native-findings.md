@@ -783,11 +783,14 @@ in place, the hashes of 60 frame-scales of the workloads did not move. The rulin
    - On the CPU the rules change its output (every frame hash differs with them off), so it reaches the cases.
    - The L4 is identical to the model with the rules on, and also with them off, since it keeps denormals as the CPU
      does.
-   - Metal, where the rules must matter, and the CPU executor are pending.
+   - The CPU executor (d9e5bed9b, with the rules) equals the model on both files at 1080p and 4K, at 1 and 28
+     threads. Against the model with the rules off, 4 of 4 and 90 of 96 runs differ.
+   - Metal, where the rules must matter on the GPU, is pending.
 2. **A standing fuzz arm** (`gen_denorm.py fuzz`: 40 groups a frame, about 75% in the band, fresh magnitudes each
    frame). `checks.sh` now runs both files; the L4 gave 48/48 identical.
 3. **The CPU executor's floating-point mode** (`notes/cpux.md`). Nothing sets MXCSR or FPCR; flush-to-zero and
-   denormals-are-zero read 0 on every pool thread on arm64 (the x86 reading is pending). The SIMD lanes are int32, and
+   denormals-are-zero read 0 on every pool thread, on arm64 and on x86 (palladion-cpu, whose binaries the L4
+   runs). The SIMD lanes are int32, and
    AVX2's one float-typed operation reads sign bits only. Scalar code is built with `-O3 -ffp-contract=off
    -fno-fast-math` on every host, with no fast-math flag at compile or link.
 
