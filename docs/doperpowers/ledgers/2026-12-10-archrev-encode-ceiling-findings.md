@@ -21,30 +21,84 @@ The finished-file rate is the smaller of the renderer's rate and the output stag
 - Every rate is frames of finished video per second, from frames already in GPU memory. The renderer is not
   counted; section 6 gives that.
 
-| Machine | Size | Configuration | Finished-file rate (timed) | Quality, untimed (worst clip, `illus`: VMAF / PSNR-Y / Mb/s) | What bounds it |
+The owner chooses the master preset from these four tables, one per machine and resolution. Each row gives:
+- **rate:** the highest finished-file rate that configuration reaches (timed, frames resident in GPU memory, the
+  renderer not counted; section 6 adds the renderer);
+- **× production:** that rate against today's production setting on the same machine. Production is VideoToolbox
+  HEVC at `Quality` 0.8 on the mini (`sink.h`), and NVENC HEVC P1, high-quality tuning, constant QP 20, I/P frames
+  and one session on the L4. The L4's quality was encoded at QP 18 and 22; QP 22 is shown;
+- **quality:** untimed, from the same encoder on two clips:
+  - `illus` is W-illus, the hardest content measured (gradients, blur, 10,000 paths), so it shows the quality cost;
+  - `math` is the owner's Manim scene S03, where every setting is transparent.
+
+What each quality column measures:
+- *VMAF* is the mean of `vmaf_4k_v0.6.1` at 4K or `vmaf_v0.6.1` at 1080p, from libvmaf 3.2.
+- *PSNR-Y* is the mean luma PSNR. It comes from libvmaf (capped at 60 dB) for NVENC, VideoToolbox HEVC at 4K and the
+  software encoders. It comes from the harness's own uncapped computation, marked †, for ProRes and VideoToolbox at
+  1080p.
+- *Mb/s* is the bitrate at 60 fps.
+
+Every quality figure is against the encoder's own 4:2:0 input. Repeat insertion changes no quality figure: repeats
+are exact.
+
+**mini, 4K** (the 4K60 master)
+
+| Configuration | Rate (timed) | × production | `illus` VMAF / PSNR-Y / Mb/s | `math` PSNR-Y / Mb/s | What bounds it |
 |---|---|---|---|---|---|
-| mini | 4K | VideoToolbox HEVC, production settings (`Quality` 0.8), 1 session | **52.3 fps** | PSNR-Y 50.0 dB, 63.5 Mb/s (maths: 64.2 dB, 3.7 Mb/s) | the one video engine; a 2nd session gives 51.4 |
-| mini | 4K | same + `PrioritizeEncodingSpeedOverQuality` | **102.1 fps** | 48.1 dB at 55.3 Mb/s with real time also on (about 1.2 dB below production settings at equal bitrate); maths 58.9 dB, 3.2 Mb/s | the same engine, in its fast mode |
-| mini | 4K | ProRes 422 HQ (any 422 profile), ProRes engine | **430 fps** | 57.5 dB at 1,838 Mb/s (maths: 81.4 dB at 202 Mb/s) | the ProRes engine; it runs beside HEVC (52.3 + 431.4) |
-| mini | 4K | + repeats inserted, not encoded (owner's Manim content ×1.67; `foundation_seams` ×4.94) | HEVC speed: about 170 fps (owner) to 504 (`foundation_seams`) | unchanged (repeats are exact) | the engine on distinct pictures, then the renderer (2D 4K renders at about 545 fps on the mini) |
-| mini | 1080p | VideoToolbox HEVC production / speed priority | **197.7 / 368.6 fps** | 48.0 dB at 30.4 Mb/s / 45.7 dB at 26.1 Mb/s (speed+RT) | the engine |
-| L4 | 4K | NVENC HEVC P1, QP 22, 1 session (split auto) | **501.6 fps** | 99.5 / 49.3 dB / 41.2 Mb/s | both NVENC engines (split-frame); a 2nd session adds nothing |
-| L4 | 4K | NVENC HEVC P4 / P7 / UHQ-P4, QP 22, 2 sessions | **223.7 / 75.9 / 104.9 fps** | 99.6 / 49.4 / 37.3 — 99.6 / 49.6 / 33.5 — 99.9 / 50.3 / 35.7 | both engines (chunks) |
-| L4 | 4K | NVENC AV1 P1 / P7, QP 96 | **502.5 / 164.5 fps** | 98.6 / 46.3 / 20.8 — 99.0 / 47.4 / 15.8 | both engines |
-| L4 | 4K | + repeats inserted (×1.67 owner; ×4.94 `foundation_seams`) | HEVC P1: about 840 fps (owner) | unchanged | then the renderer: today's end to end is 428 fps, and 2D 4K renders at 545–740 fps |
-| L4 | 1080p | NVENC HEVC P1, QP 22, 2 sessions | **1,964.6 fps** | 96.9 / 47.0 / 18.9 | both engines; P4 828.7, P7 295.5 |
+| **Production:** VideoToolbox HEVC, `Quality` 0.8, 1 session | 52.3 fps | 1.00 | 100.0 / 50.0 / 63.5 | 60.0 / 3.7 | the one video engine (2 sessions: 51.4) |
+| VideoToolbox HEVC + `PrioritizeEncodingSpeedOverQuality` | **102.1 fps** | **1.95** | 100.0 / 48.1 / 55.3 (−1.9 dB at 13% fewer bytes) ¹ | 58.9 / 3.2 | the same engine, fast mode |
+| ProRes 422 HQ (Proxy, LT and 422 run at the same rate) | **430 fps** | **8.2** | — / 57.5† / 1,838 | 81.4† / 202 | the ProRes engine; it runs beside HEVC |
+| SVT-AV1 preset 10, CRF 25, on the 10 cores | 68–149 fps ² | 1.3–2.9 | 98.4 / 46.0 / 14.9 | 59.3 / 0.7 | the CPU; it does not slow VideoToolbox |
+| Production + repeats inserted (owner's content ×1.67) | ≈ 87 fps | 1.67 | as production | as production | the engine, on distinct pictures only |
+| Speed priority + repeats inserted (owner ×1.67; `foundation_seams` ×4.94) | **≈ 170 fps (owner) / ≈ 504** | 3.3 / 9.6 | as speed priority | as speed priority | then the renderer (2D renders at about 545 fps at 4K on the mini) |
 
-Every rate is timed, from frames resident in GPU memory. Every quality figure is untimed, from that machine's encoder on
-the `illus` clip (W-illus, the hardest content measured). VMAF for VideoToolbox is in section 3. The software encoders
-are in sections 2–4; their timed rates are understated (section 8).
+¹ Quality was encoded with speed priority and real time together. Real time adds nothing at 4K (100.8 fps against
+102.1).
+² This row is understated by the extra colour conversion in the timed run. The mini's retime is pending, and the L4's
+retime moved the same encoder by 0–15%.
 
-**Where the master preset sits, in one line per machine.**
-- **L4:** the master pays nothing for HEVC P1 at 4K (502 fps). Going to P4 or P7 halves to sevenths the rate and
-  saves 10–20% of bitrate at the same QP and the same quality. Since the renderer is the bound for 3D and soon for 2D,
-  **P1 with chunks on two sessions** is the cheap choice. P4 is affordable for 2D only once repeats are inserted.
-- **mini:** production's settings cost the master half its rate against speed priority, for about 1–2 dB of PSNR at
-  equal bitrate on illustration and nothing visible on maths. **ProRes 422 HQ is 8× faster than HEVC** and is a
-  YouTube-supported upload, at 50–500× the bytes.
+**mini, 1080p**
+
+| Configuration | Rate (timed) | × production | `illus` PSNR-Y† / Mb/s | `math` PSNR-Y† / Mb/s |
+|---|---|---|---|---|
+| **Production:** VideoToolbox HEVC, `Quality` 0.8 | 197.7 fps | 1.00 | 48.0 / 30.4 | 60.9 / 1.8 |
+| + speed priority | **368.6 fps** | 1.86 | 45.7 / 26.1 (with real time) | 55.9 / 1.4 |
+| ProRes 422 HQ | 403.5 fps | 2.04 | 54.0 / 461 | 79.2 / 79 |
+| SVT-AV1 preset 10, CRF 25 (10 cores) | 287–545 fps ² | 1.5–2.8 | 42.1 / 7.1 (libvmaf; VMAF 94.3) | 53.3 / 0.3 |
+| x264 veryfast, CRF 16 (10 cores) | 378–756 fps ² | 1.9–3.8 | 44.0 / 9.4 (libvmaf; VMAF 95.3) | 54.8 / 0.3 |
+
+**L4, 4K** (the 4K60 master)
+
+| Configuration | Rate (timed) | × production | `illus` VMAF / PSNR-Y / Mb/s | `math` PSNR-Y / Mb/s | What bounds it |
+|---|---|---|---|---|---|
+| **Production:** NVENC HEVC P1, high-quality tuning, QP 22, 1 session | 501.6 fps | 1.00 | 99.5 / 49.3 / 41.2 | 60.0 / 2.5 | both engines, through automatic split-frame encoding; a 2nd session adds nothing (497.1) |
+| NVENC AV1 P1, QP 96 / QP 64 | 502.5 fps | 1.00 | 98.6 / 46.3 / 20.8 — 99.5 / 48.6 / 36.1 | 58.5 / 1.2 | both engines |
+| NVENC HEVC P4, QP 22, 2 sessions (chunks) | 223.7 fps | 0.45 | 99.6 / 49.4 / 37.3 | 60.0 / 1.6 | both engines |
+| NVENC HEVC P7, QP 22, 2 sessions | 75.9 fps | 0.15 | 99.6 / 49.6 / 33.5 | 60.0 / 1.6 | both engines |
+| x265 medium, CRF 18 (28 vCPUs) | 31–50 fps | 0.06–0.10 | 98.7 / 47.2 / 15.2 | 60.0 / 1.0 | the CPU |
+| SVT-AV1 preset 10, CRF 25 (28 vCPUs) | 72–153 fps | 0.14–0.31 | 98.4 / 46.0 / 14.9 | 59.3 / 0.7 | the CPU |
+| Production + repeats inserted (owner ×1.67; `foundation_seams` ×4.94) | **≈ 840 fps (owner) / ≈ 2,480** | 1.67 / 4.94 | as production | as production | the renderer: 2D at 4K renders at 545–740 fps today, and today's end to end is 428 fps |
+
+**L4, 1080p**
+
+| Configuration | Rate (timed) | × production | `illus` VMAF / PSNR-Y / Mb/s | `math` PSNR-Y / Mb/s |
+|---|---|---|---|---|
+| **Production:** NVENC HEVC P1, QP 22, 1 session | 1,004.0 fps | 1.00 | 96.9 / 47.0 / 18.9 | 59.1 / 1.0 |
+| Same, **2 sessions** (closed-GOP chunks, stream-copied) | **1,964.6 fps** | **1.96** | identical | identical |
+| Same, 1 session, split-frame forced to 2 | 1,732.4 fps | 1.73 | identical | identical |
+| NVENC AV1 P1, QP 96, 2 sessions | 1,950.6 fps | 1.94 | 95.4 / 44.1 / 9.8 | 55.6 / 0.6 |
+| NVENC HEVC P4 / P7, QP 22, 2 sessions | 828.7 / 295.5 fps | 0.83 / 0.29 | 97.0 / 47.1 / 17.2 — 97.1 / 47.3 / 15.7 | 59.3 / 1.0 — 60.0 / 0.8 |
+| + repeats inserted (owner ×1.67) | ≈ 3,280 fps (2 sessions) | 3.3 | as above | as above |
+
+**Recommendation for the master preset** (the choice is the owner's):
+- **mini:** turn on speed priority. It doubles the rate for about 2 dB of PSNR on the hardest content, and costs
+  nothing visible on maths.
+  - ProRes 422 HQ is 8× faster again, but its bytes (200 Mb/s on maths, 1.8 Gb/s on illustration) make it a
+    mezzanine, not a master.
+- **L4:** keep P1. The slower presets buy 10–20% of bytes at equal QP and no visible quality on this content, for
+  2–7× the time.
+  - Run two sessions at 1080p.
+  - Insert repeats rather than encode them, on both machines.
 
 What the verdict rests on:
 
@@ -187,15 +241,20 @@ from the run's log.
 - The timed rows that named another clip failed to open their source (a literal `~` in a matrix row) and did not run.
   The untimed quality encodes of every clip ran at the same rates as `math-manim`, within run-to-run noise.
 
-**Software encoders on the L4's 28 vCPUs, timed** (understated in the same way; see the note under 2.1).
+**Software encoders on the L4's 28 vCPUs, timed, retimed 14:57–15:00Z with colour-tagged input** (one `tools/measure`,
+same uptime token, start load 0.15; the load each row records rises to about 9 from the encoders themselves).
 
 | Encoder | math 1080p | illus 1080p | 3d 1080p | math 4K | illus 4K | 3d 4K |
 |---|---|---|---|---|---|---|
-| x264 veryfast, CRF 20 | 721.0 | 447.3 | 544.2 | 143.6 | 93.7 | 128.9 |
-| x265 veryfast, CRF 22 | 287.3 | 168.9 | 247.0 | 84.7 | 54.1 | 69.1 |
-| x265 medium, CRF 22 | 186.9 | 106.3 | 155.9 | 48.8 | 32.6 | 40.4 |
-| SVT-AV1 preset 10, CRF 32 | 837.5 | 447.2 | 594.0 | 154.7 | 74.1 | 91.4 |
-| SVT-AV1 preset 8, CRF 32 | 418.3 | 277.7 | 367.0 | 93.7 | 53.8 | 63.3 |
+| x264 veryfast, CRF 20 | 789.3 | 420.9 | 560.2 | 165.0 | 94.6 | 113.6 |
+| x265 veryfast, CRF 22 | 293.2 | 171.2 | 247.5 | 87.3 | 53.9 | 68.9 |
+| x265 medium, CRF 22 | 195.6 | 106.6 | 159.4 | 50.4 | 31.0 | 41.3 |
+| SVT-AV1 preset 10, CRF 32 | 735.5 | 445.1 | 588.6 | 153.2 | 72.2 | 85.5 |
+| SVT-AV1 preset 8, CRF 32 | 440.6 | 280.2 | 375.7 | 93.4 | 54.2 | 65.0 |
+
+Against the first timed pass, which had the extra colour conversion, the L4's rates moved by 0–15% (x264 veryfast
+on maths at 4K: 143.6 → 165.0 fps; SVT-AV1 preset 10: 154.7 → 153.2). The untimed check on palladion-cpu overstated
+the conversion's cost, because it ran beside the quality sweep.
 
 On the L4, 2D rendering is bound by the CPU's strip builder (G4 A2). So these cores are free only for 3D scenes, which
 are GPU-bound, or once spike A moves 2D's coverage to the GPU.
@@ -345,7 +404,47 @@ Reading 3.3:
 
 ### 3.4 Software encoders
 
-SW_QUALITY
+Encoded untimed on palladion-cpu with the spike's Linux tool set: x264 stable, x265 4.2, SVT-AV1 4.3.0. Each uses a
+closed GOP of 120 frames with scene-cut key frames off. Cells are `VMAF / PSNR-Y mean (worst frame) / Mb/s`;
+`qN` is the CRF.
+
+| encoder | math-manim-2160p | illus-2160p | 3d-2160p | math-manim-1080p | illus-1080p | 3d-1080p |
+|---|---|---|---|---|---|---|
+| svtav1-p10 q25 | 100.0 / 59.3 (57.1) / 0.7 | 98.4 / 46.0 (43.6) / 14.9 | 99.0 / 52.9 (51.0) / 1.8 | 96.7 / 53.3 (50.5) / 0.3 | 94.3 / 42.1 (38.9) / 7.1 | 94.3 / 48.5 (46.2) / 0.8 |
+| svtav1-p10 q32 | 100.0 / 58.7 (55.9) / 0.4 | 97.4 / 44.8 (42.2) / 8.4 | 98.7 / 52.2 (50.5) / 1.1 | 96.6 / 53.2 (49.4) / 0.2 | 93.0 / 41.2 (37.9) / 4.0 | 93.9 / 48.2 (46.0) / 0.5 |
+| svtav1-p10 q40 | 100.0 / 57.6 (54.8) / 0.3 | 96.3 / 43.7 (41.4) / 4.6 | 98.3 / 51.4 (49.6) / 0.7 | 96.4 / 52.5 (48.8) / 0.2 | 91.2 / 40.1 (36.8) / 2.3 | 93.4 / 47.6 (45.5) / 0.3 |
+| svtav1-p6 q25 | 100.0 / 59.9 (58.5) / 0.4 | 99.7 / 47.5 (45.8) / 12.2 | 99.5 / 54.9 (52.0) / 1.6 | 97.5 / 58.3 (54.5) / 0.2 | 97.3 / 45.1 (43.3) / 5.6 | 96.2 / 52.8 (48.9) / 0.8 |
+| svtav1-p6 q32 | 100.0 / 59.7 (56.5) / 0.3 | 99.2 / 46.4 (44.7) / 7.0 | 99.4 / 54.3 (51.7) / 1.0 | 97.5 / 56.9 (53.5) / 0.1 | 96.6 / 43.8 (41.9) / 3.1 | 95.9 / 51.8 (48.3) / 0.5 |
+| svtav1-p6 q40 | 100.0 / 58.8 (55.1) / 0.2 | 98.6 / 45.2 (43.4) / 4.1 | 99.2 / 53.5 (51.4) / 0.7 | 97.4 / 55.4 (52.1) / 0.1 | 95.5 / 42.5 (40.4) / 1.8 | 95.5 / 50.9 (47.9) / 0.3 |
+| svtav1-p8 q25 | 100.0 / 59.8 (57.1) / 0.6 | 99.1 / 46.9 (44.5) / 14.9 | 99.4 / 54.1 (51.6) / 1.9 | 97.3 / 57.8 (54.9) / 0.3 | 96.5 / 44.6 (42.3) / 6.8 | 95.9 / 51.7 (48.6) / 0.9 |
+| svtav1-p8 q32 | 100.0 / 59.6 (56.3) / 0.4 | 98.6 / 45.9 (43.5) / 9.1 | 99.2 / 53.4 (51.0) / 1.2 | 97.2 / 57.2 (53.9) / 0.2 | 95.8 / 43.5 (41.2) / 3.9 | 95.6 / 51.0 (48.0) / 0.6 |
+| svtav1-p8 q40 | 100.0 / 58.9 (55.9) / 0.3 | 97.8 / 44.8 (42.2) / 5.5 | 99.0 / 52.6 (50.5) / 0.8 | 97.1 / 56.2 (53.0) / 0.1 | 94.7 / 42.3 (39.8) / 2.3 | 95.3 / 50.3 (47.6) / 0.4 |
+| x264-medium q16 | 100.0 / 59.6 (57.4) / 1.1 | 99.4 / 48.2 (46.2) / 30.0 | 100.0 / 57.4 (54.5) / 4.9 | 96.8 / 57.3 (55.1) / 0.4 | 96.8 / 45.8 (43.4) / 11.8 | 97.0 / 55.2 (52.9) / 1.7 |
+| x264-medium q20 | 100.0 / 57.8 (55.6) / 0.7 | 98.3 / 46.0 (44.0) / 17.4 | 99.9 / 54.6 (52.1) / 3.4 | 96.4 / 54.7 (51.9) / 0.3 | 95.3 / 43.5 (41.1) / 6.7 | 96.3 / 52.3 (49.9) / 1.1 |
+| x264-medium q24 | 99.7 / 55.0 (52.9) / 0.5 | 96.4 / 43.7 (41.9) / 10.6 | 99.0 / 51.8 (49.3) / 2.3 | 96.0 / 52.0 (50.0) / 0.2 | 92.8 / 41.1 (39.0) / 3.9 | 95.3 / 49.4 (47.0) / 0.8 |
+| x264-veryfast q16 | 99.9 / 57.3 (55.1) / 0.8 | 98.4 / 46.5 (45.1) / 25.0 | 99.8 / 55.2 (52.5) / 4.5 | 96.2 / 54.8 (52.9) / 0.3 | 95.3 / 44.0 (42.4) / 9.4 | 96.3 / 52.9 (50.2) / 1.5 |
+| x264-veryfast q20 | 99.4 / 54.4 (52.4) / 0.5 | 96.1 / 43.8 (42.6) / 13.2 | 99.0 / 51.8 (49.0) / 2.7 | 95.5 / 51.6 (50.0) / 0.2 | 92.0 / 41.3 (39.9) / 4.9 | 95.2 / 49.5 (46.6) / 0.9 |
+| x264-veryfast q24 | 98.5 / 51.1 (49.2) / 0.4 | 92.2 / 41.0 (40.0) / 7.7 | 97.1 / 48.6 (45.5) / 1.7 | 93.8 / 48.8 (46.7) / 0.1 | 86.0 / 38.5 (37.3) / 2.8 | 92.7 / 46.2 (43.0) / 0.6 |
+| x265-fast q18 | 100.0 / 60.0 (60.0) / 0.9 | 98.8 / 47.4 (46.5) / 17.1 | 100.0 / 57.0 (55.1) / 2.5 | 97.0 / 59.4 (57.4) / 0.4 | 95.8 / 44.7 (43.6) / 7.4 | 96.6 / 54.0 (52.1) / 1.1 |
+| x265-fast q22 | 100.0 / 59.9 (58.9) / 0.6 | 97.6 / 45.5 (44.6) / 9.1 | 99.8 / 54.9 (53.3) / 1.7 | 96.7 / 57.4 (55.5) / 0.3 | 94.1 / 42.7 (41.6) / 3.9 | 96.1 / 51.9 (49.9) / 0.7 |
+| x265-fast q26 | 100.0 / 58.3 (56.4) / 0.4 | 95.9 / 43.6 (42.7) / 5.0 | 99.2 / 52.8 (50.6) / 1.2 | 96.2 / 54.9 (53.3) / 0.2 | 91.4 / 40.8 (39.6) / 2.1 | 95.3 / 49.8 (47.4) / 0.5 |
+| x265-medium q18 | 100.0 / 60.0 (59.9) / 1.0 | 98.7 / 47.2 (46.0) / 15.2 | 99.7 / 55.3 (53.3) / 2.2 | 96.9 / 59.0 (55.9) / 0.4 | 96.1 / 45.1 (43.0) / 7.8 | 96.1 / 52.3 (49.9) / 0.9 |
+| x265-medium q22 | 100.0 / 59.3 (57.5) / 0.6 | 97.3 / 45.1 (44.0) / 8.2 | 98.9 / 52.9 (50.9) / 1.4 | 96.6 / 56.9 (53.7) / 0.3 | 94.2 / 42.8 (40.8) / 4.1 | 95.1 / 50.1 (47.8) / 0.6 |
+| x265-medium q26 | 100.0 / 57.2 (54.9) / 0.4 | 95.2 / 43.0 (41.8) / 4.4 | 98.0 / 50.7 (48.7) / 1.0 | 96.0 / 54.5 (51.9) / 0.2 | 91.1 / 40.6 (38.7) / 2.1 | 93.9 / 47.9 (45.7) / 0.4 |
+| x265-veryfast q18 | 100.0 / 60.0 (59.6) / 0.9 | 98.4 / 46.6 (45.7) / 16.4 | 99.6 / 55.1 (53.0) / 2.3 | 96.9 / 58.6 (55.9) / 0.4 | 95.3 / 44.0 (42.8) / 7.4 | 96.0 / 52.1 (49.9) / 1.0 |
+| x265-veryfast q22 | 100.0 / 58.9 (57.2) / 0.6 | 96.8 / 44.5 (43.6) / 8.5 | 98.9 / 52.6 (50.9) / 1.5 | 96.5 / 56.2 (53.8) / 0.3 | 93.0 / 41.8 (40.7) / 3.8 | 94.9 / 49.8 (47.8) / 0.6 |
+| x265-veryfast q26 | 99.9 / 56.4 (54.6) / 0.4 | 94.5 / 42.4 (41.3) / 4.4 | 97.7 / 50.3 (48.4) / 1.0 | 95.9 / 53.5 (51.9) / 0.2 | 89.5 / 39.7 (38.5) / 2.0 | 93.5 / 47.6 (45.3) / 0.4 |
+
+Reading 3.4:
+- **At equal quality the software encoders save bytes, not time.**
+  - On `illus` 4K, x265 medium at CRF 18 gives 47.2 dB at 15.2 Mb/s. NVENC HEVC P1 needs about 23 Mb/s for the same
+    PSNR (QP 26: 47.0 dB at 22.8 Mb/s). VideoToolbox needs more still.
+  - SVT-AV1 preset 6 at CRF 25 gives 47.5 dB at 12.2 Mb/s.
+  - The cost is rate: x265 medium encodes 14–33 fps at 4K, against NVENC's 502.
+- **SVT-AV1 preset 10**, the only software setting that approaches hardware rates (68–155 fps at 4K, timed and
+  understated), gives 46.0 dB at 14.9 Mb/s on `illus` 4K. That is about 3 dB below NVENC P1 at QP 22, at a third of the
+  bytes.
+- **On maths every encoder is transparent at 4K**, at 0.2–1.1 Mb/s.
 
 ## 4. Every route to more throughput on one machine
 
