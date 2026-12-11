@@ -124,6 +124,38 @@ def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() 
     assert _wire(case, None) != _wire(case, A.MODEL)
 
 
+def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
+    """`Succession(FadeOut(b), ReplacementTransform(a, t))`: Manim draws `a` until the
+    replacement's own set-up, a second in; the model's arm takes `a` off for its morph only
+    from there, not from the Succession's start (the census's "neither": the arm drew `a`
+    nowhere the verdict and the tree both drew it)."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
+    assert _stop_of(s) is None
+    wire = pld_ir.tmp / "m.wire"
+    wire.write_bytes(A.wire(s, A.MODEL))
+    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+
+
+def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_source_is_a_stop() -> None:
+    """The SDK's `ClockwiseTransform` is a `ReplacementTransform` along an arc (the target
+    takes the source's place); Manim's is a `Transform`, which keeps the source wearing the
+    target's shape. The model plays Manim's, so it does not reproduce what presence would
+    honour: a stop (the census drew both the source and the target there)."""
+    from palladion.morph.kin import ClockwiseTransform
+
+    s = TL.Scene(fps=30)
+    a, t = P.Square(), P.Triangle()
+    s.add(a)
+    s.timeline = TL.Sequential(ClockwiseTransform(a, t))
+    assert (_stop_of(s) or "").startswith("ClockwiseTransform replaces its source where Manim's keeps it")
+
+
 # -- stops --------------------------------------------------------------------------------
 def _stop_of(scene) -> str | None:
     import palladion.timeline.presence as PR
