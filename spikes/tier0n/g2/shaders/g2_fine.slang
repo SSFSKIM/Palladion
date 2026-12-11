@@ -86,6 +86,18 @@ uint mul_fixed(uint a, uint b) {
   uint low = al * bl + (1u << 23), mid = ah * bl + al * bh;
   return ah * bh + ((mid + (low >> 12)) >> 12);
 }
+// mul_fixed's value through one 64-bit product (a, b below 2^25: (a b + 2^23) >> 24 exactly, the same bits)
+uint mul_fixed64(uint a, uint b) { return uint((uint64_t(a) * uint64_t(b) + 8388608ull) >> 24); }
+uint4 over64(uint4 dst, uint4 c) {
+  uint k = kFixedOne - c.w;
+  return uint4(c.x + mul_fixed64(k, dst.x), c.y + mul_fixed64(k, dst.y), c.z + mul_fixed64(k, dst.z),
+               c.w + mul_fixed64(k, dst.w));
+}
+uint4 scale_fixed64(uint4 c, uint cov16) {
+  if (cov16 >= 65536u) return c;
+  uint b = cov16 << 8;
+  return uint4(mul_fixed64(c.x, b), mul_fixed64(c.y, b), mul_fixed64(c.z, b), mul_fixed64(c.w, b));
+}
 uint4 over(uint4 dst, uint4 c) {
   uint k = kFixedOne - c.w;
   return uint4(c.x + mul_fixed(k, dst.x), c.y + mul_fixed(k, dst.y), c.z + mul_fixed(k, dst.z), c.w + mul_fixed(k, dst.w));
@@ -1319,3 +1331,205 @@ void g2_compose_lanes(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compos
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void g2_compose_tg(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 2u); }
+
+// ---------------------------------------------------------------- the composite-only entry, split by pixel form
+// The same composite as KPix, in two kernels that write disjoint pixels: g2_compose_s composites every simple pixel
+// of every tile with no fragment state (a small register file, no divergence into the fragment path), and
+// g2_compose_c only the tiles with complex pixels, those pixels compacted onto consecutive lanes (one pixel a lane),
+// so a subgroup runs the fragment path for up to 32 complex pixels instead of the few its two rows hold.
+struct KPixS {  // a simple pixel (a complex one only walks, and writes nothing)
+  uint4 sc;
+  float4 tr;
+  bool skip;
+  uint q, cx32;
+  [mutating] void init(uint lid, uint cxw) {
+    q = lid & 31u;
+    cx32 = cxw;
+    skip = ((cx32 >> q) & 1u) != 0u;
+    sc = uint4(0u, 0u, 0u, 0u);
+    tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
+  }
+  [mutating] void entry(uint fli, uint4 fx, float alpha, bool edged, uint chi, uint ri0, uint ri1) {
+    const bool opaque = (fli & 2u) != 0u;
+    uint cov = 65536u, bits = 15u;
+    if (edged) {
+      cov = 0u;
+      bits = 0u;
+      const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
+      if (((met >> q) & 1u) != 0u) {
+        if (!skip) {
+          const uint before = met & ((1u << q) - 1u);
+          const uint w = gWork[kcw(chi + 2u + countbits(before) + countbits(before & cx32))];
+          cov = w & 0x1FFFFu;
+          bits = w >> 17;
+        }
+      } else if (((full >> q) & 1u) != 0u) {
+        cov = 65536u;
+        bits = 15u;
+      }
+    }
+    if (cov != 0u) {
+      uint4 cc = scale_fixed64(fx, cov);
+      sc = (opaque && cov >= 65536u) ? cc : over64(sc, cc);
+    }
+    const float om = 1.0f - alpha;
+    if ((bits & 1u) != 0u) tr.x = tr.x * om;
+    if ((bits & 2u) != 0u) tr.y = tr.y * om;
+    if ((bits & 4u) != 0u) tr.z = tr.z * om;
+    if ((bits & 8u) != 0u) tr.w = tr.w * om;
+  }
+};
+
+// the output and b_s of a pixel from its composite (KPix.write's)
+void write_pixel(uint p, uint4 c, float4 tr) {
+  const float k = 1.0f - float(c.w) * 5.9604644775390625e-08f;  // 2^-24
+  uint o = 0u;
+  o |= q8(float(c.x) * 5.9604644775390625e-08f + k * cF(C_BG)) << 0u;
+  o |= q8(float(c.y) * 5.9604644775390625e-08f + k * cF(C_BG + 1u)) << 8u;
+  o |= q8(float(c.z) * 5.9604644775390625e-08f + k * cF(C_BG + 2u)) << 16u;
+  o |= q8(float(c.w) * 5.9604644775390625e-08f + k * cF(C_BG + 3u)) << 24u;
+  gOut[p] = o;
+  if ((cU(C_FLAGS) & F_BS) != 0u) {
+    gBs[2u * p] = to_half(1.0f - tr.x) | (to_half(1.0f - tr.y) << 16);
+    gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
+  }
+}
+
+groupshared uint cList[256];  // g2_compose_c: the tile's complex pixels, in pixel order
+groupshared uint cCount;
+
+// the composite-only entry's checks and this frame's draw per entry (compose_tile's); false: the group stops (an
+// error flagged when `flag`)
+bool compose_begin(uint t, uint lid, bool flag, out uint r) {
+  const uint rb = rbank() < 2u ? rbank() : 0u, h0 = kc_bank0(rb);
+  bool ok = rbank() < 2u && gWork[kcw(h0 + 5u)] == G2_KC_MAGIC && gWork[kcw(h0 + 4u)] == cU(C_NDL);
+  [ForceUnroll] for (uint k = 0u; k < 4u; ++k) ok = ok && gWork[kcw(h0 + k)] == cU(C_GKEY + k);
+  r = gWork[kci_at(rb, t, 0u)];
+  if (!ok || r == 0xFFFFFFFFu || (r != 0u && r >= regCap(R_KC))) {
+    if (flag && lid == 0u) error(E_STALE);
+    return false;
+  }
+  if (r == 0u) return true;
+  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
+  if (n == 0u || n > uint(FINE_ENT)) {
+    if (flag && lid == 0u) error(E_BOUNDS);
+    return false;
+  }
+  const uint e0 = r + 1u + (((hdr & 0x10000u) != 0u) ? 8u : 0u);
+  if (lid == 0u) cStale = 0u;
+  GroupMemoryBarrierWithGroupSync();
+  for (uint j = lid; j < n; j += 256u) {
+    const uint w = gWork[kcw(e0 + j)], i = w & 0x3FFFFFFFu;
+    const uint v = i < cU(C_NDL) ? vis_of(i) : 0xFFFFFFFFu;
+    const bool ed = (w & 0x80000000u) != 0u;
+    if (v == 0xFFFFFFFFu) {
+      cStale = 1u;
+    } else {
+      const bool op = (gDraws[v * G2_DRAW_WORDS + 11u] & 2u) != 0u;
+      if (!ed && (((w >> 30) & 1u) != 0u) != op) cStale = 1u;
+    }
+    sDraw[j] = v;
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (cStale != 0u) {
+    if (flag && lid == 0u) error(E_STALE);
+    return false;
+  }
+  return true;
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_s(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
+  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  const uint px = tx * 16u + (lid & 15u), py = ty * 16u + (lid >> 4);
+  const bool inframe = px < W && py < H;
+  const uint p = py * W + px;
+  uint r;
+  if (!compose_begin(t, lid, true, r)) return;
+  if (r == 0u) {  // no entries: the background
+    if (inframe) {
+      gOut[p] = cU(C_BGPIX);
+      if ((cU(C_FLAGS) & F_BS) != 0u) {
+        gBs[2u * p] = 0u;
+        gBs[2u * p + 1u] = 0u;
+      }
+    }
+    return;
+  }
+  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + n, sg = lid >> 5;
+  KPixS k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint er = 0u;
+  for (uint j = 0u; j < n; ++j) {
+    const uint db = sDraw[j] * G2_DRAW_WORDS;
+    const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
+    uint ch = 0u, r0 = 0u, r1 = 0u;
+    if (ed) {
+      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      er += 1u;
+      if (ch != 0u) {
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
+      }
+    }
+    k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
+            asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
+  }
+  if (inframe && !k.skip) write_pixel(p, k.sc, k.tr);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_c(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
+  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  {  // tiles without complex pixels are g2_compose_s's alone (it also flags every error)
+    const uint rb = rbank() < 2u ? rbank() : 0u;
+    const uint r0 = gWork[kci_at(rb, t, 0u)];
+    if (rbank() >= 2u || r0 == 0u || r0 == 0xFFFFFFFFu || r0 >= regCap(R_KC)) return;
+    if ((gWork[kcw(r0)] & 0x10000u) == 0u) return;
+    uint any = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) any |= gWork[kcw(r0 + 1u + k)];
+    if (any == 0u) return;
+  }
+  uint r;
+  if (!compose_begin(t, lid, false, r)) return;
+  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
+  const uint e0 = r + 9u, tab0 = e0 + n;
+  // compaction: the complex pixels' ranks (pixel order), then one a lane
+  {
+    const uint sgw = lid >> 5, q = lid & 31u;
+    uint before = 0u;
+    for (uint k = 0u; k < sgw; ++k) before += countbits(gWork[kcw(r + 1u + k)]);
+    const uint cw = gWork[kcw(r + 1u + sgw)];
+    if (((cw >> q) & 1u) != 0u) cList[before + countbits(cw & ((1u << q) - 1u))] = lid;
+    if (lid == 255u) cCount = before + countbits(cw);
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (lid >= cCount) return;
+  const uint pl = cList[lid], sg = pl >> 5;
+  const uint px = tx * 16u + (pl & 15u), py = ty * 16u + (pl >> 4);
+  KPix k;
+  k.init(pl, gWork[kcw(r + 1u + sg)]);  // complex by construction
+  uint er = 0u;
+  for (uint j = 0u; j < n; ++j) {
+    const uint db = sDraw[j] * G2_DRAW_WORDS;
+    const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
+    uint ch = 0u, r0 = 0u, r1 = 0u;
+    if (ed) {
+      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      er += 1u;
+      if (ch != 0u) {
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
+      }
+    }
+    k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
+            asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
+  }
+  if (px < W && py < H) write_pixel(py * W + px, k.fr.mean(), k.tr);
+}

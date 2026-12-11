@@ -792,7 +792,8 @@ int cmd_compose(const Args& a) {
     std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
                 "\"frame\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
-                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : "plain", a.bs ? "-bs" : "", jesc(workload).c_str(),
+                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
+                jesc(workload).c_str(),
                 dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
                 median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
                 load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
@@ -1082,7 +1083,8 @@ int cmd_mixed(const Args& a) {
                 "\"host_ms\":{\"upload_records\":%.4f},\"gpu_ms\":{\"upload\":%.4f,\"compose\":%.4f},"
                 "\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,"
                 "\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
-                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : "plain", a.bs ? "-bs" : "", jesc(workload).c_str(),
+                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
+                jesc(workload).c_str(),
                 up_dl.width, up_dl.height, median(host_ms), median(up_ms), median(comp_ms),
                 median(up_ms) + median(comp_ms), (unsigned long long)(up_kc.size() * 4 + up_off.size() * 20),
                 info.backend.c_str(), jesc(info.adapter).c_str(), load[0], jesc(a.commit).c_str(),
@@ -1125,7 +1127,8 @@ int main(int argc, char** argv) {
       else if (s == "--oracle") a.oracle = true;
       else if (s == "--compose") {
         const std::string v = next();
-        a.compose = v == "lanes" ? 1u : v == "tg" ? 2u : v == "plain" ? 0u : throw std::runtime_error("--compose plain|lanes|tg");
+        a.compose = v == "lanes" ? 1u : v == "tg" ? 2u : v == "split" ? 3u : v == "plain" ? 0u
+                    : throw std::runtime_error("--compose plain|lanes|tg|split");
       }
       else if (s == "--keep-mb") a.keep_mb = uint32_t(std::stoul(next()));
       else if (s == "--ref") a.ref = std::stoi(next()), a.ref_set = true;

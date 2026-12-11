@@ -68,6 +68,7 @@ struct Gpu::Impl {
   GpuOptions opt;
   const std::vector<curve::Path>* path_list = nullptr;
   gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine, *k_compose;
+  gpu::Kernel* k_compose_c = nullptr;  // compose 3 (split): the complex pixels' kernel, after k_compose's simple ones
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
               *ctr = nullptr;
   std::vector<Slot> slots;
@@ -92,7 +93,11 @@ struct Gpu::Impl {
     k_scan = dev.kernel(geom, "g2_scan");
     k_place = dev.kernel(geom, "g2_place");
     k_fine = dev.kernel(fine, "g2_fine");
-    k_compose = dev.kernel(fine, o.compose == 1 ? "g2_compose_lanes" : o.compose == 2 ? "g2_compose_tg" : "g2_compose");
+    k_compose = dev.kernel(fine, o.compose == 1   ? "g2_compose_lanes"
+                                 : o.compose == 2 ? "g2_compose_tg"
+                                 : o.compose == 3 ? "g2_compose_s"
+                                                  : "g2_compose");
+    if (o.compose == 3) k_compose_c = dev.kernel(fine, "g2_compose_c");
     upload_resident(ps);
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max<uint32_t>(opt.slots, 1));
@@ -457,6 +462,7 @@ struct Gpu::Impl {
     e->barrier();
     if (stamps) stamps->push_back({"begin", e->timestamp()});
     e->dispatch(k_compose, s.tiles);
+    if (k_compose_c) e->dispatch(k_compose_c, s.tiles);  // disjoint pixels: no barrier between
     e->barrier();
     if (stamps) stamps->push_back({"compose", e->timestamp()});
     e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);
