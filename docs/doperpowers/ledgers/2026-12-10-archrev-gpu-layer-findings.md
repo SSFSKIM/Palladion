@@ -95,14 +95,117 @@ The rule that came out of it: **a negative control is safe on an Apple GPU only 
 
 ## 5. Measurements
 
-PENDING. Planned (all under `tools/measure`, the L4's uptime token recorded per run, never compared across a resume):
+All timed, under `tools/measure`, on 2026-12-11: the mini through `tools/gate hold mac --timed`; the L4 with uptime token `cae81ee8-9fda-46d2-a59b-af998dfb9945` on every row (unchanged before and after), no other GPU process inside the measurement lock before or after a batch (`nvidia-smi --query-compute-apps`), load 1.9 / 1.2 / 1.4 at the start. Raw rows: `spikes/gpulayer/results/*.jsonl`; harness commit `1d8f71eb` (`spike/gpu-layer-frames`), knock-outs `dc0c1151` (`spike/gpu-layer-ko`). Every layer row ran W-math's 120 frames five times (600 frames) and delivered each frame to the CPU (a memcpy of the tight frame out of Readback memory, what a CPU consumer pays); every repeat of a frame hashed the same, and no row had an error.
 
-- Knock-outs of production's `encode` job (null sink, dispatches skipped with core-ms per stage, one recorded frame replayed, the strip build on one core) on vertex_form, expr_surface, foundation_seams at master-1080p and master-4k: branch `spike/gpu-layer-ko`.
-- The layer matrix on W-math (120 frames x 5) at 1080p and 4K on each host: production baseline; today's shape on the layer; each change alone (root pointer against per-frame bind groups, direct mapped writes against copies, no serialisation, no CPU wait per frame, 8 frames per submission, a worker per core, buffer target); all together; plus fused output; plus NV12, unfused and fused; the package paint in both forms at two densities; contraction pinned off.
+### 5.1 Production's encode job, knocked out part by part (example scenes)
+
+Frames per second of the whole `encode` job through the hardware encoder, the median of three encodes after a warm-up, production's code (`spike/gpu-layer-ko`). Null sink: everything but the encoder (the render ceiling). Dispatches skipped: every CPU stage and submission, no GPU work (the CPU ceiling). One frame replayed: one frame's GPU work again and again with no CPU frame work (the GPU ceiling). One core: the CPU ceiling with the strip build on the job's thread alone. foundation_seams holds 343 distinct frames in 1,696; per-frame figures there count the held frames.
+
+| Scene, preset | Host | Baseline (encoder) | Null sink | Dispatches skipped | One frame replayed | Dispatches skipped, one core | Strips on one core, ms | Strip pool, core-ms |
+|---|---|---|---|---|---|---|---|---|
+| vertex_form 1080p | mini | 192 | 1397 | 1414 | 1582 | 531 | 1.67 | 2.50 |
+| vertex_form 1080p | L4 | 744 | 825 | 658 | 2413 | 303 | 2.74 | 5.12 |
+| vertex_form 4K | mini | 52 | 441 | 983 | 429 | 310 | 2.97 | 4.33 |
+| vertex_form 4K | L4 | 343 | 614 | 594 | 619 | 137 | 5.60 | 9.13 |
+| expr_surface 1080p | mini | 192 | 533 | 1502 | 535 | 471 | 2.00 | 2.50 |
+| expr_surface 1080p | L4 | 703 | 815 | 787 | 992 | 287 | 3.04 | 4.78 |
+| expr_surface 4K | mini | 52 | 145 | 959 | 145 | 266 | 3.60 | 4.73 |
+| expr_surface 4K | L4 | 247 | 275 | 618 | 275 | 161 | 5.54 | 8.07 |
+| foundation_seams 1080p | mini | 196 | 2782 | 4031 | 1562 | 1816 | 0.42 | 0.61 |
+| foundation_seams 1080p | L4 | 878 | 2731 | 2842 | 3589 | 1087 | 0.70 | 1.32 |
+| foundation_seams 4K | mini | 52 | 845 | 3049 | 430 | 1138 | 0.74 | 1.06 |
+| foundation_seams 4K | L4 | 444 | 1718 | 2175 | 700 | 667 | 1.23 | 2.14 |
+
+- **The mini's file is bound by its hardware encoder**: 192 fps at 1080p and 52 at 4K on every scene, against render ceilings of 533 to 2,782 (1080p) and 145 to 845 (4K). Nothing below the encoder reaches a finished file on the mini until the encoder does (spike D's question).
+- **The L4's 2D frame is bound by the CPU** at 1080p (vertex_form: dispatches skipped 658 fps, about the baseline's 744, against a GPU ceiling of 2,413), and the 3D frame by the GPU at 4K (expr_surface: null sink 275 = one frame replayed 275).
+- **The strip build is the frame's CPU**, and today's pool spends more than it saves: on one core it is 1.7 to 3.0 ms a frame on the mini and 2.7 to 5.6 ms on the L4 (vertex_form, expr_surface), while the pool's workers burn 2.5 to 9.1 core-ms on top of the calling thread. One frame per core (the layer's worker per core) is the cheaper use of the cores.
+
+### 5.2 The layer, one change at a time (W-math)
+
+Frames per second, and in parentheses GPU time per frame in ms (the union of the submissions' GPU intervals over the frames). "Today's shape on the layer" is production's algorithms and frame loop on the new layer; each indented row adds one change to it; "all of them" is every change at once (a worker per core with a one-thread strip pool, packs of 8 frames at 1080p and 2 at 4K, one list in flight per worker, no CPU wait, direct writes, root pointer, target straight into Readback memory).
+
+| Row | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---|---|---|
+| production (FrameRenderer shape: resolve, composite, blocking read, 3 in flight) | 433 | 146 | 425 | 119 |
+| today's shape on the layer (1 thread, 1 frame per list, serialised, CPU wait per frame, copied uploads, bind groups, texture target) | 501 (0.60) | 234 (2.17) | 579 (0.40) | 177 (2.39) |
+|   + root pointer instead of per-frame bind groups | 501 (0.61) | 235 (2.17) | 575 (0.40) | 177 (2.39) |
+|   + direct mapped writes instead of copies | 504 (0.60) | 236 (2.15) | 583 (0.39) | 150 (2.39) |
+|   + lists not serialised | 500 (0.60) | 236 (2.16) | 574 (0.39) | 140 (2.40) |
+|   + no CPU wait per frame | 1101 (0.66) | 385 (2.53) | 1019 (0.45) | 257 (2.39) |
+|   + 8 frames per list | 702 (0.58) | 257 (2.13) | 547 (0.60) | 149 (2.34) |
+|   + a worker per core | 1337 (0.67) | 343 (2.68) | 1799 (0.46) | 378 (2.40) |
+|   + root pointer and target written straight into readback memory | 528 (0.54) | 247 (1.85) | 543 (0.52) | 131 (3.03) |
+| all of them (packs of 8 at 1080p, 2 at 4K) | 1363 (0.53) | 424 (2.12) | 1177 (0.58) | 227 (2.51) |
+| all + fused resolve-to-output (no Y5) | 2499 (0.25) | 928 (0.96) | 1484 (0.32) | 247 (1.26) |
+| all + NV12 output, unfused | 1400 (0.54) | 429 (2.15) | 2023 (0.41) | 571 (1.64) |
+| all + NV12 output, fused | 1867 (0.45) | 561 (1.71) | 2738 (0.22) | 567 (1.20) |
+| all, contraction pinned off | 1375 (0.52) | 429 (2.11) | 1321 (0.59) | 214 (2.64) |
+| all + fused, contraction pinned off | 2503 (0.26) | 925 (0.97) | 1465 (0.32) | 189 (1.44) |
+| reference: production's Tier-0 replay, resolve only, pipelined (pld-tier0-gpu) | 1748 (GPU 0.25) | 1190 (GPU 0.78) | 1421 (GPU 0.13) | 1029 (GPU 0.54) |
+
+CPU per frame (ms; the stages a worker clocks: strip build, recording, submit, delivery; then the whole process):
+
+| CPU ms per frame (strips / record / submit / delivery), process CPU | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---|---|---|
+| production | 0.67 / 0.070 / 0.000 / 0.61; 4.74 | 1.31 / 0.171 / 0.000 / 2.76; 11.55 | 0.50 / 0.068 / 0.000 / 1.23; 7.07 | 0.68 / 0.211 / 0.000 / 5.75; 18.91 |
+| today on the layer | 0.43 / 0.012 / 0.008 / 0.21; 3.09 | 0.67 / 0.014 / 0.009 / 0.66; 5.33 | 0.49 / 0.024 / 0.014 / 0.50; 6.20 | 0.66 / 0.041 / 0.020 / 2.05; 11.24 |
+| all | 1.61 / 0.006 / 0.002 / 0.48; 2.31 | 2.66 / 0.013 / 0.004 / 1.73; 4.76 | 2.46 / 0.012 / 0.003 / 0.64; 3.20 | 4.73 / 0.034 / 0.016 / 4.27; 9.31 |
+| all + fused | 1.77 / 0.005 / 0.002 / 0.25; 2.13 | 2.67 / 0.010 / 0.004 / 0.80; 3.66 | 2.46 / 0.009 / 0.004 / 0.56; 3.12 | 4.54 / 0.026 / 0.014 / 3.91; 8.69 |
+
+
+Frames per second against worker threads, everything else on (one-thread strip pool each):
+
+| Thread sweep (all on) | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---|---|---|
+| 1 | 487 (0.46) | 202 (1.77) | 329 (0.58) | 68 (3.89) |
+| 2 | 797 (0.52) | 291 (1.87) | 641 (0.58) | 140 (3.83) |
+| 4 | 1426 (0.51) | 454 (2.10) | 1179 (0.58) | 150 (4.09) |
+| 8 | 1446 (0.52) | 434 (2.12) | 1395 (0.58) | 144 (4.30) |
+
+What the rows say:
+- **The binding change and direct mapped writes cost nothing and gain nothing measurable** on either machine (within 1%, apart from the L4's 4K rows, which the memcpy of each frame dominates, below). The pushed block and the global table remove bind-group churn that was not a cost at this frame rate; mapped writes save one CPU copy of a few hundred KB a frame. Their value is the interface's simplicity (no layouts, no bind groups, no staging), not speed.
+- **No CPU wait per frame is the largest single gain** on the mini (2.2x at 1080p, 1.6x at 4K) and large on the L4 (1.8x, 1.4x): today's loop leaves the GPU idle while the CPU builds the next frame's strips.
+- **A worker per core is the other large one** (mini 2.7x / 1.5x; L4 3.1x / 2.1x), and it scales to 4 threads on the mini and 8 on the L4 at 1080p. Every frame stays on one core, so the strip pool's overhead (5.1) disappears.
+- **Fusion halves the frame's GPU time** on both machines (mini 0.53 to 0.25 ms at 1080p, 2.12 to 0.96 at 4K; L4 0.58 to 0.32, 2.51 to 1.26) by removing Y5's write and read (16 bytes a pixel each way), and its frames are bit-identical to the unfused chain's (section 4).
+- **Pinning contraction off costs nothing measurable** on the mini (1375 against 1363 fps, 2503 against 2499; 4K the same within 1%) or in the L4's GPU time at 1080p (0.59 against 0.58 ms unfused, 0.316 against 0.316 fused). The L4's 4K fused row with contraction off shows 1.44 against 1.26 ms of GPU time while its frame rate is bound by the frame's memcpy; with no difference at 1080p this is more likely interference than cost, but it was not repeated.
+- **The final bound on the mini** (all changes and fusion): 2,499 fps at 1080p, GPU busy 63% of the wall time and the CPU about half of ten cores, so neither saturates (the remaining limit is frames in flight per worker); 928 fps at 4K, GPU-bound (0.96 of 1.08 ms). Against production's frame loop: 5.8x at 1080p, 6.3x at 4K.
+
+### 5.3 What the L4 taught about a discrete GPU
+
+The "all of them" configuration came out slower on the L4 than a worker per core alone (1,177 against 1,799 fps at 1080p; 227 against 378 at 4K). Kept as measured, because the design had assumed mapped memory is free on the L4, and it is not free in every direction:
+- **Writing the frame straight into host-visible Readback memory slows the kernel**: the GPU writes it across PCIe (GPU time 0.52 against 0.40 ms at 1080p, 3.03 against 2.39 at 4K). On the mini, where memory is unified, the same change saves the copy (0.54 against 0.60, 1.85 against 2.17). Writes by the CPU into the BAR (Stream and Resident in device-local, host-visible memory) are free: direct uploads cost nothing, and Stream moved to system memory costs GPU time (0.43 against 0.39 ms at 1080p, 2.69 against 2.39 at 4K), because the GPU then reads the words across PCIe.
+- **Packs of 8 frames phase by phase raised the GPU time per frame** (0.60 against 0.40 ms at 1080p). A likely mechanism, not established: Y5 at 1080p is 33 MB and fits the L4's 48 MB L2 when the composite follows its own resolve; eight resolves in a row push it to DRAM. Fusion removes Y5 and with it the effect. Packing pays barriers once per pack, but barriers were not this frame's cost.
+- **At 4K the CPU's memcpy of each frame out of Readback memory bounds every row** (delivery 2 to 8 ms a frame per worker, about 33 MB a frame), which is why NV12 output (1.5 bytes a pixel) runs 2.5x the RGBA8 rate there. A consumer on the GPU (the hardware encoder reading the frame in device memory) does not pay it: section 5.4.
+
+### 5.4 Supplementary rows: the frame target in device memory, and no CPU delivery
+
+PENDING (granted for both hosts, running).
 
 ## 6. A package paint: separate kernel or specialised resolve (4.12, "What generality costs")
 
-Built (`spikes/gpulayer/frame/shaders/paint*.slang`): the test paint is a two-octave value noise between two colours (`Grain`, an `IPaint` with `Params` and `eval`). Form (i): a package kernel (its block by value, a table index, no pointer) writes a frame-sized RGBA16Float product rounded with Y5's own half cast, so the store is exact whatever the device's conversion rounding; the resolve reads it where a command's paint is the package paint. Form (ii): the resolve specialised over the paint's type at build time, evaluating it only where a command covers the pixel, with the same rounding. Both on the unfused chain and the fused output. Form (i) equals form (ii) bit for bit, and fused equals unfused for each form, with the paint on every draw (K = 1) and on one draw in 16, as emitted and with contraction pinned off, at 1080p and 4K, on both machines (first harness report). Timings and build cost: PENDING. Untimed `slangc` wall times on the loaded MacBook (load average 230; indicative only): resolve 1.7 s (SPIR-V) and 0.8 s (MSL); resolve specialised over the paint 2.9 s and 1.05 s; the package kernel alone 0.4 s and 0.5 s.
+Built (`spikes/gpulayer/frame/shaders/paint*.slang`): the test paint is a two-octave value noise between two colours (`Grain`, an `IPaint` with `Params` and `eval`), modulated by each draw's colour. Form (i): a package kernel (its block by value, a table index, no pointer) writes a frame-sized RGBA16Float product rounded with Y5's own half cast, so the store is exact whatever the device's conversion rounding; the resolve reads it where a command's paint is the package paint. Form (ii): the resolve specialised over the paint's type at build time, evaluating it only where a command covers the pixel, with the same rounding. Both on the unfused chain and the fused output.
+
+**Bits.** Form (i) equals form (ii) bit for bit, and fused equals unfused for each form, with the paint on every draw and on one draw in 16, as emitted and with contraction pinned off, at 1080p and 4K, on both machines.
+
+**Time** (frames per second, GPU ms per frame in parentheses; every change on, the paint on every draw or on one draw in 16; the L4's frame rates are bound by the frame's memcpy as in 5.3, so read its GPU times):
+
+| Paint row (all + paint) | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---|---|---|
+| no paint, unfused | 1363 (0.53) | 424 (2.12) | 1177 (0.58) | 227 (2.51) |
+| no paint, fused | 2499 (0.25) | 928 (0.96) | 1484 (0.32) | 247 (1.26) |
+| (i) separate kernel, every draw, unfused | 901 (0.82) | 305 (3.04) | 1307 (0.65) | 211 (2.87) |
+| (i) separate kernel, every draw, fused | 1437 (0.57) | 432 (2.20) | 1524 (0.37) | 246 (1.47) |
+| (i) 1 draw in 16, unfused | 1022 (0.77) | 310 (2.99) | 1323 (0.64) | 199 (2.80) |
+| (i) 1 draw in 16, fused | 1431 (0.57) | 431 (2.19) | 1562 (0.37) | 249 (1.47) |
+| (ii) specialised, every draw, unfused | 1306 (0.55) | 420 (2.17) | 1315 (0.59) | 218 (2.50) |
+| (ii) specialised, every draw, fused | 2326 (0.30) | 826 (1.10) | 1560 (0.32) | 269 (1.27) |
+| (ii) 1 draw in 16, unfused | 1372 (0.53) | 428 (2.13) | 1269 (0.59) | 228 (2.47) |
+| (ii) 1 draw in 16, fused | 2394 (0.27) | 873 (1.03) | 1497 (0.32) | 278 (1.26) |
+
+- **Form (ii) costs the fused frame 0 to 20% of its GPU time**: nothing measurable on the L4 (0.316 against 0.316 ms at 1080p, 1.265 against 1.264 at 4K), 7 to 20% on the mini (0.30 against 0.25 ms, 1.10 against 0.96, every draw; less at one draw in 16), where the noise's arithmetic runs inside the resolve per covering command.
+- **Form (i) costs 16% of the fused frame's GPU time on the L4 and 128% on the mini** (0.57 against 0.25 ms at 1080p, 2.20 against 0.96 at 4K), the same whether one draw in 16 or every draw takes the paint: the product is frame-sized (8 bytes a pixel written, then read), so its cost is bandwidth, which the mini has less of. A product cut to the paint's bounds would scale with the paint's area (not built).
+- **What form (ii) costs at build** (pipeline creation with no cache, first in a fresh device): on the L4 the specialised resolve takes 68 ms against 47 ms for the plain one (fused: 68 against 48), and the package kernel alone 11.6 ms; on the mini 1.41 against 0.97 ms for the fused resolve (Metal's own compiled-shader cache probably served these: they are not a cold compile). `slangc` on the MacBook under a load average of about 230 (indicative only): resolve 1.7 s for SPIR-V and 0.8 s for MSL; specialised 2.9 s and 1.05 s; the package kernel alone 0.4 s and 0.5 s. Specialisation also ties the compiled blob to an engine build, which form (i) does not.
+- So, for the design's choice: form (ii) is the fast form by a wide margin on the Apple GPU and costs nothing on the L4; form (i) keeps a package's compiled code independent of the engine at a cost set by memory bandwidth.
 
 ## 7. Package kernels (4.11)
 
