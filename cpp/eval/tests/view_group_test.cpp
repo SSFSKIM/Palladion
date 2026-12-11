@@ -52,12 +52,12 @@ constexpr float kIdentity2[6] = {1, 0, 0, 1, 0, 0};
 
 /// A package with a view group (a Group under the root) holding view_content, its camera set by `camera`.
 std::unique_ptr<Built> camera_scene(const Camera& camera, ViewContent* content = nullptr,
-                                    std::uint32_t* mark_out = nullptr) {
+                                    std::uint32_t* mark_out = nullptr, bool morph = true) {
   Package s;
   const std::uint32_t mark = s.group();
   s.pkg->composition->nodes[mark]->key = "view";
   s.pkg->composition->view_group = mark;
-  ViewContent c = view_content(s, mark, mark);
+  ViewContent c = view_content(s, mark, mark, morph);
   // Two dots under the group placed by World reads of the moving path, one framed at the group and
   // one below it (at the path's own group): framed reads that cross into the group's content.
   for (const std::uint32_t frame : {mark, c.holder}) {
