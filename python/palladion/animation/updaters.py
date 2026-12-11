@@ -287,11 +287,28 @@ def _takes_dt(fn) -> bool:
 
 def _call_now(handle, fn) -> None:
     """Manim's call of an updater at the line (`call_updater`, `resume_updating`): run on
-    the handle itself, a base edit, with a zero step."""
-    if _takes_dt(fn):
-        fn(handle, 0)
-    else:
-        fn(handle)
+    the handle itself, a base edit, with a zero step, made before time runs. Every read
+    it makes is the value authored at that line (`Node.base`), as Manim's call reads it,
+    so what it writes is a constant wherever those are (a base that already follows an
+    expression stays that expression)."""
+    from palladion.core.nodes import Node
+
+    real = Node.read
+
+    def authored(node, prop, component=0, *, captured=False):
+        b = node.base(prop)
+        if type(b).__name__ == "FromCurrent":  # no authored value: the engine's
+            return real(node, prop, component, captured=captured)
+        return b if node._prop(prop).components == 1 else b[component]
+
+    Node.read = authored
+    try:
+        if _takes_dt(fn):
+            fn(handle, 0)
+        else:
+            fn(handle)
+    finally:
+        Node.read = real
 
 
 def _checked(fn, index, what: str):

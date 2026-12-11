@@ -63,6 +63,19 @@ def test_call_updater_runs_it_now_as_a_base_edit(emitting) -> None:
     assert tuple(e.get_center()) == (0.0, 0.0, 0.0)
 
 
+def test_call_updater_reads_every_value_as_authored_at_its_line(emitting) -> None:
+    """Manim's call at the line reads the tracker's value there, a number: the base it
+    writes does not follow the tracker afterwards."""
+    from palladion import ValueTracker
+
+    tr = ValueTracker(1.0)
+    d = Dot()
+    d.add_updater(lambda m: m.move_to(C.RIGHT * tr.get_value()), call_updater=True)
+    from palladion.expr import Expr
+
+    assert not any(isinstance(v, Expr) for v in d.get_center()) and tuple(d.get_center()) == (1.0, 0.0, 0.0)
+
+
 def test_resume_updating_runs_the_attached_updaters_once_with_a_zero_step(emitting) -> None:
     d = Dot()
     d.add_updater(lambda m: m.set_x(3.0))

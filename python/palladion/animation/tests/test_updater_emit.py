@@ -224,6 +224,20 @@ def test_a_first_write_shows_one_frame_after_the_attachment(emitting, pld_ir, tm
     assert x(ev, "d", 0) == 0.0 and x(ev, "d", 1) == pytest.approx(3.0)
 
 
+def test_a_value_set_by_call_updater_holds_through_a_frozen_play(suspending, pld_ir, tmp_path):
+    """The call at the line wrote a number: while a group's play freezes the object and the
+    tracker it read moves, the object stays where the call put it."""
+    tr = ValueTracker(1.0)
+    tr.node.key = "tr"
+    d = dot("d")
+    d.add_updater(lambda m: m.move_to(C.RIGHT * tr.get_value()), call_updater=True)
+    play = Parallel(tr.animate(rate_func=lambda p: p).set_value(4.0), AnimationGroup(Indicate(d)))
+    ev = golden.Evaluated(pld_ir, scene(tr, d, timeline=Sequential(play)), tmp_path)
+    assert ev.prop("tr", "value", 5)[0] > 1.0
+    centre = [(p.min() + p.max()) / 2 for p in (ev.points("d", k)[:, 0] for k in range(0, 11))]
+    assert centre == pytest.approx([1.0] * 11, abs=1e-9)
+
+
 def test_a_views_refusal_names_the_updaters_call(emitting):
     sq = Square(0.5)
 
@@ -576,17 +590,9 @@ def _manim_rows(run: dict, member: int = 0) -> tuple:
 
 # Held within each play, through the double of V3's read: each case's watched object's steps
 # frame to frame (Manim's first frame of a play steps by zero, so values within a play may
-# stand a whole number of steps apart) and its opacity at every frame. The two live cases
-# whose follower is set once at its line (`call_updater=True`) make its base follow the
-# tracker, and the compile's hold of a followed property under a suspension overlaps the
-# step clip: they wait on V3 (`follows`).
-_FOLLOWS = {HEAD_ONE[0], HEAD_ONE[3]}
-
-
+# stand a whole number of steps apart) and its opacity at every frame.
 def _golden_case(name):
-    marks = [pending("follows", "the compile's hold of a followed property under a suspension")] \
-        if name in _FOLLOWS else []
-    return pytest.param(name, marks=marks, id=name[:60])
+    return pytest.param(name, id=name[:60])
 
 
 @pytest.mark.parametrize("name", [_golden_case(n) for n in HEAD_ONE])
