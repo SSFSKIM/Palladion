@@ -181,4 +181,47 @@ TEST(JobsGpu, ATier1PackageRendersAndKnownPixelsPickTheirNodes) {
   EXPECT_EQ(r->picked()->Get(0)->line(), dt::kSurface.line);
 }
 
+// The render manifest's "tier1" (palladion frame's: whether the frame ran the 3D pass): on every line when no frame
+// can come from the cache, false for a 2D-only frame and true for one with Tier-1 content, and absent when the cache
+// could serve a frame, so the manifest stays fixed by the request.
+TEST(JobsGpu, TheRenderManifestClassesEachFrameWhenNoneCanComeFromTheCache) {
+  if (!have_device()) GTEST_SKIP();
+  namespace dt = palladion::render::delegate::test;
+  Daemon daemon;
+  auto manifest = [&](const fs::path& pkg, const std::string& hash, const char* name, bool entity, bool cache) {
+    const fs::path out = daemon.dir / name;
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 64, 36),
+                                          out.c_str(), nullptr, false, entity, hash.c_str(), cache));
+    const auto* r = daemon.call<W::RenderReply>("render", b);
+    EXPECT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    std::ifstream in(out / "frames.json", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+  };
+  auto count = [](const std::string& text, const std::string& what) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+    return n;
+  };
+  const fs::path square = daemon.dir / "square.pldn", tier1 = daemon.dir / "tier1.pldn";
+  const std::string square_hash = write_package(square, sliding_square(3));
+  const std::string tier1_hash = write_package(tier1, dt::tier1_package());
+  // No cache root here, so no frame can come from the cache, entity ids or not.
+  for (bool entity : {false, true}) {
+    SCOPED_TRACE(entity ? "entity" : "no entity");
+    const std::string a = manifest(square, square_hash, entity ? "sq-e" : "sq", entity, true);
+    EXPECT_EQ(count(a, "\"tier1\": false"), 3u) << a;
+    EXPECT_EQ(count(a, "\"tier1\": true"), 0u) << a;
+    const std::string b = manifest(tier1, tier1_hash, entity ? "t1-e" : "t1", entity, true);
+    EXPECT_EQ(count(b, "\"tier1\": true"), 2u) << b;
+    EXPECT_EQ(count(b, "\"tier1\": false"), 0u) << b;
+  }
+  // With a cache root and the cache on, a frame may come from it: no line carries the field; entity ids are never
+  // served from the cache, so with them every line does.
+  daemon.roots.cache = daemon.dir / "cache";
+  EXPECT_EQ(count(manifest(tier1, tier1_hash, "cached", false, true), "\"tier1\""), 0u);
+  EXPECT_EQ(count(manifest(tier1, tier1_hash, "cached-e", true, true), "\"tier1\": true"), 2u);
+  EXPECT_EQ(count(manifest(tier1, tier1_hash, "nocache", false, false), "\"tier1\": true"), 2u);
+}
+
 }  // namespace

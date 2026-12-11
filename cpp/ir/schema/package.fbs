@@ -620,16 +620,18 @@ table Avoid {
   /// StrokeScale it inherits) where a stroke may draw; a node with no drawing of its own
   /// by what is drawn beneath it, each part at the instants its own node may be visible.
   obstacles:[uint] (id: 1);
-  /// The margin, in frame units: finite and positive. A candidate is clear only where
-  /// the node's box keeps at least this distance from every obstacle's inflated
-  /// footprint at every instant at which both may be visible. Two build hosts choose
-  /// alike when only +, -, * and / enter anything the choice reads: the geometry it
-  /// compares, the presence of the node and of each obstacle, and the predicates that
-  /// select either (tweens, layout origins and travels, constant transforms, and
-  /// comparisons of such values). Elsewhere they may choose differently: a libm function
-  /// (a turn, an expression's sin or exp, a function curve's samples) may differ between
-  /// hosts in its last bit, and a gap near this margin, or a presence or a selection
-  /// that compares such a value, can turn on that bit.
+  /// The margin, in the coordinates of the composition's view group
+  /// (Composition.view_group: scene units, the group's own transform not applied) when
+  /// the node is under it, and in frame units otherwise: finite and positive. A
+  /// candidate is clear only where the node's box keeps at least this distance from
+  /// every obstacle's inflated footprint at every instant at which both may be visible.
+  /// Two build hosts choose alike when only +, -, * and / enter anything the choice
+  /// reads: the geometry it compares, the presence of the node and of each obstacle, and
+  /// the predicates that select either (tweens, layout origins and travels, constant
+  /// transforms, and comparisons of such values). Elsewhere they may choose differently:
+  /// a libm function (a turn, an expression's sin or exp, a function curve's samples)
+  /// may differ between hosts in its last bit, and a gap near this margin, or a presence
+  /// or a selection that compares such a value, can turn on that bit.
   clearance:double (id: 2);
 }
 
@@ -882,18 +884,18 @@ table Composition {
   /// none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
   /// a Group, when it or an ancestor is not Screen content, when it, or a node that holds
   /// it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
-  /// a layout box or travel, and when anything under it is not Screen content, is of a kind
-  /// other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
-  /// has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
-  /// under it or holds it; and when a Morph is on the other side of it from its source or
-  /// its target (the three all under it, or none of them), or its source or its target
-  /// holds it (the Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds
-  /// it, has a Rotation other than the constant identity: the camera turns its content in
-  /// the frame's plane, by Angle. So is
-  /// a World, AnchorBox or PointsBox read of it or of anything
-  /// under it whose frame (Read.frame) is none or an ancestor of the view group: such a
-  /// read would carry the camera. So is an AnchorBox or PointsBox read of a node that
-  /// holds it, whatever its frame: the box takes in the camera's content.
+  /// a layout box or travel, and when anything under it is not Screen content, or is of a
+  /// kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
+  /// GridContainer; and when a node placed by avoidance holds it, or is not on the same
+  /// side of it as an obstacle it names (both under it, or neither under it nor holding
+  /// it); and when a Morph is on the other side of it from its source or its target (the
+  /// three all under it, or none of them), or its source or its target holds it (the
+  /// Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds it, has a
+  /// Rotation other than the constant identity: the camera turns its content in the
+  /// frame's plane, by Angle. So is a World, AnchorBox or PointsBox read of it or of
+  /// anything under it whose frame (Read.frame) is none or an ancestor of the view group:
+  /// such a read would carry the camera. So is an AnchorBox or PointsBox read of a node
+  /// that holds it, whatever its frame: the box takes in the camera's content.
   view_group:uint = 4294967295 (id: 11);
 }
 

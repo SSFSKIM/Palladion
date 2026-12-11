@@ -36,6 +36,10 @@ namespace palladion::eval {
 inline constexpr std::size_t kLatticeMaxDraws = 4;      // a Grid's; an axis line is one
 inline constexpr std::int64_t kLatticeMaxLines = 4096;  // per draw
 inline constexpr double kLatticeMargin = 1.0 / 8;       // of the frame's height, on every side
+// |a line's index| and |its rank| at most this, so the widest range's count hi - lo + 1 is
+// at most 2^62 + 1 and every difference the stride and the draw loops take fits in int64
+// (an index past it is clamped to it)
+inline constexpr std::int64_t kLatticeIndexLimit = std::int64_t(1) << 61;
 
 /// The source's constants, as the evaluator reads them.
 struct LatticeSpec {
@@ -73,6 +77,11 @@ EvaluatedPath lattice_read_path(const LatticeSpec& s);
 /// (an unbounded node is background: placement and avoidance treat it so, never as an
 /// obstacle).
 Bounds lattice_local_bounds(const LatticeSpec& s);
+
+/// The stride (a power of 2) that thins a draw's ranks [lo, hi], each within
+/// ±kLatticeIndexLimit: the least that leaves at most kLatticeMaxLines of its multiples in
+/// [lo, hi].
+std::int64_t lattice_stride(std::int64_t lo, std::int64_t hi);
 
 /// One stroke draw: lines in the node's local units, and the weight its width and alpha
 /// take (1, or w for the finer level).

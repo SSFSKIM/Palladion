@@ -33,12 +33,16 @@ unevenly and never turns it. A stretch (`stretch`, `stretch_to_fit_*`, and Manim
 `camera.frame_width = w`, which stretches): the zoom is one number. A size that follows a value
 (Manim's frame updater that sets its width from a tracker). Manim's per-frame and saved-state
 methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the frame's own
-form. `clear_updaters`: a camera that follows a value follows it for the whole scene.
+form. `clear_updaters` after an updater whose centre follows a value: the camera follows it
+for the whole scene (with nothing that follows, the call does nothing).
 
 **A frame updater** (`frame.add_updater(fn)`, `fn` without `dt`) is read once, at its line:
 what it sets is recorded. A centre is the frame's (a camera that follows the value, from the
 scene's start, where the centre is an expression of one: the pinned Manim's starts following
-at the updater's line); a size that follows a value is refused, its remedy an animation of the
+at the updater's line). `m.move_to(dot)` records the dot's live centre, so the camera follows
+the dot; `m.move_to(dot.get_center())` records the number `get_center()` returns at the line,
+so the camera stays where the dot was (Manim's calls it every frame and follows): write
+`m.move_to(dot)` or `dot.live.get_center()`. A size that follows a value is refused, its remedy an animation of the
 frame over the span in which the value changes. `scene.add(frame)` and `scene.remove(frame)`
 do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
 
@@ -201,6 +205,8 @@ class CameraFrame:
 
     # -- stated values --------------------------------------------------------------------
     def _place(self, center=None, height=None) -> CameraFrame:
+        if center is not None and not (_is_expr(center[0]) or _is_expr(center[1])):
+            self._updater_follows = False  # a centre of numbers ends what an updater followed
         V.set_frame(self._scene, center=center, height=height)
         return self
 
@@ -293,6 +299,8 @@ class CameraFrame:
             height = _number(height[1], height[0]) / (self._aspect() if height[0] == "width" else 1.0)
         if center is not None or height is not None:
             self._place(center=center, height=height)
+        if center is not None:  # what `clear_updaters` would stop: a centre that follows a value
+            self._updater_follows = _is_expr(center[0]) or _is_expr(center[1])
         return self
 
     def save_state(self, *args, **kwargs):
@@ -302,6 +310,10 @@ class CameraFrame:
         _saved_state()
 
     def clear_updaters(self, recursive: bool = True) -> CameraFrame:
+        """Refused while an updater's centre follows a value; otherwise nothing follows, and
+        there is nothing to stop."""
+        if not self.__dict__.get("_updater_follows"):
+            return self
         raise NotImplementedError(
             "camera.frame.clear_updaters: a camera that follows a value (its updater, read once) follows it for the "
             "whole scene, so there is no instant at which it stops. Drop the call, and the camera follows its value "
@@ -350,7 +362,11 @@ class _Recorder:
         if aligned_edge is not None or coor_mask is not None:
             raise NotImplementedError("camera.frame.move_to centres the frame on the point: drop aligned_edge and "
                                       "coor_mask")
-        self._center = _center_of(point_or_mobject)
+        from palladion.mobject.handle import Mobject
+
+        # a mobject: its centre at each instant, as Manim's updater reads it every frame
+        target = point_or_mobject.live.get_center() if isinstance(point_or_mobject, Mobject) else point_or_mobject
+        self._center = _center_of(target)
         return self
 
     def shift(self, *vectors) -> _Recorder:

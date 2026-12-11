@@ -27,7 +27,8 @@ draws Manim's lines, cut where Manim's stop, as `NumberPlane(x_range=(-64/9, 64/
 y_range=(-4, 4, 1))` does, at any camera, and finer levels strictly inside them.
 
 **Refused (`PLANE_LINES_END_IN_VIEW`):** a plane with no ranges, left at the identity, in
-its fixed form for a cause below (but `Scene(plane_lines="manim")`), in a scene with a
+its fixed form for a cause below, seen at construction or at the compile (but
+`NumberPlane(lines="manim")` and `Scene(plane_lines="manim")`), in a scene with a
 camera call (`view.camera_written`: a frame set, even once, or a frame change played).
 Its lines would stop at Manim's box where the lattice form runs on, and which one the
 author sees would turn on the cause. The remedy is ranges: a ranged plane draws the same
@@ -160,12 +161,12 @@ class _Lattice(Mobject):
 
     def _affine_own(self, func, L, about) -> None:
         if L is None:
-            self._unheld = "a map that is not linear (a warp of the plane's points)"
+            self._unheld = "a map that is not linear: a warp of the plane's points"
             return
         try:
             super()._affine_own(func, L, about)
         except (TypeError, ValueError, NotImplementedError) as e:
-            self._unheld = f"an edit its transform cannot hold ({e})"
+            self._unheld = f"an edit its transform cannot hold: {e}"
 
     def _reveal(self, start, end) -> list:
         return []  # never a drawn member of a reveal: the fixed lines are (the module's docstring)
@@ -351,6 +352,8 @@ class NumberPlane(Axes):
         the axes were placed), each beside its fixed lines; none where a static cause holds."""
         self._no_lattice = self._static_cause()
         if self._no_lattice is not None:
+            if self._follows_view and len(self.background_lines):  # where `_placed` finds line 0 unmoved
+                self._made_line0 = _line_ends(self.background_lines[0])
             return {}
         theme = current_theme()
         stroke = dict(join=theme.line_join, cap=theme.line_cap, miter_limit=theme.miter_limit)
@@ -441,7 +444,9 @@ class NumberPlane(Axes):
         two forms' visibility: the fixed lines and the lattice nodes each hidden in the
         other's form (V3's `_settle_form` contract: base visibility of nodes the plane holds)."""
         lats = self.__dict__.get("_lattices") or {}
-        if not lats:
+        if not lats:  # a cause seen at construction: the fixed form, and nothing to choose
+            if self._no_lattice is not None:
+                self._refuse_lines_end_in_view(compiler, self._no_lattice)
             return
         if self._follows_view and self._placed():  # Manim's default ranges bound it
             for lat in lats.values():
@@ -459,10 +464,21 @@ class NumberPlane(Axes):
     def _placed(self) -> bool:
         """Whether the plane, or a node that holds it, is ever off the constant identity: a
         transform value other than the default stated on a lattice node or any node above
-        it, or a clip of one (the plane's own animations write its members' clips)."""
+        it, or a clip of one (the plane's own animations write its members' clips). With no
+        lattice node, line 0 stands for them, and its points moved since construction (an
+        edit of the plane moves its lines' points) place it too."""
+        starts = [lat.node for lat in self._lattices.values()]
+        if not starts:
+            line0 = self.background_lines[0] if len(self.background_lines) else None
+            ends = None if line0 is None else _line_ends(line0)
+            made = self.__dict__.get("_made_line0")
+            if ends is None or made is None or not np.allclose(
+                    ends, made, rtol=0, atol=1e-9 * max(1.0, float(np.max(np.abs(made))))):
+                return True
+            starts = [line0.node]
         seen: set[int] = set()
-        for lat in self._lattices.values():
-            n = lat.node
+        for start in starts:
+            n = start
             while n is not None and id(n) not in seen:
                 seen.add(id(n))
                 for name, default in _IDENTITY.items():
@@ -477,20 +493,23 @@ class NumberPlane(Axes):
 
     def _refuse_lines_end_in_view(self, compiler, cause: str) -> None:
         """PLANE_LINES_END_IN_VIEW: a plane with no ranges left at the identity, in its
-        fixed form for `cause`, in a scene with a camera call (the module's docstring)."""
+        fixed form for `cause` (seen at construction or at the compile), in a scene with a
+        camera call (the module's docstring)."""
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.timeline.view import camera_written
 
-        if not self._lattices["grid"].node.follows_view or cause == 'Scene(plane_lines="manim")' \
-                or not camera_written(compiler.s):
+        if self._lattices:
+            follows = self._lattices["grid"].node.follows_view  # `_settle_form` ended it if placed
+        else:
+            follows = self._follows_view and cause != 'NumberPlane(lines="manim")' \
+                and getattr(compiler.s, "plane_lines", "lattice") != "manim" and not self._placed()
+        if not follows or cause == 'Scene(plane_lines="manim")' or not camera_written(compiler.s):
             return
-        theme = current_theme()
         raise DiagnosticError(
             "PLANE_LINES_END_IN_VIEW",
-            f"NumberPlane: a plane with no ranges follows the camera's view with lines without end, and {cause} draws "
-            f"it with Manim's fixed lines instead, which stop at x ±{theme.frame_x_radius:.3g} and y "
-            f"±{theme.frame_y_radius:.3g}, and the scene has a camera call, so the two pictures can differ: give the "
-            "plane x_range and y_range.", *self.node.site)
+            f"NumberPlane: a plane with no ranges runs on without end under the camera, but here it draws as Manim's "
+            f"fixed lines ({cause}), which have ends, and the scene has a camera call, so its lines can end inside the "
+            "view: give the plane x_range and y_range.", *self.node.site)
 
     def _fixed_cause(self, compiler) -> str | None:
         """Why the compiled scene draws the fixed lines, or None (the module's docstring)."""
@@ -518,7 +537,7 @@ class NumberPlane(Axes):
             got = np.concatenate(got)
             scale = max(1.0, float(np.max(np.abs(ends))))
             if got.shape != ends.shape or not np.allclose(got, ends, rtol=0, atol=1e-9 * scale):
-                return "a line is not where its lattice line is (an edit of a line's points)"
+                return "a line is not where its lattice line is: an edit of a line's points"
         for t in lines:
             if any(c.kind == "warp" for c in t.node.clips()):
                 return "a warp clip on a line"
@@ -526,7 +545,7 @@ class NumberPlane(Axes):
             first = lat._twins[0].node
             for name in _STROKE:
                 if first.clips(name):
-                    return f"a clip on the lines' {name} (the lattice draws the stroke its lines state)"
+                    return f"a clip on the lines' {name}: the lattice draws the stroke its lines state"
             for t in lat._twins:
                 for name in _MOVE:  # what moves a line moves its lattice node: the plane's own edits
                     if _spans(t.node.clips(name)) != _spans(lat.node.clips(name)):

@@ -11,8 +11,8 @@ node that holds the group; (c) under the group only groups, trackers and Screen 
 nothing placed by avoidance; (d) the group and its holders are not laid out; (e) a Morph
 and both its endpoints on one side of the group, no endpoint holding it; (f) no Rotation on
 the group or a holder but the constant identity. Layout containers under the group (c, d)
-arrive with `V8`'s Head 2: those scenes are strict xfails here, and the SDK refuses nothing
-for them.
+are `V8`'s Flex and Grid: their scenes here build and draw what the scene with no camera
+draws, as the others do.
 
 Each case also names the read sites it reaches (`SITES`), recorded as it builds, so the
 audit's claim that a site is covered rests on the site having run."""
@@ -421,8 +421,6 @@ def test_the_engine_refuses_an_unframed_read_of_camera_content(pld_ir, monkeypat
 
 
 # -- layout under the camera: V8's Head 2 --------------------------------------------------
-@pytest.mark.xfail(strict=True, reason="V8's Head 2: layout containers and their items under the view group (V1 rules "
-                                       "c and d refuse them until then; the SDK adds no refusal)")
 @pytest.mark.parametrize("kind", ["Flex", "Grid"])
 def test_a_layout_container_under_a_moved_camera_builds(pld_ir, kind) -> None:
     s = TL.Scene(fps=FPS)

@@ -251,6 +251,59 @@ TEST(LatticeDraws, BoundedForExtremeInputs) {
   }
 }
 
+/// The multiples of `stride` in [lo, hi], counted where nothing overflows.
+__int128 multiples(std::int64_t lo, std::int64_t hi, std::int64_t stride) {
+  auto fl = [](__int128 a, __int128 b) { return a / b - (a % b != 0 && a < 0 ? 1 : 0); };
+  return fl(hi, stride) + fl(-__int128(lo), stride) + 1;  // floor(hi / s) - ceil(lo / s) + 1
+}
+
+TEST(LatticeDraws, TheStrideBringsEveryRankRangeUnderTheCapWithNoOverflow) {
+  const std::int64_t L = kLatticeIndexLimit, cap = kLatticeMaxLines;
+  const std::vector<std::array<std::int64_t, 2>> ranges{
+      {-L, L}, {-L, 0}, {0, L}, {-L, -L + 5000}, {L - 4096, L}, {L - 4095, L}, {-1, 1}, {0, 0}, {-L + 1, L - 1}};
+  for (const auto& [lo, hi] : ranges) {
+    const std::int64_t stride = lattice_stride(lo, hi);
+    ASSERT_GT(stride, 0) << lo << " " << hi;
+    EXPECT_EQ(stride & (stride - 1), 0) << lo << " " << hi;  // a power of 2
+    EXPECT_TRUE(multiples(lo, hi, stride) <= cap) << lo << " " << hi << ": " << double(multiples(lo, hi, stride));
+    if (stride > 1) EXPECT_TRUE(multiples(lo, hi, stride / 2) > cap) << lo << " " << hi;  // the least
+  }
+}
+
+TEST(LatticeDraws, BoundedWhereTheBoxsIndicesReachTheLimit) {
+  // Every draw's ranks lie within the index limit, so a stride that bounds the widest such
+  // range bounds every draw; asserted first, so a failure here ends the test before a draw.
+  const std::int64_t widest = lattice_stride(-kLatticeIndexLimit, kLatticeIndexLimit);
+  ASSERT_TRUE(multiples(-kLatticeIndexLimit, kLatticeIndexLimit, widest) <= kLatticeMaxLines) << widest;
+  auto bounded = [](const LatticeSpec& s, const Mat4& w, double z, const std::string& at) {
+    const auto ds = lattice_draws(s, w, z, kFrame);
+    EXPECT_LE(ds.size(), kLatticeMaxDraws) << at;
+    for (const LatticeDraw& d : ds) {
+      EXPECT_FALSE(d.path.verbs.empty()) << at;
+      EXPECT_LE(std::int64_t(d.path.verbs.size() / 2), kLatticeMaxLines) << at;
+      EXPECT_TRUE(std::all_of(d.path.points.begin(), d.path.points.end(), [](double v) { return std::isfinite(v); })) << at;
+    }
+    return ds.size();
+  };
+  // a rangeless plane under frame.set(height=1e35): z = 8 / 1e35, every level coarser than
+  // the box's indices span
+  EXPECT_GT(bounded(plane_a(), view(8e-35), 8e-35, "height 1e35"), 0u);
+  // a following lattice under a group scaled 1e-20, the view at 1x
+  Mat4 g = view(1);
+  g[0] = g[5] = 1e-20;
+  EXPECT_GT(bounded(plane_a(), g, 1, "group 1e-20"), 0u);
+  // every decade from 1 down to 1e-300, as the group's scale and as the view's
+  for (int e = 0; e <= 300; ++e) {
+    const double v = std::pow(10.0, -e);
+    Mat4 w = view(1);
+    w[0] = w[5] = v;
+    for (const LatticeSpec& s : {plane_a(), plane_b()}) {
+      bounded(s, w, 1, "group 1e-" + std::to_string(e));
+      bounded(s, view(v), v, "view 1e-" + std::to_string(e));
+    }
+  }
+}
+
 TEST(LatticeDraws, RankOneDrawsTheLineItsLinesFallOn) {
   Mat4 w = view(1);
   w[0] = w[1] = w[4] = w[5] = 1;  // (1, 1; 1, 1)

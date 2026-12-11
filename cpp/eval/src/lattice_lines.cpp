@@ -12,7 +12,7 @@ namespace S = schema;
 namespace {
 
 constexpr double kExact = 0x1p53;              // a level exists while the ratios' product is at most this
-constexpr std::int64_t kIndexLimit = 1LL << 62;  // a line's index, held well inside int64
+constexpr std::int64_t kIndexLimit = kLatticeIndexLimit;
 constexpr double inf = std::numeric_limits<double>::infinity();
 
 std::int64_t floor_div(std::int64_t a, std::int64_t b) {  // b > 0
@@ -138,8 +138,7 @@ EvaluatedPath family_draw(const LatticeSpec& s, int f, Spacing l, std::uint32_t 
     rlo = rank(klo);
     rhi = rank(khi);
   }
-  std::int64_t stride = 1;
-  while (floor_div(rhi, stride) - ceil_div(rlo, stride) + 1 > kLatticeMaxLines) stride *= 2;
+  const std::int64_t stride = lattice_stride(rlo, rhi);
   auto line = [&](std::int64_t rho) {
     const std::int64_t k = index(rho);
     if (!exists(s, f, k, l)) return;
@@ -154,6 +153,14 @@ EvaluatedPath family_draw(const LatticeSpec& s, int f, Spacing l, std::uint32_t 
 }
 
 }  // namespace
+
+std::int64_t lattice_stride(std::int64_t lo, std::int64_t hi) {
+  // |lo|, |hi| <= kLatticeIndexLimit = 2^61: the count below is at most 2^62 + 1 (no
+  // overflow), and the stride stops by 2^51, where at most 2^11 + 1 multiples remain
+  std::int64_t stride = 1;
+  while (floor_div(hi, stride) - ceil_div(lo, stride) + 1 > kLatticeMaxLines) stride *= 2;
+  return stride;
+}
 
 LatticeSpec lattice_spec(const S::LatticeLines& src, std::string& why) {
   LatticeSpec s;
