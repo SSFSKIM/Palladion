@@ -868,6 +868,40 @@ def test_a_write_reading_kept_state_follows_it_through_its_span(keep, suspending
         assert x(ev, "d", k) == pytest.approx(0.2 * k, abs=1e-9)  # f(st), st = 0.1 a frame; g(n), n = k
 
 
+def test_a_follower_and_a_stepper_attached_after_a_return_build(suspending, placed, steps):
+    """Each write is its own updater's: `follow` (attached at the start) is a follower,
+    emitted whole and never refused across the return; `stepper`, attached after the return,
+    makes the property it shares with `follow` advance, so that write is cut to its window."""
+    def follow(m):
+        m.set_x(1.0)
+
+    def stepper(m, dt):
+        m.shift(C.UP * dt)
+
+    d = dot("d")
+    d.add_updater(follow)
+    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), AddUpdater(d, stepper),
+                                 Wait(0.5))).to_wire()
+    assert sorted(p for s_, p in zip(steps, placed, strict=True) if s_[0] is d.node) == [(0, 3), (3, Fraction(7, 2))]
+
+
+def test_a_dt_updater_writing_a_second_property_of_a_touched_view_is_cut(suspending, placed, steps):
+    """`width` reads the frame period on a view `follow` touched first: its write is its own,
+    stateful, and cut to the lists, while `follow`'s stays whole."""
+    def follow(m):
+        m.set_x(1.0)
+
+    def width(m, dt):
+        m.set_stroke(width=dt * 20)
+
+    d = dot("d")
+    d.add_updater(follow)
+    d.add_updater(width)
+    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+    assert _clip(steps, d.node, placed, "stroke_width") == (0, Fraction(3, 2))
+    assert _clip(steps, d.node, placed) == (0, 2)
+
+
 @pending("on_lists")
 def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
     d = dot("d")

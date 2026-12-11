@@ -858,6 +858,8 @@ def _run(fns, handle, dt, split, inject) -> tuple:
             else:
                 g(arg)
             _refuse_reached(handle, before, fn)
+            if len(fns) > 1:
+                _credit(arg_family, cap_family, fn, capture.credits)
     except Exception as e:
         _as_written(e, fns, (arg_family, cap_family))
         raise
@@ -933,8 +935,9 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
             calls = _calls_on(fam, v)
             for ch in changes:
                 key = (id(ch.node), ch.prop)
+                first, grower = capture.credits.get((id(fam), *key), (None, None))
                 w = Write(ch.node, ch.prop, v._real, ch, path, False, [line for _, line, _ in calls],
-                          origin=next((fn for *_, fn in calls if fn is not None), None))
+                          origin=grower or first or next((fn for *_, fn in calls if fn is not None), None))
                 w.growing = _growing(w)
                 w.incremental = any(w.growing)
                 if key in writes:
@@ -942,6 +945,22 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
                     continue
                 writes[key] = w
     return Trace(writes, both, log)
+
+
+def _credit(arg_family, cap_family, fn, credits: dict) -> None:
+    """After `fn`, one of several updaters traced together, has run: each property written
+    so far is credited to its updater. A property two updaters write in one call is
+    credited to the first whose write makes it advance from its own old value (it carries
+    the state membership cuts it to, `_shown`), else to the first that wrote it."""
+    chain = arg_family.builder
+    for fam in {id(f): f for f in (arg_family, cap_family)}.values():
+        for v, changes in _changes_of(fam, chain):
+            for ch in changes:
+                key = (id(fam), id(ch.node), ch.prop)
+                first, grower = credits.get(key, (None, None))
+                if grower is None and any(_growing(Write(ch.node, ch.prop, v._real, ch, None, False))):
+                    grower = fn
+                credits[key] = (first or fn, grower)
 
 
 def _growing(w: Write) -> tuple:
@@ -1090,6 +1109,7 @@ class _Capture:
         self.forked: set = set()  # places a play that copies the object clones (`trace`)
         self.owners: dict = {}  # place -> the object it is kept on (messages)
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
+        self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
