@@ -99,7 +99,7 @@ struct Gpu::Impl {
                                  : o.compose == 2 ? "g2_compose_tg"
                                  : o.compose == 3 ? "g2_compose_s"
                                                   : "g2_compose");
-    if (o.compose == 3) k_compose_c = dev.kernel(fine, (o.knob & 0x100000u) ? "g2_compose_c32" : "g2_compose_c");
+    if (o.compose == 3) k_compose_c = dev.kernel(fine, "g2_compose_c32");
     upload_resident(ps);
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max<uint32_t>(opt.slots, 1));

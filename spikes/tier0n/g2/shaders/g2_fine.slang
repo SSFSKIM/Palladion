@@ -1340,7 +1340,7 @@ void g2_compose_tg(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_t
 // ---------------------------------------------------------------- the composite-only entry, split by pixel form
 // The same composite as KPix, in two kernels that write disjoint pixels: g2_compose_s composites every simple pixel
 // of every tile with no fragment state (a small register file, no divergence into the fragment path), and
-// g2_compose_c only the tiles with complex pixels, those pixels compacted onto consecutive lanes (one pixel a lane),
+// g2_compose_c32 only the tiles with complex pixels, those pixels compacted onto consecutive lanes (one pixel a lane),
 // so a subgroup runs the fragment path for up to 32 complex pixels instead of the few its two rows hold.
 struct KPixS {  // a simple pixel (a complex one only walks, and writes nothing)
   uint4 sc;
@@ -1404,9 +1404,6 @@ void write_pixel(uint p, uint4 c, float4 tr) {
     gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
   }
 }
-
-groupshared uint cList[256];  // g2_compose_c: the tile's complex pixels, in pixel order
-groupshared uint cCount;
 
 // the composite-only entry's checks and this frame's draw per entry (compose_tile's); false: the group stops (an
 // error flagged when `flag`)
@@ -1492,62 +1489,11 @@ void g2_compose_s(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   if (inframe && !k.skip) write_pixel(p, k.sc, k.tr);
 }
 
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void g2_compose_c(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
-  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
-  const uint t = gid.x, tx = t % TX, ty = t / TX;
-  {  // tiles without complex pixels are g2_compose_s's alone (it also flags every error)
-    const uint rb = rbank() < 2u ? rbank() : 0u;
-    const uint r0 = gWork[kci_at(rb, t, 0u)];
-    if (rbank() >= 2u || r0 == 0u || r0 == 0xFFFFFFFFu || r0 >= regCap(R_KC)) return;
-    if ((gWork[kcw(r0)] & 0x10000u) == 0u) return;
-    uint any = 0u;
-    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) any |= gWork[kcw(r0 + 1u + k)];
-    if (any == 0u) return;
-  }
-  uint r;
-  if (!compose_begin(t, lid, false, r)) return;
-  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
-  const uint e0 = r + 9u, tab0 = e0 + n;
-  // compaction: the complex pixels' ranks (pixel order), then one a lane
-  {
-    const uint sgw = lid >> 5, q = lid & 31u;
-    uint before = 0u;
-    for (uint k = 0u; k < sgw; ++k) before += countbits(gWork[kcw(r + 1u + k)]);
-    const uint cw = gWork[kcw(r + 1u + sgw)];
-    if (((cw >> q) & 1u) != 0u) cList[before + countbits(cw & ((1u << q) - 1u))] = lid;
-    if (lid == 255u) cCount = before + countbits(cw);
-  }
-  GroupMemoryBarrierWithGroupSync();
-  if (lid >= cCount) return;
-  const uint pl = cList[lid], sg = pl >> 5;
-  const uint px = tx * 16u + (pl & 15u), py = ty * 16u + (pl >> 4);
-  KPix k;
-  k.init(pl, gWork[kcw(r + 1u + sg)]);  // complex by construction
-  uint er = 0u;
-  for (uint j = 0u; j < n; ++j) {
-    const uint db = sDraw[j] * G2_DRAW_WORDS;
-    const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
-    uint ch = 0u, r0 = 0u, r1 = 0u;
-    if (ed) {
-      ch = gWork[kcw(tab0 + 8u * er + sg)];
-      er += 1u;
-      if (ch != 0u) {
-        r0 = gWork[kcw(ch)];
-        r1 = gWork[kcw(ch + 1u)];
-      }
-    }
-    k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
-            asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
-  }
-  if (px < W && py < H) write_pixel(py * W + px, k.fr.mean(), k.tr);
-}
-
-// The complex pixels again with one subgroup a tile (32 threads, no barrier): the tile's complex pixels in batches of
-// 32, lane i taking the batch's i-th in pixel order; this frame's draw per entry looked up as it walks (vis_of). The
-// checks are g2_compose_s's (a stale frame is refused whatever this writes); an entry whose draw is not drawn stops
-// the tile here (nothing written).
+// The complex pixels, one subgroup a tile (32 threads, no barrier): the tile's complex pixels in batches of 32, lane
+// i taking the batch's i-th in pixel order; this frame's draw per entry looked up as it walks (vis_of). The checks are
+// g2_compose_s's (a stale frame is refused whatever this writes); an entry whose draw is not drawn stops the tile here
+// (nothing written). A first form (256 threads a tile, the checks again, a compaction barrier) made the pair slower
+// than the fused composite on the L4; this one made it faster (notes/g2.md, Results).
 uint nth_set_bit(uint w, uint k) {  // the position of the k-th (from 0) set bit of w; k < countbits(w)
   uint pos = 0u;
   [ForceUnroll] for (uint half = 16u; half >= 1u; half >>= 1u) {
