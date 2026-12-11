@@ -9,7 +9,7 @@
 #
 # What it records (BRIEF-COMMON's JSON lines, one per row):
 #   1 production as built: pld-tier0-gpu replay (hybrid64, wide tiles 64): CPU strip time, GPU resolve at a
-#     sustained clock, pipelined rate through production's RHI (writeBuffer), at 1, 8 and all threads
+#     sustained clock, pipelined rate through production's RHI (writeBuffer)
 #   2 per-stage CPU: production's builder with stage timers against C0+'s builder (equality checked), 1/8/all
 #   3 upload variants (L4): staging (production's packing + copy) with production's and C0+'s builder; host
 #     memory, device-local host-visible (ReBAR) and the transfer queue with C0+'s builder; heaps listed
@@ -48,26 +48,29 @@ for l in sys.stdin:
 ' "$1" "$commit" "$token" | tee -a "$out"
 }
 
-# 1 production as built
-for t in 1 8 "$full"; do
-  for w in "W-math 1,2" "W-illus-flat 1,2" "S-60k 1"; do
-    set -- $w
-    "$bin/pld-tier0-gpu" replay "$data/$1.pdl" --scales "$2" --modes hybrid64 --widths 64 --threads "$t" \
-      --slots 3 --sustain 20 --samples 12 2>&1 | tag "production-as-built $1 t$t"
-  done
+# Thread counts: all threads everywhere; 1 and 8 only in the per-stage rows (section 2), where they show how much
+# of each builder's time parallelism removes. Workloads: W-math, W-illus-flat at 1080p and 4K, S-60k at 1080p.
+ws=("W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2" "S-60k 1")
+
+# 1 production as built, end to end through its RHI: strip build, writeBuffer upload, resolve, pipelined rate
+for w in "W-math 1,2" "W-illus-flat 1,2" "S-60k 1"; do
+  set -- $w
+  "$bin/pld-tier0-gpu" replay "$data/$1.pdl" --scales "$2" --modes hybrid64 --widths 64 --threads "$full" \
+    --slots 3 --sustain 20 --samples 12 2>&1 | tag "production-as-built $1"
 done
 
-# 2 per-stage CPU (frames: all of W-math; every 4th of the others, so the single-thread rows stay short)
-"$bin/tier0n-cpu-bench" "$data/W-math.pdl" --name W-math --scales 1,2 --threads "1,8,$full" --repeat 3 \
+# 2 per-stage CPU, production's builder (stage timers) and C0+'s, equality checked on every frame timed
+"$bin/tier0n-cpu-bench" "$data/W-math.pdl" --name W-math --scales 1,2 --threads "1,8,$full" --every 4 --repeat 3 \
   --builders prof,fast --check 2>&1 | tag stages
-"$bin/tier0n-cpu-bench" "$data/W-illus-flat.pdl" --name W-illus-flat --scales 1,2 --threads "1,8,$full" --every 4 \
+"$bin/tier0n-cpu-bench" "$data/W-illus-flat.pdl" --name W-illus-flat --scales 1,2 --threads "1,8,$full" --every 8 \
   --repeat 3 --builders prof,fast --check 2>&1 | tag stages
-"$bin/tier0n-cpu-bench" "$data/S-60k.pdl" --name S-60k --scales 1 --threads "1,8,$full" --every 4 --repeat 3 \
+"$bin/tier0n-cpu-bench" "$data/S-60k.pdl" --name S-60k --scales 1 --threads "1,8,$full" --every 8 --repeat 3 \
   --builders prof,fast --check 2>&1 | tag stages
 
-# 3 upload variants (Vulkan)
+# 3 upload variants with production's resolve shader (Vulkan; once, all threads): staging is production's packing
+# and copy (with production's builder and with C0+'s); host, rebar and transfer need C0+'s builder (its sink)
 if [[ -x "$bin/tier0n-cpu-upload" ]]; then
-  for w in "W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2" "S-60k 1"; do
+  for w in "${ws[@]}"; do
     set -- $w
     "$bin/tier0n-cpu-upload" "$data/$1.pdl" --name "$1" --scale "$2" --threads "$full" --variants staging \
       --builder prod --commit "$commit" --token "$token" 2>&1 | tag upload
@@ -76,10 +79,12 @@ if [[ -x "$bin/tier0n-cpu-upload" ]]; then
   done
 fi
 
-# 4 frame classes (geometry: the workload as captured; paint: its *-paint companion; nothing: one frame repeated)
-for w in "W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2" "S-60k 1"; do
+# 4 the three frame classes behind the coverage cache (nothing: one frame repeated; paint: the *-paint companion;
+# geometry: the workload as captured): production's builder and C0+'s with resident path hashes, and C0+'s with
+# every path rehashed each frame
+for w in "${ws[@]}"; do
   set -- $w
-  for b in --production "" "--content"; do
+  for b in --production "" --content; do
     "$bin/tier0n-cpu-frames" classes "$data/$1.pdl" "$data/$1-paint.pdl" --scale "$2" $b --threads "$full" \
       --repeat 12 2>&1 | tag classes
   done

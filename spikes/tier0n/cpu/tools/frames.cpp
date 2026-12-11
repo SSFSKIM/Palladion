@@ -96,44 +96,48 @@ int cmd_classes(int argc, char** argv) {
     std::map<int, int> got;
     StripBuffer ref;
     rb.paths().bind(f.paths);  // the scene's resident paths: hashed once, not per frame
-    // the class's first frame primes the cache (a geometry build), as a scene's first frame does
+    // the class's first frame primes the cache (a geometry build), as a scene's first frame does. Pass 0 is
+    // timed with frames back to back; pass 1 runs the sequence again and checks every frame against a fresh
+    // production build (with --trace one pass does both, and the overlays are compared too).
     std::vector<double> total;
-    bool first = true;
-    for (uint32_t fr : frames) {
-      DisplayList dl = perf::pdl::frame(f, fr, scale);
-      Config cfg{};
-      double t0 = now_ms();
-      ReusingBuilder::Class c;
-      const StripBuffer& out = rb.build(dl, cfg, &c, content);
-      double t = now_ms() - t0;
-      if (first && !trace) {
+    for (int pass = 0; pass < (trace ? 1 : 2); ++pass) {
+      const bool timing = pass == 0, checking = trace || pass == 1;
+      bool first = true;
+      for (uint32_t fr : frames) {
+        DisplayList dl = perf::pdl::frame(f, fr, scale);
+        Config cfg{};
+        double t0 = now_ms();
+        ReusingBuilder::Class c;
+        const StripBuffer& out = rb.build(dl, cfg, &c, content);
+        double t = now_ms() - t0;
+        if (timing && !(first && !trace)) {
+          ++got[c];
+          total.push_back(t);
+          m["key"].push_back(rb.key_ms);
+          m["paints"].push_back(rb.paints_ms);
+          m["build"].push_back(rb.build_ms);
+          m["upload_bytes"].push_back(c == ReusingBuilder::kGeometry ? double(words_bytes(out) + out.paints.size() * sizeof(Paint))
+                                      : c == ReusingBuilder::kPaint  ? double(out.paints.size() * sizeof(Paint))
+                                                                     : 0.0);
+        }
         first = false;
-        continue;
-      }
-      first = false;
-      ++got[c];
-      total.push_back(t);
-      m["key"].push_back(rb.key_ms);
-      m["paints"].push_back(rb.paints_ms);
-      m["build"].push_back(rb.build_ms);
-      m["upload_bytes"].push_back(c == ReusingBuilder::kGeometry ? double(words_bytes(out) + out.paints.size() * sizeof(Paint))
-                                  : c == ReusingBuilder::kPaint  ? double(out.paints.size() * sizeof(Paint))
-                                                                 : 0.0);
-      prod.build(dl, cfg, ref);
-      std::string d = tier0n::compare(ref, out);
-      if (!d.empty() || !ref.same_content(out)) {
-        std::fprintf(stderr, "%s frame %u: reused strips differ from a fresh build: %s\n", cls, fr, d.c_str());
-        ++failures;
-      }
-      if (trace) {
-        Overlay o1, o2;
-        resolve(ref, prod_pool, o1);
-        resolve(out, prod_pool, o2);
-        std::string od = tier0n::compare(o1, o2);
-        if (!od.empty()) ++failures;
-        std::fprintf(stderr, "%s frame %u: %s, %zu commands, overlay %s\n", cls, fr,
-                     c == ReusingBuilder::kGeometry ? "rebuilt" : c == ReusingBuilder::kPaint ? "paints only" : "nothing",
-                     ref.commands.size() / 2, od.empty() ? "equal to a fresh build's" : od.c_str());
+        if (!checking) continue;
+        prod.build(dl, cfg, ref);
+        std::string d = tier0n::compare(ref, out);
+        if (!d.empty() || !ref.same_content(out)) {
+          std::fprintf(stderr, "%s frame %u: reused strips differ from a fresh build: %s\n", cls, fr, d.c_str());
+          ++failures;
+        }
+        if (trace) {
+          Overlay o1, o2;
+          resolve(ref, prod_pool, o1);
+          resolve(out, prod_pool, o2);
+          std::string od = tier0n::compare(o1, o2);
+          if (!od.empty()) ++failures;
+          std::fprintf(stderr, "%s frame %u: %s, %zu commands, overlay %s\n", cls, fr,
+                       c == ReusingBuilder::kGeometry ? "rebuilt" : c == ReusingBuilder::kPaint ? "paints only" : "nothing",
+                       ref.commands.size() / 2, od.empty() ? "equal to a fresh build's" : od.c_str());
+        }
       }
     }
     std::printf("{\"ws\": \"cpu\", \"tool\": \"classes\", \"class\": \"%s\", \"workload\": \"%s\", \"scale\": %g, "
