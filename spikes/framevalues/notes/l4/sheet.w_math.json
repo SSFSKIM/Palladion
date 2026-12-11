@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/w_math.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 14.724, "frames": 23.810, "read_verify": 30.972, "total": 69.915},
+ "prototype_ms": {"frames": 3.352, "open": 16.413, "open.create": 14.776, "open.path_ids": 0.052, "open.resident_eval": 0.891, "open.sections3d": 0.173, "open.slots_records": 0.154, "open.variance": 0.324, "read_verify": 31.087, "total": 51.076}}

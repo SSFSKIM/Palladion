@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/static_paths.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 73.936, "frames": 200.254, "read_verify": 26.546, "total": 300.925},
+ "prototype_ms": {"frames": 1.202, "open": 81.527, "open.create": 66.209, "open.path_ids": 0.510, "open.resident_eval": 4.733, "open.sections3d": 1.254, "open.slots_records": 5.979, "open.variance": 2.390, "read_verify": 23.907, "total": 106.637}}

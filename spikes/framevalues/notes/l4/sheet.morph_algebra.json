@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/morph_algebra.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 3.983, "frames": 1.104, "read_verify": 1.763, "total": 6.856},
+ "prototype_ms": {"frames": 0.377, "open": 4.192, "open.create": 3.948, "open.path_ids": 0.078, "open.resident_eval": 0.099, "open.sections3d": 0.010, "open.slots_records": 0.011, "open.variance": 0.041, "read_verify": 1.743, "total": 6.323}}

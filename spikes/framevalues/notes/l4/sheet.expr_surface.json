@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/expr_surface.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 0.156, "frames": 0.122, "read_verify": 0.235, "total": 0.514},
+ "prototype_ms": {"frames": 0.063, "open": 0.169, "open.create": 0.158, "open.path_ids": 0.001, "open.resident_eval": 0.005, "open.sections3d": 0.000, "open.slots_records": 0.001, "open.variance": 0.003, "read_verify": 0.244, "total": 0.476}}

@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/camera_grid.pldn", "steps": 1, "memo": 1, "mode": "random-access", "frames": 420, "reps": 3, "threads_hw": 28,
+  "nodes": 451, "steps": 11726, "maybe_steps": 449, "dynamic_nodes": 447, "generated_nodes": 0,
+  "slots_static": 3, "slots_dynamic": 892, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 2, "path_resource": 449, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 1.448, "create": 2.440, "path_ids": 0.008, "resident_eval": 0.123, "sections3d": 0.219, "slots_records": 0.034, "variance": 0.062},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 33.79, "generate": 0.00, "values": 273.97, "sections3d": 0.04, "key": 11.92, "total": 319.73, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 3002.6}
+  ]
+}

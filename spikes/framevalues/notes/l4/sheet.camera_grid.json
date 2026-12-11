@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/camera_grid.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 2.843, "frames": 8.461, "read_verify": 1.586, "total": 12.972},
+ "prototype_ms": {"frames": 3.661, "open": 3.374, "open.create": 2.841, "open.path_ids": 0.009, "open.resident_eval": 0.121, "open.sections3d": 0.276, "open.slots_records": 0.037, "open.variance": 0.062, "read_verify": 1.598, "total": 8.656}}

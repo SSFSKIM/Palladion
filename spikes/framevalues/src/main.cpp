@@ -51,7 +51,7 @@ Args parse(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
-      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle" || s == "--no-memo" || s == "--paged-key" || s == "--no-shortcut" || s == "--all-dynamic";
+      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle" || s == "--no-memo" || s == "--paged-key" || s == "--no-shortcut" || s == "--all-dynamic" || s == "--warm-workers";
       a.opt[s] = flag || i + 1 >= argc ? "1" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -495,17 +495,25 @@ int cost(const Args& a) {
   // Threads: frames per second over the range, `reps` passes, contiguous chunks per thread.
   std::printf("  \"threads\": [\n");
   const auto list = int_list(a.get("--threads", "1"));
+  const bool warm = a.has("--warm-workers");
   for (std::size_t li = 0; li < list.size(); ++li) {
     const int T = list[li];
     auto run = [&](bool proto) {
       std::uint64_t bestw = ~0ull;
       for (int r = 0; r < reps; ++r) {
         std::vector<std::thread> th;
+        // --warm-workers: the workers exist before the clock starts, as a pool's would (each
+        // still evaluates every varying step at its chunk's first frame).
+        std::vector<std::unique_ptr<Worker>> pool;
+        if (proto && warm)
+          for (int k = 0; k < T; ++k) pool.push_back(std::make_unique<Worker>(*P));
         const std::uint64_t t0 = now_ns();
         for (int k = 0; k < T; ++k)
           th.emplace_back([&, k] {
             const std::int64_t a0 = lo + nf * k / T, a1 = lo + nf * (k + 1) / T;
-            if (proto) {
+            if (proto && warm) {
+              for (std::int64_t f = a0; f < a1; ++f) (void)pool[std::size_t(k)]->frame(f);
+            } else if (proto) {
               Worker w(*P);
               for (std::int64_t f = a0; f < a1; ++f) (void)w.frame(f);
             } else {

@@ -1,0 +1,160 @@
+cost.circle_area.s1 before 0.06 0.03 0.14 1/491 211927
+cost.circle_area.s1 after 0.06 0.03 0.14 1/491 212283 rc=0
+cost-random.circle_area.s1 before 0.06 0.03 0.14 1/491 212284
+cost-random.circle_area.s1 after 0.06 0.03 0.14 1/491 212289 rc=0
+cost.circle_area.s8 before 0.06 0.03 0.14 1/491 212290
+cost.circle_area.s8 after 0.06 0.03 0.14 1/491 212646 rc=0
+cost-random.circle_area.s8 before 0.06 0.03 0.14 1/491 212647
+cost-random.circle_area.s8 after 0.06 0.03 0.14 1/491 212652 rc=0
+cost-paged.circle_area.s1 before 0.06 0.03 0.14 1/491 212653
+cost-paged.circle_area.s1 after 0.06 0.03 0.14 1/491 212658 rc=0
+cost-noshortcut.circle_area.s1 before 0.06 0.03 0.14 1/491 212659
+cost-noshortcut.circle_area.s1 after 0.06 0.03 0.14 1/491 212664 rc=0
+cost-floor.circle_area.s1 before 0.06 0.03 0.14 1/491 212665
+cost-floor.circle_area.s1 after 0.06 0.03 0.14 1/491 212670 rc=0
+sheet.circle_area before 0.06 0.03 0.14 1/491 212671
+sheet.circle_area after 0.06 0.03 0.14 1/491 212673 rc=0
+cost.vertex_form.s1 before 0.06 0.03 0.14 1/491 212674
+cost.vertex_form.s1 after 0.06 0.03 0.14 1/491 213030 rc=0
+cost-random.vertex_form.s1 before 0.06 0.03 0.14 1/491 213031
+cost-random.vertex_form.s1 after 0.06 0.03 0.14 1/491 213036 rc=0
+cost.vertex_form.s8 before 0.06 0.03 0.14 1/491 213037
+cost.vertex_form.s8 after 0.13 0.05 0.14 1/489 213400 rc=0
+cost-random.vertex_form.s8 before 0.13 0.05 0.14 1/489 213401
+cost-random.vertex_form.s8 after 0.13 0.05 0.14 1/489 213406 rc=0
+cost-paged.vertex_form.s1 before 0.13 0.05 0.14 1/489 213407
+cost-paged.vertex_form.s1 after 0.13 0.05 0.14 1/489 213412 rc=0
+cost-noshortcut.vertex_form.s1 before 0.13 0.05 0.14 1/489 213413
+cost-noshortcut.vertex_form.s1 after 0.13 0.05 0.14 1/489 213418 rc=0
+cost-floor.vertex_form.s1 before 0.13 0.05 0.14 1/489 213419
+cost-floor.vertex_form.s1 after 0.13 0.05 0.14 1/489 213424 rc=0
+sheet.vertex_form before 0.13 0.05 0.14 1/489 213425
+sheet.vertex_form after 0.13 0.05 0.14 1/489 213427 rc=0
+cost.expr_surface.s1 before 0.13 0.05 0.14 1/489 213428
+cost.expr_surface.s1 after 0.13 0.05 0.14 1/489 213784 rc=0
+cost-random.expr_surface.s1 before 0.13 0.05 0.14 1/489 213785
+cost-random.expr_surface.s1 after 0.13 0.05 0.14 1/489 213790 rc=0
+cost.expr_surface.s8 before 0.13 0.05 0.14 1/489 213791
+cost.expr_surface.s8 after 0.13 0.05 0.14 2/489 214149 rc=0
+cost-random.expr_surface.s8 before 0.13 0.05 0.14 2/489 214150
+cost-random.expr_surface.s8 after 0.13 0.05 0.14 1/489 214156 rc=0
+cost-paged.expr_surface.s1 before 0.13 0.05 0.14 1/489 214157
+cost-paged.expr_surface.s1 after 0.13 0.05 0.14 1/489 214162 rc=0
+cost-noshortcut.expr_surface.s1 before 0.13 0.05 0.14 1/489 214163
+cost-noshortcut.expr_surface.s1 after 0.13 0.05 0.14 1/489 214168 rc=0
+cost-floor.expr_surface.s1 before 0.13 0.05 0.14 1/489 214169
+cost-floor.expr_surface.s1 after 0.13 0.05 0.14 1/489 214174 rc=0
+sheet.expr_surface before 0.13 0.05 0.14 1/489 214175
+sheet.expr_surface after 0.13 0.05 0.14 1/489 214177 rc=0
+cost.foundation_seams.s1 before 0.13 0.05 0.14 1/489 214178
+cost.foundation_seams.s1 after 0.13 0.05 0.14 1/489 214534 rc=0
+cost-random.foundation_seams.s1 before 0.13 0.05 0.14 1/489 214535
+cost-random.foundation_seams.s1 after 0.13 0.05 0.14 1/489 214540 rc=0
+cost.foundation_seams.s8 before 0.13 0.05 0.14 1/489 214541
+cost.foundation_seams.s8 after 0.20 0.06 0.15 2/489 214903 rc=0
+cost-random.foundation_seams.s8 before 0.20 0.06 0.15 1/489 214904
+cost-random.foundation_seams.s8 after 0.20 0.06 0.15 1/489 214909 rc=0
+cost-paged.foundation_seams.s1 before 0.20 0.06 0.15 1/489 214910
+cost-paged.foundation_seams.s1 after 0.20 0.06 0.15 1/489 214915 rc=0
+cost-noshortcut.foundation_seams.s1 before 0.20 0.06 0.15 1/489 214916
+cost-noshortcut.foundation_seams.s1 after 0.20 0.06 0.15 1/489 214921 rc=0
+cost-floor.foundation_seams.s1 before 0.20 0.06 0.15 1/489 214922
+cost-floor.foundation_seams.s1 after 0.20 0.06 0.15 1/489 214927 rc=0
+sheet.foundation_seams before 0.20 0.06 0.15 1/489 214928
+sheet.foundation_seams after 0.20 0.06 0.15 1/489 214930 rc=0
+cost.morph_algebra.s1 before 0.20 0.06 0.15 1/489 214931
+cost.morph_algebra.s1 after 0.20 0.06 0.15 1/489 215289 rc=0
+cost-random.morph_algebra.s1 before 0.20 0.06 0.15 1/489 215290
+cost-random.morph_algebra.s1 after 0.20 0.06 0.15 1/489 215295 rc=0
+cost.morph_algebra.s8 before 0.20 0.06 0.15 1/489 215296
+cost.morph_algebra.s8 after 0.27 0.08 0.15 1/489 215661 rc=0
+cost-random.morph_algebra.s8 before 0.27 0.08 0.15 1/489 215662
+cost-random.morph_algebra.s8 after 0.27 0.08 0.15 1/489 215667 rc=0
+cost-paged.morph_algebra.s1 before 0.27 0.08 0.15 1/489 215668
+cost-paged.morph_algebra.s1 after 0.27 0.08 0.15 1/489 215673 rc=0
+cost-noshortcut.morph_algebra.s1 before 0.27 0.08 0.15 1/489 215674
+cost-noshortcut.morph_algebra.s1 after 0.27 0.08 0.15 1/489 215679 rc=0
+cost-floor.morph_algebra.s1 before 0.27 0.08 0.15 1/489 215680
+cost-floor.morph_algebra.s1 after 0.33 0.10 0.16 1/489 215688 rc=0
+sheet.morph_algebra before 0.33 0.10 0.16 1/489 215689
+sheet.morph_algebra after 0.33 0.10 0.16 1/489 215691 rc=0
+cost.camera_grid.s1 before 0.33 0.10 0.16 1/489 215692
+cost.camera_grid.s1 after 0.33 0.10 0.16 1/491 216055 rc=0
+cost-random.camera_grid.s1 before 0.33 0.10 0.16 1/491 216056
+cost-random.camera_grid.s1 after 0.33 0.10 0.16 1/490 216064 rc=0
+cost.camera_grid.s8 before 0.33 0.10 0.16 1/490 216065
+cost.camera_grid.s8 after 0.71 0.20 0.19 1/490 216574 rc=0
+cost-random.camera_grid.s8 before 0.71 0.20 0.19 1/490 216575
+cost-random.camera_grid.s8 after 0.73 0.22 0.20 1/488 216586 rc=0
+cost-paged.camera_grid.s1 before 0.73 0.22 0.20 1/488 216587
+cost-paged.camera_grid.s1 after 0.73 0.22 0.20 1/488 216592 rc=0
+cost-noshortcut.camera_grid.s1 before 0.73 0.22 0.20 1/488 216593
+cost-noshortcut.camera_grid.s1 after 0.73 0.22 0.20 1/488 216601 rc=0
+cost-floor.camera_grid.s1 before 0.73 0.22 0.20 1/488 216602
+cost-floor.camera_grid.s1 after 0.75 0.23 0.20 1/488 216607 rc=0
+sheet.camera_grid before 0.75 0.23 0.20 1/488 216608
+sheet.camera_grid after 0.75 0.23 0.20 1/488 216610 rc=0
+cost.w_math.s1 before 0.75 0.23 0.20 2/488 216611
+cost.w_math.s1 after 0.87 0.27 0.21 1/489 217038 rc=0
+cost-random.w_math.s1 before 0.87 0.27 0.21 1/489 217039
+cost-random.w_math.s1 after 0.88 0.28 0.22 2/489 217047 rc=0
+cost.w_math.s8 before 0.88 0.28 0.22 1/489 217048
+cost.w_math.s8 after 3.08 1.02 0.48 1/490 218012 rc=0
+cost-random.w_math.s8 before 3.08 1.02 0.48 1/490 218013
+cost-random.w_math.s8 after 2.50 1.05 0.51 1/492 218116 rc=0
+cost-paged.w_math.s1 before 2.50 1.05 0.51 1/492 218117
+cost-paged.w_math.s1 after 2.50 1.05 0.51 1/492 218122 rc=0
+cost-noshortcut.w_math.s1 before 2.50 1.05 0.51 1/492 218123
+cost-noshortcut.w_math.s1 after 2.50 1.05 0.51 1/492 218176 rc=0
+cost-floor.w_math.s1 before 2.50 1.05 0.51 1/492 218177
+cost-floor.w_math.s1 after 2.38 1.04 0.51 1/490 218189 rc=0
+sheet.w_math before 2.38 1.04 0.51 1/490 218190
+sheet.w_math after 2.27 1.04 0.52 1/490 218195 rc=0
+cost.static_paths.s1 before 2.27 1.04 0.52 1/490 218196
+cost.static_paths.s1 after 2.34 1.17 0.58 1/489 218719 rc=0
+cost-random.static_paths.s1 before 2.34 1.17 0.58 1/489 218720
+cost-random.static_paths.s1 after 2.34 1.17 0.58 1/489 218725 rc=0
+cost.static_paths.s8 before 2.34 1.17 0.58 2/489 218726
+cost.static_paths.s8 after 1.90 1.18 0.61 1/489 219243 rc=0
+cost-random.static_paths.s8 before 1.90 1.18 0.61 1/489 219244
+cost-random.static_paths.s8 after 1.90 1.18 0.61 1/489 219249 rc=0
+cost-paged.static_paths.s1 before 1.90 1.18 0.61 1/489 219250
+cost-paged.static_paths.s1 after 1.90 1.18 0.61 1/489 219258 rc=0
+cost-noshortcut.static_paths.s1 before 1.90 1.18 0.61 1/489 219259
+cost-noshortcut.static_paths.s1 after 1.90 1.18 0.61 1/489 219264 rc=0
+cost-floor.static_paths.s1 before 1.90 1.18 0.61 1/489 219265
+cost-floor.static_paths.s1 after 1.77 1.19 0.62 1/490 219294 rc=0
+sheet.static_paths before 1.77 1.19 0.62 1/490 219295
+sheet.static_paths after 1.71 1.19 0.62 1/489 219357 rc=0
+cost.glyph_tiling_715_glyph.s1 before 1.71 1.19 0.62 1/489 219358
+cost.glyph_tiling_715_glyph.s1 after 1.87 1.24 0.65 1/491 219751 rc=0
+cost-random.glyph_tiling_715_glyph.s1 before 1.87 1.24 0.65 1/491 219752
+cost-random.glyph_tiling_715_glyph.s1 after 1.87 1.24 0.65 1/491 219757 rc=0
+cost.glyph_tiling_715_glyph.s8 before 1.87 1.24 0.65 1/491 219758
+cost.glyph_tiling_715_glyph.s8 after 1.92 1.28 0.67 1/489 220184 rc=0
+cost-random.glyph_tiling_715_glyph.s8 before 1.92 1.28 0.67 1/489 220185
+cost-random.glyph_tiling_715_glyph.s8 after 1.92 1.28 0.67 1/489 220190 rc=0
+cost-paged.glyph_tiling_715_glyph.s1 before 1.92 1.28 0.67 1/489 220191
+cost-paged.glyph_tiling_715_glyph.s1 after 1.92 1.28 0.67 1/489 220196 rc=0
+cost-noshortcut.glyph_tiling_715_glyph.s1 before 1.92 1.28 0.67 1/489 220197
+cost-noshortcut.glyph_tiling_715_glyph.s1 after 1.92 1.28 0.67 3/489 220203 rc=0
+cost-floor.glyph_tiling_715_glyph.s1 before 1.92 1.28 0.67 2/489 220205
+cost-floor.glyph_tiling_715_glyph.s1 after 1.85 1.29 0.68 1/489 220271 rc=0
+sheet.glyph_tiling_715_glyph before 1.85 1.29 0.68 1/489 220272
+sheet.glyph_tiling_715_glyph after 1.85 1.29 0.68 1/488 220277 rc=0
+cost.glyph_tiling_7143_glyph.s1 before 1.85 1.29 0.68 1/488 220278
+cost.glyph_tiling_7143_glyph.s1 after 3.75 1.76 0.88 1/488 220906 rc=0
+cost-random.glyph_tiling_7143_glyph.s1 before 3.75 1.76 0.88 1/488 220907
+cost-random.glyph_tiling_7143_glyph.s1 after 3.53 1.74 0.88 1/488 220970 rc=0
+cost.glyph_tiling_7143_glyph.s8 before 3.53 1.74 0.88 1/488 220971
+cost.glyph_tiling_7143_glyph.s8 after 4.79 2.23 1.10 1/487 221601 rc=0
+cost-random.glyph_tiling_7143_glyph.s8 before 4.79 2.23 1.10 1/487 221602
+cost-random.glyph_tiling_7143_glyph.s8 after 4.48 2.21 1.10 1/488 221679 rc=0
+cost-paged.glyph_tiling_7143_glyph.s1 before 4.48 2.21 1.10 1/488 221680
+cost-paged.glyph_tiling_7143_glyph.s1 after 4.20 2.19 1.10 1/488 221694 rc=0
+cost-noshortcut.glyph_tiling_7143_glyph.s1 before 4.20 2.19 1.10 1/488 221695
+cost-noshortcut.glyph_tiling_7143_glyph.s1 after 3.95 2.17 1.10 1/488 221709 rc=0
+cost-floor.glyph_tiling_7143_glyph.s1 before 3.95 2.17 1.10 1/488 221710
+cost-floor.glyph_tiling_7143_glyph.s1 after 2.94 2.07 1.10 1/488 221798 rc=0
+sheet.glyph_tiling_7143_glyph before 2.94 2.07 1.10 1/488 221799
+sheet.glyph_tiling_7143_glyph after 2.28 1.99 1.09 1/488 221961 rc=0

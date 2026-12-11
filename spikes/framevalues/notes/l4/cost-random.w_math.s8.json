@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/w_math.pldn", "steps": 8, "memo": 1, "mode": "random-access", "frames": 600, "reps": 3, "threads_hw": 28,
+  "nodes": 2385, "steps": 62010, "maybe_steps": 2666, "dynamic_nodes": 2384, "generated_nodes": 0,
+  "slots_static": 0, "slots_dynamic": 4674, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 48, "path_resource": 2337, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 15.128, "create": 15.418, "path_ids": 0.056, "resident_eval": 0.900, "sections3d": 1.732, "slots_records": 0.146, "variance": 0.340},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 772.83, "generate": 0.00, "values": 5139.98, "sections3d": 0.16, "key": 243.33, "total": 6156.30, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 155.0}
+  ]
+}

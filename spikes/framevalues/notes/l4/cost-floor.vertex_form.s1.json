@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/vertex_form.pldn", "steps": 1, "memo": 0, "mode": "random-access", "frames": 522, "reps": 3, "threads_hw": 28,
+  "nodes": 36, "steps": 972, "maybe_steps": 972, "dynamic_nodes": 36, "generated_nodes": 3,
+  "slots_static": 0, "slots_dynamic": 60, "order_dynamic": 1, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 6, "path_resource": 27, "path": 3, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 1.546, "create": 4.271, "path_ids": 0.103, "resident_eval": 0.050, "sections3d": 0.006, "slots_records": 0.004, "variance": 0.010},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 11.49, "generate": 40.34, "values": 8.32, "sections3d": 0.03, "key": 1.34, "total": 61.52, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 15954.3}
+  ]
+}

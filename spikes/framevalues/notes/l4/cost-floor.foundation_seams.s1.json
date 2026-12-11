@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/foundation_seams.pldn", "steps": 1, "memo": 0, "mode": "random-access", "frames": 1696, "reps": 3, "threads_hw": 28,
+  "nodes": 40, "steps": 1040, "maybe_steps": 1040, "dynamic_nodes": 40, "generated_nodes": 2,
+  "slots_static": 0, "slots_dynamic": 58, "order_dynamic": 1, "s3d_dynamic": 1,
+  "geometry_kinds": {"none": 8, "path_resource": 29, "path": 2, "mesh": 0, "kernel": 1},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 0.398, "create": 0.467, "path_ids": 0.018, "resident_eval": 0.355, "sections3d": 0.000, "slots_records": 0.004, "variance": 0.008},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 12.14, "generate": 11.67, "values": 7.42, "sections3d": 2.36, "key": 1.29, "total": 34.88, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 28712.5}
+  ]
+}

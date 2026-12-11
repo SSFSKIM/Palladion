@@ -1,0 +1,18 @@
+{
+  "package": "fv-out/pk/vertex_form.pldn", "steps": 8, "memo": 1, "mode": "incremental", "frames": 522, "reps": 3, "threads_hw": 28,
+  "nodes": 36, "steps": 972, "maybe_steps": 51, "dynamic_nodes": 19, "generated_nodes": 3,
+  "slots_static": 16, "slots_dynamic": 28, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 6, "path_resource": 27, "path": 3, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 1.605, "create": 4.139, "path_ids": 0.097, "resident_eval": 0.050, "sections3d": 0.005, "slots_records": 0.008, "variance": 0.010},
+  "production_us_per_frame": {"evaluate": 313.68, "realize_serialize_check": 107.08, "key": 94.49, "total": 515.26, "snapshot_bytes": 47053},
+  "prototype_us_per_frame": {"evaluate": 11.12, "generate": 10.29, "values": 10.84, "sections3d": 0.03, "key": 8.50, "total": 40.79, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 1925.1, "prototype_fps": 23567.0},
+    {"threads": 2, "production_fps": 3740.3, "prototype_fps": 38220.7},
+    {"threads": 4, "production_fps": 7272.8, "prototype_fps": 46278.8},
+    {"threads": 8, "production_fps": 14233.9, "prototype_fps": 51751.0},
+    {"threads": 16, "production_fps": 27535.4, "prototype_fps": 49399.8},
+    {"threads": 28, "production_fps": 44721.4, "prototype_fps": 45372.6}
+  ]
+}

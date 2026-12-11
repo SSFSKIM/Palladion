@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/glyph_tiling_7143_glyph.pldn", "steps": 8, "memo": 1, "mode": "random-access", "frames": 24, "reps": 3, "threads_hw": 28,
+  "nodes": 107146, "steps": 2785796, "maybe_steps": 0, "dynamic_nodes": 0, "generated_nodes": 0,
+  "slots_static": 100002, "slots_dynamic": 0, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 7144, "path_resource": 100002, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 308.238, "create": 962.739, "path_ids": 7.256, "resident_eval": 116.422, "sections3d": 87.577, "slots_records": 35.802, "variance": 31.810},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 7.83, "generate": 0.00, "values": 8.36, "sections3d": 0.01, "key": 77.28, "total": 93.47, "reused_frames": 23},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 194.1}
+  ]
+}

@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/circle_area.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 0.103, "frames": 0.095, "read_verify": 0.115, "total": 0.315},
+ "prototype_ms": {"frames": 0.012, "open": 0.111, "open.create": 0.102, "open.path_ids": 0.001, "open.resident_eval": 0.002, "open.sections3d": 0.002, "open.slots_records": 0.002, "open.variance": 0.002, "read_verify": 0.115, "total": 0.238}}

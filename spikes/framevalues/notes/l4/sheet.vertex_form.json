@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/vertex_form.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 3.917, "frames": 0.987, "read_verify": 1.398, "total": 6.302},
+ "prototype_ms": {"frames": 0.421, "open": 4.089, "open.create": 3.919, "open.path_ids": 0.093, "open.resident_eval": 0.050, "open.sections3d": 0.005, "open.slots_records": 0.009, "open.variance": 0.010, "read_verify": 1.403, "total": 5.928}}

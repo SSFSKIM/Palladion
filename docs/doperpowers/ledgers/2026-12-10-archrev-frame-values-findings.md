@@ -1,7 +1,8 @@
 # Spike C, frame values: findings
 
 Measurement spike for the clean-sheet design's sections 4.2–4.4 (the resident scene, a frame's two
-inputs, the frame key). The question was whether a "resident scene plus a per-frame block of values"
+inputs, the frame key; the design text is the architecture review's v3, and section numbers like
+"4.3" below are its). The question was whether a "resident scene plus a per-frame block of values"
 holds on real packages, what it costs against production, and what the data contract between the
 evaluator and the renderer should be. The deliverable is this report and a proposed contract, not a
 merge. Everything here was measured against `origin/main` at `69f15f36` (after the seventeenth landing,
@@ -17,7 +18,49 @@ before the eighteenth; PR #260 is not in it).
 
 ## Verdict
 
-PENDING
+**The model holds, it pays on every package measured, and its contract can be stated now.**
+
+1. **It reproduces production exactly.** On the four supported examples, `static_paths` at 10⁴,
+   W-math, glyph tiling at 10⁴ and 10⁵ glyph nodes, a morph scene and a 2D camera scene, a resident
+   scene plus a per-frame block of values rebuilds production's `FrameSnapshot` byte for byte on every
+   frame: 59,130 frames in 72 runs, at 1 and 8 shutter steps, in order, shuffled, at random access, on
+   several threads, and with the memos forced to evict. Its equal-key classes are production's in both
+   directions.
+2. **The key contract of design v3 holds as written.** Leaves are made by value over the logical flat
+   list, generated geometry is counted by the hash of its output, and only resolved order enters.
+   Under the named edits (an animation added late to a constant node, a constant plot made
+   read-driven later, ranks renumbered without reordering, plus a colour, a position and an inserted
+   wait), the prototype re-keys exactly the frames production re-keys, and none because of its own
+   bookkeeping. The same frame has one key under two reuse groupings, and one curve has one hash
+   whether it is resident or generated.
+3. **It is cheaper than production on every package, measured on the L4.** At one shutter step and
+   one thread the prototype is 2.2× to 43× cheaper on animated scenes and more than 10³× on static
+   ones. W-math goes from 1.95 ms to 0.18 ms a frame, and from 26.9 ms to 1.4 ms at 8 steps. Its
+   floor (everything remade every frame) is still 1.1–2.2× below production. A flat hash over every
+   leaf costs about 8 ns a draw.
+4. **The owner's content is the case it is built for.** In a sample of 99 of the owner's scenes:
+   - 87% of draws are unchanged from one frame to the next, and a third of frames are wholly static;
+   - about 12% of draws change values over resident geometry, and 1–2% need new geometry;
+   - geometry that needs a binary64 decision every frame (a plot whose function moves) appears in
+     1.7% of scenes;
+   - camera moves are 0.3–2.2% of frames.
+5. **Opening does not slow the edit loop.** A cold twelve-frame contact sheet is faster on every
+   package (3.6 s to 1.7 s at 10⁵ glyph nodes). At scale what remains is production's evaluator
+   creation and verification on read. An open that is incremental by content hash must remove these,
+   and it is argued here but not built.
+
+Three things change from the design text:
+
+- **Morphs.** They need only one added dependency in the analysis of what varies. Trunk's PR #260
+  makes exactly this change; this spike is an independent cross-check of it.
+- **Coverage reuse.** Reusing coverage when only paint changes (4.7, lever 2) pays little on the
+  owner's content: only 8–11% of changing frames change paint alone, and affine moves dominate.
+- **The anchor** (4.3, rule 5). It belongs in the record as a per-draw value, must be memoryless, and
+  should be snapped.
+
+The two cases where the model pays least are a 2D camera move and a group's inherited value. Both are
+rare on the owner's content. Carrying them by reference would break the binary64 composition rule,
+so the recommendation is not to.
 
 ## 1. What the prototype does
 
@@ -110,7 +153,127 @@ Per frame, at one shutter step (frame means over the whole scene; bytes as secti
 
 ## 3. Cost against production (L4)
 
-PENDING_COST
+**Conditions.** One batch on the L4's CPU (28 vCPU), release build, under `tools/measure` (the
+machine's measurement lock), 2026-12-11 07:41:15–07:51:01Z, uptime token (boot id)
+`cae81ee8-9fda-46d2-a59b-af998dfb9945`, one-minute load 0.06 before and 2.28 after; every row in
+`spikes/framevalues/notes/l4/`, with the load before and after each row in `load.txt`
+(`tools/l4_batch.sh`, tabulated by `tools/summarize.py`). Each figure is the best of 3 repetitions.
+Production's figure is `SceneEvaluator::snapshot` (evaluation with K1.e's static path, realization,
+serialization, the check) plus `frame_key`; the prototype's is evaluation of the varying steps,
+generation (geometry steps of generated nodes, memos included), values (records and slots), the 3D
+sections and the key, on a fresh worker per repetition, in frame order unless noted. Bytes are
+section 2's.
+
+**Per frame on one thread (µs).**
+
+| package | steps | production | prototype | ratio | prototype: evaluate / generate / values / 3D / key | random access | no repeat shortcut | floor | floor ratio |
+|---|---|---|---|---|---|---|---|---|---|
+| circle_area | 1 | 7.32 | 0.50 | 15× | 0.19 / 0.00 / 0.14 / 0.01 / 0.16 | 1.71 | 1.02 | 3.35 | 2.2× |
+|  | 8 | 13.9 | 2.79 | 5.0× | 0.96 / 0.00 / 1.04 / 0.01 / 0.78 | 4.93 |  |  |  |
+| vertex_form | 1 | 78.6 | 5.25 | 15× | 1.45 / 1.11 / 1.34 / 0.03 / 1.31 | 7.27 | 5.18 | 61.5 | 1.3× |
+|  | 8 | 515 | 40.8 | 13× | 11.1 / 10.3 / 10.8 / 0.03 / 8.50 | 56.5 |  |  |  |
+| expr_surface | 1 | 9.36 | 4.20 | 2.2× | 0.89 / 0.00 / 0.19 / 2.57 / 0.54 | 4.86 | 4.17 | 7.17 | 1.3× |
+|  | 8 | 47.4 | 13.3 | 3.6× | 6.59 / 0.00 / 0.97 / 3.41 / 2.31 | 18.3 |  |  |  |
+| foundation_seams | 1 | 52.3 | 1.23 | 43× | 0.35 / 0.01 / 0.19 / 0.40 / 0.29 | 7.19 | 4.23 | 34.9 | 1.5× |
+|  | 8 | 126 | 5.28 | 24× | 1.42 / 0.11 / 1.45 / 0.46 / 1.84 | 15.8 |  |  |  |
+| morph_algebra | 1 | 81.9 | 12.1 | 6.8× | 7.88 / 1.65 / 1.79 / 0.02 / 0.79 | 41.4 | 13.8 | 73.8 | 1.1× |
+|  | 8 | 584 | 89.0 | 6.6× | 48.4 / 18.9 / 16.4 / 0.02 / 5.26 | 209 |  |  |  |
+| camera_grid | 1 | 720 | 195 | 3.7× | 24.6 / 0.00 / 164 / 0.04 / 7.02 | 320 | 205 | 454 | 1.6× |
+|  | 8 | 4,014 | 1,525 | 2.6× | 200 / 0.00 / 1,270 / 0.05 / 55.4 | 1,653 |  |  |  |
+| W-math (frames 0–599) | 1 | 1,954 | 176 | 11× | 52.8 / 0.00 / 100 / 0.06 / 23.0 | 690 | 177 | 1,421 | 1.4× |
+|  | 8 | 26,906 | 1,425 | 19× | 413 / 0.00 / 821 / 0.11 / 191 | 6,156 |  |  |  |
+| static_paths 10⁴ (frames 0–199) | 1 | 17,589 | 3.15 | 5,584× | 0.96 / 0.00 / 0.23 / 0.00 / 1.96 | 1.83 | 177 | 10,620 | 1.7× |
+|  | 8 | 17,189 | 3.20 | 5,372× | 1.56 / 0.00 / 0.21 / 0.00 / 1.43 | 2.70 |  |  |  |
+| glyph tiling 10⁴ (0–119) | 1 | 11,615 | 2.32 | 5,006× | 0.81 / 0.00 / 0.16 / 0.00 / 1.35 | 1.54 | 90.2 | 8,757 | 1.3× |
+|  | 8 | 11,696 | 3.13 | 3,737× | 1.67 / 0.00 / 0.16 / 0.00 / 1.30 | 2.50 |  |  |  |
+| glyph tiling 10⁵ (0–23) | 1 | 188,394 | 90.1 | 2,090× | 7.38 / 0.00 / 7.97 / 0.01 / 74.8 | 85.8 | 1,026 | 96,441 | 2.0× |
+|  | 8 | 192,041 | 99.3 | 1,934× | 14.8 / 0.00 / 8.15 / 0.01 / 76.3 | 93.5 |  |  |  |
+
+- *Random access*: the worker gets frames in random order, so every frame runs all of `maybe`
+  (memos on). *No repeat shortcut*: a frame in which no step ran is still described and keyed in
+  full. *Floor*: every step treated as varying, random access, no memo, no shortcut: every record and
+  every generated output made every frame, which is today's work without its copies.
+- **The prototype is cheaper on every package, in every mode, at both shutter counts**, by 2.2×
+  (`expr_surface` at one step) to over 10³× (the static workloads, whose frames after the first all
+  repeat). Without the repeat shortcut the static workloads still gain 99–184×: what remains is the
+  key over every leaf.
+- **The floor is below production everywhere** (1.1× on the morph scene to 2.2×), so "the design never
+  does worse than today" holds for the CPU's part.
+- **At 8 shutter steps the gain holds or grows** (W-math 19×, `vertex_form` 13×) because the
+  worker's incremental evaluation carries K1.e's within-frame reuse across frames as well.
+- **Where it gains least**: `expr_surface` (2.2×; its 3D view moves every frame and the 3D sections
+  are rebuilt) and `camera_grid` (3.7× and 2.6×; every record under the moving view group is remade,
+  which is most of its time in *values*). Section 9 discusses both.
+- **The key.** Hashing every leaf in one flat pass costs 75 µs at 10⁴ draws, 147 µs at 2×10⁴ and
+  863 µs at 10⁵ (the no-shortcut rows: about 8 ns a draw), against production's `frame_key` at 1.7,
+  4.0 and 17.4 ms on the same frames; on W-math (2,336 draws, 281 nodes remade a frame) the key is
+  23 µs. The paged variant was never meaningfully faster: 1.4× slower on W-math (243 against 176 µs
+  at one step), level on `camera_grid`.
+
+**Frames per second as threads rise (production / prototype, L4).**
+
+| scene | steps | 1 thr | 2 thr | 4 thr | 8 thr | 16 thr | 28 thr |
+|---|---|---|---|---|---|---|---|
+| circle_area | 1 | 125,400 / 1,199,475 | 221,598 / 1,733,674 | 366,257 / 2,000,798 | 451,518 / 1,100,421 | 383,569 / 590,448 | 263,555 / 364,479 |
+| circle_area | 8 | 64,226 / 308,953 | 119,479 / 446,163 | 180,834 / 714,395 | 210,635 / 645,792 | 215,111 / 484,385 | 192,338 / 336,100 |
+| vertex_form | 1 | 12,434 / 176,515 | 24,417 / 289,726 | 47,913 / 367,265 | 91,038 / 401,729 | 154,100 / 376,326 | 129,072 / 366,250 |
+| vertex_form | 8 | 1,925 / 23,567 | 3,740 / 38,221 | 7,273 / 46,279 | 14,234 / 51,751 | 27,535 / 49,400 | 44,721 / 45,373 |
+| expr_surface | 1 | 103,406 / 215,281 | 190,477 / 399,549 | 354,701 / 710,316 | 558,401 / 913,520 | 564,105 / 653,811 | 390,544 / 425,106 |
+| expr_surface | 8 | 37,783 / 72,072 | 70,610 / 130,927 | 126,273 / 223,280 | 228,875 / 397,309 | 347,596 / 535,423 | 321,802 / 351,174 |
+| foundation_seams | 1 | 18,804 / 718,750 | 30,750 / 899,013 | 58,180 / 1,150,535 | 112,108 / 1,195,734 | 208,815 / 1,407,560 | 272,273 / 1,224,119 |
+| foundation_seams | 8 | 7,726 / 173,778 | 9,776 / 216,837 | 12,834 / 247,337 | 15,988 / 279,503 | 31,481 / 422,407 | 47,031 / 506,358 |
+| morph_algebra | 1 | 11,981 / 77,635 | 13,401 / 110,700 | 27,618 / 156,606 | 50,719 / 198,148 | 96,716 / 177,105 | 100,790 / 146,755 |
+| morph_algebra | 8 | 1,678 / 10,115 | 2,691 / 14,335 | 4,330 / 20,623 | 7,740 / 24,021 | 13,932 / 20,883 | 16,469 / 20,950 |
+| camera_grid | 1 | 1,387 / 5,120 | 2,755 / 10,075 | 5,409 / 16,014 | 10,586 / 22,801 | 19,528 / 42,282 | 30,883 / 67,735 |
+| camera_grid | 8 | 238 / 634 | 469 / 1,257 | 771 / 1,994 | 1,113 / 2,794 | 2,070 / 5,018 | 3,216 / 7,096 |
+| w_math | 1 | 508 / 5,296 | 1,011 / 10,316 | 2,010 / 19,424 | 3,942 / 36,018 | 6,910 / 60,729 | 8,968 / 77,960 |
+| w_math | 8 | 74.1 / 645 | 147 / 1,262 | 291 / 2,435 | 481 / 3,960 | 722 / 4,798 | 864 / 5,436 |
+| static_paths | 1 | 56.7 / 144,705 | 113 / 71,233 | 218 / 62,327 | 407 / 40,791 | 654 / 37,524 | 714 / 25,019 |
+| static_paths | 8 | 58.9 / 53,668 | 114 / 81,887 | 217 / 45,749 | 405 / 42,358 | 707 / 31,519 | 869 / 20,954 |
+| glyph_tiling_715_glyph | 1 | 89.0 / 48,215 | 176 / 43,232 | 327 / 37,843 | 570 / 27,235 | 848 / 24,021 | 1,165 / 15,539 |
+| glyph_tiling_715_glyph | 8 | 88.5 / 27,977 | 172 / 27,455 | 328 / 26,428 | 586 / 25,199 | 939 / 18,783 | 1,149 / 12,497 |
+| glyph_tiling_7143_glyph | 1 | 4.60 / 246 | 8.80 / 239 | 16.2 / 194 | 26.4 / 147 | 33.1 / 95.9 | 44.5 / 60.1 |
+| glyph_tiling_7143_glyph | 8 | 4.50 / 199 | 8.60 / 188 | 16.1 / 147 | 26.4 / 112 | 33.4 / 73.6 | 42.6 / 48.4 |
+
+Production scales with threads as expected. The prototype's figures here are confounded and should
+not be read as its scaling: every thread builds its worker inside the clock, which copies the whole
+resident scene (about 1.4 KB per node), and with few frames per thread that copy dominates. It is
+why the static workloads fall as threads are added (`static_paths` from 145,000 frames a second on
+one thread to 25,000 on 28: each of 28 threads copies 14 MB for seven frames). Where frames per
+thread are many and the scene animated, the prototype stays ahead at every thread count (W-math
+8.7× at 28 threads at one step and 6.3× at eight; `camera_grid` 2.2×). A pool keeps its workers, and
+a real implementation shares the resident part instead of copying it (section 9, case 7).
+
+To separate the model's scaling from that setup, the same rows were run with each worker built before
+the clock starts (`cost --warm-workers`, `tools/warm_threads.sh`). These are **development figures**
+from `palladion-cpu` (32 cores, a quiet stretch: one-minute load 0.2 to 4.3, `notes/warm-dev/`), not the
+L4's. Production / prototype, frames per second:
+
+| package | steps | 1 thr | 2 thr | 4 thr | 8 thr | 16 thr | 32 thr |
+|---|---|---|---|---|---|---|---|
+| vertex_form | 1 | 17,147 / 186,740 | 33,767 / 276,569 | 67,085 / 448,309 | 127,529 / 555,509 | 233,208 / 534,270 | 266,114 / 499,011 |
+|  | 8 | 2,830 / 24,992 | 5,572 / 39,098 | 10,918 / 61,104 | 21,404 / 76,936 | 40,991 / 73,778 | 51,878 / 71,522 |
+| foundation_seams | 1 | 22,195 / 744,272 | 35,821 / 937,891 | 68,070 / 1,163,544 | 133,696 / 1,309,720 | 253,414 / 1,852,736 | 340,383 / 1,967,328 |
+|  | 8 | 10,192 / 174,264 | 13,392 / 216,425 | 18,451 / 248,757 | 23,567 / 293,155 | 44,786 / 516,324 | 79,314 / 807,015 |
+| morph_algebra | 1 | 14,701 / 91,461 | 16,514 / 143,976 | 34,840 / 219,873 | 71,856 / 286,455 | 125,127 / 254,512 | 161,080 / 249,774 |
+|  | 8 | 2,030 / 13,205 | 3,184 / 19,788 | 5,614 / 29,684 | 10,530 / 34,405 | 16,621 / 30,570 | 23,243 / 30,892 |
+| camera_grid | 1 | 1,634 / 5,136 | 3,240 / 9,950 | 6,463 / 15,857 | 12,733 / 22,672 | 24,564 / 39,522 | 32,494 / 61,543 |
+|  | 8 | 328 / 630 | 650 / 1,245 | 1,071 / 1,980 | 1,564 / 2,834 | 2,766 / 5,119 | 3,723 / 6,704 |
+| W-math | 1 | 620 / 5,854 | 1,234 / 11,464 | 2,444 / 22,174 | 4,592 / 42,207 | 6,675 / 75,272 | 7,102 / 90,211 |
+|  | 8 | 91.5 / 732 | 181 / 1,406 | 305 / 2,684 | 539 / 3,932 | 863 / 5,727 | 909 / 6,586 |
+| static_paths 10⁴ | 1 | 69.3 / 751,148 | 136 / 513,209 | 248 / 605,316 | 466 / 508,584 | 770 / 377,547 | 832 / 221,360 |
+|  | 8 | 68.8 / 583,424 | 136 / 486,042 | 249 / 543,239 | 466 / 473,908 | 760 / 416,528 | 838 / 215,710 |
+| glyph tiling 10⁴ | 1 | 110 / 758,783 | 217 / 573,740 | 370 / 619,864 | 656 / 459,168 | 1,038 / 282,202 | 1,254 / 162,035 |
+|  | 8 | 109 / 575,421 | 218 / 519,985 | 363 / 615,757 | 661 / 474,140 | 1,030 / 286,945 | 1,261 / 156,132 |
+
+With workers kept, the animated scenes scale as production does or better: W-math gains 15× from 1
+to 32 threads (production 11×) and stays 12.7× ahead at 32 threads; `camera_grid` gains 12× and
+stays 1.9× ahead. The short scenes saturate at about eight threads. There each worker's first frame
+in its chunk evaluates every varying step, and at 2–5 µs a frame, starting threads costs as much as
+the frames. The static workloads, at about a microsecond a frame, measure only thread start and
+each worker's first full description. None of these rates bounds a render: the design puts today's
+2D GPU passes at about 760–1,040 frames a second at 1080p (its section 5), one to two orders of
+magnitude below the prototype's rates at one shutter step.
 
 ## 4. The key contract
 
@@ -181,7 +344,7 @@ are private. A section boundary is a node the author made semantic. Today's scen
 overlay, so a 2D "layer" section waits for C2's isolated groups.
 
 **The flat leaf pass is cheap enough that reuse of partial hashes is not worth having.** BLAKE3 over
-the concatenated 32-byte leaves of 2×10⁴ draws costs about 0.1 ms on one core (PENDING L4); the paged
+the concatenated 32-byte leaves of 2×10⁴ draws costs 0.15 ms on one core (section 3); the paged
 variant, which rehashes only the pages a change touched, was slower whenever changes spread across
 pages (W-math at 8 steps: 920 against 248 µs on `palladion-cpu`), and never much faster. A page's
 hash is still a possible private optimisation for 10⁵-draw frames; it cannot change a key.
@@ -312,16 +475,42 @@ What this means for the model:
 **A contact sheet after an edit** (12 evenly spaced frames of a package opened cold: read and verify,
 create or open, the frames and their keys; L4, best of 5):
 
-PENDING_SHEET
+| scene | prod read+verify | prod create | prod frames | **prod total** | proto read+verify | proto open | proto frames | **proto total** |
+|---|---|---|---|---|---|---|---|---|
+| circle_area | 0.12 | 0.10 | 0.10 | **0.32** | 0.12 | 0.11 | 0.01 | **0.24** |
+| vertex_form | 1.40 | 3.92 | 0.99 | **6.30** | 1.40 | 4.09 | 0.42 | **5.93** |
+| expr_surface | 0.23 | 0.16 | 0.12 | **0.51** | 0.24 | 0.17 | 0.06 | **0.48** |
+| foundation_seams | 0.47 | 0.43 | 1.01 | **1.92** | 0.47 | 0.83 | 0.07 | **1.37** |
+| morph_algebra | 1.76 | 3.98 | 1.10 | **6.86** | 1.74 | 4.19 | 0.38 | **6.32** |
+| camera_grid | 1.59 | 2.84 | 8.46 | **13.0** | 1.60 | 3.37 | 3.66 | **8.66** |
+| w_math | 31.0 | 14.7 | 23.8 | **69.9** | 31.1 | 16.4 | 3.35 | **51.1** |
+| static_paths | 26.5 | 73.9 | 200 | **301** | 23.9 | 81.5 | 1.20 | **107** |
+| glyph_tiling_715_glyph | 32.3 | 80.0 | 135 | **248** | 28.9 | 97.8 | 1.12 | **128** |
+| glyph_tiling_7143_glyph | 379 | 948 | 2,286 | **3,620** | 380 | 1,239 | 78.5 | **1,698** |
+
+The prototype's open, by stage (ms, L4, best of 3; one shutter step), beside the package's size:
+
+| scene | nodes | steps | maybe | dynamic nodes | generated nodes | slots static/dynamic | snapshot B/frame | parse+verify | create | variance | resident eval | path ids | slots+records | sections3d |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| circle_area | 5 | 130 | 9 | 3 | 0 | 1/6 | 875 | 0.25 | 0.11 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| vertex_form | 36 | 972 | 51 | 19 | 3 | 16/28 | 6,598 | 1.52 | 4.39 | 0.01 | 0.05 | 0.10 | 0.01 | 0.01 |
+| expr_surface | 8 | 208 | 10 | 4 | 0 | 0/6 | 980 | 0.21 | 0.17 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 |
+| foundation_seams | 40 | 1040 | 36 | 21 | 0 | 16/30 | 9,813 | 0.38 | 0.47 | 0.01 | 0.35 | 0.01 | 0.01 | 0.00 |
+| morph_algebra | 133 | 3724 | 651 | 132 | 67 | 0/254 | 5,392 | 1.56 | 3.99 | 0.04 | 0.10 | 0.08 | 0.01 | 0.01 |
+| camera_grid | 451 | 11726 | 449 | 447 | 0 | 3/892 | 121,368 | 1.38 | 2.46 | 0.07 | 0.12 | 0.01 | 0.04 | 0.20 |
+| w_math | 2385 | 62010 | 2666 | 2384 | 0 | 0/4674 | 252,634 | 15.3 | 15.7 | 0.36 | 0.87 | 0.05 | 0.15 | 1.71 |
+| static_paths | 10101 | 262626 | 0 | 0 | 0 | 20000/0 | 2,360,400 | 23.2 | 64.0 | 2.84 | 4.98 | 0.56 | 6.18 | 1.45 |
+| glyph_tiling_715_glyph | 10726 | 278876 | 0 | 0 | 0 | 10010/0 | 1,081,408 | 31.7 | 73.9 | 2.68 | 5.33 | 0.58 | 3.38 | 1.52 |
+| glyph_tiling_7143_glyph | 107146 | 2785796 | 0 | 0 | 0 | 100002/0 | 10,800,544 | 305 | 964 | 32.1 | 118 | 7.15 | 35.5 | 87.9 |
 
 - **Opening is never slower than production's path, and the sheet is faster on every package.** The
   prototype pays production's evaluator creation and then its own open stages (the analysis of what
   varies, one resident evaluation, path ids, slots and records, the 3D sections); it wins them back
   on the frames.
-- **What dominates opening at scale is production's, not the model's.** At 10⁵ glyph nodes, creating
-  the evaluator and verifying the package on read are most of the sheet; the model's own stages
-  (resident evaluation, sections, analysis, slots and records) are a fraction of creation (section
-  3's open table). A sampling profile of creation at 7,143 copies is per-node work throughout: the
+- **What dominates opening at scale is production's, not the model's.** At 10⁵ glyph nodes the
+  prototype's sheet is 1.7 s: reading and verifying the package 0.38 s, creating the evaluator
+  0.95 s, the model's own stages 0.28 s (resident evaluation 118 ms, 3D sections 88, slots and
+  records 36, the analysis of what varies 32, path ids 7), the twelve frames 0.08 s. A sampling profile of creation at 7,143 copies is per-node work throughout: the
   reflection walker over each node's table, `read_graph`, `NodePrep` construction, node-name strings.
   All of it is indexed by node and depends on that node's own table and reads, which is what makes
   an incremental open by content hash possible: after an edit, prepare only the nodes whose table or
@@ -399,7 +588,7 @@ today's canonical encoding (or, when they gain leaves, by the same rule); frame 
 overlay steps); the render key adds the preset and the epoch as today. Sections as proposed in
 section 4. Anything grouped for reuse (resident runs, pages) has at most a private hash.
 
-**8.5 What CPU consumers read** (`g1` section 6).
+**8.5 What CPU consumers read** (every consumer of evaluation outside the renderer today).
 
 | Consumer | Reads |
 |---|---|

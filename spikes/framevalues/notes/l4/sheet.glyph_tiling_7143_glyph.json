@@ -1,0 +1,3 @@
+{"package": "fv-out/pk/glyph_tiling_7143_glyph.pldn", "steps": 1, "count": 12, "reps": 5,
+ "production_ms": {"create": 948.209, "frames": 2285.629, "read_verify": 378.737, "total": 3619.981},
+ "prototype_ms": {"frames": 78.485, "open": 1238.677, "open.create": 954.629, "open.path_ids": 7.313, "open.resident_eval": 119.851, "open.sections3d": 87.988, "open.slots_records": 35.550, "open.variance": 31.878, "read_verify": 379.814, "total": 1697.585}}

@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/static_paths.pldn", "steps": 1, "memo": 0, "mode": "random-access", "frames": 200, "reps": 3, "threads_hw": 28,
+  "nodes": 10101, "steps": 262626, "maybe_steps": 262626, "dynamic_nodes": 10101, "generated_nodes": 0,
+  "slots_static": 0, "slots_dynamic": 20000, "order_dynamic": 1, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 101, "path_resource": 10000, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 24.228, "create": 63.564, "path_ids": 1.684, "resident_eval": 4.990, "sections3d": 7.502, "slots_records": 0.727, "variance": 2.645},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 4855.84, "generate": 0.00, "values": 5524.10, "sections3d": 0.16, "key": 240.00, "total": 10620.11, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 92.4}
+  ]
+}

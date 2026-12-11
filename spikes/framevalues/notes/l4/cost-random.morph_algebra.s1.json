@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/morph_algebra.pldn", "steps": 1, "memo": 1, "mode": "random-access", "frames": 534, "reps": 3, "threads_hw": 28,
+  "nodes": 133, "steps": 3724, "maybe_steps": 651, "dynamic_nodes": 132, "generated_nodes": 67,
+  "slots_static": 0, "slots_dynamic": 254, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 13, "path_resource": 54, "path": 66, "mesh": 0, "kernel": 0},
+  "production_plan_off": 1,
+  "open_ms": {"parse_verify": 1.595, "create": 4.067, "path_ids": 0.079, "resident_eval": 0.116, "sections3d": 0.020, "slots_records": 0.011, "variance": 0.043},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 10.94, "generate": 16.64, "values": 12.20, "sections3d": 0.03, "key": 1.55, "total": 41.37, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 23108.6}
+  ]
+}

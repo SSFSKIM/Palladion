@@ -1,0 +1,13 @@
+{
+  "package": "fv-out/pk/expr_surface.pldn", "steps": 8, "memo": 1, "mode": "random-access", "frames": 540, "reps": 3, "threads_hw": 28,
+  "nodes": 8, "steps": 208, "maybe_steps": 10, "dynamic_nodes": 4, "generated_nodes": 0,
+  "slots_static": 0, "slots_dynamic": 6, "order_dynamic": 0, "s3d_dynamic": 1,
+  "geometry_kinds": {"none": 4, "path_resource": 3, "path": 0, "mesh": 0, "kernel": 1},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 0.224, "create": 0.162, "path_ids": 0.001, "resident_eval": 0.004, "sections3d": 0.000, "slots_records": 0.001, "variance": 0.003},
+  "production_us_per_frame": {"evaluate": 0.00, "realize_serialize_check": 0.00, "key": 0.00, "total": 0.00, "snapshot_bytes": 0},
+  "prototype_us_per_frame": {"evaluate": 6.68, "generate": 0.00, "values": 5.94, "sections3d": 3.43, "key": 2.25, "total": 18.31, "reused_frames": 0},
+  "threads": [
+    {"threads": 1, "production_fps": 0.0, "prototype_fps": 51997.3}
+  ]
+}
