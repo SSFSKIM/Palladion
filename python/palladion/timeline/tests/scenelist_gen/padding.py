@@ -6,7 +6,7 @@ writes copies only into copies. Each case puts the transform's held side in an o
 replaces into it and fades the owner, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case.
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/padding.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/padding.py
 
 writes `padding.json` beside this file; `test_owners.py` compares the model's lists after
 every play with these (through the compile, where the SDK writes the transform), and
@@ -86,6 +86,7 @@ def main() -> None:
     spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
+    gen.require_hash_seed()
     rng, cases, excluded = random.Random(SEED), [], {}
     made = [equation()]
     for n in range(COUNT):  # every kind, flat and nested, in turn, then at random
@@ -98,7 +99,7 @@ def main() -> None:
             continue
         cases.append(c)
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/padding.py",
-           "seed": SEED, "tried": len(made), "excluded": excluded, "cases": cases}
+           "hash_seed": gen.HASH_SEED, "seed": SEED, "tried": len(made), "excluded": excluded, "cases": cases}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"{len(cases)} cases of {len(made)} (excluded {excluded}) -> {OUT.name}")
 

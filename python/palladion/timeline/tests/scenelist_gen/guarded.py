@@ -4,7 +4,7 @@ alignment pads or pushes into, a reversed `Write`'s inverted member lists) and w
 `ShowSubmobjectsOneByOne` reads, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case (its vocabulary, with `parents`).
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/guarded.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/guarded.py
 
 writes `guarded.json` beside this file: the cases the reads of the guards reproduced (by
 name), then generated timelines over subjects with points of their own and without,
@@ -373,6 +373,7 @@ def main() -> None:
     spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
+    gen.require_hash_seed()
     rng, cases, excluded = random.Random(SEED), [], {}
     for c in reproductions():
         c["after"] = gen.play_case(c, copies="all")  # a repro is never excluded
@@ -386,7 +387,7 @@ def main() -> None:
             continue
         cases.append(c)
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/guarded.py",
-           "seed": SEED, "tried": COUNT, "excluded": excluded, "cases": cases}
+           "hash_seed": gen.HASH_SEED, "seed": SEED, "tried": COUNT, "excluded": excluded, "cases": cases}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"{len(cases)} cases ({len(cases) - len(reproductions())} generated of {COUNT}; excluded {excluded}) "
           f"-> {OUT.name}")

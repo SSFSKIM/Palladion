@@ -2,10 +2,17 @@
 structures, played in the pinned Manim CE 0.20.1's dry run, with the scene's lists and
 every named group's members at each play's start and after each play.
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/generate.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/generate.py
 
 writes `scenelist.json` beside this file, which `test_scenelist.py` replays through
 `palladion.timeline.scenelist` (the tests never import Manim).
+
+**The hash seed** is 0 for every recorder here (each refuses to run under another, and
+writes it as its record's `hash_seed`): a `TransformMatchingShapes`' keys are `hash()`
+values and its matching iterates a `set` of them, so a fixed seed makes a regeneration
+byte-equal to the last. `-I` would ignore `PYTHONHASHSEED` (it implies `-E`), so the run
+is isolated by `env -i`, `-P` and `-s` instead. `PATH` is the system's alone: pydub, which
+Manim imports, reads it at import (a dry run never encodes, so it steers nothing).
 
 **A case** is `{"name", "leaves", "groups", "steps", "after"}`:
 
@@ -72,6 +79,7 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
 from __future__ import annotations
 
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -82,6 +90,7 @@ OUT = Path(__file__).resolve().parent / "scenelist.json"
 GENERATOR = "python/palladion/timeline/tests/scenelist_gen/generate.py"
 SEED = 20261210
 COUNT = 600  # generated timelines to try; the kept ones are written
+HASH_SEED = 0  # every recorder's PYTHONHASHSEED (the module docstring)
 
 M.config.dry_run = True
 M.config.pixel_width, M.config.pixel_height = 64, 36
@@ -93,6 +102,11 @@ SHAPES = ["Square", "Circle", "Triangle", "Star", "Dot"]
 TRANSFORMS = ["Transform", "ReplacementTransform", "TransformFromCopy", "FadeTransform", "FadeTransformPieces",
               "TransformMatchingShapes"]
 GROUPS = ["AnimationGroup", "LaggedStart", "Succession"]
+
+
+def require_hash_seed() -> None:
+    if os.environ.get("PYTHONHASHSEED") != str(HASH_SEED) or sys.flags.hash_randomization:
+        sys.exit(f"a record is made under PYTHONHASHSEED={HASH_SEED}: run the command in generate.py's docstring")
 
 
 class Excluded(Exception):
@@ -437,6 +451,7 @@ def generate(rng: random.Random, n: int) -> dict:
 def main() -> None:
     if M.__version__ != "0.20.1":
         sys.exit(f"the record is of Manim CE 0.20.1, not {M.__version__}")
+    require_hash_seed()
     cases, excluded = [], {}
     for case in rows():
         case["after"] = play_case(case)  # a hand-picked row is never excluded
@@ -450,8 +465,8 @@ def main() -> None:
             excluded[str(e)] = excluded.get(str(e), 0) + 1
             continue
         cases.append(case)
-    out = {"manim": M.__version__, "generator": GENERATOR, "seed": SEED, "tried": COUNT, "excluded": excluded,
-           "cases": cases}
+    out = {"manim": M.__version__, "generator": GENERATOR, "hash_seed": HASH_SEED, "seed": SEED, "tried": COUNT,
+           "excluded": excluded, "cases": cases}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     kept = len(cases) - len(rows())
     print(f"{len(cases)} cases ({kept} generated of {COUNT}; excluded {excluded}) -> {OUT.name}")
