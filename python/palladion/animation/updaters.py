@@ -51,13 +51,29 @@ the stepped one draws the stepped value at its own frame (AD13); Manim's zero st
 the first frame of every play and wait is `frame_clock="manim"`'s, which this head does
 not build.
 
+**Named difference until head 2** (membership comes through the lens): an attached updater
+steps on every frame of its span, whether or not its object is in the scene; Manim calls no
+updater of an object outside the scene's list. It shows in two cases:
+
+- the object is introduced, or re-introduced, after frames have passed with the updater
+  attached: an updater set at the top of a scene on an object faded in later, an object
+  brought back after `FadeOut` or `remove`. A step that accumulates (`shift(v*dt)`, a
+  counter) shows it; an absolute follower (`move_to(f(...))`) does not, since its first
+  frame back writes the value Manim's would.
+- a write to another object made while the updater's object is off the scene: any kind of
+  write shows it, since Manim stops the write and this head keeps making it.
+
+Its cost: a clip steps every frame of its span, on or off the scene, so an updater never
+cleared on an object faded out early is baked to the scene's end.
+
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
 what span (`suspenders`), the live rule that drops an animation's own change of a
-property an updater writes through its argument (`live`), whether an object is on
-Manim's scene list where an owner of it comes or goes (`on_scene`), and the compile's
-call into this module (`emit`). An animation beside an updater on another object that writes
-what the updater writes waits for the compile too (`beside`).
+property an updater writes through its argument (`live`), the compile's hold of a
+followed property under a suspension where a live play's step clip runs through it
+(`follows`), and the compile's call into this module (`emit`). An animation beside an
+updater on another object that writes what the updater writes waits for the compile too
+(`beside`).
 """
 
 from __future__ import annotations
@@ -85,7 +101,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("emit", "suspenders", "live", "beside", "on_scene", "follows")}
+           for name in ("emit", "suspenders", "live", "beside", "follows")}
 
 
 class UpdaterRefused(ValueError):
@@ -870,18 +886,6 @@ class _Clock:
             return pt
         return pt
 
-    def outermost_group(self, item):
-        """`item`, or the outermost animation group holding it: Manim sets up a group's
-        members at the group's begin and cleans them up at its finish."""
-        from palladion.timeline.composition import AnimationGroup
-
-        out, x = item, self.parent.get(id(item))
-        while x is not None:
-            if isinstance(x, AnimationGroup):
-                out = x
-            x = self.parent.get(id(x))
-        return out
-
     def within(self, a, b) -> bool:
         """Whether item `a` is inside item `b`."""
         from palladion.timeline.animation import played
@@ -1083,11 +1087,8 @@ def _segments(compiler, clock: _Clock, h) -> list:
     if not windows:
         return []
     _refuse_after_morph(compiler, clock, h, windows)
-    present = _presence(compiler, clock, h)
-    if not present:
-        return []
     fn0 = windows[0][1]
-    pts = clock.order([START, END] + [p for w in windows for p in w[2:4]] + [p for span in present for p in span],
+    pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
                       lambda p: f"{_updater_name(fn0)} on {h!r} starts or stops at {p!r}, which the timeline does "
                                 "not order against its other points. Anchor each call to the start of an item of "
                                 "one Sequential.")
@@ -1095,12 +1096,9 @@ def _segments(compiler, clock: _Clock, h) -> list:
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
 
-    spans = [(index(a), index(b)) for a, b in present]
     runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site in windows]
     out: list = []
     for k in range(len(pts) - 1):
-        if not any(a <= k < b for a, b in spans):
-            continue
         entries = sorted(((key, fn, site) for key, fn, a, b, site in runs if a <= k < b), key=lambda e: e[0])
         if not entries:
             continue
@@ -1159,53 +1157,6 @@ def _windows(clock: _Clock, h) -> list:
     for entry in attached:
         if entry[2] is not None:
             out.append((entry[0], entry[1], entry[2], END, entry[3]))
-    return out
-
-
-def _presence(compiler, clock: _Clock, h) -> list:
-    """`(on, off)`: where `h` is on Manim's scene list, whose objects alone the scene
-    updates: from the scene's start where it was added before the timeline, else from the
-    start of an item that introduces it (or the end of one that introduces it then), to the
-    end of one that removes it. An owner of `h` that comes or goes is V3's scene list
-    (`on_scene`)."""
-    from palladion.timeline.animation import Animation
-
-    events = []
-    for it in compiler.items:
-        if not isinstance(it, Animation):
-            continue
-        for kind, xs, which in (("on", it.introduces(), "start"),
-                                ("on", [x for x, _ in it.introduces_at_end()], "end"),
-                                ("off", it.removes(), "end")):
-            for x in xs:
-                if x is h:
-                    events.append((kind, _Pt(clock.outermost_group(it), which)))
-                elif any(m is h for m in x.get_family()):
-                    raise WAITING["on_scene"](f"whether {h!r} is on Manim's scene list, so that its updaters run, "
-                                              f"where {type(it).__name__} brings on or takes off {x!r}, which holds "
-                                              "it, waits for V3's scene list (AD14)")
-    on = h.node is not None and _top(h.node) == id(compiler.core.root)
-    if not events:
-        return [(START, END)] if on else []
-    ordered: list = []
-    for kind, p in events:
-        k = 0
-        while k < len(ordered) and clock.le(ordered[k][1], p) and not clock.same(ordered[k][1], p):
-            k += 1
-        if k < len(ordered) and not clock.le(p, ordered[k][1]):
-            raise WAITING["on_scene"](f"whether {h!r} is on Manim's scene list at {p!r} waits for V3's scene list "
-                                      "(AD14): the timeline does not order its introductions and removals")
-        ordered.insert(k, (kind, p))
-    out, since = [], START if on else None
-    for kind, p in ordered:
-        if kind == "on" and since is None:
-            since = p
-        elif kind == "off" and since is not None:
-            if not clock.same(since, p):
-                out.append((since, p))
-            since = None
-    if since is not None:
-        out.append((since, END))
     return out
 
 

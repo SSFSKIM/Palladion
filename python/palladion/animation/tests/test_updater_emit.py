@@ -244,18 +244,21 @@ def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, 
     assert x(ev, "d", 20) == pytest.approx(4.0, abs=1e-12)
 
 
-def test_a_captured_write_under_fadeout_ends_with_the_object(suspending, steps):
-    """FadeOut takes its object off the scene at its end, and Manim updates only what is on
-    the scene: the frozen clip does not resume."""
+def test_a_captured_write_under_fadeout_resumes_off_the_scene(suspending, steps):
+    """The interpolation holds what the updater writes of its object through a captured
+    name, and the clip resumes at FadeOut's end, with the object off the scene, where Manim
+    calls no updater of it."""
+    # head 2 removes this (membership through the lens)
     d = dot("d")
     s, _ = _fading(d, lambda m, dt: d.shift(C.RIGHT * 4 * dt))
     s.to_wire()
-    assert len(on(steps, d.node)) == 1
+    assert len(on(steps, d.node)) == 2
 
 
 def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp_path):
-    """It lands each frame through the carrier's play, and stops with the carrier, which
-    FadeOut takes off the scene."""
+    """It lands each frame through the carrier's play, and on through the wait after it
+    with the carrier off the scene, where Manim stops it."""
+    # head 2 removes this (membership through the lens)
     e, lab, inc = dot("e"), dot("lab", (0.0, 1.0, 0.0)), dot("inc", (0.0, -1.0, 0.0))
 
     def upd(m, dt):
@@ -266,7 +269,26 @@ def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, inc.node)) == 1
     for k in range(0, 21):
-        assert x(ev, "inc", k) == pytest.approx(0.4 * min(k, 15), abs=1e-12)
+        assert x(ev, "inc", k) == pytest.approx(0.4 * k, abs=1e-12)
+
+
+def test_an_object_faded_out_and_back_in_steps_while_off_the_scene(suspending, pld_ir, tmp_path):
+    """An accumulating step advances through the frames its object is off the scene, which
+    Manim's does not; an absolute follower's picture on its return is the expression's value
+    there, as Manim's is."""
+    # head 2 removes this (membership through the lens)
+    t = ValueTracker(0.0)
+    t.node.key = "t"
+    t.add_updater(lambda m, dt: m.increment_value(dt))
+    d, f = dot("d"), dot("f", (0.0, 1.0, 0.0))
+    d.add_updater(mover())
+    f.add_updater(lambda m: m.set_x(t.get_value()))
+    s = scene(t, d, f, timeline=Sequential(Wait(0.5), FadeOut(d), FadeOut(f), Wait(0.5), FadeIn(d), FadeIn(f),
+                                           Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "d", 30) == pytest.approx(12.0, abs=1e-9)  # off the scene over frames 15-30
+    assert x(ev, "f", 40) == pytest.approx(ev.prop("t", "value", 40)[0], abs=1e-12)
+    assert x(ev, "f", 40) == pytest.approx(4.0, abs=1e-9)
 
 
 # -- the three refusals, each with its remedy applied as worded ---------------------------
