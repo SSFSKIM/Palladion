@@ -34,3 +34,18 @@ target_compile_options(pgl-frames PRIVATE -Wall -Wextra)
 target_link_libraries(pgl-frames PRIVATE pgl_frame2d pgl_prod2d pld_perf_pdl pld_render_delegate pld_render_frame
                       pld_render_tier0_overlay BLAKE3::blake3 Threads::Threads)
 set_target_properties(pgl-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Spike A's C0+ strip builder (spikes/tier0n/cpu, copied from spike/tier0-native at fd1709ef7, unchanged): the
+# second builder of the per-core rows (pgl-frames --builder fast). Built only when its sources are present.
+set(_c0 "${CMAKE_SOURCE_DIR}/spikes/tier0n/cpu")
+if(EXISTS "${_c0}/src/fast_strips.cpp" AND NOT TARGET pgl_c0plus)
+  add_library(pgl_c0plus STATIC "${_c0}/src/fast_strips.cpp" "${_c0}/src/pool.cpp" "${_c0}/src/flat.cpp"
+              "${_c0}/src/reuse.cpp" "${_c0}/src/coverage.cpp")
+  target_include_directories(pgl_c0plus PUBLIC "${_c0}/include" PRIVATE "${_c0}/src")
+  target_compile_options(pgl_c0plus PRIVATE -Wall -Wextra)
+  target_link_libraries(pgl_c0plus PUBLIC pld_render_tier0 Threads::Threads)
+endif()
+if(TARGET pgl_c0plus)
+  target_link_libraries(pgl-frames PRIVATE pgl_c0plus)
+  target_compile_definitions(pgl-frames PRIVATE PGL_HAVE_C0PLUS=1)
+endif()

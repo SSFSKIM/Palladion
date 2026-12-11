@@ -50,11 +50,13 @@ The chain shown on packages: `renderer` == `prod` == `layer`, per frame, by BLAK
 |---|---|---|
 | `--threads N` | 0 = cores | worker threads; each frame is produced by one worker |
 | `--pool P` | 0 = cores / N | the worker's strip-build pool (`ThreadPool`); `strips_cpu_exact` is true only at P = 1 (the pool's other threads are not clocked) |
+| `--builder prod\|fast` | prod | the strip builder: production's `StripBuilder`, or spike A's C0+ `FastBuilder` (`spikes/tier0n/cpu`, copied unchanged from `spike/tier0-native` at fd1709ef7; built in when present) with its own pool of P threads |
 | `--pack B` | 1.. | frames per command list, recorded phase by phase (every frame's uploads, paint products, resolves, composites, conversions, copies), so each derived barrier is paid once per list |
 | `--depth D` | 2 | lists in flight per worker; slots per worker = B x D |
 | `--lists-per-submit L` | 0 = all waiting | how many finished lists the submitter takes into one `Device::submit` |
 | `--serialize` | off | lists do not overlap on the GPU (today's behaviour). The interface has no "after everything before" primitive, so it is emulated: every list's first pass reads a token region, and a one-thread pass at the list's end writes it while declaring every resource the list wrote, so the derivation orders it after the whole list and the next list's join orders that list after it |
 | `--wait frame\|none` | none | `frame`: the producing worker waits for its list's submission and reads the frames back (today's `finish`/`read`); `none`: completion by serial, a delivery thread waits, reads, then hands the slots back |
+| `--deliverers N` | 1 | under `--wait none`, how many delivery threads wait for submissions and deliver their frames |
 | `--upload direct\|copy` | direct | `direct`: words and paints written straight into Stream memory (one CPU copy); `copy`: today's two CPU copies (pack into vectors, copy into Stream) and a GPU copy into a FrameLocal Scratch region |
 | `--binding root\|groups` | root | `groups`: `legacy::Binder` running production's own modules (`tier0_resolve`, `composite_2d_one`: their SPIR-V, MSL and group layouts), groups made per dispatch; unfused texture-target RGBA8 only |
 | `--fused` | off | one pass, no Y5 (`fused2d`); a frame with an empty overlay takes the composite |
@@ -68,7 +70,9 @@ The chain shown on packages: `renderer` == `prod` == `layer`, per frame, by BLAK
 | `--hashes FILE`, `--dump DIR` | | per-frame hashes (`frame<TAB>hash`); each frame's tight bytes as `DIR/<frame>.raw` |
 | `--ring-mb`, `--mem-gb` | 64, 8 | the Stream ring per worker; the frame-memory budget a run may take (it refuses beyond it, naming the estimate) |
 | `--pipeline-times` | | `createComputePipeline` wall time for resolve, resolve_p2, fused2d, fused2d_p2, paint_product, composite2d, fused_nv12, convert_nv12, each in a fresh device (no pipeline cache), first and again |
-| `--reuse-stats` | | no device: `pgl_reuse.cpp`'s geometry and paint keys over the input's display lists (a package's paths named by their content), with the key's soundness checked against the strips |
+| `--reuse-stats` | | no device: `pgl_reuse.cpp`'s geometry and paint keys over the input's display lists (a package's paths named by their content), with the key's soundness checked against the strips; also the largest and mean upload (words and paints) a frame takes |
+| `--builder-check` | | no device: every frame's strips from production's builder and C0+'s, each with a pool of P, compared with `StripBuffer::same_content` |
+| `--count N` | | the frame list cycled to N frames (overrides `--repeat`): rows of equal work per worker |
 | `--label L` | | a row label in the JSON line |
 
 Combinations that do not exist are refused with the reason (`frame2d.cpp`, `unsupported`).
@@ -80,8 +84,14 @@ One JSON line per run: the configuration; `frames`, `wall_ms`, `fps`, `wall_ms_p
 `delivery`, `wait`), `wait_wall_ms_per_frame` (time blocked on the GPU), `process_cpu_ms_per_frame` (getrusage) and
 `cpu_unattributed_ms_per_frame` (the process's CPU no stage clocked: the strip pools' other threads, device threads);
 `gpu_busy_ms_per_frame` (the union of the submissions' `gpuTime` intervals) and `gpu_sum_ms_per_frame` (their sum);
-the derivation's `memo_hits`/`memo_misses` and `sync_counters`; `errors`; `load`; `uptime_token`
-(`PGL_UPTIME_TOKEN`). The `prod` path's `record` is `GpuResolve::record` (pack, upload, record) plus the composite's
+the derivation's `memo_hits`/`memo_misses` and `sync_counters`; `errors`; `load_start` and `load` (the load average at
+the run's start and end); `uptime_token` (`PGL_UPTIME_TOKEN`). Also: `fps_steady` (frames delivered between the 10th
+and 90th percentile of delivery times, over that time: without the ramp as workers start and the tail as they run
+out), `strips_wall_ms_per_frame` (the builds' wall time, the build's latency under a pool), `gpu_busy_share` (the
+union of GPU intervals over the run's wall), `process_cpu_cores` (process CPU over wall); on the layer path
+`frames_in_flight_cap` (workers x slots), `frames_in_flight_mean` and `_peak` (frames recorded and handed to the
+submitter, not yet delivered, time-averaged), `deliverer_cpu_share` (the delivery threads' CPU over their wall: near 1
+means the copy limits the run), `ring_waits`, `ring_mb`, `builder`. The `prod` path's `record` is `GpuResolve::record` (pack, upload, record) plus the composite's
 recording and the submit; its `delivery` is finish and read (blocking, as today).
 
 ## The fusion chain (design 4.12)
@@ -117,6 +127,43 @@ emitted and `--no-contract`; NV12 with the table), and the package-paint forms. 
 (production baseline, `pld-tier0-gpu replay` for hybrid64 width 64, today's shape on the layer, each change on its
 own, all on, fused, NV12 unfused and fused), B (package paints), C (`--no-contract`), D (thread sweep; on Linux the
 host-memory Stream rows), P (pipeline creation times). Run only in a window the dispatcher gives.
+
+## Per-core rows (a worker per core against threading inside one frame)
+
+The question: whether many heavy one-thread strip builds at once (memory bandwidth) keep the rate the parts predict
+(spike A on the L4 at 1080p: W-illus-flat's build 179 ms on one core, 9.8 ms with 28 threads inside one frame;
+production's 209 / 13.2 ms). `frame/percore.py` holds the rows; per input (W-illus-flat at 1080p and 4K, 60 frames;
+S-60k at 1080p, 8 frames; spike A's PDL v1 inputs, `~/.local/share/tier0n/data`, read only) and builder (`prod`;
+`fast` when built in), all fused, target in device memory (`buffer` on Linux; `buffer-readback` on the unified mini),
+direct uploads, root binding, one delivery thread:
+
+- `a`: one worker, its strip pool at every core (today's threading inside one frame), 120 frames;
+- `b`: a worker per core, each with a one-thread build, max(12, 8 x cores) frames;
+- `cN`: the sweep of `b` over N workers (1, 2, 4, 8, 16 on the L4; 1, 2, 4, 8 on the mini), max(12, 8N) frames.
+
+The timed batch runs each row with `--delivery none` (a consumer on the GPU; on Linux the frame is still copied from
+the Scratch target into Readback memory, so the row is conservative by that copy) and `--delivery copy`.
+
+Frames in flight: one frame per list and two lists per worker (`--pack 1 --depth 2`), so at most two frames per worker
+between packing and delivery. A worker's one-thread build (about 200 ms at 1080p) dwarfs the GPU's part of a frame
+(a few ms), so a second frame lets the worker start its next build while the last is on the GPU and being delivered,
+and a third would hold memory and change nothing; in `a` the build (about 13 ms) still exceeds the GPU's part. A frame
+in flight holds a slot (target and readback: 8.3 + 8.3 MB at 1080p, 33 + 33 MB at 4K on Linux; one 8.3 / 33 MB region
+on the mini) and its uploads in the worker's Stream ring. The largest frame's uploads are 32.7 MiB at 1080p and 65.4
+MiB at 4K (W-illus-flat; S-60k 31.2 / 54.2; `--reuse-stats`), and each ring holds three (two in flight and the end of
+the ring a frame may skip): 112 MB at 1080p, 208 MB at 4K. At 28 workers and 4K on the L4 that is 3.7 GB of slots and
+5.7 GB of rings (the rings are device-local and host-visible: the resizable BAR), about 9.4 GB of the 24 GB card; the
+mini's 10 workers at 4K take about 2.7 GB. Each worker also keeps its strip buffer (up to 65 MiB) and its builder's
+scratch in host memory. `frames_in_flight_mean` and `_peak` record what the run held.
+
+- Identity (untimed): `percore_untimed.sh <data dir>` builds `pgl-frames`, records the host, then
+  `percore.py identity`: per input and scale production's frames (`--path prod`), and every row's frames (every frame
+  at least once, the row's repeats checked) equal to them, frame for frame; then every timed row on two frames.
+- Timed: `percore_timed.sh <data dir> <out dir>`: one `tools/measure` call (on the mini inside one `tools/gate hold
+  mac --timed`); refuses to start unless the one-minute load is 3 or below within 120 s; the load and token on every
+  row; on Linux the GPU's compute processes before and after, inside the lock.
+- C0+'s strips equal production's on every frame of W-illus-flat (1080p, 4K) and S-60k (1080p, 4K) with pools of 8
+  and 4, and on W-illus-flat's first 12 frames at 1080p with a pool of 1 (`--builder-check` on the CPU build machine).
 
 ## Untimed findings (identity runs, 2026-12-11)
 

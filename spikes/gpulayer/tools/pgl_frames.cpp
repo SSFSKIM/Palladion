@@ -48,6 +48,9 @@
 #include "palladion/rhi/preset.h"
 #include "palladion/rhi/rhi.h"
 #include "prod2d.h"
+#ifdef PGL_HAVE_C0PLUS
+#include "tier0n/cpu/fast.h"
+#endif
 
 using namespace palladion;
 namespace fs = std::filesystem;
@@ -59,20 +62,23 @@ namespace {
 
 const char* kUsage = R"(usage: pgl-frames (--pdl FILE [--scale S] | --package FILE [--size WxH]) [options]
 paths:   --path layer|prod|renderer        (default layer; renderer: packages only)
-frames:  --frames LIST (a,b-c; default all) --repeat R --shuffle SEED
+frames:  --frames LIST (a,b-c; default all) --repeat R --count N (the list cycled to N frames) --shuffle SEED
 device:  --backend metal|vulkan --validation --sync derived|oracle|drop-pass|drop-join|retire-reads
          --allow-hang (Metal: run drop-pass or drop-join, which can hang the GPU)
 layer:   --threads N (workers; 0: one per core) --pool P (strip threads per worker; 0: cores / workers)
          --pack B (frames per list) --depth D (lists in flight per worker; slots per worker = B x D)
          --lists-per-submit L (0: all waiting) --serialize --wait frame|none
+         --deliverers N (--wait none: threads that wait for submissions and deliver their frames; default 1)
          --upload direct|copy --binding root|groups --fused --target texture|buffer|buffer-readback
          --output rgba8|nv12 --nv12-table --package-paint form=F every=K --no-contract
          --ring-mb M (Stream ring per worker; default 64) --mem-gb G (slot budget; default 8)
+         --builder prod|fast (the strip builder: production's StripBuilder, or spike A's C0+ FastBuilder when built in)
 prod:    --depth D (frames in flight; default 3) --pool P
 all:     --delivery none|copy|hash (default hash) --hashes FILE --dump DIR (each frame's tight bytes, DIR/<frame>.raw)
          --wide W (wide tile width; default 64)
          --pipeline-times (layer: time each kernel's pipeline creation, then exit)
          --reuse-stats (print each frame's geometry key stats: no device)
+         --builder-check (every frame's strips from production's builder and C0+'s, compared: no device)
 )";
 
 double nowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -125,9 +131,11 @@ struct Args {
     std::string path = "layer", pdl, package, frames, backend, sync = "derived", wait = "none", delivery = "hash", hashes, dump, label;
     float scale = 1;
     uint32_t width = 0, height = 0;
-    int repeat = 1, threads = 1, pool = 0, pack = 1, depth = 2, listsPerSubmit = 0, wide = 64;
+    std::string builder = "prod";
+    int repeat = 1, threads = 1, pool = 0, pack = 1, depth = 2, listsPerSubmit = 0, wide = 64, count = 0, deliverers = 1;
     uint64_t shuffle = 0;
-    bool shuffled = false, validation = false, serialize = false, pipelineTimes = false, reuseStats = false, allowHang = false;
+    bool shuffled = false, validation = false, serialize = false, pipelineTimes = false, reuseStats = false, allowHang = false,
+         builderCheck = false;
     double memGb = 8, ringMb = 64;
     pgl::Frame2DOptions opt;
     bool depthSet = false;
@@ -154,6 +162,9 @@ Args parse(int argc, char** argv) {
             a.height = uint32_t(std::stoul(z.substr(x + 1)));
         } else if (s == "--frames") a.frames = next();
         else if (s == "--repeat") a.repeat = std::max(1, std::stoi(next()));
+        else if (s == "--count") a.count = std::max(0, std::stoi(next()));
+        else if (s == "--builder") a.builder = next();
+        else if (s == "--deliverers") a.deliverers = std::max(1, std::stoi(next()));
         else if (s == "--shuffle") {
             a.shuffle = std::stoull(next());
             a.shuffled = true;
@@ -214,6 +225,7 @@ Args parse(int argc, char** argv) {
         else if (s == "--ring-mb") a.ringMb = std::stod(next());
         else if (s == "--pipeline-times") a.pipelineTimes = true;
         else if (s == "--reuse-stats") a.reuseStats = true;
+        else if (s == "--builder-check") a.builderCheck = true;
         else if (s == "-h" || s == "--help") {
             std::fputs(kUsage, stdout);
             std::exit(0);
@@ -226,6 +238,11 @@ Args parse(int argc, char** argv) {
     if (a.delivery != "none" && a.delivery != "copy" && a.delivery != "hash") throw std::runtime_error("--delivery none|copy|hash");
     if (!a.hashes.empty() && a.delivery != "hash") throw std::runtime_error("--hashes needs --delivery hash");
     if (a.path == "prod" && !a.depthSet) a.depth = 3;
+    if (a.builder != "prod" && a.builder != "fast") throw std::runtime_error("--builder prod|fast");
+    if (a.builder == "fast" && a.path != "layer") throw std::runtime_error("--builder fast: the layer path only (prod and renderer are production)");
+#ifndef PGL_HAVE_C0PLUS
+    if (a.builder == "fast") throw std::runtime_error("--builder fast: this build has no C0+ builder (spikes/tier0n/cpu)");
+#endif
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     if (a.threads <= 0) a.threads = int(hw);
     if (a.pool <= 0) a.pool = std::max(1, int(hw) / (a.path == "layer" ? a.threads : 1));
@@ -390,9 +407,10 @@ struct Evaluator {
 struct Stages {
     double eval = 0, strips = 0, pack = 0, record = 0, submit = 0, delivery = 0, wait = 0;
     double waitWall = 0;  // wall-clock time the producing (or delivering) threads spent blocked on the GPU
+    double stripsWall = 0;  // wall-clock time of the strip builds (with a pool, the build's latency)
     void add(const Stages& o) {
         eval += o.eval, strips += o.strips, pack += o.pack, record += o.record, submit += o.submit, delivery += o.delivery,
-            wait += o.wait, waitWall += o.waitWall;
+            wait += o.wait, waitWall += o.waitWall, stripsWall += o.stripsWall;
     }
 };
 
@@ -418,6 +436,7 @@ struct Results {
     Stages stages;
     double wallMs = 0, processCpuMs = 0;
     std::vector<std::pair<uint64_t, uint64_t>> gpuIntervals;
+    std::vector<double> doneAt;        // by position in `order`: when the frame was delivered (steady_clock ms)
     uint64_t submissions = 0;
     std::string extra;  // path-specific JSON fields, each ", \"k\": v"
 };
@@ -479,6 +498,9 @@ struct Worker {
     std::unique_ptr<pgl::TicketRing> ring;
     t0::ThreadPool pool;
     t0::StripBuilder builder;
+#ifdef PGL_HAVE_C0PLUS
+    std::unique_ptr<tier0n::cpu::FastBuilder> fast;  // --builder fast: its own pool of `poolThreads`
+#endif
     t0::StripBuffer sb;
     Evaluator ev;
     std::vector<std::unique_ptr<pgl::Slot>> slots;
@@ -491,7 +513,21 @@ struct Worker {
     Stages st;
     std::vector<uint8_t> copyOut;
     uint64_t listCount = 0;
-    Worker(LayerRun& r, int i, int poolThreads, const Input& in) : run(r), id(i), pool(poolThreads), builder(pool), ev(in) {}
+    Worker(LayerRun& r, int i, int poolThreads, bool fastBuilder, const Input& in)
+        : run(r), id(i), pool(fastBuilder ? 1 : poolThreads), builder(pool), ev(in) {
+#ifdef PGL_HAVE_C0PLUS
+        if (fastBuilder) fast = std::make_unique<tier0n::cpu::FastBuilder>(poolThreads);
+#endif
+    }
+    void build(const t0::DisplayList& dl, const t0::Config& cfg) {
+#ifdef PGL_HAVE_C0PLUS
+        if (fast) {
+            fast->build(dl, cfg, sb);
+            return;
+        }
+#endif
+        builder.build(dl, cfg, sb);
+    }
     int takeSlot() {
         std::unique_lock<std::mutex> l(m);
         cv.wait(l, [&] { return !free.empty(); });
@@ -538,7 +574,20 @@ struct LayerRun {
     std::mutex rm;  // results
     std::vector<gpu::SubmitSerial> serials;
     std::atomic<uint64_t> errors{0}, emptyOverlay{0};
-    Stages submitStages, deliveryStages;
+    Stages submitStages;
+    std::vector<Stages> deliveryStages;  // one per deliverer
+    // Frames in flight: recorded and handed to the submitter, not yet delivered (their slot and ring bytes held).
+    std::mutex fm;
+    int inFlight = 0, inFlightPeak = 0;
+    double flightLast = 0, flightArea = 0;
+    void flight(int d) {
+        std::lock_guard<std::mutex> g(fm);
+        const double t = nowMs();
+        if (flightLast > 0) flightArea += double(inFlight) * (t - flightLast);
+        flightLast = t;
+        inFlight += d;
+        inFlightPeak = std::max(inFlightPeak, inFlight);
+    }
 
     LayerRun(const Args& args, const Input& input, gpu::Device& d, pgl::Frame2D& f, Results& r)
         : a(args), in(input), dev(d), f2d(f), res(r) {}
@@ -555,7 +604,9 @@ struct LayerRun {
             else
                 deliver(a, order[j.index], s.bytes(), f2d.width() * 4, s.pitch(), f2d.height(), out, h);
             if (!h.empty()) res.hashes[j.index] = h;
+            res.doneAt[j.index] = nowMs();
             w.giveSlot(si);
+            flight(-1);
         }
         st.delivery += threadCpuMs() - c0;
     }
@@ -598,10 +649,10 @@ struct LayerRun {
         }
         std::lock_guard<std::mutex> g(dm);
         submitterDone = true;
-        dcv.notify_one();
+        dcv.notify_all();
     }
 
-    void deliverer() {
+    void deliverer(Stages& st) {
         std::vector<uint8_t> out;
         for (;;) {
             std::pair<gpu::SubmitSerial, std::vector<Batch>> d;
@@ -614,9 +665,9 @@ struct LayerRun {
             }
             const double w0 = threadCpuMs(), ww0 = nowMs();
             waitSerial(d.first);
-            deliveryStages.wait += threadCpuMs() - w0;
-            deliveryStages.waitWall += nowMs() - ww0;
-            for (const Batch& b : d.second) deliverBatch(*b.worker, b, d.first, deliveryStages, out);
+            st.wait += threadCpuMs() - w0;
+            st.waitWall += nowMs() - ww0;
+            for (const Batch& b : d.second) deliverBatch(*b.worker, b, d.first, st, out);
         }
     }
 };
@@ -646,7 +697,9 @@ void Worker::loop() {
             const t0::DisplayList& dl = ev.eval(R.order[i], bg);
             double c1 = threadCpuMs();
             st.eval += c1 - c0;
-            builder.build(dl, R.cfg, sb);
+            const double b0 = nowMs();
+            build(dl, R.cfg);
+            st.stripsWall += nowMs() - b0;
             double c2 = threadCpuMs();
             st.strips += c2 - c1;
             R.f2d.pack(sb, bg, R.in.viewId, *ring, host, hostPaints, j);
@@ -673,6 +726,7 @@ void Worker::loop() {
         ++listCount;
         auto ticket = batch.ticket;
         Batch mine = batch;  // for --wait frame (the queue takes the original)
+        R.flight(int(js.size()));
         {
             std::lock_guard<std::mutex> g(R.qm);
             R.queue.push_back(std::move(batch));
@@ -742,7 +796,7 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
     }
     std::vector<std::unique_ptr<Worker>> workers;
     for (int w = 0; w < a.threads; ++w) {
-        auto wk = std::make_unique<Worker>(R, w, a.pool, in);
+        auto wk = std::make_unique<Worker>(R, w, a.pool, a.builder == "fast", in);
         wk->rec = dev->createRecorder();
         wk->ringArena = dev->createArena({uint64_t(a.ringMb * 1024 * 1024), gpu::Memory::Stream, "worker.ring"});
         if (!wk->ringArena || !wk->ringArena->cpu) throw std::runtime_error("the Stream ring");
@@ -772,21 +826,25 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
         };
     };
     const double cpu0 = processCpuMs(), t0w = nowMs();
+    R.flightLast = t0w;
     std::thread sub(guarded("submitter", [&] { R.submitter(); }));
-    std::thread del;
-    if (a.wait == "none") del = std::thread(guarded("delivery", [&] { R.deliverer(); }));
+    std::vector<std::thread> dels;
+    R.deliveryStages.resize(a.wait == "none" ? size_t(a.deliverers) : 0);
+    for (Stages& st : R.deliveryStages) dels.emplace_back(guarded("delivery", [&R, &st] { R.deliverer(st); }));
     std::vector<std::thread> ts;
     for (auto& w : workers) ts.emplace_back(guarded("worker", [&w] { w->loop(); }));
     for (auto& t : ts) t.join();
     sub.join();
-    if (del.joinable()) del.join();
+    for (auto& t : dels) t.join();
     dev->wait(dev->lastSubmitted());
     res.wallMs = nowMs() - t0w;
     res.processCpuMs = processCpuMs() - cpu0;
 
     for (auto& w : workers) res.stages.add(w->st);
     res.stages.add(R.submitStages);
-    res.stages.add(R.deliveryStages);
+    Stages del;
+    for (const Stages& st : R.deliveryStages) del.add(st);
+    res.stages.add(del);
     for (gpu::SubmitSerial s : R.serials) {
         uint64_t a0 = 0, a1 = 0;
         if (dev->gpuTime(s, a0, a1)) res.gpuIntervals.push_back({a0, a1});
@@ -816,7 +874,16 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
                  ", \"sync\": " + jsonStr(a.sync) + ", \"layer\": " + pgl::describe(a.opt) +
                  ", \"memo_hits\": " + std::to_string(memo.hits() - hits0) +
                  ", \"memo_misses\": " + std::to_string(memo.misses() - misses0) + ", \"sync_counters\": " + syncJson(ds) +
-                 ", \"ring_waits\": " + std::to_string(ringWaits) + ", \"frame_memory_gb\": " + fmt(gb);
+                 ", \"ring_waits\": " + std::to_string(ringWaits) + ", \"frame_memory_gb\": " + fmt(gb) +
+                 ", \"ring_mb\": " + fmt(a.ringMb) + ", \"builder\": " + jsonStr(a.builder) +
+                 ", \"frames_in_flight_cap\": " + std::to_string(uint64_t(a.threads) * slotsPerWorker) +
+                 ", \"frames_in_flight_mean\": " + fmt(R.flightArea / std::max(1e-9, res.wallMs)) +
+                 ", \"frames_in_flight_peak\": " + std::to_string(R.inFlightPeak) +
+                 ", \"deliverers\": " + std::to_string(R.deliveryStages.size()) +
+                 // The deliverers' busy share: their delivery CPU over their wall (near 1: the copy limits the run).
+                 ", \"deliverer_cpu_share\": " +
+                 (R.deliveryStages.empty() ? std::string("null")
+                                           : fmt(del.delivery / (res.wallMs * double(R.deliveryStages.size()))));
     if (a.opt.output == pgl::Output::Nv12)
         res.extra += std::string(", \"unorm_table_is_division\": ") + (f2d.unormTableIsCpuDivision() ? "true" : "false");
     // Teardown: slots and rings before the device (destroy is deferred to completion).
@@ -865,6 +932,7 @@ void runProd(const Args& a, const Input& in, Results& res, std::string& deviceJs
         std::string h;
         deliver(a, res.order[i], rgba.data(), in.W * 4, in.W * 4, in.H, out, h);
         if (!h.empty()) res.hashes[i] = h;
+        res.doneAt[i] = nowMs();
         res.stages.delivery += threadCpuMs() - c0;
     };
     const double cpu0 = processCpuMs(), t0w = nowMs();
@@ -874,7 +942,9 @@ void runProd(const Args& a, const Input& in, Results& res, std::string& deviceJs
         const t0::DisplayList& dl = ev.eval(res.order[i], bg);
         double c1 = threadCpuMs();
         res.stages.eval += c1 - c0;
+        const double b0 = nowMs();
         builder.build(dl, cfg, sb);
+        res.stages.stripsWall += nowMs() - b0;
         double c2 = threadCpuMs();
         res.stages.strips += c2 - c1;
         if (sb.commands.empty()) ++res.emptyOverlay;
@@ -996,6 +1066,7 @@ int reuseStats(const Args& a, const Input& in) {
     cfg.wide_w = a.wide;
     uint64_t prevG = 0, prevP = 0, sameG = 0, paintOnly = 0, sameAll = 0, seenG = 0, unsound = 0, n = 0;
     double keyMs = 0, buildMs = 0, reusableBuildMs = 0;
+    uint64_t uploadMax = 0, uploadSum = 0;  // a frame's words and paints, as Frame2D::pack uploads them
     std::map<uint64_t, uint32_t> seen;
     for (uint32_t fr : in.frames) {
         std::array<float, 3> bg{};
@@ -1026,6 +1097,10 @@ int reuseStats(const Args& a, const Input& in) {
         builder.build(dl, cfg, cur);
         const double b = nowMs() - b0;
         buildMs += b;
+        const uint64_t up = (cur.tiles.size() + cur.commands.size() + cur.data.size() + cur.simple.size() + cur.complex.size()) * 4 +
+                            cur.paints.size() * sizeof(t0::Paint);
+        uploadMax = std::max(uploadMax, up);
+        uploadSum += up;
         if (reuse) {
             reusableBuildMs += b;
             const bool same = cur.width == prev.width && cur.height == prev.height && cur.tiles == prev.tiles &&
@@ -1041,11 +1116,56 @@ int reuseStats(const Args& a, const Input& in) {
     std::printf("{\"tool\": \"pgl-frames\", \"reuse_stats\": true, \"input\": %s, \"frames\": %llu, "
                 "\"tier1_frames_left_out\": %llu, \"width\": %u, \"height\": %u, \"same_geometry_as_previous\": %llu, "
                 "\"of_which_paint_only\": %llu, \"identical_to_previous\": %llu, \"geometry_seen_before\": %llu, "
-                "\"unsound\": %llu, \"key_ms_total\": %.2f, \"build_ms_total\": %.2f, \"reusable_build_ms_total\": %.2f}\n",
+                "\"unsound\": %llu, \"key_ms_total\": %.2f, \"build_ms_total\": %.2f, \"reusable_build_ms_total\": %.2f, "
+                "\"upload_mb_max\": %.3f, \"upload_mb_mean\": %.3f, \"pool\": %d}\n",
                 jsonStr(in.name).c_str(), (unsigned long long)n, (unsigned long long)in.tier1Frames, in.W, in.H,
                 (unsigned long long)sameG, (unsigned long long)paintOnly, (unsigned long long)sameAll,
-                (unsigned long long)seenG, (unsigned long long)unsound, keyMs, buildMs, reusableBuildMs);
+                (unsigned long long)seenG, (unsigned long long)unsound, keyMs, buildMs, reusableBuildMs, double(uploadMax) / 1048576.0,
+                double(uploadSum) / 1048576.0 / double(std::max<uint64_t>(1, n)), pool.size());
     return unsound ? 1 : 0;
+}
+
+// --builder-check: production's StripBuilder and C0+'s FastBuilder on every frame, each with a pool of --pool threads;
+// their strip buffers must be equal (StripBuffer::same_content). Prints the count and each builder's mean wall ms.
+int builderCheck(const Args& a, const Input& in) {
+#ifdef PGL_HAVE_C0PLUS
+    Evaluator ev(in);
+    t0::ThreadPool pool(a.pool);
+    t0::StripBuilder prod(pool);
+    tier0n::cpu::FastBuilder fast(a.pool);
+    t0::StripBuffer x, y;
+    t0::Config cfg;
+    cfg.mode = in.mode;
+    cfg.wide_w = a.wide;
+    uint64_t equal = 0, n = 0;
+    double prodMs = 0, fastMs = 0;
+    std::string firstDiff = "null";
+    for (uint32_t fr : in.frames) {
+        std::array<float, 3> bg{};
+        const t0::DisplayList& dl = ev.eval(fr, bg);
+        double t0 = nowMs();
+        prod.build(dl, cfg, x);
+        prodMs += nowMs() - t0;
+        t0 = nowMs();
+        fast.build(dl, cfg, y);
+        fastMs += nowMs() - t0;
+        const bool same = x.same_content(y);
+        equal += same;
+        if (!same && firstDiff == "null") firstDiff = std::to_string(fr);
+        ++n;
+    }
+    std::printf("{\"tool\": \"pgl-frames\", \"builder_check\": true, \"input\": %s, \"width\": %u, \"height\": %u, "
+                "\"frames\": %llu, \"equal\": %llu, \"first_differing_frame\": %s, \"pool\": %d, "
+                "\"prod_build_ms_mean\": %.3f, \"fast_build_ms_mean\": %.3f}\n",
+                jsonStr(in.name).c_str(), in.W, in.H, (unsigned long long)n, (unsigned long long)equal, firstDiff.c_str(),
+                pool.size(), prodMs / double(std::max<uint64_t>(1, n)), fastMs / double(std::max<uint64_t>(1, n)));
+    return equal == n ? 0 : 1;
+#else
+    (void)a;
+    (void)in;
+    std::fprintf(stderr, "pgl-frames: --builder-check: this build has no C0+ builder\n");
+    return 2;
+#endif
 }
 
 }  // namespace
@@ -1057,18 +1177,26 @@ int main(int argc, char** argv) {
             return 2;
         }
         const Args a = parse(argc, argv);
+        const std::string loadStart = loadAverage();
         if (a.pipelineTimes) return pipelineTimes(a);
         Input in;
         loadInput(a, in);
         if (a.reuseStats) return reuseStats(a, in);
+        if (a.builderCheck) return builderCheck(a, in);
         Results res;
-        for (int r = 0; r < a.repeat; ++r) res.order.insert(res.order.end(), in.frames.begin(), in.frames.end());
+        if (a.count > 0) {  // the frame list cycled to `count` frames (rows of equal work per worker)
+            if (in.frames.empty()) throw std::runtime_error("--count: no frames");
+            for (int i = 0; i < a.count; ++i) res.order.push_back(in.frames[size_t(i) % in.frames.size()]);
+        } else {
+            for (int r = 0; r < a.repeat; ++r) res.order.insert(res.order.end(), in.frames.begin(), in.frames.end());
+        }
         if (a.shuffled) {
             // Fisher-Yates over mt19937_64 (whose output the standard fixes), so an order is the same on every host.
             std::mt19937_64 rng(a.shuffle);
             for (size_t i = res.order.size(); i > 1; --i) std::swap(res.order[i - 1], res.order[size_t(rng() % i)]);
         }
         res.hashes.assign(res.order.size(), "");
+        res.doneAt.assign(res.order.size(), 0.0);
         std::string deviceJson;
         if (a.path == "layer") runLayer(a, in, res, deviceJson);
         else if (a.path == "prod") runProd(a, in, res, deviceJson);
@@ -1089,30 +1217,46 @@ int main(int argc, char** argv) {
             if (std::fclose(f) != 0) throw std::runtime_error("cannot write the hash file");
         }
         const double n = double(std::max<size_t>(1, res.order.size()));
+        // The steady rate: frames delivered between the 10th and the 90th percentile of delivery times, over that
+        // time (leaves out the ramp as workers start and the tail as they run out of frames).
+        std::string fpsSteady = "null";
+        {
+            std::vector<double> t;
+            for (double x : res.doneAt)
+                if (x > 0) t.push_back(x);
+            std::sort(t.begin(), t.end());
+            if (t.size() >= 10) {
+                const size_t i0 = t.size() / 10, i1 = t.size() * 9 / 10;
+                if (t[i1] > t[i0]) fpsSteady = fmt(double(i1 - i0) * 1000.0 / (t[i1] - t[i0]));
+            }
+        }
         const char* token = std::getenv("PGL_UPTIME_TOKEN");
         std::printf(
             "{\"tool\": \"pgl-frames\", \"label\": %s, \"path\": %s, %s, \"input\": %s, \"package\": %s, \"width\": %u, \"height\": %u, "
             "\"scale\": %s, \"wide\": %d, \"frames\": %zu, \"distinct_frames\": %zu, \"tier1_frames_left_out\": %llu, "
             "\"empty_overlay_frames\": %llu, \"repeat\": %d, \"shuffle\": %s, \"delivery\": %s, \"wall_ms\": %.3f, "
-            "\"fps\": %.2f, \"cpu_ms_per_frame\": {\"eval\": %.4f, \"strips\": %.4f, \"pack\": %.4f, \"record\": %.4f, "
+            "\"fps\": %.2f, \"fps_steady\": %s, \"cpu_ms_per_frame\": {\"eval\": %.4f, \"strips\": %.4f, \"pack\": %.4f, \"record\": %.4f, "
             "\"submit\": %.4f, \"delivery\": %.4f, \"wait\": %.4f}, \"wait_wall_ms_per_frame\": %.4f, "
             "\"wall_ms_per_frame\": %.4f, \"process_cpu_ms_per_frame\": %.4f, \"cpu_unattributed_ms_per_frame\": %.4f, "
-            "\"strips_cpu_exact\": %s, \"gpu_busy_ms_per_frame\": %s, \"gpu_sum_ms_per_frame\": %s, \"submissions\": %llu, \"errors\": %llu, \"repeat_mismatches\": %llu, "
-            "\"setup_ms\": %.1f, \"load\": %s, \"uptime_token\": %s%s}\n",
+            "\"strips_cpu_exact\": %s, \"strips_wall_ms_per_frame\": %.4f, \"gpu_busy_ms_per_frame\": %s, \"gpu_sum_ms_per_frame\": %s, "
+            "\"gpu_busy_share\": %s, \"process_cpu_cores\": %.3f, \"submissions\": %llu, \"errors\": %llu, \"repeat_mismatches\": %llu, "
+            "\"setup_ms\": %.1f, \"load_start\": %s, \"load\": %s, \"uptime_token\": %s%s}\n",
             jsonStr(a.label).c_str(), jsonStr(a.path).c_str(), deviceJson.c_str(), jsonStr(in.name).c_str(), in.package ? "true" : "false", in.W, in.H,
             fmt(in.scale).c_str(), a.wide, res.order.size(), byFrame.size() ? byFrame.size() : in.frames.size(),
             (unsigned long long)in.tier1Frames, (unsigned long long)res.emptyOverlay, a.repeat,
             a.shuffled ? std::to_string(a.shuffle).c_str() : "null", jsonStr(a.delivery).c_str(), res.wallMs,
-            n * 1000.0 / std::max(1e-9, res.wallMs), res.stages.eval / n, res.stages.strips / n, res.stages.pack / n,
+            n * 1000.0 / std::max(1e-9, res.wallMs), fpsSteady.c_str(), res.stages.eval / n, res.stages.strips / n, res.stages.pack / n,
             res.stages.record / n, res.stages.submit / n, res.stages.delivery / n, res.stages.wait / n,
             res.stages.waitWall / n, res.wallMs / n, res.processCpuMs / n,
             (res.processCpuMs - (res.stages.eval + res.stages.strips + res.stages.pack + res.stages.record + res.stages.submit +
                                  res.stages.delivery + res.stages.wait)) / n,
-            a.pool == 1 ? "true" : "false",
+            a.pool == 1 ? "true" : "false", res.stages.stripsWall / n,
             res.gpuIntervals.empty() ? "null" : fmt(gpuBusyMs(res.gpuIntervals) / n).c_str(),
             res.gpuIntervals.empty() ? "null" : fmt(gpuSumMs(res.gpuIntervals) / n).c_str(),
+            res.gpuIntervals.empty() ? "null" : fmt(gpuBusyMs(res.gpuIntervals) / std::max(1e-9, res.wallMs)).c_str(),
+            res.processCpuMs / std::max(1e-9, res.wallMs),
             (unsigned long long)res.submissions, (unsigned long long)res.errors, (unsigned long long)mismatches, in.setupMs,
-            loadAverage().c_str(), token ? jsonStr(token).c_str() : "null", res.extra.c_str());
+            loadStart.c_str(), loadAverage().c_str(), token ? jsonStr(token).c_str() : "null", res.extra.c_str());
         std::fflush(stdout);
         return res.errors || mismatches ? 1 : 0;
     } catch (const std::exception& e) {
