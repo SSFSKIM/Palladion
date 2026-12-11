@@ -4,9 +4,10 @@
 //   h1mtl check FILE.pdl [--frames LIST|all|every:N] [--scales LIST] [--wides LIST] [--mode M] [--threads N]
 //                        [--repeat R] [--reuse] [--variants LIST]
 //       Per frame and wide-tile width, every variant against production's CPU mirror (Overlay floats):
-//         final colour (tile, frag, cs8): q(c + (1 - c.a) * bg) per channel, c the mirror's premultiplied
+//         final colour (tile*, frag, cs8*): q(c + (1 - c.a) * bg) per channel, c the mirror's premultiplied
 //           sRGB-encoded colour, bg the file's opaque background / 255, float32 without fusion, q(x) =
-//           round-half-even(clamp(x, 0, 1) * 255); within one code, the exact count reported;
+//           floor(clamp(x, 0, 1) * 255 + 0.5) (round half up: the rule the M2 Pro's RGBA8Unorm store matches);
+//           within one code, the exact count reported (and, as diagnostics, under round half even and fused);
 //         Y5 (y5): b_s halves identical to production's rounding (to_half) of the mirror, colour within one code.
 //       Every variant's output bytes must be identical at every width in --wides (production: output-neutral).
 //       --repeat R reruns the frames in a shuffled order R times and requires identical bytes. --reuse: frames
@@ -367,7 +368,7 @@ struct Cmp {
   int maxd = 0;
   // Diagnostics for the final colour: exact matches under other candidate rules (fused c + (1 - a) bg; round half
   // up instead of half even), to name the device's rule.
-  uint64_t exact_fma = 0, exact_rhu = 0, exact_fma_rhu = 0;
+  uint64_t exact_fma = 0, exact_rne = 0, exact_fma_rne = 0;
 };
 Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size_t n, const std::array<float, 4>& bg) {
   Cmp r;
@@ -390,7 +391,7 @@ Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size
     auto code_rhu = [](float x) { return int(std::floor(std::clamp(x, 0.f, 1.f) * 255.f + 0.5f)); };
     for (size_t q = 0; q < n; ++q) {
       int d = 0;
-      bool e_fma = true, e_rhu = true, e_fr = true;
+      bool e_fma = true, e_rne = true, e_fr = true;
       const float* c = &exp.rgba[4 * q];
       for (int k = 0; k < 4; ++k) {
         volatile float om = 1.f - c[3];
@@ -398,14 +399,14 @@ Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size
         const float fv = c[k] + prod;  // no fusion: the product is rounded on its own
         const float ff = std::fmaf(1.f - c[3], bg[size_t(k)], c[k]);
         const int g = int(px[4 * q + size_t(k)]);
-        d = std::max(d, std::abs(g - code_rne(fv)));
-        e_fma &= g == code_rne(ff);
-        e_rhu &= g == code_rhu(fv);
-        e_fr &= g == code_rhu(ff);
+        d = std::max(d, std::abs(g - code_rhu(fv)));
+        e_fma &= g == code_rhu(ff);
+        e_rne &= g == code_rne(fv);
+        e_fr &= g == code_rne(ff);
       }
       r.exact_fma += e_fma;
-      r.exact_rhu += e_rhu;
-      r.exact_fma_rhu += e_fr;
+      r.exact_rne += e_rne;
+      r.exact_fma_rne += e_fr;
       r.maxd = std::max(r.maxd, d);
       (d == 0 ? r.exact : d == 1 ? r.off1 : r.worse)++;
     }
@@ -491,11 +492,11 @@ int cmd_check(const Args& a) {
             }
             std::printf("{\"frame\": %u, \"scale\": %s, \"mode\": \"%s\", \"wide\": %d, \"variant\": \"%s\", \"reused\": %s, "
                         "\"pixels\": %zu, \"exact\": %llu, \"one_code\": %llu, \"worse\": %llu, \"max_code\": %d, \"bs_diff\": %llu, "
-                        "\"exact_fma\": %llu, \"exact_rhu\": %llu, \"exact_fma_rhu\": %llu, \"hash\": \"%016llx\"}\n",
+                        "\"exact_fma\": %llu, \"exact_rne\": %llu, \"exact_fma_rne\": %llu, \"hash\": \"%016llx\"}\n",
                         f, ss.c_str(), a.mode.c_str(), cfg.wide_w, v.c_str(), st.reused ? "true" : "false", n,
                         (unsigned long long)r.exact, (unsigned long long)r.off1, (unsigned long long)r.worse, r.maxd,
-                        (unsigned long long)r.bs_diff, (unsigned long long)r.exact_fma, (unsigned long long)r.exact_rhu,
-                        (unsigned long long)r.exact_fma_rhu, (unsigned long long)h);
+                        (unsigned long long)r.bs_diff, (unsigned long long)r.exact_fma, (unsigned long long)r.exact_rne,
+                        (unsigned long long)r.exact_fma_rne, (unsigned long long)h);
             std::fflush(stdout);
           }
         }
