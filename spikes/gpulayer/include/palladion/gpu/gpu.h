@@ -13,7 +13,9 @@
 //       submitted has no serial, so "freed after the last reader's serial" would be too late); destroy() waits for
 //       the pins.
 //     - FrameLocal: belongs to one frame at a time (FrameSlot: reused only after the frame that last used it
-//       completed), scratch included, never aliased between frames of a pack. No list joins anything for it.
+//       completed), scratch included, never aliased between frames of a pack. Acquiring the slot makes its contents
+//       dead, so the first list after acquire() joins nothing for it; a frame recorded across several lists or
+//       submissions joins its own earlier lists as any resource does.
 //     - SharedDerived: written by one named producer pass of one frame and read by others (a still 3D view, a cached
 //       layer); immutable after its producer's serial; the first reader's list joins the producer (one barrier);
 //       pinned like Resident. Single flight and invalidation on a producer's fault are the renderer's, over
@@ -521,8 +523,10 @@ std::unique_ptr<Device> createDevice(Backend, const DeviceOptions& = {});
 // ---------------------------------------------------------------------------------------------------------------------
 
 // The memory one frame owns while it is in flight: FrameLocal regions in the slot's own arenas, and FrameLocal
-// textures, made once and reused frame after frame. acquire() settles the submission that last used the slot, so a
-// frame never meets another's use of its memory (no barrier between frames, by construction).
+// textures, made once and reused frame after frame. acquire(), called before each frame records into the slot,
+// settles the submission that last used the slot and marks the slot's contents dead, so a frame never meets another's
+// use of its memory (no barrier between frames, by construction). Without acquire() the slot's resources are joined
+// like any other: correct, but a join is a barrier ahead of the list, which ends frame overlap on the GPU.
 class FrameSlot {
 public:
     FrameSlot(Device&, uint64_t scratchBytes, uint64_t readbackBytes);

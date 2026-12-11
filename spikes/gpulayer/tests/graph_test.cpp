@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "palladion/gpu/gpu.h"
@@ -147,14 +148,17 @@ public:
         toTex = dev->createComputePipeline({{sh::graph_spirv(), sh::graph_msl(), "csToTexture", {8, 8, 1}}, "to"});
         fromTex = dev->createComputePipeline({{sh::graph_spirv(), sh::graph_msl(), "csFromTexture", {8, 8, 1}}, "from"});
         grade = dev->createComputePipeline({{sh::package_spirv(), sh::package_msl(), "grade", {8, 8, 1}}, "package"});
-        rec = dev->createRecorder();
     }
     std::unique_ptr<gpu::Device> dev;
     gpu::ComputePipeline *mix = nullptr, *toTex = nullptr, *fromTex = nullptr, *grade = nullptr;
-    std::unique_ptr<gpu::Recorder> rec;
+    std::vector<std::unique_ptr<gpu::Recorder>> recs;  // one per list of a run; a list's recorder outlives its submission
 
     // Runs `frames` copies of the graph as one pack (phase by phase); returns every frame's buffers and textures.
-    std::vector<std::vector<uint32_t>> run(const Graph& g, uint32_t frames) {
+    // `cuts`: step indices where a new command list starts (each frame's memory then spans several lists, which join
+    // one another); `threaded`: each list recorded on a thread of its own, all at once; `apart`: each list submitted
+    // on its own (in order, without waiting), else all in one submission.
+    std::vector<std::vector<uint32_t>> run(const Graph& g, uint32_t frames, const std::vector<size_t>& cuts = {},
+                                           bool threaded = false, bool apart = false) {
         std::vector<Frame> fs(frames);
         for (Frame& f : fs) {
             f.slot = std::make_unique<gpu::FrameSlot>(*dev, uint64_t(g.buffers) * kN * 4 + 4096,
@@ -165,16 +169,43 @@ public:
                 f.tex.push_back(f.slot->texture({gpu::Format::RGBA8Unorm, kW, kH, 1,
                                                  gpu::kTexStorage | gpu::kTexSampled | gpu::kTexCopySrc, "tex"}));
         }
-        gpu::CommandList* l = rec->begin("graph");
-        for (const Step& st : g.steps)
-            for (Frame& f : fs) record(*l, st, f);
+        std::vector<size_t> bounds{0};
+        for (size_t c : cuts)
+            if (c > bounds.back() && c < g.steps.size()) bounds.push_back(c);
+        bounds.push_back(g.steps.size());
+        const size_t nseg = bounds.size() - 1;
+        while (recs.size() < nseg + 1) recs.push_back(dev->createRecorder());
+        std::vector<gpu::CommandList*> lists(nseg + 1, nullptr);
+        auto recordSegment = [&](size_t k) {
+            gpu::CommandList* l = recs[k]->begin("graph");
+            for (size_t i = bounds[k]; i < bounds[k + 1]; ++i)
+                for (Frame& f : fs) record(*l, g.steps[i], f);
+            l->end();
+            lists[k] = l;
+        };
+        if (threaded) {
+            std::vector<std::thread> ts;
+            for (size_t k = 0; k < nseg; ++k) ts.emplace_back(recordSegment, k);
+            for (auto& t : ts) t.join();
+        } else {
+            for (size_t k = 0; k < nseg; ++k) recordSegment(k);
+        }
+        gpu::CommandList* l = recs[nseg]->begin("readback");
         for (Frame& f : fs) {
             for (uint32_t i = 0; i < g.buffers; ++i) l->copy(f.buf[i], 0, f.rb[i], 0, kN * 4);
             for (uint32_t t = 0; t < g.textures; ++t) l->copy(f.tex[t], f.rb[g.buffers + t], 0, kW * 4);
         }
         l->end();
-        gpu::CommandList* ls[] = {l};
-        const gpu::SubmitSerial s = dev->submit(ls);
+        lists[nseg] = l;
+        gpu::SubmitSerial s = 0;
+        if (apart) {
+            for (gpu::CommandList* x : lists) {
+                gpu::CommandList* one[] = {x};
+                s = dev->submit(one);
+            }
+        } else {
+            s = dev->submit(lists);
+        }
         dev->wait(s);
         std::vector<std::vector<uint32_t>> out;
         for (Frame& f : fs) {
@@ -264,6 +295,41 @@ TEST(Graph, DerivedEqualsOracleOverRandomGraphs) {
     }
     std::printf("graphs %d, the negative control (no barrier inside a list) changed %d of them\n", graphs, caught);
     EXPECT_GT(caught, 0) << "no graph exposed a missing barrier: the test cannot see the hazard it guards";
+    EXPECT_EQ(derived.dev->errorCount(), 0u);
+    EXPECT_EQ(oracle.dev->errorCount(), 0u);
+}
+
+// The same graphs cut into several lists, recorded on as many threads at once and submitted together or one by one:
+// every frame's memory now spans lists, so the joins carry the proof. The bits must equal Oracle's single list whatever
+// the cut, the threading and the submission grouping; dropping the joins must change some graph.
+TEST(Graph, ListsThreadsAndSubmissionsDoNotChangeBits) {
+    Runner derived(gpu::SyncMode::Derived), oracle(gpu::SyncMode::Oracle), dropped(gpu::SyncMode::DropListJoins);
+    if (!derived.dev || !oracle.dev || !dropped.dev) GTEST_SKIP() << "no device";
+    const int graphs = std::getenv("PGL_GRAPHS") ? std::atoi(std::getenv("PGL_GRAPHS")) : 100;
+    uint64_t rng = 2026121102;
+    auto next = [&](uint32_t n) {
+        rng = rng * 6364136223846793005ull + 1442695040888963407ull;
+        return uint32_t(rng >> 33) % n;
+    };
+    int caught = 0;
+    for (int i = 0; i < graphs; ++i) {
+        const Graph g = randomGraph(rng);
+        const uint32_t frames = 1 + uint32_t(i % 3);
+        // A cut before every step that reads what the step before it wrote is where a join matters most.
+        std::vector<size_t> cuts;
+        for (size_t k = 1; k < g.steps.size(); ++k)
+            if (next(3) == 0) cuts.push_back(k);
+        const auto ref = oracle.run(g, frames);
+        const auto a = derived.run(g, frames, cuts, true, false);
+        const auto b = derived.run(g, frames, cuts, true, true);
+        const auto c = derived.run(g, frames, cuts, false, i % 2 == 0);
+        ASSERT_TRUE(a == ref) << "graph " << i << ": lists recorded on threads, one submission";
+        ASSERT_TRUE(b == ref) << "graph " << i << ": lists recorded on threads, one submission each";
+        ASSERT_TRUE(c == ref) << "graph " << i << ": lists recorded on one thread";
+        caught += dropped.run(g, frames, cuts, true, false) != ref;
+    }
+    std::printf("graphs %d, the negative control (no join between lists) changed %d of them\n", graphs, caught);
+    EXPECT_GT(caught, 0) << "no graph exposed a missing join: the test cannot see the hazard it guards";
     EXPECT_EQ(derived.dev->errorCount(), 0u);
     EXPECT_EQ(oracle.dev->errorCount(), 0u);
 }
