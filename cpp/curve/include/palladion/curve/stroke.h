@@ -35,15 +35,18 @@ struct StrokeStyle {
 // nothing when it is closed, and with butt caps nothing. A closed one is what the pinned Manim's
 // Cairo camera strokes (it closes every such subpath, stroke_draw below), and Cairo draws a closed
 // degenerate subpath as a dot under round caps and not at all otherwise. A closed subpath whose
-// flattened centre line is exactly two distinct vertices, at each of which its true tangents turn
-// back (one line segment, a straight curve the flattener takes in one step, or lines that come
-// back to the same two points; not a curve bent within the tolerance and closed by its chord, whose
-// end tangents tilt from the chord's) runs out and back
-// over the same ground, and is stroked as Cairo strokes it: one contour, the segment's body with,
-// at each end, the join of a half turn, which is flat at the end point under Miter (at any limit)
-// and Bevel and a half disc under Round; the cap plays no part, as for any closed subpath. That
-// outline is exactly the open subpath's stroke with butt caps, or with round caps under Round (C1
-// K5.f; the pinned Manim's Cairo 1.18.6, rendered). A closed centre line of three or more vertices
+// flattened centre line is exactly two distinct vertices runs out and back over the same ground;
+// Cairo joins its ends with a half turn's join, which is flat at the end point under Miter (no
+// limit lets an exact half turn through) and Bevel and a half disc under Round, the cap playing no
+// part. Such a subpath is stroked as one contour, the open subpath's stroke with butt caps (round
+// caps under Round), whenever that outline is within the tolerance of the closed stroke Cairo's
+// joins give it, and keeps a closed subpath's two loops otherwise. Decided at each of its two
+// vertices: the tangents reverse, the tilt from exact reversal moves the end's offset point by at
+// most half the tolerance, and under Miter no miter passes the limit. So one line segment, lines
+// that come back to the same two points, and a straight curve the flattener takes in one step (its
+// handles' float32 rounding included) become one line; a curve bent within the tolerance and closed
+// by its chord whose corner would show keeps its loops (C1 K5.f; the pinned Manim's Cairo 1.18.6,
+// rendered). A closed centre line of three or more vertices
 // keeps its two loops. So does a straight curve whose float32 control points are collinear but
 // unevenly spaced, by a second difference beyond about two thirds of the tolerance: the flattener
 // takes it in several steps. A Manim Line's handles at thirds reach that once 135 px per unit times

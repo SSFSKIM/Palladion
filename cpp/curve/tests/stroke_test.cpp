@@ -542,12 +542,25 @@ TEST(Stroke, AStraightCurveClosedIsTheLineWithItsEndsJoinedAndABentOneKeepsItsLo
     EXPECT_EQ(contours(stroke(line({{0, 0}, {10, 0}, {5, 0.5f}}, true), st, 1e-3f)), 2u) << int(j);
   }
   // A curve bent within a coarse tolerance is taken in one step: two vertices, but its end tangents
-  // tilt 11 degrees from its closing chord, so its corners stay joined (spikes under Miter, as
-  // Cairo's spline faces give them), not flattened into a line's ends.
+  // tilt from its closing chord. 34 degrees on a 4-wide stroke moves an end farther than the
+  // tolerance, so its corners stay joined, under every join. 11 degrees on a 2-wide one moves it
+  // less: a flat end is within the tolerance under Bevel and Round, and under Miter too unless the
+  // limit lets a miter through (a spike, as Cairo's spline faces give it).
+  Path tilted;
+  tilted.move_to({0, 0}).quad_to({1.46f, 1}, {2.92f, 0}).close();
   Path shallow;
   shallow.move_to({0, 0}).quad_to({5, 1}, {10, 0}).close();
-  for (Join j : {Join::Miter, Join::Bevel, Join::Round})
-    EXPECT_EQ(contours(stroke(shallow, style(2, Cap::Butt, j), 1.0f)), 2u) << int(j);
+  for (Join j : {Join::Miter, Join::Bevel, Join::Round}) {
+    EXPECT_EQ(contours(stroke(tilted, style(4, Cap::Butt, j), 1.0f)), 2u) << int(j);
+    EXPECT_EQ(contours(stroke(shallow, style(2, Cap::Butt, j), 1.0f)), 1u) << int(j);
+  }
+  EXPECT_EQ(contours(stroke(shallow, style(2, Cap::Butt, Join::Miter, 100), 1.0f)), 2u);
+  // A Manim Line's handles at thirds, rounded to float32 off a diagonal: tilted by rounding alone,
+  // still the line.
+  Path rounded;
+  const float x0 = 1900.37f, y0 = 1070.91f, dx = 3.1f, dy = -2.3f;
+  rounded.move_to({x0, y0}).cubic_to({x0 + dx / 3, y0 + dy / 3}, {x0 + 2 * dx / 3, y0 + 2 * dy / 3}, {x0 + dx, y0 + dy}).close();
+  EXPECT_EQ(contours(stroke(rounded, style(4, Cap::Butt, Join::Miter, 10), 0.05f)), 1u);
 }
 
 namespace {
