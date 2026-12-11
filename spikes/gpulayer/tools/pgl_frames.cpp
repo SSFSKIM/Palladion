@@ -752,12 +752,24 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
     gpu::detail::ShapeMemo& memo = gpu::detail::defaultMemo(syncMode(a.sync));
     const uint64_t hits0 = memo.hits(), misses0 = memo.misses();
 
+    // A thread that throws stops the run (its peers may be waiting on it): the message, then exit status 2.
+    auto guarded = [](const char* who, auto fn) {
+        return [who, fn] {
+            try {
+                fn();
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "pgl-frames: stopped (%s: %s)\n", who, e.what());
+                std::fflush(stderr);
+                std::_Exit(2);
+            }
+        };
+    };
     const double cpu0 = processCpuMs(), t0w = nowMs();
-    std::thread sub([&] { R.submitter(); });
+    std::thread sub(guarded("submitter", [&] { R.submitter(); }));
     std::thread del;
-    if (a.wait == "none") del = std::thread([&] { R.deliverer(); });
+    if (a.wait == "none") del = std::thread(guarded("delivery", [&] { R.deliverer(); }));
     std::vector<std::thread> ts;
-    for (auto& w : workers) ts.emplace_back([&w] { w->loop(); });
+    for (auto& w : workers) ts.emplace_back(guarded("worker", [&w] { w->loop(); }));
     for (auto& t : ts) t.join();
     sub.join();
     if (del.joinable()) del.join();
