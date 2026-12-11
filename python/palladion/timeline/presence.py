@@ -501,6 +501,8 @@ class PresenceMixin:
         source, a part's outermost owner), else on top; `arm.write_order` writes it."""
         from palladion.mobject.handle import family_nodes
 
+        from .listpresence import _leaves as leaves
+
         root = self.core.root
         named = model.named
         for n in named.values():
@@ -510,17 +512,6 @@ class PresenceMixin:
             if nid not in named:
                 self.write_presence(targets[nid], events[nid].events, nid in removed)
         drawn = [{id(n) for n in s.drawn} for s in model.steps]
-
-        def leaves(items) -> list:  # the leaf animations under `items`
-            out, stack = [], [played(x) for x in items]
-            while stack:
-                x = stack.pop()
-                kids = getattr(x, "animations", None)
-                if kids:
-                    stack.extend(played(k) for k in kids)
-                else:
-                    out.append(x)
-            return out
 
         def sources(items) -> set:  # the top nodes `items` replace
             got = set()
@@ -542,12 +533,17 @@ class PresenceMixin:
         current: dict = {}  # play -> the top nodes it replaces so far
         for s in model.steps:
             key = key_of(s)
-            if s.kind == "begin":  # from each leaf's own set-up: the play's start, or its frame
-                current[key] = sources(x for x in leaves(s.play) if id(x) not in later.get(key, ()))
+            if s.kind == "begin":  # from each leaf's own set-up: the play's start, its frame, or its finish
+                current[key] = sources(x for x in leaves(s.play)
+                                       if id(x) not in later.get(key, ()) and id(x) not in model.finish)
             elif s.kind == "frame":
                 current.setdefault(key, set()).update(sources(leaves([s.item])))
             elif s.kind == "end":
                 current.pop(key, None)
+                # a leaf set up only in the finish draws through its morph from the end alone
+                replaced.append(set().union(*current.values(), sources(x for x in leaves(s.play)
+                                                                         if id(x) in model.finish)))
+                continue
             replaced.append(set().union(*current.values()))
         initial = {id(n) for n in model.initial}
         for nid, n in named.items():

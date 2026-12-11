@@ -19,8 +19,10 @@ are placed by the tree, never by solved times.
 presence's tree logic, `presence.py`, as before the model ran):
 
 - an item the model does not port, or one that declares to presence what the model does
-  not reproduce (`_unported`): a class or a declaration (`introduces`, `removes`,
-  `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
+  not reproduce (`_unported`): a class written outside the SDK (whatever it overrides:
+  only the SDK's own classes are under `scenelist.animation_of`'s named mapping), or a
+  declaration (`introduces`, `removes`, `replaces`, `introduces_at_end`, `places`,
+  `places_at_end`) written outside it; a
   layout call or a structural pose (an `.animate` that moves a member between
   containers); an item the model plays as Manim's base `Animation` that declares more
   than its subject on and off by its two flags; one the SDK draws as a replacement of its
@@ -36,9 +38,10 @@ presence's tree logic, `presence.py`, as before the model ran):
   and takes an order between two only from proof (the tree; frames the compile proves
   before the solve, `scenelist._windows`; on one frame proven shared, Manim's order for an
   instant's events), never authored order as a stand-in for time. Where two events that
-  may each edit the lists (any but a Wait's: its entry, an empty mobject nothing else
-  names, holds no member and draws nothing, so its place in the list changes no other
-  rule) have none, the lists may come out otherwise in the other order, so the scene
+  may each edit the lists (any but a Wait's where the scene has no foreground: its entry,
+  an empty mobject nothing else names, holds no member and draws nothing; with a
+  foreground, its play's `Scene.add` takes the foreground families out and appends them
+  again, splitting an entry that holds one) have none, the lists may come out otherwise in the other order, so the scene
   stops. So does a frame proven shared on
   which the model's canonical order takes a set-up before another play's clean-up, where
   Manim's plays give the clean-ups first. A decided scene is then right whichever way the
@@ -84,8 +87,8 @@ class Step:
     """The model's verdict at one boundary: after `kind` ("begin", "frame": a `Succession`
     member's set-up, "end") of a play, which sits on `edge` ("start" or "end") of the
     timeline item `item`, `index` in the model's order of events. `drawn`: the top nodes
-    drawn, in paint order. `play`: the SDK items the play stands for, its members'
-    included."""
+    drawn, in paint order (on an arm only: a default compile reads no drawn set). `play`:
+    the SDK items the play stands for, its members' included."""
 
     kind: str
     item: object
@@ -99,12 +102,16 @@ class Step:
 class Verdicts:
     """`stop`: why the model does not decide the scene (None: it does). `initial`: the
     top nodes drawn before the timeline, in paint order. `steps`: one per boundary, in the
-    model's order. `named`: every top node the model draws at some step, by id."""
+    model's order. `named`: every top node the model draws at some step, by id. `finish`:
+    the ids of the leaves a `Succession` sets up only in its finish (Manim's frame loop
+    never reaches their start), whose play draws them from its end alone. The drawn sets
+    (`initial`, each step's `drawn`, `named`) are computed on an arm only."""
 
     stop: str | None = None
     initial: list = field(default_factory=list)
     steps: list = field(default_factory=list)
     named: dict = field(default_factory=dict)
+    finish: set = field(default_factory=set)
 
 
 def verdicts(compiler) -> Verdicts:
@@ -140,7 +147,8 @@ def _verdicts(compiler) -> Verdicts:
         return tuple(manim.of(h)) if id(h) in manim.members else _members_now(h)
 
     sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
-    out.initial = _drawn(sl, root_node)
+    arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
+    out.initial = _drawn(sl, root_node) if arm else []
     plays = SL.from_timeline(root, compiler.core.frame)
     if plays is None:
         _name(out, out.initial)
@@ -148,9 +156,9 @@ def _verdicts(compiler) -> Verdicts:
     fps = float(scene.frame_rate)
     looped = []
     for p in _plays(plays):
-        if any(isinstance(a, (SL.AnimationGroup, SL.ChangeSpeed)) for a in SL._all_animations(p.animations)):
+        if any(isinstance(a, SL.Succession) for a in SL._all_animations(p.animations)):
             looped.append(p)
-        else:  # no group to step: Manim's frame loop sets nothing up (`_frame_activations` gives none)
+        else:  # no Succession to step: Manim's frame loop sets nothing up (`_frame_activations` gives none)
             p._frames.setdefault(fps, ([], set()))
     frames = sum(p.run_time for p in looped) * fps
     if frames > FRAME_LIMIT:
@@ -159,8 +167,11 @@ def _verdicts(compiler) -> Verdicts:
         return out
     order = SL._Order(plays, fps)
     if order.concurrent:
-        why = _order_stop(order, [not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
-                                  for e in order.events])
+        # a Wait's play runs Manim's `Scene.add` on its empty mobject, which takes the
+        # foreground families out and appends them again: with a foreground, an edit
+        fg = bool(manim.foreground)
+        why = _order_stop(order, [fg or not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
+                                  for e in order.events], plays)
         if why is not None:
             out.stop = why
             return out
@@ -178,9 +189,17 @@ def _verdicts(compiler) -> Verdicts:
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop = f"the model stops: {e}"
             return out
-        step = _step(ev, sl, root_node, compiler)
+        step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
+    for p in looped:  # the members Manim's loop never sets up: the Succession's finish does
+        done = p._framed(fps)[1]
+        for a in SL._all_animations(p.animations):
+            if isinstance(a, SL.Succession):
+                for k in range(1, len(a.animations)):
+                    it = getattr(a.animations[k], "item", None)
+                    if (id(a), k) not in done and it is not None:
+                        out.finish |= {id(x) for x in _leaves([it])}
     _name(out, out.initial)
     for s in out.steps:
         _name(out, s.drawn)
@@ -227,7 +246,22 @@ def _sdk_items(animations) -> list:
     return out
 
 
-def _step(ev, sl, root_node, compiler) -> Step | None:
+def _leaves(items) -> list:
+    """The leaf animations under the SDK's `items` (the items themselves where leaves)."""
+    from .animation import played
+
+    out, stack = [], [played(x) for x in items]
+    while stack:
+        x = stack.pop()
+        kids = getattr(x, "animations", None)
+        if kids:
+            stack.extend(played(k) for k in kids)
+        else:
+            out.append(x)
+    return out
+
+
+def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
     play = ev.play
     items = _sdk_items(play.animations)
     if ev.kind == "frame":
@@ -237,11 +271,12 @@ def _step(ev, sl, root_node, compiler) -> Step | None:
         member = getattr(succession.animations[k], "item", None)
         if member is None:
             return None
-        return Step("frame", member, "start", ev.index, _drawn(sl, root_node), items)
+        return Step("frame", member, "start", ev.index, _drawn(sl, root_node) if arm else [], items)
     item = play.item if play.item is not None else _together(play, compiler)
     if item is None:
         return None
-    return Step(ev.kind, item, "start" if ev.kind == "begin" else "end", ev.index, _drawn(sl, root_node), items)
+    return Step(ev.kind, item, "start" if ev.kind == "begin" else "end", ev.index,
+                _drawn(sl, root_node) if arm else [], items)
 
 
 def _together(play, compiler):
@@ -260,7 +295,42 @@ def _together(play, compiler):
     return first
 
 
-def _order_stop(order, edits: list) -> str | None:
+def _shared_frames(plays, order) -> list:
+    """The events each timed Parallel proves on one frame, per frame, in canonical order:
+    every timed Parallel's own windows (`scenelist._windows`, from its start, over all the
+    events under it), not only the innermost's that `_Order.windows` keeps, so two events
+    in inner Parallels of their own that an outer one proves on one frame meet here."""
+    by_play: dict = {}
+    for e in order.events:  # a play's events in its own order: begin, its frame set-ups, end
+        by_play.setdefault(id(e.play), []).append(e)
+
+    def tree(node):
+        if isinstance(node, SL.Play):
+            return by_play.get(id(node), [])
+        return [tree(c) for c in node.children]
+
+    rank = {id(e): k for k, e in enumerate(order.events)}
+    out: list = []
+    stack = [plays]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, SL.Play):
+            continue
+        stack.extend(node.children)
+        if not (isinstance(node, SL.Par) and node.timed):
+            continue
+        t = tree(node)
+        if sum(1 for _ in SL._flatten(t)) > SL._TIMED_EVENTS:  # `_Order` leaves it untimed
+            continue
+        same: dict = {}
+        for e, lo, hi in SL._windows(node, t, node.timed):
+            if lo == hi:
+                same.setdefault(lo, []).append(e)
+        out += [sorted(evs, key=lambda e: rank[id(e)]) for evs in same.values()]
+    return out
+
+
+def _order_stop(order, edits: list, plays) -> str | None:
     """A stop where two events that may edit the lists (`edits`, per event) have no proven
     order, or where a frame proven shared holds a set-up the canonical order takes before
     another play's clean-up (the module's docstring)."""
@@ -274,12 +344,7 @@ def _order_stop(order, edits: list) -> str | None:
             j = (unordered & -unordered).bit_length() - 1
             a, b = order.events[min(i, j)], order.events[max(i, j)]
             return f"two edits with no proven order: {SL._label(a.play)} ({a.kind}) and {SL._label(b.play)} ({b.kind})"
-    same: dict = {}  # (timed Par, frame) -> the events proven on it, in canonical order
-    for e in order.events:
-        w = order.windows.get(id(e))
-        if w is not None and w[1] == w[2]:
-            same.setdefault((id(w[0]), w[1]), []).append(e)
-    for evs in same.values():
+    for evs in _shared_frames(plays, order):
         for k, a in enumerate(evs):
             if a.kind == "end" or not edits[a.index]:
                 continue
@@ -300,9 +365,11 @@ def _unported(item) -> str | None:
     from .presence import _own_presence
 
     it = played(item)
+    name = type(it).__name__
+    if not type(it).__module__.startswith("palladion."):  # the named mapping covers the SDK's own classes only
+        return f"{name} is a class written outside the SDK, which the model does not port"
     if isinstance(it, (Sequential, Parallel, Narration)):
         return None
-    name = type(it).__name__
     if not isinstance(it, Animation):
         return f"{name} is not an animation the model ports"
     for decl in DECLARATIONS:

@@ -231,7 +231,10 @@ class _Own(TL.Animation):
         return self.mobjects
 
 
-def test_a_declaration_written_outside_the_sdk_is_a_stop() -> None:
+def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
+    """A class of the SDK's modules whose declaration was written outside them (the class
+    itself written outside is the stop below)."""
+    monkeypatch.setattr(_Own, "__module__", "palladion.timeline.animation")
     s = TL.Scene(fps=30)
     a = P.Square()
     s.timeline = TL.Sequential(_Own(a, run_time=1))
