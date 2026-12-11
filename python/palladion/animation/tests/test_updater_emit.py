@@ -350,7 +350,54 @@ def test_an_absolute_writer_under_an_animation_of_that_property(suspending):
 
 
 # -- V10's suspension golden: within a play, counting Manim's zero first step --------------
+# The golden's programs (`tests/parity/generators/suspension.py`) attach their updaters
+# through these: Manim's code, run on Palladion's handles. Their call counter is left out
+# (a number kept in Python would be stepped as a value of its own).
 
+def FollowArg(m, tr):
+    m.add_updater(lambda x: x.move_to(C.RIGHT * tr.get_value()), call_updater=True)
+
+
+def FollowCaptured(m, tr):
+    m.add_updater(lambda x: m.move_to(C.RIGHT * tr.get_value()), call_updater=True)
+
+
+def StepIn(m, v):
+    m.add_updater(lambda x, dt: x.shift(C.RIGHT * v * dt))
+
+
+def _stepper(write):
+    state = {"x": 0.0}
+
+    def step(x, dt):
+        state["x"] += 4.0 * dt
+        write(x).set_x(state["x"])
+    return step
+
+
+def StepOutArg(m, v):
+    m.add_updater(_stepper(lambda x: x))
+
+
+def StepCapturedShift(m, v):
+    def step(x, dt):
+        m.shift(C.RIGHT * v * dt)
+    m.add_updater(step)
+
+
+def StepSince(m):
+    state = {"t": 0.0}
+
+    def step(x, dt):
+        state["t"] += dt
+        x.set_x(state["t"])
+    m.add_updater(step)
+
+
+PROGRAM = {f.__name__: f for f in (FollowArg, FollowCaptured, StepIn, StepOutArg, StepCapturedShift, StepSince)}
+
+# The cases of head 1 (the default clock): one object's updater under one play's animation,
+# live and frozen, the frozen split, a captured incremental write.
 HEAD_ONE = [
     "argument writer under a top-level FadeOut: x follows, the animation shows on what it does not write",
     "argument writer, FadeOut member of an AnimationGroup: frozen",
@@ -365,15 +412,63 @@ HEAD_ONE = [
 ]
 
 
-@golden_pending("each case's watched points within its plays, one step behind at a play's first frame")
-@pytest.mark.parametrize("name", HEAD_ONE, ids=lambda n: n[:60])
+def _built(case: dict, pld_ir, tmp_path):
+    """The case's program run on Palladion's classes, its objects added, its plays one
+    after another (a play of several animations a Parallel), built and evaluated."""
+    from palladion.timeline import Parallel
+
+    objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(**PROGRAM), golden.Color, lambda step, v: None)
+    for i, name in enumerate(case["watch"]):
+        objs[name].node.key = f"w{i}"
+    s = Scene(fps=case["fps"])
+    s.add(*[objs[n] for n in case["add"]])
+    plays = [objs[n[0]] if len(n) == 1 else Parallel(*[objs[x] for x in n]) for n in case["plays"]]
+    s.timeline = Sequential(*plays)
+    return golden.Evaluated(pld_ir, s, tmp_path)
+
+
+def _manim_rows(run: dict, member: int = 0) -> tuple:
+    """Per row of a run (each frame of the play, then the read after it): the watched
+    member's centre x and its fill opacity."""
+    p = run["points"][member]
+    frames = [golden.decode(f) for f in p] if isinstance(p, list) else list(golden.decode(p))
+    xs = np.array([(f[:, 0].min() + f[:, 0].max()) / 2 for f in frames])
+    return xs, golden.decode(run["style"])[:, member, 3]
+
+
+# Through the double of V3's read, against the golden as recorded (d3592c39, not merged): the
+# two live cases whose follower is set once at its line (`call_updater=True`) make its base
+# follow the tracker, and the compile's hold of a followed property under a suspension
+# overlaps the step clip (`follows`); the other six agree.
+_FOLLOWS = {HEAD_ONE[0], HEAD_ONE[3]}
+WITHIN = ("each case's watched object within its plays: its steps frame to frame (Manim's first frame of a play "
+          "steps by zero, so values within a play may stand a whole number of steps apart) and its opacity at "
+          "every frame")
+
+
+def _golden_case(name):
+    if name in _FOLLOWS:
+        mark = pytest.mark.xfail(strict=True, raises=(FileNotFoundError, updaters.WAITING["follows"]),
+                                 reason=f"{golden_pending.__module__}: V10's suspension golden, then V3's hold of a "
+                                        "followed property under a suspension (seam 'follows')")
+        return pytest.param(name, marks=mark, id=name[:60])
+    return pytest.param(name, marks=golden_pending(WITHIN), id=name[:60])
+
+
+@pytest.mark.parametrize("name", [_golden_case(n) for n in HEAD_ONE])
 def test_the_built_scene_is_the_suspension_golden_within_a_play(name, suspending, pld_ir, tmp_path):
-    cases = {c["name"]: c for c in golden.load("suspension")}
-    case = cases[name]
-    assert {"add", "fps", "line", "members", "name", "plays", "runs", "steps", "watch"} <= case.keys()
+    case = {c["name"]: c for c in golden.load("suspension")}[name]
+    ev = _built(case, pld_ir, tmp_path)
+    start = 0
     for run in case["runs"]:
-        assert {"calls", "frames", "live", "points", "present", "run_time", "style"} <= run.keys()
-    raise NotImplementedError("the consumer runs the case's program through V10's runner once the golden lands")
+        xs, opacity = _manim_rows(run)
+        n = run["frames"]
+        pts = [ev.points("w0", start + j)[:, 0] for j in range(n)]
+        ours = np.array([(p.min() + p.max()) / 2 for p in pts])
+        np.testing.assert_allclose(np.diff(ours), np.diff(xs[:n]), atol=1e-6, err_msg=f"{name}: x's steps")
+        style = np.array([ev.style("w0", start + j)[3] for j in range(n)])
+        np.testing.assert_allclose(style, opacity[:n], atol=1e-6, err_msg=f"{name}: opacity")
+        start += n
 
 
 def test_the_updater_ids_are_the_cases():
