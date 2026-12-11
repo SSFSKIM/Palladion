@@ -1413,6 +1413,22 @@ void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->ca
 std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
 void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
 void Executor::emit(Kept& k) { impl_->emit(k); }
+int Executor::fp_mode() {
+  std::atomic<int> m{0};
+  impl_->pool.run(impl_->pool.size() * 4, [&](int, int) {
+    int b = 0;
+#if defined(__x86_64__)
+    const unsigned csr = __builtin_ia32_stmxcsr();
+    b = ((csr >> 15) & 1) | (((csr >> 6) & 1) << 1);
+#elif defined(__aarch64__)
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    b = int((fpcr >> 24) & 1);
+#endif
+    m |= b;
+  });
+  return m.load();
+}
 const std::map<std::string, double>& Executor::stage_ms() const { return impl_->stage; }
 const Counts& Executor::counts() const { return impl_->counts; }
 

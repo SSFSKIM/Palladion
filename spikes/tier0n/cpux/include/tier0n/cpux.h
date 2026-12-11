@@ -87,6 +87,9 @@ class Executor {
   void key_input(int tile, bool relative, std::vector<uint32_t>& out) const;
   // The last render's coverage in G2's stored kept form, written in parallel (stage_ms()["emit"]).
   void emit(Kept& k);
+  // The floating-point mode on every pool thread: bit 0 set when any thread flushes denormal results to zero (x86
+  // MXCSR.FZ, arm64 FPCR.FZ), bit 1 when any treats denormal inputs as zero (MXCSR.DAZ). 0: IEEE, as the model's.
+  int fp_mode();
   // wall ms of the last render's phases: geometry, lists, coverage, composite
   const std::map<std::string, double>& stage_ms() const;
   const Counts& counts() const;

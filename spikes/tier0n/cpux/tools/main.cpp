@@ -568,6 +568,13 @@ int cmd_fade(const Opts& o) {
 
 int main(int argc, char** argv) {
   try {
+    if (argc >= 2 && std::string(argv[1]) == "fpmode" && argc == 2) {
+      cpux::Executor ex(0);
+      const int m = ex.fp_mode();
+      std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"ftz\": %d, \"daz\": %d}\n", ex.threads(), m & 1,
+                  (m >> 1) & 1);
+      return m ? 1 : 0;
+    }
     if (argc >= 3) {
       const std::string cmd = argv[1];
       const Opts o = parse(argc, argv);
@@ -576,6 +583,13 @@ int main(int argc, char** argv) {
       if (cmd == "kept") return cmd_kept(o);
       if (cmd == "keys") return cmd_keys(o);
       if (cmd == "fade") return cmd_fade(o);
+      if (cmd == "fpmode") {  // the executor's floating-point mode on every pool thread (0: IEEE, no FTZ or DAZ)
+        cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
+        const int m = ex.fp_mode();
+        std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"ftz\": %d, \"daz\": %d}\n", ex.threads(),
+                    m & 1, (m >> 1) & 1);
+        return m ? 1 : 0;
+      }
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-cpux: %s\n", e.what());
