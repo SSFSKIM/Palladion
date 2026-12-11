@@ -165,6 +165,35 @@ void bitonic(uint base, uint n, uint lane) {
     }
 }
 
+// The keys are distinct (each holds its piece index), so every correct sort gives the same order: up to 1024 keys
+// in group memory, more in place in the scratch.
+groupshared uint sKeys[1024];
+void sort_keys(uint base, uint n, uint lane) {
+  if (n > 1024u) {
+    bitonic(base, n, lane);
+    return;
+  }
+  for (uint i = lane; i < n; i += 32u) sKeys[i] = wget(R_SCRATCH, base + i);
+  GroupMemoryBarrierWithGroupSync();
+  for (uint k = 2u; k <= n; k <<= 1)
+    for (uint j = k >> 1; j > 0u; j >>= 1) {
+      for (uint i = lane; i < n; i += 32u) {
+        uint l = i ^ j;
+        if (l > i) {
+          uint a = sKeys[i], b = sKeys[l];
+          bool up = (i & k) == 0u;
+          if ((a > b) == up) {
+            sKeys[i] = b;
+            sKeys[l] = a;
+          }
+        }
+      }
+      GroupMemoryBarrierWithGroupSync();
+    }
+  for (uint i = lane; i < n; i += 32u) wput(R_SCRATCH, base + i, sKeys[i]);
+  AllMemoryBarrierWithGroupSync();
+}
+
 // ---------------------------------------------------------------- the pair's scratch layout
 // R_SCRATCH at the pair's R_PSIZE offset: sorted delta keys (pow2(nd)), sorted tile keys (pow2(npt)), delta records
 // (4 words each, sorted order: column, r | dir + 1 << 2 | k0 << 8 | k1 << 16, k40 | k41 << 4, add), tile list (2 words
@@ -247,8 +276,8 @@ void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   for (uint i = pi.nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, pi.dbase + i, 0xffffffffu);
   for (uint i = pi.npt + lane; i < ntp; i += 32u) wput(R_SCRATCH, pi.tbase + i, 0xffffffffu);
   AllMemoryBarrierWithGroupSync();
-  bitonic(pi.dbase, ndp, lane);
-  bitonic(pi.tbase, ntp, lane);
+  sort_keys(pi.dbase, ndp, lane);
+  sort_keys(pi.tbase, ntp, lane);
   // delta records, in sorted order
   for (uint i = lane; i < pi.nd; i += 32u) {
     uint key = wget(R_SCRATCH, pi.dbase + i);
