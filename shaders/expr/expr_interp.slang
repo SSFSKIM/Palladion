@@ -376,19 +376,26 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
-    // The seam's decision (abi.h): one thread for each pair raises that pair's bits in the step's seam word, the
-    // threads i < gridV the u pairs (row i) and the next gridU the v pairs (column i - gridV), so the deciding threads
-    // are contiguous and every lane of their warps decides (any thread may: positions and flags are read only in this
-    // pass). The OR's returned value is discarded.
+    // The seam's decision (abi.h): one thread for each pair decides it, the threads i < gridV the u pairs (row i) and
+    // the next gridU the v pairs (column i - gridV), so the deciding threads are contiguous and every lane of their
+    // SIMD groups decides (any thread may: positions and flags are read only in this pass). A SIMD group's deciding
+    // threads combine their bits (ballots: the subgroup operations the device manifest requires) and its first one
+    // raises them in the step's seam word with an atomic OR, whose returned value is discarded: one write to the word
+    // per SIMD group, not per pair, since writes to one address are serialised.
     uint sw = gExpr.job[kJobOutS];
-    if (sw != kNoRegion && grid && surface && gv > 1u) {
+    if (sw != kNoRegion && grid && surface && gv > 1u && i < gv + gu) {
         uint bits = 0u;
         if (i < gv) {
             if (gu >= 3u) bits = seamPair(a, f, gu, gv, true, i);
-        } else if (i < gv + gu) {
+        } else {
             if (gv >= 3u) bits = seamPair(a, f, gu, gv, false, i - gv);
         }
-        if (bits != 0u) InterlockedOr(gExpr.outw[sw + step], bits);
+        uint group = 0u;
+        for (uint b = 0u; b < 4u; ++b) {
+            uint4 m = WaveActiveBallot((bits & (1u << b)) != 0u);
+            if ((m.x | m.y | m.z | m.w) != 0u) group |= 1u << b;
+        }
+        if (WaveIsFirstLane() && group != 0u) InterlockedOr(gExpr.outw[sw + step], group);
     }
 
     // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
@@ -425,6 +432,11 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     uint count = gExpr.job[kJobCount];
     if (i >= count) return;
+    // Everything the common path loads comes before the flag store, so a thread that copies nothing (every thread but
+    // the copying ones below gridV + gridU) performs no load after its store.
+    uint sw = gExpr.job[kJobOutS];
+    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
+    bool copying = sw != kNoRegion && i < gv + gu;
     uint f = gExpr.job[kJobOutF] + step * count;
     uint o = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
     uint flags = gExpr.outw[f + i];
@@ -432,11 +444,8 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
         flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
 
-    // The seam's copy, by the threads below gridV + gridU only; the rest leave before reading the seam word.
-    uint sw = gExpr.job[kJobOutS];
-    if (sw == kNoRegion) return;
-    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
-    if (i >= gv + gu) return;
+    // The seam's copy, by the threads below gridV + gridU only.
+    if (!copying) return;
     uint sb = gExpr.outw[sw + step];
     bool cu = gu >= 3u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
     bool cv = gv >= 3u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;

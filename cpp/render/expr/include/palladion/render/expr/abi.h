@@ -73,11 +73,12 @@
 // derivatives, flags and the index stream stay each side's own, so a crease where a
 // range closes shades as it would without the weld. The decision is
 // carried by the step's seam word S: the evaluation pass's thread 0 of the step writes it 0,
-// one thread of the fix-up pass for each pair raises that pair's bits in it
-// with an atomic OR (kSeamOpenU or V where the pair does not coincide, kSeamExtentU or V
-// where an edge beside it has length), and in the flags pass one thread for each last-column
-// and each last-row sample reads it and, where that sample's range closes, writes the
-// sample's position from its source's. The bound, for each coordinate k:
+// one thread of the fix-up pass decides each pair, and the pairs' bits (kSeamOpenU or V
+// where the pair does not coincide, kSeamExtentU or V where an edge beside it has length)
+// reach it by atomic ORs, the deciding threads of a SIMD group combining theirs first; and
+// in the flags pass one thread for each last-column and each last-row sample reads it and,
+// where that sample's range closes, writes the sample's position from its source's. The
+// bound, for each coordinate k:
 //   |a_k - b_k| <= 2^-14 (n - 1) c + 2^-18 max(|a_k|, |b_k|),
 // n the samples along the range and c the longest grid edge (its largest coordinate
 // difference) along it at either end in
