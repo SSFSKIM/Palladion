@@ -118,6 +118,18 @@ def test_a_static_cause_builds_no_lattice(kw, cause) -> None:
     s.to_wire()  # Manim's fixed lines, nothing to choose
 
 
+@pytest.mark.parametrize("kw", [{"faded_line_ratio": 2}, {"faded_line_ratio": 2, "lines": "manim"}])
+def test_a_ranged_plane_whose_lines_are_all_faded_draws_its_fixed_form(kw, pld_ir_build) -> None:
+    """Ranges of one step and a faded ratio of 2: every line is a faded one, and
+    `background_lines` is empty. It builds and draws Manim's fixed lines: its faded lines
+    and its two axes."""
+    p = NumberPlane(x_range=(-1, 1, 1), y_range=(-1, 1, 1), **kw)
+    assert len(p.background_lines) == 0 and p._lattices == {}
+    assert pld_ir_build(scene_with(p)).returncode == 0
+    drawn = _draws(pld_ir_build.snapshot_json(0))
+    assert len(drawn) == len(p.faded_lines) + 2
+
+
 def test_faded_ratio_zero_is_a_lattice() -> None:
     p = NumberPlane(faded_line_ratio=0)
     assert p._no_lattice is None and len(p.faded_lines) == 0

@@ -352,7 +352,8 @@ class NumberPlane(Axes):
         the axes were placed), each beside its fixed lines; none where a static cause holds."""
         self._no_lattice = self._static_cause()
         if self._no_lattice is not None:
-            self._made_line0 = _line_ends(self.background_lines[0])  # where `_placed` finds it unmoved
+            if self._follows_view and len(self.background_lines):  # where `_placed` finds line 0 unmoved
+                self._made_line0 = _line_ends(self.background_lines[0])
             return {}
         theme = current_theme()
         stroke = dict(join=theme.line_join, cap=theme.line_cap, miter_limit=theme.miter_limit)
