@@ -71,7 +71,7 @@
 // derivatives, flags and the index stream stay each side's own, so a crease where a
 // range closes shades as it would without the weld. The decision is
 // carried by the step's seam word S: the evaluation pass's thread 0 of the step writes it 0,
-// the fix-up pass's thread at the last sample of each pair raises that pair's bits in it
+// one thread of the fix-up pass for each pair raises that pair's bits in it
 // with an atomic OR (kSeamOpenU or V where the pair does not coincide, kSeamExtentU or V
 // where an edge beside it has length), and the flags pass's thread at each last-column or
 // last-row sample reads it and copies its source's position into its own. The bound, for

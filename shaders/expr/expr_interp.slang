@@ -376,14 +376,18 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
-    // The seam's decision (abi.h): the thread of each pair's last sample, (gridU - 1, y) along u and (x, gridV - 1) along
-    // v, raises its pair's bits in the step's seam word. Positions and flags are read only, and the OR's returned value
-    // is discarded.
+    // The seam's decision (abi.h): one thread for each pair raises that pair's bits in the step's seam word, the
+    // threads i < gridV the u pairs (row i) and the next gridU the v pairs (column i - gridV), so the deciding threads
+    // are contiguous and every lane of their warps decides (any thread may: positions and flags are read only in this
+    // pass). The OR's returned value is discarded.
     uint sw = gExpr.job[kJobOutS];
     if (sw != kNoRegion && grid && surface && gv > 1u) {
         uint bits = 0u;
-        if (gu >= 3u && x + 1u == gu) bits |= seamPair(a, f, gu, gv, true, y);
-        if (gv >= 3u && y + 1u == gv) bits |= seamPair(a, f, gu, gv, false, x);
+        if (i < gv) {
+            if (gu >= 3u) bits = seamPair(a, f, gu, gv, true, i);
+        } else if (i < gv + gu) {
+            if (gv >= 3u) bits = seamPair(a, f, gu, gv, false, i - gv);
+        }
         if (bits != 0u) InterlockedOr(gExpr.outw[sw + step], bits);
     }
 
@@ -425,9 +429,11 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
     gExpr.outw[f + i] = flags;
 
     uint sw = gExpr.job[kJobOutS];
+    if (sw == kNoRegion || (flags & kFlagPosition) != 0u) return;
     uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
-    uint x = i % gu, y = i / gu;
-    if (sw == kNoRegion || (flags & kFlagPosition) != 0u || (x + 1u != gu && y + 1u != gv)) return;
+    uint xm = i % gu;
+    if (xm + 1u != gu && i + gu < count) return;  // neither the last column nor the last row (count = gridU gridV)
+    uint x = xm, y = i / gu;
     uint sb = gExpr.outw[sw + step];
     bool cu = gu >= 3u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
     bool cv = gv >= 3u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
