@@ -357,8 +357,9 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       }
       g = h;
     }
-    // A refusal ends the loop with its frame: clips refused in it keep their own diagnostics,
-    // and nothing after it is stepped, so no later clip reads the value refused.
+    // A refusal ends the loop with its frame. Every clip refused in that frame keeps its own
+    // diagnostic, a later order's clip that read the refused value among them; nothing after
+    // the frame is stepped.
     if (refused) break;
   }
   if (stats) stats->steps_run += steps_run;
