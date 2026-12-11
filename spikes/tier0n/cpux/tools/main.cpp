@@ -608,6 +608,48 @@ int cmd_fade(const Opts& o) {
   }
   return 0;
 }
+
+// The int32 lanes against the int64 path, at both grids: each frame rendered with the lanes on and off, the final
+// frames (RGBA8 and b_s) and the stored kept forms compared. Independent of the model: it tests the lane bound.
+template <class Ex, class Fr, class Kp>
+uint64_t lane_diff(const pdl::File& f, const std::vector<uint32_t>& frames, const std::vector<std::string>& scales,
+                   int threads, const char* grid, const std::string& name) {
+  Ex on(threads), off(threads);
+  off.lanes_off(true);
+  uint64_t bad = 0, tests = 0, wide = 0, runs = 0;
+  for (const std::string& ss : scales)
+    for (uint32_t fr : frames) {
+      const t0::DisplayList dl = pdl::frame(f, fr, std::stof(ss));
+      Fr a, b;
+      Kp ka, kb;
+      on.render(dl, pdl::background(f), &a);
+      on.emit(ka);
+      tests += on.counts().lane_tests, wide += on.counts().lane_wide;
+      off.render(dl, pdl::background(f), &b);
+      off.emit(kb);
+      ++runs;
+      if (a.rgba8 != b.rgba8 || a.bs != b.bs || ka.kc != kb.kc || ka.off != kb.off) {
+        ++bad;
+        std::printf("{\"lanes_differ\": \"%s f%u s%s grid %s\"}\n", name.c_str(), fr, ss.c_str(), grid);
+      }
+    }
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"lanecheck\", \"workload\": \"%s\", \"grid\": \"%s\", \"runs\": %llu, "
+              "\"lane_tests\": %llu, \"lane_wide_pct\": %.2f, \"mismatches\": %llu}\n",
+              name.c_str(), grid, (unsigned long long)runs, (unsigned long long)tests,
+              tests ? 100.0 * double(wide) / double(tests) : 0.0, (unsigned long long)bad);
+  std::fflush(stdout);
+  return bad;
+}
+int cmd_lanecheck(const Opts& o) {
+  const std::string path = o.pos.at(0);
+  const pdl::File f = pdl::read(path);
+  const auto frames = frames_of(o, f);
+  const auto scales = split(get(o, "--scales", "1,2"));
+  const int threads = std::stoi(get(o, "--threads", "0"));
+  uint64_t bad = lane_diff<tier0n::cpux8::Executor, tier0n::cpux8::Frame, tier0n::cpux8::Kept>(f, frames, scales, threads, "2^-8", name_of(path));
+  bad += lane_diff<tier0n::cpux10::Executor, tier0n::cpux10::Frame, tier0n::cpux10::Kept>(f, frames, scales, threads, "2^-10", name_of(path));
+  return bad ? 1 : 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -629,6 +671,7 @@ int main(int argc, char** argv) {
       if (cmd == "kept") return cmd_kept(o);
       if (cmd == "keys") return cmd_keys(o);
       if (cmd == "fade") return cmd_fade(o);
+      if (cmd == "lanecheck") return cmd_lanecheck(o);
       if (cmd == "fpmode") {  // the executor's floating-point mode on every pool thread (0: IEEE, no FTZ or DAZ)
         cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
         int nr = 0;

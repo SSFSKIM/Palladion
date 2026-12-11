@@ -340,6 +340,7 @@ struct Executor::Impl {
   std::vector<uint32_t> band_hist, band_emit;
   std::vector<uint32_t> tile_stamp, busy_prev;  // the frame a tile was last busy in; last frame's busy tiles
   uint32_t frame_no = 0;
+  bool lanes_off_ = false;  // every mask side test lane by lane in int64 (the lanes' reference)
   std::vector<uint32_t> vis;  // the draws that can show
   std::map<std::string, double> stage, stage_extra;
   float tol_ = 0.05f;
@@ -848,7 +849,7 @@ struct Executor::Impl {
         const Edge& e = s.edges[p.e];
         if (e.dir == 0 || p.ka > p.kb) return;
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        const bool small = !lanes_off_ && e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
         ++s.lane_tests, s.lane_wide += small ? 0 : 1;
         if (small && F <= -kLaneDecide) return;  // every sample left of it
         if (!small || nle == 96) {                        // the int64 test, lane by lane
@@ -945,7 +946,7 @@ struct Executor::Impl {
           continue;
         }
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        const bool small = !lanes_off_ && e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
         ++s.lane_tests, s.lane_wide += small ? 0 : 1;
         if (small && F <= -kLaneDecide) continue;
         if (!small) {
@@ -1464,6 +1465,7 @@ void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->ca
 std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
 void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
 void Executor::emit(Kept& k) { impl_->emit(k); }
+void Executor::lanes_off(bool off) { impl_->lanes_off_ = off; }
 size_t Executor::prepare_kept() { return impl_->prepare_kept(); }
 void Executor::write_kept(uint32_t* words, uint32_t base, uint32_t* tile_offsets) { impl_->write_kept(words, base, tile_offsets); }
 size_t Executor::tile_count() const { return impl_->tiles.size(); }

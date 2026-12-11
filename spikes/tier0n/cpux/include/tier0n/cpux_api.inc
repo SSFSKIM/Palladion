@@ -91,6 +91,8 @@ class Executor {
   void key_input(int tile, bool relative, std::vector<uint32_t>& out) const;
   // The last render's coverage in G2's stored kept form, written in parallel (stage_ms()["emit"]).
   void emit(Kept& k);
+  // Every mask side test lane by lane in int64, none in the int32 lanes: the lanes' reference (check: lanecheck).
+  void lanes_off(bool off);
   // The same in two steps, for a buffer someone else owns (G2's map_records): prepare_kept() sizes the records and
   // returns the words they take (word 0 the pad); write_kept() writes them into words[0, that) in parallel, with every
   // record and chunk offset as `base` + its index there, and per tile (tile_count() of them) its record's offset in
