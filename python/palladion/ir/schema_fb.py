@@ -309,6 +309,7 @@ class ClipContent(object):
     Spring = 3
     ProgressClip = 4
     WarpClip = 5
+    StepClip = 6
 
 
 class LayoutState(object):
@@ -1232,8 +1233,8 @@ class Read(object):
     # activation: the value at that instant with every clip of positive length that
     # starts then left out (an absolute one leaves its property at its current value,
     # an additive one adds nothing), clips that end then included. Valid only inside
-    # a ProgressClip's or a Warp's expression. A captured read is no edge of the
-    # read-cycle check: a capture looks only backwards (C3 AD7).
+    # a ProgressClip's or a Warp's expression, or a StepClip's step. A captured read is
+    # no edge of the read-cycle check: a capture looks only backwards (C3 AD7).
     # Read
     def Captured(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
@@ -4638,6 +4639,77 @@ def WarpClipEnd(builder):
 
 
 
+# The property follows a recurrence that the build iterates once per frame (C3 AD13)
+# and bakes: sample 0, at the clip's solved start, is the property's current value on
+# the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
+# `step` (n outputs) with Param 0 the clip's linear progress there (j / N for a clip of
+# N frames), Params 1..n sample j - 1, Param n+1 the time since the clip's start as
+# ProgressClip's Param n+1, and Param n+2 the frame period in seconds (a frame's
+# Flicks, one division by 705,600,000). Read leaves marked captured are taken at the
+# clip's start. Every other read is taken at the frame being stepped, in the state a
+# frame shows (the last step, at the clip's end, in the left limit of that instant),
+# when every step clip advancing at that frame that its value is computed from stands
+# earlier than this one; otherwise at the previous frame, as that frame shows it. A
+# step clip stands earlier by (`order`, track, clip). Baked.tracks names its samples
+# (a BakedTrackData every frame, without derivatives). Evaluation reads only the
+# samples: at a time t, with i = floor((t - start) / frame) in integer Flicks, sample i
+# for a discrete property (Visible, Choice); for any other, sample i when t is a
+# frame's start and otherwise the point between samples i and i+1, as ExprOp Sampled
+# interpolates a segment. After the clip the property holds sample N. Absolute only;
+# a zero-length StepClip is refused. `step` is baked: no runtime input may reach it.
+class StepClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StepClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStepClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StepClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StepClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StepClip
+    def Step(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StepClip
+    def Order(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def StepClipStart(builder):
+    builder.StartObject(2)
+
+def StepClipAddStep(builder, step):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(step), 0)
+
+def StepClipAddOrder(builder, order):
+    builder.PrependUint32Slot(1, order, 0)
+
+def StepClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # A clip spans the solved [start, end) of its timing interval, half-open; a
 # track's last clip holds its end value.
 class Clip(object):
@@ -5909,7 +5981,9 @@ def ResolvedFromEnd(builder):
 
 
 
-# A stateful domain's bake: a BakedTrackData resource sampled by domain-local time.
+# A stateful domain's bake: a BakedTrackData resource sampled by domain-local time,
+# for a Spring (values and derivatives) or a StepClip (one sample per frame, no
+# derivatives).
 class BakedTrack(object):
     __slots__ = ['_tab']
 
@@ -7358,7 +7432,9 @@ def MeshDataEnd(builder):
 
 
 # A stateful domain's bake (FD6): samples every `step` Flicks of domain-local time
-# from 0, values and derivatives (per second) for cubic Hermite interpolation.
+# from 0, values and derivatives (per second) for cubic Hermite interpolation: a
+# Spring's. Empty derivatives mean a StepClip's samples, one per frame, read as
+# StepClip says (package.fbs).
 class BakedTrackData(object):
     __slots__ = ['_tab']
 
