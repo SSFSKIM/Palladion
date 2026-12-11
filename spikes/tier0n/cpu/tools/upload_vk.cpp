@@ -363,6 +363,8 @@ int main(int argc, char** argv) {
     ThreadPool prod_pool(use_fast ? 1 : threads);
     StripBuilder prod(prod_pool);
     ThreadPool mirror_pool(0);
+    Overlay mirror;
+    bool have_mirror = false;
     const int W = perf::pdl::frame_width(f, scale), H = perf::pdl::frame_height(f, scale);
 
     // the largest frame decides the buffers (a dry pass through the fast builder)
@@ -618,10 +620,12 @@ int main(int argc, char** argv) {
         build_into(s, frames[0], c, p);
         submit(s);
         wait(s);
-        StripBuffer ref;
-        prod.build(perf::pdl::frame(f, frames[0], scale), Config{}, ref);
-        Overlay mirror;
-        resolve(ref, mirror_pool, mirror);
+        if (!have_mirror) {  // the CPU mirror of the first frame, once for every variant
+          StripBuffer ref;
+          prod.build(perf::pdl::frame(f, frames[0], scale), Config{}, ref);
+          resolve(ref, mirror_pool, mirror);
+          have_mirror = true;
+        }
         Buf rb = make_buf(g, overlay_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Kind::Host);
         VK(vkResetCommandBuffer(s.cb, 0));
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
