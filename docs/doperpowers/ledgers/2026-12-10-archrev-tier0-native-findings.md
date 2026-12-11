@@ -642,3 +642,20 @@ those its edges touch (16 + 16 bits), and per touched pixel either a simple pixe
 `b_s` bits (one word) or a complex pixel's 64-sample mask (two words). Plainly packed, a frame is 0.43 / 1.5 MB (W-math
 1080p / 4K), 10.3 / 22.6 MB (W-illus-flat) and 18.9 / 32.3 MB (S-60k), against production's strip buffers of 0.36 /
 1.07, 34 / 68 and 32 MB.
+
+**Kept coverage and the paint-only frame** [untimed, indicative: L4, bb1959ada, 18:24-18:26Z, another lane's process
+present]. The kept-coverage form (`notes/g2.md`, "Kept coverage"; accepted by the design as the join and as lever 2's
+stored form) holds per tile, in paint order from the opaque cut, an entry word per draw, row bits for each edged
+entry, and per pixel its segments meet one word (a simple pixel's coverage at 2^-16 and four `b_s` bits) or two (a
+complex pixel's 64-sample mask); nothing colour-dependent. Its key is 128 bits of order-free sums over tile-local values
+(ranks, rule, backdrop, snapped segment ends; a header with frame size, tolerance and the sample pattern). Records equal
+the model's on every tile in the canonical serialisation; frames composited from frame 0's records with each frame's
+own paints equal the model's render byte for byte (RGBA8 and `b_s`; W-illus-flat-paint, S-60k-paint, W-math-paint,
+1080p and 4K). The composite-only entry refuses unless the current frame's geometry key equals the one stored with the
+records (refused: a swap keeping the draw count, a removed draw); with the guard bypassed, stored draw indices give
+6,444 wrong tiles after a removed draw and 2 after a swap, so the guard carries weight. Kept tiles on frames that are
+not paint-only take paints from the current frame's draw at the same rank. GPU ms of a paint-only frame (composite
+only, `b_s` on), 1080p / 4K: W-math 0.06 / 0.33, W-illus-flat 0.52 / 1.30, W-illus-flat-paint 0.86 / 5.65 (the 4K
+figure under re-measurement), S-60k 0.87 / 1.82: 5-8x below a full G2 frame at 1080p, about half the CPU path's fused
+resolve on the same frames, with no CPU work. Writing records costs the fine pass 12-17% (W-illus-flat 3.19 to 3.63 ms,
+S-60k 7.20 to 8.17 at 1080p), mostly the key pass over every segment.
