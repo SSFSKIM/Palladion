@@ -62,14 +62,15 @@ uint4 scale_fixed(uint4 c, uint cov16) {
 uint popc2(uint2 m) { return countbits(m.x) + countbits(m.y); }
 bool any2(uint2 m) { return (m.x | m.y) != 0u; }
 
-// A complex pixel's fragments: production's resolve (resolve.cpp apply_mask, apply_all, the mean).
+// A complex pixel's fragments: production's resolve (resolve.cpp apply_mask, apply_all, the mean). Every loop over
+// the slots is unrolled and a chosen slot is written through a compare, so the slots stay in registers.
 struct Frags {
   uint2 fm[6];
   uint4 fc[6];
   uint overflows;
 
   [mutating] void reset() {
-    for (uint f = 0u; f < 6u; ++f) {
+    [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
       fm[f] = uint2(0u, 0u);
       fc[f] = uint4(0u, 0u, 0u, 0u);
     }
@@ -79,7 +80,7 @@ struct Frags {
     if (!any2(M)) return;
     if (opaque) {
       int same = -1, free_slot = -1;
-      for (uint f = 0u; f < 6u; ++f) {
+      [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
         fm[f] &= ~M;
         bool nz = any2(fm[f]);
         if (nz && same < 0 && all(fc[f] == c)) same = int(f);
@@ -88,27 +89,37 @@ struct Frags {
       int g = same >= 0 ? same : free_slot;
       if (g < 0) {
         uint best = 0xffffffffu;
-        for (uint f = 0u; f < 6u; ++f) {
+        [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
           uint d = distance_fixed(fc[f], c);
           if (d < best) {
             best = d;
             g = int(f);
           }
         }
-        fc[g] = mean_fixed(fc[g], popc2(fm[g]), c, popc2(M));
-        fm[g] |= M;
+        const uint nm = popc2(M);
+        [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
+          if (int(f) == g) {
+            fc[f] = mean_fixed(fc[f], popc2(fm[f]), c, nm);
+            fm[f] |= M;
+          }
+        }
         overflows += 1u;
         return;
       }
-      if (g == free_slot) fc[g] = c;
-      fm[g] |= M;
+      const bool fresh = g == free_slot;
+      [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
+        if (int(f) == g) {
+          if (fresh) fc[f] = c;
+          fm[f] |= M;
+        }
+      }
       return;
     }
     uint occupied = 0u;
-    for (uint f = 0u; f < 6u; ++f)
+    [ForceUnroll] for (uint f = 0u; f < 6u; ++f)
       if (any2(fm[f])) occupied |= 1u << f;
     uint taken = occupied;
-    for (uint f = 0u; f < 6u; ++f) {
+    [ForceUnroll] for (uint f = 0u; f < 6u; ++f) {
       if (((occupied >> f) & 1u) == 0u) continue;
       uint2 in_ = fm[f] & M, out_ = fm[f] & ~M;
       if (!any2(in_)) continue;
@@ -117,16 +128,16 @@ struct Frags {
         fc[f] = nc;
         continue;
       }
-      int g = -1;
-      for (uint k = 0u; k < 6u; ++k)
-        if (((taken >> k) & 1u) == 0u) {
-          g = int(k);
-          break;
+      const uint freem = ~taken & 63u;
+      if (freem != 0u) {
+        const uint g = firstbitlow(freem);
+        taken |= 1u << g;
+        [ForceUnroll] for (uint k = 0u; k < 6u; ++k) {
+          if (k == g) {
+            fm[k] = in_;
+            fc[k] = nc;
+          }
         }
-      if (g >= 0) {
-        taken |= 1u << uint(g);
-        fm[g] = in_;
-        fc[g] = nc;
         fm[f] = out_;
       } else {
         fc[f] = mean_fixed(fc[f], popc2(out_), nc, popc2(in_));
@@ -136,16 +147,16 @@ struct Frags {
   }
   [mutating] void apply_all(uint4 c, bool opaque) {
     if (opaque) {
-      for (uint f = 0u; f < 6u; ++f) fm[f] = uint2(0u, 0u);
+      [ForceUnroll] for (uint f = 0u; f < 6u; ++f) fm[f] = uint2(0u, 0u);
       fm[0] = uint2(0xffffffffu, 0xffffffffu);
       fc[0] = c;
       return;
     }
-    for (uint f = 0u; f < 6u; ++f) fc[f] = over(fc[f], c);
+    [ForceUnroll] for (uint f = 0u; f < 6u; ++f) fc[f] = over(fc[f], c);
   }
   uint4 mean() {
     uint4 acc = uint4(0u, 0u, 0u, 0u);
-    for (uint f = 0u; f < 6u; ++f) acc += popc2(fm[f]) * fc[f];
+    [ForceUnroll] for (uint f = 0u; f < 6u; ++f) acc += popc2(fm[f]) * fc[f];
     return (acc + 32u) >> 6;
   }
 };
@@ -223,73 +234,67 @@ int4 raw_at(uint slot) {
 }
 Edge seg_at(uint slot) { return edge_of(raw_at(slot)); }
 
-// the touching segments of one (entry, pixel), at most 8 kept (as snapped; edge_of on use)
+// the segments meeting one (entry, pixel) when at most 8 do (as snapped; edge_of on use); loaded and read only at
+// constant indices (unrolled), so they stay in registers
 struct Touch {
   int4 s[8];
-  uint n;  // all that meet the pixel (n > 8: only the first 8 kept)
+  uint n;
 };
+int4 pick(Touch t, uint i) {
+  int4 r = t.s[0];
+  [ForceUnroll] for (uint j = 1u; j < 8u; ++j)
+    if (i == j) r = t.s[j];
+  return r;
+}
 
 // single_arc on the snapped segments (model.cpp): one chain linked end to start, joints in the closed pixel, no fold
-// back, no contact between segments not adjacent in it
-bool single_arc(inout Touch t, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
-  // written with fixed trip counts and a flag (no return from inside a loop)
-  const int n = int(t.n);
-  if (n < 2) return true;
+// back, open, and weakly monotone in x or in y. The links are 4-bit fields (15: none) instead of arrays.
+bool single_arc(Touch t, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
+  const uint n = t.n;
+  if (n < 2u) return true;
   bool ok = true;
-  int next[8], prevc[8], order[8];
-  for (int a = 0; a < 8; ++a) {
-    next[a] = -1;
-    prevc[a] = 0;
-    order[a] = 0;
-  }
-  int heads = 0, head = 0, len = 0;
-  for (int a = 0; a < 8; ++a) {
+  uint nextp = 0xFFFFFFFFu, inc = 0u;
+  [ForceUnroll] for (uint a = 0u; a < 8u; ++a) {
     if (a >= n) continue;
-    int nx = -1;
-    for (int b = 0; b < 8; ++b) {
+    uint nx = 15u;
+    [ForceUnroll] for (uint b = 0u; b < 8u; ++b) {
       if (b >= n || b == a) continue;
       if (t.s[b].x == t.s[a].z && t.s[b].y == t.s[a].w) {
-        if (nx >= 0) ok = false;
+        if (nx != 15u) ok = false;
         nx = b;
       }
     }
-    next[a] = nx;
-  }
-  for (int a = 0; a < 8; ++a)
-    if (a < n && next[a] >= 0) prevc[next[a]] += 1;
-  for (int a = 0; a < 8; ++a) {
-    if (a >= n) continue;
-    if (prevc[a] > 1) ok = false;
-    if (prevc[a] == 0) {
-      heads += 1;
-      head = a;
+    nextp = (nextp & ~(15u << (4u * a))) | (nx << (4u * a));
+    if (nx != 15u) {
+      if (((inc >> nx) & 1u) != 0u) ok = false;  // two predecessors
+      inc |= 1u << nx;
     }
   }
-  if (heads > 1) ok = false;
-  {
-    int a = heads == 1 ? head : 0;
-    bool walking = ok;
-    for (int k = 0; k < 8; ++k) {
-      if (!walking || k >= n || a < 0) continue;
-      order[len] = a;
-      len += 1;
-      a = next[a];
-      if (a == order[0]) walking = false;
+  const uint heads_m = ~inc & ((1u << n) - 1u);
+  if (countbits(heads_m) != 1u) ok = false;  // none: closed; more: not one chain
+  if (ok) {  // the chain from its head covers every segment
+    const uint head = firstbithigh(heads_m);
+    uint cur = head, len = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+      if (k < n && cur != 15u) {
+        len += 1u;
+        cur = (nextp >> (4u * cur)) & 15u;
+        if (cur == head) cur = 15u;
+      }
     }
+    if (len != n) ok = false;
   }
-  if (len != n) ok = false;
-  const bool closed = heads == 0;
-  for (int k = 0; k < 8; ++k) {
-    if (!ok || k + (closed ? 0 : 1) >= n) continue;
-    Edge ea = edge_of(t.s[order[k]]), eb = edge_of(t.s[order[k + 1 < n ? k + 1 : 0]]);
+  // each link: the joint in the closed pixel, and no fold back (anti-parallel and collinear)
+  [ForceUnroll] for (uint a = 0u; a < 8u; ++a) {
+    const uint b = (nextp >> (4u * a)) & 15u;
+    if (!ok || a >= n || b == 15u) continue;
+    Edge ea = edge_of(t.s[a]), eb = edge_of(pick(t, b));
     if (ea.ex < Xp0 || ea.ex > Xp1 || ea.ey < Yp0 || ea.ey > Yp1) ok = false;
     int64_t ux = ea.ex - ea.sx, uy = ea.ey - ea.sy, vx = eb.ex - eb.sx, vy = eb.ey - eb.sy;
     if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) ok = false;
   }
-  // no contact between segments not adjacent in it (model.cpp): open, and weakly monotone in x or in y
-  if (closed) ok = false;
   bool xp = true, xn = true, yp = true, yn = true;
-  for (int k = 0; k < 8; ++k) {
+  [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
     if (k >= n) continue;
     int4 q = t.s[k];
     xp = xp && q.z >= q.x;
@@ -328,36 +333,37 @@ uint q8(float x) {
 
 
 // ---------------------------------------------------------------- the per-entry sweep's pieces
-// Every pixel of the tile a segment meets (closed boxes): per pixel row band it reaches, the columns from a float
-// estimate of its x extent, each confirmed by the exact test (meets). mode 0: mark the pixel's first edged entry (id:
+// The pixels of pixel row py of the tile a segment meets (closed boxes): the columns from a float estimate of its x
+// extent in the row's band, each confirmed by the exact test (meets). mode 0: mark the pixel's first edged entry (id:
 // the entry; a second entry makes the pixel complex); mode 1: list the segment (id: its index in the entry) in buffer
 // buf.
-void visit(Edge e, int64_t L, int64_t top, uint mode, uint id, uint buf) {
-  const int64_t ymin = e.yt, ymax = e.yt + e.dy;
-  const int py0 = int(clamp(((ymin - top) >> 8) - 1, int64_t(0), int64_t(15)));
-  const int py1 = int(clamp((ymax - top) >> 8, int64_t(0), int64_t(15)));
-  for (int py = py0; py <= py1; ++py) {
-    const int64_t Y0 = top + int64_t(py) * 256, Y1 = Y0 + 256;
-    int64_t lo, hi, den;
-    if (!x_in_band(e, Y0, Y1, lo, hi, den)) continue;
-    const float fl = float(lo) / float(den), fh = float(hi) / float(den);
-    const int c0 = max(int(floor((fl - float(L)) * 0.00390625f)) - 1, 0);
-    const int c1 = min(int(floor((fh - float(L)) * 0.00390625f)) + 1, 15);
-    for (int c = c0; c <= c1; ++c) {
-      const int64_t X0 = L + int64_t(c) * 256;
-      if (lo > (X0 + 256) * den || hi < X0 * den) continue;
-      const uint pp = uint(py) * 16u + uint(c);
-      if (mode == 0u) {
-        uint old;
-        InterlockedCompareExchange(sFirst[pp], 0xffffffffu, id, old);
-        if (old != 0xffffffffu && old != id) sCx[pp] = 1u;
-      } else {
-        uint slot;
-        InterlockedAdd(sTN[buf][pp], 1u, slot);
-        if (slot < 8u) sTL[pp * 8u + slot] = id;
-      }
+void visit_row(Edge e, int64_t L, int64_t top, int py, uint mode, uint id, uint buf) {
+  const int64_t Y0 = top + int64_t(py) * 256, Y1 = Y0 + 256;
+  int64_t lo, hi, den;
+  if (!x_in_band(e, Y0, Y1, lo, hi, den)) return;
+  const float fl = float(lo) / float(den), fh = float(hi) / float(den);
+  const int c0 = max(int(floor((fl - float(L)) * 0.00390625f)) - 1, 0);
+  const int c1 = min(int(floor((fh - float(L)) * 0.00390625f)) + 1, 15);
+  for (int c = c0; c <= c1; ++c) {
+    const int64_t X0 = L + int64_t(c) * 256;
+    if (lo > (X0 + 256) * den || hi < X0 * den) continue;
+    const uint pp = uint(py) * 16u + uint(c);
+    if (mode == 0u) {
+      uint old;
+      InterlockedCompareExchange(sFirst[pp], 0xffffffffu, id, old);
+      if (old != 0xffffffffu && old != id) sCx[pp] = 1u;
+    } else {
+      uint slot;
+      InterlockedAdd(sTN[buf][pp], 1u, slot);
+      if (slot < 8u) sTL[pp * 8u + slot] = id;
     }
   }
+}
+// every pixel row of the tile the segment's closed y extent reaches
+void visit(Edge e, int64_t L, int64_t top, uint mode, uint id, uint buf) {
+  const int py0 = int(clamp(((e.yt - top) >> 8) - 1, int64_t(0), int64_t(15)));
+  const int py1 = int(clamp((e.yt + e.dy - top) >> 8, int64_t(0), int64_t(15)));
+  for (int py = py0; py <= py1; ++py) visit_row(e, L, top, py, mode, id, buf);
 }
 
 // The first column whose corner (L + 256 c, Y) lies right of e (0 to 16), e crossing the row (in_rows(e, Y))
@@ -369,15 +375,15 @@ int first_right(Edge e, int64_t L, int64_t Y) {
   return c;
 }
 
-// bit-sliced signed counters over the 64 samples (two's complement over 16 bits)
-struct Planes {
-  uint2 p[16];
+// bit-sliced signed counters over the 64 samples (two's complement over N bits; every plane index a constant)
+struct Planes<let N : int> {
+  uint2 p[N];
   [mutating] void zero() {
-    [unroll] for (uint i = 0u; i < 16u; ++i) p[i] = uint2(0u, 0u);
+    [ForceUnroll] for (int i = 0; i < N; ++i) p[i] = uint2(0u, 0u);
   }
   [mutating] void add(uint2 m) {  // +1 where m
     uint2 c = m;
-    [unroll] for (uint i = 0u; i < 16u; ++i) {
+    [ForceUnroll] for (int i = 0; i < N; ++i) {
       uint2 t = p[i] & c;
       p[i] ^= c;
       c = t;
@@ -385,64 +391,61 @@ struct Planes {
   }
   [mutating] void sub(uint2 m) {  // -1 where m
     uint2 b = m;
-    [unroll] for (uint i = 0u; i < 16u; ++i) {
+    [ForceUnroll] for (int i = 0; i < N; ++i) {
       uint2 t = ~p[i] & b;
       p[i] ^= b;
       b = t;
     }
   }
-  // the samples whose winding K + counter the rule covers (|counter| < 2^15)
+  // the samples whose winding K + counter the rule covers (|counter| < 2^(N-1))
   uint2 covered(int64_t K, uint rule) {
     if (rule != 0u) return (K & 1) != 0 ? ~p[0] : p[0];
-    if (K >= 32768 || K <= -32768) return uint2(0xffffffffu, 0xffffffffu);
-    const uint t = uint(int(-K)) & 0xFFFFu;
+    const int64_t lim = int64_t(1) << (N - 1);
+    if (K >= lim || K <= -lim) return uint2(0xffffffffu, 0xffffffffu);
+    const uint t = uint(int(-K));
     uint2 eq = uint2(0xffffffffu, 0xffffffffu);
-    [unroll] for (uint i = 0u; i < 16u; ++i) eq &= ((t >> i) & 1u) != 0u ? p[i] : ~p[i];
+    [ForceUnroll] for (int i = 0; i < N; ++i) eq &= ((t >> uint(i)) & 1u) != 0u ? p[i] : ~p[i];
     return ~eq;
   }
+  // a segment meeting the pixel: d at the samples right of it in its rows, the pixel form's corner corrections (-1
+  // from its start, +1 from its end, when left of the pixel and inside its band); at most 3 a sample
+  [mutating] void accumulate(Edge e, int64_t Xp0, int64_t Yp0) {
+    uint2 R = uint2(0u, 0u), S = uint2(0u, 0u), E = uint2(0u, 0u);
+    const bool hasS = e.sx < Xp0 && e.sy > Yp0 && e.sy - Yp0 <= 255;
+    const bool hasE = e.ex < Xp0 && e.ey > Yp0 && e.ey - Yp0 <= 255;
+    const int sS = int(clamp(e.sy - Yp0, int64_t(-1), int64_t(256))), sE = int(clamp(e.ey - Yp0, int64_t(-1), int64_t(256)));
+    if (e.dir != 0) {
+      const int lo = int(clamp(e.yt - Yp0, int64_t(-1), int64_t(256))), hi = int(clamp(e.yt + e.dy - Yp0, int64_t(-1), int64_t(256)));
+      const int64_t C = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
+      if (abs(e.dx) < (int64_t(1) << 21) && e.dy < (int64_t(1) << 21)) {  // sample offsets are below 2^8: int32 is exact
+        const int dx = int(e.dx), dy = int(e.dy);
+        const bool allr = C >= (int64_t(1) << 30), none = C <= -(int64_t(1) << 30);
+        const int C32 = allr || none ? 0 : int(C);
+        for (uint k = 0u; k < 64u; ++k) {
+          const int sy = sSY[k];
+          const bool right = allr || (!none && C32 + sSX[k] * dy - sy * dx > 0);
+          if (sy >= lo && sy < hi && right) R[k >> 5] |= 1u << (k & 31u);
+        }
+      } else {
+        for (uint k = 0u; k < 64u; ++k) {
+          const int sy = sSY[k];
+          if (sy >= lo && sy < hi && C + int64_t(sSX[k]) * e.dy - int64_t(sy) * e.dx > 0) R[k >> 5] |= 1u << (k & 31u);
+        }
+      }
+    }
+    if (hasS || hasE) {
+      for (uint k = 0u; k < 64u; ++k) {
+        const int sy = sSY[k];
+        if (hasS && sy >= sS) S[k >> 5] |= 1u << (k & 31u);
+        if (hasE && sy >= sE) E[k >> 5] |= 1u << (k & 31u);
+      }
+    }
+    if (e.dir > 0) add(R);
+    else if (e.dir < 0) sub(R);
+    if (hasS) sub(S);
+    if (hasE) add(E);
+  }
 };
-
-// a segment meeting the pixel, into the counters: d at the samples right of it in its rows, the pixel form's corner
-// corrections (-1 from its start, +1 from its end, when left of the pixel and inside its band)
-void accumulate(inout Planes P, Edge e, int64_t Xp0, int64_t Yp0) {
-  uint2 R = uint2(0u, 0u), S = uint2(0u, 0u), E = uint2(0u, 0u);
-  const bool hasS = e.sx < Xp0 && e.sy > Yp0 && e.sy - Yp0 <= 255;
-  const bool hasE = e.ex < Xp0 && e.ey > Yp0 && e.ey - Yp0 <= 255;
-  const int sS = int(e.sy - Yp0), sE = int(e.ey - Yp0);
-  if (e.dir != 0) {
-    const int64_t lo64 = e.yt - Yp0, hi64 = e.yt + e.dy - Yp0;
-    const int lo = int(clamp(lo64, int64_t(-1), int64_t(256))), hi = int(clamp(hi64, int64_t(-1), int64_t(256)));
-    const int64_t C = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-    const bool fast = abs(e.dx) < (int64_t(1) << 21) && e.dy < (int64_t(1) << 21);
-    if (fast) {
-      const int dx = int(e.dx), dy = int(e.dy);
-      const bool allr = C >= (int64_t(1) << 30), none = C <= -(int64_t(1) << 30);
-      const int C32 = allr || none ? 0 : int(C);
-      for (uint k = 0u; k < 64u; ++k) {
-        const int sy = sSY[k];
-        const bool inr = sy >= lo && sy < hi;
-        const bool right = allr || (!none && C32 + sSX[k] * dy - sy * dx > 0);
-        if (inr && right) R[k >> 5] |= 1u << (k & 31u);
-      }
-    } else {
-      for (uint k = 0u; k < 64u; ++k) {
-        const int sy = sSY[k];
-        if (sy >= lo && sy < hi && C + int64_t(sSX[k]) * e.dy - int64_t(sy) * e.dx > 0) R[k >> 5] |= 1u << (k & 31u);
-      }
-    }
-  }
-  if (hasS || hasE) {
-    for (uint k = 0u; k < 64u; ++k) {
-      const int sy = sSY[k];
-      if (hasS && sy >= sS) S[k >> 5] |= 1u << (k & 31u);
-      if (hasE && sy >= sE) E[k >> 5] |= 1u << (k & 31u);
-    }
-  }
-  if (e.dir > 0) P.add(R);
-  else if (e.dir < 0) P.sub(R);
-  if (hasS) P.sub(S);
-  if (hasE) P.add(E);
-}
 
 // e's value at the pixel corner (Xp0, Yp0): what it adds to the winding there
 int at_corner(Edge e, int64_t Xp0, int64_t Yp0) {
@@ -604,8 +607,6 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 
   const bool complex = sCx[lid] != 0u;
   const int64_t Xp0 = int64_t(px) * 256, Yp0 = int64_t(py) * 256, Xp1 = Xp0 + 256, Yp1 = Yp0 + 256;
-  uint pos[4];
-  for (uint j = 0u; j < 4u; ++j) pos[j] = cU(C_POS + j);
   uint4 sc = uint4(0u, 0u, 0u, 0u);
   Frags fr;
   fr.overflows = 0u;
@@ -625,25 +626,24 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     uint2 M = uint2(0xffffffffu, 0xffffffffu);
     bool mask = false;
     if (cnt > 0u) {
-      // phase A: a thread per segment
-      for (uint j = lid; j < cnt && (knob & 2u) == 0u; j += 256u) {
+      // phase A: a thread per (segment, pixel row r): K (r = 0), the crossing of the corner line at r, the corner
+      // corrections of r, and the pixels of row r it meets
+      for (uint i = lid; i < cnt * 16u && (knob & 2u) == 0u; i += 256u) {
+        const uint j = i >> 4;
+        const int r = int(i & 15u);
         Edge e = seg_at(sBase[s] + j);
-        if (e.dir != 0 && in_rows(e, top) && right_of(e, L, top)) InterlockedAdd(sKacc[buf], -e.dir);
-        if (e.dir != 0) {  // the pixel-corner lines it crosses: Yp0 in [yt, yb)
-          const int r0 = int(max((e.yt - top + 255) >> 8, int64_t(0)));
-          const int r1 = int(min(((e.yt + e.dy - top + 255) >> 8) - 1, int64_t(15)));
-          for (int r = r0; r <= r1; ++r) {
-            const int c = first_right(e, L, top + int64_t(r) * 256);
-            if (c < 16) InterlockedAdd(sDelta[buf][uint(r) * 16u + uint(c)], e.dir);
-          }
+        const int64_t Y = top + int64_t(r) * 256;
+        if (r == 0 && e.dir != 0 && in_rows(e, top) && right_of(e, L, top)) InterlockedAdd(sKacc[buf], -e.dir);
+        int corr0 = 0;
+        if (e.sx < L && e.sy > top && e.sy <= Y) corr0 -= 1;
+        if (e.ex < L && e.ey > top && e.ey <= Y) corr0 += 1;
+        if (corr0 != 0) InterlockedAdd(sDelta[buf][uint(r) * 16u], corr0);
+        if (Y > e.yt + e.dy || Y + 256 < e.yt) continue;  // the segment does not reach the row's closed band
+        if (e.dir != 0 && in_rows(e, Y)) {
+          const int c = first_right(e, L, Y);
+          if (c < 16) InterlockedAdd(sDelta[buf][uint(r) * 16u + uint(c)], e.dir);
         }
-        if (e.sx < L && e.sy > top) {  // corner corrections: rows whose corner line is at or below the vertex
-          for (int r = int(max((e.sy - top + 255) >> 8, int64_t(0))); r < 16; ++r) InterlockedAdd(sDelta[buf][uint(r) * 16u], -1);
-        }
-        if (e.ex < L && e.ey > top) {
-          for (int r = int(max((e.ey - top + 255) >> 8, int64_t(0))); r < 16; ++r) InterlockedAdd(sDelta[buf][uint(r) * 16u], 1);
-        }
-        visit(e, L, top, 1u, j, buf);
+        visit_row(e, L, top, r, 1u, j, buf);
       }
       GroupMemoryBarrierWithGroupSync();
       // phase B: a thread per pixel
@@ -662,49 +662,64 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           Touch tc;
           tc.n = nt;
           int64_t Kp = Wc;
-          for (uint i = 0u; i < nt; ++i) {
-            tc.s[i] = raw_at(sBase[s] + sTL[lid * 8u + i]);
-            Kp -= at_corner(edge_of(tc.s[i]), Xp0, Yp0);
+          [ForceUnroll] for (uint i = 0u; i < 8u; ++i) {
+            tc.s[i] = int4(0, 0, 0, 0);
+            if (i < nt) {
+              tc.s[i] = raw_at(sBase[s] + sTL[lid * 8u + i]);
+              Kp -= at_corner(edge_of(tc.s[i]), Xp0, Yp0);
+            }
           }
           if (single_arc(tc, Xp0, Yp0, Xp1, Yp1)) {
             int64_t A = Kp * 65536;
             for (uint i = 0u; i < nt; ++i) {
-              Edge e = edge_of(tc.s[i]);
+              Edge e = seg_at(sBase[s] + sTL[lid * 8u + i]);
               A += corr_area(e, Xp0, Yp0, Yp1) + part(e, Xp0, Yp0, Xp1, Yp1);
             }
             cov = cov_of(A, rule);
             kind = 3u;
             dbgA = A;
             bits = 0u;
-            for (uint j = 0u; j < 4u; ++j) {
-              const int64_t X = Xp0 + sSX[pos[j]], Y = Yp0 + sSY[pos[j]];
+            [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
+              const uint k = cU(C_POS + j);
+              const int64_t X = Xp0 + sSX[k], Y = Yp0 + sSY[k];
               int64_t w = Kp;
               for (uint i = 0u; i < nt; ++i) {
-                Edge e = edge_of(tc.s[i]);
+                Edge e = seg_at(sBase[s] + sTL[lid * 8u + i]);
                 if (e.dir != 0 && in_rows(e, Y) && right_of(e, X, Y)) w += e.dir;
                 w += corr(e, Xp0, Yp0, Y);
               }
               if (cover(w, rule)) bits |= 1u << j;
             }
           } else {
-            Planes P;
+            Planes<6> P;  // at most 8 segments: |counter| <= 24
             P.zero();
-            for (uint i = 0u; i < nt; ++i) accumulate(P, edge_of(tc.s[i]), Xp0, Yp0);
+            for (uint i = 0u; i < nt; ++i) P.accumulate(seg_at(sBase[s] + sTL[lid * 8u + i]), Xp0, Yp0);
             M = P.covered(Kp, rule);
             mask = true;
             kind = 4u;
           }
-        } else {  // the 64 samples through the counters: the listed segments, or (more than 8) every segment meeting
-          Planes P;
+        } else if (nt <= 8u) {  // a complex pixel: the 64 samples through the counters, the listed segments
+          Planes<6> P;  // at most 8 segments: |counter| <= 24
           P.zero();
           int64_t Kp = Wc;
-          const bool listed = nt <= 8u;
-          const uint m = listed ? nt : cnt;
-          for (uint i = 0u; i < m; ++i) {
-            Edge e = seg_at(sBase[s] + (listed ? sTL[lid * 8u + i] : i));
-            if (!listed && !meets(e, Xp0, Xp1, Yp0, Yp1)) continue;
+          for (uint i = 0u; i < nt; ++i) {
+            Edge e = seg_at(sBase[s] + sTL[lid * 8u + i]);
             Kp -= at_corner(e, Xp0, Yp0);
-            accumulate(P, e, Xp0, Yp0);
+            P.accumulate(e, Xp0, Yp0);
+          }
+          M = P.covered(Kp, rule);
+          mask = true;
+          kind = 4u;
+        } else {  // more than 8 meet the pixel: every segment of the entry meeting it, into wide counters
+          Planes<16> P;
+          P.zero();
+          int64_t Kp = Wc;
+          if (nt > 10922u) error(E_PIXEL);
+          for (uint j = 0u; j < cnt; ++j) {
+            Edge e = seg_at(sBase[s] + j);
+            if (!meets(e, Xp0, Xp1, Yp0, Yp1)) continue;
+            Kp -= at_corner(e, Xp0, Yp0);
+            P.accumulate(e, Xp0, Yp0);
           }
           M = P.covered(Kp, rule);
           mask = true;
@@ -713,7 +728,10 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         if (mask) {
           cov = popc2(M) * 1024u;
           bits = 0u;
-          for (uint j = 0u; j < 4u; ++j) bits |= ((M[pos[j] >> 5] >> (pos[j] & 31u)) & 1u) << j;
+          [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
+            const uint k = cU(C_POS + j);
+            bits |= ((((k >> 5) != 0u ? M.y : M.x) >> (k & 31u)) & 1u) << j;
+          }
         }
       }
       // clear the other buffer (last read in the previous entry's phase B, before the barrier above)

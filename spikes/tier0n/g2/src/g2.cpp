@@ -432,7 +432,8 @@ std::string Gpu::error_text(uint32_t e) {
   if (e & E_NONFINITE) s += "curve with non-finite control points; ";
   if (e & E_CURVE) s += "curve too deep or too long; ";
   if (e & E_CLIP) s += "clip did not finish; ";
-  if (e & E_ENTRIES) s += "a tile with more than 1024 entries; ";
+  if (e & E_ENTRIES) s += "a tile with more entries than the fine pass holds; ";
+  if (e & E_PIXEL) s += "a pixel more than 10922 segments of one draw meet; ";
   return s;
 }
 

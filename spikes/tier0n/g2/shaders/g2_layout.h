@@ -85,6 +85,7 @@
 #define E_CURVE 8u
 #define E_CLIP 16u
 #define E_ENTRIES 32u // a tile with more entries than the fine stage holds (G2_MAX_ENT)
+#define E_PIXEL 64u   // a pixel more segments of one draw meet than its sample counters hold (10922)
 
 #define G2_TILE 16
 #define G2_GRID 256
