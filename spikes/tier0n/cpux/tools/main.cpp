@@ -181,6 +181,20 @@ int cmd_time(const Opts& o) {
           ex.render(dl, pdl::background(f), nullptr);
           for (auto& [k, v] : ex.stage_ms()) m["cov_" + k].push_back(v);
         });
+        if (arms.count("cov")) {  // the join's size in its plain form: per tile 40 B (complex rows, count, base), per
+                                 // entry 72 B (draw, flags, record base, covered and touched rows), 4 B a record word
+          double tiles_b = 0, ent = 0, rec = 0, busy = 0;
+          for (const cpux::TileCoverage& t : ex.tiles()) {
+            tiles_b += 40;
+            ent += double(t.entries.size());
+            rec += double(t.records.size());
+            busy += t.entries.empty() ? 0 : 1;
+          }
+          m["join_MB"].push_back((tiles_b + 72 * ent + 4 * rec) * 1e-6);
+          m["join_entries"].push_back(ent);
+          m["join_record_words"].push_back(rec);
+          m["join_busy_tiles"].push_back(busy);
+        }
         cpux::Frame out;
         run("full", [&] { ex.render(dl, pdl::background(f), &out); });
       }
