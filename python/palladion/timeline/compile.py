@@ -845,12 +845,14 @@ class Compiler(PresenceMixin):
 
     def _root_child(self, item: Item) -> Item:
         """The child of the timeline's root `Sequential` that holds `item` (the root's first
-        child for the root itself); the root where it is not a `Sequential`."""
+        child for the root itself); the root where it is not a `Sequential`. Each as played
+        (`played`: a wrapper's stand-in), as the model's events and `places` name items, so
+        one child has one identity in every `Edge`."""
         root = self.root_item
         if not isinstance(played(root), Sequential):
-            return root
-        if item is root:
-            return played(root).items[0]
+            return played(root)
+        if item is root or item is played(root):
+            return played(played(root).items[0])
         top = {id(root), id(played(root))}
         x = item
         while True:
@@ -864,8 +866,8 @@ class Compiler(PresenceMixin):
         model: an internal error naming the handle where they part (a stop's place
         included)."""
         def same(x, y) -> bool:
-            if x is None or y is None or not isinstance(x, tuple):
-                return x is y
+            if not (isinstance(x, tuple) and isinstance(y, tuple)):
+                return x is y  # an item, None or STOPPED (an `Edge` against STOPPED included)
             return len(x) == len(y) and all(a is b or (isinstance(a, str) and a == b) or same(a, b)
                                             for a, b in zip(x, y))
 

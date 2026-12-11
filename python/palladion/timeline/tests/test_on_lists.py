@@ -139,6 +139,59 @@ def test_an_answer_presences_run_does_not_give_is_an_internal_error(monkeypatch)
         _lists(monkeypatch, s, b)
 
 
+def _second_run(monkeypatch, change):
+    """`listpresence.entries` whose second run (presence's) is `change(verdicts, spans)`."""
+    real, runs = LP.entries, []
+
+    def entries(compiler):
+        v, spans = real(compiler)
+        runs.append(1)
+        return change(v, spans) if len(runs) == 2 else (v, spans)
+
+    monkeypatch.setattr(LP, "entries", entries)
+
+
+@pytest.mark.parametrize("how", ["item", "at", "stopped", "stop_text"])
+def test_the_guard_compares_each_edge_and_the_stop_not_only_the_count(monkeypatch, how) -> None:
+    import dataclasses
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a)
+    out = P.FadeOut(a)
+    s.timeline = TL.Sequential(TL.Wait(1), out, P.Create(b)) if how == "stop_text" else \
+        TL.Sequential(TL.Wait(1), out)
+
+    def change(v, spans):
+        moved = {k: [list(x) for x in v_] for k, v_ in spans.items()}
+        (on, off), = moved[id(a)]
+        if how == "item":  # the same count, the exit at another item
+            moved[id(a)] = [[on, (s.timeline, off[1])]]
+        elif how == "at":  # the same item, another edge
+            moved[id(a)] = [[on, (off[0], "begin")]]
+        elif how == "stopped":  # presence's run stops before the exit planning saw
+            moved[id(a)] = [[on, None]]
+            return dataclasses.replace(v, stop="a stop", fact="a stop"), moved
+        else:  # both stop, at another stop
+            return dataclasses.replace(v, stop="another stop", fact="another stop"), spans
+        return v, moved
+
+    _second_run(monkeypatch, change)
+    with pytest.raises(RuntimeError, match=r"internal: on_lists\(.*\) answered .* while planning and .* at presence"):
+        _lists(monkeypatch, s, a)
+
+
+def test_a_wrappers_root_child_has_one_identity_in_every_edge(monkeypatch) -> None:
+    from palladion.animation.speedmodifier import ChangeSpeed
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a)
+    s.timeline = TL.Sequential(ChangeSpeed(P.FadeIn(b), {0: 1}), P.FadeOut(a))
+    on_a, on_b = _lists(monkeypatch, s, a, b)
+    assert on_a.stop is None and on_a.spans[0].on.child is on_b.spans[0].on.child
+
+
 def test_a_stops_fact_is_a_clause_another_message_can_quote() -> None:
     """Every stop the model gives over the recorded cases: no final period, no second
     sentence, so it reads inside parentheses."""

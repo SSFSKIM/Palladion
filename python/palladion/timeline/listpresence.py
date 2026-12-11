@@ -186,12 +186,14 @@ def entries(compiler) -> tuple[Verdicts, dict]:
     which it is not. The family is Manim's `get_mobject_family_members` over the model's
     lists (the members as the lists hold them); a copy the model made (`Made`) is in it by
     id, which no handle shares (handles outlive the run)."""
+    from .animation import played
+
     spans: dict = {}
     held: set = set()
 
     def watch(edge, sl) -> None:
         nonlocal held
-        where = (compiler.root_item, "begin") if edge is None else edge
+        where = (played(compiler.root_item), "begin") if edge is None else edge
         now = sl.get_mobject_family_members()  # Manim's own: what `update_mobjects` reaches
         for i in now - held:
             spans.setdefault(i, []).append([where, None])
