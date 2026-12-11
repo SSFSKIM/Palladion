@@ -165,6 +165,54 @@ TEST(LatticeDraws, NoLevelHasALineOnTheRangesEnd) {
   EXPECT_TRUE(xs.count(4.0));
 }
 
+/// A plane given only an x range, as the SDK writes it: the axes cross at the range's start
+/// (`origin`), the domain's end the difference of the authored numbers over the step.
+LatticeSpec x_ranged(double lo, double hi, double step, std::int64_t last) {
+  LatticeSpec s;
+  s.origin = {lo, 0};
+  s.step = {step, 1};
+  s.first = {0, -3};
+  s.last = {last, 3};
+  s.domain_min = {0, -4};
+  s.domain_max = {(hi - lo) / step, 4};
+  s.ratios = kLadder;
+  return s;
+}
+
+/// The x of every vertical line `s` draws at magnification `z` about (cx, 0).
+std::set<double> verticals(const LatticeSpec& s, double z, double cx) {
+  std::set<double> xs;
+  for (const LatticeDraw& d : lattice_draws(s, view(z, cx, 0), z, kFrame))
+    for (auto [f, x] : lines(d.path))
+      if (f == 0) xs.insert(x);
+  return xs;
+}
+
+TEST(LatticeDraws, NoLineStandsOnADomainsEndTheStoredDoubleMissesByAnUlp) {
+  // NumberPlane(x_range=(1.5, 5.2, 1)): the end stored as the double nearest 3.7, which lies
+  // above 37/10, so the finer levels' line at q = 37/10, on x = 5.2, passes an exact test of
+  // "strictly inside" (amendment 1's I).
+  const LatticeSpec i = x_ranged(1.5, 5.2, 1, 3);
+  ASSERT_GT(std::fma(i.domain_max[0], 10, -37), 0);
+  for (double z : {10.0, 20.0, 100.0, 1000.0, 1e4, 1e6}) {
+    const std::set<double> xs = verticals(i, z, 5.2);
+    for (double x : xs) EXPECT_LT(x, 5.2 - 1e-9) << z;
+    if (z <= 1e4) EXPECT_FALSE(xs.empty()) << z;
+  }
+  EXPECT_TRUE(verticals(i, 10, 5.1).count(1.5 + 3.6));  // one finest step inside the end: drawn
+  // (1000.1, 1000.3, 0.1): the end carries an error near 1e-12 steps; no line beyond x = 1000.3
+  // at any level, and the line a finest step inside it drawn while that step is above the
+  // tolerance.
+  const LatticeSpec o = x_ranged(1000.1, 1000.3, 0.1, 2);
+  for (double z : {10.0, 1e3, 1e6, 1e9, 1e11, 1e13}) {
+    const std::set<double> xs = verticals(o, z, 1000.3);
+    for (double x : xs) EXPECT_LE(x, 1000.3 + 1e-12) << z;
+  }
+  bool inside = false;
+  for (double x : verticals(o, 100, 1000.3)) inside = inside || std::fabs(x - (1000.3 - 0.01)) < 1e-9;
+  EXPECT_TRUE(inside);
+}
+
 TEST(LatticeDraws, TheFinerLevelFadesInAndHoldsNoMainLine) {
   const double z = std::sqrt(2.0);
   const auto ds = lattice_draws(plane_a(), view(z), z, kFrame);

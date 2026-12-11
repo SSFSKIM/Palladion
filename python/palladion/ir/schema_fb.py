@@ -1686,9 +1686,13 @@ def MorphEnd(builder):
 # Which lines exist. With `follows_view`, every line of a level, without end. If
 # not: a line with q whole exists when first <= q <= last for its family (the lines
 # Manim draws; its enumeration decides the outermost one); a line with q not whole
-# exists when q lies strictly inside the family's domain, decided exactly on the
-# stored doubles. So a line that exists at one level exists at every finer one, and
-# none stands on the domain's end unless Manim put it there.
+# exists when q lies inside the family's domain by more than a tolerance at each
+# end: 8 ulps of the largest magnitude among the family's origin and its two ends in
+# local units (origin + domain · step), over its step, since a stored end is a
+# difference of the authored numbers and carries an error of about an ulp of them.
+# The test is on q alone, so a line nearer an end than the tolerance is drawn at no
+# level, however fine its step. So a line that exists at one level exists at every
+# finer one, and none stands on the domain's end unless Manim put it there.
 #
 # Drawn. A stroke generated where a frame's snapshot is written, for each shutter
 # step: the existing lines of the part that cross the frame grown by an eighth of

@@ -35,6 +35,18 @@ struct Spacing {
   double num = 1, den = 1;
 };
 
+/// How far from a family's stored domain end, in steps, a line still counts as on it: the
+/// end is a difference of the authored numbers (origin + domain * step), so it carries an
+/// error of about an ulp of their magnitude; 8 ulps of the larger end's magnitude, in local
+/// units, over the step. A line is on the end or a whole finest step from it, so this need
+/// only stay far below the finest level's spacing.
+double end_tolerance(const LatticeSpec& s, std::size_t fi) {
+  const double o = s.origin[fi], st = s.step[fi];
+  const double m = std::max({std::fabs(o), std::fabs(o + s.domain_min[fi] * st), std::fabs(o + s.domain_max[fi] * st)});
+  const double ulp = std::nextafter(m, std::numeric_limits<double>::infinity()) - m;
+  return 8 * ulp / st;
+}
+
 /// Whether line `k` of a level exists (the schema's rule), q = k num / den.
 bool exists(const LatticeSpec& s, int f, std::int64_t k, Spacing l) {
   if (s.follows_view) return true;
@@ -48,8 +60,12 @@ bool exists(const LatticeSpec& s, int f, std::int64_t k, Spacing l) {
     const std::int64_t q = k / den;
     return s.first[fi] <= q && q <= s.last[fi];
   }
-  // strictly inside the domain, decided on the exact differences' signs
-  return std::fma(-s.domain_min[fi], l.den, double(k)) > 0 && std::fma(s.domain_max[fi], l.den, -double(k)) > 0;
+  // inside the domain by more than the tolerance its stored ends carry, at each end
+  // (a line nearer an end than that is not drawn at any level, so a level whose spacing
+  // falls to the tolerance takes the closed side by this test alone)
+  const double tol = end_tolerance(s, fi);
+  return std::fma(-s.domain_min[fi], l.den, double(k)) > tol * l.den &&
+         std::fma(s.domain_max[fi], l.den, -double(k)) > tol * l.den;
 }
 
 /// The indices of a level whose lines can exist, an envelope (unbounded with follows_view).
