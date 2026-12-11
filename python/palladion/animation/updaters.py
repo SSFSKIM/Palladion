@@ -1963,7 +1963,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         fn = w.origin if w.origin is not None else fns[0]
         site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
         p0, p1 = s0, s1
-        if _shown(w, own, timed):
+        if _shown(w, own, timed) or _replaced_before(compiler, clock, h, s1):
             got = lists.cut(fn, s0, s1)
             if got is None:
                 continue
@@ -2065,13 +2065,21 @@ def _refuse_transform(it, h, upd: str, site, fn) -> None:
         f"{ITEMS['add']}({target!r}, {_code_name(fn)}) after the {cls} at {_where(it.site)}.")
 
 
+def _replaced_before(compiler, clock: _Clock, h, end: _Pt) -> bool:
+    """Whether a `ReplacementTransform` of `h` ends before `end`: a write there, a follower
+    included, is cut to the lists, so one after the source left emits nothing."""
+    from palladion.morph import ReplacementTransform
+
+    return any(isinstance(it, ReplacementTransform) and it.mobject is h and not clock.le(end, _Pt(it, "end"))
+               for it in compiler.items)
+
+
 def _refuse_after_replacement(compiler, clock: _Clock, h, start: _Pt, fn, site) -> None:
     """A write of an updater attached to a `ReplacementTransform`'s source that runs after
     its play, from `start`, already cut to the source's spans where the lists can show it
-    (`_Lists`): where the read knows the source left at the play's end such a write is gone
-    and nothing is refused (Manim never calls it); where its span is open at a stop, or the
-    write is a follower of the source's own (emitted over its whole window), it is refused
-    here, so the engine's message on a step clip of a morph's result never reaches an
+    (`_Lists`, followers included: `_replaced_before`): where the read knows the source left
+    at the play's end such a write is gone and nothing is refused (Manim never calls it);
+    where its span is open at a stop, it is refused here, so the engine's message on a step clip of a morph's result never reaches an
     author. Told by the tree: the write starts at or after the play's end (`clock.le`)."""
     from palladion.morph import ReplacementTransform
 

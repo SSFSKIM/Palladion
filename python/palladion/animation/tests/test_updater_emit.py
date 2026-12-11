@@ -1182,6 +1182,14 @@ def test_an_updater_on_a_replaced_source_after_its_play_emits_nothing(suspending
     assert steps == []
 
 
+def test_a_follower_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
+    """A stateless follower too: the read knows the source left at the replacement's end."""
+    t, d, sq = _clock(), dot("d"), Square(0.5)
+    scene(t, d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, lambda m: m.set_x(t.get_value())),
+                                    Wait(0.5))).to_wire()
+    assert not any(s_[0] is d.node for s_ in steps)
+
+
 def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refused_and_the_remedy_builds(
         suspending, entering):
     """Where the source's span is open at the model's stop, its window runs on past the
