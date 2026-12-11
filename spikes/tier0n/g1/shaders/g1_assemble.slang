@@ -157,7 +157,7 @@ void data_copy(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
     return;
   }
-  uint nt = min(wget(R_PAIRS, q + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
+  uint nt = min(wget(R_PAIRS, q + 13u), cU(C_NT4)), tb = wget(R_TCNT, 2u * p + 1u);
   uint npt = wget(R_PAIRS, q + 6u), nd = wget(R_PAIRS, q + 7u), scr = wget(R_PSIZE, 3u * p);
   uint ndp = nd <= 1u ? nd : 1u << (firstbithigh(nd - 1u) + 1u), ntp = npt <= 1u ? npt : 1u << (firstbithigh(npt - 1u) + 1u);
   uint tlist = scr + ndp + ntp + 4u * nd;

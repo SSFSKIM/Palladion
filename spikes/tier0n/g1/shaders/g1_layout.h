@@ -83,7 +83,8 @@
 #define R_BSPAN 29      // per block 2 words: first and last strip row its segments reach (last < first: none)
 #define R_BSZ 30        // per block: rows in its span (scanned to its R_BROW base)
 #define R_BROW 31       // per (block, row of its span) 2 words: entries and pieces, then their offsets in the pair
-#define R_TCNT 32       // per pair: its distinct 4 x 4 tiles (scanned to its first tile's global index)
+#define R_TCNT 32       // per pair 2 words: its chunks of the sweep (kSweepChunk tiles each) and its distinct 4 x 4
+                        // tiles (scanned: its first chunk's and first tile's global index)
 #define R_TRES 33       // per tile (global): op | gap filled before it << 4 | data words << 8
 #define R_RBSPAN 34     // per block of 32 items 2 words: first and last strip row of its items
 #define R_RBSZ 35       // per item block: rows in its span (scanned to its R_RBROW base)
@@ -92,7 +93,7 @@
 #define R_ABSZ 38       // per pair block: wide tiles in its span (scanned to its R_ABROW base)
 #define R_ABROW 39      // per (pair block, wide tile of its span): commands, then their offset in the wide tile
 #define R_TCMD 40       // per wide tile: commands (scanned to its first command)
-#define R_TPAIR 41      // per tile (global): its pair
+#define R_TPAIR 41      // per sweep chunk (global): its pair
 #define R_BITEM 42      // per segment block: its item
 #define R_BIGLIST 43    // the sweep's big pairs (more than 1024 keys of a kind), in no particular order: each entry's
                         // work writes only its own pair's scratch, so the order reaches no output
@@ -126,7 +127,8 @@
 #define K_NREC 28       // contour starts recorded
 #define K_NBLOCKS 29    // segment blocks
 #define K_NBSPAN 30     // (block, row) records
-#define K_NTILES 31     // the sweep's tiles (distinct tiles of every pair)
+#define K_NCHUNKS 38    // the sweep's chunks (2 words with K_NTILES: one scan of R_TCNT)
+#define K_NTILES 39     // the sweep's tiles (distinct tiles of every pair)
 #define K_NIBLK 32      // blocks of 32 items
 #define K_NABLK 33      // blocks of 32 row-major pairs
 #define K_NRBROW 34     // (item block, row) records

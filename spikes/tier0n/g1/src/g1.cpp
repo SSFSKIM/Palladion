@@ -373,7 +373,7 @@ struct Builder::Impl {
     at_least(R_BSPAN, 2u << 14);
     at_least(R_BSZ, 1u << 14);
     at_least(R_BROW, 2u << 16);
-    at_least(R_TCNT, 1u << 16);
+    at_least(R_TCNT, 2u << 16);
     at_least(R_TRES, 1u << 16);
     at_least(R_RBSPAN, 2 * (uint64_t(n) / 32 + 2));
     at_least(R_RBSZ, uint64_t(n) / 32 + 2);
@@ -597,7 +597,7 @@ struct Builder::Impl {
       e->barrier();
       dispatch_args(e, k_sw_big, A_BIG, none);
       e->barrier();
-      scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES, est(K_NPAIRS), 2, 7);
+      scan(e, R_TCNT, 2, K_NPAIRS, 0, K_NCHUNKS, est(K_NPAIRS), 2, 7);
       stamp("sw_prep");
       dispatch_args(e, k_sw_tmap, 3, none);
       e->barrier();
@@ -918,9 +918,9 @@ struct Builder::Impl {
     at_least(R_BSPAN, uint64_t(k[K_NBLOCKS]) * 2);
     at_least(R_BSZ, k[K_NBLOCKS]);
     at_least(R_BROW, uint64_t(k[K_NBSPAN]) * 2);
-    at_least(R_TCNT, c.pairs);
+    at_least(R_TCNT, uint64_t(c.pairs) * 2);
     at_least(R_TRES, k[K_NTILES]);
-    at_least(R_TPAIR, k[K_NTILES]);
+    at_least(R_TPAIR, k[K_NCHUNKS]);
     if (opt.rule == Rule::Fxp) {
       at_least(R_RAWSEG, uint64_t(c.seg_bound) * 4);
       at_least(R_RAWCONT, k[K_NCONTBOUND]);

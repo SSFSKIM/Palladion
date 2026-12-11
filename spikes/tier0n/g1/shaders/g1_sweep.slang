@@ -331,6 +331,9 @@ uint tile_entry(PairInfo pi, uint i, out bool head) {
   return tile;
 }
 static const uint kBigKeys = 1024u;  // more keys of a kind than this: sw_big's pair
+// tiles one subgroup of sw_tile sweeps in order, the winding carried from tile to tile (it applies the pair's delta
+// records from the first only once per chunk, and loads the pair once)
+static const uint kSweepChunk = 8u;
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
@@ -395,7 +398,8 @@ void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   if (lane == 0u) {
     wput(R_PAIRS, pi.q + 13u, nt);
-    wput(R_TCNT, p, nt);
+    wput(R_TCNT, 2u * p, (nt + kSweepChunk - 1u) / kSweepChunk);
+    wput(R_TCNT, 2u * p + 1u, nt);
   }
 }
 
@@ -536,19 +540,21 @@ void sw_big(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   if (lid == 0u) {
     wput(R_PAIRS, pi.q + 13u, nt);
-    wput(R_TCNT, p, nt);
+    wput(R_TCNT, 2u * p, (nt + kSweepChunk - 1u) / kSweepChunk);
+    wput(R_TCNT, 2u * p + 1u, nt);
   }
 }
 
-// per pair, a group of 32: each of its tiles' pair, at the tile's global index (R_TCNT scanned)
+// per pair, a group of 32: each of its sweep chunks' pair, at the chunk's global index (R_TCNT scanned)
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void sw_tmap(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   if (overflowed()) return;
   uint p = gid.x;
   if (p >= gCtr[K_NPAIRS]) return;
-  uint nt = min(wget(R_PAIRS, p * G1_PAIR_WORDS + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
-  for (uint k = lid; k < nt; k += 32u) wput(R_TPAIR, tb + k, p);
+  uint nt = min(wget(R_PAIRS, p * G1_PAIR_WORDS + 13u), cU(C_NT4)), cb = wget(R_TCNT, 2u * p);
+  uint nc = (nt + kSweepChunk - 1u) / kSweepChunk;
+  for (uint k = lid; k < nc; k += 32u) wput(R_TPAIR, cb + k, p);
 }
 
 // ---------------------------------------------------------------- winding at a column, from the delta records
@@ -612,26 +618,33 @@ struct Wind {
   }
 };
 
-// one tile per subgroup, 2 per group of 64
+// one chunk of up to kSweepChunk tiles of a pair per subgroup, 2 per group of 64
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void sw_tile(uint3 tid : SV_DispatchThreadID) {
   if (overflowed()) return;
-  uint g = tid.x / 32u, lane = tid.x % 32u;
-  if (g >= gCtr[K_NTILES]) return;
-  uint p = wget(R_TPAIR, g);
+  uint c = tid.x / 32u, lane = tid.x % 32u;
+  if (c >= gCtr[K_NCHUNKS]) return;
+  uint p = wget(R_TPAIR, c);
   PairInfo pi;
   pi.load(p);
-  uint k = g - wget(R_TCNT, p), nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4));
-  if (k >= nt || pi.npt > regCap(R_SCRATCH)) return;
+  uint nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4)), tb = wget(R_TCNT, 2u * p + 1u);
+  uint k0 = (c - wget(R_TCNT, 2u * p)) * kSweepChunk;
+  if (k0 >= nt || pi.npt > regCap(R_SCRATCH)) return;
+  uint k1 = min(k0 + kSweepChunk, nt);
+  Wind s;
+  s.init(lane, pi.drec, pi.nd);
+  for (uint k = k0; k < k1; ++k) sweep_tile(pi, k, nt, tb + k, s, lane);
+}
+
+// tile k of the pair (global tile g): production's per-tile work, the winding `s` applied up to the tile before
+void sweep_tile(PairInfo pi, uint k, uint nt, uint g, inout Wind s, uint lane) {
   uint tile = wget(R_SCRATCH, pi.tlist + 2u * k), ti = wget(R_SCRATCH, pi.tlist + 2u * k + 1u);
   uint te = k + 1u < nt ? wget(R_SCRATCH, pi.tlist + 2u * k + 3u) : pi.npt;
   int cur = k == 0u ? 0 : int(wget(R_SCRATCH, pi.tlist + 2u * k - 2u)) * 4 + 4;
   int xt = int(tile) * 4;
   int y0 = 4 * pi.R;
   uint rule = pi.rule, poff = pi.poff;
-  Wind s;
-  s.init(lane, pi.drec, pi.nd);
   float sxA = cF(C_SX + lane), syA = cF(C_SY + lane), sxB = cF(C_SX + lane + 32u), syB = cF(C_SY + lane + 32u);
   float p4x[4], p4y[4];
   uint ord[4];
@@ -818,7 +831,7 @@ void sw_spans(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   pi.load(p);
   uint lane = lid;
   int WA = int(cU(C_WA));
-  uint nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
+  uint nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4)), tb = wget(R_TCNT, 2u * p + 1u);
   uint nsp = 0u, data_n = 0u;
   // the last candidate before this chunk: whether there is one, its x1, op and data end
   bool ph = false;
