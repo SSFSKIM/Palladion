@@ -8,12 +8,23 @@
       float arithmetic compiled with -ffp-contract=off (root I3). Prints how many results it decorated.
   spv_tool.py embed OUT.cpp NAME IN.spv
       Writes `extern const uint32_t NAME[]; extern const size_t NAME_words;` definitions holding IN.spv.
+
+`nocontract` also gives every entry point the float-controls execution modes DenormPreserve, RoundingModeRTE and
+SignedZeroInfNanPreserve for 32- and 64-bit floats (SPIR-V 1.4 core; TIER0N_DENORM_PRESERVE=0 drops DenormPreserve):
+without them the L4 flushes float32 subnormals and its float32 division is not correctly rounded (selftest).
 """
+import os
 import struct
 import sys
 
 FLOAT_OPS = {127, 129, 131, 133, 136, 140, 141, 142, 148}  # FNegate FAdd FSub FMul FDiv FRem FMod VectorTimesScalar Dot
 OP_DECORATE, NO_CONTRACTION = 71, 42
+# float controls requested: RoundingModeRTE, SignedZeroInfNanPreserve and DenormPreserve; TIER0N_DENORM_PRESERVE=0
+# drops DenormPreserve. The L4 does not advertise DenormPreserve (shaderDenormPreserveFloat32 = 0) yet honours it, and
+# without it flushes float32 subnormals (selftest fails); the selftest is the evidence on each device.
+_DEN = os.environ.get("TIER0N_DENORM_PRESERVE", "1") != "0"
+CAPS = (4467, 4466) + ((4464,) if _DEN else ())
+MODES = (4462, 4461) + ((4459,) if _DEN else ())
 PREAMBLE = {17, 10, 11, 14, 15, 16, 331, 7, 4, 3, 2, 5, 6, 330, 71, 72, 73, 74, 75, 332, 5632, 5633, 8, 317}
 
 
@@ -40,7 +51,17 @@ def nocontract(src, dst):
             targets.append(ins[2])
     at = next(k for k, ins in enumerate(insts) if ins[0] & 0xFFFF not in PREAMBLE)
     dec = [[(3 << 16) | OP_DECORATE, rid, NO_CONTRACTION] for rid in targets]
-    out = head + [x for ins in insts[:at] + dec + insts[at:] for x in ins]
+    insts = insts[:at] + dec + insts[at:]
+    # float controls: capabilities after the first capability, execution modes after the last entry point / mode
+    caps = {ins[1] for ins in insts if ins[0] & 0xFFFF == 17}
+    newcaps = [[(2 << 16) | 17, c] for c in CAPS if c not in caps]
+    first_cap = next(k for k, ins in enumerate(insts) if ins[0] & 0xFFFF == 17)
+    insts = insts[:first_cap + 1] + newcaps + insts[first_cap + 1:]
+    entries = [ins[2] for ins in insts if ins[0] & 0xFFFF == 15]
+    last = max(k for k, ins in enumerate(insts) if ins[0] & 0xFFFF in (15, 16, 331))
+    modes = [[(4 << 16) | 16, e, m, w] for e in entries for m in MODES for w in (32, 64)]
+    insts = insts[:last + 1] + modes + insts[last + 1:]
+    out = head + [x for ins in insts for x in ins]
     open(dst, "wb").write(struct.pack(f"<{len(out)}I", *out))
     print(f"{dst}: {len(targets)} results NoContraction")
 

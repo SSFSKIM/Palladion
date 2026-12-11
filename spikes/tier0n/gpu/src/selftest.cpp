@@ -39,6 +39,8 @@ int main(int argc, char** argv) {
   std::printf("device: %s | %s | subgroup %u | fp64 %d int64 %d int64 atomics %d rebar %d | ts %.3f ns\n",
               inf.adapter.c_str(), inf.driver.c_str(), inf.subgroup, inf.fp64, inf.int64, inf.int64_atomics, inf.rebar,
               inf.timestamp_ns);
+  std::printf("float controls: denorm preserve %d/%d, RTE %d/%d, signed zero inf nan %d/%d (float32/float64)\n",
+              inf.denorm32, inf.denorm64, inf.rte32, inf.rte64, inf.sz32, inf.sz64);
   std::span<const uint32_t> spv(tier0n_spv_selftest, tier0n_spv_selftest_words);
   Kernel* k = dev->kernel(spv, "exact_test");
   Kernel* ka = dev->kernel(spv, "set_args");

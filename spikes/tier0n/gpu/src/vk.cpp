@@ -141,6 +141,8 @@ class VkDev final : public Device {
     sgp.pNext = &sscp;
     VkPhysicalDeviceDriverProperties drv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     sscp.pNext = &drv;
+    VkPhysicalDeviceFloatControlsProperties fc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES};
+    drv.pNext = &fc;
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     props.pNext = &sgp;
     vkGetPhysicalDeviceProperties2(phys, &props);
@@ -149,6 +151,12 @@ class VkDev final : public Device {
     inf.driver = std::string(drv.driverName) + " " + drv.driverInfo;
     inf.subgroup = sgp.subgroupSize;
     inf.timestamp_ns = props.properties.limits.timestampPeriod;
+    inf.denorm32 = fc.shaderDenormPreserveFloat32;
+    inf.denorm64 = fc.shaderDenormPreserveFloat64;
+    inf.rte32 = fc.shaderRoundingModeRTEFloat32;
+    inf.rte64 = fc.shaderRoundingModeRTEFloat64;
+    inf.sz32 = fc.shaderSignedZeroInfNanPreserveFloat32;
+    inf.sz64 = fc.shaderSignedZeroInfNanPreserveFloat64;
     subgroup_stages = sscp.requiredSubgroupSizeStages;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};

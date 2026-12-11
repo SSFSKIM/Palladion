@@ -44,6 +44,8 @@ struct Info {
   uint32_t subgroup = 0;
   bool fp64 = false, int64 = false, int64_atomics = false, rebar = false;
   double timestamp_ns = 1;  // ns per timestamp tick
+  // float controls (float32, float64): denormals preserved, round to nearest even, signed zero/inf/nan preserved
+  bool denorm32 = false, denorm64 = false, rte32 = false, rte64 = false, sz32 = false, sz64 = false;
 };
 
 class Encoder {
