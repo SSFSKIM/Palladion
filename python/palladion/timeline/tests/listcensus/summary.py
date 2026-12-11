@@ -22,7 +22,7 @@ import json
 import sys
 from pathlib import Path
 
-CORPUS_TESTS = {"test_owners.py", "test_listpresence.py", "test_listdiff.py"}
+CORPUS_TESTS = {"test_owners.py", "test_listpresence.py", "test_listdiff.py", "test_base_outcomes.py"}
 GROUPS = ("AnimationGroup", "LaggedStart", "Succession", "SpringTo", "Indicate", "Blink", "DimGroup")
 CLEANUPS = ("ReplacementTransform", "FadeTransform", "TransformMatchingShapes", "TransformFromCopy")
 
@@ -42,7 +42,7 @@ def cause(stop) -> str:
     for start, name in CAUSES:
         if stop.startswith(start):
             return name
-    for part in ("replaces its source where Manim's keeps it", "declares its own", "makes a layout call", "poses a member", "has presence of its own",
+    for part in ("is a class written outside the SDK", "replaces its source where Manim's keeps it", "declares its own", "makes a layout call", "poses a member", "has presence of its own",
                  "is not an animation", "introduces what is not its subject", "takes off other than",
                  "declares "):
         if part in stop:
@@ -67,19 +67,24 @@ def relation(d: dict) -> str:
     return "verdict as today's" if v == t else "verdict differs from today's" if v == m else "neither"
 
 
-def why_neither(d: dict, diffs: list) -> str:
-    """What a `neither` boundary is, as the reading shows it: a frame another step shares,
-    drawn there as that step's verdict (a play's end and the next one's start read as one);
-    the verdict naming a node that draws nothing (the camera); the verdict in list order
-    where the scene's authored z_index sorts Manim's draw as it sorts the arm's; else
-    unexplained."""
+def why_neither(d: dict, row: dict) -> str:
+    """What a `neither` boundary is, as the reading shows it, else `unexplained`:
+    - a frame the next step shares: the latest step on the frame (the highest in the
+      model's order) is another, whose verdict the arm draws on the frame and on the next;
+    - the verdict naming a node that draws nothing (the camera), the arm drawing the rest;
+    - the verdict in list order where the scene's authored z_index sorts the draw: sorted
+      stably by the authored z_index, the verdict is what the arm draws."""
     v = [x for x in d["model_drawn"] if x != "camera"]
-    if v == d["model"]:
+    if v != d["model_drawn"] and v == d["model"]:
         return "the verdict names a node that draws nothing"
-    if any(e is not d and e["frame"] == d["frame"] and (e["model_drawn"] == d["model"] or
-                                                       relation(e) == "verdict differs from today's") for e in diffs):
-        return "a frame another step shares, drawn as that step's verdict"
-    if sorted(v) == sorted(d["model"]):
+    on = [s for s in row.get("steps", []) if s["frame"] == d["frame"]]
+    latest = max(on, key=lambda s: s["step"]) if on else None
+    if latest is not None and latest["step"] != d["step"] and latest["drawn"] == d["model"] and \
+            d.get("model_next") == latest["drawn"]:
+        return "a frame the next step shares, drawn as that step's verdict there and after"
+    z = row.get("authored_z", {})
+    if None not in v and v != d["model"] and all(x in z for x in v) and len(set(z[x] for x in v)) > 1 and \
+            sorted(v, key=lambda x: z[x]) == d["model"]:
         return "the verdict in list order, the draw sorted by authored z_index"
     return "unexplained"
 
@@ -100,6 +105,7 @@ def main(corpus, counts, read, manim, out):
     real_native = [c for c in suite if c.get("native") and "test_listpresence.py" not in c["test"]]
 
     neither = collections.Counter()  # `neither` boundaries by what the reading shows of them
+    unexplained: list = []
     bounds = collections.Counter()
     scenes = collections.defaultdict(set)
     hand = collections.Counter()
@@ -116,7 +122,11 @@ def main(corpus, counts, read, manim, out):
             bounds[(src, f"{d['kind']}: {rel}")] += 1
             scenes[(src, f"{d['kind']}: {rel}")].add(h)
             if rel == "neither":
-                neither[f"{src} | {why_neither(d, r['diffs'])}"] += 1
+                why = why_neither(d, r)
+                neither[f"{src} | {why}"] += 1
+                if why == "unexplained":
+                    unexplained.append({"test": r["test"], "frame": d["frame"], "step": d["step"],
+                                        "verdict": d["model_drawn"], "arm": d["model"], "today": d["tree"]})
             if src == "hand-written" and rel == "verdict differs from today's":
                 cls = ("clean-up" if any(c in d["classes"] for c in CLEANUPS) else
                        "entry" if any(c in x for c in GROUPS for x in d["classes"]) else "carried")
@@ -133,6 +143,7 @@ def main(corpus, counts, read, manim, out):
             "pairs": len(read), "not_built": sum(1 for r in read.values() if "build" in r),
             "boundaries": {f"{s} | {k}": [v, len(scenes[(s, k)])] for (s, k), v in sorted(bounds.items())},
             "neither_by_reading": dict(neither.most_common()),
+            "neither_unexplained": unexplained,
             "hand_written_verdict_differs": {k: {"boundaries": v, "tests": sorted(hand_tests[k])}
                                              for k, v in hand.most_common()},
         },

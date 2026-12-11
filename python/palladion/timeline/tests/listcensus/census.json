@@ -21,32 +21,33 @@
   }
  },
  "suite": {
-  "compiles": 8322,
+  "compiles": 8761,
   "native_shapes": {
-   "none": 8256,
-   "anchored": 51,
+   "none": 8694,
+   "anchored": 52,
    "anchored+cue+narration": 13,
    "anchored+narration": 2
   },
   "stops": {
-   "decided": 7499,
-   "the model stops (Manim raises, or a play it does not port)": 364,
-   "order not proven": 229,
+   "decided": 7749,
+   "the model stops (Manim raises, or a play it does not port)": 391,
+   "unported: is a class written outside the SDK": 250,
+   "order not proven": 243,
    "unported: makes a layout call": 115,
-   "unported: declares its own": 104,
    "unported: replaces its source where Manim's keeps it": 7,
+   "one frame: a set-up before a clean-up": 2,
    "unported: introduces what is not its subject": 1,
    "unported: takes off other than": 1,
    "frame-loop limit": 1,
-   "one frame: a set-up before a clean-up": 1
+   "unported: declares its own": 1
   }
  },
  "suite_native_shaped": {
   "compiles": 63,
   "stops": {
    "decided": 31,
-   "unported: declares its own": 20,
-   "order not proven": 10,
+   "unported: is a class written outside the SDK": 22,
+   "order not proven": 8,
    "unported: makes a layout call": 2
   },
   "note": "narration, anchors or cues; the tests written for the stops left out"
@@ -62,47 +63,47 @@
   }
  },
  "engine_reading": {
-  "pairs": 6334,
-  "not_built": 1201,
+  "pairs": 6611,
+  "not_built": 1253,
   "boundaries": {
    "corpus tests | not built": [
-    878,
+    934,
     0
    ],
    "corpus tests | order: neither": [
-    77,
-    73
+    96,
+    91
    ],
    "corpus tests | order: unnamed": [
-    6139,
-    1814
+    6451,
+    1936
    ],
    "corpus tests | order: verdict as today's": [
-    50,
-    50
+    64,
+    64
    ],
    "corpus tests | order: verdict differs from today's": [
-    727,
-    462
+    918,
+    581
    ],
    "corpus tests | presence: neither": [
-    143,
-    131
+    178,
+    163
    ],
    "corpus tests | presence: unnamed": [
-    8485,
-    2286
+    8749,
+    2399
    ],
    "corpus tests | presence: verdict as today's": [
-    198,
-    178
+    251,
+    226
    ],
    "corpus tests | presence: verdict differs from today's": [
-    827,
-    525
+    1043,
+    662
    ],
    "hand-written | not built": [
-    323,
+    319,
     0
    ],
    "hand-written | order: neither": [
@@ -110,16 +111,16 @@
     2
    ],
    "hand-written | order: unnamed": [
-    56,
-    24
+    44,
+    18
    ],
    "hand-written | order: verdict as today's": [
-    8,
-    8
+    7,
+    7
    ],
    "hand-written | order: verdict differs from today's": [
-    66,
-    22
+    43,
+    13
    ],
    "hand-written | presence: neither": [
     1,
@@ -139,33 +140,16 @@
    ]
   },
   "neither_by_reading": {
-   "corpus tests | a frame another step shares, drawn as that step's verdict": 220,
+   "corpus tests | a frame the next step shares, drawn as that step's verdict there and after": 274,
    "hand-written | the verdict in list order, the draw sorted by authored z_index": 3,
    "hand-written | the verdict names a node that draws nothing": 1,
-   "hand-written | a frame another step shares, drawn as that step's verdict": 1
+   "hand-written | a frame the next step shares, drawn as that step's verdict there and after": 1
   },
+  "neither_unexplained": [],
   "hand_written_verdict_differs": {
-   "entry": {
-    "boundaries": 40,
-    "tests": [
-     "test_a_clock_counts_its_whole_frames",
-     "test_a_clocked_clip_beside_writers_the_tree_orders_is_written",
-     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
-     "test_a_member_under_an_owner_moves_by_the_shared_displacement_in_the_scene",
-     "test_a_nested_group_that_writes_its_own_clips_writes_them",
-     "test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_written",
-     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
-     "test_may_change_during_asks_the_tree_whether_another_leaf_may_overlap",
-     "test_springing_the_collection_both_times_builds_and_starts_where_the_first_left",
-     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
-     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup"
-    ]
-   },
    "carried": {
-    "boundaries": 28,
+    "boundaries": 24,
     "tests": [
-     "test_a_clock_counts_its_whole_frames",
-     "test_a_clocked_clip_beside_writers_the_tree_orders_is_written",
      "test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
      "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
      "test_a_member_under_an_owner_that_may_move_during_the_spring_is_refused[after]",
@@ -176,6 +160,17 @@
      "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup",
      "test_the_evaluated_package_equals_manim_at_every_frame[Create",
      "test_the_target_family_takes_the_slot_in_its_own_order"
+    ]
+   },
+   "entry": {
+    "boundaries": 21,
+    "tests": [
+     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
+     "test_a_member_under_an_owner_moves_by_the_shared_displacement_in_the_scene",
+     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
+     "test_springing_the_collection_both_times_builds_and_starts_where_the_first_left",
+     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
+     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup"
     ]
    },
    "clean-up": {

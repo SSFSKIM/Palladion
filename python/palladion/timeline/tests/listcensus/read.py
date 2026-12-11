@@ -32,7 +32,8 @@ for meta in sorted(d.glob("*.json")):
     if h == "counts":
         continue
     m = json.loads(meta.read_text())
-    row = res[h] = {"test": m["test"], "native": m.get("native"), "diffs": []}
+    row = res[h] = {"test": m["test"], "native": m.get("native"), "diffs": [], "steps": [],
+                    "authored_z": m.get("authored_z", {})}
     ok1, e1 = build(d / f"{h}.tree.wire", tmp / "t.pldn")
     ok2, e2 = build(d / f"{h}.model.wire", tmp / "m.pldn")
     if not ok1 or not ok2:
@@ -47,12 +48,13 @@ for meta in sorted(d.glob("*.json")):
             continue
         sp = solved[s["iv"]]
         f = min(sp["start"] if s["edge"] == "start" else sp["end"], last)
+        row["steps"].append({"step": k, "frame": f, "drawn": s["drawn"]})  # every step's verdict, on its frame
         a, b = ft[f], fm[f]
         if a == b:
             continue
         kind = "order" if sorted(map(str, a)) == sorted(map(str, b)) else "presence"
         row["diffs"].append({"step": k, "kind_step": s["kind"], "classes": s["classes"], "frame": f, "kind": kind,
-                             "tree": a, "model": b, "model_drawn": s["drawn"]})
+                             "tree": a, "model": b, "model_drawn": s["drawn"], "model_next": fm[min(f + 1, last)]})
     # also frames anywhere (not only at steps) where they differ
     row["frames_differ"] = sum(1 for x, y in zip(ft, fm) if x != y)
     row["frames"] = last + 1

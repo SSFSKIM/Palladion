@@ -64,6 +64,12 @@ def pytest_configure(config):
                  "classes": sorted({type(x).__name__ for x in s.play}) or [type(s.item).__name__],
                  "drawn": [n.key for n in s.drawn]} for s in v.steps]
             grab["stop"] = None if v is None else v.stop
+            grab["authored_z"] = {}  # each keyed top node's authored z_index, where a constant
+            for n in self.core.root.children:
+                z = n.base("z_index")
+                z = getattr(z, "value", z)
+                if n.key and isinstance(z, (int, float)):
+                    grab["authored_z"][n.key] = float(z)
             grab["native"] = _native(self.root_item) if self.root_item is not None else []
 
     PR.PresenceMixin.presence = presence
@@ -86,7 +92,8 @@ def pytest_configure(config):
                 h = hashlib.sha256(out + model).hexdigest()[:20]
                 (OUT / f"{h}.tree.wire").write_bytes(out)
                 (OUT / f"{h}.model.wire").write_bytes(model)
-                (OUT / f"{h}.json").write_text(json.dumps({**rec, "steps": grab["steps"]}))
+                (OUT / f"{h}.json").write_text(json.dumps({**rec, "steps": grab["steps"],
+                                                          "authored_z": grab.get("authored_z", {})}))
                 rec["saved"] = h
         except Exception as e:  # noqa: BLE001
             rec["model_error"] = f"{type(e).__name__}: {str(e)[:200]}"
