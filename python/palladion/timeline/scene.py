@@ -85,6 +85,11 @@ class Scene:
         self.generated: list = []  # images and videos (`image`, `video`), in declaration order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
+        # the SDK's drawing lists: Manim dissolves an owner that a later `add` or `remove`
+        # reaches into, which `_handles` keeps whole (its node draws its members). Only the
+        # owners' table reads it (`owners.table`).
+        self._manim = _ManimLists()
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
         self._view = None  # the 2D camera's view group, once the camera is touched (`view.py`)
@@ -212,7 +217,12 @@ class Scene:
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
-        return self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim = self._manim.copy()
+        manim.add(*mobjects)
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim.settle()
+        self._manim = manim
+        return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
     def bring_to_front(self, *mobjects) -> Scene:
@@ -227,18 +237,26 @@ class Scene:
 
         family_nodes(mobjects, "Scene.bring_to_back")
         gone = _families(mobjects)
-        return self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
-                          foreground=_restructured(self._foreground, gone))
+        manim = self._manim.copy()
+        manim.bring_to_back(*mobjects)
+        self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
+                   foreground=_restructured(self._foreground, gone))
+        manim.settle()
+        self._manim = manim
+        return self
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
         added or introduced later (Manim's foreground mobjects)."""
-        old = list(self._foreground)
+        old, old_manim = list(self._foreground), self._manim
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
+        self._manim = self._manim.copy()
+        self._manim.foreground = [f for f in self._manim.foreground if not any(f is m for m in mobjects)] + \
+            list(mobjects)
         try:
             return self.add(*mobjects)
         except BaseException:
-            self._foreground = old
+            self._foreground, self._manim = old, old_manim
             raise
 
     def add_foreground_mobject(self, mobject) -> Scene:
@@ -249,6 +267,10 @@ class Scene:
         collection holding one dissolving into its other members: they stay on screen
         where they are, as in Manim, which restructures its foreground list only."""
         self._foreground = _restructured(self._foreground, _families(to_remove))
+        manim = self._manim.copy()
+        manim.foreground = manim.restructured(manim.foreground, manim.families(to_remove))
+        manim.settle()
+        self._manim = manim
         return self
 
     def remove_foreground_mobject(self, mobject) -> Scene:
@@ -284,40 +306,81 @@ class Scene:
                     edits.append((h, h._submobjects))
                 stack.extend(m for m in h._submobjects if id(m) not in gone)
 
+        manim = self._manim.copy()
+        manim.remove(*mobjects)
         handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        manim.keep(h for h, _ in new_members)  # Manim's remove changes no member list
         # Manim restructures its foreground list the same way, in the same edit.
-        return self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        manim.settle()
+        self._manim = manim
+        return self
 
     def replace(self, old_mobject, new_mobject) -> None:
-        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
-        the first handle (breadth first) whose members hold it, which changes that
-        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
-        licences and notice beside this file). Nothing changes when it fails."""
+        """Puts `new_mobject` where `old_mobject` is, as Manim's `Scene.replace` does
+        (ported from Manim CE 0.20.1, `scene/scene.py`; licences and notice beside this
+        file): each list visited (the scene's, then each member list it descends into)
+        first loses `new_mobject`'s first occurrence if it holds it; then the list's own entries are
+        searched, then each entry's members in full before the next entry's; the scene's
+        list first, then the foreground list. The first slot found takes `new_mobject`.
+        Nothing changes when it fails."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         if old_mobject is new_mobject:
             return
-        handles = [h for h in self._handles if h is not new_mobject]
-        for i, h in enumerate(handles):
-            if h is old_mobject:
-                handles[i] = new_mobject
-                self._edit(handles, "Scene.replace")
-                return
-        layer = handles
-        while layer:
-            for h in layer:
-                members = h._submobjects
-                for i, m in enumerate(members):
-                    if m is old_mobject:
-                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
-                        return
-            layer = [m for h in layer for m in h._submobjects]
-        raise ValueError(f"Could not find {old_mobject} in scene")
+        edits: dict[int, tuple] = {}  # id(handle) -> (handle, its members as edited)
+
+        def members(h) -> list:
+            return list(edits[id(h)][1]) if id(h) in edits else list(h._submobjects)
+
+        def search(entries: list, put) -> bool:
+            at = next((i for i, e in enumerate(entries) if e is new_mobject), None)
+            if at is not None:  # Manim's `list.remove`: its first occurrence
+                entries = entries[:at] + entries[at + 1:]
+                put(entries)
+            for i, e in enumerate(entries):
+                if e is old_mobject:
+                    put(entries[:i] + [new_mobject] + entries[i + 1:])
+                    return True
+            for e in entries:
+                if search(members(e), lambda new, e=e: edits.__setitem__(id(e), (e, new))):
+                    return True
+            return False
+
+        manim = self._manim.copy()
+        if not manim.replace(old_mobject, new_mobject):  # Manim raises here; its lists stay as they are
+            manim = self._manim.copy()
+        lists = {"handles": list(self._handles), "foreground": list(self._foreground)}
+
+        def keep(name):
+            return lambda new: lists.__setitem__(name, new)
+
+        if not (search(lists["handles"], keep("handles")) or search(lists["foreground"], keep("foreground"))):
+            raise ValueError(f"Could not find {old_mobject} in scene")
+        manim.keep(h for h, _ in edits.values())  # the SDK's search edits these; Manim's has its own
+        self._edit(lists["handles"], "Scene.replace", list(edits.values()), foreground=lists["foreground"])
+        manim.settle()
+        self._manim = manim
 
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
-        return self._edit([], "Scene.clear", foreground=[])
+        self._edit([], "Scene.clear", foreground=[])
+        manim = self._manim.copy()
+        manim.mobjects, manim.foreground = [], []
+        manim.settle()
+        self._manim = manim
+        return self
+
+    @property
+    def _manim_list(self) -> list:
+        """Manim's `scene.mobjects` (`_ManimLists`)."""
+        return list(self._manim.mobjects)
+
+    @property
+    def _manim_foreground(self) -> list:
+        """Manim's `scene.foreground_mobjects` (`_ManimLists`)."""
+        return list(self._manim.foreground)
 
     def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
@@ -612,11 +675,145 @@ def _families(mobjects) -> set[int]:
     return {id(f) for m in mobjects for f in m.get_family()}
 
 
+class _ManimLists:
+    """Manim's own `scene.mobjects`, `scene.foreground_mobjects` and the members its
+    `Scene.replace` edits, as the script's `add`, `remove`, `replace` and the rest before
+    the timeline leave them (ported from Manim CE 0.20.1, `scene/scene.py`; licences and
+    notice beside this file). It answers Manim's ownership questions only (the owners'
+    table seeds its model with it), so it is kept apart from the SDK's drawing lists:
+    Manim dissolves an owner the SDK keeps whole, appends the foreground again on every
+    `add` (one foreground mobject added is on the list twice), removes by identity, and
+    searches its own lists to replace. Members are the handles' own, except those Manim's
+    replace edited, or the SDK edited where Manim's did not (`members`): those are kept
+    here, and the author's later edits of the handle's members (`add`, `add_to_back`,
+    `insert`, `remove`: the handle's `_member_log`) are made on them as Manim makes them.
+    Any other edit of such a handle's members cannot be followed: `unfollowed` names the
+    handle (the owners' table refuses then)."""
+
+    def __init__(self):
+        self.mobjects: list = []
+        self.foreground: list = []
+        # id(owner) -> (owner, its members as kept, its `_member_log`'s length when kept; None
+        # until the scene's edit that kept it is done, `settle`)
+        self.members: dict[int, tuple] = {}
+        self.unfollowed: dict[int, object] = {}
+
+    def copy(self) -> _ManimLists:
+        out = _ManimLists()
+        out.mobjects, out.foreground, out.members = list(self.mobjects), list(self.foreground), dict(self.members)
+        out.unfollowed = dict(self.unfollowed)
+        return out
+
+    def keep(self, handles) -> None:
+        """The SDK is about to edit `handles`' members where Manim does not: Manim's stay
+        as they are now."""
+        for h in handles:
+            self.members[id(h)] = (h, tuple(self.of(h)), None)
+
+    def settle(self) -> None:
+        """The scene's edit is done: the author's edits of a kept handle's members from here
+        on are followed (`of`)."""
+        for key, (h, members, since) in list(self.members.items()):
+            if since is None:
+                self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
+
+    def of(self, h) -> list:
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        got = self.members.get(id(h))
+        if got is None:
+            return list(h._submobjects)
+        members, since = list(got[1]), got[2]
+        log = h.__dict__.get("_member_log", ()) if since is not None else ()
+        for op in log[since:] if since is not None else ():
+            if op[0] == "add":
+                members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
+            elif op[0] == "add_to_back":
+                members = list(dict.fromkeys(op[1])) + _without(members, op[1])
+            elif op[0] == "insert":
+                members.insert(op[1], op[2])
+            elif op[0] == "remove":
+                members = _without(members, op[1])
+            else:
+                self.unfollowed[id(h)] = h
+                return list(h._submobjects)
+        return members
+
+    def family(self, h) -> set[int]:
+        out, stack = set(), [h]
+        while stack:
+            x = stack.pop()
+            if id(x) not in out:
+                out.add(id(x))
+                stack.extend(self.of(x))
+        return out
+
+    def families(self, mobjects) -> set[int]:
+        return set().union(*(self.family(m) for m in mobjects)) if mobjects else set()
+
+    def restructured(self, entries: list, to_remove: set) -> list:
+        """Manim's `get_restructured_mobject_list`: an entry in `to_remove` leaves, one whose
+        family meets it is replaced by its members, restructured the same way."""
+        out: list = []
+
+        def walk(lst, gone):
+            for m in lst:
+                if id(m) in gone:
+                    continue
+                meet = gone & self.family(m)
+                if meet:
+                    walk(self.of(m), meet)
+                else:
+                    out.append(m)
+
+        walk(entries, set(to_remove))
+        return out
+
+    def add(self, *mobjects) -> None:
+        moved = [*mobjects, *self.foreground]
+        self.mobjects = self.restructured(self.mobjects, self.families(moved)) + moved
+
+    def remove(self, *mobjects) -> None:
+        """Manim's `remove`: by identity (`extract_families=False`), from both lists."""
+        ids = {id(m) for m in mobjects}
+        self.mobjects = self.restructured(self.mobjects, ids)
+        self.foreground = self.restructured(self.foreground, ids)
+
+    def bring_to_back(self, *mobjects) -> None:
+        self.remove(*mobjects)
+        self.mobjects = list(mobjects) + self.mobjects
+
+    def replace(self, old, new) -> bool:
+        """Manim's `Scene.replace` on these lists: each list visited first loses `new`'s
+        first occurrence, then its entries are searched, then each entry's members in
+        full before the next's; the first slot found takes `new`. False where none is
+        found (Manim raises; the caller keeps the lists as they were)."""
+        def search(lst: list, put) -> bool:
+            if any(x is new for x in lst):
+                if old is new:
+                    return True
+                k = next(i for i, x in enumerate(lst) if x is new)
+                lst = lst[:k] + lst[k + 1:]
+                put(lst)
+            for i, x in enumerate(lst):
+                if x is old:
+                    put(lst[:i] + [new] + lst[i + 1:])
+                    return True
+            for x in lst:
+                if search(self.of(x), lambda ms, x=x: self.members.__setitem__(id(x), (x, tuple(ms), None))):
+                    return True
+            return False
+
+        return search(self.mobjects, lambda lst: setattr(self, "mobjects", lst)) or \
+            search(self.foreground, lambda lst: setattr(self, "foreground", lst))
+
+
 def _restructured(handles: list, gone: set, on_owner=None) -> list:
     """Manim's `get_restructured_mobject_list` over `handles`: those in `gone` (ids) are
     dropped, and a collection whose family holds one of them is replaced, in its place,
     by its members restructured the same way. An owner is kept whole (`on_owner` is
-    told of it: its node draws its members)."""
+    told of it: its node draws its members); Manim's own lists are `_ManimLists`'."""
     out = []
     for h in handles:
         if id(h) in gone:
