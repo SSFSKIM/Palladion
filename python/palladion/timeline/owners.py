@@ -490,32 +490,28 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
 
 
 def _unported(u: SL.Unported) -> ModelStopped:
-    """The refusal of a play of a kind the model does not port (`scenelist._guard`): the
-    facts its detection records, by kind."""
+    """The refusal of a step the model does not port (`scenelist.Unported`): the facts its
+    detection records, by kind."""
     item, d = u.item, u.data
     it = f"the {_cls(item)} at {_site(item)}" if item is not None else "a play"
     no = "which the model of Manim's scene lists does not port"
-    if u.kind == "change_speed":
-        fact = f"{it} is a member of the {_cls(d['group'])} at {_site(d['group'])}: a ChangeSpeed inside an animation " \
-               f"group, {no}"
-    elif u.kind == "arc":
-        fact = f"{it} is a kind of play {no}"
-    elif u.kind == "one_by_one":
-        fact = f"{it} plays, in Manim, a Group it makes of the members of {_desc(d['subject'])}, {no}"
-    elif u.kind == "matching":
-        fact = f"{it} sets {_and(d['options'])}, {no}"
-    elif u.kind == "rate":
-        fact = f"{it} has a rate function other than linear, {no} for an animation group"
-    elif u.kind == "succession_lag":
-        fact = f"{it} has a lag_ratio of {d['lag_ratio']}, {no} for a Succession"
-    elif u.kind == "unwrite":
+
+    def who(by) -> str:
+        return f"the {_cls(by)} at {_site(by)}" if by is not None else "a step of a play"
+
+    if u.kind == "unwrite":
         owner, other = d["groups"]
+        how, what = d["edit"]
+        doing = f"replaces {_desc(what)}" if how == "replace" else f"takes {_desc(what)} apart"
         fact = (f"{it} plays {_desc(d['subject'])}, in whose family {_desc(d['member'])} is a member of both "
-                f"{_desc(owner)} and {_desc(other)}; Manim reverses its subject's member lists while it runs, {no}")
+                f"{_desc(owner)} and {_desc(other)}; Manim reverses that family's member lists from its begin to "
+                f"its finish, and between the two {who(d['by'])} {doing} in that family, {no}")
     elif u.kind == "padding":
         n, m = d["counts"]
-        fact = (f"{it} aligns {_desc(d['held'])}, of {n} members, with a copy of {_desc(d['other'])}, of {m}, and "
-                f"Manim pads the shorter member list with copies, here {_desc(d['held'])}'s own, {no}")
+        held = _desc(d["held"])
+        doing = f"writes into {held}'s members" if d["how"] == "write" else f"takes {held} apart"
+        fact = (f"{it} aligns {held}, of {n} members, with a copy of {_desc(d['other'])}, of {m}, and Manim pads the "
+                f"shorter member list with copies, here {held}'s own; in a later play {who(d['by'])} {doing}, {no}")
     elif u.kind == "matching_parent":
         parent = _desc(d["parent"])
         fact = (f"{it} replaces {_desc(d['source'])}, which is in the family of {parent}; {parent}, which has points "
@@ -525,8 +521,8 @@ def _unported(u: SL.Unported) -> ModelStopped:
     elif u.kind == "self_containing":
         owner = _desc(d["owner"])
         fact = (f"{it} writes {_desc(d['target'])} in place of {_desc(d['source'])} in the members of {owner}, and "
-                f"the family of {_desc(d['target'])} holds {owner}: in Manim, {owner}'s family then holds itself, "
-                f"{no}")
+                f"the family of {_desc(d['target'])} holds {owner}: {owner}'s family then holds itself, and Manim "
+                f"raises at its next walk of that family (a RecursionError)")
     else:
         fact = f"{it} is of a kind the model of Manim's scene lists does not port ({u.kind})"
     stop = "So the model stops there, and whether Manim's replace writes into a group this scene names after it is " \
