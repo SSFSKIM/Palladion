@@ -130,6 +130,10 @@ host-memory Stream rows), P (pipeline creation times). Run only in a window the 
   submission (`MTL4CommandQueueErrorDomain` error 1), reported by the device as a failed submission (`wait` threw;
   the run stopped with the message), not a crash. Metal commits memory at first use, so a slot budget that fits at
   creation can fail at submission: `--mem-gb` and `timed.sh` keep runs well under the machine's memory.
+- `drop-pass` on Metal hangs the GPU (mini, 2026-12-11 06:32Z): pack 1, 10 workers, unfused; no wrong pixels, no
+  progress: the backend's watchdog aborted after 20 s ("submission 14 outstanding with no progress ... aborting
+  (crash-only)"; again at submission 40 fused), and the aborted process stayed in the exiting state (`?E`, SIGKILL
+  ignored) with the command buffer stuck. `identity.py` runs it on Metal only with `--allow-gpu-hang`.
 - Mutations on real frames are weak evidence: `drop-pass` changed one frame render in 360 at 1080p on the L4 (a
   repeat whose hash differed, pack 1, 28 workers) and nothing at 4K or on the mini; phase-by-phase packs put a
   frame's composite many resolves after its resolve, hiding the race. `drop-join` changes nothing by construction:
