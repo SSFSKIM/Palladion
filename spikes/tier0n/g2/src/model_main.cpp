@@ -148,7 +148,7 @@ int cmd_reuse(const Opts& o) {
   g2::Model m(pool);
   m.keys(true);
   g2::Output prev;
-  uint64_t tiles = 0, same = 0, kept[3] = {}, unsound[3] = {};
+  uint64_t tiles = 0, same = 0, kept[3] = {}, unsound[3] = {}, kept_nonempty = 0, same_nonempty = 0;
   for (size_t i = 0; i < frames.size(); ++i) {
     g2::Output out;
     m.render(pdl::frame(f, frames[i], scale), pdl::background(f), out, nullptr);
@@ -172,17 +172,22 @@ int cmd_reuse(const Opts& o) {
             kept[j] += k[j];
             unsound[j] += k[j] && !eq;
           }
+          if (out.tile_entries[t] > 0) {  // the kernels count kept tiles among those with entries
+            kept_nonempty += k[2];
+            same_nonempty += eq;
+          }
         }
     }
     prev = std::move(out);
   }
   std::printf("{\"file\":\"%s\",\"scale\":%s,\"pairs\":%zu,\"tiles\":%llu,\"output_identical\":%llu,"
               "\"kept_all\":%llu,\"kept_cut\":%llu,\"kept_local\":%llu,\"unsound_all\":%llu,\"unsound_cut\":%llu,"
-              "\"unsound_local\":%llu}\n",
+              "\"unsound_local\":%llu,\"output_identical_nonempty\":%llu,\"kept_local_nonempty\":%llu}\n",
               o.pos[0].substr(o.pos[0].find_last_of('/') + 1).c_str(), o.pos[1].c_str(), frames.size() - 1,
               (unsigned long long)tiles, (unsigned long long)same, (unsigned long long)kept[0],
               (unsigned long long)kept[1], (unsigned long long)kept[2], (unsigned long long)unsound[0],
-              (unsigned long long)unsound[1], (unsigned long long)unsound[2]);
+              (unsigned long long)unsound[1], (unsigned long long)unsound[2], (unsigned long long)same_nonempty,
+              (unsigned long long)kept_nonempty);
   return 0;
 }
 

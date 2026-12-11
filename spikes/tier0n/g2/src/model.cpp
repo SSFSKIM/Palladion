@@ -449,6 +449,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
     out.key_all.assign(size_t(TX) * size_t(TY), 0);
     out.key_cut.assign(size_t(TX) * size_t(TY), 0);
     out.key_local.assign(size_t(TX) * size_t(TY), 0);
+    out.tile_entries.assign(size_t(TX) * size_t(TY), 0);
   }
   out.rgba8.assign(size_t(W) * size_t(H) * 4, 0);
   out.bs.assign(size_t(W) * size_t(H) * 4, 0.f);
@@ -520,6 +521,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       out.key_all[size_t(ti)] = ka;
       out.key_cut[size_t(ti)] = kc;
       out.key_local[size_t(ti)] = kl;
+      out.tile_entries[size_t(ti)] = uint32_t(all.size());
     }
     // the corner corrections: an edge's contour start or end left of the tile, strictly inside the band, steps the
     // winding along the tile's left side for the rows at or below it (start -1, end +1)

@@ -67,6 +67,7 @@ struct Output {
   // entries from the opaque cut; "local" the entries from the cut by rank in the tile, paint, and for an edged entry
   // its K and the set of its in-list snapped segments (what the tile's pixels are a function of)
   std::vector<uint64_t> key_all, key_cut, key_local;
+  std::vector<uint32_t> tile_entries;  // with keys(true): entries per tile (0: the kernels write the background at once)
 };
 
 // The frame's opaque background in [0, 1] (pdl::background), sRGB-encoded.
