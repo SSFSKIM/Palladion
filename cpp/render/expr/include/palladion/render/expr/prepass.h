@@ -44,6 +44,7 @@ struct PrepassOptions {
     std::optional<std::uint32_t> nonce;  // every prepare compiles a never-seen kernel (EmitOptions::nonce)
     bool timestamps = false;              // Outputs::timestamps around the passes
     bool hold_compiles = false;           // tests: kernels wait for release_compiles()
+    bool no_seam = false;                 // tests: closed ranges left as evaluated (abi.h kJobOutS = kNoRegion)
   } bench;
 };
 
@@ -53,6 +54,7 @@ struct PrepassStats {
   std::uint64_t kernels_compiled = 0;   // kernels emitted and compiled (each a new structure)
   std::uint64_t kernel_reuses = 0;      // surfaces prepared with a kernel compiled before
   std::uint64_t compile_waits = 0;      // recordings that waited for their kernel's compile
+  std::uint64_t seam_dispatches = 0;    // the seam's dispatches recorded (two per recording that welds, abi.h)
 };
 
 /// A surface ready for the pre-pass: its lowering and, under Kernel, its kernel.
@@ -82,6 +84,7 @@ struct Outputs {
   std::uint32_t steps = 0;        // 1 when the leaves were collapsed, else the shutter steps
   std::uint32_t count = 0;        // samples per step
   std::uint32_t cells = 0;        // grid cells per step (two triangles each)
+  std::uint32_t seam_words = 0;   // seam words per step (abi.h S): ceil((gridU + gridV) / 64) with cells, else 0
   bool derivatives = false;       // the derivative stream was written (SurfaceOptions)
   /// With PrepassOptions::bench.timestamps: the encoder's timestamps before the evaluation,
   /// fix-up and flags passes and after them (Device::readTimestamps); else ~0u.
@@ -94,6 +97,7 @@ struct Outputs {
   std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample; only with `derivatives`
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample
   std::uint64_t index_offset(std::uint32_t step) const;       // bytes: 6 uint32 indices per cell
+  std::uint64_t seam_offset(std::uint32_t step) const;        // bytes: the step's seam_words words
   std::uint64_t bytes() const;
 };
 
