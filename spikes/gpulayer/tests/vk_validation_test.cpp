@@ -148,6 +148,20 @@ Outcome run(Scenario sc, gpu::SyncMode mode) {
     return out;
 }
 
+// The device's capability manifest, as the backend found it (notes/vulkan.md quotes it).
+TEST(VulkanCaps, Manifest) {
+    auto dev = gpu::createDevice(gpu::Backend::Vulkan, {});
+    if (!dev) GTEST_SKIP() << "no Vulkan device";
+    const gpu::Caps& c = dev->caps();
+    std::printf("[ caps     ] adapter: %s\n[ caps     ] driver: %s\n", c.adapter.c_str(), c.driverVersion.c_str());
+    std::printf("[ caps     ] timestamps %d, deviceLocalMapped %d (%llu bytes), descriptorHeap %d, unifiedImageLayouts %d, "
+                "sampleCounts %u, subgroupSize %u, maxPushBytes %u\n",
+                c.timestamps, c.deviceLocalMapped, (unsigned long long)c.deviceLocalMappedBytes, c.descriptorHeap,
+                c.unifiedImageLayouts, c.sampleCounts, c.subgroupSize, c.maxPushBytes);
+    for (const auto& [k, v] : c.manifest) std::printf("[ manifest ] %s: %s\n", k.c_str(), v.c_str());
+    EXPECT_EQ(dev->errorCount(), 0u);
+}
+
 TEST(VulkanValidation, WhatSynchronisationValidationSees) {
     if (const char* g = std::getenv("PGL_VK_GPUAV"); g && std::strcmp(g, "1") == 0)
         GTEST_SKIP() << "PGL_VK_GPUAV=1 runs GPU-assisted validation in place of synchronisation validation";
