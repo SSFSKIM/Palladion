@@ -1,0 +1,14 @@
+{
+  "package": "fv-out/pk/foundation_seams.pldn", "steps": 1, "memo": 1, "memo_cap": 16384, "all_dynamic": 1, "threads": 3, "order": "incremental", "frames": 1696,
+  "nodes": 40, "steps": 1040, "maybe_steps": 1040, "dynamic_nodes": 40, "generated_nodes": 2,
+  "slots_static": 0, "slots_dynamic": 58, "order_dynamic": 1, "s3d_dynamic": 1,
+  "geometry_kinds": {"none": 8, "path_resource": 29, "path": 2, "mesh": 0, "kernel": 1},
+  "production_plan_off": 0,
+  "equal": 1696, "differ": 0, "both_refused": 0, "refused_mismatch": 0,
+  "prod_classes": 343, "proto_classes": 343, "split": 0, "merged": 0,
+  "consecutive_changed": 342, "paint_only": 263, "still_3d_and_view": 297,
+  "per_frame": {"draws": 24.1, "dynamic_draws": 24.1, "generated_draws": 1.67, "block_bytes": 2179.7, "record_bytes": 2751.4, "generated_bytes": 6367.3, "steps_run": 2.9, "max_block": 3044, "max_generated": 8685, "delta_bytes": 16.0, "remade_nodes": 0.6},
+  "reused_frames": 1348, "m1": {"hits": 2, "misses": 1, "entries": 1, "evicted": 0}, "m2": {"hits": 31, "misses": 1, "entries": 1, "evicted": 0},
+  "generated_classes": {"+view_clip [varies]": 1, "curve(static)+view_clip [varies]": 1},
+  "resident_records": 0
+}

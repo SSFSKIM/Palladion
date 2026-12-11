@@ -1,0 +1,6 @@
+{"a": "fv-out/pk/foundation_seams_base.pldn", "b": "fv-out/pk/foundation_seams_plot.pldn", "frames_a": 1696, "frames_b": 1696,
+ "production_new_keys": 423, "prototype_new_keys": 423, "same_frames": true,
+ "production_frames": "1273-1695",
+ "prototype_frames": "1273-1695",
+ "aligned_frames": 1696, "rekeyed_by_bookkeeping": 0, "missed_changes": 0, "rekeyed_at": "",
+ "resident_records_b": 16, "shared_with_a": 16, "resources_b": 31, "resources_shared": 31}

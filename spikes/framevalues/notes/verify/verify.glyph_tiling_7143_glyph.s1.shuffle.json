@@ -1,0 +1,14 @@
+{
+  "package": "fv-out/pk/glyph_tiling_7143_glyph.pldn", "steps": 1, "memo": 1, "memo_cap": 16384, "all_dynamic": 0, "threads": 1, "order": "shuffled", "frames": 24,
+  "nodes": 107146, "steps": 2785796, "maybe_steps": 0, "dynamic_nodes": 0, "generated_nodes": 0,
+  "slots_static": 100002, "slots_dynamic": 0, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 7144, "path_resource": 100002, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "equal": 24, "differ": 0, "both_refused": 0, "refused_mismatch": 0,
+  "prod_classes": 1, "proto_classes": 1, "split": 0, "merged": 0,
+  "consecutive_changed": 0, "paint_only": 0, "still_3d_and_view": 0,
+  "per_frame": {"draws": 100002.0, "dynamic_draws": 0.0, "generated_draws": 0.00, "block_bytes": 0.0, "record_bytes": 0.0, "generated_bytes": 0.0, "steps_run": 0.0, "max_block": 0, "max_generated": 0, "delta_bytes": 0.0, "remade_nodes": 0.0},
+  "reused_frames": 23, "m1": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0}, "m2": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0},
+  "generated_classes": {},
+  "resident_records": 100002
+}

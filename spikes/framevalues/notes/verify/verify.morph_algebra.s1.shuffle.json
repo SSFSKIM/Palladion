@@ -1,0 +1,14 @@
+{
+  "package": "fv-out/pk/morph_algebra.pldn", "steps": 1, "memo": 1, "memo_cap": 16384, "all_dynamic": 0, "threads": 1, "order": "shuffled", "frames": 534,
+  "nodes": 133, "steps": 3724, "maybe_steps": 651, "dynamic_nodes": 132, "generated_nodes": 67,
+  "slots_static": 0, "slots_dynamic": 254, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 13, "path_resource": 54, "path": 66, "mesh": 0, "kernel": 0},
+  "production_plan_off": 1,
+  "equal": 534, "differ": 0, "both_refused": 0, "refused_mismatch": 0,
+  "prod_classes": 273, "proto_classes": 273, "split": 0, "merged": 0,
+  "consecutive_changed": 272, "paint_only": 0, "still_3d_and_view": 272,
+  "per_frame": {"draws": 30.9, "dynamic_draws": 30.9, "generated_draws": 3.34, "block_bytes": 1505.9, "record_bytes": 3521.0, "generated_bytes": 1682.6, "steps_run": 465.1, "max_block": 1628, "max_generated": 6700, "delta_bytes": 609.9, "remade_nodes": 90.3},
+  "reused_frames": 5, "m1": {"hits": 23261, "misses": 1582, "entries": 1582, "evicted": 0}, "m2": {"hits": 214, "misses": 1510, "entries": 1510, "evicted": 0},
+  "generated_classes": {"morph [varies]": 47, "path_ops(trim/dash) [varies]": 20},
+  "resident_records": 0
+}

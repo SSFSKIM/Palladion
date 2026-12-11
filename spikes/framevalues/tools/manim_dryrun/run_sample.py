@@ -31,7 +31,7 @@ def prepare(root: Path, scratch: Path, item) -> Path:
         shutil.rmtree(work)
     work.mkdir(parents=True)
     subprocess.run(["rsync", "-a", "--exclude", "*.mp4", "--exclude", "*.mov", "--exclude", "*.jsonl",
-                    "--exclude", "partial_movie_files", f"{src}/", f"{work}/src/"],
+                    "--exclude", "partial_movie_files", "--exclude", "*.wav", "--exclude", "videos/", f"{src}/", f"{work}/src/"],
                    check=True)
     media = work / "media"
     for sub in ("Tex", "texts"):
@@ -44,8 +44,10 @@ def prepare(root: Path, scratch: Path, item) -> Path:
     return work
 
 
-def run_one(root, scratch, py, item, timeout):
+def run_one(root, scratch, py, item, timeout, max_load=None):
     idx = item["idx"]
+    while max_load and os.getloadavg()[0] >= max_load:
+        time.sleep(15)
     out = scratch / "out" / f"{idx}.json"
     log = scratch / "logs" / f"{idx}.log"
     if out.exists():
@@ -81,13 +83,20 @@ def main():
     ap.add_argument("--to", dest="hi", type=int, default=60)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=2400)
+    ap.add_argument("--max-load", type=float, default=None, help="start an item only below this 1-min load")
+    ap.add_argument("--only", default=None, help="comma-separated idx list instead of a range")
     a = ap.parse_args()
     root, scratch = Path(a.root), Path(a.scratch)
     (scratch / "out").mkdir(parents=True, exist_ok=True)
     (scratch / "logs").mkdir(parents=True, exist_ok=True)
-    items = json.loads((scratch / "sample.json").read_text())["order"][a.lo:a.hi]
+    order = json.loads((scratch / "sample.json").read_text())["order"]
+    if a.only:
+        want = {int(x) for x in a.only.split(",")}
+        items = [it for it in order if it["idx"] in want]
+    else:
+        items = order[a.lo:a.hi]
     with ThreadPoolExecutor(a.jobs) as ex:
-        for idx, st in ex.map(lambda it: run_one(root, scratch, a.python, it, a.timeout), items):
+        for idx, st in ex.map(lambda it: run_one(root, scratch, a.python, it, a.timeout, a.max_load), items):
             print(idx, st, flush=True)
 
 

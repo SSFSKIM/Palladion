@@ -1,0 +1,14 @@
+{
+  "package": "fv-out/pk/camera_grid.pldn", "steps": 1, "memo": 1, "memo_cap": 16384, "all_dynamic": 1, "threads": 3, "order": "incremental", "frames": 420,
+  "nodes": 451, "steps": 11726, "maybe_steps": 11726, "dynamic_nodes": 451, "generated_nodes": 0,
+  "slots_static": 0, "slots_dynamic": 898, "order_dynamic": 1, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 2, "path_resource": 449, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "equal": 420, "differ": 0, "both_refused": 0, "refused_mismatch": 0,
+  "prod_classes": 241, "proto_classes": 241, "split": 0, "merged": 0,
+  "consecutive_changed": 240, "paint_only": 0, "still_3d_and_view": 240,
+  "per_frame": {"draws": 849.0, "dynamic_draws": 849.0, "generated_draws": 0.00, "block_bytes": 95016.0, "record_bytes": 96786.0, "generated_bytes": 0.0, "steps_run": 339.8, "max_block": 95016, "max_generated": 0, "delta_bytes": 13705.8, "remade_nodes": 258.1},
+  "reused_frames": 177, "m1": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0}, "m2": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0},
+  "generated_classes": {},
+  "resident_records": 0
+}

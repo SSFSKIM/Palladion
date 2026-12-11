@@ -231,6 +231,7 @@ class Recorder:
         self.img_frames = 0
         self.mobject_kinds = defaultdict(int)  # Manim class of drawn VMobjects, draw-frames
         self.tex_compiles = 0
+        self.tex_fallbacks = 0
         self.geo_kinds = defaultdict(int)  # (class, updater|animation|other, Manim class) -> draw-frames
         self.label_ids: dict[str, int] = {}
         self.frame_labels = []  # per frame record: label ids of its new/class-4/class-5 draws
@@ -530,16 +531,39 @@ def install(rec: Recorder):
     def add_sound(self, *a, **k):
         return None
 
+    import manim.mobject.text.tex_mobject as tm
+    from manim import config
     import manim.utils.tex_file_writing as tfw
     import manimpango
 
     orig_compile = tfw.compile_tex
+    fallback = os.environ.get("FV_TEX_FALLBACK") == "1"
+
+    class _NoLatex(Exception):
+        pass
 
     def compile_tex(*a, **k):
         rec.tex_compiles += 1
+        if fallback:
+            raise _NoLatex()
         return orig_compile(*a, **k)
 
     tfw.compile_tex = compile_tex
+    orig_t2s_file = tm.tex_to_svg_file
+
+    def tex_to_svg_file(*a, **k):
+        try:
+            return orig_t2s_file(*a, **k)
+        except _NoLatex:
+            # no LaTeX on this host: stand in the first cached SVG for a string the cache lacks
+            rec.tex_fallbacks += 1
+            tex_dir = Path(config.get_dir("tex_dir"))
+            svgs = sorted(tex_dir.glob("*.svg"))
+            if not svgs:
+                raise
+            return svgs[0]
+
+    tm.tex_to_svg_file = tex_to_svg_file
     for owner in (manimpango, getattr(manimpango, "MarkupUtils", None)):
         if owner is not None and hasattr(owner, "text2svg"):
             orig_t2s = owner.text2svg
@@ -574,6 +598,8 @@ def main():
     ap.add_argument("--media", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if os.environ.get("FV_STUBS"):
+        sys.path.insert(0, os.environ["FV_STUBS"])
     script = Path(a.script).resolve()
     os.chdir(script.parent)
     sys.path.insert(0, str(script.parent))
@@ -617,6 +643,8 @@ def main():
     out["n_frozen_waits"] = rec.n_frozen_waits
     out["n_live_waits"] = rec.n_live_waits
     out["tex_compiles"] = rec.tex_compiles
+    out["tex_fallbacks"] = rec.tex_fallbacks
+    out["host_stubs"] = bool(os.environ.get("FV_STUBS"))
     out["text_renders"] = rec.text_renders
     out["frame_fields"] = FRAME_FIELDS
     out["frames"] = rec.frames

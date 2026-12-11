@@ -1,0 +1,939 @@
+{
+ "scenes": 4239,
+ "scene_files": 918,
+ "stats": {
+  "videos": 337,
+  "rendered_names": 3466,
+  "rendered_names_matched": 3451,
+  "scene_not_rendered": 43,
+  "videos_without_renders": 67,
+  "scene_base_skipped": 3,
+  "scene_duplicate": 14,
+  "scenes": 4239
+ },
+ "rows": [
+  {
+   "name": "ANY regenerator site (always_redraw/add_updater/UpdateFrom*/always)",
+   "scenes": 2466,
+   "files": 657,
+   "share": 58.2,
+   "total": 14078,
+   "median": 4.0,
+   "p90": 11,
+   "max": 249
+  },
+  {
+   "name": "  always_redraw sites",
+   "scenes": 1981,
+   "files": 521,
+   "share": 46.7,
+   "total": 7781,
+   "median": 3,
+   "p90": 7,
+   "max": 77
+  },
+  {
+   "name": "  add_updater on a mobject",
+   "scenes": 1700,
+   "files": 521,
+   "share": 40.1,
+   "total": 5761,
+   "median": 2.0,
+   "p90": 6,
+   "max": 172
+  },
+  {
+   "name": "  scene add_updater (self.add_updater)",
+   "scenes": 237,
+   "files": 85,
+   "share": 5.6,
+   "total": 439,
+   "median": 1,
+   "p90": 3,
+   "max": 11
+  },
+  {
+   "name": "  camera-frame add_updater",
+   "scenes": 5,
+   "files": 4,
+   "share": 0.1,
+   "total": 5,
+   "median": 1,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "  UpdateFromFunc",
+   "scenes": 3,
+   "files": 3,
+   "share": 0.1,
+   "total": 3,
+   "median": 1,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "  UpdateFromAlphaFunc",
+   "scenes": 40,
+   "files": 27,
+   "share": 0.9,
+   "total": 89,
+   "median": 2.0,
+   "p90": 4,
+   "max": 9
+  },
+  {
+   "name": "  always/f_always",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "SITE CLASS: regenerates a curve/plot",
+   "scenes": 221,
+   "files": 119,
+   "share": 5.2,
+   "total": 307,
+   "median": 1,
+   "p90": 2,
+   "max": 6
+  },
+  {
+   "name": "  function reads tracker/time (curve_fn)",
+   "scenes": 72,
+   "files": 44,
+   "share": 1.7,
+   "total": 108,
+   "median": 1.0,
+   "p90": 2,
+   "max": 6
+  },
+  {
+   "name": "  range only follows tracker (curve_range)",
+   "scenes": 90,
+   "files": 76,
+   "share": 2.1,
+   "total": 115,
+   "median": 1.0,
+   "p90": 2,
+   "max": 6
+  },
+  {
+   "name": "  neither (follows axes/other) (curve_axes+curve_static)",
+   "scenes": 21,
+   "files": 13,
+   "share": 0.5,
+   "total": 24,
+   "median": 1,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "  area/riemann under a moving curve or bound",
+   "scenes": 51,
+   "files": 19,
+   "share": 1.2,
+   "total": 60,
+   "median": 1,
+   "p90": 2,
+   "max": 3
+  },
+  {
+   "name": "SITE CLASS: regenerates other shapes",
+   "scenes": 1839,
+   "files": 531,
+   "share": 43.4,
+   "total": 4897,
+   "median": 2,
+   "p90": 5,
+   "max": 77
+  },
+  {
+   "name": "SITE CLASS: moves only",
+   "scenes": 1757,
+   "files": 510,
+   "share": 41.4,
+   "total": 4775,
+   "median": 2,
+   "p90": 5,
+   "max": 168
+  },
+  {
+   "name": "SITE CLASS: typeset (string/number changes)",
+   "scenes": 1198,
+   "files": 410,
+   "share": 28.3,
+   "total": 2292,
+   "median": 2.0,
+   "p90": 3,
+   "max": 15
+  },
+  {
+   "name": "SITE CLASS: style only",
+   "scenes": 196,
+   "files": 102,
+   "share": 4.6,
+   "total": 315,
+   "median": 1.0,
+   "p90": 3,
+   "max": 8
+  },
+  {
+   "name": "SITE CLASS: drives a tracker only",
+   "scenes": 478,
+   "files": 164,
+   "share": 11.3,
+   "total": 545,
+   "median": 1.0,
+   "p90": 2,
+   "max": 4
+  },
+  {
+   "name": "SITE CLASS: redrawn, no varying input found",
+   "scenes": 287,
+   "files": 117,
+   "share": 6.8,
+   "total": 605,
+   "median": 2,
+   "p90": 4,
+   "max": 7
+  },
+  {
+   "name": "SITE CLASS: unresolved / no-op",
+   "scenes": 257,
+   "files": 109,
+   "share": 6.1,
+   "total": 342,
+   "median": 1,
+   "p90": 2,
+   "max": 7
+  },
+  {
+   "name": "PRODUCTS: regenerated curves (all)",
+   "scenes": 223,
+   "files": 120,
+   "share": 5.3,
+   "total": 330,
+   "median": 1,
+   "p90": 2,
+   "max": 7
+  },
+  {
+   "name": "  curve_fn products",
+   "scenes": 72,
+   "files": 44,
+   "share": 1.7,
+   "total": 112,
+   "median": 1.0,
+   "p90": 2,
+   "max": 7
+  },
+  {
+   "name": "  curve_range products",
+   "scenes": 90,
+   "files": 76,
+   "share": 2.1,
+   "total": 115,
+   "median": 1.0,
+   "p90": 2,
+   "max": 6
+  },
+  {
+   "name": "  curve_axes/static products",
+   "scenes": 24,
+   "files": 15,
+   "share": 0.6,
+   "total": 31,
+   "median": 1.0,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "  area/riemann products",
+   "scenes": 56,
+   "files": 23,
+   "share": 1.3,
+   "total": 68,
+   "median": 1.0,
+   "p90": 2,
+   "max": 3
+  },
+  {
+   "name": "PRODUCTS: regenerated other shapes (varying input)",
+   "scenes": 1841,
+   "files": 531,
+   "share": 43.4,
+   "total": 6884,
+   "median": 3,
+   "p90": 7,
+   "max": 126
+  },
+  {
+   "name": "  segment (Line/Arrow/put_start_and_end_on)",
+   "scenes": 1349,
+   "files": 405,
+   "share": 31.8,
+   "total": 3811,
+   "median": 2,
+   "p90": 5,
+   "max": 81
+  },
+  {
+   "name": "  polygon / set_points_as_corners",
+   "scenes": 409,
+   "files": 187,
+   "share": 9.6,
+   "total": 804,
+   "median": 1,
+   "p90": 3,
+   "max": 40
+  },
+  {
+   "name": "  box/circle (Rectangle/Circle/Surrounding.., sized)",
+   "scenes": 515,
+   "files": 254,
+   "share": 12.1,
+   "total": 973,
+   "median": 1,
+   "p90": 3,
+   "max": 25
+  },
+  {
+   "name": "  arc/angle/sector",
+   "scenes": 224,
+   "files": 103,
+   "share": 5.3,
+   "total": 332,
+   "median": 1.0,
+   "p90": 2,
+   "max": 12
+  },
+  {
+   "name": "  brace",
+   "scenes": 36,
+   "files": 27,
+   "share": 0.8,
+   "total": 48,
+   "median": 1.0,
+   "p90": 2,
+   "max": 4
+  },
+  {
+   "name": "  dashed (DashedLine/DashedVMobject)",
+   "scenes": 320,
+   "files": 176,
+   "share": 7.5,
+   "total": 548,
+   "median": 1.0,
+   "p90": 3,
+   "max": 9
+  },
+  {
+   "name": "  count-dependent group",
+   "scenes": 76,
+   "files": 49,
+   "share": 1.8,
+   "total": 99,
+   "median": 1.0,
+   "p90": 2,
+   "max": 6
+  },
+  {
+   "name": "  smooth path / trim / raw points / warp / other",
+   "scenes": 107,
+   "files": 58,
+   "share": 2.5,
+   "total": 172,
+   "median": 1,
+   "p90": 3,
+   "max": 6
+  },
+  {
+   "name": "  project mobject class built with varying args",
+   "scenes": 20,
+   "files": 12,
+   "share": 0.5,
+   "total": 79,
+   "median": 2.0,
+   "p90": 13,
+   "max": 14
+  },
+  {
+   "name": "PRODUCTS: moved only (Dot at a point, placement in updater)",
+   "scenes": 2204,
+   "files": 594,
+   "share": 52.0,
+   "total": 11928,
+   "median": 4.0,
+   "p90": 11,
+   "max": 168
+  },
+  {
+   "name": "PRODUCTS: typeset rebuilt / number set",
+   "scenes": 1279,
+   "files": 427,
+   "share": 30.2,
+   "total": 2559,
+   "median": 2,
+   "p90": 4,
+   "max": 15
+  },
+  {
+   "name": "PLOTS drawn once (not in a regenerator)",
+   "scenes": 884,
+   "files": 259,
+   "share": 20.9,
+   "total": 1826,
+   "median": 2.0,
+   "p90": 4,
+   "max": 16
+  },
+  {
+   "name": "  revealed by Create/Write (a moving reveal re-traces in Palladion)",
+   "scenes": 321,
+   "files": 155,
+   "share": 7.6,
+   "total": 473,
+   "median": 1,
+   "p90": 2,
+   "max": 5
+  },
+  {
+   "name": "  morphed (Transform family or become with a curve)",
+   "scenes": 34,
+   "files": 30,
+   "share": 0.8,
+   "total": 43,
+   "median": 1.0,
+   "p90": 2,
+   "max": 5
+  },
+  {
+   "name": "become outside any updater",
+   "scenes": 107,
+   "files": 69,
+   "share": 2.5,
+   "total": 194,
+   "median": 1,
+   "p90": 3,
+   "max": 10
+  },
+  {
+   "name": "CAMERA: scene is MovingCamera/Zoomed",
+   "scenes": 37,
+   "files": 18,
+   "share": 0.9,
+   "total": 37,
+   "median": 1,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "CAMERA: scene is ThreeDScene",
+   "scenes": 61,
+   "files": 19,
+   "share": 1.4,
+   "total": 61,
+   "median": 1,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "CAMERA: 2D zoom (frame scale/width/Restore)",
+   "scenes": 19,
+   "files": 17,
+   "share": 0.4,
+   "total": 69,
+   "median": 4,
+   "p90": 6,
+   "max": 7
+  },
+  {
+   "name": "CAMERA: 2D pan (frame move_to/shift)",
+   "scenes": 3,
+   "files": 3,
+   "share": 0.1,
+   "total": 4,
+   "median": 1,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "CAMERA: frame follows via updater",
+   "scenes": 5,
+   "files": 4,
+   "share": 0.1,
+   "total": 5,
+   "median": 1,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "CAMERA: 3D move_camera",
+   "scenes": 30,
+   "files": 14,
+   "share": 0.7,
+   "total": 49,
+   "median": 1.0,
+   "p90": 3,
+   "max": 4
+  },
+  {
+   "name": "CAMERA: 3D ambient rotation",
+   "scenes": 23,
+   "files": 11,
+   "share": 0.5,
+   "total": 24,
+   "median": 1,
+   "p90": 1,
+   "max": 2
+  },
+  {
+   "name": "CAMERA: ZoomedScene display",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "PLANES: NumberPlane/ComplexPlane/PolarPlane present",
+   "scenes": 63,
+   "files": 12,
+   "share": 1.5,
+   "total": 78,
+   "median": 1,
+   "p90": 2,
+   "max": 3
+  },
+  {
+   "name": "PLANES: Axes/ThreeDAxes present",
+   "scenes": 1242,
+   "files": 378,
+   "share": 29.3,
+   "total": 1737,
+   "median": 1.0,
+   "p90": 2,
+   "max": 8
+  },
+  {
+   "name": "PLANES: NumberLine present",
+   "scenes": 392,
+   "files": 193,
+   "share": 9.2,
+   "total": 463,
+   "median": 1.0,
+   "p90": 2,
+   "max": 5
+  },
+  {
+   "name": "PLANE/AXES under a 2D camera zoom or pan",
+   "scenes": 7,
+   "files": 6,
+   "share": 0.2,
+   "total": 12,
+   "median": 1,
+   "p90": 5,
+   "max": 5
+  },
+  {
+   "name": "  grid plane under a 2D zoom or pan",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "  grid plane under a 2D zoom",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "  axes under a 2D zoom",
+   "scenes": 5,
+   "files": 5,
+   "share": 0.1,
+   "total": 6,
+   "median": 1,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "PLANE/AXES under a 3D camera move/rotation",
+   "scenes": 14,
+   "files": 8,
+   "share": 0.3,
+   "total": 17,
+   "median": 1.0,
+   "p90": 2,
+   "max": 3
+  },
+  {
+   "name": "PLANE animated affine (animate.scale/shift, ApplyMatrix)",
+   "scenes": 2,
+   "files": 2,
+   "share": 0.0,
+   "total": 2,
+   "median": 1.0,
+   "p90": 1,
+   "max": 1
+  },
+  {
+   "name": "PLANE deformed nonlinearly (apply_function, Homotopy...)",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "any nonlinear pointwise animation",
+   "scenes": 9,
+   "files": 8,
+   "share": 0.2,
+   "total": 24,
+   "median": 1,
+   "p90": 12,
+   "max": 12
+  },
+  {
+   "name": "TracedPath",
+   "scenes": 170,
+   "files": 89,
+   "share": 4.0,
+   "total": 232,
+   "median": 1.0,
+   "p90": 2,
+   "max": 12
+  },
+  {
+   "name": "  with dissipating_time",
+   "scenes": 19,
+   "files": 13,
+   "share": 0.4,
+   "total": 23,
+   "median": 1,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "DashedVMobject (outside regenerators)",
+   "scenes": 476,
+   "files": 250,
+   "share": 11.2,
+   "total": 832,
+   "median": 1.0,
+   "p90": 3,
+   "max": 22
+  },
+  {
+   "name": "Dashed regenerated (DashedLine/DashedVMobject in a regenerator)",
+   "scenes": 320,
+   "files": 176,
+   "share": 7.5,
+   "total": 548,
+   "median": 1.0,
+   "p90": 3,
+   "max": 9
+  },
+  {
+   "name": "Surface drawn once",
+   "scenes": 22,
+   "files": 11,
+   "share": 0.5,
+   "total": 78,
+   "median": 1.5,
+   "p90": 3,
+   "max": 32
+  },
+  {
+   "name": "Surface regenerated with varying input",
+   "scenes": 4,
+   "files": 3,
+   "share": 0.1,
+   "total": 5,
+   "median": 1.0,
+   "p90": 2,
+   "max": 2
+  },
+  {
+   "name": "ValueTracker constructed",
+   "scenes": 2320,
+   "files": 628,
+   "share": 54.7,
+   "total": 5003,
+   "median": 1.0,
+   "p90": 4,
+   "max": 48
+  },
+  {
+   "name": "DecimalNumber/Integer/Variable constructed",
+   "scenes": 1039,
+   "files": 305,
+   "share": 24.5,
+   "total": 2104,
+   "median": 2,
+   "p90": 4,
+   "max": 15
+  },
+  {
+   "name": "  Variable",
+   "scenes": 0,
+   "files": 0,
+   "share": 0.0,
+   "total": 0
+  },
+  {
+   "name": "ChangeDecimalToValue/ChangingDecimal",
+   "scenes": 27,
+   "files": 16,
+   "share": 0.6,
+   "total": 59,
+   "median": 2,
+   "p90": 4,
+   "max": 7
+  },
+  {
+   "name": "TYPESET swaps driven per frame (rebuilt text + number set_value updaters)",
+   "scenes": 1279,
+   "files": 427,
+   "share": 30.2,
+   "total": 2559,
+   "median": 2,
+   "p90": 4,
+   "max": 15
+  },
+  {
+   "name": "REGENERATION CLASS (curves or other shapes regenerated)",
+   "scenes": 1894,
+   "files": 539,
+   "share": 44.7,
+   "total": 5204,
+   "median": 2.0,
+   "p90": 5,
+   "max": 77
+  },
+  {
+   "name": "REGENERATION CLASS, curves only (fn or range varies)",
+   "scenes": 203,
+   "files": 112,
+   "share": 4.8,
+   "total": 295,
+   "median": 1,
+   "p90": 2,
+   "max": 7
+  }
+ ],
+ "product_names": {
+  "shape_segment.Line": 2309,
+  "shape_segment.Arrow": 1205,
+  "shape_box_circle.Rectangle": 585,
+  "shape_dashed.DashedLine": 474,
+  "shape_polygon.set_points_as_corners": 409,
+  "shape_polygon.Polygon": 395,
+  "shape_arc.Arc": 298,
+  "shape_segment.put_start_and_end_on": 276,
+  "shape_box_circle.Circle": 206,
+  "curve_range.plot": 112,
+  "shape_count.VGroup": 99,
+  "shape_smooth.set_points_smoothly": 95,
+  "shape_box_circle.Dot": 85,
+  "shape_dashed.DashedVMobject": 74,
+  "curve_fn.plot": 62,
+  "shape_box_circle.Ellipse": 45,
+  "shape_brace.BraceBetweenPoints": 35,
+  "shape_points.set_points": 33,
+  "curve_fn.ParametricFunction": 28,
+  "curve_fn.FunctionGraph": 22,
+  "shape_segment.DoubleArrow": 15,
+  "curve_static.ParametricFunction": 15,
+  "shape_box_circle.RoundedRectangle": 15,
+  "shape_arc.RightAngle": 13,
+  "shape_brace.Brace": 12,
+  "curve_static.plot": 12,
+  "shape_box_circle.BackgroundRectangle": 11,
+  "shape_arc.Sector": 10,
+  "shape_box_circle.SurroundingRectangle": 9,
+  "shape_box_circle.Square": 9,
+  "shape_other.ImageMobject": 9,
+  "shape_trim.pointwise_become_partial": 9,
+  "shape_points.add_line_to": 8,
+  "shape_arc.ArcBetweenPoints": 7,
+  "shape_points.append_points": 7,
+  "shape_box_circle.Annulus": 5,
+  "surface_dyn.Surface": 5,
+  "shape_other.CubicBezier": 5,
+  "curve_static.FunctionGraph": 4,
+  "curve_range.ParametricFunction": 3,
+  "shape_segment.Arrow3D": 3,
+  "shape_segment.Cylinder": 3,
+  "shape_box_circle.Cone": 3,
+  "shape_arc.AnnularSector": 3,
+  "shape_points.add_tip": 3,
+  "plane_dyn.NumberLine": 2,
+  "shape_points.start_new_path": 2,
+  "shape_brace.BraceLabel": 1,
+  "shape_warp.apply_function": 1,
+  "shape_arc.Angle": 1,
+  "plane_dyn.Axes": 1
+ },
+ "in_loop": {
+  "regen.in_loop": 306,
+  "regen.in_loop.class.value_other": 12,
+  "regen.in_loop.class.move": 128,
+  "regen.in_loop.class.shape_segment": 21,
+  "regen.in_loop.class.style": 21,
+  "regen.in_loop.class.shape_polygon": 21,
+  "regen.in_loop.class.typeset_value": 40,
+  "regen.in_loop.class.unresolved": 19,
+  "regen.in_loop.class.shape_box_circle": 16,
+  "regen.in_loop.class.typeset_dyn": 11,
+  "regen.in_loop.class.nothing": 7,
+  "regen.in_loop.class.curve_fn": 1,
+  "regen.in_loop.class.shape_dashed": 3,
+  "regen.in_loop.class.static_points": 6
+ },
+ "per_frame_model": {
+  "points_per_object": {
+   "curve": [
+    65,
+    1500
+   ],
+   "curve_typ": [
+    130,
+    400
+   ],
+   "segment": [
+    2,
+    8
+   ],
+   "polygon": [
+    4,
+    40
+   ],
+   "box_circle": [
+    5,
+    28
+   ],
+   "arc": [
+    10,
+    28
+   ],
+   "brace": [
+    40,
+    40
+   ],
+   "dashed": [
+    20,
+    200
+   ],
+   "count": [
+    5,
+    100
+   ],
+   "misc": [
+    10,
+    200
+   ]
+  },
+  "bytes_per_point": 9,
+  "rows": {
+   "all regenerated geometry": {
+    "objects": {
+     "n": 1894,
+     "median": 3.0,
+     "p90": 7,
+     "max": 126
+    },
+    "points_low": {
+     "n": 1894,
+     "median": 12.0,
+     "p90": 73,
+     "max": 455
+    },
+    "points_typical": {
+     "n": 1894,
+     "median": 43.0,
+     "p90": 416.5,
+     "max": 2800.0
+    },
+    "points_high": {
+     "n": 1894,
+     "median": 70.0,
+     "p90": 1508,
+     "max": 10500
+    },
+    "bytes_low": {
+     "n": 1894,
+     "median": 108.0,
+     "p90": 657,
+     "max": 4095
+    },
+    "bytes_typical": {
+     "n": 1894,
+     "median": 387.0,
+     "p90": 3748.5,
+     "max": 25200.0
+    },
+    "bytes_high": {
+     "n": 1894,
+     "median": 630.0,
+     "p90": 13572,
+     "max": 94500
+    }
+   },
+   "regenerated curves only": {
+    "objects": {
+     "n": 222,
+     "median": 1.0,
+     "p90": 2,
+     "max": 7
+    },
+    "points_low": {
+     "n": 222,
+     "median": 65.0,
+     "p90": 130,
+     "max": 455
+    },
+    "points_typical": {
+     "n": 222,
+     "median": 400.0,
+     "p90": 800,
+     "max": 2800
+    },
+    "points_high": {
+     "n": 222,
+     "median": 1500.0,
+     "p90": 3000,
+     "max": 10500
+    },
+    "bytes_low": {
+     "n": 222,
+     "median": 585.0,
+     "p90": 1170,
+     "max": 4095
+    },
+    "bytes_typical": {
+     "n": 222,
+     "median": 3600.0,
+     "p90": 7200,
+     "max": 25200
+    },
+    "bytes_high": {
+     "n": 222,
+     "median": 13500.0,
+     "p90": 27000,
+     "max": 94500
+    }
+   }
+  }
+ },
+ "tracker_motion_proxy": {
+  "plays animating a tracker / all plays, regeneration-class scenes": 0.177,
+  "same, scenes regenerating curves": 0.318,
+  "literal tracker-play seconds / literal play+wait seconds, regeneration-class scenes": 0.249,
+  "non-literal waits / all waits, regeneration-class scenes": 0.968,
+  "plays with non-literal run_time / all plays, regeneration-class scenes": 0.087
+ }
+}

@@ -1,0 +1,14 @@
+{
+  "package": "fv-out/pk/circle_area.pldn", "steps": 8, "memo": 1, "memo_cap": 16384, "all_dynamic": 0, "threads": 1, "order": "random-access", "frames": 331,
+  "nodes": 5, "steps": 130, "maybe_steps": 9, "dynamic_nodes": 3, "generated_nodes": 0,
+  "slots_static": 1, "slots_dynamic": 6, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 1, "path_resource": 4, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "equal": 331, "differ": 0, "both_refused": 0, "refused_mismatch": 0,
+  "prod_classes": 94, "proto_classes": 94, "split": 0, "merged": 0,
+  "consecutive_changed": 93, "paint_only": 84, "still_3d_and_view": 93,
+  "per_frame": {"draws": 4.3, "dynamic_draws": 3.3, "generated_draws": 0.00, "block_bytes": 93.0, "record_bytes": 378.5, "generated_bytes": 0.0, "steps_run": 26.1, "max_block": 140, "max_generated": 0, "delta_bytes": 93.0, "remade_nodes": 3.0},
+  "reused_frames": 0, "m1": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0}, "m2": {"hits": 0, "misses": 0, "entries": 0, "evicted": 0},
+  "generated_classes": {},
+  "resident_records": 1
+}

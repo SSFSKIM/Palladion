@@ -329,6 +329,64 @@ def main():
         P(f"| {k} | {resid[k]} |")
     P(f"\nNoise-level changes (below tolerance) counted as unchanged: {int((R[:, I['noise']] * rep).sum())} draw-frames\n")
 
+    P("## Why a changing frame is not paint-only\n")
+    P("Frames that differ from their predecessor (float32) and are not paint-only, by cause. Causes, in the "
+      "order used for the first-cause attribution: morph (a class 4/5 draw driven by a Transform-family or "
+      "other morph-like animation), camera (the camera's frame or angles moved), regeneration (a new or "
+      "class 4/5 draw driven by an updater, always_redraw, or code outside animations), trim (a new or class "
+      "4/5 draw driven by Create/Write-style partial drawing), moving transform (a class-3 affine draw), new "
+      "or removed draw (a draw joining or leaving the list, not already explained), other (the rest: a "
+      "stroke width or per-paint visibility change with no geometry change, an animation not in the maps).\n")
+    order_c = ["morph", "camera", "regeneration", "trim", "moving transform", "new or removed draw", "other"]
+    MAP = {"morph/transform-like": "morph", "regeneration/updater": "regeneration",
+           "outside animations (code between plays, other objects' updaters)": "regeneration",
+           "trim-like (partial drawing)": "trim", "other animation": "other"}
+
+    def causes(row, fm):
+        c = set()
+        for m_ in fm:
+            c.add(MAP.get(m_, "other"))
+        if row[I["cam_changed"]]:
+            c.add("camera")
+        if row[I["translate"]] + row[I["similarity"]] + row[I["affine"]] > 0:
+            c.add("moving transform")
+        if row[I["new"]] > 0 or row[I["disappeared"]] > 0:
+            c.add("new or removed draw")
+        if not c:
+            c.add("other")
+        return c
+
+    def split(rows_, fms_):
+        allc, first = Counter(), Counter()
+        tot = 0
+        for row, fm in zip(rows_, fms_):
+            if row[I["static32"]] or row[I["paint_only"]]:
+                continue
+            r_ = int(row[I["rep"]])
+            tot += r_
+            c = causes(row, fm)
+            for k in c:
+                allc[k] += r_
+            first[next(k for k in order_c if k in c)] += r_
+        return tot, allc, first
+
+    tot_np, allc, first = split(R, frame_mechs)
+    P(f"Pooled: {tot_np} frames ({pct(tot_np, nframes)} of all frames, {pct(tot_np, nchg)} of changing frames).\n")
+    P("| cause | first cause (share) | any cause (share; a frame counts under each) |\n|---|---|---|")
+    for k in order_c:
+        P(f"| {k} | {pct(first[k], tot_np)} | {pct(allc[k], tot_np)} |")
+    P("\nPer scene, first cause (share of that scene's changing, non-paint-only frames):\n")
+    P("| idx | frames | " + " | ".join(order_c) + " |\n|" + "---|" * (len(order_c) + 2))
+    off = 0
+    for i_, d, idx in per_scene:
+        if not idx:
+            continue
+        n_ = len(d["frames"])
+        t_, _, f_ = split(R[off:off + n_], frame_mechs[off:off + n_])
+        off += n_
+        P(f"| {i_} | {t_} | " + " | ".join(pct(f_[k], t_) for k in order_c) + " |")
+    P("")
+
     P("## Robustness over scenes (the sampling unit)\n")
     P("Pooled share, its 95% bootstrap interval (2000 resamples of scenes, seed 1), and the per-scene median "
       "and interquartile range.\n")
@@ -378,6 +436,8 @@ def main():
         lo, hi = np.percentile(bs, [2.5, 97.5])
         per = num[den > 0] / den[den > 0]
         q1, q2, q3 = np.percentile(per, [25, 50, 75])
+        if not len(num):
+            continue
         P(f"| {key} | {pooled * 100:.1f}% | {lo * 100:.1f}–{hi * 100:.1f}% | {q2 * 100:.1f}% | {q1 * 100:.1f}–{q3 * 100:.1f}% | "
           f"{int((num > 0).sum())}/{len(num)} |")
     P("")
