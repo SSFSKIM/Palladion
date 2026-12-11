@@ -1882,7 +1882,7 @@ def animation_of(item, label=None):
     """The model animation for the SDK's animation `item` (a stand-in followed, under a
     `ChangeSpeed` wrapper of its own): Manim's class by name where its list effects
     differ from the base's, else Manim's base `Animation` with the item's `introducer` and
-    `remover`."""
+    `remover` (`animation.manim_flags`)."""
     from .animation import played
 
     raw = item
@@ -1894,7 +1894,10 @@ def animation_of(item, label=None):
 
 
 def _animation_of(item, names, label):
-    flags = {"introducer": bool(getattr(item, "introducer", False)), "remover": bool(getattr(item, "remover", False))}
+    from .animation import manim_flags
+
+    introducer, remover = manim_flags(item)  # the one classification presence reads too
+    flags = {"introducer": introducer, "remover": remover}
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:

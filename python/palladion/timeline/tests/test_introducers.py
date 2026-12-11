@@ -98,17 +98,17 @@ def test_a_group_is_an_introducer_only_by_its_own_keyword() -> None:
 
 
 def test_the_play_adds_what_a_non_introducer_animates_and_not_what_an_introducer_brings_on() -> None:
-    """Over the model's lists: `Show(a)` beside `Hide(b)` in one group, nothing on screen:
-    the play's group holds b alone (Manim's `Group` of the non-introducers' mobjects) and a
-    is added by its own set-up, after it."""
+    """Over the model's lists: `Show(a)` beside a plain `Animation(b)` in one group, nothing
+    on screen: the play's group holds b alone (Manim's `Group` of the non-introducers'
+    mobjects) and a is added by its own set-up, after it."""
     a, b = subject("a"), subject("b")
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(TL.AnimationGroup(Show(a), Hide(b)))
+    s.timeline = TL.Sequential(TL.AnimationGroup(Show(a), Animation(b)))
     plays = SL.from_timeline(s.timeline, None)
     scene = SL.SceneList()
     SL.run(scene, plays, check_order=False)
-    (group,) = [m for m in scene.mobjects if isinstance(m, SL.Made)]
-    assert list(group.members) == [b]
+    group, last = scene.mobjects
+    assert isinstance(group, SL.Made) and list(group.members) == [b] and last is a
 
 
 @pytest.mark.parametrize("make, want", [
