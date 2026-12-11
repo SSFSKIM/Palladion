@@ -8162,8 +8162,25 @@
    }
   ]
  },
+ "float_env": {
+  "blas": "accelerate",
+  "cpu_features": [
+   "ASIMD",
+   "ASIMDDP",
+   "ASIMDHP",
+   "FPHP",
+   "NEON",
+   "NEON_FP16",
+   "NEON_VFPV4"
+  ],
+  "libc": "macOS-27.2.1",
+  "numpy": "2.5.5",
+  "platform": "darwin-arm64",
+  "python": "3.12.13"
+ },
  "generator": "python/palladion/mobject/tests/closure_reads.py",
  "platform": "darwin-arm64",
+ "recorder": "58f3733b828ecfba",
  "trunk": "b17d75fe479ececfd97b667e1d5b3dab601809cf",
  "values": [
   0.7,

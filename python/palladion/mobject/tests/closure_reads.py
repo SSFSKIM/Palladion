@@ -16,16 +16,20 @@ module, `-m`: started on the file, Python would take it for a scene script):
         --trunk <sha> --out <fixture>'
 
 on each platform the suite runs on (the fixture is named for it), and commit the fixtures
-beside this file; `test_closure_reads.py` reads the head against its platform's.
+beside this file; `test_closure_reads.py` reads the head against its platform's. A record
+names the float environment it was made in (`float_env`) and its recorder (`recorder_id`):
+digest reads are compared only in that environment, and on the recorder they must be.
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 import json
 import math
 import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -44,6 +48,68 @@ VALUES = (0.7, 1.0, 2.5)
 # One record per platform: libm's last bits differ between them, and the reads are exact.
 PLATFORM = f"{sys.platform}-{platform.machine()}"
 FIXTURE = Path(__file__).with_name(f"closure_reads.{PLATFORM}.json")
+
+# Reads whose answer is a digest of exact float64 values (`_digest`): the last bits of libm,
+# numpy's CPU-dispatched loops and BLAS's kernels reach them, so they are compared only in the
+# float environment that recorded them. Every other read is structural and compared anywhere.
+DIGESTS = ("points", "make_smooth")
+
+
+def _blas() -> str | None:
+    """numpy's BLAS, and on Linux the OpenBLAS kernel it dispatched to on this CPU."""
+    name = np.__config__.CONFIG["Build Dependencies"]["blas"].get("name")
+    if not sys.platform.startswith("linux"):
+        return name
+    try:
+        path = next(line.split()[-1] for line in open("/proc/self/maps") if "openblas" in line)
+        lib = ctypes.CDLL(path)
+    except (OSError, StopIteration):
+        return name
+    for symbol in ("scipy_openblas_get_corename64_", "scipy_openblas_get_corename", "openblas_get_corename64_",
+                   "openblas_get_corename"):
+        get = getattr(lib, symbol, None)
+        if get is not None:
+            get.restype = ctypes.c_char_p
+            return f"{name}:{get().decode()}"
+    return name
+
+
+def _libc() -> str | None:
+    """The C library whose libm the reads call: glibc's version, or macOS's (its libm is the system's)."""
+    if sys.platform == "darwin":
+        return f"macOS-{platform.mac_ver()[0]}"
+    name, version = platform.libc_ver()
+    return f"{name}-{version}" if name else None
+
+
+def float_env() -> dict:
+    """What decides the last bits of this machine's float64 arithmetic as far as it can be read:
+    the platform, Python and numpy, the C library (macOS's version on a Mac), the CPU features numpy enabled (its
+    dispatched loops, and a proxy for libm's own dispatch) and the BLAS kernel. It does not
+    distinguish two CPUs with the same features whose instructions round differently, a libm
+    of the same version built differently, or a BLAS that picks kernels by more than the name
+    it reports (Accelerate reports none)."""
+    from numpy._core import _multiarray_umath as umath
+
+    return {"platform": PLATFORM, "python": platform.python_version(), "numpy": np.__version__,
+            "libc": _libc(), "blas": _blas(),
+            "cpu_features": sorted(k for k, v in umath.__cpu_features__.items() if v)}
+
+
+def recorder_id() -> str | None:
+    """This machine's id as a record names its recorder: a hash of the operating system's
+    random machine id (/etc/machine-id, or the platform UUID on macOS), never a name."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True,
+                                 text=True, check=True).stdout
+            raw = next(line.split('"')[-2] for line in out.splitlines() if "IOPlatformUUID" in line)
+        else:
+            raw = Path("/etc/machine-id").read_text().strip()
+    except (OSError, subprocess.SubprocessError, StopIteration, IndexError):
+        return None
+    return hashlib.sha256(f"palladion closure reads {raw}".encode()).hexdigest()[:16] if raw else None
+
 
 _SCENE = TL.Scene()
 R = _SCENE.core.runtime_input("closure_reads_r", 1.0, min=0.5, max=3.0)
@@ -272,7 +338,8 @@ def main() -> None:
     ap.add_argument("--trunk", required=True, help="the commit of the checkout whose palladion is imported")
     args = ap.parse_args()
     doc = {"generator": "python/palladion/mobject/tests/closure_reads.py", "values": list(VALUES),
-           "trunk": args.trunk, "platform": PLATFORM, "cases": record()}
+           "trunk": args.trunk, "platform": PLATFORM, "float_env": float_env(), "recorder": recorder_id(),
+           "cases": record()}
     args.out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 
