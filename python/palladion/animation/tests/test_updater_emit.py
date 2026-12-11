@@ -13,6 +13,8 @@ V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
+import random
+import re
 from collections import defaultdict, deque
 from fractions import Fraction
 from types import SimpleNamespace
@@ -190,6 +192,100 @@ def test_state_kept_in_python_other_than_a_number_is_refused_and_the_remedy_buil
 
     d.add_updater(step)
     scene(d, hist, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+class _Jitter:
+    """A helper whose method is the updater, holding its generator."""
+
+    def __init__(self, gen):
+        self.gen = gen
+
+    def step(self, m, dt):
+        m.shift(C.RIGHT * self.gen.uniform(-1.0, 1.0) * dt)
+
+
+def _draws():
+    """(case, the updater, the generator it draws from, the name the refusal gives the
+    draw): each form of a draw an updater can reach."""
+    rng, seeded, r, rs = np.random.default_rng(), np.random.default_rng(7), random.Random(), np.random.RandomState()
+    return [
+        ("random", lambda m, dt: m.shift(C.RIGHT * random.uniform(-1.0, 1.0) * dt), random,
+         "random.uniform"),
+        ("numpy.random", lambda m, dt: m.shift(C.RIGHT * np.random.normal() * dt), np.random,
+         "numpy.random.normal"),
+        ("a Generator in a closure", lambda m, dt: m.shift(C.RIGHT * rng.normal() * dt), rng,
+         "Generator.normal"),
+        ("a seeded Generator", lambda m, dt: m.shift(C.RIGHT * seeded.normal() * dt), seeded,
+         "Generator.normal"),
+        ("a RandomState on the helper", _Jitter(rs).step, rs, "RandomState.uniform"),
+        ("a random.Random", lambda m, dt: m.shift(C.RIGHT * r.gauss(0.0, 1.0) * dt), r, "Random.gauss"),
+    ]
+
+
+def _state(gen):
+    if gen is random:
+        return random.getstate()
+    if gen is np.random:
+        return repr(np.random.get_state())
+    if isinstance(gen, np.random.Generator):
+        return repr(gen.bit_generator.state)
+    if isinstance(gen, np.random.RandomState):
+        return repr(gen.get_state())
+    return gen.getstate()
+
+
+@pytest.mark.parametrize("case", range(6), ids=[c[0] for c in _draws()])
+def test_a_random_draw_in_an_updater_is_refused_at_its_line_and_the_remedy_builds(emitting, case):
+    """A draw is traced once, at the compile, and would be held for every frame, where
+    Manim draws again each frame: refused at its line, whatever the generator (the module
+    functions of `random` and `numpy.random`, a `Generator`, `RandomState` or `Random`
+    held in a closure or on a helper, seeded too), before it draws."""
+    _, step, gen, name = _draws()[case]
+    code = getattr(step, "__func__", step).__code__
+    line = code.co_firstlineno + (code.co_name != "<lambda>")  # a method's draw is on its first line of code
+    d = dot("d")
+    d.add_updater(step)
+    before = _state(gen)
+    with pytest.raises(UpdaterRefused, match=(
+            rf"^{_upd(step)} draws a random value at test_updater_emit\.py:{line} \({re.escape(name)}\): its step "
+            r"is traced once, at the compile, so the value drawn there would be held for every frame, where Manim "
+            r"draws a new one each frame\. Draw the value before the timeline and have the updater read it as a "
+            r"constant\.$")):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert _state(gen) == before  # refused before it drew
+    d, value = dot("d"), np.random.default_rng(7).normal()  # the remedy as worded
+    d.add_updater(lambda m, dt: m.shift(C.RIGHT * value * dt))
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def _upd(fn) -> str:
+    return re.escape(updaters._updater_name(fn))
+
+
+def test_a_draw_inside_a_library_function_is_refused_at_the_authors_call(emitting):
+    from palladion.theme.colors import random_bright_color
+
+    def tint(m):
+        m.set_color(random_bright_color())
+
+    d, line = dot("d"), tint.__code__.co_firstlineno + 1
+    d.add_updater(tint)
+    with pytest.raises(UpdaterRefused, match=rf"^the updater tint draws a random value at "
+                                             rf"test_updater_emit\.py:{line} \(random\.choice\): "):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_reading_and_seeding_a_generator_draws_nothing(emitting):
+    rng = np.random.default_rng(3)
+
+    def step(m, dt):
+        random.getstate()
+        rng.bit_generator.state  # noqa: B018 (a read)
+        m.shift(C.RIGHT * dt)
+
+    d = dot("d")
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 def test_attach_and_remove_during_the_scene_are_items_of_the_timeline(emitting, steps, pld_ir, tmp_path):
