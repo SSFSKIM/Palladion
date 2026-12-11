@@ -7,8 +7,10 @@
 // refusals around the stage (5, 6, 7).
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -20,6 +22,7 @@
 
 #include "../src/scene_impl.h"
 #include "hand_glyphs.h"
+#include "palladion/curve/shape_key.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
@@ -1073,6 +1076,176 @@ TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
     worst = std::max(worst, std::abs(baked - manim[k]));
   }
   std::printf("manim frame clock: max |engine - printed Manim| over 45 frames %.3g\n", worst);
+}
+
+/// SHA-256 of 64-bit words, each little-endian, in order.
+std::string sha256_hex(const std::vector<std::uint64_t>& words) {
+  std::vector<std::uint8_t> bytes;
+  bytes.reserve(words.size() * 8);
+  for (const std::uint64_t w : words)
+    for (int b = 0; b < 8; ++b) bytes.push_back(std::uint8_t(w >> (8 * b)));
+  std::string hex;
+  for (const std::uint8_t b : curve::sha256(bytes)) {
+    char two[3];
+    std::snprintf(two, sizeof two, "%02x", b);
+    hex += two;
+  }
+  return hex;
+}
+
+/// SHA-256 of doubles as little-endian IEEE-754 binary64, in order.
+std::string sha256_hex(const std::vector<double>& xs) {
+  std::vector<std::uint64_t> words;
+  for (const double x : xs) words.push_back(std::bit_cast<std::uint64_t>(x));
+  return sha256_hex(words);
+}
+
+std::string hexd(double x) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%a", x);
+  return buf;
+}
+
+// Manim hands an updater dt = t_q - t_{q-1} over np.arange's times, not a constant period, and its
+// accumulated sum drifts from a sum of 1/30 by thousands of ulp over a long scene: enough that a
+// timer `acc >= n` fires a frame apart from Manim's at 313 of 600 whole seconds. Written with the
+// step clip's parameters, dt = j T - (j - 1) T, j = floor(elapsed / T + 0.5), T the frame period,
+// is Manim's arithmetic; one step clip per root child, 0 at progress 1 (the child's last sample,
+// so the zero step lands on the next child's first frame).
+//
+// The reference is Manim's own run, not a formula: drift_hex.py (runs-repo/ beside drift.py,
+// under ~/.local/share/palladion-c3/v1/frameclock/, in the pinned 0.20.1 venv) reran drift.py's
+// scene, six children, 18,026 frames at 30 fps, and wrote every frame's dt and accumulated dt as
+// hex doubles (drift_hex.out). Embedded here: the frame count, each child's frames, SHA-256 of
+// the 18,026 dt doubles and of the 18,026 accumulated doubles (each as little-endian binary64 in
+// frame order), spot values, and SHA-256 of the frames where `acc >= n` first holds (int64 LE).
+//
+// On a mismatch the test says where: it recomputes Manim's values by the np.arange rule
+// (numpy fills arange(0, r, step) as start + i * delta, start 0 and delta fl(step), so
+// t_q = fl(q T); dt_q = t_q - t_{q-1}, 0 on a child's first frame), which drift_hex.py found
+// bit-identical to Manim's at every frame here, and names the first frame that differs with
+// both hex values. The digests are the reference; the rule only locates a difference.
+//
+// Architecture: every double the engine produces here comes from single IEEE operations: the
+// period is FrameGrid::seconds(23,520,000 Flicks) = 23520000.0 / 705600000.0, the correctly
+// rounded 1/30 (Python's 1/30, 0x1.1111111111111p-5, asserted below); elapsed is the same
+// division of local Flicks; then a division, an add, floor, two products, a difference and the
+// sum. cmake/Palladion.cmake compiles all C and C++ with -ffp-contract=off -fno-fast-math (root
+// I3), so no product is fused into the difference. A host that fused a multiply-add, or rounded
+// elapsed / T or j T differently, would change some double and with it a digest: this test then
+// fails by name on that host (it runs on arm64 here and on x86-64 in the gate's unit job).
+TEST(StepBake, ManimFrameClockBitIdenticalOverALongRun) {
+  constexpr std::int64_t kFrames = 18026;
+  constexpr std::int64_t kChildren[6] = {15, 15, 15, 6000, 3002, 8979};  // play .5, wait .5, play .5, play 200,
+                                                                         // wait 100.05, play 299.3
+  const std::string kManimDt = "146103f23ab09c8a6a40703a058df01828cba20a46ac1f633d6ecd5cefe69be7";
+  const std::string kManimAcc = "8cae57c63be5097ee5d188c5a46dc8f14dbd85440a79711106226050fa37856d";
+  const std::string kManimFired = "e66cc8c023f0b3cb67aca0dd317415fa7a14f50481a51ac309b6317d729166aa";
+  struct Spot {
+    std::int64_t k;
+    double dt, acc;
+  };
+  const Spot kSpots[] = {{0, 0x0.0p+0, 0x0.0p+0},
+                         {1, 0x1.1111111111111p-5, 0x1.1111111111111p-5},
+                         {14, 0x1.1111111111110p-5, 0x1.ddddddddddddep-2},
+                         {15, 0x0.0p+0, 0x1.ddddddddddddep-2},
+                         {16, 0x1.1111111111111p-5, 0x1.0000000000000p-1},
+                         {44, 0x1.1111111111110p-5, 0x1.6666666666666p+0},
+                         {45, 0x0.0p+0, 0x1.6666666666666p+0},
+                         {46, 0x1.1111111111111p-5, 0x1.6eeeeeeeeeeefp+0},
+                         {6044, 0x1.1111111111000p-5, 0x1.92bbbbbbbbbb3p+7},
+                         {6045, 0x0.0p+0, 0x1.92bbbbbbbbbb3p+7},
+                         {6046, 0x1.1111111111111p-5, 0x1.92cccccccccc4p+7},
+                         {9046, 0x1.1111111111000p-5, 0x1.2d6666666650cp+8},
+                         {9047, 0x0.0p+0, 0x1.2d6666666650cp+8},
+                         {9048, 0x1.1111111111111p-5, 0x1.2d6eeeeeeed95p+8},
+                         {18025, 0x1.1111111110000p-5, 0x1.2c55555554fc4p+9}};
+
+  Steps f(30);
+  const auto clock = f.tracker(), timer = f.tracker(), constant_timer = f.tracker();
+  std::vector<std::uint32_t> children;
+  for (const std::int64_t n : kChildren) children.push_back(f.s.frames(n));
+  f.s.t().root = f.s.seq(children);
+  const E last = eq(f.p(0), f.c(1)), T = f.p(4);
+  const E j = floor(f.p(3) / T + 0.5);
+  const E dt = select(last, f.c(0), j * T - (j - 1.0) * T);
+  const E acc = f.p(1) + dt, constant_acc = f.p(1) + select(last, f.c(0), T);
+  // A timer counting whole seconds crossed: its count steps from n - 1 to n where acc >= n first holds.
+  auto count = [&](E a) { return f.p(2) + select(lt(a, f.p(2) + 1.0), f.c(0), f.c(1)); };
+  std::vector<std::uint32_t> clock_clips, timer_clips, constant_clips;
+  for (const std::uint32_t iv : children) {
+    clock_clips.push_back(f.s.step(clock, P::Value, iv, {acc.id, dt.id}));
+    timer_clips.push_back(f.s.step(timer, P::Value, iv, {acc.id, count(acc).id}));
+    constant_clips.push_back(f.s.step(constant_timer, P::Value, iv, {constant_acc.id, count(constant_acc).id}));
+  }
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const double period = FrameGrid::seconds(e->grid().frame_start(1));
+  EXPECT_TRUE(same_bits(period, 1.0 / 30)) << hexd(period);
+  EXPECT_TRUE(same_bits(period, 0x1.1111111111111p-5)) << hexd(period);
+
+  // A tracker's component at every absolute frame: frame k of child i shows its clip's sample k - start.
+  auto per_frame = [&](std::uint32_t node, const std::vector<std::uint32_t>& clips, std::uint32_t component) {
+    std::vector<double> out;
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+      const std::vector<double> v = samples_of(*b, f.track(node, P::Value), clips[i]);
+      EXPECT_EQ(v.size(), std::size_t(kChildren[i] + 1) * 2);
+      for (std::int64_t q = 0; q < kChildren[i] && std::size_t(q * 2 + component) < v.size(); ++q)
+        out.push_back(v[std::size_t(q) * 2 + component]);
+    }
+    return out;
+  };
+  const std::vector<double> engine_dt = per_frame(clock, clock_clips, 1), engine_acc = per_frame(clock, clock_clips, 0);
+  ASSERT_EQ(std::int64_t(engine_dt.size()), kFrames);
+  ASSERT_EQ(std::int64_t(engine_acc.size()), kFrames);
+
+  // Manim's values by the np.arange rule, to locate a difference only.
+  std::vector<double> rule_dt, rule_acc;
+  double sum = 0;
+  for (const std::int64_t n : kChildren)
+    for (std::int64_t q = 0; q < n; ++q) {
+      const double d = q == 0 ? 0.0 : double(q) * period - double(q - 1) * period;
+      rule_dt.push_back(d);
+      rule_acc.push_back(sum += d);
+    }
+  auto first_difference = [&](const std::vector<double>& engine, const std::vector<double>& rule, const char* what) {
+    for (std::int64_t k = 0; k < kFrames; ++k)
+      if (!same_bits(engine[std::size_t(k)], rule[std::size_t(k)]))
+        return std::string(what) + " first differs at frame " + std::to_string(k) + ": engine " +
+               hexd(engine[std::size_t(k)]) + ", the np.arange rule " + hexd(rule[std::size_t(k)]);
+    return std::string(what) + " equals the np.arange rule at every frame";
+  };
+  const std::string rule_note = sha256_hex(rule_dt) == kManimDt && sha256_hex(rule_acc) == kManimAcc
+                                    ? " (the rule's digests equal Manim's on this host)"
+                                    : " (the rule's own digests differ from Manim's on this host)";
+  EXPECT_EQ(sha256_hex(engine_dt), kManimDt) << first_difference(engine_dt, rule_dt, "dt") << rule_note;
+  EXPECT_EQ(sha256_hex(engine_acc), kManimAcc) << first_difference(engine_acc, rule_acc, "accumulated dt") << rule_note;
+  for (const Spot& s : kSpots) {
+    EXPECT_TRUE(same_bits(engine_dt[std::size_t(s.k)], s.dt))
+        << "dt at frame " << s.k << ": engine " << hexd(engine_dt[std::size_t(s.k)]) << ", Manim " << hexd(s.dt);
+    EXPECT_TRUE(same_bits(engine_acc[std::size_t(s.k)], s.acc))
+        << "accumulated dt at frame " << s.k << ": engine " << hexd(engine_acc[std::size_t(s.k)]) << ", Manim "
+        << hexd(s.acc);
+  }
+
+  // The timer: the frame where its count reaches n, for each whole second n.
+  auto fired = [&](std::uint32_t node, const std::vector<std::uint32_t>& clips) {
+    const std::vector<double> c = per_frame(node, clips, 1);
+    std::vector<std::int64_t> out;
+    for (std::size_t k = 1; k < c.size(); ++k)
+      if (c[k] != c[k - 1]) out.push_back(std::int64_t(k));
+    return out;
+  };
+  const std::vector<std::int64_t> form = fired(timer, timer_clips), constant = fired(constant_timer, constant_clips);
+  ASSERT_EQ(form.size(), 600u);
+  ASSERT_EQ(constant.size(), 600u);
+  const std::vector<std::uint64_t> frames(form.begin(), form.end());  // as int64 LE
+  EXPECT_EQ(sha256_hex(frames), kManimFired) << "the form's timer fires apart from Manim's";
+  std::size_t apart = 0;
+  for (std::size_t n = 0; n < form.size(); ++n) apart += form[n] != constant[n];
+  EXPECT_EQ(apart, 313u) << "seconds where a constant-period sum's timer fires apart from Manim's";
 }
 
 // ------------------------------------------------------------------ property 6's fixture
