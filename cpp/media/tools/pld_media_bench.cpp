@@ -304,6 +304,7 @@ int main(int argc, char** argv) {
                     line += ", \"cpu_frame_bytes\": " + std::to_string(r.cpuFrameBytes) +
                             ", \"surfaces\": " + std::to_string(r.stats.surfaces) +
                             ", \"encoder_flushes\": " + std::to_string(r.stats.encoderFlushes) +
+                            ", \"bitstream_bytes\": " + std::to_string(r.stats.bitstreamBytes) +
                             ", \"pcie_tx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieTxMB / frames, 3) : "null") +
                             ", \"pcie_rx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieRxMB / frames, 3) : "null") +
                             ", \"load_before\": " + load0 + ", \"load_after\": " + loadAverage() +
