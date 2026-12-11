@@ -189,8 +189,22 @@ that capture every frame (its RGBA8 and b_s copied to host-visible memory, some 
 across the bus). G2 by itself ran these frames at 4.10 / 8.06 ms (243.9 / 124.1 fps, 2^-8, the findings ledger), and
 the gap to 5.0 / 11.7 here, 0.9 / 3.6 ms, is about what those bytes take over PCIe 4. Against 244 / 124 the mixed rows
 are +0-5% at 1080p and -10-16% at 4K. The CPU path's composite captured too (t_cu 2.1 / 6.0 ms). tier0n-mixed now
-runs the check passes on capturing instances and the rate passes and calibration on instances without capture; the
-retake with that waits for the L4.
+runs the check passes on capturing instances and the rate passes and calibration on instances without capture.
+
+The rerun without capture (results/tier0n-cpux-mixed-l4-g10-2045Z, binary 9e6c6a800, beside the premerge's hold:
+rates indicative, other processes 0-0.1 cores) confirms it: G2 alone in the harness takes 3.96 / 7.85 ms on
+W-illus-flat (252 / 128 fps), its standalone rate. Every frame checked equals the model (552, split and tg).
+
+| workload | G2 alone | CPU path (4 x 7, split, in place) | mixed | ceiling | mixed / G2: in place, copy, tg, 1 x 27 |
+|---|---|---|---|---|---|
+| W-illus-flat 1080p | 252 | 147 | 296 | 362 | +18%, +15%, +21%, +22% |
+| W-illus-flat 4K | 128 | 88 | 165 | 193 | +29%, +30%, +31%, +35% |
+| S-60k 1080p | 121 | 61 | 126 | 171 | +4%, +3%, +14%, +15% |
+| S-60k 4K | 56 | 41 | 78 | 95 | +39%, +28%, +42%, +14% |
+
+Mixed pays on the L4: a CPU frame's upload and composite cost the GPU 1.0 / 2.0 ms (W-illus-flat) and 1.6 / 3.1 ms
+(S-60k), and mixed reaches 80-88% of the ceiling on W-illus-flat. On S-60k 1080p the device thread is the limit
+(busy 0.65-0.67, G2's set_frame 3.2 ms of it a frame). Split and tg differ by less than the noise here.
 
 The mini (results/tier0n-cpux-mixed-mini-g10-2029Z, binary 9e6c6a800 built in the hold, Metal, the CPU frames
 composited by the split form; M2 Pro, 6 + 4 cores; untimed, load 5-11, other processes 1-3 cores). Every frame
