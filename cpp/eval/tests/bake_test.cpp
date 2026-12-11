@@ -8,9 +8,11 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <numbers>
 #include <string>
 
 #include "palladion/eval/bake.h"
+#include "palladion/eval/properties.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/ir/hash.h"
@@ -502,6 +504,140 @@ TEST(Bake, SpringSamplingUnchanged) {
     }
   }
   EXPECT_EQ(pairs, 1000000u);
+}
+
+// ------------------------------------------------- C3 AD13: a step clip's samples
+// A StepClip's bake is one sample per frame without derivatives (package.fbs StepClip),
+// read by sample_step: by integer Flicks, the sample at a frame, held for the frame on a
+// discrete property, mixed as a tween mixes between frames on any other.
+
+std::vector<std::uint8_t> step_samples(std::int64_t frame, std::uint32_t dims, const std::vector<double>& values) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  const std::vector<double> none;
+  fbb.Finish(S::CreateBakedTrackDataDirect(fbb, frame, dims, &values, &none));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+std::uint64_t bits(double x) { return std::bit_cast<std::uint64_t>(x); }
+
+TEST(Bake, StepSamplesAreExactAtFramesAndMixedAsATweenBetween) {
+  // Three frames of 60 fps, two components (Value, a tracker's).
+  const std::int64_t F = kFlicksPerSecond / 60;
+  const std::vector<double> v = {0.1, -3, 0.7, 5, 0.2, 1e-300, 1.0 / 3, 2};
+  const auto bytes = step_samples(F, 2, v);
+  const auto& d = *flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+  std::vector<double> out(2), want(2);
+  for (std::int64_t i = 0; i < 4; ++i) {  // at each frame, the sample, copied
+    sample_step(d, P::Value, i * F, out);
+    for (std::uint32_t j = 0; j < 2; ++j) EXPECT_EQ(bits(out[j]), bits(v[i * 2 + j])) << i;
+  }
+  // Between frames: u = r / F in integers first, then tween_value from sample i to i + 1.
+  for (std::int64_t i = 0; i < 3; ++i)
+    for (std::int64_t r : {std::int64_t(1), F / 3, F / 2, F - 1}) {
+      sample_step(d, P::Value, i * F + r, out);
+      tween_value(P::Value, std::span(v).subspan(i * 2, 2), std::span(v).subspan((i + 1) * 2, 2),
+                  double(r) / double(F), want);
+      for (std::uint32_t j = 0; j < 2; ++j) EXPECT_EQ(bits(out[j]), bits(want[j])) << i << " " << r;
+    }
+  // Outside the samples' span: the first before it, the last (v[N]) from its end.
+  for (std::int64_t local : {std::int64_t(-1), -F, -5 * F}) {
+    sample_step(d, P::Value, local, out);
+    EXPECT_EQ(out, (std::vector<double>{0.1, -3}));
+  }
+  for (std::int64_t local : {3 * F, 3 * F + 1, 4 * F - 1, 40 * F}) {
+    sample_step(d, P::Value, local, out);
+    EXPECT_EQ(bits(out[0]), bits(1.0 / 3));
+    EXPECT_EQ(out[1], 2.0);
+  }
+}
+
+TEST(Bake, AtTheClipsLengthAStepClipIsSampleNCopied) {
+  // 0.7 + 1 * (0.1 - 0.7) is 0.09999999999999998, not 0.1: a mix at u = 1 on the last
+  // segment would not give the last sample. At N * F and after, it is the sample, copied.
+  const double a = 0.7, b = 0.1;
+  const volatile double one = 1.0;
+  ASSERT_NE(bits(a + (b - a) * one), bits(b));
+  for (std::int64_t F : {kFlicksPerSecond / 24, kFlicksPerSecond / 30, kFlicksPerSecond / 60}) {
+    const auto bytes = step_samples(F, 1, {0.3, a, b});
+    const auto& d = *flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+    std::vector<double> out(1);
+    for (std::int64_t local : {2 * F, 2 * F + 1, 3 * F, std::int64_t(1) << 40}) {
+      sample_step(d, P::Opacity, local, out);
+      EXPECT_EQ(bits(out[0]), bits(b)) << F << " " << local;
+    }
+  }
+}
+
+TEST(Bake, ADiscretePropertysSampleIsHeldForTheWholeFrame) {
+  const std::int64_t F = kFlicksPerSecond / 25;
+  const std::vector<double> v = {1, 0, 1, 1, 0};
+  const auto bytes = step_samples(F, 1, v);
+  const auto& d = *flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+  std::vector<double> out(1);
+  for (P p : {P::Visible, P::Choice})
+    for (std::int64_t i = 0; i < 4; ++i)
+      for (std::int64_t r : {std::int64_t(0), std::int64_t(1), F / 2, F - 1}) {
+        sample_step(d, p, i * F + r, out);
+        EXPECT_EQ(out[0], v[std::size_t(i)]) << int(p) << " " << i << " " << r;
+      }
+  sample_step(d, P::Visible, 4 * F + 5, out);
+  EXPECT_EQ(out[0], 0.0);
+  // Any other property mixes: Opacity halfway between 1 and 0.
+  sample_step(d, P::Opacity, F / 2, out);
+  EXPECT_EQ(out[0], 0.5);
+}
+
+TEST(Bake, ARotationStepTakesTheShorterArcBetweenSamples) {
+  // Two samples of nearby rotations given with opposite signs (q and -q' are one rotation
+  // each): a componentwise mix passes near zero, which unit_quaternion takes to the
+  // identity; the tween's slerp turns the short way, staying a unit quaternion near both.
+  const std::int64_t F = kFlicksPerSecond / 30;
+  const double h = std::sqrt(0.5), half = (std::numbers::pi / 2 + 0.04) / 2, c = std::cos(half), sn = std::sin(half);
+  const std::vector<double> v = {0, 0, h, h, 0, 0, -sn, -c};  // 90 degrees about z; then 92.3 degrees, negated
+  const auto bytes = step_samples(F, 4, v);
+  const auto& d = *flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+  std::vector<double> out(4), want(4);
+  {  // what a componentwise mix would show halfway: a rotation far from both samples
+    const auto naive = unit_quaternion({0, 0, (h - sn) / 2, (h - c) / 2});
+    EXPECT_LT(std::abs(naive[2] * h + naive[3] * h), 0.1);
+  }
+  for (std::int64_t r = 1; r < F; r += F / 8) {
+    sample_step(d, P::Rotation, r, out);
+    tween_value(P::Rotation, std::span(v).first(4), std::span(v).subspan(4, 4), double(r) / double(F), want);
+    for (int j = 0; j < 4; ++j) EXPECT_EQ(bits(out[j]), bits(want[j])) << r;
+    const double len = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    EXPECT_NEAR(len, 1.0, 1e-12) << r;
+    // On the short arc between them: within the angle between the two rotations of both.
+    const double to_a = std::abs(out[2] * h + out[3] * h), to_b = std::abs(out[2] * sn + out[3] * c);
+    const double between = std::abs(h * sn + h * c);
+    EXPECT_GE(to_a, between - 1e-12) << r;
+    EXPECT_GE(to_b, between - 1e-12) << r;
+  }
+}
+
+TEST(Bake, AStepClipsProgressIsExactlyOneAtSampleN) {
+  // Param 0 at sample j is double(j * F) / double(N * F), the clip's linear progress as
+  // integer Flicks give it: j / N exactly (one correctly rounded division of exact
+  // values), so 1 at sample N for every frame rate and length.
+  for (std::int64_t F : {kFlicksPerSecond / 24, kFlicksPerSecond / 25, kFlicksPerSecond / 30, kFlicksPerSecond / 60,
+                         kFlicksPerSecond * 1001 / 30000, kFlicksPerSecond / 120})
+    for (std::int64_t N : {std::int64_t(1), std::int64_t(3), std::int64_t(7), std::int64_t(300), std::int64_t(86400)})
+      for (std::int64_t j : {std::int64_t(0), std::int64_t(1), N / 2, N - 1, N}) {
+        const double p = double(j * F) / double(N * F);
+        EXPECT_EQ(bits(p), bits(double(j) / double(N))) << F << " " << N << " " << j;
+        if (j == N) EXPECT_EQ(p, 1.0);
+      }
+}
+
+TEST(Bake, AOneSampleStepBakeIsItsSample) {
+  const auto bytes = step_samples(kFlicksPerSecond / 30, 3, {1, 2, 3});
+  const auto& d = *flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+  std::vector<double> out(3);
+  for (std::int64_t local : {std::int64_t(-7), std::int64_t(0), std::int64_t(5), kFlicksPerSecond}) {
+    sample_step(d, P::Translation, local, out);
+    EXPECT_EQ(out, (std::vector<double>{1, 2, 3}));
+  }
 }
 
 }  // namespace

@@ -659,6 +659,73 @@ TEST(SceneEvaluation, AQueryReachingASpringNotBakedYetIsRefusedNamingTheChain) {
   EXPECT_TRUE(clean.items().empty());
 }
 
+TEST(SceneEvaluation, AStepClipNotBakedYetIsDeferredAsASpringIs) {
+  // C3 AD13: a package before the step clips are baked. By default refused at creation; with
+  // defer_missing_bakes, what reaches the stepped tracker is NaN and every query that reaches
+  // it is refused naming the StepClip, a clip's start that reads it included.
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto a = s.path(0, unit_square());
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));  // track 0
+  const auto b = s.path(0, unit_square());
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto t = s.add(std::move(k), 0, "Tracker");
+  auto rd = std::make_unique<S::ReadT>();
+  rd->node = t;
+  rd->channel = S::ReadChannel::Property;
+  rd->property = P::Value;
+  s.pkg->composition->reads.push_back(std::move(rd));
+  s.base(b, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.base(t, P::Value, constant({0, 0}));
+  s.step(t, P::Value, iv, {(s.b.param(1) + s.b.param(4)).id, s.b.param(2).id});  // track 1
+  const auto c = s.path(0, unit_square());  // starts from a value that reads the tracker
+  s.base(c, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  pc.value->outputs = {s.b.param(1).id, s.b.param(2).id, s.b.param(3).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(c, P::Translation, iv, std::move(u));  // track 2
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  {
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+    EXPECT_NE(messages(d).find("the StepClip has no bake; the package skipped the bake stage"), std::string::npos)
+        << messages(d);
+  }
+  auto e = deferred(*built);
+  ASSERT_TRUE(e);
+  const std::string step = "Tracker (node 3).value follows a StepClip (Composition.tracks[1] clip 0) that is not "
+                           "baked yet: step clips are baked after this stage\n";
+  ir::Diagnostics q;
+  const std::uint32_t reader[] = {b}, other[] = {a};
+  EXPECT_FALSE(e->bakes_available(reader, q));
+  EXPECT_EQ(messages(q), "BAKE_INPUT_UNAVAILABLE: Path (node 2) reaches a value not baked yet, through Path (node 2) "
+                         "-> Tracker (node 3): " + step);
+  ir::Diagnostics none;
+  EXPECT_TRUE(e->bakes_available(other, none));
+  const EvaluatedScene sc = e->evaluate(3 * s.frame);
+  EXPECT_TRUE(std::isnan(sc.nodes[t][P::Value][0]));
+  EXPECT_TRUE(std::isnan(sc.nodes[b].world[12]));
+  EXPECT_EQ(sc.nodes[a].world[12], 0.25);
+  ir::Diagnostics in;
+  (void)e->evaluate_in(0, InstantState::StepsApplied, in);
+  EXPECT_NE(messages(in).find("BAKE_INPUT_UNAVAILABLE: " + step), std::string::npos) << messages(in);
+  // Once-per-clip values: the step clip's end and the start of a clip whose value reads the
+  // tracker are refused, not given as NaN; the tween's end is given.
+  ir::Diagnostics end, start, clean;
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 0}, end));
+  EXPECT_NE(messages(end).find(step), std::string::npos) << messages(end);
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Start, 2, 0}, start));
+  EXPECT_NE(messages(start).find(step), std::string::npos) << messages(start);
+  const auto tween_end = e->clip_memo({Memo::Kind::End, 0, 0}, clean);
+  ASSERT_TRUE(tween_end);
+  EXPECT_EQ(tween_end->values, (std::vector<double>{1, 0, 0}));
+}
+
 TEST(SceneEvaluation, ASnapshotReachesOnlyTheCameraAndLightsItReads) {
   auto snapshot_ok = [](Package& s) {
     auto b = build(s, [](ir::PackageBuild& pb) { pb.object().baked->tracks.clear(); });
@@ -2644,6 +2711,186 @@ TEST(Turn, IsTheSineAndCosineOfTwoSeparateCalls) {
     const Turn t = turn_of(a);
     ASSERT_EQ(std::bit_cast<std::uint64_t>(t.sin), std::bit_cast<std::uint64_t>(sine(a))) << "sin at " << a;
     ASSERT_EQ(std::bit_cast<std::uint64_t>(t.cos), std::bit_cast<std::uint64_t>(cosine(a))) << "cos at " << a;
+  }
+}
+
+// ------------------------------------------------------------------ C3 AD13: a step clip's playback
+// The bakes are written by hand (add_bakes) until the bake stage makes them: playback reads
+// only the samples.
+
+/// A path whose translation a tween takes to (1, 0, 0) over frames [0, 5), then a StepClip
+/// steps over [5, 9) (N = 4), then a from_current tween runs over [9, 12); and its Visible
+/// stepped over [2, 6). Samples by hand, the first the current value.
+struct Stepped {
+  Package s;
+  std::uint32_t node = 0;
+  std::int64_t F = 0;
+  std::vector<double> translation{1, 0, 0, 1.1, -0.3, 2, 0.7, 0.2, 1e-9, 2.0 / 3, -5, 4, 0.25, 0.5, 0.125};
+  std::vector<double> visible{1, 0, 1, 1, 0};
+  Stepped() {
+    F = s.frame;
+    const auto a = s.frames(5), b = s.frames(4), c = s.frames(3);
+    s.t().root = s.seq({a, b, c});
+    const auto pre = s.frames(2), v = s.frames(4);
+    s.t().root = s.par({s.t().root, s.seq({pre, v})});
+    node = s.path(0, unit_square());
+    s.tween(node, P::Translation, a, constant({0, 0, 0}), constant({1, 0, 0}));  // track 0
+    std::vector<std::uint32_t> prev;
+    for (std::uint32_t j = 0; j < 3; ++j) prev.push_back(s.b.param(1 + j).id);
+    s.step(node, P::Translation, b, prev);
+    s.tween(node, P::Translation, c, from_current(), constant({0, 0, 0}));
+    s.step(node, P::Visible, v, {s.b.param(1).id}, 1);  // track 1
+  }
+  std::vector<HandBake> bakes() const {
+    return {{0, 1, F, 3, translation, {}}, {1, 0, F, 1, visible, {}}};
+  }
+};
+
+std::uint64_t bits_of(double x) { return std::bit_cast<std::uint64_t>(x); }
+
+TEST(StepClip, AContinuousPropertyIsItsSampleAtAFrameAndLinearBetween) {
+  Stepped f;
+  auto b = build(f.s, [&](ir::PackageBuild& pb) { add_bakes(pb, f.bakes()); });
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t F = f.F, start = 5 * F;
+  auto at = [&](std::int64_t t, int k) { return prop(e->evaluate(t), f.node, P::Translation, k); };
+  for (std::int64_t i = 0; i < 4; ++i)  // at a frame: the sample, copied
+    for (int k = 0; k < 3; ++k)
+      EXPECT_EQ(bits_of(at(start + i * F, k)), bits_of(f.translation[std::size_t(i * 3 + k)])) << i << " " << k;
+  for (std::int64_t i = 0; i < 4; ++i)  // between: u = r / F, mixed as a tween mixes
+    for (std::int64_t r : {std::int64_t(1), F / 3, F - 1}) {
+      double want[3];
+      tween_value(P::Translation, std::span(f.translation).subspan(std::size_t(i * 3), 3),
+                  std::span(f.translation).subspan(std::size_t((i + 1) * 3), 3), double(r) / double(F), want);
+      for (int k = 0; k < 3; ++k)
+        EXPECT_EQ(bits_of(at(start + i * F + r, k)), bits_of(want[k])) << i << " " << r << " " << k;
+    }
+  // Its end value is sample N: the next clip starts from it, at frame 9.
+  for (int k = 0; k < 3; ++k) EXPECT_EQ(bits_of(at(9 * F, k)), bits_of(f.translation[std::size_t(12 + k)])) << k;
+}
+
+TEST(StepClip, ADiscretePropertyHoldsItsSampleForTheWholeFrame) {
+  Stepped f;
+  auto b = build(f.s, [&](ir::PackageBuild& pb) { add_bakes(pb, f.bakes()); });
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t F = f.F, start = 2 * F;
+  auto at = [&](std::int64_t t) { return prop(e->evaluate(t), f.node, P::Visible); };
+  for (std::int64_t i = 0; i < 4; ++i)
+    for (std::int64_t r : {std::int64_t(0), std::int64_t(1), F / 2, F - 1})
+      EXPECT_EQ(at(start + i * F + r), f.visible[std::size_t(i)]) << i << " " << r;
+  for (std::int64_t t : {6 * F, 6 * F + F / 2, 40 * F}) EXPECT_EQ(at(t), f.visible[4]) << t;  // v[N] after
+  // Every shutter step of a frame sees the same Visible.
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_FALSE(impl.tracks[0].clips[1].holds);  // a continuous step clip moves (D2)
+  EXPECT_TRUE(impl.tracks[1].clips[0].holds);   // a discrete one holds within a frame
+}
+
+TEST(StepClip, ARotationTakesTheShorterArcAtEveryShutterStep) {
+  // Consecutive samples that are opposite-sign forms of nearby rotations: every shutter step
+  // between them is the tween's slerp, a unit quaternion near both, never the identity a
+  // componentwise mix through zero would give.
+  Package s;
+  const auto iv = s.frames(2);
+  s.t().root = iv;
+  const auto n = s.path(0, unit_square());
+  s.step(n, P::Rotation, iv, {s.b.param(1).id, s.b.param(2).id, s.b.param(3).id, s.b.param(4).id});
+  const double h = std::sqrt(0.5), half = (std::numbers::pi / 2 + 0.04) / 2;
+  const std::vector<double> v = {0, 0, h, h, 0, 0, -std::sin(half), -std::cos(half), 0, 0, h, h};
+  auto b = build(s, [&](ir::PackageBuild& pb) { add_bakes(pb, {{0, 0, s.frame, 4, v, {}}}); });
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame : {0, 1})
+    for (std::int64_t t : e->step_times(frame, 8)) {
+      const std::int64_t i = t / s.frame, r = t - i * s.frame;
+      std::array<double, 4> want{};
+      if (r == 0)
+        std::copy_n(v.begin() + i * 4, 4, want.begin());
+      else
+        tween_value(P::Rotation, std::span(v).subspan(std::size_t(i * 4), 4),
+                    std::span(v).subspan(std::size_t((i + 1) * 4), 4), double(r) / double(s.frame), want);
+      want = unit_quaternion(want);  // evaluation keeps a rotation at unit length, whatever its source
+      const EvaluatedScene sc = e->evaluate(t);
+      double dot = 0;
+      for (int k = 0; k < 4; ++k) {
+        EXPECT_EQ(bits_of(prop(sc, n, P::Rotation, k)), bits_of(want[k])) << t << " " << k;
+        dot += prop(sc, n, P::Rotation, k) * v[std::size_t(k)];
+      }
+      EXPECT_GT(std::abs(dot), 0.99) << t;  // near the first sample's rotation, not the identity
+    }
+}
+
+TEST(StepClip, TheLoaderChecksABakeByItsClipsKind) {
+  // D3 and refusal 9: a StepClip's bake has no derivatives, a Spring's has one per value;
+  // a StepClip's is one sample per frame, of the property's components, N + 1 of them.
+  auto refused = [](const std::vector<HandBake>& rows, bool spring = false) {
+    Stepped f;
+    if (spring) {
+      f.s.spring(f.node, P::Opacity, 0, constant({0.5}), 100, 20);  // track 2
+    }
+    auto b = build(f.s, [&](ir::PackageBuild& pb) {
+      pb.object().baked->tracks.clear();
+      add_bakes(pb, rows);
+    });
+    ir::Diagnostics d;
+    EXPECT_TRUE(b);
+    if (!b) return std::string("not built");
+    auto e = SceneEvaluator::create(*b->container, d);
+    EXPECT_FALSE(e);
+    return messages(d);
+  };
+  Stepped f;
+  const auto good = f.bakes();
+  {
+    auto rows = good;
+    rows[0].derivatives = rows[0].values;
+    const std::string m = refused(rows);
+    EXPECT_NE(m.find("a baked track's samples are malformed: track 0 clip 1 is a StepClip, whose samples have no "
+                     "derivatives"),
+              std::string::npos)
+        << m;
+  }
+  {
+    auto rows = good;
+    rows.push_back({2, 0, kBakeStepFlicks, 1, {0.5, 0.5}, {}});
+    const std::string m = refused(rows, true);
+    EXPECT_NE(m.find("a baked track's samples are malformed: track 2 clip 0 is a Spring, whose samples have a "
+                     "derivative per value"),
+              std::string::npos)
+        << m;
+  }
+  {
+    auto rows = good;
+    rows.erase(rows.begin());
+    const std::string m = refused(rows);
+    EXPECT_NE(m.find("clip 1: the StepClip has no bake; the package skipped the bake stage"), std::string::npos) << m;
+  }
+  {
+    auto rows = good;
+    rows[0].dims = 1;
+    const std::string m = refused(rows);
+    EXPECT_NE(m.find("clip 1: its bake's dimensions"), std::string::npos) << m;
+  }
+  {
+    auto rows = good;
+    rows[0].values.resize(12);  // N samples, not N + 1
+    const std::string m = refused(rows);
+    EXPECT_NE(m.find("clip 1: its bake has 4 samples, not one per frame of its 4 and its start (5)"),
+              std::string::npos)
+        << m;
+  }
+  {
+    auto rows = good;
+    rows[1].step = f.F / 2;
+    const std::string m = refused(rows);
+    EXPECT_NE(m.find("clip 0: its bake's samples are " + std::to_string(f.F / 2) + " Flicks apart, not a frame's " +
+                     std::to_string(f.F)),
+              std::string::npos)
+        << m;
   }
 }
 

@@ -264,6 +264,31 @@ inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::Pac
   return out->container ? std::move(out) : nullptr;
 }
 
+/// A bake row written by hand (C3 AD13: a StepClip's, until the bake stage makes them):
+/// a BakedTrackData resource for (track, clip), the package's rows kept sorted.
+struct HandBake {
+  std::uint32_t track = 0, clip = 0;
+  std::int64_t step = 0;  // Flicks between samples
+  std::uint32_t dims = 1;
+  std::vector<double> values, derivatives;  // derivatives empty: a step clip's samples
+};
+inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
+  for (const HandBake& r : rows) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    auto bytes = finish(fbb, S::CreateBakedTrackDataDirect(fbb, r.step, r.dims, &r.values, &r.derivatives));
+    const std::uint32_t index = pb.add_resource(std::move(bytes));
+    auto row = std::make_unique<S::BakedTrackT>();
+    row->track = r.track;
+    row->clip = r.clip;
+    row->data = std::make_unique<S::ResourceRef>(index);
+    pb.object().baked->tracks.push_back(std::move(row));
+  }
+  auto& tracks = pb.object().baked->tracks;
+  std::sort(tracks.begin(), tracks.end(),
+            [](const auto& a, const auto& b) { return std::pair(a->track, a->clip) < std::pair(b->track, b->clip); });
+}
+
 inline std::optional<SceneEvaluator> evaluator(const Built& b, std::span<const double> inputs = {}) {
   ir::Diagnostics d;
   auto e = SceneEvaluator::create(*b.container, d, inputs);

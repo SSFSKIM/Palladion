@@ -326,5 +326,174 @@ TEST(Tracks, AClipTaggedWithoutItsTableIsInvalid) {
   EXPECT_NE(messages(d).find("no content"), std::string::npos) << messages(d);
 }
 
+// ------------------------------------------------- C3 AD13: the step clip
+
+/// A step's outputs: the previous sample, component by component (Params 1..n).
+std::vector<std::uint32_t> previous(Scene& s, std::uint32_t n) {
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t j = 0; j < n; ++j) out.push_back(s.b.param(1 + j).id);
+  return out;
+}
+
+TEST(Tracks, AStepClipStartsFromTheCurrentValue) {
+  Three f;
+  f.s.tween(f.n, P::Opacity, f.a, constant({0}), constant({1}));
+  f.s.step(f.n, P::Opacity, f.b, previous(f.s, 1));
+  Result r = resolve(f.s);
+  ASSERT_TRUE(r.from) << messages(r.d);
+  ASSERT_EQ(r.from->size(), 1u);
+  EXPECT_EQ((*r.from)[0].clip, 1u);
+  EXPECT_EQ((*r.from)[0].predecessor, 0);
+}
+
+TEST(Tracks, AZeroLengthStepClipIsRefused) {
+  // Refusal 1: it takes no step.
+  Scene s;
+  const auto n = s.node();
+  const auto a = s.frames(10), z = s.elastic(0);
+  s.t().root = s.seq({a, z});
+  s.step(n, P::Opacity, z, previous(s, 1), 0, S::ClipMode::Absolute, 61);
+  Result r = resolve(s);
+  EXPECT_FALSE(r.from);
+  ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+  const ir::Diagnostic& diag = r.d.items()[0];
+  EXPECT_EQ(diag.code->code, "PACKAGE_INVALID");
+  EXPECT_EQ(diag.message,
+            "Circle.opacity (the node at scene.py:10): the clip at scene.py:61 [10, 10) is a StepClip and solves to "
+            "zero length: it takes no step. Give its interval a positive minimum length.");
+  EXPECT_EQ(diag.node_id, 0x5000u);
+  EXPECT_EQ(diag.line, 61u);
+  EXPECT_EQ(diag.time_start, 10 * s.frame);
+}
+
+TEST(Tracks, AStepClipsStartMayNotDependOnARuntimeInput) {
+  // Refusal 4: the start value is baked at build.
+  {  // through the base value
+    Scene s;
+    const auto n = s.node();
+    const auto a = s.frames(30);
+    s.t().root = a;
+    const E amp = s.slider("amplitude");
+    s.base(n, P::Opacity, expr({(amp * 0.5).id}));
+    s.step(n, P::Opacity, a, previous(s, 1), 0, S::ClipMode::Absolute, 71);
+    Result r = resolve(s);
+    EXPECT_FALSE(r.from);
+    ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+    const ir::Diagnostic& diag = r.d.items()[0];
+    EXPECT_EQ(diag.code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_EQ(diag.line, 71u);
+    EXPECT_EQ(diag.message,
+              "Circle.opacity (the node at scene.py:10): the StepClip at the clip at scene.py:71 [0, 30) is baked at "
+              "build from the current value, which depends on runtime input 'amplitude' through the property's base "
+              "value. Give the property a value independent of the runtime input before the step clip.");
+  }
+  {  // through the end of the clip before it
+    Scene s;
+    const auto n = s.node();
+    const auto a = s.frames(10), c = s.frames(30);
+    s.t().root = s.seq({a, c});
+    const E amp = s.slider("amplitude");
+    s.tween(n, P::Opacity, a, constant({0}), expr({amp.id}), S::ClipMode::Absolute, 72);
+    s.step(n, P::Opacity, c, previous(s, 1), 0, S::ClipMode::Absolute, 73);
+    Result r = resolve(s);
+    EXPECT_FALSE(r.from);
+    ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+    EXPECT_EQ(r.d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_NE(r.d.items()[0].message.find("through the clip at scene.py:72 [0, 10) and what it starts from"),
+              std::string::npos)
+        << messages(r.d);
+  }
+  {  // through what the base value reads of another node (facts through reads)
+    Scene s;
+    const auto n = s.node(), m = s.node();
+    const auto a = s.frames(30);
+    s.t().root = a;
+    const E amp = s.slider("amplitude");
+    s.base(m, P::Opacity, expr({amp.id}));
+    auto rd = std::make_unique<S::ReadT>();
+    rd->node = m;
+    rd->channel = S::ReadChannel::Property;
+    rd->property = P::Opacity;
+    s.pkg->composition->reads.push_back(std::move(rd));
+    s.base(n, P::Opacity, expr({(s.b.read(0) * 2.0).id}));
+    s.step(n, P::Opacity, a, previous(s, 1), 0, S::ClipMode::Absolute, 74);
+    Result r = resolve(s);
+    EXPECT_FALSE(r.from);
+    ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+    EXPECT_EQ(r.d.items()[0].code->code, "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_NE(r.d.items()[0].message.find("depends on a runtime input, read from another node, through the "
+                                          "property's base value"),
+              std::string::npos)
+        << messages(r.d);
+  }
+  {  // time is fine: the loop evaluates it at each frame
+    Scene s;
+    const auto n = s.node();
+    const auto a = s.frames(10), c = s.frames(30);
+    s.t().root = s.seq({a, c});
+    s.slider("amplitude");
+    s.tween(n, P::Opacity, a, constant({0}), expr({sin(s.b.time()).id}));
+    s.step(n, P::Opacity, c, previous(s, 1));
+    Result r = resolve(s);
+    EXPECT_TRUE(r.from) << messages(r.d);
+  }
+}
+
+TEST(Tracks, AStepClipsShapeIsChecked) {
+  // Refusal 9, the track stage's part: absolute only; one output per component; a step.
+  {
+    Three f;
+    f.s.step(f.n, P::Opacity, f.a, previous(f.s, 1), 0, S::ClipMode::Additive);
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+    ASSERT_EQ(d.items().size(), 1u) << messages(d);
+    EXPECT_EQ(d.items()[0].code->code, "PACKAGE_INVALID");
+    EXPECT_EQ(d.items()[0].message, "track 0, clip 0: a StepClip is an absolute clip");
+  }
+  {
+    Three f;
+    f.s.step(f.n, P::Translation, f.a, previous(f.s, 2));
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+    EXPECT_NE(messages(d).find("track 0, clip 0: the StepClip's step has 2 components; translation has 3"),
+              std::string::npos)
+        << messages(d);
+  }
+  {
+    Three f;
+    f.s.step(f.n, P::Opacity, f.a, previous(f.s, 1));
+    f.s.pkg->composition->tracks[0]->clips[0]->content.AsStepClip()->step.reset();
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_tracks(f.s.pack(), d));
+    EXPECT_NE(messages(d).find("track 0, clip 0: the StepClip has no step"), std::string::npos) << messages(d);
+  }
+  {
+    Three f;
+    f.s.step(f.n, P::Opacity, f.a, previous(f.s, 1));
+    ir::Diagnostics d;
+    EXPECT_TRUE(check_tracks(f.s.pack(), d)) << messages(d);
+  }
+}
+
+TEST(Tracks, TwoStepClipsSharingAFrameConflict) {
+  // Refusal 9: one property advances by one step clip at a frame (PROPERTY_CONFLICT).
+  Scene s;
+  const auto n = s.node();
+  const auto a = s.frames(10), b = s.frames(10);
+  s.t().root = s.par({a, b});
+  s.step(n, P::Opacity, a, previous(s, 1));
+  s.step(n, P::Opacity, b, {(s.b.param(1) * 0.5).id}, 1);
+  Result r = resolve(s);
+  EXPECT_FALSE(r.from);
+  ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+  EXPECT_EQ(r.d.items()[0].code->code, "PROPERTY_CONFLICT");
+  // Back to back, they meet without sharing a frame.
+  Three f;
+  f.s.step(f.n, P::Opacity, f.a, previous(f.s, 1));
+  f.s.step(f.n, P::Opacity, f.b, previous(f.s, 1), 1);
+  Result ok = resolve(f.s);
+  EXPECT_TRUE(ok.from) << messages(ok.d);
+}
+
 }  // namespace
 }  // namespace palladion::eval

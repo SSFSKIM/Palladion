@@ -815,5 +815,44 @@ TEST(StaticPath, TheOverlayComparisonCoversEverySemanticField) {
   EXPECT_EQ(fields(ir::object_of<S::Stroke>()), (Ids{0, 1, 2, 3}));
 }
 
+TEST(StaticPath, ADiscreteStepClipHoldsWithinAFrameAndAContinuousOneMoves) {
+  // C3 AD13, D2: a discrete step clip (Visible) holds over a frame's shutter steps; a
+  // continuous one (Translation) moves, linear between its samples. Bakes by hand.
+  Package s;
+  Spans span{s, {}};
+  const auto blink = s.path(0, unit_square());
+  const auto slide = s.path(0, unit_square());
+  for (const auto n : {blink, slide}) s.base(n, P::FillOpacity, constant({1}));
+  const std::uint32_t v = span(2, 6), t = span(4, 6);
+  s.step(blink, P::Visible, v, {s.b.param(1).id});  // track 0
+  s.step(slide, P::Translation, t, {s.b.param(1).id, s.b.param(2).id, s.b.param(3).id});  // track 1
+  span.finish(14);
+  const std::int64_t F = s.frame;
+  std::vector<double> moves;
+  for (int j = 0; j <= 6; ++j) moves.insert(moves.end(), {0.25 * j, -0.1 * j * j, 0});
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    add_bakes(pb, {{0, 0, F, 1, {1, 0, 1, 0, 0, 1, 1}, {}}, {1, 0, F, 3, moves, {}}});
+  });
+  ASSERT_TRUE(built);
+  same_as_reference("step-clips", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_TRUE(impl.tracks[0].clips[0].holds);
+  EXPECT_FALSE(impl.tracks[1].clips[0].holds);
+  std::uint32_t visible = 0, translation = 0;
+  for (std::uint32_t k = 0; k < impl.order.size(); ++k) {
+    if (impl.order[k].kind != EvalStep::Kind::Property) continue;
+    if (impl.order[k].node == blink && impl.order[k].property == P::Visible) visible = k;
+    if (impl.order[k].node == slide && impl.order[k].property == P::Translation) translation = k;
+  }
+  for (std::int64_t f = 2; f < 8; ++f) {  // the blink's frames, before and while the slide runs
+    const auto times = e->step_times(f, 8);
+    const auto rerun = impl.varying_steps(times.front(), times.back());
+    EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), visible)) << "frame " << f;
+    EXPECT_EQ(std::count(rerun.begin(), rerun.end(), translation), f >= 4 ? 1 : 0) << "frame " << f;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
