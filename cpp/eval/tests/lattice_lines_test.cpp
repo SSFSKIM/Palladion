@@ -2122,12 +2122,14 @@ std::vector<Case> registered_cases() {
   return out;
 }
 
-/// Runs `jobs` on up to eight threads, in the order given.
+/// Runs `jobs` on up to eight threads (K5D_THREADS=<n> sets the count, for a shared host), in the
+/// order given.
 template <class T>
 std::vector<T> parallel(std::size_t n, const std::function<T(std::size_t)>& job) {
   std::vector<T> out(n);
   std::atomic<std::size_t> next{0};
-  const unsigned threads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+  unsigned threads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+  if (const char* v = std::getenv("K5D_THREADS"); v && std::atoi(v) > 0) threads = unsigned(std::atoi(v));
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < threads; ++t)
     pool.emplace_back([&] {
