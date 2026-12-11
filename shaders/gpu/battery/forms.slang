@@ -44,13 +44,23 @@ struct BumpPush {
 };
 [[vk::push_constant]] ConstantBuffer<BumpPush> gBump;
 
-uint takeBackForm(BumpCounter* c, uint words) {
+// The take-back form's three atomic steps, so a test can also run them in an order it chooses.
+uint takeBackAdd(BumpCounter* c, uint words) {
     bumpCount(c, words);
     uint old;
     InterlockedAdd(c->claimed, words, old);
-    if (old <= c->capacity && words <= c->capacity - old) return old;
+    return old;
+}
+bool takeBackFits(BumpCounter* c, uint old, uint words) { return old <= c->capacity && words <= c->capacity - old; }
+void takeBackReturn(BumpCounter* c, uint words) {
     uint back;
     InterlockedAdd(c->claimed, 0u - words, back);
+}
+
+uint takeBackForm(BumpCounter* c, uint words) {
+    const uint old = takeBackAdd(c, words);
+    if (takeBackFits(c, old, words)) return old;
+    takeBackReturn(c, words);
     return 0xFFFFFFFFu;
 }
 
@@ -64,3 +74,34 @@ void csBump(uint3 t : SV_DispatchThreadID) {
     for (uint k = 0; k < words; ++k) gBump.pool[at + k] = t.x + 1u;
 }
 
+
+// The interleaving that breaks the take-back form, scripted in one thread so it happens on every executor and every
+// run: with 2 of 10 words handed out, A (10 words) adds and does not fit; B (5) adds and does not fit; A takes its 10
+// back; C (3) adds and fits, taking [7, 10); B takes its 5 back; D (4) adds and fits, taking [5, 9), which overlaps C's.
+// The same four requests in the same order through bumpTake: A refused, B takes [2, 7), C [7, 10), D refused.
+struct ScriptPush {
+    BumpCounter* takeBack;  // both counters start at claimed 2, capacity 10
+    BumpCounter* rule;
+    uint* out;              // the four requests' first words (kRefused: refused), the take-back form's then the rule's
+};
+[[vk::push_constant]] ConstantBuffer<ScriptPush> gScript;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBumpScript(uint3 t : SV_DispatchThreadID) {
+    BumpCounter* c = gScript.takeBack;
+    const uint a = takeBackAdd(c, 10u);
+    const uint b = takeBackAdd(c, 5u);
+    if (!takeBackFits(c, a, 10u)) takeBackReturn(c, 10u);
+    const uint cc = takeBackAdd(c, 3u);
+    if (!takeBackFits(c, b, 5u)) takeBackReturn(c, 5u);
+    const uint d = takeBackAdd(c, 4u);
+    gScript.out[0] = takeBackFits(c, a, 10u) ? a : 0xFFFFFFFFu;
+    gScript.out[1] = takeBackFits(c, b, 5u) ? b : 0xFFFFFFFFu;
+    gScript.out[2] = takeBackFits(c, cc, 3u) ? cc : 0xFFFFFFFFu;
+    gScript.out[3] = takeBackFits(c, d, 4u) ? d : 0xFFFFFFFFu;
+    gScript.out[4] = bumpTake(gScript.rule, 10u);
+    gScript.out[5] = bumpTake(gScript.rule, 5u);
+    gScript.out[6] = bumpTake(gScript.rule, 3u);
+    gScript.out[7] = bumpTake(gScript.rule, 4u);
+}

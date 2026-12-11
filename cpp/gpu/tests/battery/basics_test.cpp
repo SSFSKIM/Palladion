@@ -448,6 +448,57 @@ std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity
     return {};
 }
 
+// Overlap among requests' ranges, as "[a, b) and [c, d)", or empty. `words[i]` is request i's size.
+std::string overlap(const uint32_t* at, const uint32_t* words, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i)
+        for (uint32_t j = i + 1; j < n; ++j)
+            if (at[i] != ~0u && at[j] != ~0u && at[i] < at[j] + words[j] && at[j] < at[i] + words[i])
+                return "[" + std::to_string(at[i]) + ", " + std::to_string(at[i] + words[i]) + ") and [" +
+                       std::to_string(at[j]) + ", " + std::to_string(at[j] + words[j]) + ")";
+    return {};
+}
+
+// The interleaving that breaks the take-back form, scripted in one GPU thread (forms.slang, csBumpScript): it fails
+// the check on every executor and every run; the rule's form, under the same order, hands out no word twice.
+TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheRule) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto script = k.compute(shaders::forms(), "csBumpScript");
+    ASSERT_TRUE(script);
+    Builder b;
+    const uint32_t init = b.stream(32), counters = b.scratch(32), rb = b.readback(64);
+    b.copy(init, counters);
+    b.compute({{counters, RW, kStageCompute}, {rb, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto out = runGraph(
+        *d, g,
+        [&](List& l, uint32_t p, Frame&) {
+            if (p == 0) return l.copy(p, 0, 0, 32);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            ScriptPush sp{e->address(0), e->address(0) + 16, e->address(1)};
+            e->dispatch(script.get(), &sp, sizeof sp, 1);
+            e->end();
+            return true;
+        },
+        {rb}, {},
+        [&](Frame& f) {
+            const uint32_t c[8] = {0, 0, 2, 10, 0, 0, 2, 10};  // demand, claimed 2, capacity 10; twice
+            std::memcpy(f.stream(g.slots[init].key, 32).data(), c, 32);
+        });
+    ASSERT_EQ(out.size(), 1u);
+    const auto v = words(out[0]);
+    const uint32_t sizes[4] = {10, 5, 3, 4};
+    const std::string takeBack = overlap(v.data(), sizes, 4), rule = overlap(v.data() + 4, sizes, 4);
+    EXPECT_EQ(takeBack, "[7, 10) and [5, 9)") << "the take-back form under the scripted order";
+    EXPECT_EQ(rule, "") << "the rule's form handed out a word twice";
+    EXPECT_EQ(v[4], ~0u);
+    EXPECT_EQ(v[5], 2u);
+    EXPECT_EQ(v[6], 7u);
+    EXPECT_EQ(v[7], ~0u);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 TEST(Bump, ExactDemandDisjointRangesWithCarry) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
