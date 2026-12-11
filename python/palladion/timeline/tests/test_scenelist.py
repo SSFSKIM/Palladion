@@ -34,6 +34,11 @@ class Replay:
         self.matching: list = []  # TransformMatchingShapes, whose groups of one key are made as they play
         for n, cls in case["leaves"].items():
             self._name(n, getattr(P, cls)())
+        for n, cls, members in case.get("parents", ()):
+            parent = getattr(P, cls)()
+            parent.add(*(self.objs[x] for x in members))
+            self._name(n, parent)
+            self.recorded.append(n)
         for n, members in case["groups"]:
             self._name(n, P.VGroup(*(self.objs[x] for x in members)))
             self.recorded.append(n)
@@ -125,8 +130,34 @@ class Replay:
     def run(self, guard: bool = False) -> int:
         """Replays the case, comparing after every play; returns the number of plays.
         `guard`: as the compile runs the model (`SL.run`'s)."""
-        after = iter(self.case["after"])
         plays = 0
+        states = self.states(guard)
+        for arg, want in self.plays():
+            plays += 1
+            if self.case.get("copies") and "members" in want:  # the model adds no faded copy (`play_case`)
+                want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
+            if "raises" in want:
+                with pytest.raises(SL.ManimRaises, match=want["raises"]):
+                    next(states)
+                return plays
+            got = next(states)
+            assert got == want, f"{self.case['name']}, play {plays}: {arg}"
+        return plays
+
+    def plays(self):
+        """Each play's animations (as recorded) and Manim's record after it."""
+        after = iter(self.case["after"])
+        for step, arg in self.case["steps"]:
+            if step == "lists":
+                next(after)
+            elif step == "play":
+                yield arg, next(after)
+
+    def states(self, guard: bool = False):
+        """Plays the case's steps, yielding the state after each play (`state`): a play the
+        model stops or raises in raises from here. The lists a "lists" step reads are
+        compared on the way."""
+        after = iter(self.case["after"])
         for step, arg in self.case["steps"]:
             if step == "add":
                 self.scene.add(*(self.objs[x] for x in arg))
@@ -140,20 +171,11 @@ class Replay:
                 got = self.state()
                 assert {k: got[k] for k in ("mobjects", "foreground")} == next(after), self.case["name"]
             else:
-                want = next(after)
-                if self.case.get("copies") and "members" in want:  # the model adds no faded copy (`play_case`)
-                    want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
-                plays += 1
+                next(after)
                 play = SL.Play(*(self.build(a) for a in arg))
-                if "raises" in want:
-                    with pytest.raises(SL.ManimRaises, match=want["raises"]):
-                        SL.run(self.scene, play, guard=guard)
-                    return plays
                 [res] = SL.run(self.scene, play, guard=guard)
-                got = self.state()
-                assert got == want, f"{self.case['name']}, play {plays}: {arg}"
                 assert [id(x) for x in res.mobjects] == [id(x) for x in self.scene.mobjects]
-        return plays
+                yield self.state()
 
 
 @pytest.mark.parametrize("name", ROWS)
