@@ -525,6 +525,11 @@ class Scene:
         return [n.asset_id for n in self.narrations if not n.bound]
 
     def to_wire(self) -> bytes:
+        return self._to_wire()
+
+    def _to_wire(self, arm=None) -> bytes:
+        """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
+        arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         # A Manim scene class handed over with its body in `construct`, empty: nothing added
@@ -550,7 +555,7 @@ class Scene:
         try:
             self._hand_over(adopted)
             with emitting():
-                out = wire(self)
+                out = wire(self, arm)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
