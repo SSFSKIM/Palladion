@@ -17,6 +17,7 @@
 #include <string>
 
 #include "../src/internal.h"
+#include "../src/slug.h"
 
 namespace t1 = palladion::render::tier1::detail;
 
@@ -492,4 +493,295 @@ TEST(Tier1CardDepth, RandomCardsAreWithinTheBound) {
               r.worst_ulps, r.worst_s, (unsigned long long)r.beyond, (unsigned long long)r.fused_differ, r.worst_inputs.c_str(), r.worst_ulps_inputs.c_str());
   EXPECT_EQ(r.beyond, 0u);
   EXPECT_EQ(r.fused_differ, 0u);
+}
+
+// K6.h: a glyph's pixel map (internal.h, card_glyph_map) takes a pixel's centre to the path point that
+// projects there, as hi + lo, by the shader's arithmetic (card_glyph_point): tilted cards under
+// perspective and cards facing the camera, at 640 x 360 and 4K, glyph maps scaled, turned and placed far
+// from the card's origin, over pixels across the whole frame. The point is held within 1e-9 of a pixel
+// (against the projection in long double; before K6.h's precision arm a float32 point erred by up to
+// about 1e-3 pixels at 4K, growing with the distance from the anchor), the derivatives within 1e-6 of a
+// pixel's extent against the projection's Jacobian inverted (measured 1.6e-10 px and 1.7e-7 of the extent; without the
+// rows' renormalisation the derivative erred by 7e-4 near the horizon at 4K, where w's gathered error
+// was 7e-4 of its high part). An edge-on card has no map.
+TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
+  struct Case {
+    double ax, ay, tx, ty, tz;
+    bool ortho;
+    uint32_t W, H;
+    std::array<float, 6> xf;
+  };
+  const Case cases[] = {{0.3, 0.2, 0.1, -0.2, -4, false, 640, 360, {0.05f, 0, 0, 0.05f, -0.9f, 0.3f}},
+                        {1.2, -0.4, 0.5, 0.3, -6, false, 640, 360, {0.031f, 0.012f, -0.012f, 0.031f, 0.7f, -0.2f}},
+                        {1.45, 0.7, -1.5, 0.8, -9, false, 3840, 2160, {0.02f, 0, 0, 0.02f, 1.3f, 0.4f}},
+                        {0.0, 0.0, 0.0, 0.0, -3, false, 3840, 2160, {0.01f, 0, 0, 0.01f, -1.6f, -0.9f}},
+                        {0.0, 0.0, -0.9, -0.5, -3, true, 3840, 2160, {1.0f / 1024, 0, 0, 1.0f / 1024, 1.75f, 0.875f}},
+                        // The x row's zero line on a column of pixel centres (path x = 0 near X = 323.5, a
+                        // column sampled below), where cardRow's sum cancels. (Its sum does not fall below its
+                        // gathered error there, |s| < |e|: the float nearest each of 4096 translations about this
+                        // one gave none at the sampled centres; issue #2 has why that case is harmless.)
+                        {0.0, 0.0, 0.0, 0.0, -3, false, 640, 360,
+                         {1.0f / 64, 0, 0, 1.0f / 64, float(3.5 / 320 * 3 * (640.0 / 360) * std::tan(0.4)), 0.2f}}};
+  auto make_map = [](const Case& c, std::array<float, 16>& m) {
+    const double aspect = double(c.W) / c.H;
+    M proj = perspective(0.8, aspect, 0.1, 100);
+    if (c.ortho) proj = {1.0 / aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.01, 0, 0, 0, 0.5, 1};
+    m = floats(mul(proj, plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz)));
+    return t1::card_glyph_map(m.data(), c.xf.data(), c.W, c.H);
+  };
+  long double worst_point = 0, worst_d = 0;
+  char where[256] = "";
+  for (const Case& c : cases) {
+    size_t compared = 0, on_zero_line = 0;
+    std::array<float, 16> m;
+    const t1::CardGlyphMap g = make_map(c, m);
+    // The path point that projects to (X, Y), in long double from the float matrices.
+    auto pixel_of = [&](long double px, long double py, long double& X, long double& Y) {
+      const long double x = c.xf[0] * px + c.xf[2] * py + c.xf[4], y = c.xf[1] * px + c.xf[3] * py + c.xf[5];
+      const long double cx = (long double)m[0] * x + (long double)m[4] * y + m[12], cy = (long double)m[1] * x + (long double)m[5] * y + m[13];
+      const long double cw = (long double)m[3] * x + (long double)m[7] * y + m[15];
+      X = (cx / cw * 0.5L + 0.5L) * c.W;
+      Y = (0.5L - cy / cw * 0.5L) * c.H;
+      return cw > 0;
+    };
+    for (uint32_t py = 0; py < c.H; py += c.H / 23)
+      for (uint32_t px = 0; px < c.W; px += c.W / 37) {
+        const t1::CardGlyphPoint q = t1::card_glyph_point(g, int(px), int(py));
+        if (!q.ok) continue;
+        long double P[2] = {(long double)q.hi[0] + q.lo[0], (long double)q.hi[1] + q.lo[1]};
+        // Newton from the shader's point to the exact one: the residual is its error.
+        long double X, Y;
+        ASSERT_TRUE(pixel_of(P[0], P[1], X, Y));
+        // The Jacobian of the pixel in the path point, analytically: X = (cx / cw / 2 + 1/2) W with cx and
+        // cw linear in the path point (a step in path units is far too nonlinear near the horizon).
+        auto jac = [&](long double& a, long double& b, long double& cc, long double& dd) {
+          const long double x = c.xf[0] * P[0] + c.xf[2] * P[1] + c.xf[4], y = c.xf[1] * P[0] + c.xf[3] * P[1] + c.xf[5];
+          const long double cx = (long double)m[0] * x + (long double)m[4] * y + m[12], cy = (long double)m[1] * x + (long double)m[5] * y + m[13];
+          const long double cw = (long double)m[3] * x + (long double)m[7] * y + m[15];
+          long double d[2][3];  // d(cx, cy, cw) / d(path x, path y)
+          for (int k = 0; k < 2; ++k) {
+            const long double dx = c.xf[size_t(2 * k)], dy = c.xf[size_t(2 * k + 1)];
+            d[k][0] = (long double)m[0] * dx + (long double)m[4] * dy;
+            d[k][1] = (long double)m[1] * dx + (long double)m[5] * dy;
+            d[k][2] = (long double)m[3] * dx + (long double)m[7] * dy;
+          }
+          a = 0.5L * c.W * (d[0][0] * cw - cx * d[0][2]) / (cw * cw);
+          b = 0.5L * c.W * (d[1][0] * cw - cx * d[1][2]) / (cw * cw);
+          cc = -0.5L * c.H * (d[0][1] * cw - cy * d[0][2]) / (cw * cw);
+          dd = -0.5L * c.H * (d[1][1] * cw - cy * d[1][2]) / (cw * cw);
+        };
+        long double a, b, cc, dd;
+        jac(a, b, cc, dd);
+        const long double det = a * dd - b * cc;
+        const long double rx = px + 0.5L - X, ry = py + 0.5L - Y;
+        // The residual in pixels, and the derivative (the inverse Jacobian) against the shader's.
+        worst_point = std::max(worst_point, std::hypot(rx, ry));
+        const long double inv[4] = {dd / det, -cc / det, -b / det, a / det};  // d(x, y)/dX, then d(x, y)/dY
+        const long double ext = std::max(std::abs(inv[0]) + std::abs(inv[2]), std::abs(inv[1]) + std::abs(inv[3]));
+        ++compared;
+        if (std::abs(P[0]) < 1e-4L * (std::abs(inv[0]) + std::abs(inv[2]))) ++on_zero_line;
+        EXPECT_TRUE(std::isfinite(std::hypot(rx, ry))) << "case " << int(&c - cases) << " pixel " << px << ", " << py;
+        for (int k = 0; k < 4; ++k) {
+          const long double err = std::abs(inv[k] - q.d[size_t(k)]) / ext;
+          EXPECT_TRUE(std::isfinite(err)) << "case " << int(&c - cases) << " pixel " << px << ", " << py << " d" << k;
+          if (err > worst_d) {
+            worst_d = err;
+            std::snprintf(where, sizeof where, "case %d pixel (%u, %u) d%d: shader %.9g, exact %.9Lg (extent %.3Lg)", int(&c - cases), px, py, k,
+                          double(q.d[size_t(k)]), inv[k], ext);
+          }
+        }
+      }
+    // Every case is in front of the camera over most of the frame: a map that marks the pixels behind it
+    // (or none visible) compares nothing and fails here.
+    EXPECT_GE(compared, 300u) << "case " << int(&c - cases);
+    if (&c == &cases[5]) EXPECT_GE(on_zero_line, 20u) << "pixel centres within 1e-4 pixels of the x row's zero line";
+    std::printf("[ card map ] case %d: %zu pixels compared, %zu on the x row's zero line\n", int(&c - cases), compared, on_zero_line);
+  }
+  std::printf("[ card map ] largest point error %.3Lg pixels, largest derivative error %.3Lg of a pixel's extent (%s)\n", worst_point, worst_d,
+              where);
+  EXPECT_TRUE(worst_point <= 1e-9L);  // written so that a NaN fails
+  EXPECT_TRUE(worst_d <= 1e-6L);
+  // Edge-on: the plane holds the eye (its y axis along the view's z, through (0, 0, -4)).
+  const M edge_plane = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -4, 1};
+  const std::array<float, 16> edge = floats(mul(perspective(0.8, 16.0 / 9, 0.1, 100), edge_plane));
+  const float id[6] = {1, 0, 0, 1, 0, 0};
+  const t1::CardGlyphMap z = t1::card_glyph_map(edge.data(), id, 640, 360);
+  for (const auto& row : z)
+    for (int k = 0; k < 10; ++k) EXPECT_EQ(row[size_t(k)], 0.0f);
+}
+
+// K6.h: the card data of a path (slug.h): every curve monotone in y, the outline's area kept by the cut
+// at each extremum (the signed area of a quadratic, the integral of x y' over t, by Simpson's rule, exact
+// for its cubic integrand), and every curve that is not a horizontal line listed in each band whose
+// heights it meets. A circle of four cubics and an S of quadratics whose y turns inside each.
+TEST(Tier1CardData, EveryCurveIsMonotoneInYAndTheAreaAndBandsHold) {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> pts;
+  const double k = 0.5522847498;
+  auto pt = [&](double x, double y) { pts.push_back(x), pts.push_back(y); };
+  verbs = {0, 3, 3, 3, 3, 4};
+  pt(1, 0);
+  pt(1, k), pt(k, 1), pt(0, 1);
+  pt(-k, 1), pt(-1, k), pt(-1, 0);
+  pt(-1, -k), pt(-k, -1), pt(0, -1);
+  pt(k, -1), pt(1, -k), pt(1, 0);
+  // The S: quadratics whose control points overshoot in y.
+  verbs.insert(verbs.end(), {0, 2, 2, 1, 2, 2, 4});
+  pt(3, 0);
+  pt(4, -0.7), pt(5, 0.3);
+  pt(6, 1.6), pt(5, 2.2);
+  pt(4.6, 2.4);
+  pt(5.4, 1.0), pt(4.2, 0.6);
+  pt(3.1, 0.2), pt(3, 0);
+  auto area = [](double x1, double y1, double x2, double y2, double x3, double y3) {
+    auto f = [&](double t) {
+      const double u = 1 - t;
+      const double x = u * u * x1 + 2 * u * t * x2 + t * t * x3, dy = 2 * u * (y2 - y1) + 2 * t * (y3 - y2);
+      return x * dy;
+    };
+    return (f(0) + 4 * f(0.5) + f(1)) / 6;
+  };
+  // The area before the cut: the same outline, its cubics cut as build_slug cuts them, is not at hand,
+  // so the reference is the outline's own: the circle's four cubics and the S's quadratics and line,
+  // by the cubic's x y' (degree 5) on 64 Simpson panels.
+  double want = 0;
+  {
+    size_t at = 0;
+    double cx = 0, cy = 0;
+    for (std::uint8_t v : verbs) {
+      if (v == 0) cx = pts[at], cy = pts[at + 1], at += 2;
+      else if (v == 1) want += area(cx, cy, (cx + pts[at]) / 2, (cy + pts[at + 1]) / 2, pts[at], pts[at + 1]), cx = pts[at], cy = pts[at + 1], at += 2;
+      else if (v == 2) want += area(cx, cy, pts[at], pts[at + 1], pts[at + 2], pts[at + 3]), cx = pts[at + 2], cy = pts[at + 3], at += 4;
+      else if (v == 3) {
+        const double p[4][2] = {{cx, cy}, {pts[at], pts[at + 1]}, {pts[at + 2], pts[at + 3]}, {pts[at + 4], pts[at + 5]}};
+        auto g = [&](double t) {
+          const double u = 1 - t;
+          const double x = u * u * u * p[0][0] + 3 * u * u * t * p[1][0] + 3 * u * t * t * p[2][0] + t * t * t * p[3][0];
+          const double dy = 3 * u * u * (p[1][1] - p[0][1]) + 6 * u * t * (p[2][1] - p[1][1]) + 3 * t * t * (p[3][1] - p[2][1]);
+          return x * dy;
+        };
+        double s = 0;
+        const int n = 64;
+        for (int i = 0; i < n; ++i) s += (g(double(i) / n) + 4 * g((i + 0.5) / n) + g(double(i + 1) / n)) / 6 / n;
+        want += s;
+        cx = p[3][0], cy = p[3][1], at += 6;
+      }
+    }
+  }
+  const t1::SlugShape s = t1::build_slug(verbs, pts, 1e-6);
+  ASSERT_FALSE(s.empty());
+  double got = 0;
+  for (uint32_t i = 0; i < s.curve_count(); ++i) {
+    const float* c = &s.curves[size_t(i) * 8];
+    EXPECT_TRUE((c[1] <= c[3] && c[3] <= c[5]) || (c[1] >= c[3] && c[3] >= c[5])) << "curve " << i << ": y " << c[1] << ", " << c[3] << ", " << c[5];
+    got += area(c[0], c[1], c[2], c[3], c[4], c[5]);
+  }
+  EXPECT_NEAR(got, want, 1e-5) << "the outline's signed area";
+  // Bands: band j spans [y0 + j h, y0 + (j + 1) h]; index = y scale + offset agrees with it.
+  ASSERT_GE(s.bands, 1u);
+  for (uint32_t j = 0; j < s.bands; ++j) {
+    const double lo = s.band[2] + double(j) * s.band[3], hi = lo + s.band[3];
+    EXPECT_EQ(int(std::floor((lo + hi) / 2 * s.band[0] + s.band[1])), int(j));
+    const uint32_t count = s.words[size_t(j) * 2], offset = s.words[size_t(j) * 2 + 1];
+    std::vector<uint32_t> list(s.words.begin() + offset, s.words.begin() + offset + count);
+    for (uint32_t i = 0; i < s.curve_count(); ++i) {
+      const float* c = &s.curves[size_t(i) * 8];
+      const double y0 = std::min(c[1], c[5]), y1 = std::max(c[1], c[5]);
+      if (c[1] == c[3] && c[3] == c[5]) continue;
+      if (y1 > lo && y0 < hi) EXPECT_NE(std::find(list.begin(), list.end(), i), list.end()) << "curve " << i << " in band " << j;
+    }
+    for (size_t q = 1; q < list.size(); ++q) {
+      const float* a = &s.curves[size_t(list[q - 1]) * 8];
+      const float* b = &s.curves[size_t(list[q]) * 8];
+      EXPECT_GE(std::max({a[0], a[2], a[4]}), std::max({b[0], b[2], b[4]})) << "band " << j << " by descending largest x";
+    }
+  }
+}
+
+// K6.h: the snap (tier1_card.slang's kCardCoverageSnap, 2^-14) is wider than what cardCoverage's
+// rounding can leave where the exact coverage is 0 or 1. There every curve near the pixel lies left of its
+// footprint P (adding nothing) or right of it, adding P's area below its end heights, f(y3) - f(y1), each
+// end by one vector expression (footArea), so a height shared by two joined curves, or a band's edge,
+// gives the same bits at both; the shader adds the ends to a compensated sum (cardTwoSum). In exact
+// arithmetic they cancel to 0, or to the full area. The compensated sum's error (Ogita, Rump and Oishi's
+// Sum2: at most u |sum| + gamma(m - 1)^2 sum |p_i| for m terms, u = 2^-24, here each |p_i| <= the area)
+// is at most about m^3 u^2 of the area, below a quarter of the snap for m <= 1600 terms, 800 curves a
+// strip. Here, in float32 as the shader computes: random closed contours right of P (heights in and
+// beyond the strip, clamped to it) of up to 800 curves, on footprints from square to 1:3000 thin, sum
+// to under a quarter of the snap; with a contour around P added, to within a quarter of it of P's area
+// in the strip. The
+// plain sum of the curves' differences is printed beside it.
+namespace {
+float foot_area(float y, float m, float wmax, float k, float total) {  // tier1_card.slang's footArea, one lane
+  const float s = std::clamp(y + 0.5f, 0.0f, 1.0f), h = std::min(s, 1.0f - s), r = 0.5f - m;
+  const float base = h <= r ? k * h * h : wmax * (r * 0.5f + (h - r));
+  return s <= 0.5f ? base : total - base;
+}
+void two_sum(float& s, float& e, float t) {  // tier1_depth.slang's cardTwoSum
+  const volatile float n = s + t;
+  const volatile float bv = n - s;
+  const float err = (s - (n - bv)) + (t - bv);
+  s = n;
+  e = e + err;
+}
+}  // namespace
+
+TEST(Tier1CardCoverage, ARightOfThePixelSumsToZeroOrTheFullAreaWithinAQuarterOfTheSnap) {
+  constexpr float kSnap = 1.0f / 16384.0f;
+  std::mt19937_64 rng(20261210);
+  std::uniform_real_distribution<float> U(0.0f, 1.0f);
+  double worst_zero = 0, worst_full = 0, worst_plain = 0;
+  for (const int n : {8, 64, 256, 800}) {
+    for (int trial = 0; trial < 400; ++trial) {
+      // A footprint: a, b its sides normalized as cardCoverage normalizes them (extent 1 on both axes).
+      const float aspect = trial % 4 == 0 ? 3000.0f : trial % 4 == 1 ? 300.0f : 1.0f + 3 * U(rng);
+      const float ay = (U(rng) - 0.5f) / aspect, by = 1.0f - std::abs(ay);
+      const float ax = 1.0f - std::abs(U(rng) - 0.5f) / aspect, bx = (U(rng) - 0.5f) / aspect;
+      const float det = ax * by - ay * bx, adet = std::abs(det);
+      const float m = std::abs(std::abs(ay) - std::abs(by)) * 0.5f, wmax = adet / (0.5f + m), r = 0.5f - m;
+      const float kk = r > 0 ? wmax / (2 * r) : 0;
+      // A strip [lo, hi] (a band's part of P, or all of it) and closed contours of n curves in all.
+      const float lo = trial % 3 == 0 ? -0.5f : -0.5f + 0.5f * U(rng), hi = trial % 3 == 0 ? 0.5f : lo + (0.5f - lo) * U(rng);
+      std::vector<float> f;  // the ends' areas, in the order the curves are walked: f(y3), f(y1) a curve
+      int left = n;
+      while (left > 0) {
+        const int len = std::min(left, 2 + int(U(rng) * 40));
+        std::vector<float> ys(static_cast<size_t>(len), 0.0f);
+        for (float& y : ys) y = (U(rng) - 0.5f) * 3.0f;
+        for (int i = 0; i < len; ++i) {
+          const float y1 = ys[size_t(i)], y3 = ys[size_t((i + 1) % len)];
+          f.push_back(foot_area(std::clamp(y3, lo, hi), m, wmax, kk, adet));
+          f.push_back(foot_area(std::clamp(y1, lo, hi), m, wmax, kk, adet));
+        }
+        left -= len;
+      }
+      // The walk visits curves in a band's order (by their largest x), not along the contour.
+      std::vector<size_t> order(f.size() / 2);
+      for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+      std::shuffle(order.begin(), order.end(), rng);
+      float s = 0, e = 0, plain = 0;
+      for (size_t i : order) {
+        two_sum(s, e, f[2 * i]);
+        two_sum(s, e, -f[2 * i + 1]);
+        plain += f[2 * i] - f[2 * i + 1];
+      }
+      worst_zero = std::max(worst_zero, double(std::abs(s + e)) / adet);
+      worst_plain = std::max(worst_plain, double(std::abs(plain)) / adet);
+      // A contour around P: one curve right of P from below the strip to above it, one left of it back.
+      const float up = foot_area(hi, m, wmax, kk, adet) - foot_area(lo, m, wmax, kk, adet);
+      const float fu = foot_area(std::clamp(2.0f, lo, hi), m, wmax, kk, adet), fd = foot_area(std::clamp(-2.0f, lo, hi), m, wmax, kk, adet);
+      float s2 = 0, e2 = 0;
+      for (size_t k = 0; k < order.size(); ++k) {
+        if (k == order.size() / 2) two_sum(s2, e2, fu), two_sum(s2, e2, -fd);
+        two_sum(s2, e2, f[2 * order[k]]);
+        two_sum(s2, e2, -f[2 * order[k] + 1]);
+      }
+      worst_full = std::max(worst_full, std::abs(double(s2 + e2) - double(up)) / adet);
+    }
+  }
+  std::printf("[ card coverage ] right of P, up to 800 curves: |compensated sum| %.3g of the area where it is 0, %.3g off where it "
+              "is full; the plain sum of differences %.3g (snap %.3g)\n",
+              worst_zero, worst_full, worst_plain, double(kSnap));
+  EXPECT_LE(worst_zero, kSnap / 4);
+  EXPECT_LE(worst_full, kSnap / 4);
 }

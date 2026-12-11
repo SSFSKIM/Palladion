@@ -312,7 +312,9 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   // With the entity buffer, a frame reuses the previous one's only when their snapshots are
   // equal, entity ids included: the frame key leaves the ids out (they are non_semantic).
   std::vector<std::uint8_t> previous_snapshot;
-  std::map<ir::Hash, std::int64_t> first_of;  // frame key -> its first frame here
+  // Frame key -> its first frame here, kept only when a frame may repeat a non-adjacent one.
+  const bool may_repeat = o.reuse && o.repeat && !o.entity;
+  std::map<ir::Hash, std::int64_t> first_of;
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
@@ -325,7 +327,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       if (o.reuse && have_previous && *key == previous && !previous_repeat &&
           (!o.entity || *snap == previous_snapshot)) {
         pending.push_back({f, *key, rkey, FrameSource::Reused, std::nullopt, {}, std::nullopt, -1});
-      } else if (auto it = first_of.find(*key); o.reuse && o.repeat && !o.entity && it != first_of.end()) {
+      } else if (auto it = may_repeat ? first_of.find(*key) : first_of.end(); it != first_of.end()) {
         pending.push_back({f, *key, rkey, FrameSource::Reused, std::nullopt, {}, std::nullopt, it->second});
         repeat = true;
       } else {
@@ -341,7 +343,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
           ++in_flight;
           pending.push_back({f, *key, rkey, FrameSource::Rendered, t, {}, std::nullopt, -1});
         }
-        first_of.emplace(*key, f);
+        if (may_repeat) first_of.emplace(*key, f);
       }
       previous = *key;
       previous_repeat = repeat;

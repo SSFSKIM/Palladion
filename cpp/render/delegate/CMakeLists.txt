@@ -9,7 +9,7 @@ pld_library(pld_render_delegate
   DEPS zstd::libzstd_static)
 
 pld_test(pld_render_delegate_test SOURCES tests/delegate_test.cpp tests/frame_cache_test.cpp
-  DEPS pld_render_delegate pld_ir_build)
+  DEPS pld_render_delegate pld_ir_build zstd::libzstd_static)
 target_include_directories(pld_render_delegate_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 # The delegate on every backend this host has, under its validation: a package built from a

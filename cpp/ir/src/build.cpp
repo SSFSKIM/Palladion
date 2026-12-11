@@ -258,6 +258,35 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
+  // What the layout stage places (C3 V8): a node that states avoid, and a container a declared
+  // pose with sets lays out. The evaluator places a node without the stage's rows by its own
+  // transform alone, so a package closed without the stage would draw them in the wrong place and
+  // say nothing. Whether the stage ran is all this checks; what it wrote is the stage's.
+  if (!laid_out) {
+    std::vector<const char*> why(nodes.size(), nullptr);
+    for (const auto& p : package_->composition->layout_poses)
+      if (p && !p->sets.empty() && p->node < nodes.size()) why[p->node] = "a declared pose with sets lays it out";
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (nodes[i]->avoid) why[i] = "it states avoid";
+    std::uint32_t at = 0, owed = 0;
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (why[i] && owed++ == 0) at = i;
+    if (owed) {
+      const schema::NodeT& n = *nodes[at];
+      Diagnostic& diag = diagnostics.add(
+          code("PACKAGE_INVALID"),
+          "node " + std::to_string(at) + " is placed by the layout stage (" + why[at] + ")" +
+              (owed > 1 ? ", as are " + std::to_string(owed - 1) + " more" : "") +
+              ": no stage of this build laid the scene out, and the layout stage (jobs::layout_stage) places "
+              "every such node");
+      diag.node_id = n.id;
+      if (n.provenance) {
+        diag.file = n.provenance->file;
+        diag.line = n.provenance->line;
+      }
+      return std::nullopt;
+    }
+  }
   // A deferred choice (validate_stage's list, which bake_stage empties once it has checked it)
   // still here was never checked: a constant choice that selects no item would draw nothing.
   if (!deferred_choices.empty()) {
@@ -307,9 +336,10 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
       diagnostics);
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
+  const bool generated = eval::check_generated(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8; morphs bake after springs).
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && springs;
+  return expressions && tracks && resources && narrations && generated && springs;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

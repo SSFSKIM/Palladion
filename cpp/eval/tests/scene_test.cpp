@@ -1799,6 +1799,12 @@ std::vector<std::uint8_t> rich_snapshot(Package& s, std::unique_ptr<Built>& b, s
   s.tween(shape, P::Translation, all, constant({0, 0, 0}), constant({1, 0, 0}));
   const E t = s.b.param(0);
   s.curve(0, t, t * t, -1, 1);
+  // A draw under the 2D camera's view group: it carries Draw2D.scene_map.
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+  const auto framed = s.path(view, unit_square());
+  s.base(framed, P::Translation, constant({0.5, 0, 0}));
   s.pkg->composition->background = std::make_unique<S::Vec3>(0.1, 0.2, 0.3);
   b = build(s);
   if (!b) return {};

@@ -322,21 +322,65 @@ void each_part_root(const S::Composition& comp, F&& visit) {
 /// part, or through what that value reads, since a read carries the binding times of what it
 /// reads, by channel (reads.h). Nothing when the expression graph or a read is malformed:
 /// validate_expressions reports that.
-std::optional<std::vector<std::uint8_t>> parts_with_runtime_input(const S::ScenePackage& pkg,
-                                                                 const S::Composition& comp) {
-  const Graph graph = from_schema(comp.expr());
+struct RuntimeParts {
+  std::vector<std::uint8_t> parts;
+  Graph graph;
+  std::vector<NodeFacts> facts;  // through reads
+};
+std::optional<RuntimeParts> parts_with_runtime_input(const S::ScenePackage& pkg, const S::Composition& comp) {
+  RuntimeParts out;
+  out.graph = from_schema(comp.expr());
   std::string error;
   const std::vector<NodeFacts> own =
-      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
-  if (own.empty() && !graph.nodes.empty()) return std::nullopt;
+      validate(out.graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (own.empty() && !out.graph.nodes.empty()) return std::nullopt;
   ir::Diagnostics unreported;
-  const auto facts = facts_through_reads(pkg, graph, own, unreported);
+  auto facts = facts_through_reads(pkg, out.graph, own, unreported);
   if (!facts) return std::nullopt;
-  std::vector<std::uint8_t> out(comp.nodes()->size(), 0);
+  out.facts = std::move(*facts);
+  out.parts.assign(comp.nodes()->size(), 0);
   each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t o) {
     // Not kNone, and in range (validate_expressions' to report otherwise).
-    if (o < facts->size() && (*facts)[o].has_runtime_input) out[node] |= part;
+    if (o < out.facts.size() && out.facts[o].has_runtime_input) out.parts[node] |= part;
   });
+  return out;
+}
+
+/// The name of the first runtime input that an expression of node `x`'s linear part (Scale,
+/// Angle, Rotation: what changes a stretch, not Translation) names itself, not through a read.
+std::optional<std::string> linear_input(const S::ScenePackage& pkg, const S::Composition& comp, const Graph& g,
+                                        std::uint32_t x) {
+  auto linear = [](S::PropertyId p) {
+    return p == S::PropertyId::Scale || p == S::PropertyId::Angle || p == S::PropertyId::Rotation;
+  };
+  std::optional<std::string> out;
+  auto search = [&](std::uint32_t root) {
+    if (out || root >= g.nodes.size()) return;
+    std::vector<std::uint32_t> stack{root};
+    std::vector<char> seen(g.nodes.size(), 0);
+    while (!stack.empty()) {
+      const std::uint32_t e = stack.back();
+      stack.pop_back();
+      if (seen[e]) continue;
+      seen[e] = 1;
+      if (g.nodes[e].op == ExprOp::RuntimeInput) {
+        const std::uint32_t slot = g.nodes[e].index;
+        if (slot < pkg.runtime_inputs()->size() && pkg.runtime_inputs()->Get(slot)->name())
+          out = pkg.runtime_inputs()->Get(slot)->name()->str();
+        return;
+      }
+      for (std::uint32_t o : g.nodes[e].operands()) stack.push_back(o);
+    }
+  };
+  if (const auto* props = comp.nodes()->Get(x)->properties())
+    for (const S::Property* p : *props)
+      if (linear(p->id()) && p->value_type() == S::Value::ExprRef)
+        if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+          for (std::uint32_t o : *outputs) search(o);
+  if (const auto* tracks = comp.tracks())
+    for (const S::Track* tr : *tracks)
+      if (tr->node() == x && linear(tr->property()) && tr->clips())
+        for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, search);
   return out;
 }
 
@@ -366,6 +410,45 @@ struct Instant {
   bool steps = true;  // with the steps at `frame` applied (state 2); false, its left limit (state 1)
   bool every() const { return frame == std::numeric_limits<std::int64_t>::max(); }
 };
+
+/// Where what the bake takes of bake root `root` (bake_roots: 0 the source, 1 the target, 2 the
+/// morph's parent) stops reaching up: the camera's view group (C3 AD4) for the parent and for an
+/// endpoint whose points are known not to read its world transform, when it is the group or lies
+/// under it, since the bake takes them in the group's coordinates (take_endpoint); kWorldFrame,
+/// its whole chain, otherwise. Points known to be an endpoint's own: a path resource, a sampled
+/// function, an expression path, a morph's bake, text, an equation, a glyph (static_path.cpp's
+/// Geometry case: of the world transform, only a curve's sampling reads it). A curve's sampling
+/// follows its drawn stretch, the camera's included (scene.cpp run_geometry, the view group's
+/// named exception), and a source not listed may too. (A curve is what reads.h point_frames
+/// places at kWorldFrame; the list is that classification's complement, closed against a source
+/// appended to PathSource.)
+/// A root or a parent the package does not hold: kWorldFrame, for the caller's own check to report.
+std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::size_t k) {
+  const std::uint32_t g = comp.view_group();
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  if (g == kWorldFrame || root >= count) return kWorldFrame;
+  bool under = false;
+  // Bounded: parents precede their children (a parent not lower than its child ends the walk;
+  // facts_through_reads refuses it).
+  for (std::int64_t x = root; x >= 0 && x < std::int64_t(count) && !under;) {
+    under = std::uint32_t(x) == g;
+    const std::int32_t p = comp.nodes()->Get(std::uint32_t(x))->parent();
+    x = p < x ? p : -1;
+  }
+  if (!under) return kWorldFrame;
+  if (k >= 2) return g;
+  const S::Node& n = *comp.nodes()->Get(root);
+  if (n.kind_as_Text() || n.kind_as_Equation() || n.kind_as_Glyph()) return g;
+  const S::Path2D* path = n.kind_as_Path2D();
+  if (!path) return kWorldFrame;
+  switch (path->source_type()) {
+    case S::PathSource::PathResource:
+    case S::PathSource::SampledCurve:
+    case S::PathSource::ExprPath:
+    case S::PathSource::Morph: return g;
+    default: return kWorldFrame;
+  }
+}
 
 /// What a node's evaluated state depends on at an instant and state: the nodes a walk over
 /// (node, instant, state) visits, by the rules below. They may count more than evaluation
@@ -403,6 +486,8 @@ class SampleReach {
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
     // Without reads a node depends on its ancestors at every instant; not solved (a wire
     // form), no clip has an instant.
+    if (comp != nullptr && comp->nodes() != nullptr)
+      for (const S::Node* n : *comp->nodes()) out.parents_.push_back(n->parent());
     if (reads == nullptr || reads->size() == 0 || solved == nullptr || comp->nodes() == nullptr) return out;
 
     const auto* nodes = comp->nodes();
@@ -413,7 +498,12 @@ class SampleReach {
     // its whole chain, as it did before frames (a frameless package's reach is unchanged).
     const bool framed = std::any_of(reads->begin(), reads->end(), [](const S::Read* r) { return r->frame() != kWorldFrame; });
     const std::vector<std::uint32_t> placed = point_frames(*comp, false);
-    const std::vector<std::uint32_t> warped = framed ? point_frames(*comp) : std::vector<std::uint32_t>(count, kWorldFrame);
+    // Under the view group a warp captures below it (warp_frames) whether or not a read names a
+    // frame: the evaluator takes it there (captures.cpp embedding_frame).
+    std::vector<std::uint32_t> warped = point_frames(*comp);
+    if (!framed)
+      for (std::uint32_t& f : warped)
+        if (f != comp->view_group() || f == kWorldFrame) f = kWorldFrame;
     out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
@@ -503,15 +593,32 @@ class SampleReach {
     return out;
   }
 
-  /// What `node` depends on at `at`: sorted, without `node`. Null, with NodeReach's
-  /// PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
-  const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d) {
+  /// What `node` depends on at `at`: sorted, without `node`. Its ancestors only strictly below
+  /// `stop` (an ancestor-or-self of it, or kWorldFrame), as a read in that frame reaches them,
+  /// nothing of its own place where it is `stop`; what reads reach, whole. Null, with
+  /// NodeReach's PACKAGE_INVALID, for a node the package does not hold: what asked is refused.
+  /// Asked about every instant (an unsolved package), the whole of NodeReach's, whatever `stop`.
+  const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d,
+                                       std::uint32_t stop = kWorldFrame) {
+    if (nodes_.empty() && !at.every() && stop != kWorldFrame && node < parents_.size()) {
+      // A solved package without reads: a node depends on its ancestors alone, here those
+      // strictly below `stop` (none where it is `stop`).
+      const State from{node, at.frame, at.steps, stop};
+      if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
+      std::vector<std::uint32_t> out;
+      for (std::int64_t p = node == stop ? -1 : parents_[node]; p >= 0 && std::uint32_t(p) != stop &&
+                                                                 p < std::int64_t(parents_.size());
+           p = parents_[std::size_t(p)])
+        out.push_back(std::uint32_t(p));
+      std::sort(out.begin(), out.end());
+      return &cache_.emplace(from, std::move(out)).first->second;
+    }
     if (nodes_.empty() || at.every() || node >= nodes_.size()) {
       auto it = every_.find(node);
       if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
       return it->second ? &*it->second : nullptr;
     }
-    const State from{node, at.frame, at.steps, kWorldFrame};
+    const State from{node, at.frame, at.steps, stop};
     if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
     // Each state once: the walk is bounded by the states there are, and it costs what it
     // visits, nothing the size of the scene.
@@ -579,7 +686,8 @@ class SampleReach {
   using State = std::tuple<std::uint32_t, std::int64_t, bool, std::uint32_t>;  // node, frame, steps applied, stop
 
   NodeReach all_;
-  std::vector<Node> nodes_;  // empty: every query is about every instant
+  std::vector<std::int32_t> parents_;  // each node's, for a package without reads
+  std::vector<Node> nodes_;  // empty: every query is about every instant, or the package has no reads
   std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> every_;
   std::map<State, std::vector<std::uint32_t>> cache_;
 };
@@ -594,9 +702,11 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
   if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
   // A package whose expressions or reads do not validate is validate_expressions' to refuse,
   // after this stage: nothing is said of it here.
-  const std::optional<std::vector<std::uint8_t>> parts = parts_with_runtime_input(pkg, comp);
-  if (!parts) return true;
+  const std::optional<RuntimeParts> runtime = parts_with_runtime_input(pkg, comp);
+  if (!runtime) return true;
+  const std::vector<std::uint8_t>* parts = &runtime->parts;
   bool ok = true;
+  const std::uint32_t group = comp.view_group();
   for (std::uint32_t node : morphs) {
     const auto roots = bake_roots(comp, node);
     bool found = false;
@@ -608,10 +718,44 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
       const bool held_morph = k < 2 && roots[k] >= 0 && morph_of(*comp.nodes()->Get(std::uint32_t(roots[k])));
       std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
       if (held_morph) held |= kPartProgress;
+      const bool stop = roots[k] >= 0 && bake_stop(comp, std::uint32_t(roots[k]), k) != kWorldFrame;
+      bool past_group = false;  // at the view group or above it
       for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
+        if (std::uint32_t(x) == group) {
+          if (stop) break;  // the camera's transform is not baked
+          past_group = true;
+        }
         const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
         held = kPartTransform;
         if (!hit) continue;
+        // Nothing below the camera reaches the endpoint, which is a ParametricCurve whose own
+        // function is constant: what the input reaches is its sampling, at the scale the camera
+        // gives it, and the same function sampled at build has points of its own.
+        if (past_group && k < 2) {
+          const S::Path2D* path = comp.nodes()->Get(std::uint32_t(roots[k]))->kind_as_Path2D();
+          const S::ParametricCurve* c = path ? path->source_as_ParametricCurve() : nullptr;
+          // Constant, and of nothing but itself: a function reading another node is not one the
+          // SDK samples at construction (functions.py), so the remedy would not hold for it.
+          auto fixed = [&](std::uint32_t o) {
+            if (o >= runtime->facts.size()) return false;
+            const NodeFacts& f = runtime->facts[o];
+            return !f.has_time && !f.has_runtime_input && !f.has_read;
+          };
+          const std::optional<std::string> input =
+              c && c->z() == kNone && fixed(c->x()) && fixed(c->y())
+                  ? linear_input(pkg, comp, runtime->graph, std::uint32_t(x))
+                  : std::nullopt;
+          if (input) {
+            ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
+                        name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
+                            name_of(comp, std::uint32_t(roots[k])) + ", a ParametricCurve under the camera's group " +
+                            name_of(comp, group) + ", is sampled at the scale the camera's transform gives it, and " +
+                            "runtime input '" + *input + "' enters that transform. Morph the same function sampled at " +
+                            "build (a SampledCurve) in its place: its points do not follow the camera's transform.");
+            found = true;
+            continue;
+          }
+        }
         const char* what = hit & kPartPoints     ? "points"
                            : hit & kPartStyle    ? "style"
                            : hit & kPartProgress ? "progress (a held morph's points and style)"
@@ -836,10 +980,14 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
       start = {solved->Get(interval)->start(), true};
       end = {solved->Get(interval)->end(), false};
     }
-    const std::pair<std::int64_t, Instant> asks[] = {{roots[0], start}, {roots[1], end}, {roots[2], start}, {roots[2], end}};
-    for (const auto& [root, at] : asks) {
+    // Each up to where the bake stops reaching (bake_stop: the view group's coordinates).
+    const std::tuple<std::int64_t, Instant, std::size_t> asks[] = {
+        {roots[0], start, 0}, {roots[1], end, 1}, {roots[2], start, 2}, {roots[2], end, 2}};
+    for (const auto& [root, at, which] : asks) {
       if (root < 0) continue;  // a root node has no parent
-      const auto* reached = reach->of(std::uint32_t(root), at, d);
+      // A parent that is the view group: the bake takes it as the identity, nothing of it.
+      if (which == 2 && bake_stop(*comp, std::uint32_t(root), 2) == std::uint32_t(root)) continue;
+      const auto* reached = reach->of(std::uint32_t(root), at, d, bake_stop(*comp, std::uint32_t(root), which));
       if (!reached) return std::nullopt;  // an endpoint the package does not hold
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
       for (std::uint32_t x : *reached)
@@ -927,15 +1075,28 @@ std::int32_t card_of(const S::Composition& comp, std::uint32_t i) {
   return nodes->Get(i)->embedding() == S::Embedding::PlanarInWorld ? std::int32_t(i) : -1;
 }
 
-/// The 2D affine the renderer draws node `i`'s points through (frame_snapshot.cpp): the 2D
-/// part of its world transform on the screen; on a card, of the local transforms from just
-/// below the card's root `card` down to `i`. The identity for `i` < 0 and for the card's root.
+/// The 2D camera's view group (Composition.view_group) if node `i` is it or lies below it, else
+/// -1 (a root's parent, `i` < 0, lies below nothing). The group is Screen content outside any
+/// in-world card (validate.cpp check_view_group).
+std::int32_t view_frame(const S::Composition& comp, std::int32_t i) {
+  const std::uint32_t g = comp.view_group();
+  if (g == kWorldFrame) return -1;
+  for (; i >= 0; i = comp.nodes()->Get(std::uint32_t(i))->parent())
+    if (std::uint32_t(i) == g) return std::int32_t(g);
+  return -1;
+}
+
+/// The 2D affine node `i`'s points are taken through: the 2D part of the product of the local
+/// transforms from just below `frame` down to `i`, `frame` an in-world card's root (the affine the
+/// renderer draws the card's content with, frame_snapshot.cpp) or the view group (the content's
+/// scene coordinates, which Manim aligns in, without the camera's transform: C3 AD4); of its world
+/// transform where `frame` < 0. The identity for `i` < 0 and for `frame` itself.
 std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedScene& scene, std::int32_t i,
-                                   std::int32_t card) {
+                                   std::int32_t frame) {
   if (i < 0) return {1, 0, 0, 1, 0, 0};
-  if (card < 0) return affine2(scene.nodes[std::size_t(i)].world);
+  if (frame < 0) return affine2(scene.nodes[std::size_t(i)].world);
   Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  for (std::int32_t j = i; j != card; j = comp.nodes()->Get(std::uint32_t(j))->parent())
+  for (std::int32_t j = i; j != frame; j = comp.nodes()->Get(std::uint32_t(j))->parent())
     m = multiply(scene.nodes[std::size_t(j)].local, m);
   return affine2(m);
 }
@@ -1032,7 +1193,14 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
   // 4x4: a parent turned out of the plane, or flattened along z, still draws by its 2D part.
   const std::int32_t parent = comp.nodes()->Get(node)->parent();
   const std::int32_t card = card_of(comp, node), from = card_of(comp, x);
-  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from);
+  // On the screen, below the camera's view group (C3 AD4): the endpoint and the morph's parent
+  // in the group's coordinates, so that no step of the bake reads the camera's transform. The
+  // validator holds a morph and its endpoints all under the group or none of them
+  // (check_view_group); where they are not, both are taken through their world transforms.
+  const std::int32_t view = from < 0 && card < 0 && view_frame(comp, std::int32_t(x)) == view_frame(comp, std::int32_t(node))
+                                ? view_frame(comp, std::int32_t(node))
+                                : -1;
+  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from >= 0 ? from : view);
   if (from != card) {
     // Drawn in another plane than the morph's: onto the morph's, where the two coincide.
     if (from < 0 || card < 0)
@@ -1069,7 +1237,7 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
          c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
   }
-  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card);
+  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card >= 0 ? card : view);
   const double det = b[0] * b[3] - b[1] * b[2];
   if (det == 0 || !std::isfinite(det))
     return invalid(d, comp, node,
@@ -1190,14 +1358,18 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       // in this state; and the morph's own node.
       const ir::Diagnostic* tie = nullptr;
       if (!ties.empty()) {
-        const auto* from_end = reach->of(s.node, s.at, d);
-        const auto* from_parent = parent >= 0 ? reach->of(std::uint32_t(parent), s.at, d) : nullptr;
-        if (!from_end || (parent >= 0 && !from_parent)) return std::nullopt;
+        // A parent that is the view group is taken as the identity: nothing of it is sampled.
+        const bool takes_parent =
+            parent >= 0 && bake_stop(comp, std::uint32_t(parent), 2) != std::uint32_t(parent);
+        const auto* from_end = reach->of(s.node, s.at, d, bake_stop(comp, s.node, s.end));
+        const auto* from_parent =
+            takes_parent ? reach->of(std::uint32_t(parent), s.at, d, bake_stop(comp, std::uint32_t(parent), 2)) : nullptr;
+        if (!from_end || (takes_parent && !from_parent)) return std::nullopt;
         auto in = [](const std::vector<std::uint32_t>* reached, std::uint32_t x) {
           return reached && std::binary_search(reached->begin(), reached->end(), x);
         };
         for (const auto& [x, diagnostic] : ties)
-          if (x == node || x == s.node || in(from_end, x) || (parent >= 0 && x == std::uint32_t(parent)) ||
+          if (x == node || x == s.node || in(from_end, x) || (takes_parent && x == std::uint32_t(parent)) ||
               in(from_parent, x)) {
             tie = diagnostic;
             break;

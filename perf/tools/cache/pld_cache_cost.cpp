@@ -5,10 +5,12 @@
 //   no-cache    every frame rendered and read back, no cache (the render job with --no-cache)
 //   cold        every frame rendered, read back, and written to an empty cache (workers), with
 //               no cache read (so no frame of a hold is served from an entry the pass just wrote)
-//   warm        every frame served from the warm cache
+//   warm        every frame served from the warm cache, with cache writes off (checked: nothing
+//               rendered, every frame a hit)
 // and, over the warm entries one at a time, a hit's parts: reading the file, decoding it, hashing
 // the pixels (the BLAKE3 a load does not recompute by default), and delivering them as the render
-// job does (writing the raw frame file). Also the entries' mean size and an entry's encode alone.
+// job does (writing the raw frame file); every requested frame's entry must read, decode and be
+// delivered, or the tool fails. Also the entries' mean size and an entry's encode alone.
 // Reuse of equal frame keys stays off, so every frame is work. One JSON object on stdout.
 //
 //   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] [--writers N,...]
@@ -39,6 +41,7 @@
 #include <tuple>
 #include <vector>
 
+#include "palladion/daemon/core/build_id.h"
 #include "palladion/render/delegate/delegate.h"
 #include "palladion/rhi/rhi.h"
 
@@ -122,8 +125,17 @@ int main(int argc, char** argv) {
   std::vector<std::int64_t> frames;
   for (std::int64_t f = 0; f < pkg->frame_count() && (limit == 0 || f < limit); ++f) frames.push_back(f);
   const double n = double(frames.size());
-  // This process's own epoch (FD6: a tool that renders in process keeps its own id and root).
-  const ir::Hash epoch = dl::render_epoch(ir::blake3(std::vector<std::uint8_t>{'c', 'o', 's', 't'}), dev->caps());
+  // This process's own epoch (FD6: a tool that renders in process keeps its own id, its image's,
+  // and its own root).
+  ir::Hash self;
+  try {
+    const palladion::daemon::BuildId id = palladion::daemon::build_id_of_self();
+    std::copy(id.begin(), id.end(), self.bytes.begin());
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "pld-cache-cost: no build id of its own: %s\n", e.what());
+    return 2;
+  }
+  const ir::Hash epoch = dl::render_epoch(self, dev->caps());
   std::string run_template = (fs::path(scratch) / "pld-cache-cost.XXXXXX").string();
   if (!::mkdtemp(run_template.data())) {
     std::fprintf(stderr, "pld-cache-cost: cannot make a directory under %s: %s\n", scratch.c_str(), std::strerror(errno));
@@ -140,13 +152,15 @@ int main(int argc, char** argv) {
     }
   } remove_run{run};
 
-  auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true, unsigned threads = 0) {
+  auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true, unsigned threads = 0,
+                  bool cache_write = true) {
     dl::RenderOptions o;
     o.cache_writers = threads;
     o.reuse = false;
     o.epoch = epoch;
     o.cache = c;
     o.cache_read = cache_read;
+    o.cache_write = cache_write;
     std::uint64_t sink = 0;
     const auto t0 = Clock::now();
     const dl::RenderStats s = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
@@ -205,7 +219,21 @@ int main(int argc, char** argv) {
       first = false;
     }
   const int level = levels.front();
-  const auto [warm, s3] = pass(&cache, true);
+  // Every frame from the cache the first cold pass wrote, writing nothing.
+  double warm = 0;
+  dl::RenderStats s3;
+  try {
+    std::tie(warm, s3) = pass(&cache, true, true, 0, false);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "pld-cache-cost: the warm pass failed: %s\n", e.what());
+    return 1;
+  }
+  if (s3.rendered != 0 || s3.cached != frames.size() || s3.stored != 0) {
+    std::fprintf(stderr, "pld-cache-cost: the warm pass rendered %llu and served %llu of %zu frames from the cache "
+                 "(stored %llu): not every frame a hit\n", (unsigned long long)s3.rendered,
+                 (unsigned long long)s3.cached, frames.size(), (unsigned long long)s3.stored);
+    return 1;
+  }
 
   // A hit's parts, entry by entry, and an entry's encode alone.
   double read = 0, decode = 0, hash = 0, deliver = 0, encode = 0, bytes = 0;
@@ -215,23 +243,41 @@ int main(int argc, char** argv) {
   for (std::int64_t f : frames) {
     ir::Diagnostics dd;
     const auto snap = pkg->snapshot(f, delegate.shutter_steps(), dd);
-    const ir::Hash key = ir::render_key(*ir::frame_key(*snap), delegate.preset().key, epoch);
+    const auto fkey = snap ? ir::frame_key(*snap) : std::nullopt;
+    if (!fkey) {
+      std::fprintf(stderr, "pld-cache-cost: frame %lld has no snapshot or frame key\n", (long long)f);
+      return 1;
+    }
+    const ir::Hash key = ir::render_key(*fkey, delegate.preset().key, epoch);
     auto t = Clock::now();
     const std::vector<std::uint8_t> entry = read_file(cache.path_of(key));
     read += ms(Clock::now() - t);
-    if (entry.empty()) continue;
+    if (entry.empty()) {
+      std::fprintf(stderr, "pld-cache-cost: frame %lld's entry %s does not read\n", (long long)f,
+                   cache.path_of(key).c_str());
+      return 1;
+    }
     t = Clock::now();
     const auto px = dl::FrameCache::decode(entry, key, w, h);
     decode += ms(Clock::now() - t);
-    if (!px) continue;
+    if (!px) {
+      std::fprintf(stderr, "pld-cache-cost: frame %lld's entry %s does not decode\n", (long long)f,
+                   cache.path_of(key).c_str());
+      return 1;
+    }
     t = Clock::now();
     const ir::Hash digest = ir::blake3(*px);
     hash += ms(Clock::now() - t);
     (void)digest;
     t = Clock::now();
     std::string werr;
-    ir::write_file_atomic(raw, *px, werr);
+    const bool delivered = ir::write_file_atomic(raw, *px, werr);
     deliver += ms(Clock::now() - t);
+    if (!delivered) {
+      std::fprintf(stderr, "pld-cache-cost: delivering frame %lld to %s failed: %s\n", (long long)f, raw.c_str(),
+                   werr.c_str());
+      return 1;
+    }
     t = Clock::now();
     const auto again = cache.encode(key, w, h, *px, &entry_cost);
     encode += ms(Clock::now() - t);

@@ -102,7 +102,10 @@ def strip_build_outputs(d):
                 if not (d.get("_type") == "Node" and k == "id")
                 and not (d.get("_type") == "ScenePackage" and k in ("baked", "entities"))
                 and not (d.get("_type") == "ResourceEntry" and k == "hash")
-                and not (d.get("_type") == "PathResource" and k == "data")}
+                and not (d.get("_type") == "PathResource" and k == "data")
+                # The build stores every default (one encoding); the SDK writes no view group
+                # where the scene names none (package.fbs Composition.view_group).
+                and not (d.get("_type") == "Composition" and k == "view_group" and v == 0xFFFFFFFF)}
     if isinstance(d, list):
         return [strip_build_outputs(x) for x in d]
     return d

@@ -1,9 +1,9 @@
 """Structure: what the typesetting library reports about an equation or a text, without its outlines (C3 AD9).
 
 Per typeset item, in the typesetter's order: its ink box, its placed origin, its
-source byte range and syntax node, its glyph and font ids and whether it is a rule;
-and, for an equation, the syntax tree (parent, source range, kind). Lengths are in em,
-y up, origin at the left end of the first baseline, as the library's C interface has
+source byte range and syntax node, its glyph and font ids, whether it is a rule, its
+shape signature and whether its outline is a plain rectangle; and, for an equation,
+the syntax tree (parent, source range, kind). Lengths are in em, y up, origin at the left end of the first baseline, as the library's C interface has
 them. No outline reaches Python. A text has no syntax tree: its items are the shaped
 glyphs (a ligature is one item over its characters, and whitespace is none), each with
 the byte range of its cluster, and no node.
@@ -14,15 +14,12 @@ provider), for a math request and a text request alike. Structure is authoritati
 from whoever will typeset (AD9): for the in-process engine that is the typesetting
 library. The daemon's provider (`palladion.runner.measure.DaemonMeasure`) answers an
 equation's and a text's structure from `K9`'s `measure` (`from_measure` converts its reply);
-`TypesetToolProvider` asks the library's own tool (`pld-typeset-corpus`) the same
-question of the same library, for equations and texts, so the glyphs a typeset declares
-are the items the build will typeset. `RecordedStructure` stands in for tests.
-
-The tool's `items` mode gives all of it in one query (`all_items`, every item in the
-typesetter's order, and `syntax`), but for an item's shape signature (AD8), which is
-not given at all, so `Item.shape` is None (reported to the design session for K9's
-`measure`). An item whose source range the library does not know has `source` None,
-whatever its node and whether or not it draws.
+`TypesetToolProvider` asks `pld-measure`, the same job without the daemon
+(`palladion.client.tool`), and converts its reply the same way, so the two report the
+same items, shape signatures (AD8) and rectangle flags; the tool adds each item's glyph
+id and font. The glyphs a typeset declares are the items the build will typeset.
+`RecordedStructure` stands in for tests. An item whose source range the library does not
+know has `source` None, whatever its node and whether or not it draws.
 
 **The order** (`Structure.order`), an equation's: the items as TeX outputs them, which is the order
 Manim CE's `MathTex(tex)[0]` holds its glyphs in, and so the order a staggered
@@ -90,10 +87,8 @@ against the golden `tests/parity/goldens/tex_glyph_order.json`):
 
 from __future__ import annotations
 
-import json
 import os
-import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from palladion.mobject.typeset import MeasureProvider, TypesetRequest, measure_provider
@@ -106,7 +101,10 @@ class Item:
     """One typeset item. `source` is its byte range in the request's source, None when
     unknown; `node` its syntax node's index, None when it has none; `ink` its ink box
     `(x0, y0, x1, y1)` in em, None when it has no ink; `origin` where its outline's
-    origin is placed."""
+    origin is placed; `shape` its shape signature (AD8: BLAKE3-256 of its outline as the
+    build writes it; an equality key), None from a provider that has none; `rectangle`
+    whether that outline is one closed contour of four horizontal and vertical sides
+    (`MeasuredItem.rectangle` in cpp/daemon/ipc/schema/measure.fbs)."""
 
     source: tuple[int, int] | None
     node: int | None
@@ -116,6 +114,7 @@ class Item:
     glyph: int | None = None
     font: str | None = None
     shape: bytes | None = None
+    rectangle: bool = False
 
 
 @dataclass(frozen=True)
@@ -321,14 +320,15 @@ def from_measure(measured) -> Structure:
     """The Structure of the daemon's answer: `Measurement.structure` of a `measure` asked
     with `structure=True` (a `palladion.client.Structure`), in this module's types. The
     items stay in the library's emission order, each with its node, source range, origin,
-    ink box and rule as the reply holds them and its shape signature as `shape`; the
-    reply carries no glyph id or font, so those are None (the matcher keys on `shape`
+    ink box, rule and rectangle flag as the reply holds them and its shape signature as
+    `shape`; the reply carries no glyph id or font, so those are None (the matcher keys on `shape`
     where it is given). A node whose source range is unknown has UNKNOWN at both ends, as
     the tool gives it. The ink is the items' union, which is the reply's own ink box (the
     library's, the union of its items')."""
     syntax = tuple(SyntaxNode(n.parent, *(n.source if n.source is not None else (UNKNOWN, UNKNOWN)), n.kind)
                    for n in measured.nodes)
-    items = tuple(Item(source=it.source, node=it.node, ink=it.ink, origin=it.origin, rule=it.rule, shape=it.signature)
+    items = tuple(Item(source=it.source, node=it.node, ink=it.ink, origin=it.origin, rule=it.rule, shape=it.signature,
+                       rectangle=it.rectangle)
                   for it in measured.items)
     return Structure(items, syntax)
 
@@ -369,20 +369,21 @@ class RecordedStructure(MeasureProvider):
 TOOL_ENV = "PALLADION_TYPESET_TOOL"
 _ROOT = Path(__file__).resolve().parents[3]
 def typeset_tool() -> str | None:
-    """`pld-typeset-corpus`: $PALLADION_TYPESET_TOOL, else this checkout's release build."""
-    p = os.environ.get(TOOL_ENV) or str(_ROOT / "build" / "release" / "cargo" / "release" / "pld-typeset-corpus")
+    """`pld-measure`, the `measure` job without the daemon: $PALLADION_TYPESET_TOOL, else this
+    checkout's release build."""
+    p = os.environ.get(TOOL_ENV) or str(_ROOT / "build" / "release" / "bin" / "pld-measure")
     return p if os.path.isfile(p) else None
 
 
 class TypesetToolProvider(MeasureProvider):
-    """Ink boxes and structure from the typesetting library's own tool, for equations
-    the in-process engine typesets and for texts (the tool's text request line: the
-    library's text request with no wrap); cached by request."""
+    """Ink boxes and structure from `pld-measure`, the daemon's `measure` without the daemon,
+    for equations the in-process engine typesets and for texts (set on one line, as the
+    daemon's provider sets them); cached by request."""
 
     def __init__(self, exe: str | None = None):
         exe = exe or typeset_tool()
         if exe is None:
-            raise FileNotFoundError(f"no pld-typeset-corpus: build the release preset, or set {TOOL_ENV}")
+            raise FileNotFoundError(f"no pld-measure: build the release preset, or set {TOOL_ENV}")
         self.exe = exe
         self._cache: dict = {}
 
@@ -390,38 +391,37 @@ class TypesetToolProvider(MeasureProvider):
         return self.structure(request).ink
 
     def structure(self, request: TypesetRequest) -> Structure:
+        from palladion.client import measure_item
+
         if request.kind == "math":
             if request.engine != "typst":
                 raise NotImplementedError("the structure of an engine='tex' equation comes from the builder's own "
                                           "TeX run (V6's M5)")
-            key, line = request.source, {"id": "q", "tex": request.source}
+            key = request.source
         elif request.kind == "text":
             key = ("text", request.source, request.font_family, request.weight, request.italic)
-            line = {"id": "q", "text": request.source, "family": request.font_family, "weight": request.weight,
-                    "italic": request.italic}
         else:
             raise NotImplementedError(f"no structure of a {request.kind} request")
         got = self._cache.get(key)
         if got is None:
-            got = self._cache[key] = self._ask(line)
+            got = self._cache[key] = self._ask(measure_item(request, structure=True))
         return got
 
-    def _ask(self, line: dict) -> Structure:
-        out = subprocess.run([self.exe, "items"], input=json.dumps(line) + "\n", capture_output=True, text=True,
-                             check=True)
-        rec = json.loads(out.stdout.splitlines()[0])
-        if rec.get("status") != "ok":
-            what = repr(line["tex"]) if "tex" in line else f"the text {line['text']!r}"
-            message = f" ({rec['message']})" if "text" in line and rec.get("message") else ""
-            raise ValueError(f"the typesetting library cannot typeset {what}: {rec.get('status')}{message}")
-        syntax = tuple(SyntaxNode(None if p == UNKNOWN or p < 0 else int(p), int(s), int(e), str(k))
-                       for p, s, e, k in rec["syntax"])
-        items = tuple(Item(source=None if it["s0"] is None else (int(it["s0"]), int(it["s1"])),
-                           node=it["node"], ink=None if it["ink"] is None else tuple(float(v) for v in it["ink"]),
-                           origin=(float(it["x"]), float(it["y"])), rule=bool(it["rule"]),
-                           glyph=it["gid"], font=it["font"])
-                      for it in rec["all_items"])
-        return Structure(items, syntax)
+    def _ask(self, item) -> Structure:
+        from palladion.client import MeasureStatus, Math, tool
+
+        [(m, faces, _)] = tool.measure([item], self.exe)
+        if not m.ok:
+            what = repr(item.source) if isinstance(item, Math) else f"the text {item.source!r}"
+            message = f" ({m.message})" if not isinstance(item, Math) and m.message else ""
+            try:
+                status = MeasureStatus(m.status).name.title()
+            except ValueError:
+                status = str(m.status)
+            raise ValueError(f"the typesetting library cannot typeset {what}: {status}{message}")
+        st = from_measure(m.structure)
+        return replace(st, items=tuple(replace(it, glyph=g, font=f)
+                                       for it, (g, f) in zip(st.items, faces, strict=True)))
 
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",

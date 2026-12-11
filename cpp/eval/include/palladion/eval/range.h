@@ -75,7 +75,8 @@ struct SweptBox {
 /// A box of what a drawn node may cover over a range, in world x and y: its whole
 /// outer box where a fill may show, otherwise one per segment of its path (the hull of
 /// the segment's control points) or per run of a sampled curve's chords; inflated by
-/// half its stroke's width where a stroke may draw. `may_jump` when a value it is made
+/// half the width its stroke is drawn at (its StrokeWidth times the StrokeScale inherited
+/// down the tree, scene.h stroke_width) where a stroke may draw. `may_jump` when a value it is made
 /// of, or one that decides whether it exists (an opacity, a fill or stroke test's
 /// input), may be discontinuous over the range.
 struct FootprintBox {
@@ -164,9 +165,11 @@ class RangeEvaluator {
   /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
   /// lies in the hull of the segment it is cut from); the snapshot's draw tests
   /// (scene.h opacity_shows, fill_shows, stroke_shows), applied to upper bounds, decide
-  /// whether a node, its fill and its stroke may draw. A function curve of its parameter
+  /// whether a node, its fill and its stroke may draw, the stroke test asked of the width
+  /// the stroke is drawn at (scene.h stroke_width: StrokeWidth times the inherited
+  /// StrokeScale). A function curve of its parameter
   /// alone counts by chords sampled here, inflated by both sampling tolerances. A box is
-  /// inflated by half the stroke's width (in frame units), the proxy for what a stroke
+  /// inflated by half that drawn width (in frame units), the proxy for what a stroke
   /// covers. Named limits, which the caller's clearance margin stands in front of,
   /// sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
   /// reaches up to miter_limit half widths from its corner (the authored limit, which

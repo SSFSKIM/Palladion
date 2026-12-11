@@ -37,3 +37,25 @@ hosts = ["mini", "l4"]
 timed = true
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-w3d > /dev/null && perf/tools/w3d/replay.sh "$PALLADION_ARTIFACTS"'
 timeout = 120
+
+[[job]]
+# K6.h's member of xbackend, its Metal half: coverage_card.py's package (text on two in-world cards
+# turning through edge-on; built in the run, never stored) rendered on the mini, every frame with entity
+# ids, for `card-xbackend`. The artifacts are the package, the frames as one compressed array file and a
+# manifest, about 3 MiB in all (card_xbackend.py fails the job over 48 MiB, under the gate's 64 MiB).
+name = "card-coverage"
+hosts = ["mac"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 perf/tools/cardtie/card_xbackend.py render --out "$PALLADION_ARTIFACTS/card-coverage"'
+groups = ["premerge"]
+timeout = 15
+
+[[job]]
+# K6.h's member of xbackend (FD15, `xbackend-3d` with entity ids): the mini's package rendered again
+# here on Vulkan, every one of its frames compared with the mini's (perf/tools/cardtie/card_xbackend.py).
+name = "card-xbackend"
+hosts = ["cross"]
+consumes = [{ job = "card-coverage", hosts = ["mac"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 perf/tools/cardtie/card_xbackend.py compare "$PALLADION_GATE_INPUTS/card-coverage/mac/card-coverage" --out "$PALLADION_ARTIFACTS/card-xbackend"'
+groups = ["xbackend", "premerge"]
+timeout = 20

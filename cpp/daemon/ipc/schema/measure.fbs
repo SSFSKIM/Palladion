@@ -76,6 +76,11 @@ struct MeasuredItem {
   y: float;
   rule: bool;          // PLD_TS_ITEM_RULE: a shape the layout draws itself, from no face;
                        //   clear on a glyph and on a glyph assembly
+  rectangle: bool;     // true exactly when the item's outline, as the build writes it, is one
+                       //   closed contour of four straight segments, each horizontal or
+                       //   vertical, filled, so that it equals the item's ink box; decided by
+                       //   the daemon from those bytes with no tolerance; reported by the
+                       //   tool's provider as well
   // How the library's "no ink" crosses: the library reports NaN in all four of an item's
   // box (PldTsItem.ink) for an item that draws nothing. The daemon maps that to `inked`
   // clear and `ink` zeros, so no NaN is ever on the wire: a reader tests `inked`, never

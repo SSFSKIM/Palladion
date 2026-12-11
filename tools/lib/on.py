@@ -74,7 +74,16 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
 # user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
 # /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
-# `scan-failed`), so a caller that deletes reads only a completed scan as idle.
+# `scan-failed`), so a caller that deletes reads only a completed scan as idle. On Linux one
+# `find` selects the processes whose working directory starts with DIR (one -lname, so one read of
+# each link: two would let a process moving between DIR and a subdirectory slip past both; DIR's
+# glob characters escaped), the case below keeps DIR and what is inside it, and only those are read: a fork per process on the machine
+# cost a third of a second a scan where hundreds run, and every node start and reap scans.
+# find exits 1 for any process whose cwd it may not read, which the old loop skipped too. Only
+# that exit, with complaints about reading a /proc/<pid>/cwd link (or a process gone meanwhile)
+# and nothing else, is taken as a whole selection, checked in one pass with no pipe; any other
+# end (a find without -lname, one killed, a silent failure, a /proc/<pid> it may not list) falls
+# back to reading every process.
 # - name: on Linux the command line's first word (palladiond re-executes itself through
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
 #   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
@@ -84,9 +93,17 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 #   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
 #   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
 PROCS_SH = " ".join(line.strip() for line in r"""
-procs_under() { local root=$1 p c n r t;
+procs_under() { local root=$1 p c n r t _s _b;
   if [ -d /proc/self ]; then
-    for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue;
+    t=$(printf '%sx' "$root" | sed 's/[][*?\\]/\\&/g'); t=${t%x};
+    _b=0; _s=$(LC_ALL=C find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' -lname "$t*" 2>&1) || _b=$?;
+    awk -v st="$_b" 'BEGIN { ok = 1; d = 0 } /^$/ || /^\/proc\/[0-9]+\/cwd$/ { next }
+      /^find: [^\/]*\/proc\/[0-9]+\/cwd[^\/:]*: Permission denied$/ { d = 1; next }
+      /^find: [^\/]*\/proc\/[0-9]+(\/cwd)?[^\/:]*: No such file or directory$/ { d = 1; next }
+      { ok = 0 } END { exit !(ok && (st == 0 || (st == 1 && d))) }' <<< "$_s"
+      || _s=$(printf '%s\n' /proc/[0-9]*/cwd);
+    for p in $_s; do case "$p" in /proc/[0-9]*/cwd) ;; *) continue;; esac; p=${p%/cwd};
+      c=$(readlink "$p/cwd" 2>/dev/null) || continue;
       case "$c/" in "$root"/*)
         n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};
         [ -n "$n" ] || { n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/}; };

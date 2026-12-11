@@ -14,7 +14,10 @@ anything is spent (``SpeechDrift``, ``SPEECH_REQUEST_DRIFT``). A script that rea
 narration's length at module level stops there, and the exit hook writes a partial manifest;
 such a script needs one build per place it reads a length, so additions before the first
 complete build are how it proceeds, and a request a partial manifest held that the complete
-build does not is reported as materialized and not used, with its cost.
+build does not is reported as materialized and not used, with its cost. So is a video the
+complete build declares and its package does not play: no ``GeneratedClip`` of that key, from
+the runner's report ``generated``, read only when that report names the manifest served
+(``requests_manifest``, ``Build.generated``); otherwise nothing is said of use.
 
 The loop stops, naming the ids, when a build reports unbound a request this run's speech
 step found or made locked (the script reads another lock directory or blob store than the
@@ -99,7 +102,9 @@ class RunLog:
                     out.append(f"{k}: nothing to do")
             elif k == "unused":
                 cost = s["cost"]
-                out.append(f"unused: {s['id']} was materialized for a scene the script made and did not run"
+                why = ("and not used: no clip of the built package plays it" if s.get("request_kind") == "video"
+                       else "for a scene the script made and did not run")
+                out.append(f"unused: {s['id']} was materialized {why}"
                            + (f"; it cost {cost['amount']} {cost['unit']}" if cost else ""))
             elif k == "stop":
                 out.append(f"stopped: {s['reason']}" + (f" ({', '.join(s['ids'])})" if s["ids"] else ""))
@@ -200,6 +205,7 @@ def run(
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
         log.step("generation", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
+        _unused_videos(log, b, lock, materializer, rep.outcomes)
         waiting = [o for o in rep.outcomes if o.code or o.outcome not in ("locked", "adopted", "candidate")]
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
@@ -216,3 +222,40 @@ def run(
     log.step("done", package=log.package)
     log.ok = not log.retry  # a recovery left to retry is not success, though the package is built
     return log
+
+
+def _unused_videos(log: RunLog, b: Build, lock: LockDirectory, materializer: Materializer, outcomes) -> None:
+    """Each video the build's manifest declares that its package plays in no ``GeneratedClip``
+    (``Build.generated``, the keys the runner read from the package) and that has a result, as
+    an ``unused`` step with what it cost, as speech's (C6-D11). Its cost and attempt are one
+    attempt's ledger row: the attempt this invocation sent (``Outcome.called``, whatever came of
+    it, so ``paid_this_run``), or else a delivered candidate's; with neither, the take the lock
+    binds, at its provenance, not paid this run. A report without ``generated``, or one that
+    does not name the manifest served, says nothing of use."""
+    played = b.generated
+    if played is None:
+        return
+    by_asset = {o.asset: o for o in outcomes}
+    for r in (b.manifest or {}).get("requests", []):
+        rid = r["id"]
+        if r["kind"] != "video" or rid in played:
+            continue
+        o = by_asset.get(rid)
+        called = bool(o is not None and o.called)
+        if o is not None and o.attempt and (called or o.outcome == "candidate"):
+            cost, attempt = _attempt_cost(materializer, o.attempt), o.attempt
+        else:
+            entry = lock.read_asset(rid) if lock.header_path.is_file() and lock.asset_path(rid).is_file() else None
+            if entry is None:
+                continue  # nothing sent or bound for it (refused before a call, waiting for its go-ahead)
+            cost, attempt = entry["provenance"]["cost"], entry["provenance"]["client_request_id"]
+        item = {"id": rid, "request_kind": "video", "cost": cost, "attempt": attempt, "paid_this_run": called}
+        log.unused.append(item)
+        log.step("unused", **item)
+
+
+def _attempt_cost(materializer: Materializer, attempt: str) -> dict | None:
+    rows = materializer.ledger.find("client_request_id = ?", (attempt,))
+    if not rows or rows[0].cost_amount is None:
+        return None
+    return {"amount": rows[0].cost_amount, "unit": rows[0].cost_unit}

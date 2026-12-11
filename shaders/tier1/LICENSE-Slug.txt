@@ -1,9 +1,11 @@
-The coverage functions of tier1_card.slang (slugRootCode, slugSolveHoriz, slugSolveVert and
-slugCoverage) are ported from the reference pixel shader of the Slug algorithm,
+The walk of tier1_card.slang's cardCoverage over a band's curves (horizontal bands, each list by
+descending largest x, the break at the first curve left of the pixel) and the curve and band data
+cpp/render/tier1/src/slug.cpp builds are ported from the reference pixel shader of the Slug algorithm,
 https://github.com/EricLengyel/Slug, which its author made available under the MIT License
 ("MIT OR Apache-2.0"); this port takes it under the MIT License below. NOTICE of that repository:
 "Slug shader code Copyright 2017 by Eric Lengyel." The patent on the algorithm is dedicated to the
-public domain. What changed is listed at the head of tier1_card.slang.
+public domain. What changed is listed at the head of tier1_card.slang; until K6.h the coverage
+functions (slugRootCode, slugSolveHoriz, slugSolveVert and slugCoverage) were ported from it too.
 
 MIT License
 

@@ -245,7 +245,8 @@ class Item:
     """A typeset item, in em with y up from the first baseline (MeasuredItem in
     cpp/daemon/ipc/schema/measure.fbs states each field): its syntax node's index and
     source byte range (None when unknown), its origin, its ink box (None when it draws
-    nothing), whether it is a rule, and its shape signature (32 bytes; an equality key)."""
+    nothing), whether it is a rule, its shape signature (32 bytes; an equality key), and
+    whether its outline is a plain rectangle."""
 
     node: int | None
     source: tuple[int, int] | None
@@ -253,6 +254,7 @@ class Item:
     ink: tuple[float, float, float, float] | None
     rule: bool
     signature: bytes
+    rectangle: bool
 
 
 @dataclass(frozen=True)
@@ -282,6 +284,22 @@ class Measurement:
     @property
     def ok(self) -> bool:
         return self.status == MeasureStatus.OK
+
+
+def measure_item(request, structure: bool = False) -> Math | Text:
+    """The measure item that asks a typeset request's question (a
+    `palladion.mobject.typeset.TypesetRequest`, or anything with its `kind`, `source`,
+    `font_family`, `weight` and `italic`): a math request's source as `Math`; a text request's
+    source, family, weight and slant as `Text`, set on one line. Both providers of an author's
+    structure ask with it (`palladion.runner.measure.DaemonMeasure` through the daemon,
+    `palladion.glyphs.structure.TypesetToolProvider` through `pld-measure`), so they ask one
+    question. A math request's engine is the caller's to check. ValueError for another kind."""
+    if request.kind == "math":
+        return Math(request.source, structure=structure)
+    if request.kind == "text":
+        return Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic,
+                    structure=structure)
+    raise ValueError(f"a measure request is math or text, not {request.kind!r}")
 
 
 def encode_measure(items: Sequence[Math | Text]) -> bytes:
@@ -318,7 +336,7 @@ def encode_measure(items: Sequence[Math | Text]) -> bytes:
 
 _NONE = 0xFFFFFFFF  # PLD_TS_NONE: no parent, no node, an unknown range
 _NODE = struct.Struct("<IIII")  # SyntaxNode
-_ITEM = struct.Struct("<IIIff??2xffff32s")  # MeasuredItem
+_ITEM = struct.Struct("<IIIff???xffff32s")  # MeasuredItem
 
 
 def _structs(table, slot: int, layout: struct.Struct) -> list[tuple]:
@@ -364,11 +382,11 @@ def _structure(st) -> Structure:
         nodes.append(SyntaxNode(None if parent == _NONE else parent, _range(start, end, f"syntax node {i}"),
                                 kinds[kind]))
     items = []
-    for i, (node, start, end, x, y, rule, inked, x0, y0, x1, y1, sig) in enumerate(_structs(t, 8, _ITEM)):
+    for i, (node, start, end, x, y, rule, rectangle, inked, x0, y0, x1, y1, sig) in enumerate(_structs(t, 8, _ITEM)):
         if node != _NONE and node >= len(nodes):
             raise ProtocolError(f"a measure reply whose item {i} names syntax node {node} of {len(nodes)}")
         items.append(Item(None if node == _NONE else node, _range(start, end, f"item {i}"), (x, y),
-                          (x0, y0, x1, y1) if inked else None, rule, sig))
+                          (x0, y0, x1, y1) if inked else None, rule, sig, rectangle))
     return Structure(tuple(nodes), tuple(items))
 
 

@@ -97,10 +97,20 @@ if [ -f "$machine_env" ]; then
   machine_vars="$(sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$machine_env" | sort -u)"
 fi
 
+# A compiler's include path variables come ahead of the install's -isystem directories
+# (CPATH=/opt/homebrew/include would read Homebrew's zstd.h over the lock's): a build reads
+# headers only from where its compile lines say (tools/lib/check_build_deps.py). Cleared
+# after the machine's settings, and in the shell that evaluates --print too.
+include_vars="CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCLUDE_PATH"
+# shellcheck disable=SC2086
+unset $include_vars
+
 if [ "${1:-}" = "--print" ]; then
+  printf 'unset %s\n' "$include_vars"
   for v in PALLADION_ROOT PALLADION_DEPS PALLADION_PLATFORM PALLADION_INSTALL PATH PYTHONPATH \
            $( [ -f "$install_dir/env.sh" ] && sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$install_dir/env.sh" | sort -u ) \
            $machine_vars; do
+    case " $include_vars " in *" $v "*) continue ;; esac  # an empty one would name the current directory
     printf 'export %s=%q\n' "$v" "${!v}"
   done
   exit 0

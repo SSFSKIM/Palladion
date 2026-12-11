@@ -28,6 +28,10 @@ int degree_of(Verb v) {
 
 }  // namespace
 
+bool ends_meet(const std::array<double, 2>& first, const std::array<double, 2>& last) {
+  return near(first[0], last[0]) && near(first[1], last[1]);
+}
+
 Path to_path(const PathD& path) {
   std::vector<Verb> verbs;
   verbs.reserve(path.verbs.size());
@@ -83,7 +87,7 @@ Spline Spline::of(const PathD& path) {
     } else if (v == Verb::Close) {
       if (open) {
         // Manim's closed shapes end on their start up to rounding and carry no closing curve.
-        if (!near(sx, cx) || !near(sy, cy)) {
+        if (!ends_meet({sx, sy}, {cx, cy})) {
           Curve c;
           c.degree = 1;
           c.p = {cx, cy, sx, sy};

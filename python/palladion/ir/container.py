@@ -53,9 +53,10 @@ class Container:
         return bool(self.flags & FLAG_BUILT)
 
 
-def read(data: bytes) -> Container:
-    """Parses a container, checking alignment and bounds; `pld-ir verify` checks a
-    built package fully (FlatBuffers verification, hashes)."""
+def _parse(data, resources: list | None = None) -> tuple[int, int, int]:
+    """The container's one parser: its header and table checked for version, size, alignment
+    and bounds, as `(flags, ir_offset, ir_size)`. Each resource is checked; only when
+    `resources` is given is it copied into it, as `(hash, bytes)`."""
     if len(data) < HEADER_SIZE or data[:4] != MAGIC:
         raise ValueError("not a .pldn container")
     _, version, flags, count, ir_offset, ir_size, table_offset, size = struct.unpack_from("<4sIIIQQQQ", data, 0)
@@ -70,10 +71,26 @@ def read(data: bytes) -> Container:
 
     check("IR", ir_offset, ir_size)
     check("resource table", table_offset, count * ENTRY_SIZE, aligned=False)
-    resources = []
+    keep = resources is not None
     for i in range(count):
         e = table_offset + i * ENTRY_SIZE
         off, n = struct.unpack_from("<QQ", data, e + 32)
         check(f"resource {i}", off, n)
-        resources.append((bytes(data[e:e + 32]), bytes(data[off:off + n])))
+        if keep:
+            resources.append((bytes(data[e:e + 32]), bytes(data[off:off + n])))
+    return flags, ir_offset, ir_size
+
+
+def ir_span(data) -> tuple[int, int]:
+    """Where the IR lies in a container, `(offset, size)`, checked as `read` checks it, for a
+    reader that takes the FlatBuffer in place (bytes or a memoryview; nothing is copied)."""
+    _, ir_offset, ir_size = _parse(data)
+    return ir_offset, ir_size
+
+
+def read(data: bytes) -> Container:
+    """Parses a container, checking alignment and bounds; `pld-ir verify` checks a
+    built package fully (FlatBuffers verification, hashes)."""
+    resources: list[tuple[bytes, bytes]] = []
+    flags, ir_offset, ir_size = _parse(data, resources)
     return Container(flags, bytes(data[ir_offset:ir_offset + ir_size]), resources, bytes(data[48:80]))

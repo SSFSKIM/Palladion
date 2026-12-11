@@ -103,6 +103,17 @@ class Build:
     report: dict
     package: Path | None = None  # <out>/<stem>.pldn after a status 0
     output: str = ""  # the end of the script's standard error
+    manifest_id: str | None = None  # sha256_id of requests.json's bytes as read (``manifest``'s)
+
+    @property
+    def generated(self) -> list[str] | None:
+        """The GeneratedClip keys of the package this build made (the runner's report
+        ``generated``), only when the report is of the manifest served (its
+        ``requests_manifest`` equals ``manifest_id``); else None: nothing is known of use."""
+        played = self.report.get("generated")
+        if self.manifest_id is None or self.report.get("requests_manifest") != self.manifest_id:
+            return None
+        return played if isinstance(played, list) else None
 
     @property
     def complete(self) -> bool:
@@ -144,22 +155,27 @@ class ScriptBuilder:
             report = json.loads((self.out / "report.json").read_text())
         except FileNotFoundError:
             report = {}
-        manifest = None
+        manifest = manifest_id = None
         if proc.returncode in (EXIT_OK, EXIT_UNBOUND):
-            manifest = _read_manifest(self.out / "requests.json")
+            manifest, manifest_id = _read_manifest(self.out / "requests.json")
         # The package this build's report names (a file left by an earlier build is not this one's).
         built = [j for j in report.get("jobs", []) if j.get("job") == "build" and j.get("ok") and j.get("package")]
         package = Path(built[-1]["package"]) if proc.returncode == EXIT_OK and built else None
         if package is not None and not package.is_file():  # reported, then moved or removed: not a package
             package = None
-        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr))
+        return Build(proc.returncode, manifest, report, package, _tail(proc.stderr), manifest_id)
 
 
-def _read_manifest(path: Path) -> Any:
+def _read_manifest(path: Path) -> tuple[Any, str | None]:
+    """The manifest, and the ``sha256_id`` of its bytes (what the runner's report names it by,
+    ``requests_manifest``); (None, None) when the build wrote none."""
+    from .formats.manifest import sha256_id
+
     try:
-        return loads(path.read_bytes(), "MANIFEST_INVALID", str(path))
+        data = path.read_bytes()
     except FileNotFoundError:
-        return None
+        return None, None
+    return loads(data, "MANIFEST_INVALID", str(path)), sha256_id(data)
 
 
 # --- the frame source -------------------------------------------------------------------

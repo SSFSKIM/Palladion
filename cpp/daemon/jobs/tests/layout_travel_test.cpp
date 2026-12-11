@@ -4,10 +4,8 @@
 // tree; the squares are 2 by 2 and centred on their origins, so every length here is exact in the
 // library's single precision and compares exactly.
 //
-// The package validator refuses Composition.layout_poses and Baked.layout_travel until the
-// evaluator reads them (V1's two refusals), so these tests run the build's stages up to layout
-// themselves, letting those two refusals and nothing else through, and then check the stage's
-// output against the validator's checks of a travel at load.
+// Each package goes through the whole build (build_package), and the built package is checked
+// again by the validator, whose checks of a travel are those at load.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -21,6 +19,7 @@
 
 #include "layout_fixtures.h"
 #include "layout_poses.h"
+#include "palladion/eval/validate.h"
 
 namespace et = palladion::eval::test;
 namespace ev = palladion::eval;
@@ -36,27 +35,9 @@ constexpr std::uint32_t kLinear = 0xFFFFFFFFu;
 
 // ------------------------------------------------------------------ the driver
 
-bool pose_refusal(const ir::Diagnostic& x) {
-  return x.code->code == "SCHEMA_MEMBER_UNIMPLEMENTED" &&
-         (x.message.find("Composition.layout_poses is not laid out yet") != std::string::npos ||
-          x.message.find("Baked.layout_travel is not laid out yet") != std::string::npos);
-}
-
-// Copies `from` into `to` but for the validator's two refusals; whether nothing else is an error.
-bool all_but_pose_refusals(const ir::Diagnostics& from, ir::Diagnostics& to) {
-  bool ok = true;
-  for (const ir::Diagnostic& x : from.items()) {
-    if (pose_refusal(x)) continue;
-    to.add(*x.code, x.message);
-    ok = ok && x.severity() != ir::Severity::Error;
-  }
-  return ok;
-}
-
 struct Posed {
-  std::vector<std::uint8_t> wire;
-  std::optional<ir::PackageBuild> build;
-  const S::Baked& baked() { return *build->view().baked(); }
+  jt::Laid laid;
+  const S::Baked& baked() { return laid.baked(); }
   std::vector<const S::LayoutBox*> of(std::uint32_t node) {
     std::vector<const S::LayoutBox*> out;
     if (const auto* v = baked().layout())
@@ -74,22 +55,15 @@ struct Posed {
   std::size_t travel_count() { return baked().layout_travel() ? baked().layout_travel()->size() : 0; }
 };
 
-// The build's stages through layout, as build_package runs them, with the validator's refusal of
-// the two members skipped here (and only here); then the validator again, on what the stage wrote.
+// The build, then the validator again on the package it built.
 std::unique_ptr<Posed> run(et::Package& p, ir::Diagnostics& d) {
+  auto l = jt::build(p, d);
+  if (!l) return nullptr;
   auto x = std::make_unique<Posed>();
-  x->wire = p.wire();
-  x->build = ir::PackageBuild::from_wire(x->wire, d);
-  if (!x->build) return nullptr;
-  ir::Diagnostics v;
-  ir::validate_stage(*x->build, v);
-  if (!all_but_pose_refusals(v, d)) return nullptr;
-  if (!jobs::typeset_stage(*x->build, d) || !jobs::glyph_stage(*x->build, d) || !ir::solve_stage(*x->build, d) ||
-      !ir::resolve_stage(*x->build, d) || !jobs::layout_stage(*x->build, d))
-    return nullptr;
+  x->laid = std::move(*l);
   ir::Diagnostics after;
-  ir::validate_stage(*x->build, after);
-  EXPECT_TRUE(all_but_pose_refusals(after, d)) << et::messages(after);
+  ev::validate_expressions(*x->laid.c->package(), after);
+  EXPECT_FALSE(after.has_errors()) << et::messages(after);
   return x;
 }
 

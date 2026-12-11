@@ -140,6 +140,23 @@ struct Roots {
   }
 };
 
+}  // namespace
+
+struct ValueRoots::Impl {
+  explicit Impl(const S::Composition& comp) : roots(comp) {}
+  Roots roots;
+};
+ValueRoots::ValueRoots(const S::Composition& comp) : impl_(std::make_unique<Impl>(comp)) {}
+ValueRoots::~ValueRoots() = default;
+std::span<const std::uint32_t> ValueRoots::property(std::uint32_t node, S::PropertyId property) const {
+  return impl_->roots.of(node, property);
+}
+std::span<const std::uint32_t> ValueRoots::geometry(std::uint32_t node) const {
+  return impl_->roots.of_geometry(node);
+}
+
+namespace {
+
 std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
   const std::size_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::vector<std::uint32_t>> out(count);
@@ -192,6 +209,13 @@ std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
       while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
         m = std::uint32_t(comp.nodes()->Get(m)->parent());
       out[i] = comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld ? m : kWorldFrame;
+      // Under the view group (Screen content only, check_view_group): the group's coordinates.
+      if (const std::uint32_t g = comp.view_group(); g != kWorldFrame && out[i] == kWorldFrame)
+        for (std::int32_t a = comp.nodes()->Get(i)->parent(); a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
+          if (std::uint32_t(a) == g) {
+            out[i] = g;
+            break;
+          }
     }
   return out;
 }
@@ -285,6 +309,80 @@ bool progress_clip_varies(const S::ScenePackage& package, const Graph& graph, st
   return false;
 }
 
+namespace {
+
+/// What read `e` is computed from (the header's binding times), one source at a time:
+/// `value(node, property)` for a property whose base value and clips it carries (a morph's style
+/// with its MorphProgress), `geometry(node)` for a node whose geometry's own expressions it
+/// carries, and `placed(node)` for each node of a world transform it carries, where the layout
+/// may move it. In a frame, a world transform is the nodes' below the frame; a box adds a curve's
+/// sampling stretch above it and a warp's captured transform. facts_through_reads and read_sources
+/// both walk it, so a diagnostic names what the binding times found.
+template <class Value, class Geometry, class Placed>
+void each_source(const S::Composition& comp, const S::Read& e, std::span<const std::vector<std::uint32_t>> children,
+                 std::span<const std::uint32_t> warped, Value&& value, Geometry&& geometry, Placed&& placed) {
+  const auto* nodes = comp.nodes();
+  const auto of_property = [&](std::uint32_t node, S::PropertyId p) {
+    value(node, p);
+    if (morph_style(*nodes->Get(node), p)) value(node, S::PropertyId::MorphProgress);
+  };
+  // The world transform's, or in a frame the nodes' below it (the frame excluded).
+  const auto of_world = [&](std::uint32_t node, std::uint32_t frame) {
+    for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != frame;
+         m = nodes->Get(std::uint32_t(m))->parent()) {
+      for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p);
+      if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
+      placed(std::uint32_t(m));
+    }
+  };
+  switch (e.channel()) {
+    case S::ReadChannel::Property:
+      of_property(e.node(), e.property());
+      return;
+    case S::ReadChannel::World:
+      of_world(e.node(), e.frame());
+      return;
+    default: {
+      std::vector<std::uint32_t> sub;
+      subtree(e.node(), children, sub);
+      bool curve = false;
+      for (std::uint32_t m : sub) {
+        for (S::PropertyId p : kGeometryProps) of_property(m, p);
+        // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
+        // only with its placement, which a read in its own frame leaves out).
+        if (is_glyph(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
+        geometry(m);
+        of_world(m, e.frame());
+        curve = curve || is_curve(*nodes->Get(m));
+        // A warp's points went through the transform into its embedding it captured
+        // (a curve's too: that placement is not its sampling's linear part).
+        if (warped[m] != kOwnPoints) of_world(m, warped[m]);
+      }
+      // A curve's points in a frame follow the linear part above it too (a Glyph's is
+      // its chosen item's, glyph_nodes.h).
+      if (curve && e.frame() != kWorldFrame)
+        for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
+          for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p);
+          if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
+        }
+    }
+  }
+}
+
+}  // namespace
+
+std::vector<ReadSource> read_sources(const S::Composition& comp, std::uint32_t read) {
+  std::vector<ReadSource> out;
+  if (!comp.reads() || read >= comp.reads()->size() || !comp.nodes()) return out;
+  const auto children = children_of(comp);
+  const std::vector<std::uint32_t> warped = warp_frames(comp);
+  each_source(
+      comp, *comp.reads()->Get(read), children, warped,
+      [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
+      [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
+  return out;
+}
+
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
                                                           std::span<const NodeFacts> base, ir::Diagnostics& d) {
   std::vector<NodeFacts> facts(base.begin(), base.end());
@@ -350,28 +448,27 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
   };
-  // The nodes a travel places (Baked.layout_travel): their layout origin moves with time.
+  // The nodes a travel places (Baked.layout_travel), and those that state avoid and that a
+  // re-choice pose (one with no sets) names, which the layout stage gives a box at each pose
+  // whose choice changes and a travel over its span: their layout origin moves with time.
   std::vector<char> travels(nodes, 0);
   if (const auto* rows = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
     for (const S::LayoutTravel* row : *rows)
       if (row->node() < nodes) travels[row->node()] = 1;
-  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
-    of_own(node, p, t);
-    // A morph's style is a value of its progress (and its own value, where no bake is read).
-    if (morph_style(*comp->nodes()->Get(node), p)) of_own(node, S::PropertyId::MorphProgress, t);
-  };
-  // The world transform's, or in a frame the nodes' below it (the frame excluded).
-  auto of_world = [&](std::uint32_t node, std::uint32_t frame, Taint& t) {
-    for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != frame;
-         m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
-      for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
-      if (is_glyph(*comp->nodes()->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice, t);
-      if (travels[std::size_t(m)]) t.time = true;
-      const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
-      if (parent >= 0) {
-        const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
-        if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
-      }
+  if (const auto* poses = comp->layout_poses())
+    for (const S::LayoutPose* pose : *poses)
+      if (pose->node() < nodes && (!pose->sets() || pose->sets()->size() == 0) &&
+          comp->nodes()->Get(pose->node())->avoid())
+        travels[pose->node()] = 1;
+  // Where the layout may move a node of a world transform the read carries: a travel or a
+  // re-choice places it, or a container's key poses (an item of its flow; a node that states
+  // avoid is none: validated out of it and set by no pose, its own poses the re-choices above).
+  auto placed = [&](std::uint32_t m, Taint& t) {
+    if (travels[std::size_t(m)]) t.time = true;
+    const std::int32_t parent = comp->nodes()->Get(m)->parent();
+    if (parent >= 0 && !comp->nodes()->Get(m)->avoid()) {
+      const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
+      if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
     }
   };
   for (bool changed = true; changed;) {
@@ -389,40 +486,11 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     }
     changed = false;
     for (std::uint32_t r = 0; r < count; ++r) {
-      const S::Read& e = *reads->Get(r);
       Taint t;
-      switch (e.channel()) {
-        case S::ReadChannel::Property:
-          of_property(e.node(), e.property(), t);
-          break;
-        case S::ReadChannel::World:
-          of_world(e.node(), e.frame(), t);
-          break;
-        default: {
-          std::vector<std::uint32_t> sub;
-          subtree(e.node(), children, sub);
-          bool curve = false;
-          for (std::uint32_t m : sub) {
-            for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
-            // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
-            // only with its placement, which a read in its own frame leaves out).
-            if (is_glyph(*comp->nodes()->Get(m))) of_property(m, S::PropertyId::Choice, t);
-            of_roots(roots.of_geometry(m), t);
-            of_world(m, e.frame(), t);
-            curve = curve || is_curve(*comp->nodes()->Get(m));
-            // A warp's points went through the transform into its embedding it captured
-            // (a curve's too: that placement is not its sampling's linear part).
-            if (warped[m] != kOwnPoints) of_world(m, warped[m], t);
-          }
-          // A curve's points in a frame follow the linear part above it too (a Glyph's is
-          // its chosen item's, glyph_nodes.h).
-          if (curve && e.frame() != kWorldFrame)
-            for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
-              for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p, t);
-              if (is_glyph(*comp->nodes()->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice, t);
-            }
-        }
-      }
+      each_source(
+          *comp, *reads->Get(r), children, warped, [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
+          [&](std::uint32_t node) { of_roots(roots.of_geometry(node), t); },
+          [&](std::uint32_t node) { placed(node, t); });
       if (!(t == taint[r])) {
         taint[r] = t;
         changed = true;
@@ -594,10 +662,21 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     out.read_steps.resize(read_count);
     for (std::uint32_t r = 0; r < read_count; ++r)
       for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
-    // An unplaced warp's start capture: its placement in its embedding (captures.cpp).
-    const std::vector<std::uint32_t> placed = out.unplaced.empty() ? std::vector<std::uint32_t>{} : warp_frames(*comp);
+    // An unplaced warp's start capture, and one under the view group (not a curve's, whose
+    // sampling follows its world transform): its placement in its embedding (captures.cpp), the
+    // locals below the group for one under it, which never wait for the camera.
+    const std::uint32_t group = comp->view_group();
+    const bool viewed = group < count;
+    const std::vector<std::uint32_t> placed =
+        out.unplaced.empty() && !viewed ? std::vector<std::uint32_t>{} : warp_frames(*comp);
     for (std::uint32_t i = 0; i < placed.size(); ++i) {
-      if (!out.unplaced[i] || placed[i] == kOwnPoints) continue;
+      if (placed[i] == kOwnPoints) continue;
+      const bool below = viewed && placed[i] == group && !is_curve(*comp->nodes()->Get(i));
+      if (!unplaced(i) && !below) continue;
+      if (below) {
+        if (out.capture_in_view.empty()) out.capture_in_view.resize(count);
+        out.capture_in_view[i] = 1;
+      }
       if (out.warp_waits.empty()) out.warp_waits.resize(count);
       if (placed[i] == kWorldFrame) {
         out.warp_waits[i].push_back(out.position[transform(i)]);

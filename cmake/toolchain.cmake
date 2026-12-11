@@ -96,6 +96,20 @@ set(Python3_EXECUTABLE "${_pld_python3}")  # also when a lock change has cleared
 
 # Compilers: Apple clang on macOS, clang-20 on Linux (with gcc-14's libstdc++).
 if(CMAKE_HOST_APPLE)
+  # The SDK, named outright. Apple clang given no -isysroot finds the SDK itself and adds
+  # -I/usr/local/include, which is searched ahead of every -isystem directory: a machine's
+  # Homebrew headers there (zstd.h, libavcodec/) then won over the dependency install's.
+  # Given -isysroot it adds the SDK's usr/local/include, after them. CMake 4 passes no
+  # -isysroot unless CMAKE_OSX_SYSROOT is set. tools/lib/check_build_deps.py fails a
+  # build that read a header from anywhere but the checkout, the install, the toolchain
+  # and the SDK.
+  execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
+    OUTPUT_VARIABLE _pld_sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  set(CMAKE_OSX_SYSROOT "${_pld_sdk}" CACHE PATH "The macOS SDK (cmake/toolchain.cmake)" FORCE)
+  # and the toolchain /usr/bin/clang runs now, for the check after the build
+  execute_process(COMMAND xcrun --find clang
+    OUTPUT_VARIABLE _pld_clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  set(PALLADION_COMPILER "${_pld_clang}" CACHE INTERNAL "")
   set(CMAKE_C_COMPILER /usr/bin/clang)
   set(CMAKE_CXX_COMPILER /usr/bin/clang++)
   set(CMAKE_OBJC_COMPILER /usr/bin/clang)
@@ -105,4 +119,5 @@ else()
   find_program(PALLADION_CLANGXX clang++-20 REQUIRED)
   set(CMAKE_C_COMPILER "${PALLADION_CLANG}")
   set(CMAKE_CXX_COMPILER "${PALLADION_CLANGXX}")
+  set(PALLADION_COMPILER "${PALLADION_CLANGXX}" CACHE INTERNAL "")  # for the check after the build
 endif()

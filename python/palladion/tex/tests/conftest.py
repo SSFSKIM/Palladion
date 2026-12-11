@@ -3,7 +3,7 @@
 `fake`: a structure composed here for a source (one item per character or command,
 laid out left to right; a script's items raised and smaller), so the mechanism is
 tested on structures whose every value is known. `tool`: the typesetting library's own
-tool (`pld-typeset-corpus`: PALLADION_TYPESET_TOOL, else this checkout's release
+tool (`pld-measure`: PALLADION_TYPESET_TOOL, else this checkout's release
 build); tests that need it skip without it, unless PALLADION_REQUIRE_TYPESET_TOOL=1
 (C3's `c3-tex` job). `pld_ir` likewise, with PALLADION_REQUIRE_PLD_IR."""
 
@@ -90,14 +90,16 @@ def measured_record(client) -> dict:
         st = provider.structure(TypesetRequest("math", source))
         out[source] = {"syntax": [[n.parent, n.start, n.end, n.kind] for n in st.syntax],
                        "items": [{"source": it.source, "node": it.node, "origin": it.origin, "ink": it.ink,
-                                  "rule": it.rule, "shape": it.shape.hex()} for it in st.items]}
+                                  "rule": it.rule, "shape": it.shape.hex(), "rectangle": it.rectangle}
+                                 for it in st.items]}
     return json.loads(json.dumps(out))  # as the file reads back: lists for tuples
 
 
 def _measured(rec: dict) -> Structure:
     tup = lambda v: None if v is None else tuple(v)  # noqa: E731
     return Structure(tuple(Item(source=tup(it["source"]), node=it["node"], ink=tup(it["ink"]),
-                                origin=tuple(it["origin"]), rule=it["rule"], shape=bytes.fromhex(it["shape"]))
+                                origin=tuple(it["origin"]), rule=it["rule"], shape=bytes.fromhex(it["shape"]),
+                                rectangle=it["rectangle"])
                            for it in rec["items"]),
                      tuple(SyntaxNode(*n) for n in rec["syntax"]))
 
@@ -126,9 +128,9 @@ def tool():
     exe = typeset_tool()
     if exe is None:
         if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL") == "1":
-            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-typeset-corpus: build it or set "
+            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-measure: build it or set "
                         "PALLADION_TYPESET_TOOL")
-        pytest.skip("no pld-typeset-corpus (build the release preset, or set PALLADION_TYPESET_TOOL)")
+        pytest.skip("no pld-measure (build the release preset, or set PALLADION_TYPESET_TOOL)")
     with using_measure_provider(TypesetToolProvider(exe)) as p:
         yield p
 

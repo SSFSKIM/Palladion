@@ -1,11 +1,21 @@
 // The frame cache's entries (frame_cache.h), with no GPU: what a load serves and what it refuses.
 // A wrong hit serves a wrong frame without a sound, so every refusal the header promises is
 // exercised here; the render-side properties (G6) are in delegate_gpu_test.
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <thread>
+
+#include <zstd.h>
 
 #include "palladion/render/delegate/frame_cache.h"
 
@@ -167,6 +177,65 @@ TEST_F(FrameCacheTest, AFileLongerThanItsFrameCouldBeIsNotRead) {
   fs::remove(p);
   ASSERT_TRUE(cache.store(key, 16, 16, frame_bytes(16, 16, 10)));
   EXPECT_TRUE(cache.load(key, 16, 16));
+}
+
+// The entry `good` with its body replaced by `body`, its header (the compressed length, the
+// header check) made consistent with it: only the zstd frame itself can refuse it.
+std::vector<std::uint8_t> with_body(const std::vector<std::uint8_t>& good, const std::vector<std::uint8_t>& body) {
+  std::vector<std::uint8_t> e(good.begin(), good.begin() + dl::FrameCache::kHeaderBytes);
+  for (int i = 0; i < 8; ++i) e[104 + i] = std::uint8_t(std::uint64_t(body.size()) >> (8 * i));
+  const Hash check = palladion::ir::blake3(std::span<const std::uint8_t>(e.data(), 112));
+  std::copy(check.bytes.begin(), check.bytes.begin() + 16, e.begin() + 112);
+  e.insert(e.end(), body.begin(), body.end());
+  return e;
+}
+
+std::vector<std::uint8_t> zstd_frame(std::span<const std::uint8_t> src, bool checksum) {
+  std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> c(ZSTD_createCCtx(), &ZSTD_freeCCtx);
+  ZSTD_CCtx_setParameter(c.get(), ZSTD_c_checksumFlag, checksum ? 1 : 0);
+  ZSTD_CCtx_setParameter(c.get(), ZSTD_c_contentSizeFlag, 1);
+  std::vector<std::uint8_t> out(ZSTD_compressBound(src.size()));
+  const std::size_t n = ZSTD_compress2(c.get(), out.data(), out.size(), src.data(), src.size());
+  EXPECT_FALSE(ZSTD_isError(n));
+  out.resize(ZSTD_isError(n) ? 0 : n);
+  return out;
+}
+
+TEST_F(FrameCacheTest, AFrameWithoutAContentChecksumIsAMiss) {
+  const dl::FrameCache cache(root / "frames", epoch);
+  const Hash key = hash_of(12);
+  const auto px = frame_bytes(32, 16, 12);
+  ASSERT_TRUE(cache.store(key, 32, 16, px));
+  const fs::path p = cache.path_of(key);
+  const auto good = read(p);
+  // The control: the same pixels re-framed with a checksum load.
+  overwrite(p, with_body(good, zstd_frame(px, true)));
+  ASSERT_TRUE(cache.load(key, 32, 16));
+  // The same pixels in a frame without one: zstd would decode it unverified.
+  overwrite(p, with_body(good, zstd_frame(px, false)));
+  EXPECT_FALSE(cache.load(key, 32, 16));
+  // A good frame followed by a second (empty) one: ZSTD_decompress would decode both.
+  auto two = zstd_frame(px, true);
+  const auto empty = zstd_frame({}, true);
+  two.insert(two.end(), empty.begin(), empty.end());
+  overwrite(p, with_body(good, two));
+  EXPECT_FALSE(cache.load(key, 32, 16));
+}
+
+TEST_F(FrameCacheTest, AFifoAtAnEntryPathIsAMissAndDoesNotBlock) {
+  const dl::FrameCache cache(root / "frames", epoch);
+  const Hash key = hash_of(13);
+  const fs::path p = cache.path_of(key);
+  fs::create_directories(p.parent_path());
+  ASSERT_EQ(::mkfifo(p.c_str(), 0600), 0) << std::strerror(errno);
+  auto load = std::async(std::launch::async, [&] { return bool(cache.load(key, 8, 8)); });
+  const bool prompt = load.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+  if (!prompt) {  // a load blocked in open: a writer that comes and goes releases it
+    const int w = ::open(p.c_str(), O_WRONLY | O_NONBLOCK);
+    if (w >= 0) ::close(w);
+  }
+  EXPECT_TRUE(prompt) << "a load of a FIFO blocked";
+  EXPECT_FALSE(load.get());
 }
 
 TEST_F(FrameCacheTest, AStagedEntryIsNeverReadUntilPublished) {

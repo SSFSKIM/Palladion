@@ -13,7 +13,7 @@ from palladion_materializer.formats import read_lock
 from palladion_materializer.orchestrate import run
 
 from fakes import FakeBuilder, FakeFrameSource
-from helpers import image, speech
+from helpers import image, manifest, speech, video
 
 MOCK = ("mock", "unrecoverable/speech")
 
@@ -131,6 +131,178 @@ def test_a_scene_made_and_not_run_is_reported_with_its_cost_not_refused(tmp_path
         assert log.unused[0]["cost"]["unit"] and log.unused[0]["attempt"].startswith("pldn-")
         assert any("narr/other" in line and "did not run" in line for line in log.lines())
         assert len(_calls(m)) == 2
+
+
+def _use_said(log) -> list[str]:
+    """What the run log says of use: its unused steps and their lines."""
+    return [s["id"] for s in log.steps if s["step"] == "unused"] + [ln for ln in log.lines() if "not used" in ln]
+
+
+def test_a_video_the_package_does_not_play_is_reported_with_its_cost_not_refused(tmp_path):
+    """A video the complete build declares and its package plays in no GeneratedClip (the
+    runner's report `generated`, of the manifest served) was bought for no frame: materialized
+    and not used, with what it cost."""
+    lock = tmp_path / "riemann.lock"
+    played, forgotten = video("gen/played"), video("gen/forgotten")
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([played, forgotten], True), lock, generated=["gen/played"]), m, lock)
+        assert log.ok
+        assert [(u["id"], u["request_kind"], u["paid_this_run"]) for u in log.unused] == [
+            ("gen/forgotten", "video", True)]
+        assert log.unused[0]["attempt"].startswith("pldn-") and log.unused[0]["cost"]["unit"]
+        said = "gen/forgotten was materialized and not used: no clip of the built package plays it; it cost"
+        assert any(said in line for line in log.lines())
+        assert log.as_json()["unused"] == log.unused
+        assert len(_calls(m)) == 2  # declaring it still ordered it
+
+
+def test_the_unused_final_candidate_is_reported_at_its_own_cost_and_attempt(tmp_path):
+    """The draft is approved and locked; the final, given its go-ahead, arrives as a candidate
+    while the lock still names the draft: the cost and attempt reported are the final's."""
+    lock = tmp_path / "riemann.lock"
+    draft, final = video("gen/a"), video("gen/a", tier="final")
+    with _materializer(tmp_path) as m:
+        run(FakeBuilder(lambda bound: ([draft], True), lock, generated=["gen/a"]), m, lock)
+        [row] = m.candidates("demo", "riemann")
+        assert m.approve("gen/a", row.blob, "owner", lock).outcome == "locked"
+        m.go_ahead(manifest(final, project="demo", scene="riemann"), "gen/a", "owner")
+        log = run(FakeBuilder(lambda bound: ([final], True), lock, generated=[]), m, lock)
+        [cand] = m.candidates("demo", "riemann")
+        [u] = log.unused
+        assert (u["cost"], u["attempt"], u["paid_this_run"]) == (
+            {"amount": "0.24", "unit": "USD"}, cand.client_request_id, True)
+        assert u["attempt"] != read_lock(lock).assets["gen/a"]["provenance"]["client_request_id"]
+
+
+def test_paid_this_run_is_whether_this_run_made_the_call(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    builder = FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[])
+    with _materializer(tmp_path) as m:
+        first = run(builder, m, lock)
+        second = run(builder, m, lock)  # the candidate awaits approval: no call
+        assert [u["paid_this_run"] for u in first.unused] == [True]
+        assert [u["paid_this_run"] for u in second.unused] == [False]
+        assert first.unused[0]["attempt"] == second.unused[0]["attempt"]
+        assert len(_calls(m)) == 1
+
+
+def _generation(log) -> list[dict]:
+    return next(s for s in log.steps if s["step"] == "generation")["outcomes"]
+
+
+def test_a_final_left_pending_on_the_remote_is_reported_at_its_own_cost_paid_on_its_run_only(tmp_path, monkeypatch):
+    """The draft ($0.10) is locked; the final ($0.24) is called while the blob remote is down,
+    so it waits FETCHED: both that run and the retry name the final at its own cost, paid on
+    the first only, and neither names the draft."""
+    from palladion_materializer.blobstore.remote import RemoteError
+
+    lock = tmp_path / "riemann.lock"
+    draft, final = video("gen/a"), video("gen/a", tier="final")
+    with _materializer(tmp_path) as m:
+        run(FakeBuilder(lambda bound: ([draft], True), lock, generated=["gen/a"]), m, lock)
+        [row] = m.candidates("demo", "riemann")
+        assert m.approve("gen/a", row.blob, "owner", lock).outcome == "locked"
+        drafted = read_lock(lock).assets["gen/a"]["provenance"]
+        m.go_ahead(manifest(final, project="demo", scene="riemann"), "gen/a", "owner")
+
+        def down(*_a, **_k):
+            raise RemoteError("the remote is unavailable")
+
+        builder = FakeBuilder(lambda bound: ([final], True), lock, generated=[])
+        with monkeypatch.context() as mp:
+            mp.setattr(m.remote, "push_blob", down)
+            first = run(builder, m, lock)
+        second = run(builder, m, lock)
+        [made] = m.ledger.find("tier = ?", ("final",))
+        assert [o["outcome"] for o in _generation(first)] == ["pending-remote"]
+        [u1], [u2] = first.unused, second.unused
+        paid = {"amount": "0.24", "unit": "USD"}
+        assert (u1["cost"], u1["attempt"], u1["paid_this_run"]) == (paid, made.client_request_id, True)
+        assert (u2["cost"], u2["attempt"], u2["paid_this_run"]) == (paid, made.client_request_id, False)
+        assert drafted["client_request_id"] not in (u1["attempt"], u2["attempt"])
+        assert len(_calls(m)) == 2
+
+
+def test_a_call_the_provider_charged_and_then_failed_is_this_runs_call(tmp_path, monkeypatch):
+    """The provider accepted and charged the call, and its job failed: the outcome is `failed`,
+    and this invocation made the call all the same."""
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "job_fails")
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[]), m, lock)
+        [o] = log.outcomes  # the failed outcome stops the run
+        assert o.outcome == "failed" and o.called is True
+        [u] = log.unused
+        assert (u["attempt"], u["paid_this_run"]) == (o.attempt, True)
+        assert len(_calls(m)) == 1
+
+
+def test_called_serializes_as_an_outcome_without_it(capsys):
+    """`called` is the run's own reading: materialize.json (the run log), a run-log step and the
+    CLI's JSON carry an outcome as they did before the field existed."""
+    import argparse
+
+    from palladion_materializer import cli
+    from palladion_materializer.core import Outcome
+    from palladion_materializer.formats.jsonio import dump_bytes
+    from palladion_materializer.orchestrate import RunLog
+
+    base = dict(asset="gen/a", outcome="failed", tier="draft", attempt="pldn-1", message="the job failed")
+    made, plain = Outcome(**base, called=True), Outcome(**base)
+    logs = []
+    for o in (made, plain):
+        log = RunLog()
+        log.step("generation", outcomes=[o.as_json()], walked=[])
+        log.stop("generation is not done", [o.asset], [o])
+        logs.append((log.steps, dump_bytes(log.as_json())))
+    assert logs[0] == logs[1] and b"called" not in logs[0][1]
+    for o in (made, plain):
+        cli._outcomes(argparse.Namespace(json=True), [o])
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 2 and out[0] == out[1] and "called" not in out[0]
+
+
+def test_a_take_the_provider_refused_is_not_reported_unused(tmp_path, monkeypatch):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "reject")
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[]), m, lock)
+    assert log.unused == [] and _use_said(log) == []
+
+
+def test_a_report_without_generated_says_nothing_of_use(tmp_path):
+    """An older runner's report: nothing is known of which videos the package plays."""
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock), m, lock)
+        assert log.ok and log.unused == [] and _use_said(log) == []
+
+
+def test_a_report_of_another_manifest_says_nothing_of_use(tmp_path):
+    """The report names another requests.json than the one served (an earlier build's, another
+    scene's): its `generated` is not this manifest's package's."""
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[],
+                              manifest_id="sha256:" + "0" * 64), m, lock)
+        assert log.ok and log.unused == [] and _use_said(log) == []
+
+
+def test_a_run_that_stops_at_unbound_requests_says_nothing_of_use(tmp_path, monkeypatch):
+    """A run stopped before a package was built: even a report that claims one plays nothing
+    is not read for use."""
+    lock = tmp_path / "riemann.lock"
+
+    class Claims(FakeBuilder):
+        def build(self):
+            b = super().build()
+            b.report["generated"] = []  # as if a package played nothing
+            return b
+
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "drop_reply")  # the speech step leaves it unbound
+        log = run(Claims(lambda bound: ([speech(), video("gen/a")], True), lock), m, lock)
+    assert not log.ok and log.stopped and log.unused == [] and _use_said(log) == []
 
 
 def test_a_build_that_still_reports_what_this_run_bound_stops_and_a_rerun_makes_no_call(tmp_path):

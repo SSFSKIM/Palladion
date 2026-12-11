@@ -124,21 +124,38 @@ table SheetReply {
   job_seconds: double;   // the whole job in the daemon
 }
 
+// A frame descriptor (C1 FD14), resolved by the daemon through eval::frame_of: the index form
+// when `anchor` is absent, `frame` the index on the package's frame grid; else the anchor form,
+// the solved `edge` of the generated clip keyed `anchor` plus `offset` frames. Either way an
+// index outside the scene's frames, or an unknown anchor, is FRAME_UNRESOLVED, never clamped.
+enum FrameEdge : ubyte { Start = 0, End = 1 }
+table FrameDescriptor {
+  frame: long;
+  anchor: string;
+  edge: FrameEdge;
+  offset: long;
+}
+// The keys of the generated clips whose solved span holds one frame, in declaration order.
+table ClipKeys {
+  keys: [string];
+}
+
 // keys: the render key of each frame, rendering nothing (C6's staleness check). Replay::Yes.
 table KeysRequest {
   jobs_schema: string;
   package: string;
   settings: RenderSettings;
-  frames: [long];      // empty: every frame
+  frames: [FrameDescriptor];  // empty: every frame
   package_hash: string;
 }
 table KeysReply {
   outcome: Outcome;
   render_epoch: string;
   preset_key: string;
-  frames: [long];
+  frames: [long];          // the index each descriptor resolved to
   frame_keys: [string];
   render_keys: [string];
+  within: [ClipKeys];      // parallel to frames: the generated clips whose span holds each index
 }
 
 // lint: the swept checks over the evaluated scene (cpp/daemon/lint), every frame; no device.
@@ -278,10 +295,10 @@ table EncodeReply {
   cache_readback_bytes: ulong;  // frame bytes read back on the CPU to write cache entries (0 with no cache)
 }
 
-// frame: one frame, by its index on the package's frame grid, as a PNG (RGBA, sRGB-encoded) at
-// `out`, by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's
-// render key is the request's arithmetic (frame key, preset, epoch), whether the frame was
-// rendered or served from the cache.
+// frame: one frame, by its index on the package's frame grid (an anchor is resolved by keys,
+// never here), as a PNG (RGBA, sRGB-encoded) at `out`, by atomic rename: what C6 conditions a
+// provider call on. Replay::Yes. The reply's render key is the request's arithmetic (frame key,
+// preset, epoch), whether the frame was rendered or served from the cache.
 table FrameRequest {
   jobs_schema: string;
   package: string;

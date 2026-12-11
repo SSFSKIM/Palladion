@@ -3,7 +3,7 @@ laid-out item), built the way a script runs (`palladion.run(scene)` with `--buil
 daemon's typeset stage builds the equation, and its layout stage solves the container.
 What is asserted is read from the package the run wrote, evaluated at its frames. The
 axes' case, which `pld-ir` builds alone, is in test_transform_fade.py. Needs the release
-build's palladiond, pld-typeset-corpus and pld-ir: skips without them, unless
+build's palladiond, pld-measure and pld-ir: skips without them, unless
 PALLADION_REQUIRE_PLD_IR=1."""
 
 from __future__ import annotations

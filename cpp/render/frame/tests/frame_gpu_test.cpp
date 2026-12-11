@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "closedform_render.h"
@@ -1916,8 +1917,8 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
 // FD15 of its CPU oracle: the mean absolute coverage error over the pixels either one inks is at most
 // 0.01. Coverage is read from Y10 (O3, half floats, the four samples averaged), where a display-
 // referred white card over black holds its alpha; the oracle is the exact area of the outlines as
-// delivered, so the conversion of cubics to Slug's quadratics is inside the bar. Sizes where
-// tier1_card.slang evaluates Slug on grids of 4, 3, 2 and 1 sub-pixels a side, two of them turned in
+// delivered, so the conversion of cubics to quadratics is inside the bar. Sizes from small text to
+// large (K6.b's Slug took grids of 4, 3, 2 and 1 sub-pixels a side at them), two of them turned in
 // the card's plane; a glyph's entity is its draw's, else the card's.
 TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverage) {
   const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
@@ -1982,6 +1983,216 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
   EXPECT_EQ(layout_changes(c.built), quad_changes);
   std::printf("[ slug ] image layout changes in a frame of one step: %llu, as a card and as a translucent quad\n",
               (unsigned long long)quad_changes);
+}
+
+// K6.h: a card's glyph coverage is a function of where the glyph lies in the pixel, so it moves as the
+// glyph moves and never jumps. A card of typeset text whose edges, bars' free ends, corners and bowls
+// cross the pixels is turned in its plane by a tenth of a degree a step (an edge moves at most about a
+// tenth of a pixel); at every step each pixel's coverage, read from Y10 as the test above reads it, is
+// within kMost of the exact area of the outlines in that pixel, so between steps it can change only as
+// the area does, within twice that. The two-ray coverage this replaced (K6.b's) missed the area by up to
+// a quarter of a pixel at the ends of bars and at curves' extrema at every size (0.33 at 112 px/em),
+// and switched between those values as a pixel's centre crossed a feature's end: a pop of every such
+// pixel at once, the same on both backends, which a comparison across backends cannot see. kMost: the
+// outlines' cubics as quadratics (within 1/8192 of a path's extent), the halves Y10 holds, and the
+// oracle's flattening (0.001 px). Only pixels the oracle finds one glyph touching are held to it: two
+// glyphs in one pixel composite as layers, a + b - ab against the a + b of the area they cover
+// (tier1.h, Cards), which this test does not measure; their count is printed.
+TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) {
+  constexpr double kMost = 0.02;
+  const std::string text = "Ee = -7 + 3o x 4";
+  for (const double size : {7.0, 14.0, 112.0}) {
+    double worst = 0;
+    size_t n = 0, shared = 0;
+    for (int k = 0; k < 12; ++k) {
+      const double degrees = 2.0 + 0.1 * k;
+      SCOPED_TRACE(std::to_string(size) + " px/em, turned " + std::to_string(degrees) + " degrees");
+      const SlugCard c = slug_card(text, size, degrees);
+      uint32_t seen = dev_->errorCount();
+      Y10Capture y10(*dev_);
+      fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
+      fr::FrameInput in = input(c.built);
+      in.capture = y10.fn();
+      const fr::FrameOutput out = r.render(in);
+      r.read(out);
+      expect_no_new_errors(*dev_, seen, "render");
+      ASSERT_EQ(y10.steps(), 1u);
+      const auto& O = c.oracle;
+      double most = 0;
+      size_t at = 0;
+      for (size_t i = 0; i < O.coverage.size(); ++i) {
+        if (O.owner[i] == palladion::reference::CoverageResult::kSeveral) {
+          ++shared;
+          continue;
+        }
+        const Y10Capture::Pixel p = y10.at(0, i);
+        const double gpu = (p.O[0][0] + p.O[1][0] + p.O[2][0] + p.O[3][0]) / 4;
+        const double e = std::abs(gpu - O.coverage[i]);
+        if (e > most) most = e, at = i;
+        n += gpu > 0 || O.coverage[i] > 0;
+      }
+      EXPECT_LE(most, kMost) << "pixel " << at % size_t(O.width) << ", " << at / size_t(O.width) << " (rows down): exact "
+                             << O.coverage[at];
+      worst = std::max(worst, most);
+    }
+    std::printf("[ card ] %s: %.0f px/em over 12 steps of a tenth of a degree: largest |coverage - exact area| %.4f over %zu pixels"
+                " (%zu where two glyphs meet, not held)\n",
+                rhi::backendName(backend()), size, worst, n, shared);
+  }
+}
+
+// K6.h: a glyph claims no pixel it does not reach where its edges lie exactly on the pixel grid, as a
+// card facing the camera can put them (labels, fraction bars). A front-facing card (1 plane unit a pixel)
+// carries 8 x 8 pixel squares, each edge on a pixel boundary, at distances along x and along y from 0 to
+// across the frame; around each, the one pixel ring outside it must hold no layer (every sample's colour
+// 0) and the background's entity, and the square's own edge pixels its entity. The card's origin is at
+// the frame's lower-left corner (its anchor there), then off the frame below and left of it (its anchor
+// clamped to that corner, the squares' maps far from their card's origin). The figure printed is the
+// largest distance from the frame's lower-left corner at which a ring holds nothing, and the rings that
+// do not.
+TEST_P(FrameGpuTest, AGlyphOnThePixelGridClaimsNoPixelOutsideItAtAnyDistance) {
+  for (const auto& [W, H, ox, oy] : {std::tuple<uint32_t, uint32_t, int, int>{640, 360, 0, 0}, {640, 360, -1500, -900},
+                                       {3840, 2160, 0, 0}, {3840, 2160, -2500, -1700}}) {
+    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H) + ", the card's origin at (" + std::to_string(ox) + ", " + std::to_string(oy) + ")");
+    std::vector<SquareGlyph> g;
+    std::vector<std::array<int, 2>> at;  // each square's lower-left corner, pixels from the frame's lower-left
+    const auto next = [](int d) { return d < 16 ? 16 : std::max(d * 3 / 2, d + 12); };  // squares and rings apart
+    for (int d = 0; d + 12 < int(W); d = next(d)) at.push_back({4 + d, 4});
+    for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4, 4 + d});
+    for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4 + d * int(W) / int(H), 4 + d});
+    for (const auto& a : at) g.push_back({{8, 0, 0, 8, float(a[0] - ox), float(a[1] - oy)}, {1, 1, 1}});
+    const cf::Built b = square_card(W, H, {{1.0, double(ox), double(oy)}}, S::RadiometricDomain::DisplayReferred, g);
+    uint32_t seen = dev_->errorCount();
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    fr::FrameInput in = input(b);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "render");
+    ASSERT_EQ(y10.steps(), 1u);
+    const uint32_t background = f.entity[size_t(H - 1) * W + (W - 1)];  // the frame's top-right corner: empty
+    double clean_to = -1;
+    size_t dirty_rings = 0, wrong_inside = 0;
+    for (size_t j = 0; j < at.size(); ++j) {
+      const int x0 = at[j][0], y0 = at[j][1];
+      bool clean = true;
+      for (int y = y0 - 1; y <= y0 + 8; ++y)
+        for (int x = x0 - 1; x <= x0 + 8; ++x) {
+          const size_t i = size_t(int(H) - 1 - y) * W + size_t(x);  // rows down
+          const bool ring = x == x0 - 1 || x == x0 + 8 || y == y0 - 1 || y == y0 + 8;
+          if (ring) {
+            const Y10Capture::Pixel p = y10.at(0, i);
+            bool empty = f.entity[i] == background;
+            for (int k = 0; k < 4; ++k) empty = empty && p.O[k][0] == 0 && p.O[k][1] == 0 && p.O[k][2] == 0;
+            if (!empty) {
+              clean = false;
+              ADD_FAILURE() << "square " << j << " at (" << x0 << ", " << y0 << "): pixel (" << x << ", " << y << ") outside it holds entity "
+                            << f.entity[i] << ", sample 0 colour " << p.O[0][0];
+            }
+          } else if (x == x0 || x == x0 + 7 || y == y0 || y == y0 + 7) {
+            wrong_inside += f.entity[i] != 100 + j;
+          }
+        }
+      const double dist = std::hypot(double(x0), double(y0));
+      if (clean) clean_to = std::max(clean_to, dist);
+      dirty_rings += !clean;
+    }
+    EXPECT_EQ(wrong_inside, 0u) << "edge pixels inside a square not holding its entity";
+    std::printf("[ card grid ] %s %ux%u, origin (%d, %d): %zu squares, rings holding something %zu, clean out to %.0f pixels\n",
+                rhi::backendName(backend()), W, H, ox, oy, at.size(), dirty_rings, clean_to);
+  }
+}
+
+// K6.h: a curve that touches a corner of the pixel's footprint from outside adds nothing. On a card
+// facing the camera (1 plane unit a pixel) two right triangles have hypotenuses on lines x + y = c
+// through pixel corners, one filling below its line and one above, each long (an edge long against the
+// pixel is where the edge integrals would cancel badly); every pixel that touches a hypotenuse only at
+// one corner, from the side the triangle does not fill, holds no layer and the background's entity.
+TEST_P(FrameGpuTest, ACurveTouchingAPixelsCornerFromOutsideAddsNothing) {
+  for (const auto& [W, H] : {std::pair<uint32_t, uint32_t>{640, 360}, std::pair<uint32_t, uint32_t>{3840, 2160}}) {
+    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H));
+    const int L = int(H) / 2 - 8;
+    kit::Scene sc(W, H, 1);
+    sc.snapshot().view->background = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
+    auto card = std::make_unique<S::InWorldCardT>();
+    card->entity = 5;
+    card->domain = S::RadiometricDomain::DisplayReferred;
+    {
+      const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -float(W) / 2, -float(H) / 2, -10, 1};
+      card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+    }
+    std::map<Hash, cf::Bytes> paths;
+    // Triangle 0 fills x + y <= c0 (corner at (4, 4)); triangle 1 fills x + y >= c1 (corner at (W - 4, H - 4)).
+    const int x0 = 4, y0 = 4, x1 = int(W) - 4, y1 = int(H) - 4;
+    const std::vector<std::vector<double>> tris = {{double(x0), double(y0), double(x0 + L), double(y0), double(x0), double(y0 + L)},
+                                                   {double(x1), double(y1), double(x1 - L), double(y1), double(x1), double(y1 - L)}};
+    for (size_t j = 0; j < tris.size(); ++j) {
+      S::PathDataT pd;
+      pd.verbs = {uint8_t(S::PathVerb::MoveTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::Close)};
+      pd.points = tris[j];
+      const cf::Bytes bytes = pack(pd);
+      const Hash h = palladion::ir::blake3(bytes);
+      paths.emplace(h, bytes);
+      auto d = std::make_unique<S::Draw2DT>();
+      d->entity = uint32_t(100 + j);
+      S::PathGeometryT g;
+      g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+      d->geometry.Set(std::move(g));
+      const float id[6] = {1, 0, 0, 1, 0, 0};
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(id));
+      d->fill_rule = S::FillRule::NonZero;
+      S::SolidPaintT paint;
+      paint.color = std::make_unique<S::Vec4f>(1.0f, 1.0f, 1.0f, 1.0f);
+      d->paint.Set(std::move(paint));
+      d->opacity = 1.0f;
+      card->draws.push_back(std::move(d));
+    }
+    sc.snapshot().tier1->cards.push_back(std::move(card));
+    cf::Built b;
+    sc.finish(b, "test:reinhard-w4", 4);
+    for (auto& [h, bytes] : paths) b.resources.emplace(h, std::move(bytes));
+    uint32_t seen = dev_->errorCount();
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    fr::FrameInput in = input(b);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "render");
+    ASSERT_EQ(y10.steps(), 1u);
+    const uint32_t background = f.entity[size_t(H / 2) * W + W / 2];  // between the triangles: empty
+    size_t checked = 0, held = 0, missing = 0;
+    for (int k = 1; k < L - 1; ++k) {
+      // Across the same corner, the pixel inside each triangle (its corner on the hypotenuse): wholly
+      // covered, so it holds that triangle's entity and its colour.
+      const std::pair<int, int> inside[2] = {{x0 + k - 1, y0 + L - k - 1}, {x1 - k, y1 - L + k}};
+      for (size_t j = 0; j < 2; ++j) {
+        const size_t i = size_t(int(H) - 1 - inside[j].second) * W + size_t(inside[j].first);
+        const double v = y10.at(0, i).O[0][0];  // white paint, wholly covered: in (0, 1], finite (a half NaN decodes large)
+        const bool bad = f.entity[i] != 100 + j || !(v > 0 && v <= 1.0);
+        if (bad && missing++ < 5)
+          ADD_FAILURE() << "pixel (" << inside[j].first << ", " << inside[j].second << ") inside triangle " << j << " holds entity "
+                        << f.entity[i];
+      }
+      // Triangle 0: the pixel whose lower-left corner is (x0 + k, y0 + L - k). Triangle 1: the pixel whose
+      // upper-right corner is (x1 - k, y1 - L + k).
+      for (const auto& [px, py] : {std::pair<int, int>{x0 + k, y0 + L - k}, std::pair<int, int>{x1 - k - 1, y1 - L + k - 1}}) {
+        const size_t i = size_t(int(H) - 1 - py) * W + size_t(px);
+        const Y10Capture::Pixel p = y10.at(0, i);
+        bool empty = f.entity[i] == background;
+        for (int s = 0; s < 4; ++s) empty = empty && p.O[s][0] == 0;
+        ++checked;
+        if (!empty && held++ < 5)
+          ADD_FAILURE() << "pixel (" << px << ", " << py << ") touches a hypotenuse at a corner only, yet holds entity " << f.entity[i]
+                        << ", sample 0 colour " << p.O[0][0];
+      }
+    }
+    EXPECT_EQ(held, 0u) << "of " << checked << " pixels touching a hypotenuse at one corner";
+    EXPECT_EQ(missing, 0u) << "pixels inside a triangle across a hypotenuse not holding it";
+    std::printf("[ card corner ] %s %ux%u: %zu pixels touching a hypotenuse at one corner, %zu holding something\n",
+                rhi::backendName(backend()), W, H, checked, held);
+  }
 }
 
 // Card glyphs of alpha about and below a half's least: 2^-22 to 2^-24, kept, then 2^-26 to 2^-30,
@@ -2057,8 +2268,8 @@ TEST_P(FrameGpuTest, ACardGlyphMirroredByItsMapIsLitAsTheCardsFront) {
 // is smallest on screen needs (in path units, the largest), not the one of the step where it is
 // largest. Two steps, the square 40 pixels a side in one (left) and 4 in the other (right): every
 // pixel of the small square within FD15's mean of its exact area coverage. The large step is rendered
-// as it is when every step needs only its margin (tier1_card.slang's slugPixelCoverage chooses its
-// grid from the glyph's unpadded size): the left half, which sees only the large square, is
+// as it is when every step needs only its margin (a glyph's coverage reads its curves, never its
+// padded quad): the left half, which sees only the large square, is
 // byte-identical to that of the same card whose other step shows the square at the large scale too,
 // out of the left half (a quad of the single large step's margin; a single-step frame would differ
 // by the shutter average's rounding).
@@ -2095,12 +2306,13 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
   EXPECT_EQ(differ, 0u) << "the large step's pixels against a quad of its own margin";
 }
 
-// Slug's test for a curve that is a line is relative to the curve, so a path and the same path in
-// other units (its points scaled by k, its map by 1 / k: here powers of two, so every product is
-// exact) render the same.
+// A card's coverage has no constant in path units (its tests are relative to the footprint, and the
+// glyph's inverse map scales with its map), so a path and the same path in other units (its points
+// scaled by k, its map by 1 / k: here powers of two, so every product is exact) render the same; at
+// 2^-80 a pixel's derivatives in path units are about 2^-84, whose squares are below float's range.
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
-  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16), std::ldexp(1.0, -80)}) {
     SCOPED_TRACE("path scale " + std::to_string(k));
     const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
     ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
@@ -2148,6 +2360,45 @@ cf::Built tilted_card(double turn, bool backing, std::array<std::array<double, 2
   return square_card(W, H, {{1, 0, 0}}, S::RadiometricDomain::DisplayReferred,
                      {{{5, 0, 0, 3, -2.5, -1.5}, {1, 0, 0}, backing ? 0.85f : 0.0f}, {{3, 0, 0, 1.6f, -1.5, -0.8f}, {1, 1, 1}, 1.0f}}, 0,
                      false, edit);
+}
+
+// K6.h: a pass that has seen no card makes no card pipeline (tier1.h, make_card_pipelines). One pass
+// prepares and records three frames without a card, then three of a card on a plane that moves per
+// shutter step (four steps), then a cardless frame again: the card pipelines are made at the first card
+// snapshot, once, and every recording completes.
+TEST_P(FrameGpuTest, APassMakesItsCardPipelinesAtItsFirstCardAndOnlyThen) {
+  namespace t1 = palladion::render::tier1;
+  constexpr uint32_t W = 160, H = 90;
+  kit::Scene s(W, H, 1);
+  s.draw(s.quad_mesh({10, 10, 80, 60}, 5.0), 1, S::RadiometricDomain::DisplayReferred, true, {0.2, 0.6, 0.4}, 0.5, {0, 0, 0});
+  cf::Built plain;
+  s.finish(plain, "test:reinhard-w4", 4);
+  const cf::Built card = square_card(W, H, {{1.0, 0.0, 0.0}, {1.0, 3.0, 1.0}, {1.0, 6.0, 2.0}, {1.0, 9.0, 3.0}},
+                                     S::RadiometricDomain::DisplayReferred, {{{8, 0, 0, 8, 20, 20}, {1, 1, 1}}});
+  uint32_t seen = dev_->errorCount();
+  t1::Tier1Pass pass(*dev_, W, H, 1, {}, GetParam().variant);
+  EXPECT_EQ(pass.card_pipelines_made(), 0u) << "the constructor made a card pipeline";
+  auto frame = [&](const cf::Built& b, uint32_t made, uint32_t steps) {
+    t1::PreparedPtr p = pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 4, input(b).resources);
+    EXPECT_EQ(pass.card_pipelines_made(), made) << "after prepare";  // made by prepare, before any slot is used
+    EXPECT_EQ(t1::Tier1Pass::steps_3d(*p), steps);
+    pass.begin(0, *p);
+    rhi::CommandEncoder* e = dev_->beginCommands();
+    for (uint32_t k = 0; k < t1::Tier1Pass::steps_3d(*p); ++k) pass.record(*e, 0, *p, k);
+    dev_->wait(dev_->submit(e));
+    const t1::Usage u = pass.check(0);
+    EXPECT_FALSE(u.overflow);
+  };
+  for (int f = 0; f < 3; ++f) frame(plain, 0, 1);
+  EXPECT_EQ(pass.card_pipelines_made(), 0u) << "cardless frames made a card pipeline";
+  for (int f = 0; f < 3; ++f) {
+    frame(card, 1, 4);
+    EXPECT_EQ(pass.card_pipelines_made(), 1u) << "after card frame " << f;
+  }
+  frame(plain, 1, 1);
+  pass.make_card_pipelines();
+  EXPECT_EQ(pass.card_pipelines_made(), 1u) << "make_card_pipelines is not idempotent";
+  expect_no_new_errors(*dev_, seen, "render");
 }
 
 // The layers of one card lie in its plane, so they tie in depth and their order on the card decides

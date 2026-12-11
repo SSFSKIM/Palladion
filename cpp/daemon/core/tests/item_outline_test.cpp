@@ -5,7 +5,9 @@
 // assembly included.
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -18,6 +20,7 @@
 namespace {
 
 using palladion::daemon::item_outline;
+using palladion::daemon::outline_is_rectangle;
 using Bytes = std::vector<std::uint8_t>;
 
 PldTsRequest math(const std::string& source) {
@@ -154,6 +157,114 @@ TEST(ItemOutline, AGlyphAssemblyGivesOneOutline) {
   EXPECT_EQ(parts[0]->flags & PLD_TS_ITEM_RULE, 0u);
   EXPECT_EQ(batch.r->outlines[parts[0]->outline].glyph, PLD_TS_NONE) << "an assembly, not a variant glyph";
   expect_outline(item_outline(*batch.r, *parts[0]));
+}
+
+// A PathData of `verbs` and `points`, as item_outline writes one.
+Bytes path(std::vector<std::uint8_t> verbs, std::vector<double> points) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(palladion::schema::CreatePathDataDirect(fbb, &verbs, &points));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+const std::vector<std::uint8_t> kQuad = {PLD_TS_MOVE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_CLOSE};
+
+TEST(OutlineIsRectangle, FourSidesHorizontalAndVerticalAtAnyCornerInEitherWindingClosedEitherWay) {
+  // The corners of [0, 2] x [-0.5, 0.5], each as the start, both windings.
+  const double cx[4] = {0, 2, 2, 0}, cy[4] = {0.5, 0.5, -0.5, -0.5};
+  for (int start = 0; start < 4; ++start)
+    for (int step : {1, 3}) {
+      std::vector<double> pts;
+      for (int k = 0; k < 4; ++k) {
+        const int c = (start + step * k) % 4;
+        pts.insert(pts.end(), {cx[c], cy[c]});
+      }
+      EXPECT_TRUE(outline_is_rectangle(path(kQuad, pts))) << start << " " << step;
+      // The same contour with its fourth side drawn as a LINE back to the start.
+      std::vector<double> back = pts;
+      back.insert(back.end(), {pts[0], pts[1]});
+      EXPECT_TRUE(outline_is_rectangle(
+          path({PLD_TS_MOVE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_CLOSE}, back)))
+          << start << " " << step;
+    }
+}
+
+TEST(OutlineIsRectangle, AnythingElseIsNot) {
+  const std::vector<double> box = {0, 0.5, 2, 0.5, 2, -0.5, 0, -0.5};
+  ASSERT_TRUE(outline_is_rectangle(path(kQuad, box)));
+  // No tolerance: one coordinate one ulp off.
+  std::vector<double> off = box;
+  off[3] = std::nextafter(off[3], 1.0);
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, off)));
+  // Sides not axis-aligned (a rotated quad, as \cancel's stroke).
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, {0, 0, 2, 1, 1.5, 2, -0.5, 1})));
+  // A crossed quad, whose sides are axis-aligned but do not alternate.
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, {0, 0.5, 2, 0.5, 0, -0.5, 2, -0.5})));
+  // No width, or no height.
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, {0, 0.5, 0, 0.5, 0, -0.5, 0, -0.5})));
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, {0, 0.5, 2, 0.5, 2, 0.5, 0, 0.5})));
+  // A fourth LINE that does not return to the start exactly, or a fifth side.
+  const std::vector<std::uint8_t> returned = {PLD_TS_MOVE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE,
+                                              PLD_TS_CLOSE};
+  EXPECT_FALSE(outline_is_rectangle(path(returned, {0, 0.5, 2, 0.5, 2, -0.5, 0, -0.5, 0, std::nextafter(0.5, 1.0)})));
+  EXPECT_FALSE(outline_is_rectangle(path(returned, {0, 0.5, 2, 0.5, 2, -0.5, 0, -0.5, 0, 0})));
+  // Not closed; a curve; two contours; nothing.
+  EXPECT_FALSE(outline_is_rectangle(path({PLD_TS_MOVE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_LINE}, box)));
+  EXPECT_FALSE(outline_is_rectangle(
+      path({PLD_TS_MOVE, PLD_TS_LINE, PLD_TS_LINE, PLD_TS_QUAD, PLD_TS_CLOSE}, {0, 0.5, 2, 0.5, 2, -0.5, 1, -1, 0, -0.5})));
+  std::vector<double> twice = box;
+  twice.insert(twice.end(), box.begin(), box.end());
+  std::vector<std::uint8_t> two = kQuad;
+  two.insert(two.end(), kQuad.begin(), kQuad.end());
+  EXPECT_FALSE(outline_is_rectangle(path(two, twice)));
+  EXPECT_FALSE(outline_is_rectangle(path({}, {})));
+  // A NaN corner; points that do not match the verbs; bytes that are not a PathData.
+  std::vector<double> nan = box;
+  nan[0] = nan[6] = std::nan("");
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, nan)));
+  EXPECT_FALSE(outline_is_rectangle(path(kQuad, {0, 0.5, 2, 0.5, 2, -0.5})));
+  EXPECT_FALSE(outline_is_rectangle(Bytes{}));
+  EXPECT_FALSE(outline_is_rectangle(Bytes{1, 2, 3, 4, 5, 6, 7, 8}));
+}
+
+TEST(OutlineIsRectangle, OfTheLibrarysOutlines) {
+  // A stroked straight line (a fraction bar, an overline, a radical's bar, an underline)
+  // is MOVE, three LINEs and CLOSE: a rectangle. \colorbox's background has
+  // rounded corners (mitex's radius: 2pt); \cancel's and \not's strokes are rotated
+  // quads; \boxed's frame is a ring of two contours; a glyph has curves.
+  const std::vector<std::string> sources = {"\\frac{a}{b}", "\\overline{x}", "\\sqrt{x}",
+                                            "\\underline{x}",
+                                            "\\colorbox{red}{x}", "\\cancel{x}", "x \\not= y", "\\boxed{x}", "x"};
+  std::vector<PldTsRequest> requests;
+  for (const std::string& s : sources) requests.push_back(math(s));
+  const Batch batch(requests);
+  auto verdicts = [&](std::size_t i) {
+    std::vector<std::pair<bool, bool>> out;  // (rule, rectangle) of each item, in order
+    const PldTsContent& c = batch.content(i);
+    for (std::size_t k = 0; k < c.item_count; ++k)
+      out.emplace_back((c.items[k].flags & PLD_TS_ITEM_RULE) != 0,
+                       outline_is_rectangle(item_outline(*batch.r, c.items[k])));
+    return out;
+  };
+  auto rectangles_are_rules = [&](std::size_t i, int want) {
+    int n = 0;
+    for (auto [rule, rectangle] : verdicts(i)) {
+      if (rectangle) EXPECT_TRUE(rule) << sources[i];
+      n += rectangle;
+    }
+    EXPECT_EQ(n, want) << sources[i];
+  };
+  rectangles_are_rules(0, 1);  // the bar
+  rectangles_are_rules(1, 1);  // the overline
+  rectangles_are_rules(2, 1);  // the radical's bar; the sign is a glyph
+  rectangles_are_rules(3, 1);  // the underline
+  for (std::size_t i = 4; i < sources.size(); ++i) rectangles_are_rules(i, 0);
+  // Each of those draws a rule that is not a rectangle.
+  for (std::size_t i = 4; i + 1 < sources.size(); ++i) {
+    bool rule = false;
+    for (auto [r, rect] : verdicts(i)) rule = rule || r;
+    EXPECT_TRUE(rule) << sources[i];
+  }
 }
 
 TEST(ItemOutline, AnItemNamingNoOutlineIsRefused) {

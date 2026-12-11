@@ -190,7 +190,13 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
   if (geometry_of >= 0) {  // what the node's geometry step waits for, and its placement
     const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
-    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
+    // Under the view group, its placement is its warp_waits' (ReadGraph::capture_in_view): not
+    // its transform step, whose world holds the camera.
+    const bool in_view = !steps_.capture_in_view.empty() && steps_.capture_in_view[std::size_t(geometry_of)];
+    const std::uint32_t own =
+        in_view ? steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Transform)] : ~0u;
+    for (std::uint32_t w : steps_.waits[g])
+      if (w != own) seeds.push_back(w);
     if (!steps_.warp_waits.empty()) {
       const auto& w = steps_.warp_waits[std::size_t(geometry_of)];
       seeds.insert(seeds.end(), w.begin(), w.end());
@@ -507,12 +513,16 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
 }
 
 /// Node i's transform into its embedding's coordinates: its world transform for
-/// Screen content; on an in-world card, the local transforms from just below the
-/// card's root down to i (frame_snapshot.cpp's in_card_frame), from their properties
-/// (local_of), which is all the capture waits for there (ReadGraph::warp_waits).
-Mat4 embedding_frame(const SceneEvaluator::Impl& e, const EvaluatedScene& sc, std::uint32_t i,
+/// Screen content, and under the view group (Composition.view_group) its transform in
+/// the group's coordinates, the scene's (relative, as its draws' scene map), so that no
+/// camera reaches the warped points; on an in-world card, the local transforms from just
+/// below the card's root down to i (frame_snapshot.cpp's in_card_frame), from their
+/// properties (local_of). Each from what the capture waits for (ReadGraph::warp_waits;
+/// reads.h warp_frames).
+Mat4 embedding_frame(const SceneEvaluator::Impl& e, EvaluatedScene& sc, std::uint32_t i,
                      const Activation& activation) {
   const NodePrep& p = e.nodes[i];
+  if (p.in_view) return e.relative(sc, i, e.view_group, activation);
   if (p.embedding != S::Embedding::PlanarInWorld || p.card < 0) return sc.nodes[i].world;
   Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   for (std::uint32_t j = i; j != std::uint32_t(p.card); j = std::uint32_t(e.nodes[j].parent))

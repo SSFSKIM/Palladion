@@ -58,11 +58,20 @@ struct CurvePos {
   double t = 0;
 };
 
+// Whether a subpath's ends are one point, by the test the SDK applied before it wrote a Close
+// (python/palladion/mobject/vmobject.py, _structure and _equal_2d, on the path's own points in
+// float64): per coordinate, x then y, |first - last| <= 1e-6 + 1e-5 |last|, relative to the last
+// point, so the test is not symmetric. The one place that test lives in the engine: a Close whose
+// subpath's ends meet draws no closing curve (Spline::of), and a subpath whose ends meet is closed
+// for dashing (dash.h closed_for_dashing). Never a stroke's: the stroke closes a subpath by its
+// own test on scene units (stroke.h stroke_draw, C1 K5.c).
+bool ends_meet(const std::array<double, 2>& first, const std::array<double, 2>& last);
+
 class Spline {
  public:
   struct Subpath {
     std::uint32_t first = 0, count = 0;  // its curves
-    bool closed = false;                 // it ends with a Close
+    bool closed = false;                 // it ends with a Close (the source's; what partial emission keeps)
   };
 
   // Throws std::invalid_argument unless every subpath begins with a move and the points match

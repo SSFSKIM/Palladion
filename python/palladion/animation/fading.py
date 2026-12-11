@@ -7,7 +7,16 @@ changed in NOTICE.md beside this file). Manim fades a copy to nothing
 opacity, which multiplies what the node and its subtree paint (so a fill at 0.5 shows
 `0.5 · progress`, as Manim's interpolated fill does), and the shift and scale are
 recorded on the kernel's view (`recorded.py`). Several subjects are one collection, as
-Manim's `Group(*mobjects)`: one about-point for the scale.
+Manim's `Group(*mobjects)`: one about-point for the scale. That group is new to the scene,
+so Manim's play adds it at the top (`FadeIn`'s `_setup_scene`, `FadeOut`'s
+`add_mobjects_from_animations`), and its family is drawn there: each subject, on screen or
+not, is brought to the top at the start in the group's order, a node reached twice at its
+last place (`places`). Two keep their place: a subject of the scene's foreground (Manim's
+`Scene.add` adds the foreground mobjects again after what it adds), and a subject drawn
+inside an owner (a glyph of an equation, as `Animation.places_at_end` names). Named
+difference: inside a `Succession`, Manim's play adds a `FadeOut`'s group with the
+`Succession`'s at the play's start, and here the subjects come to the top at the member's
+own start.
 
 `FadeOut` takes its subject off screen and leaves it as its progress 0 shows it: Manim's
 `clean_up_from_scene` removes it and then calls `interpolate(0)`, so an object added
@@ -49,6 +58,7 @@ class _Fade(Recorded):
 
             mobject = Group(*mobjects)
         super().__init__(mobject, backwards=fade_in, **kwargs)
+        self._several = mobjects if len(mobjects) > 1 else ()  # Manim's new group: brought to the top (`places`)
         self.fade_in = fade_in
         self.point_target = shift is None and target_position is not None
         self.shift_vector, self.target_position, self.scale_factor = shift, target_position, scale
@@ -64,6 +74,30 @@ class _Fade(Recorded):
 
             own_scale(self.mobjects[0], type(self).__name__, "scales its faded end", grows=False)
             target.scale(self.scale_factor)
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        self._foreground = compiler.foreground() if self._several else set()  # top node ids (`places`)
+
+    def places(self):
+        """Several subjects, Manim's new `Group(*mobjects)` added at the top: each subject
+        to the front in order (a later one again where it is reached twice), but for what
+        keeps its place (the module's docstring): a collection that holds some of that is
+        brought by its members that hold none."""
+        from palladion.mobject.handle import family_nodes
+
+        what, fg = type(self).__name__, self.__dict__.get("_foreground", set())
+
+        def moves(n) -> bool:
+            free = n.parent is None or n.parent.parent is None and n.parent.type_name == "Scene"
+            return free and id(n) not in fg
+
+        def brought(m) -> list:
+            if all(moves(n) for n in family_nodes([m], what)):
+                return [m]
+            return [x for sub in m.submobjects for x in brought(sub)]
+
+        return [(x, "front") for m in self._several for x in brought(m)]
 
     def _read_handles(self) -> list:
         from palladion.mobject.handle import Mobject

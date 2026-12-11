@@ -43,6 +43,39 @@ inline std::vector<std::uint8_t> sliding_square(std::int64_t frames) {
   return std::move(built->file);
 }
 
+/// A square that slides over 30 frames, beside a generated clip keyed "shots/mid" over the
+/// solved span [10, 20) (no blob: unbound, and nothing draws it).
+inline std::vector<std::uint8_t> square_with_clip() {
+  et::Package p(30);
+  const std::uint32_t sq = p.path(0, et::unit_square());
+  p.base(sq, S::PropertyId::FillColor, et::constant({0.2, 0.6, 1.0}));
+  p.base(sq, S::PropertyId::FillOpacity, et::constant({1.0}));
+  p.base(sq, S::PropertyId::Scale, et::constant({0.5, 0.5, 1.0}));
+  const std::uint32_t slide = p.frames(30, "slide");
+  const std::uint32_t lead = p.frames(10, "lead"), mid = p.frames(10, "clip");
+  p.t().root = p.par({slide, p.seq({lead, mid})});
+  p.tween(sq, S::PropertyId::Translation, slide, et::constant({-3, 0, 0}), et::constant({3, 0, 0}));
+  auto c = std::make_unique<S::GeneratedClipT>();
+  c->key = "shots/mid";
+  c->interval = mid;
+  c->duration = 10 * p.frame;
+  p.pkg->composition->generated.push_back(std::move(c));
+  ir::Diagnostics d;
+  std::optional<ir::BuiltPackage> built = ir::build_package(p.wire(), d);
+  if (!built) throw std::runtime_error("the test package does not build: " + et::messages(d));
+  return std::move(built->file);
+}
+
+/// A keys request's descriptor: the index form.
+inline flatbuffers::Offset<W::FrameDescriptor> at_index(flatbuffers::FlatBufferBuilder& b, std::int64_t f) {
+  return W::CreateFrameDescriptor(b, f);
+}
+/// A keys request's descriptor: the anchor form.
+inline flatbuffers::Offset<W::FrameDescriptor> at_anchor(flatbuffers::FlatBufferBuilder& b, const char* key,
+                                                         W::FrameEdge edge, std::int64_t offset) {
+  return W::CreateFrameDescriptorDirect(b, 0, key, edge, offset);
+}
+
 /// `package` with a blob entry that has no digest, laid out again as a built container.
 inline std::vector<std::uint8_t> with_blob_without_digest(const std::vector<std::uint8_t>& package) {
   ir::Diagnostics d;

@@ -3,7 +3,7 @@
 the daemon, whose package check refuses a morph that ends at an equation or a text drawn
 by its glyphs. The wire-level tests (`test_transform_typeset`) never reach that check.
 What is asserted is read from the package the run wrote, which holds what the author's
-one export built. Needs the release build's palladiond and pld-typeset-corpus: skips
+one export built. Needs the release build's palladiond and pld-measure: skips
 without them, unless PALLADION_REQUIRE_PLD_IR=1."""
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ def daemon():
     tool = typeset_tool()
     if tool is None or not default_daemon().exists():
         if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
-            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no palladiond or pld-typeset-corpus: build the release preset")
-        pytest.skip("no palladiond or pld-typeset-corpus (build the release preset)")
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no palladiond or pld-measure: build the release preset")
+        pytest.skip("no palladiond or pld-measure (build the release preset)")
     rt = Path("/tmp") / f"pldrt-v5-typeset-{os.getpid()}"
     rt.mkdir(mode=0o700, exist_ok=True)
     with pytest.MonkeyPatch.context() as mp:

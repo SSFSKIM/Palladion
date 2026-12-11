@@ -1,8 +1,10 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <charconv>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -379,16 +381,6 @@ bool check_property_kinds(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 
 // ------------------------------------------------------------------ V8's members (C3 Z6)
 
-/// V8's members the layout stage does not read yet, each refused by name wherever a package uses it: on a
-/// node, named by a pose's set, or (the last) not empty. One line per member, deleted when the stage
-/// reads that member; the checks of check_layout stay.
-const std::vector<std::string_view>& layout_members_not_laid_out() {
-  static const std::vector<std::string_view> members = {
-      "Composition.layout_poses",
-  };
-  return members;
-}
-
 /// Whether a table's field holds anything but its default: a scalar unequal to the schema's default, or an
 /// offset (a union's value, a vector, a string) present. A default stated explicitly reads as absent.
 bool member_used(const reflection::Field& f, const flatbuffers::Table& t) {
@@ -414,62 +406,35 @@ bool holds(const reflection::Object& o, const reflection::Field& f, const flatbu
   return member_used(f, t);
 }
 
-bool refuse_layout_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  const auto& refused = layout_members_not_laid_out();
-  std::vector<std::string_view> reported;  // each member once, where first used
-  bool ok = true;
-  auto refuse = [&](const std::string& where, std::string_view member) {
-    if (std::find(refused.begin(), refused.end(), member) == refused.end() ||
-        std::find(reported.begin(), reported.end(), member) != reported.end())
-      return;
-    reported.push_back(*std::find(refused.begin(), refused.end(), member));
-    ok = unimplemented(d, where + ": " + std::string(member) + " is not laid out yet (C3 V8)") && ok;
-  };
-  // The members of a table used on a node, or those a pose's set names.
-  auto members = [&](const reflection::Object& o, const flatbuffers::Table& t, const std::string& where,
-                     const flatbuffers::Vector<std::uint16_t>* named) {
-    for (const reflection::Field* f : ir::fields_by_id(o)) {
-      if (f->type()->base_type() == reflection::UType) continue;  // a union's value is the member
-      const bool used = named ? std::find(named->begin(), named->end(), f->id()) != named->end() : member_used(*f, t);
-      if (used) refuse(where, std::string(short_name(o)) + "." + f->name()->str());
-    }
-  };
-  const schema::Composition* comp = pkg.composition();
-  if (const auto* nodes = comp ? comp->nodes() : nullptr)
-    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
-      const schema::Node& n = *nodes->Get(i);
-      const std::string where = "node " + std::to_string(i);
-      if (const auto* f = n.kind_as_FlexContainer())
-        members(ir::object_of<schema::FlexContainer>(), *reinterpret_cast<const flatbuffers::Table*>(f), where, nullptr);
-      if (const auto* g = n.kind_as_GridContainer())
-        members(ir::object_of<schema::GridContainer>(), *reinterpret_cast<const flatbuffers::Table*>(g), where, nullptr);
-      if (const auto* item = n.layout_item())
-        members(ir::object_of<schema::LayoutItem>(), *reinterpret_cast<const flatbuffers::Table*>(item), where,
-                nullptr);
-    }
-  if (const auto* poses = comp ? comp->layout_poses() : nullptr; poses && poses->size()) {
-    refuse("Composition.layout_poses[0]", "Composition.layout_poses");
-    for (std::uint32_t k = 0; k < poses->size(); ++k)
-      for (std::uint32_t j = 0; poses->Get(k)->sets() && j < poses->Get(k)->sets()->size(); ++j) {
-        const schema::LayoutSet& set = *poses->Get(k)->sets()->Get(j);
-        const reflection::Object* o = set.state_type() == schema::LayoutState::FlexContainer
-                                          ? &ir::object_of<schema::FlexContainer>()
-                                      : set.state_type() == schema::LayoutState::GridContainer
-                                          ? &ir::object_of<schema::GridContainer>()
-                                      : set.state_type() == schema::LayoutState::LayoutItem
-                                          ? &ir::object_of<schema::LayoutItem>()
-                                          : nullptr;
-        if (o && set.state() && set.fields())
-          members(*o, *static_cast<const flatbuffers::Table*>(set.state()),
-                  "Composition.layout_poses[" + std::to_string(k) + "].sets[" + std::to_string(j) + "]",
-                  set.fields());
-      }
-  }
-  return ok;
-}
-
 bool is_container(const schema::Node& n) {
   return n.kind_type() == schema::NodeKind::FlexContainer || n.kind_type() == schema::NodeKind::GridContainer;
+}
+
+/// A node as a message names it: its type name, its key, its index.
+std::string node_named(const schema::Composition& comp, std::uint32_t i) {
+  const schema::Node& n = *comp.nodes()->Get(i);
+  std::string s = n.type_name() ? n.type_name()->str() : "node";
+  if (n.key()) s += "[" + n.key()->str() + "]";
+  return s + " (node " + std::to_string(i) + ")";
+}
+
+/// The shortest form of `v` that reads back as it, nan and inf included.
+std::string shortest(double v) {
+  char out[32];
+  return std::string(out, std::to_chars(out, out + sizeof out, v).ptr);
+}
+
+/// Whether node `a` is node `b` or one of its ancestors (parents precede children; a parent out of order ends the
+/// walk, as the structure check refuses it).
+bool holds_node(const flatbuffers::Vector<flatbuffers::Offset<schema::Node>>& nodes, std::uint32_t a,
+                std::uint32_t b) {
+  for (std::int64_t i = b; i >= 0 && i < std::int64_t(nodes.size());) {
+    if (std::uint32_t(i) == a) return true;
+    const std::int64_t parent = nodes.Get(std::uint32_t(i))->parent();
+    if (parent >= i) return false;
+    i = parent;
+  }
+  return false;
 }
 
 std::uint16_t field_id(const reflection::Object& o, std::string_view name) { return field_named(o, name)->id(); }
@@ -616,15 +581,21 @@ void check_set(const schema::ScenePackage& pkg, const schema::LayoutPose& pose, 
 }
 
 /// V8's layout members (C3 Z6): their structure (PACKAGE_INVALID, naming the node, the pose with its
-/// provenance, or the travel).
+/// provenance, or the travel). A node that states avoid (package.fbs Avoid) has at least one candidate, each
+/// finite, obstacles that exist and are neither it, its ancestor nor its descendant, and a finite positive
+/// clearance (PACKAGE_INVALID); it is no flex or grid container and no item in a container's flow
+/// (LAYOUT_UNSUPPORTED, the layout stage's code, whose checks of the same these mirror). A pose with no sets is
+/// a re-choice of a node that states avoid, or on a container a re-layout that changes nothing; a pose with sets
+/// names a container.
 bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const std::uint32_t count = nodes ? nodes->size() : 0;
   bool ok = true;
   // At a node: its id, and the provenance given or the node's own.
-  auto at = [&](std::int64_t node, const schema::Provenance* prov, const std::string& message) {
-    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), message);
+  auto at = [&](std::int64_t node, const schema::Provenance* prov, const std::string& message,
+                const ir::DiagnosticCode& code = ir::code("PACKAGE_INVALID")) {
+    ir::Diagnostic& x = d.add(code, message);
     if (node >= 0 && node < std::int64_t(count)) {
       const schema::Node& n = *nodes->Get(std::uint32_t(node));
       x.node_id = n.id();
@@ -637,6 +608,15 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     ok = false;
   };
   const auto all = [](std::uint16_t) { return true; };
+  const auto* poses = comp ? comp->layout_poses() : nullptr;
+  std::vector<char> set_on;  // per node: a pose's set names it
+  if (poses)
+    for (const schema::LayoutPose* pose : *poses)
+      for (std::uint32_t j = 0; pose->sets() && j < pose->sets()->size(); ++j)
+        if (const std::uint32_t at_node = pose->sets()->Get(j)->node(); at_node < count) {
+          set_on.resize(count, 0);
+          set_on[at_node] = 1;
+        }
   for (std::uint32_t i = 0; i < count; ++i) {
     const schema::Node& n = *nodes->Get(i);
     const auto fail = [&](const std::string& why) { at(i, nullptr, "node " + std::to_string(i) + ": " + why); };
@@ -653,14 +633,61 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                          all, fail);
       check_item(*item, is_container(n), all, fail);
     }
+    if (const schema::Avoid* av = n.avoid()) {
+      const auto invalid = [&](const std::string& why) { fail("its Avoid " + why); };
+      if (!av->candidates() || av->candidates()->size() == 0) invalid("has no candidates");
+      for (std::uint32_t c = 0; av->candidates() && c < av->candidates()->size(); ++c)
+        if (const schema::Vec2& v = *av->candidates()->Get(c); !std::isfinite(v.x()) || !std::isfinite(v.y()))
+          invalid("candidate " + std::to_string(c) + " is not finite");
+      for (std::uint32_t k = 0; av->obstacles() && k < av->obstacles()->size(); ++k) {
+        const std::uint32_t o = av->obstacles()->Get(k);
+        if (o >= count)
+          invalid("obstacle " + std::to_string(k) + " names node " + std::to_string(o) + ", which does not exist");
+        else if (holds_node(*nodes, o, i) || holds_node(*nodes, i, o))
+          invalid("names " + node_named(*comp, o) +
+                  " as an obstacle, which is the node, its ancestor or its descendant: a node cannot be clear of "
+                  "what holds it or what it holds");
+      }
+      if (!(std::isfinite(av->clearance()) && av->clearance() > 0))
+        invalid("clearance " + shortest(av->clearance()) + " is not a finite positive length");
+      const std::string me = node_named(*comp, i);
+      if (is_container(n))
+        at(i, nullptr,
+           me + " states avoid and is a flex or grid container, whose size the layout solves, while avoidance "
+                "places a node of one extent measured before the solve (so a group holding a container cannot "
+                "avoid either): place the container by its own transform, or let a node that holds no container "
+                "avoid",
+           ir::code("LAYOUT_UNSUPPORTED"));
+      const std::int32_t parent = n.parent();
+      if (parent >= 0 && std::uint32_t(parent) < count && is_container(*nodes->Get(std::uint32_t(parent)))) {
+        const schema::LayoutItem* item = n.layout_item();
+        if (!item || item->in_flow() || (!set_on.empty() && set_on[i]))
+          at(i, nullptr,
+             me + " states avoid and is an item of a container, which places it in its flow: take it out of the "
+                  "flow (in_flow false, set by no pose), or place a label outside the container",
+             ir::code("LAYOUT_UNSUPPORTED"));
+      }
+    }
   }
   const auto* intervals = comp && comp->timing() ? comp->timing()->intervals() : nullptr;
-  if (const auto* poses = comp ? comp->layout_poses() : nullptr)
+  if (poses)
     for (std::uint32_t k = 0; k < poses->size(); ++k) {
       const schema::LayoutPose& pose = *poses->Get(k);
       const std::string name = "Composition.layout_poses[" + std::to_string(k) + "]";
       const auto fail = [&](const std::string& why) { at(pose.node(), pose.provenance(), name + ": " + why); };
-      if (pose.node() >= count || !is_container(*nodes->Get(pose.node()))) {
+      if (pose.node() >= count) {
+        fail("its node " + std::to_string(pose.node()) + " does not exist");
+        continue;
+      }
+      const schema::Node& target = *nodes->Get(pose.node());
+      if (!pose.sets() || pose.sets()->size() == 0) {
+        if (!is_container(target) && !target.avoid()) {
+          fail("it has no sets, and its node " + std::to_string(pose.node()) +
+               " is neither a flex or grid container nor a node that states avoid: a pose with no sets is a "
+               "re-choice of a node that avoids");
+          continue;
+        }
+      } else if (!is_container(target)) {
         fail("its container, node " + std::to_string(pose.node()) + ", is not a flex or grid container");
         continue;
       }
@@ -698,6 +725,324 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                std::to_string(p.until()) + ") and [" + std::to_string(t.start()) + ", " + std::to_string(t.until()) +
                "))");
       }
+    }
+  return ok;
+}
+
+/// Composition.view_group (C3 V1): the 2D camera's view group, as package.fbs states what it
+/// may name. Parents need not precede children here (facts_through_reads refuses that later):
+/// every walk is bounded.
+bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const std::uint32_t g = comp ? comp->view_group() : kWorldFrame;
+  if (g == kWorldFrame) return true;
+  const auto* nodes = comp->nodes();
+  const std::uint32_t count = nodes ? nodes->size() : 0;
+  bool ok = true;
+  auto name = [&](std::uint32_t i) {
+    const schema::Node& n = *nodes->Get(i);
+    std::string s = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) s += "[" + n.key()->str() + "]";
+    return s + " (node " + std::to_string(i) + ")";
+  };
+  auto fail = [&](std::int64_t node, const std::string& why,
+                  const ir::DiagnosticCode& code = ir::code("PACKAGE_INVALID")) {
+    ir::Diagnostic& x = d.add(code, "Composition.view_group: " + why);
+    if (node >= 0 && node < std::int64_t(count)) {
+      const schema::Node& n = *nodes->Get(std::uint32_t(node));
+      x.node_id = n.id();
+      if (const schema::Provenance* prov = n.provenance()) {
+        if (prov->file()) x.file = prov->file()->str();
+        x.line = prov->line();
+      }
+    }
+    ok = false;
+  };
+  if (g >= count) {
+    fail(-1, "node " + std::to_string(g) + " does not exist");
+    return false;
+  }
+  auto parent = [&](std::uint32_t i) -> std::int64_t {
+    const std::int32_t p = nodes->Get(i)->parent();
+    return p >= 0 && std::uint32_t(p) < i ? p : -1;
+  };
+  // Each node's embedding resolved through its parents, as the evaluator resolves it
+  // (scene.cpp Preparer::node), and whether it lies below the group.
+  std::vector<schema::Embedding> embedding(count, schema::Embedding::Screen);
+  std::vector<char> below(count, 0);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::int64_t p = parent(i);
+    const schema::Embedding own = nodes->Get(i)->embedding();
+    embedding[i] = own != schema::Embedding::Inherit ? own : p >= 0 ? embedding[std::size_t(p)] : schema::Embedding::Screen;
+    below[i] = p >= 0 && (std::uint32_t(p) == g || below[std::size_t(p)]);
+  }
+  const schema::Node& n = *nodes->Get(g);
+  const std::string group = name(g);
+  if (n.kind_type() != schema::NodeKind::Group)
+    fail(g, group + " is a " + schema::EnumNameNodeKind(n.kind_type()) + "; the view group is a Group");
+  for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a)))
+    if (embedding[std::size_t(a)] != schema::Embedding::Screen) {
+      fail(g, a == g ? group + " is " + schema::EnumNameEmbedding(embedding[g]) + " content; the view group is Screen content"
+                     : group + " lies under " + name(std::uint32_t(a)) + ", which is " +
+                           schema::EnumNameEmbedding(embedding[std::size_t(a)]) +
+                           " content; the view group is Screen content outside any in-world card");
+      break;
+    }
+  // The camera turns its content in the frame's plane, by Angle: the group and every node that
+  // holds it have no Rotation but the constant identity. A draw goes through the 2D rows of its
+  // world transform (scene.cpp affine2), which compose across the group only while the group's and
+  // its holders' transforms keep z apart from x and y; a tilt would couple the content's z into the
+  // frame, while nothing computed below the group (its scene map, framed reads, warp captures)
+  // sees it. The constant identity: no Rotation, or a Constant (no track, no expression) whose
+  // matrix the evaluator computes as exactly the identity: x, y and z +0 and w 1 or -1
+  // (properties.cpp unit_quaternion divides by a length of exactly 1; scene.cpp local_transform's
+  // products of zeros are +0). An unnormalized, NaN or zero quaternion is refused, though the
+  // evaluator would make some of them the identity.
+  {
+    std::vector<char> tracked(count, 0);
+    if (const auto* tracks = comp->tracks())
+      for (const schema::Track* t : *tracks)
+        if (t->property() == schema::PropertyId::Rotation && t->node() < count) tracked[t->node()] = 1;
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) {
+      const std::uint32_t h = std::uint32_t(a);
+      std::string why;
+      if (tracked[h]) {
+        why = "a track of clips on it";
+      } else if (const auto* props = nodes->Get(h)->properties()) {
+        for (const schema::Property* p : *props) {
+          if (p->id() != schema::PropertyId::Rotation) continue;
+          const schema::Constant* c = p->value_as_Constant();
+          if (!c) {
+            why = p->value_type() == schema::Value::ExprRef ? "an expression" : "a value taken from the current one";
+            continue;
+          }
+          const auto* v = c->values();
+          auto plus_zero = [&](std::uint32_t k) { return std::bit_cast<std::uint64_t>(v->Get(k)) == 0; };
+          if (v && v->size() == 4 && plus_zero(0) && plus_zero(1) && plus_zero(2) &&
+              (v->Get(3) == 1.0 || v->Get(3) == -1.0))
+            continue;
+          why = "a constant (";
+          for (std::uint32_t k = 0; v && k < v->size(); ++k) why += (k ? ", " : "") + std::to_string(v->Get(k));
+          why += ")";
+        }
+      }
+      if (why.empty()) continue;
+      fail(h, (h == g ? group : name(h) + ", which holds the view group " + group + ",") +
+                  " has a Rotation other than the constant identity (" + why +
+                  "): the camera would be tilted out of the frame's plane. Turn the camera with Angle, and leave "
+                  "Rotation unset");
+    }
+  }
+  // An item of a container in its flow, stated or not (a child of a flex or grid container is its
+  // item, and an absent LayoutItem is in flow): its layout origin would be in the camera's transform.
+  const std::int64_t up = parent(g);
+  const schema::NodeKind holder = up >= 0 ? nodes->Get(std::uint32_t(up))->kind_type() : schema::NodeKind::NONE;
+  const bool contained = holder == schema::NodeKind::FlexContainer || holder == schema::NodeKind::GridContainer;
+  if (const auto* item = n.layout_item(); (item && item->in_flow()) || (contained && !item))
+    fail(g, group + " is an item of a layout container; the view group's transform is the camera's alone");
+  if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
+  // A node that holds the group is under the same clause: the layout stage measures a Group item as
+  // one box over its subtree under each node's constant base transform (layout_items.cpp), so the
+  // camera's would enter the item's extent and its siblings' boxes. An item of a container in its
+  // flow (stated, or by default with no LayoutItem), or one a pose sets in (a LayoutSet of its
+  // LayoutItem). (A holder placed by avoidance is refused below; a layout row on one, after.)
+  std::vector<char> holds_group(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) holds_group[std::size_t(a)] = 1;
+  const std::string remedy =
+      ": the item's box would be measured through the camera. Take the view group out of the item, or take the item "
+      "out of the flow (LayoutItem.in_flow false, set by no layout pose)";
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) {
+    const std::uint32_t h = std::uint32_t(a);
+    const std::int64_t c = parent(h);
+    if (c < 0) continue;
+    const schema::NodeKind ck = nodes->Get(std::uint32_t(c))->kind_type();
+    if (ck != schema::NodeKind::FlexContainer && ck != schema::NodeKind::GridContainer) continue;
+    const auto* item = nodes->Get(h)->layout_item();
+    if (!item || item->in_flow())
+      fail(h, name(h) + ", which holds the view group " + group + ", is an in-flow item of " +
+                  name(std::uint32_t(c)) + remedy);
+  }
+  // No layout pose sets the group or a node that holds it: a pose sets a node when it is on that node
+  // or one of its sets names it (C3). check_layout, which runs first and stops a package it refuses
+  // (validate_expressions), holds every set's node to the pose's container or a child of it
+  // (check_set), so a set that names the group or a holder has a pose on a holder: the rule is the
+  // pose's node alone. Each pose once, by the first of: a set of the group (its item); a set of an
+  // out-of-flow holder's item, which would bring it into the flow; else the pose.
+  if (const auto* poses = comp->layout_poses())
+    for (std::uint32_t k = 0; k < poses->size(); ++k) {
+      const schema::LayoutPose& pose = *poses->Get(k);
+      const std::uint32_t on = pose.node();
+      if (on >= count || !(on == g || holds_group[on])) continue;
+      const std::string at = "Composition.layout_poses[" + std::to_string(k) + "]";
+      const schema::LayoutSet* of_group = nullptr;
+      const schema::LayoutSet* of_item = nullptr;
+      for (std::uint32_t j = 0; pose.sets() && j < pose.sets()->size(); ++j) {
+        const schema::LayoutSet* x = pose.sets()->Get(j);
+        if (x->node() == g && !of_group) of_group = x;
+        if (x->node() < count && x->node() != g && holds_group[x->node()] &&
+            x->state_type() == schema::LayoutState::LayoutItem && !of_item) {
+          const auto* item = nodes->Get(x->node())->layout_item();
+          if (item && !item->in_flow()) of_item = x;  // in flow, the holder is refused as an item above
+        }
+      }
+      if (of_group)
+        fail(g, group + ": a layout pose sets its item's members (" + at +
+                    "); the view group's transform is the camera's alone");
+      else if (of_item)
+        fail(of_item->node(), name(of_item->node()) + ", which holds the view group " + group +
+                                  ", is set by a layout pose (" + at + ") as an item of " + name(on) +
+                                  ": the item's box would be measured through the camera. Remove the pose");
+      else
+        fail(on, at + " is on " + name(on) + (on == g ? ", the view group" : ", which holds the view group " + group) +
+                     ": a layout pose cannot be on the view group or a node that holds it. Remove the pose");
+    }
+  // A layout row names no node under the group, nor the group, nor a node that holds it: the build
+  // writes one only for a container's in-flow item or an avoider, none of which is there, so a row
+  // there is hand-written.
+  if (const schema::Baked* baked = pkg.baked()) {
+    std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
+    auto row = [&](std::uint32_t node, char bit, const char* what) {
+      if (node >= count || (node != g && !below[node] && !holds_group[node]) || (named[node] & bit)) return;
+      named[node] |= bit;
+      fail(node, node == g        ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                 : holds_group[node] ? name(node) + ", which holds the view group " + group + ", has a layout " + what +
+                                      ": its box would be measured through the camera, and no item or avoider in flow "
+                                      "holds the view group"
+                                : name(node) + " under the view group " + group + " has a layout " + what +
+                                      "; only a container's item or an avoider has one, and neither is under the group");
+    };
+    if (const auto* boxes = baked->layout())
+      for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
+    if (const auto* travels = baked->layout_travel())
+      for (const schema::LayoutTravel* t : *travels) row(t->node(), 2, "travel");
+  }
+  // Avoidance (Node.avoid) measures its clearance in frame units: an avoider and every obstacle it
+  // names are on one side of the group, all under it or none under it nor holding it (the group or
+  // an ancestor of it, whose footprint takes in camera content), so no avoider holds it. And no
+  // avoider is under the group: it would measure through the camera (V8 measures below the group,
+  // and lifts this).
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Avoid* avoid = nodes->Get(i)->avoid();
+      if (!avoid || i == g) continue;
+      if (below[i])
+        fail(i, name(i) + " is placed by avoidance under the view group " + group +
+                    ": its clearance would be measured in frame units, through the camera");
+      if (holds[i])
+        fail(i, name(i) + " is placed by avoidance and holds the view group " + group +
+                    ": its footprint takes in camera content, so its clearance would be measured through the camera");
+      if (const auto* obstacles = avoid->obstacles())
+        for (const std::uint32_t o : *obstacles) {
+          if (o >= count || (bool(below[o]) == bool(below[i]) && !holds[o])) continue;
+          const std::string side = o == g       ? "is the view group " + group
+                                   : holds[o]   ? "holds the view group " + group
+                                   : below[o]   ? "lies under the view group " + group
+                                                : "lies outside the view group " + group;
+          fail(i, name(i) + " is placed by avoidance with the obstacle " + name(o) + ", which " + side +
+                      ", while it lies " + (below[i] ? "under" : "outside") +
+                      " it: an avoider and its obstacles are on one side of the view group, all under it or none "
+                      "under it nor holding it");
+        }
+    }
+  }
+  // A Morph, its source and its target are all under the group or none of them is (main's ruling,
+  // closed by default): an endpoint reaches the morph's parent space through the transforms between
+  // them, which hold the camera when the two are on either side of it, and an endpoint that holds
+  // the group takes in camera content. Each morph against its own endpoints, so a chain link by link.
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+      const schema::Morph* m = path ? path->source_as_Morph() : nullptr;
+      if (!m) continue;
+      const std::uint32_t ends[2] = {m->source(), m->target()};
+      if (ends[0] >= count || ends[1] >= count) continue;  // check_morphs'
+      auto wrong = [&](std::uint32_t e) { return holds[e] || bool(below[e]) != bool(below[i]); };
+      if (!wrong(ends[0]) && !wrong(ends[1])) continue;
+      // Where each of the three is: under the group, outside it, or holding it (a Morph that holds it
+      // is on the outside: none of the three under it).
+      auto lies = [&](std::uint32_t x) {
+        return std::string(holds[x] ? "holds" : below[x] ? "lies under" : "lies outside");
+      };
+      // An endpoint on the other side, or only one that holds the group: the bake reads an
+      // endpoint's own path, so the second is the rule, not a camera in its points.
+      const bool across = (!holds[ends[0]] && bool(below[ends[0]]) != bool(below[i])) ||
+                          (!holds[ends[1]] && bool(below[ends[1]]) != bool(below[i]));
+      fail(i,
+           name(i) + " " + lies(i) + " the view group " + group + ", its source " + name(ends[0]) + " " +
+               lies(ends[0]) + " it, and its target " + name(ends[1]) + " " + lies(ends[1]) + " it" +
+               (across ? ": a morph reaches its endpoints through the transforms between them, which would hold the "
+                         "camera on one side and not the other."
+                       : ": a morph's endpoint does not hold the view group.") +
+               " Put the morph and both endpoints on one side of the view group: all three under it, or none of "
+               "them under it and neither endpoint holding it",
+           ir::code("MORPH_ENDPOINT"));
+    }
+  }
+  // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
+  // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
+  // moves nothing through the world.
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (!below[i]) continue;
+    const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    switch (kind) {
+      case schema::NodeKind::Group:
+      case schema::NodeKind::Path2D:
+      case schema::NodeKind::Text:
+      case schema::NodeKind::Equation:
+      case schema::NodeKind::Glyph:
+      case schema::NodeKind::Tracker:
+        break;
+      default:
+        fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
+                    ", which holds groups, trackers and Screen 2D draws only");
+        continue;
+    }
+    if (embedding[i] != schema::Embedding::Screen)
+      fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
+                  ", which holds groups, trackers and Screen 2D draws only");
+  }
+  // A World or box read of the group or of anything under it answers at the group or below it:
+  // unframed, or framed at an ancestor of the group (Read.frame is the node read or an ancestor of
+  // it), its value holds the camera's transform, and so would whatever it places, directly or
+  // through a node outside the group that a node under it reads. A Property read is left alone.
+  // A writer outside the view group that reads camera content in world coordinates (a label fixed
+  // to the screen) is refused; it is opened by whoever adds content fixed to the frame (`C5`), with
+  // the flow analysis it needs.
+  // A box (AnchorBox or PointsBox) of a node that holds the group, an ancestor of it, takes in the
+  // camera's content whatever its frame: refused. A World read of it is its own transform alone.
+  std::vector<char> above(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) above[std::size_t(a)] = 1;
+  if (const auto* reads = comp->reads())
+    for (std::uint32_t r = 0; r < reads->size(); ++r) {
+      const schema::Read& e = *reads->Get(r);
+      // The three channels by name: any other (Property, or a value no channel has, which
+      // read_graph refuses as unknown) is not this rule's.
+      const bool box = e.channel() == schema::ReadChannel::AnchorBox || e.channel() == schema::ReadChannel::PointsBox;
+      if ((!box && e.channel() != schema::ReadChannel::World) || e.node() >= count) continue;
+      if (above[e.node()] && box) {
+        const std::string channel = schema::EnumNameReadChannel(e.channel());
+        fail(e.node(), "Composition.reads[" + std::to_string(r) + "]: " + (channel[0] == 'A' ? "an " : "a ") +
+                           channel + " read of " + name(e.node()) + ", which holds the view group " + group +
+                           ": the box takes in the camera's content, whatever its frame");
+        continue;
+      }
+      if (e.node() != g && !below[e.node()]) continue;
+      const std::uint32_t f = e.frame();
+      if (f != kWorldFrame && f < count && (f == g || below[f])) continue;
+      const std::string what = "Composition.reads[" + std::to_string(r) + "]: a " +
+                               schema::EnumNameReadChannel(e.channel()) + " read of " + name(e.node());
+      const std::string remedy =
+          ": its value holds the camera's transform. A read of the view group or of anything under it is framed "
+          "(Read.frame) at the group or below it";
+      if (f == kWorldFrame)
+        fail(e.node(), what + " is unframed, in world coordinates, under the view group " + group + remedy);
+      else
+        fail(e.node(), what + " is framed at " + (f < count ? name(f) : "node " + std::to_string(f)) +
+                           ", which is not the view group " + group + " or under it" + remedy);
     }
   return ok;
 }
@@ -904,6 +1249,200 @@ class Constants {
 
 namespace {
 
+// ------------------------------------------------------------------ avoidance's binding times (C3 V8)
+
+/// RUNTIME_INPUT_IN_BAKED_SINK for each node that states avoid whose choice reads a value a runtime input
+/// reaches, directly or through what it reads (facts through reads): the build chooses its place, so what the
+/// choice reads is baked at build like a sink's value (package.fbs Avoid). What the layout stage's proof reads
+/// (range.h box, visible, footprint):
+/// - of the node: the transform and Visible of it and of its ancestors (where it is, whether it shows), and the
+///   points of its subtree, trimmed as a box read takes them, with their transforms (its extent);
+/// - of each obstacle: the Visible of it and of every node above it (whether it may show, asked first), and for
+///   each part of it that may draw: the part's untrimmed geometry, its fill opacity,
+///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
+///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
+///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
+/// A re-choice pose's rate is a baked_sink of the schema, refused by the walk. One diagnostic per node, at the
+/// node, naming Node.avoid and the chain to the value, through the reads that carry it.
+bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
+                        ir::Diagnostics& d) {
+  using P = schema::PropertyId;
+  const schema::Composition& comp = *pkg.composition();
+  const auto* nodes = comp.nodes();
+  if (!nodes || !pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0) return true;
+  std::vector<std::uint32_t> avoiders;
+  for (std::uint32_t i = 0; i < nodes->size(); ++i)
+    if (nodes->Get(i)->avoid()) avoiders.push_back(i);
+  if (avoiders.empty()) return true;
+  const std::uint32_t count = nodes->size();
+  const auto* reads = comp.reads();
+  std::vector<std::vector<std::uint32_t>> children(count);
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (const std::int32_t p = nodes->Get(i)->parent(); p >= 0 && std::uint32_t(p) < i)
+      children[std::size_t(p)].push_back(i);
+  const ValueRoots roots(comp);
+  constexpr P kTransform[] = {P::Translation, P::Rotation, P::Angle, P::Scale};
+  constexpr P kTrimmed[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry};
+  constexpr P kUntrimmed[] = {P::MorphProgress, P::Geometry};
+  const auto subtree = [&](std::uint32_t root) {
+    std::vector<std::uint32_t> out, stack{root};
+    while (!stack.empty()) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      out.push_back(x);
+      for (auto c = children[x].rbegin(); c != children[x].rend(); ++c) stack.push_back(*c);
+    }
+    return out;
+  };
+  // A node and its ancestors, the root last.
+  const auto chain_of = [&](std::uint32_t x) {
+    std::vector<std::uint32_t> out{x};
+    for (std::int64_t p = nodes->Get(x)->parent(); p >= 0 && p < std::int64_t(out.back());
+         p = nodes->Get(std::uint32_t(p))->parent())
+      out.push_back(std::uint32_t(p));
+    return out;
+  };
+  const auto transform_of = [&](std::uint32_t x) {
+    std::vector<P> out(std::begin(kTransform), std::end(kTransform));
+    if (nodes->Get(x)->kind_type() == schema::NodeKind::Glyph) out.push_back(P::Choice);
+    return out;
+  };
+
+  // What a runtime input reaches in `rs` (expressions), named through the reads that carry it: "runtime input
+  // 'k'", or "the <property> of <node>, which depends on ..." for one read followed to the value that holds it.
+  std::set<std::pair<std::uint32_t, std::uint32_t>> following;  // (node, property) on the current trace
+  std::function<std::optional<std::string>(std::span<const std::uint32_t>, int)> input_in;
+  // What a runtime input reaches of `x`'s `p` (its base value and clips), or of its geometry (p unset).
+  const auto through = [&](std::uint32_t x, std::optional<P> p, int depth) -> std::optional<std::string> {
+    const std::pair<std::uint32_t, std::uint32_t> key{x, p ? std::uint32_t(*p) : 0xFFFFu};
+    if (!following.insert(key).second) return std::nullopt;
+    auto in = input_in(p ? roots.property(x, *p) : roots.geometry(x), depth + 1);
+    following.erase(key);
+    if (!in) return std::nullopt;
+    return "the " + std::string(p ? property_info(*p)->name : "geometry") + " of " + node_named(comp, x) +
+           ", which depends on " + *in;
+  };
+  input_in = [&](std::span<const std::uint32_t> rs, int depth) -> std::optional<std::string> {
+    for (std::uint32_t o : rs) {
+      if (o >= facts.size() || !facts[o].has_runtime_input) continue;
+      if (const auto slot = runtime_input_of(graph, o); slot && *slot < pkg.runtime_inputs()->size()) {
+        const auto* name = pkg.runtime_inputs()->Get(*slot)->name();
+        return name ? "runtime input '" + name->str() + "'" : std::string("a runtime input");
+      }
+      // Through a read: follow one whose value carries the input to what it reads there.
+      if (depth < 32 && reads) {
+        std::vector<std::uint32_t> stack{o};
+        std::vector<char> seen(graph.nodes.size(), 0);
+        while (!stack.empty()) {
+          const std::uint32_t e = stack.back();
+          stack.pop_back();
+          if (e >= graph.nodes.size() || seen[e] || !facts[e].has_runtime_input) continue;
+          seen[e] = 1;
+          const ExprNode& n = graph.nodes[e];
+          for (std::uint32_t op : n.operands()) stack.push_back(op);
+          if (n.op != ExprOp::Read || n.index >= reads->size()) continue;
+          // What the read is computed from, as the binding times above carried it (its frame's
+          // boundary, a box's curve and warp terms, a morph's progress).
+          for (const ReadSource& src : read_sources(comp, n.index))
+            if (auto in = through(src.node, src.property, depth)) return in;
+        }
+      }
+      return std::string("a runtime input, through what it reads of another node");
+    }
+    return std::nullopt;
+  };
+
+  // The first value of node `x` among `props` (and its geometry's expressions, by `geometry`) that a runtime
+  // input reaches, as its name and the input.
+  struct Hit {
+    std::string what, input;
+  };
+  const auto first = [&](std::uint32_t x, bool geometry, std::span<const P> props) -> std::optional<Hit> {
+    for (P p : props)
+      if (auto in = input_in(roots.property(x, p), 0)) return Hit{std::string(property_info(p)->name), *in};
+    if (geometry)
+      if (auto in = input_in(roots.geometry(x), 0)) return Hit{"geometry", *in};
+    return std::nullopt;
+  };
+  const auto with = [](std::vector<P> a, std::span<const P> b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+  };
+  // Whether a node may draw something of its own: every kind but those that draw nothing.
+  const auto draws = [&](std::uint32_t x) {
+    switch (nodes->Get(x)->kind_type()) {
+      case schema::NodeKind::Group:
+      case schema::NodeKind::Tracker:
+      case schema::NodeKind::FlexContainer:
+      case schema::NodeKind::GridContainer:
+      case schema::NodeKind::Camera:
+      case schema::NodeKind::Light:
+        return false;
+      default:
+        return true;
+    }
+  };
+
+  bool ok = true;
+  for (std::uint32_t a : avoiders) {
+    const schema::Avoid& av = *nodes->Get(a)->avoid();
+    std::optional<Hit> hit;
+    std::string where;  // the chain from the node to the value's node, "@" standing for the value
+    const auto look = [&](std::uint32_t x, bool geometry, const std::vector<P>& props, const std::string& chain) {
+      if (hit) return;
+      if ((hit = first(x, geometry, props))) where = chain;
+    };
+    // The node: where it is and whether it shows, with its ancestors; its trimmed extent, with what is under it.
+    const P visible[] = {P::Visible};
+    look(a, true, with(with(transform_of(a), visible), kTrimmed), "its own @,");
+    const auto above = chain_of(a);
+    for (std::size_t k = 1; k < above.size(); ++k)
+      look(above[k], false, with(transform_of(above[k]), visible),
+           "the @ of " + node_named(comp, above[k]) + ", an ancestor of the node,");
+    for (std::uint32_t x : subtree(a))
+      if (x != a) look(x, true, with(transform_of(x), kTrimmed), "the @ of " + node_named(comp, x) + ", under the node,");
+    // Each obstacle: each part that may draw, its untrimmed points and its paint, and the chain above it.
+    std::set<std::uint32_t> chained;  // nodes whose transform and paint are looked at already
+    const P paint[] = {P::Visible, P::Opacity};
+    const P style[] = {P::FillOpacity, P::StrokeOpacity, P::StrokeWidth};
+    for (std::uint32_t k = 0; av.obstacles() && k < av.obstacles()->size() && !hit; ++k) {
+      const std::uint32_t o = av.obstacles()->Get(k);
+      if (o >= count) continue;  // check_layout's
+      const std::string obstacle = "its obstacle " + node_named(comp, o);
+      const auto name = [&](std::uint32_t y) {
+        if (y == o) return "the @ of " + obstacle + ",";
+        const auto up = chain_of(y);
+        const bool under = std::find(up.begin(), up.end(), o) != up.end();
+        return "the @ of " + node_named(comp, y) + (under ? ", under " : ", an ancestor of ") + obstacle + ",";
+      };
+      // The pass asks whether the obstacle may show before it asks for its footprint: the Visible of it and of
+      // every node above it, whether or not it draws.
+      const auto up = chain_of(o);
+      for (auto y = up.rbegin(); y != up.rend(); ++y) look(*y, false, {P::Visible}, name(*y));
+      for (std::uint32_t x : subtree(o)) {
+        if (!draws(x)) continue;
+        const auto up = chain_of(x);
+        for (auto y = up.rbegin(); y != up.rend(); ++y)  // from the root down
+          if (chained.insert(*y).second) look(*y, false, with(transform_of(*y), paint), name(*y));
+        look(x, true, with(std::vector<P>(std::begin(style), std::end(style)), kUntrimmed), name(x));
+      }
+    }
+    if (!hit) continue;
+    std::string chain = where;
+    if (const auto at = chain.find('@'); at != std::string::npos) chain.replace(at, 1, hit->what);
+    ir::Diagnostic& x = d.add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
+                              node_named(comp, a) + ": Node.avoid chooses the node's place at build, but it reads " +
+                                  chain + " which depends on " + hit->input +
+                                  ". Make what the choice reads independent of the runtime input, or drive a "
+                                  "property the choice does not read.");
+    Context ctx;
+    ctx.node = a;
+    locate(x, pkg, ctx);
+    ok = false;
+  }
+  return ok;
+}
+
 /// Refuses glyph `i`'s constant choice `v`, which selects no item of its `choices` (check_choices
 /// at validation; check_deferred_choices after the layout and the typesetting).
 void refuse_choice_value(const schema::ScenePackage& pkg, std::uint32_t i, double v, std::uint32_t choices,
@@ -1072,11 +1611,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_glyph_nodes(pkg, diagnostics) && members;
   if (!members) return false;
   // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is
-  // one the set names. Their refusal until the stage reads them does not stop the walk, which refuses a runtime
-  // input in their values as in any baked sink.
-  const bool layout = check_layout(pkg, diagnostics);
-  const bool laid_out = refuse_layout_members(pkg, diagnostics);
-  if (!layout) return false;
+  // one the set names, and every obstacle avoidance names exists.
+  if (!check_layout(pkg, diagnostics)) return false;
+  if (!check_view_group(pkg, diagnostics)) return false;
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;
@@ -1092,6 +1629,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const std::vector<NodeFacts>& facts = *through;
   if (through_out) *through_out = facts;
   bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
+  ok = check_avoid_inputs(pkg, graph, facts, diagnostics) && ok;
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;
@@ -1140,9 +1678,16 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
           input = "runtime input '" + pkg.runtime_inputs()->Get(*slot)->name()->str() + "'";
         else if (!slot && f.has_read)
           input = "a runtime input, through what it reads of another node";
+        // A re-choice's rate (a pose of a node that states avoid; one with sets there is refused above).
+        std::string about;
+        if (const auto* nodes = comp->nodes(); ctx.sink == "LayoutPose.rate" && nodes && ctx.node >= 0 &&
+                                               ctx.node < std::int64_t(nodes->size()))
+          if (const schema::Node& n = *nodes->Get(std::uint32_t(ctx.node)); n.avoid() && !is_container(n))
+            about = node_named(*comp, std::uint32_t(ctx.node)) +
+                    ": Node.avoid chooses the node's place again at this re-choice pose at build, and ";
         ir::Diagnostic& d = diagnostics.add(
             ir::code("RUNTIME_INPUT_IN_BAKED_SINK"),
-            ctx.sink + " is baked at build, but its value (" + ctx.path.substr(1) + ") depends on " + input +
+            about + ctx.sink + " is baked at build, but its value (" + ctx.path.substr(1) + ") depends on " + input +
                 (f.has_time ? " and on time" : "") +
                 ". Make it independent of the runtime input, or drive a property evaluated at run time.");
         locate(d, pkg, ctx);
@@ -1161,7 +1706,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
+  return ok && refuse_spring_reads(pkg, diagnostics);
 }
 }  // namespace
 
@@ -1197,15 +1742,13 @@ std::vector<std::string> baked_sink_fields() {
 
 // ---------------------------------------------------------------- narrations (C1 K9)
 
-bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  const schema::Composition* comp = pkg.composition();
-  const auto* clips = comp ? comp->narrations() : nullptr;
-  if (clips == nullptr || clips->size() == 0) return true;
-  const auto* blobs = pkg.blobs();
-  const auto* timing = comp->timing();
+namespace {
+
+// Which of the timing's intervals lie under Timing.root (1) and which not (0), indexed as
+// Timing.intervals: a clip's leaf must be one the solve places.
+std::vector<char> intervals_under_root(const schema::Timing* timing) {
   const auto* intervals = timing ? timing->intervals() : nullptr;
   const std::uint32_t count = intervals ? intervals->size() : 0;
-  // The intervals under the root.
   std::vector<char> under(count, 0);
   if (timing && timing->root() < count) {
     std::vector<std::uint32_t> stack{timing->root()};
@@ -1218,6 +1761,20 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
         for (const std::uint32_t k : *c) stack.push_back(k);
     }
   }
+  return under;
+}
+
+}  // namespace
+
+bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  const std::vector<char> under = intervals_under_root(timing);
   const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
   const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
   bool ok = true;
@@ -1292,6 +1849,86 @@ bool check_narration_overlap(const schema::ScenePackage& pkg, std::span<const sc
       ok = false;
     }
     if (span(b).end() > span(a).end()) latest = i;
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------- generated clips (C3 AD12)
+
+bool is_asset_id(std::string_view id) {
+  constexpr std::size_t kMax = 200;  // formats/_check.py ID_MAX
+  if (id.empty() || id.size() > kMax) return false;
+  auto lower_digit = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+  std::size_t from = 0;
+  while (true) {
+    const std::size_t slash = id.find('/', from);
+    const std::string_view seg = id.substr(from, slash == std::string_view::npos ? std::string_view::npos : slash - from);
+    if (seg.empty() || !lower_digit(seg.front())) return false;
+    for (const char c : seg)
+      if (!lower_digit(c) && c != '.' && c != '_' && c != '-') return false;
+    // The id is a path in the lock directory, where "x.json" is an entry file's own name.
+    if (seg.ends_with(".json")) return false;
+    if (slash == std::string_view::npos) return true;
+    from = slash + 1;
+  }
+}
+
+bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->generated() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  const std::vector<char> under = intervals_under_root(timing);
+  const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
+  const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
+  constexpr std::uint32_t kUnbound = 0xFFFFFFFFu;
+  std::set<std::string_view> keys;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < clips->size(); ++k) {
+    const schema::GeneratedClip* c = clips->Get(k);
+    const std::string_view key = c->key() ? c->key()->string_view() : std::string_view();
+    const std::string name = "generated clip " + std::to_string(k) + " \"" + std::string(key) + "\"";
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), name + ": " + why);
+      ok = false;
+    };
+    if (!is_asset_id(key))
+      fail("its key is not an asset id (one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 "
+           "characters, no segment ending in \".json\")");
+    else if (!keys.insert(key).second)
+      fail("its key is another generated clip's");
+    if (c->blob() != kUnbound) {
+      if (!blobs || c->blob() >= blobs->size())
+        fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+      else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "generated-video")
+        fail("its blob's role is not \"generated-video\"");
+    }
+    if (c->duration() <= 0) {
+      fail("its duration is not positive");
+      continue;
+    }
+    if (c->interval() >= count || !under[c->interval()]) {
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+      continue;
+    }
+    const schema::Interval* iv = intervals->Get(c->interval());
+    if (iv->group() != schema::IntervalGroup::Leaf) fail("its interval is not a leaf");
+    if (num > 0 && den > 0) {
+      // The solve's rounding of a bound to the grid (timing.cpp: FrameGrid::frames_ceil).
+      const FrameGrid grid(num, den);
+      const std::int64_t frames = grid.frames_ceil(c->duration());  // >= 1
+      if (!grid.frame_in_range(frames - 1)) {
+        fail("its duration rounded up to the frame grid is not representable");
+        continue;
+      }
+      const std::int64_t rounded = grid.frame_start(frames);
+      if (iv->min() != rounded || iv->preferred() != rounded || iv->max() != rounded)
+        fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
+             std::to_string(rounded) + " Flicks)");
+    }
   }
   return ok;
 }

@@ -12,6 +12,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <random>
@@ -417,7 +418,9 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
       }
       // Footprints (whole where a fill may show, by segment or run otherwise): every node
       // of the subtree the evaluator draws a point of (a realized curve's included) has
-      // a box, and each drawn point lies in one of its node's boxes.
+      // a box, and each drawn point, grown by half the width its stroke is drawn at where
+      // one draws (scene.h stroke_width: StrokeWidth times the inherited StrokeScale, as
+      // f32), lies in one of its node's boxes.
       {
         ir::Diagnostics d;
         const auto fp = r.footprint(n, t0, t1, d);
@@ -435,9 +438,9 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
             const EvaluatedNode& en = sc.nodes[m];
             // What the snapshot draws there (its draw tests; a curve whose sampling did
             // not complete is not drawn).
-            if (!opacity_shows(en.opacity) ||
-                !(fill_shows(en[P::FillOpacity][0]) || stroke_shows(en[P::StrokeWidth][0], en[P::StrokeOpacity][0])))
-              continue;
+            const bool strokes = stroke_shows(stroke_width(en), en[P::StrokeOpacity][0]);
+            if (!opacity_shows(en.opacity) || !(fill_shows(en[P::FillOpacity][0]) || strokes)) continue;
+            const double half = strokes ? double(float(stroke_width(en))) / 2 : 0;
             if (en.geometry.path && !en.geometry.path->complete) continue;
             const auto p = o.path(sc, m);
             if (!p) continue;
@@ -449,9 +452,11 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
               ++tally.checks;
               bool inside = false;
               for (const FootprintBox& f : *fp)
-                inside = inside || (f.node == m && f.min[0] <= wx && wx <= f.max[0] && f.min[1] <= wy && wy <= f.max[1]);
+                inside = inside || (f.node == m && f.min[0] <= wx - half && wx + half <= f.max[0] &&
+                                    f.min[1] <= wy - half && wy + half <= f.max[1]);
               if (!inside)
-                ADD_FAILURE() << where(m, t) << ": a drawn point (" << wx << ", " << wy << ") in no box of its node";
+                ADD_FAILURE() << where(m, t) << ": a drawn point (" << wx << ", " << wy << ") with its stroke's half "
+                              << "width " << half << " in no box of its node";
             }
           }
       }
@@ -743,6 +748,33 @@ std::vector<std::pair<std::string, Maker>> corpus() {
                                                    s.b.constant(0).id}));
                    return {};
                  }});
+  out.push_back({"added: stroke scales down the tree (constant, zero and negative, tweened, an expression)",
+                 [](Package& s) -> Later {
+                   const auto g = s.group();
+                   s.base(g, P::StrokeScale, constant({3}));
+                   const auto inner = s.group(g);
+                   const auto a = s.path(g, unit_square());
+                   s.base(a, P::StrokeWidth, constant({0.2}));
+                   const auto b = s.path(inner, every_verb());
+                   s.base(b, P::Translation, constant({2, 0, 0}));
+                   s.sampled(inner, -1, 1, 1, {1, 0.25, 0, 0.25, 1});
+                   const auto flip = s.group();
+                   s.base(flip, P::StrokeScale, constant({-1}));
+                   const auto back = s.path(flip, unit_square());  // -1 * -2: drawn
+                   s.base(back, P::StrokeScale, constant({-2}));
+                   const auto gone = s.path(flip, unit_square());  // -1: not drawn
+                   s.base(gone, P::Translation, constant({0, 3, 0}));
+                   const auto off = s.group();
+                   s.base(off, P::StrokeScale, constant({0}));
+                   s.path(off, unit_square());
+                   const auto waving = s.path(0, every_verb());
+                   s.base(waving, P::StrokeScale, expr({(2.0 + sin(s.b.time() * 3.0)).id}));
+                   const auto iv = s.frames(10), dip = s.frames(10);
+                   s.t().root = s.seq({s.frames(3), iv, dip, s.frames(5)});
+                   s.tween(inner, P::StrokeScale, iv, constant({0.5}), constant({4}));
+                   s.tween(g, P::StrokeScale, dip, from_current(), constant({-1}));
+                   return {};
+                 }});
   return out;
 }
 
@@ -913,6 +945,30 @@ std::unique_ptr<Package> generate(std::uint32_t seed, Later& later) {
       if (auto l = some_read(n, false))
         for (auto& p : s.pkg->composition->nodes[n]->properties)
           if (p->id == P::Translation) p->value = expr({(*l * 0.5).id, s.b.constant(real(-1, 1)).id, s.b.constant(0).id});
+  }
+  // Stroke scales down the tree (scene.cpp's paint step: a footprint's stroke test and reach
+  // take StrokeWidth times their product), from a stream of their own so that each seed's scene
+  // is otherwise what it was: constant (0 and negative among them), tweened, an expression
+  // of time, an expression clip; and some wider strokes.
+  std::mt19937 style(seed ^ 0x9e3779b9u);
+  auto spick = [&](std::uint32_t n) { return std::uint32_t(style() % n); };
+  auto sreal = [&](double lo, double hi) { return lo + (hi - lo) * (double(style() % 10000) / 10000.0); };
+  std::vector<std::uint32_t> drawn = groups;
+  for (std::uint32_t n : nodes)
+    if (!std::count(trackers.begin(), trackers.end(), n) && !std::count(groups.begin(), groups.end(), n))
+      drawn.push_back(n);
+  for (std::uint32_t n : drawn) {
+    const std::uint32_t iv = ivs[spick(std::uint32_t(ivs.size()))];
+    switch (spick(7)) {
+      case 0: s.base(n, P::StrokeScale, constant({sreal(0.25, 4)})); break;
+      case 1: s.base(n, P::StrokeScale, constant({spick(2) ? 0.0 : -sreal(0.5, 2)})); break;
+      case 2: s.tween(n, P::StrokeScale, iv, constant({sreal(-1, 3)}), constant({sreal(0.25, 4)})); break;
+      case 3: s.base(n, P::StrokeScale, expr({(sreal(1, 3) + sin(s.b.time() * sreal(1, 4))).id})); break;
+      case 4: s.expr_clip(n, P::StrokeScale, iv, {(sreal(0.5, 2) + sin(s.b.param(0) * sreal(1, 6))).id}); break;
+      default: break;
+    }
+    if (!std::count(groups.begin(), groups.end(), n) && spick(3) == 0)
+      s.base(n, P::StrokeWidth, constant({sreal(0.05, 0.5)}));
   }
   std::vector<Pose> list;
   for (std::uint32_t n : paths)
@@ -2393,6 +2449,95 @@ TEST(RangeEvaluator, WhatDecidesAFootprintCarriesItsJump) {
   const auto fade = w.r->footprint(e, 0, 2 * q.frame, d);
   ASSERT_TRUE(fade) << messages(d);
   EXPECT_EQ(fade->size(), 1u);
+}
+
+TEST(RangeEvaluator, AFootprintReachesTheStrokeAsDrawnUnderAnInheritedScale) {
+  // The snapshot draws a stroke at its StrokeWidth times the StrokeScale inherited down
+  // the tree (scene.h stroke_width), and asks its stroke test of that product: so do the
+  // footprint's stroke test and reach. Unit squares, no fill, stroke 0.2: under 2 * 1.5
+  // drawn 0.6 wide; under 0.25, 0.05; under 0 or a negative product, no stroke; under
+  // two negatives, 0.2; under a tween to 4 and an expression of time, what each frame
+  // draws.
+  Package s;
+  std::vector<std::uint32_t> drawn, none;
+  const auto square = [&](std::uint32_t parent, std::vector<std::uint32_t>& into, double width = 0.2) {
+    const auto n = s.path(parent, unit_square());
+    s.base(n, P::StrokeWidth, constant({width}));
+    into.push_back(n);
+    return n;
+  };
+  const auto scaled = [&](std::uint32_t parent, double k) {
+    const auto g = s.group(parent);
+    s.base(g, P::StrokeScale, constant({k}));
+    return g;
+  };
+  const auto wide = square(scaled(scaled(0, 2), 1.5), drawn);
+  square(scaled(0, 0.25), drawn);
+  square(scaled(0, 0), none);
+  square(scaled(0, -1), none);
+  const auto twice = square(scaled(0, -1), drawn);
+  s.base(twice, P::StrokeScale, constant({-1}));
+  const auto grown = scaled(0, 1);
+  square(grown, drawn);
+  const auto waving = s.group();
+  s.base(waving, P::StrokeScale, expr({(2.0 + sin(s.b.time() * 3.0)).id}));
+  square(waving, drawn);
+  const auto huge = square(scaled(0, 1e10), none, 1e30);  // 1e30 is finite in f32; 1e40 is not
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.tween(grown, P::StrokeScale, iv, constant({1}), constant({4}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Oracle o(*t.built, *t.e);
+  const std::int64_t f = s.frame;
+  for (std::int64_t k = 0; k < 15; ++k) {
+    for (std::uint32_t n : drawn) {
+      ir::Diagnostics d;
+      const auto fp = t.r->footprint(n, k * f, (k + 1) * f, d);
+      ASSERT_TRUE(fp) << n << ": " << messages(d);
+      ASSERT_FALSE(fp->empty()) << n;
+      double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+      for (const FootprintBox& b : *fp) lo = std::min(lo, b.min[0]), hi = std::max(hi, b.max[0]);
+      double most = 0;  // the largest half width the snapshot draws over the frame
+      for (std::int64_t at : {k * f, k * f + f / 3, k * f + f / 2, (k + 1) * f - 1}) {
+        const EvaluatedNode& en = o.at(at).nodes[n];
+        ASSERT_TRUE(stroke_shows(stroke_width(en), en[P::StrokeOpacity][0])) << n << " at " << at;
+        const double half = double(float(stroke_width(en))) / 2;
+        most = std::max(most, half);
+        EXPECT_LE(lo, -1 - half) << n << " at " << at;
+        EXPECT_GE(hi, 1 + half) << n << " at " << at;
+      }
+      if (n == wide) {  // a constant product: the reach is the drawn half width itself
+        EXPECT_NEAR(most, 0.3, 1e-7);
+        EXPECT_GT(lo, -1 - most - 1e-12);
+      }
+    }
+    for (std::uint32_t n : none) {
+      if (n == huge) continue;
+      ir::Diagnostics d;
+      const auto fp = t.r->footprint(n, k * f, (k + 1) * f, d);
+      ASSERT_TRUE(fp) << n << ": " << messages(d);
+      EXPECT_TRUE(fp->empty()) << n;
+      EXPECT_FALSE(stroke_shows(stroke_width(o.at(k * f).nodes[n]), 1)) << n;
+    }
+  }
+  // A product the snapshot narrows to an infinite f32: refused by name; with a scale
+  // whose product is finite, answered.
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(huge, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"stroke's drawn width", "inherited stroke_scale", "not finite"}))
+      << messages(d);
+  Package q;
+  const auto g = q.group();
+  q.base(g, P::StrokeScale, constant({1e-10}));
+  const auto fine = q.path(g, unit_square());
+  q.base(fine, P::StrokeWidth, constant({1e30}));
+  q.t().root = q.frames(5);
+  Subject u(q);
+  ASSERT_TRUE(u.ok());
+  ir::Diagnostics ok;
+  const auto answered = u.r->footprint(fine, 0, q.frame, ok);
+  ASSERT_TRUE(answered) << messages(ok);
+  EXPECT_FALSE(answered->empty());
 }
 
 /// Each segment of the evaluator's realized polyline of `n` at instants inside each

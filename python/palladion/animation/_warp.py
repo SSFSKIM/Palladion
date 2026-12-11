@@ -26,6 +26,11 @@ the check that it keeps z, and each drawn member's handle settings.
   points (`Mobject.apply_function`), which equals carrying them only for an affine map.
   The engine carries handles by 0.01 and smooths by the clip's flag; another factor is
   refused.
+- **Geometry.** A warp maps a shape's points. A drawn member whose node has none (a layout
+  container, whose items are the shapes; an in-world card, whose node draws its members;
+  a surface, whose geometry the build samples from its function) is refused at the
+  author's line when the animation is handed over, naming the form that builds
+  (`warped`).
 """
 
 from __future__ import annotations
@@ -281,5 +286,81 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
     return member_smooths(receiver, what)
 
 
-__all__ = ["Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths", "neutral",
-           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "turns_in_plane", "zero"]
+# The registry's code for a subject whose points are not there to use (`warped`).
+NO_GEOMETRY = "SUBJECT_GEOMETRY_UNAVAILABLE"
+
+
+def shapes_form(h, name: str) -> str | None:
+    """How a refusal spells the shapes `h` (named `name` in the message) holds, each checked on
+    `h` itself: `VGroup(*name.submobjects)` where a VGroup takes every member and each draws
+    a shape; else the VMobjects of its family with points, where a VGroup takes them, each
+    draws a shape and none is drawn by another of them; else None (no form that applies)."""
+    def shapes(ms) -> bool:
+        return bool(ms) and all(m._VECTOR and m.family_members_with_points() and
+                                all(hasattr(k.node, "warp") for k in m.family_members_with_points()) for m in ms)
+
+    if shapes(h.submobjects):
+        return f"VGroup(*{name}.submobjects)"
+    from palladion.mobject.vmobject import VMobject
+
+    picked = [m for m in h.family_members_with_points() if isinstance(m, VMobject)]
+    ids = {id(m) for m in picked}
+    if shapes(picked) and not any(id(k) in ids for m in picked for k in m.get_family()[1:]):
+        return f"VGroup(*[m for m in {name}.family_members_with_points() if isinstance(m, VMobject)])"
+    return None
+
+
+def _value(m) -> str:
+    """The form a refusal names for a tracker node: its value animated, where it is a
+    ValueTracker; else a ValueTracker to hold the value."""
+    from palladion.mobject.tracker import ValueTracker
+
+    if isinstance(m, ValueTracker):
+        return "animate its value instead: t.animate.set_value(v)"
+    return "hold the value in a ValueTracker instead, and animate that: ValueTracker(v).animate.set_value(w)"
+
+
+def warped(animation, members: list) -> list:
+    """`members` (the drawn members a warp maps), refused at `animation`'s line where one's
+    node has no geometry to warp, naming the form that builds for its kind: the shapes it
+    holds warped instead, the map written into a surface's function or a mesh's vertices,
+    or a tracker's value animated."""
+    bare = [m for m in members if not hasattr(m.node, "warp")]
+    if not bare:
+        return members
+    from palladion.core import Surface, Tracker
+    from palladion.ir.diagnostics import DiagnosticError
+
+    what, m = type(animation).__name__, bare[0]
+    kind = m.node.type_name
+    a = "an" if kind[:1] in "AEIOU" else "a"
+    if isinstance(m.node, Tracker):
+        message = f"{m!r} is {a} {kind} node, which holds a value, not points to warp; {_value(m)}"
+    elif isinstance(m.node, Surface) and m.node.mesh is not None:
+        message = (f"{m!r} is {a} {kind} node drawn from a mesh, whose vertices are given when it is made, with no "
+                   "points of its own for a warp to map; transform its vertices instead and make the surface from "
+                   "them (for an affine map, apply the matrix to positions)")
+    elif isinstance(m.node, Surface):
+        message = (f"{m!r} is {a} {kind} node, whose geometry the build samples from its function, with no points of "
+                   "its own to warp; write the map into that function instead, its progress a ValueTracker's value "
+                   "(ParametricSurface(lambda u, v: ... t.live.get_value() ...)), and animate the tracker "
+                   "(t.animate.set_value(1))")
+    elif m.submobjects:
+        subject = m is animation.mobject
+        form = shapes_form(m, "subject" if subject else "x")
+        place = "as the subject" if subject else f"in its place, x being {m!r}"
+        message = f"{m!r} is {a} {kind} node holding its members, with no points of its own to warp; "
+        if form is None:
+            message += "it holds no shapes for a warp to map; warp a shape instead"
+        elif form.endswith(".submobjects)"):
+            message += f"warp the members instead: give {form} {place}"
+        else:
+            message += f"warp the shapes it holds instead: give {form} {place}"
+    else:
+        message = f"{m!r} is {a} {kind} node, which draws no points for a warp to map; warp a shape instead"
+    raise DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *animation.site)
+
+
+__all__ = ["NO_GEOMETRY", "Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths",
+           "neutral", "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "shapes_form",
+           "turns_in_plane", "warped", "zero"]

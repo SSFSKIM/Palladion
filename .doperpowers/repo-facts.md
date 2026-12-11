@@ -73,6 +73,12 @@ requirements and never relaxes a plan.
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
+    `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
+  - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
+    by name, with every thread's stack (`cpp/daemon/core/tests/py/daemon_test_bound.py`).
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
   `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
   only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
@@ -86,9 +92,15 @@ requirements and never relaxes a plan.
   first build on a host is therefore cold.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
-    build/<preset>`, which fails if any recorded dependency lies in another checkout, or if
+    build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
+    install the build was configured against, the toolchain and the platform SDK (another
+    checkout's file, or a header from `/usr/local` or Homebrew), naming the object; or if
     `CMakeCache.txt` names a program the install provides (`python3`, `flatc`, ...) from
-    elsewhere. Remove such a build directory.
+    elsewhere. Remove a build directory that read another checkout. A file a build must read
+    from elsewhere is listed in that file's `OUTSIDE`, by path, with its objects and why.
+  - On macOS the toolchain names the SDK outright (`CMAKE_OSX_SYSROOT`): without it Apple
+    clang searches `/usr/local/include` ahead of the install's headers. `tools/env` clears
+    `CPATH` and the other include path variables.
   - Run that check on a build directory you suspect.
   - The toolchain resolves a program the install provides from the install, whatever `PATH`
     the configure runs under, and names the install's Python to `find_package(Python3)`.

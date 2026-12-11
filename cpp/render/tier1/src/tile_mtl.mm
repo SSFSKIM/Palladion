@@ -181,25 +181,31 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
 // vsTileCard's outputs (tier1_tile.slang), matched by their user() names.
 struct TileCardVaryings {
     float3 world [[user(WORLDPOS)]];
-    float2 local [[user(PATHPOS)]];
     uint glyph [[user(GLYPHIDX), flat]];
+    uint anchor [[user(CARDANCHOR), flat]];
+    float4 xa [[user(CARDXA), flat]];
+    float4 xb [[user(CARDXB), flat]];
+    float4 ya [[user(CARDYA), flat]];
+    float4 yb [[user(CARDYB), flat]];
+    float4 wa [[user(CARDWA), flat]];
+    float4 wb [[user(CARDWB), flat]];
+    float4 cxy [[user(CARDCXY), flat]];
+    float2 cw [[user(CARDCW), flat]];
     float4 planeA [[user(PLANEA), flat]];
     float4 planeB [[user(PLANEB), flat]];
     float4 planeC [[user(PLANEC), flat]];
-    uint anchor [[user(PLANEXY), flat]];
 };
 
-// A card's glyph (tier1_card.slang): Slug's coverage of the pixel around its centre, the derivatives taken here,
-// and the depth of the card's plane (tier1_card.slang's cardDepth), the same bits for every layer of the card.
+// A card's glyph (tier1_card.slang): the coverage of the pixel's footprint, from the glyph's pixel map at the
+// pixel's centre, and the depth of the card's plane (tier1_card.slang's cardDepth), the same bits for every layer of the card.
 // A fragment that adds no layer (tier1_card.slang's cardLayerKept) leaves the sample as it was, as in
 // tier1_card_build.slang.
 [[fragment]] __attribute__((flatten)) TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                 SceneParams_default_0 constant* gScene [[buffer(0)]], CardParams_default_0 constant* gCard [[buffer(1)]],
                                 device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene; kc.gCard_0 = gCard;
-    const float4 d = float4(dfdx(in.local), dfdy(in.local));
     const float3 z = tileCardDepth_0(in.planeA, in.planeB, in.planeC, in.anchor, int2(pos.xy));
-    const uint4 t = tileCard_0(in.glyph, in.local, d, in.world, front, &kc);
+    const uint4 t = tileCard_0(in.glyph, int2(pos.xy), in.xa, in.xb, in.ya, in.yb, in.wa, in.wb, in.cxy, in.cw, in.anchor, in.world, front, &kc);
     const float zs = tileSampleDepth_0(z.x, z.yz, sid);
     if (t.w == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // no layer: unchanged
     return tileAppend(fb, zs, t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);
@@ -328,7 +334,6 @@ class MtlTilePass final : public TilePass {
 
     lib_ = lib;
     compiler_ = compiler;
-    card_ = render("vsTileCard", "fsTileCard", 0b11u, -1);  // cards shade through the loop (tier1_tile.slang)
     MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
     td.label = @"tier1.tile.resolve";
     td.tileFunctionDescriptor = function(lib, "tkTileResolve");
@@ -400,6 +405,14 @@ class MtlTilePass final : public TilePass {
     id<MTLRenderPipelineState> p = [compiler_ newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&e];
     if (!p) fail((std::string("render pipeline ") + fs).c_str(), e);
     return p;
+  }
+
+  // The card pipeline (cards shade through the loop, tier1_tile.slang): made by make_cards, never by a
+  // pass that has seen no card (Tier1Pass::make_card_pipelines says why).
+  bool make_cards() override {
+    if (card_) return false;
+    card_ = render("vsTileCard", "fsTileCard", 0b11u, -1);
+    return true;
   }
 
   // The opaque and build pipelines of a light form, made on its first use (in record). A creation

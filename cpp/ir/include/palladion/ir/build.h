@@ -65,13 +65,22 @@ class PackageBuild {
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
   /// PACKAGE_INVALID for a Morph node with no bake, or a glyph left in `deferred_choices`: the
-  /// build did not run the bake stage.
+  /// build did not run the bake stage; and, while `laid_out` is unset, for a node the layout stage
+  /// places, as the declarations stand here: a node that states avoid, or a container a declared
+  /// pose with sets lays out (named at the container): the build did not run the layout stage
+  /// (jobs::layout_stage), which ir does not link. It does not catch a stage that ran and left a
+  /// node without a row: that is for the stage's own tests.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
   /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid
   /// out and typeset, which keeps only those it could not check yet (a glyph not yet bound). Empty, the bake stage does no such work.
   std::vector<std::uint32_t> deferred_choices;
+
+  /// Whether the layout stage (jobs::layout_stage) has placed the scene: set by that stage when it
+  /// succeeds, whether or not it found anything to place; a test that writes Baked.layout by hand
+  /// in its place sets it. ir runs no layout stage (it does not link the typesetting library).
+  bool laid_out = false;
 
  private:
   PackageBuild() = default;

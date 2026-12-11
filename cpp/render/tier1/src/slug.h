@@ -1,9 +1,11 @@
-// Slug data of a 2D path (Lengyel, "GPU-Centered Font Rendering Directly from Glyph Outlines",
-// JCGT 6(2), 2017; the reference shaders are MIT OR Apache-2.0, credited in
-// shaders/tier1/tier1_card.slang; the patent is dedicated to the public domain): the path's curves
-// as quadratic Bezier curves and its bands, in the path's own units, as tier1_card.slang reads them.
-// Ported from S3's gen/slug_build.cpp, with the data in two linear buffers instead of 4096-wide
-// textures, control points in float32 instead of half, and cubic segments converted here.
+// The card data of a 2D path, in the path's own units, as tier1_card.slang reads it: the path's curves as
+// quadratic Bezier curves, each monotone in y, and horizontal bands of them. The bands are Slug's
+// (Lengyel, "GPU-Centered Font Rendering Directly from Glyph Outlines", JCGT 6(2), 2017; the reference
+// shaders are MIT OR Apache-2.0, credited in shaders/tier1/tier1_card.slang; the patent is dedicated
+// to the public domain), ported from S3's gen/slug_build.cpp, with the data in two linear buffers
+// instead of 4096-wide textures, control points in float32 instead of half, and cubic segments
+// converted here. K6.h: curves are cut at their extrema in y, and Slug's vertical bands, which only its
+// two-ray coverage read, are no longer built.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -17,23 +19,25 @@
 namespace palladion::render::tier1::detail {
 
 struct SlugShape {
-  // Per curve two float4: (x1, y1, x2, y2), (x3, y3, 0, 0). A line is {p1, midpoint, p2}.
+  // Per curve two float4: (x1, y1, x2, y2), (x3, y3, 0, 0). A line is {p1, midpoint, p2}. Every curve's
+  // y is monotone (y2 between y1 and y3), so a curve meets each height at most once.
   std::vector<float> curves;
   // The band headers, (curve count, offset of the list from the shape's first word) for each
-  // horizontal band from the bottom, then each vertical band from the left; then the lists, curve
-  // indices from the shape's first curve. A horizontal band's list is sorted by descending largest x,
-  // a vertical band's by descending largest y; a straight curve parallel to a band's axis is left out.
+  // horizontal band from the bottom; then the lists, curve indices from the shape's first curve, each
+  // sorted by descending largest x. A horizontal line is left out (it bounds no area along y).
   std::vector<std::uint32_t> words;
-  std::uint32_t h_bands = 1, v_bands = 1;
+  std::uint32_t bands = 1;
   float box[4] = {};  // x0, y0, x1, y1 over the control points; zeros when empty
-  float band_scale[2] = {}, band_offset[2] = {};  // band index = position x scale + offset, per axis
+  // Band index = y scale + offset (scale, offset); band j spans [y0 + j h, y0 + (j + 1) h] (y0, h),
+  // each list holding every curve within 1/1024 of the path's extent of its band.
+  float band[4] = {};
   std::uint32_t curve_count() const { return std::uint32_t(curves.size() / 8); }
   bool empty() const { return curves.empty(); }
 };
 
-// The Slug data of a path of PathVerb values (MoveTo 0, LineTo 1, QuadTo 2, CubicTo 3, Close 4)
+// The card data of a path of PathVerb values (MoveTo 0, LineTo 1, QuadTo 2, CubicTo 3, Close 4)
 // over x, y pairs, every subpath closed. A cubic segment becomes quadratics whose distance from it
-// is at most `tolerance` in path units. Throws std::invalid_argument for a verb without its points,
+// is at most `tolerance` in path units; a quadratic whose y turns inside it is cut there. Throws std::invalid_argument for a verb without its points,
 // a verb out of range, or a point that is not finite.
 SlugShape build_slug(std::span<const std::uint8_t> verbs, std::span<const double> points, double tolerance);
 

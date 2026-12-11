@@ -101,14 +101,55 @@ float card_centre_depth(const CardPlane& plane, int px, int py);
 // The slopes a sample's offset is taken with.
 inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[12], q[13]}; }
 
+// ---- a glyph's pixel map (K6.h; shaders/tier1/tier1_card.slang, cardFootprint) --------------------
+//
+// A card fragment's coverage is the area of its glyph's path inside the pixel's footprint (tier1_card.slang),
+// so it needs the path point at the pixel's centre and how that point moves per pixel. Both come from the
+// inverse of the homography from the glyph's path to the framebuffer, written per step and glyph, in
+// double, into a record of the glyph's own (its CardGlyph's loc[3]): three rows x, y, w, each a function
+// a dX + b dY + c of the pixel's offset (dX, dY) from the card's anchor pixel (card_anchor, the depth
+// plane's), in the depth plane's layout (card_depth_plane: four k-bit pieces of a, four of b, c as
+// hi + lo, the anchor's bits), with (x w, y w, w) the path point, w > 0 where the plane is in front of
+// the camera. The fragment evaluates each row exactly as cardPlaneDepth does (exact products, a
+// compensated sum, so no contraction changes a bit) to a value hi + lo, divides with one fma to the
+// path point as hi + lo, and the curve test takes a curve point less that point in two steps. The point
+// is thus placed to about 2^-44 of itself, the same function in both variants and on both backends,
+// and a glyph edge on a pixel boundary leaves the pixel beside it no residue that grows with its distance
+// from any origin. A card whose plane holds the eye (edge-on) has no map (all zeros): its fragments
+// cover nothing.
+using CardGlyphMap = std::array<CardPlane, 3>;
+// The map is composed from the card's plane-local -> clip matrix in double, as the frame composes it
+// (projection, view and the card's plane), not from the float mvp the quad and the depth plane read:
+// that rounding, 2^-24 of each entry, would move an edge the scene puts on the pixel grid by about
+// 2^-24 of its distance in pixels from the card's origin (1e-4 of a pixel 1600 pixels out at 4K) and
+// leave that sliver in the pixel beside it. The anchor is the depth plane's (card_anchor of the float
+// mvp), which the tile variant's depth shares.
+CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32_t width, std::uint32_t height,
+                            std::array<std::uint32_t, 2> anchor);
+// The same from a float mvp, with its own anchor (tests).
+CardGlyphMap card_glyph_map(const float mvp[16], const float xf[6], std::uint32_t width, std::uint32_t height);
+// The card's anchor pixel (X0, Y0): its origin projected, clamped to the frame (card_depth_plane's).
+std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t width, std::uint32_t height);
+// The shader's path point (hi + lo) and its derivatives per pixel (d/dX, then d/dY) at pixel (px, py),
+// by its arithmetic in its order (tests); ok false behind the camera or edge-on.
+struct CardGlyphPoint {
+  std::array<float, 2> hi{}, lo{};
+  std::array<float, 4> d{};
+  bool ok = false;
+};
+CardGlyphPoint card_glyph_point(const CardGlyphMap& m, int px, int py);
+// The three rows x, y, w at pixel (px, py) as hi + lo, by tier1_card_map.slang's cardRow (tests).
+using CardGlyphRows = std::array<std::array<float, 2>, 3>;
+CardGlyphRows card_glyph_rows(const CardGlyphMap& m, int px, int py);
+
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {
   float xf[4];    // a, b, c, d: path-local -> card plane
-  float xfe[4];   // e, f; the curves' bounds' width and height, path-local (Slug's grid: tier1_card.slang)
+  float xfe[4];   // e, f; 0, 0
   float box[4];   // the quad, path-local: the curves' bounds, padded for the coverage filter
-  float band[4];  // band scale x, y; offset x, y
+  float band[4];  // horizontal bands: index = y scale + offset (scale, offset); band j from y0 + j h (y0, h)
   float color[4]; // display-linear colour (DisplayReferred) or base colour (SceneReferred); paint alpha x opacity
-  std::uint32_t loc[4];   // first curve, first band word, horizontal bands, vertical bands
+  std::uint32_t loc[4];   // first curve, first band word, horizontal bands, its pixel map's record
   std::uint32_t meta[4];  // the card's draw, the sub-element, 1 for even-odd
 };
 static_assert(sizeof(CardGlyph) == 112);
@@ -173,7 +214,7 @@ struct Prepared {
   std::uint32_t draw_count = 0, steps3d = 1;
   std::uint32_t lights = 0;                         // directional lights, the same at every step
   std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin
-  std::uint32_t record_count = 0;                   // records a step: the draws, then a depth plane per card
+  std::uint32_t record_count = 0;                   // records a step: the draws, a depth plane per card, a pixel map per glyph
   std::vector<detail::DrawRecord> records;          // step-major: steps3d x record_count
   std::vector<std::uint32_t> entities;              // the entity table: per mesh draw (slot = draw), then per card
                                                     // Draw2D (slot = the card record's meta[2] + position)
@@ -260,8 +301,11 @@ struct TileBindings {
 class TilePass {
  public:
   virtual ~TilePass() = default;
-  // Records one band of step `step` as one native pass.
+  // Records one band of step `step` as one native pass; a frame with cards needs make_cards first.
   virtual void record(rhi::CommandEncoder&, const Prepared&, std::uint32_t step, const TileBindings&) = 0;
+  // Makes the card pipeline if it is not made; true when this call made it. Throws std::runtime_error
+  // when the device refuses it.
+  virtual bool make_cards() = 0;
 };
 // The tile pass for a device with Metal 4 tile memory, else null. Throws std::runtime_error when the
 // device refuses its pipelines.

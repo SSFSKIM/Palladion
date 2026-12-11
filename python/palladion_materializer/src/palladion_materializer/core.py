@@ -101,9 +101,11 @@ class Outcome:
     tier: str | None = None
     attempt: str | None = None
     blob: str | None = None
+    called: bool | None = None  # True when this invocation made the provider call for it
 
     def as_json(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if v not in (None, "")}
+        # `called` is the run's own reading, not serialized: outcomes carry what they did before it
+        return {k: v for k, v in self.__dict__.items() if v not in (None, "") and k != "called"}
 
 
 @dataclass
@@ -121,6 +123,12 @@ class Report:
 
     def as_json(self) -> dict:
         return {"outcomes": [o.as_json() for o in self.outcomes], "walked": [o.as_json() for o in self.walked]}
+
+
+# The remedy for a ring, as the registry's CONDITIONING_CYCLE fix line words it (C1's c6.toml).
+RING_FIX = ("Break the ring: each request on it drops every first=, last=, references= or reference_video= input "
+            "that is a frame or output of a request on the ring, itself included; a video that drops first= drops "
+            "its last= too. Conditioning forward inside the ring is then yours to re-add.")
 
 
 def depends_on(manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]] = {}) -> dict[str, list[str]]:
@@ -694,8 +702,7 @@ class Materializer:
             raise MaterializerError(
                 CONDITIONING_CYCLE,
                 f"{' -> '.join(ring)}: a conditioning frame shows the clip it conditions, directly or through the "
-                "others, so its input would be its own output; move the frame outside the clip's span, or break "
-                "the ring", ids=tuple(sorted(set(ring))))
+                f"others, so its input would be its own output. {RING_FIX}", ids=tuple(sorted(set(ring))))
 
     def _unbound_shown(self, shows: Iterable[tuple[str, str]], lock: LockDirectory,
                        bound_before: Mapping[str, str]) -> str | None:
@@ -889,6 +896,8 @@ class Materializer:
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
         outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
         row = self.ledger.get(res.row.id)
+        if isinstance(res, L.New) and row.submitted_at is not None and not row.not_created:
+            outcome.called = True  # this invocation sent it, whatever came of it (C6-D11's paid_this_run)
         if row.state == L.LOCKED and not isinstance(res, L.New):
             # Locked by the invocation we waited on: if its entry went to another checkout,
             # adopt it here, over the entry this run's decision was made on (r.lock_base) only.

@@ -18,7 +18,8 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
 - [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`. In part on trunk:
   - The frame cache and the `encode` and `frame` jobs (#138) and the examples (#149) landed in the twelfth landing (2026-12-10, merge b6f793b6). `examples-xbackend` was reported, not gated, and rendered one package on both backends (#197, thirteenth landing, merge dfd17249).
   - `G4`'s encode rows and `G6`'s rows are in the report, as are the writer sweep on both hosts and the edit-loop rows. `G7`'s clips were produced; the owner accepted them.
-  - Left: PR 3 (the anchor form of the frame descriptor, `eval::frame_of` and `"within"`, with C6's end-to-end conditioning test), which waits for `Read.frame` and `GeneratedClip` in the schema; then the whole-branch review at `high`.
+  - The whole-branch review at `high` is done (2026-12-10). Its fixes are pull request #217, verified for the sixteenth landing; the findings shipped with are on issue #2. The edit-loop probe's private daemon and cache (#209) landed in the fifteenth (merge b17d75fe), and `G4`'s edit loop was re-measured from that merge on both hosts (the report's measurements).
+  - Left: #217's landing, and PR 3 (the anchor form of the frame descriptor, `eval::frame_of` and `"within"`, with C6's end-to-end conditioning test). PR 3 waits only for `GeneratedClip` in the schema (`Read.frame` is on trunk); the report's "PR 3 — hand-off for a fresh executor" is its brief.
 
 ## Plan of Work
 

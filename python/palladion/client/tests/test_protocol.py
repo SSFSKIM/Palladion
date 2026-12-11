@@ -306,7 +306,7 @@ NONE = 0xFFFFFFFF
 
 def _structured_reply(nodes, items, kinds=("Root", "Char")) -> bytes:
     """A MeasureReply of one successful result whose structure holds `nodes` (parent,
-    start, end, kind) and `items` (node, start, end, x, y, rule, inked, ink, signature)."""
+    start, end, kind) and `items` (node, start, end, x, y, rule, rectangle, inked, ink, signature)."""
     b = flatbuffers.Builder(256)
     names = [b.CreateString(k) for k in kinds]
     w.MeasureStructureStartKindsVector(b, len(names))
@@ -318,8 +318,8 @@ def _structured_reply(nodes, items, kinds=("Root", "Char")) -> bytes:
         w.CreateSyntaxNode(b, *n)
     nodes_off = b.EndVector()
     w.MeasureStructureStartItemsVector(b, len(items))
-    for node, start, end, x, y, rule, inked, ink, sig in reversed(items):
-        w.CreateMeasuredItem(b, node, start, end, x, y, rule, inked, *ink, list(sig))
+    for node, start, end, x, y, rule, rectangle, inked, ink, sig in reversed(items):
+        w.CreateMeasuredItem(b, node, start, end, x, y, rule, rectangle, inked, *ink, list(sig))
     items_off = b.EndVector()
     w.MeasureStructureStart(b)
     w.MeasureStructureAddKinds(b, kinds_off)
@@ -358,15 +358,18 @@ def test_a_structure_decodes_as_the_wire_holds_it():
     sig = bytes(range(32))
     reply = _structured_reply(
         [(NONE, 0, 5, 0), (0, 0, 1, 1), (0, NONE, NONE, 1)],
-        [(1, 0, 1, 0.5, -0.25, False, True, (0.125, -0.5, 0.75, 0.625), sig),
-         (NONE, NONE, NONE, 1.0, 0.0, True, False, (0.0, 0.0, 0.0, 0.0), bytes(32))])
+        [(1, 0, 1, 0.5, -0.25, False, False, True, (0.125, -0.5, 0.75, 0.625), sig),
+         (NONE, NONE, NONE, 1.0, 0.0, True, True, False, (0.0, 0.0, 0.0, 0.0), bytes(32)),
+         (1, 0, 1, 0.0, 0.0, False, True, True, (0.0, 0.0, 1.0, 1.0), sig)])
     [m] = decode_measure(reply)
     assert m.structure == Structure(
         (SyntaxNode(None, (0, 5), "Root"), SyntaxNode(0, (0, 1), "Char"), SyntaxNode(0, None, "Char")),
-        (Item(1, (0, 1), (0.5, -0.25), (0.125, -0.5, 0.75, 0.625), False, sig),
-         Item(None, None, (1.0, 0.0), None, True, bytes(32))))
+        (Item(1, (0, 1), (0.5, -0.25), (0.125, -0.5, 0.75, 0.625), False, sig, False),
+         Item(None, None, (1.0, 0.0), None, True, bytes(32), True),
+         # each flag is read from its own byte (rule, rectangle, inked)
+         Item(1, (0, 1), (0.0, 0.0), (0.0, 0.0, 1.0, 1.0), False, sig, True)))
     # A float goes through as the wire's float32: nothing is rounded again.
-    [m] = decode_measure(_structured_reply([], [(NONE, 0, 1, 0.1, 0.0, False, False, (0.0,) * 4, bytes(32))]))
+    [m] = decode_measure(_structured_reply([], [(NONE, 0, 1, 0.1, 0.0, False, False, False, (0.0,) * 4, bytes(32))]))
     assert m.structure.items[0].origin[0] == struct.unpack("<f", struct.pack("<f", 0.1))[0]
     # A result without the field has no structure.
     assert decode_measure(_result_reply_without_structure())[0].structure is None
@@ -388,10 +391,10 @@ def _result_reply_without_structure() -> bytes:
 @pytest.mark.parametrize("nodes, items, says", [
     ([(NONE, 0, 1, 7)], [], "names kind 7"),
     ([(NONE, NONE, 1, 0)], [], "unknown at one end only"),
-    ([], [(NONE, 0, NONE, 0.0, 0.0, False, False, (0.0,) * 4, bytes(32))], "unknown at one end only"),
+    ([], [(NONE, 0, NONE, 0.0, 0.0, False, False, False, (0.0,) * 4, bytes(32))], "unknown at one end only"),
     ([(0, 0, 1, 0)], [], "node 0 does not name an earlier node"),
     ([(NONE, 0, 1, 0), (1, 0, 1, 0)], [], "node 1 does not name an earlier node"),
-    ([(NONE, 0, 1, 0)], [(1, 0, 1, 0.0, 0.0, False, False, (0.0,) * 4, bytes(32))], "names syntax node 1 of 1"),
+    ([(NONE, 0, 1, 0)], [(1, 0, 1, 0.0, 0.0, False, False, False, (0.0,) * 4, bytes(32))], "names syntax node 1 of 1"),
 ])
 def test_a_structure_the_daemon_never_writes_is_refused(nodes, items, says):
     with pytest.raises(ProtocolError, match=says):
@@ -422,7 +425,7 @@ def test_kind_names_that_share_their_bytes_are_refused_before_they_are_copied():
 
 
 def test_every_truncation_of_a_structured_reply_is_refused():
-    payload = _structured_reply([(NONE, 0, 1, 0)], [(0, 0, 1, 0.0, 0.0, False, True, (0.0, 0.0, 1.0, 1.0), bytes(32))])
+    payload = _structured_reply([(NONE, 0, 1, 0)], [(0, 0, 1, 0.0, 0.0, False, False, True, (0.0, 0.0, 1.0, 1.0), bytes(32))])
     end = _extent(payload, "MeasureReply", None)
     for cut in range(end):
         with pytest.raises(ProtocolError):

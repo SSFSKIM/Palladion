@@ -39,7 +39,7 @@ ARITY = {fb.PathVerb.MoveTo: 1, fb.PathVerb.Close: 0, **CURVES}
 def _needed() -> tuple[str, str]:
     pld_ir = os.environ.get("PALLADION_PLD_IR") or str(ROOT / "build" / "release" / "cpp" / "ir" / "pld-ir")
     missing = [what for what, there in (("pld-ir", os.path.isfile(pld_ir)), ("palladiond", default_daemon().exists()),
-                                        ("pld-typeset-corpus", typeset_tool() is not None)) if not there]
+                                        ("pld-measure", typeset_tool() is not None)) if not there]
     if missing:
         if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
             pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and no {', '.join(missing)}: build the release preset")

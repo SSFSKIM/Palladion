@@ -7,8 +7,10 @@ environment with no Python on the path and no Python variables; and require
 
 - the replay's raw frames bit-identical to the first run's, every frame rendered in the
   replay (no reuse, no frame cache) so the path under test ran;
-- G6's cache rows: the first run writes the frame cache (a private cache root in the scratch
-  directory), and a third pass, the native binary again with the cache on, renders nothing,
+- the first run's frames are the package's, every one in order (the build job's frame count);
+- G6's cache rows: the first run (its sheet and render together) writes the frame cache (a
+  private cache root in the scratch directory), and a third pass, the native binary again
+  with the cache on, renders nothing,
   serves every frame it does not reuse from the cache, and leaves frames bit-identical to the
   uncached replay's (cached against --no-cache);
 - the first run's frames, with runs of equal frame keys rendered once, bit-identical to the
@@ -16,11 +18,12 @@ environment with no Python on the path and no Python variables; and require
 - no call into the typesetting library while rendering or cutting the sheet, in the first run
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
-- `xbackend` frames: four frames of the scene, chosen to cover each class of frame present
+- `xbackend` frames, made only where the first run rendered on Metal (the mini), the
+  reference side: four frames of the scene, chosen to cover each class of frame present
   (2D-only, Tier-1 content) among 32 probes, rendered with no cache by the frame job to PNGs
-  under DIR/<name>/xbackend/ with whether each ran the 3D pass; on the mini, these
-  and the package kept in DIR/<name>/run/ are what `examples_xbackend.py` renders again on the
-  other backend and compares (FD15);
+  under DIR/<name>/xbackend/ with whether each ran the 3D pass; these and the package kept in
+  DIR/<name>/run/ are what `examples_xbackend.py` renders again on the other backend and
+  compares (FD15). Every other check runs on every host;
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
   node key it lists at each point, with the scene's file and a line, and nothing drawn where
   it lists null (`picks.py`).
@@ -162,12 +165,16 @@ def xbackend_choice(count: int, classes: dict[int, bool]) -> list[int]:
 
 
 def frame_tier1(package: Path, f: int, sized: list[str], env: dict[str, str], png: Path) -> bool:
-    """Renders frame `f` with no cache to `png` and says whether the 3D pass ran; raises on failure."""
+    """Renders frame `f` with no cache to `png` and says whether the 3D pass ran; raises on failure,
+    or on a reply that is not frame `f` rendered (--no-cache: never served) with a boolean class."""
     q = subprocess.run([str(BIN / "palladion"), "frame", str(package), *sized, "--frame", str(f), "--png", str(png),
                         "--no-cache"], cwd="/", env=env, capture_output=True, text=True)
     if q.returncode != 0:
         raise RuntimeError(f"palladion frame {f} exited {q.returncode}: {q.stderr.strip()[-1000:]}")
-    return bool(json.loads(q.stdout)["tier1"])
+    reply = json.loads(q.stdout)
+    if reply.get("index") != f or reply.get("source") != "rendered" or not isinstance(reply.get("tier1"), bool):
+        raise RuntimeError(f"palladion frame {f} replied {reply}: not frame {f} rendered with a boolean tier1")
+    return reply["tier1"]
 
 
 def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, str], out: Path,
@@ -231,6 +238,10 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
         return
     report = json.loads((first / "report.json").read_text())
     jobs = {j["job"]: j for j in report["jobs"]}
+    # The entries the first run as a whole wrote: its sheet and its render share the private
+    # cache, and the sheet may store every key before the render runs (and its reply has no
+    # stored count), so the entries on disk are counted, not the render's reply.
+    first_entries = sum(1 for _ in (scratch / "cache").rglob("*.frame"))
     result["client"] = report["client"]
     for name in ("sheet", "render"):
         if jobs[name].get("typeset_calls") != 0:
@@ -274,6 +285,13 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             fail(f"the replay reported {m.group(2)} backend errors")
     a = json.loads((first / "frames.json").read_text())
     b = json.loads((replay / "frames.json").read_text())
+    count = jobs["build"].get("frames")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        fail(f"the build job reported no frame count: {count!r}")
+        count = len(a["frames"])
+    elif [f["frame"] for f in a["frames"]] != list(range(count)):
+        fail(f"the first run's frames are not the package's {count} frames in order "
+             f"({len(a['frames'])} listed)")
     if [f["frame"] for f in a["frames"]] != [f["frame"] for f in b["frames"]]:
         fail("the replay's frames are not the first run's")
     replayed = rendered_counts(q.stdout)
@@ -295,8 +313,9 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
     if not keys:
         fail("the replay's render keys differ from the first run's")
     # G6, cached against --no-cache: the first run wrote the cache; a warm pass renders nothing.
-    if jobs["render"].get("cache_stored", 0) < 1:
-        fail("the first run wrote no frame cache entry")
+    result["first_run_cache_entries"] = first_entries
+    if first_entries < 1:
+        fail(f"the first run wrote no frame cache entry (the render job stored {jobs['render'].get('cache_stored')})")
     w = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(warm), *sized],
                        cwd="/", env=bare, capture_output=True, text=True)
     result["warm_output"] = w.stdout.strip()
@@ -323,7 +342,9 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
             result["first_differing_cached"] = f["frame"]
             break
-    xbackend_frames(first / "scene.pldn", len(a["frames"]), sized, bare, dest / "xbackend", result)
+    # The reference side of examples-xbackend is Metal (the mini's): elsewhere nothing consumes it.
+    if str(a.get("device", "")).startswith("metal "):
+        xbackend_frames(first / "scene.pldn", count, sized, bare, dest / "xbackend", result)
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
         preset = json.loads((first / "report.json").read_text())["preset"]

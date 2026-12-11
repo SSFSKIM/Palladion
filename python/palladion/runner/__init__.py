@@ -76,6 +76,7 @@ speech the lock directory does not bind (materialize `requests.json`, then run a
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -245,12 +246,20 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
     None. MaterializerError when the project cannot be decided or the formats refuse the
     document. Either way a manifest an earlier run left at `path` is gone first: the
     materializer spends from that file, so it is only ever this run's."""
+    return _write_requests(scene, script, path)[0]
+
+
+def _write_requests(scene, script: Path, path: Path) -> tuple[dict | None, str | None]:
+    """`write_requests`, and C6's `sha256_id` of the bytes it wrote (None with no manifest):
+    the serialized bytes handed to the write, never the file read back, which another run
+    sharing `--out` may have replaced since."""
     path.unlink(missing_ok=True)
     if not _scoped(scene, script):
-        return None
+        return None, None
     from palladion_materializer.codes import PROJECT_MISMATCH, MaterializerError
-    from palladion_materializer.formats import find_project, write_manifest
-    from palladion_materializer.formats.manifest import FORMAT
+    from palladion_materializer.durable import write_atomic
+    from palladion_materializer.formats import find_project
+    from palladion_materializer.formats.manifest import FORMAT, dump_manifest, sha256_id
 
     own = script.with_name(script.stem + ".lock")
     read = getattr(scene, "lock_dir", None)
@@ -264,8 +273,9 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
-    write_manifest(path, doc)  # validates first: MANIFEST_INVALID
-    return doc
+    data = dump_manifest(doc)  # validates first: MANIFEST_INVALID
+    write_atomic(path, data)
+    return doc, sha256_id(data)
 
 
 def _diagnostic_line(d: dict) -> str:
@@ -501,8 +511,12 @@ class Runner:
         oc = r.Outcome()
         diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
                                               "job_seconds": round(r.JobSeconds(), 6)})
-        _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
-                                       "diagnostics": diags}, indent=2) + "\n")
+        # The builder's own diagnostics first (`builder_diagnostics`), counted with the daemon's.
+        builder = [{**d, "source": "builder"} for d in self.report.get("builder_diagnostics", [])]
+        errors = r.Errors() + sum(d["severity"] == "error" for d in builder)
+        warned = r.Warnings() + sum(d["severity"] == "warning" for d in builder)
+        _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": errors, "warnings": warned,
+                                       "diagnostics": builder + diags}, indent=2) + "\n")
         return bool(oc and oc.Ok())
 
     def dump(self, package: Path, out: Path) -> bool:
@@ -565,8 +579,17 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
     (a `--blob-root` other than the store the scene bound its narrations against), stops with
     the usage status when that store would bind a narration differently. False when the lock
     directory does not bind every speech request, which is reported."""
-    doc = write_requests(scene, script, out / "requests.json")
+    # An earlier run's manifest goes before anything here can raise (a warning the script made
+    # an error, below): the materializer spends from that file, so it is only ever this run's.
+    (out / "requests.json").unlink(missing_ok=True)
+    check = getattr(scene, "_check_requests", None)  # the SDK's warnings of what the requests buy
+    if check is not None:
+        check()
+    doc, written = _write_requests(scene, script, out / "requests.json")
     if doc is not None:
+        # The manifest as written, by C6's id of its bytes: the materializer reads this report
+        # (its `generated`) only for the manifest it serves.
+        runner.report["requests_manifest"] = written
         # `complete`: the scene `run` was handed, every request it declared; false for the exit
         # hook's union of the scenes made before a module-level raise (C6's driver tells them apart).
         runner.report["requests"] = {"file": "requests.json", "project": doc["project"],
@@ -603,6 +626,73 @@ def _other_store(flags: argparse.Namespace, scene) -> str | None:
     return flags.blob_root
 
 
+@contextlib.contextmanager
+def _builder_diagnostics(runner: Runner):
+    """The SDK's `GenerationWarning`s raised inside (each under a registered code), as the
+    report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
+    `message`, `file`, `line`, `fix`), printed as the daemon's are, except one the SDK gives
+    again (`reissued`), already shown at its declaration. A code no registry file defines is
+    recorded as an error naming the missing registration; nothing here raises, so the run's own
+    status stands. Every other warning is held until the block ends, then shown through
+    warnings.showwarning."""
+    import warnings
+
+    from palladion.generation.generation import GenerationWarning
+    from palladion.ir.diagnostics import registry
+
+    caught: list = []
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            yield
+    finally:
+        for w in caught:
+            try:  # each on its own: a display that raises (or exits) loses that line, never the run's status
+                _builder_diagnostic(runner, w, GenerationWarning, registry)
+            except KeyboardInterrupt:
+                raise
+            except BaseException:  # noqa: BLE001 - a hook's SystemExit is not the run's exit
+                pass
+
+
+def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
+    """One caught warning: a `GenerationWarning` recorded (once: the same entry from two joined
+    scenes, as their requests are joined) and printed unless re-issued; any other replayed."""
+    import warnings
+
+    if not isinstance(w.message, GenerationWarning):
+        warnings.showwarning(w.message, w.category, w.filename, w.lineno, w.file, w.line)
+        return
+    m = w.message
+    try:
+        entry = registry().get(m.code)
+    except Exception:  # a registry that does not load: recorded as unregistered, never raised here
+        entry = None
+    said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
+    d = {"code": m.code, "severity": entry.severity if entry else "error",
+         "message": said if entry else f"{said} (the SDK issued it under {m.code!r}, which no diagnostics "
+         "registry file defines: register it in cpp/ir/diagnostics/)", "file": w.filename, "line": w.lineno}
+    if entry and entry.fix:
+        d["fix"] = entry.fix
+    recorded = runner.report.setdefault("builder_diagnostics", [])
+    if d in recorded:
+        return
+    recorded.append(d)
+    if not getattr(m, "reissued", False):
+        print(_diagnostic_line(d), file=sys.stderr)
+
+
+def _generated_keys(wire: bytes) -> list[str]:
+    """The keys of the package's generated clips (Composition.generated), in package order:
+    what the materializer counts as used (C6-D11's unused report)."""
+    from palladion.ir import schema_fb as fb
+    from palladion.ir.container import ir_span
+
+    # The FlatBuffer where it lies in the wire (`container.read` copies every resource).
+    ir_offset, _ = ir_span(wire)
+    comp = fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
+    return [comp.Generated(i).Key().decode() for i in range(comp.GeneratedLength())]
+
+
 def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
     print(f"palladion: {e}", file=sys.stderr)
     runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
@@ -637,6 +727,13 @@ class _Joined:
         reads = [Path(s.lock_dir) for s in scenes if getattr(s, "requests", ()) and s.lock_dir is not None]
         self.lock_dir = next((d for d in reads if os.path.realpath(d) != os.path.realpath(own)),
                              reads[0] if reads else None)
+        self._scenes = scenes
+
+    def _check_requests(self) -> None:
+        for s in self._scenes:
+            check = getattr(s, "_check_requests", None)
+            if check is not None:
+                check()
 
 
 in_control = False  # whether `run` has started in this process: the exit hook stands aside
@@ -674,7 +771,8 @@ def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     out.mkdir(parents=True, exist_ok=True)
     joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
-        _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
+        with _builder_diagnostics(runner):
+            _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
     except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
         status, refused = e.status, True
     except _materializer_error() as e:
@@ -806,17 +904,19 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
         measuring.attach(runner)
     try:
         out.mkdir(parents=True, exist_ok=True)
-        if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
-            raise _Stop(EXIT_UNBOUND)
-        if provide:
-            set_measure_provider(DaemonMeasure(runner.connect))
-        t0 = time.perf_counter()
-        wire = scene.to_wire()
+        with _builder_diagnostics(runner):
+            if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
+                raise _Stop(EXIT_UNBOUND)
+            if provide:
+                set_measure_provider(DaemonMeasure(runner.connect))
+            t0 = time.perf_counter()
+            wire = scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
             status = EXIT_ERROR
         else:
+            runner.report["generated"] = _generated_keys(wire)
             if want_lint and not runner.lint(package, out / f"{stem}.lint.json"):
                 status = EXIT_ERROR
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):

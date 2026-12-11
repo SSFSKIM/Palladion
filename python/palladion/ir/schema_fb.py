@@ -1651,6 +1651,16 @@ def MorphEnd(builder):
 # fraction of a period (Manim's dash_offset). With `pattern` set, on and off
 # lengths in turn, in local units of arc length, repeated along the path; DashOffset
 # shifts it by that length.
+# With `pattern` set, the first and last painted intervals of a subpath that meet at
+# its start are one dash through it when the subpath is closed for dashing: it ends
+# with a Close, or its first point (x0, y0) and last point (x1, y1), in the path's
+# local units as the source gives them (before any transform), satisfy
+# |x0 - x1| <= 1e-6 + 1e-5 |x1| and |y0 - y1| <= 1e-6 + 1e-5 |y1| (Manim's
+# consider_points_equals_2d with its default tolerance, as the SDK decided before it
+# stopped writing Close), compared in binary64 on the source's own values. The decision
+# reads the path's points at each instant and never the node's transform. It decides
+# only where the dashes join: no Close is written for it, so it never closes a stroke,
+# which closes a subpath by its own test on scene units (C1 K5.c).
 # With `pattern` empty and `dash_length` > 0, `count` is not read: at each instant
 # the count is max(2, ceil((L / dash_length) * ratio)), in binary64 in that order, L
 # the distance between the first and last points of the path the dashes are laid
@@ -3782,9 +3792,9 @@ class Avoid(object):
     # the instants it may be visible, by what it may draw: a path that cannot show a fill
     # by the hull box of each of its segments, a path whose fill may show by its whole
     # box, a sampled or function curve that does not vary in time by its chords, each
-    # inflated by half the stroke's width where a stroke may draw; a node with no drawing
-    # of its own by what is drawn beneath it, each part at the instants its own node may
-    # be visible.
+    # inflated by half the width its stroke is drawn at (StrokeWidth times the
+    # StrokeScale it inherits) where a stroke may draw; a node with no drawing of its own
+    # by what is drawn beneath it, each part at the instants its own node may be visible.
     # Avoid
     def Obstacles(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
@@ -4897,6 +4907,88 @@ def NarrationClipEnd(builder):
 
 
 
+# A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
+# `video`). `interval` is a Leaf under Timing.root whose min, preferred and max are
+# `duration` rounded up to the frame grid, declared whether or not the asset is bound, so
+# the solve is the same before and after materialization. `key` is the request's asset id
+# (C6's id grammar), unique among the package's generated clips. A frame descriptor's
+# `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
+# span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
+# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
+# "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
+# plates). Nothing here draws: C7's media-in places the clip from this record, extending
+# it, not adding another. Generated clips may overlap each other and narrations (the mix
+# of their audio, if any, is C7's).
+class GeneratedClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GeneratedClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGeneratedClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GeneratedClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GeneratedClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GeneratedClip
+    def Key(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # GeneratedClip
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # GeneratedClip
+    def Duration(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # GeneratedClip
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def GeneratedClipStart(builder):
+    builder.StartObject(4)
+
+def GeneratedClipAddKey(builder, key):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
+
+def GeneratedClipAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def GeneratedClipAddDuration(builder, duration):
+    builder.PrependInt64Slot(2, duration, 0)
+
+def GeneratedClipAddBlob(builder, blob):
+    builder.PrependUint32Slot(3, blob, 4294967295)
+
+def GeneratedClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # One assignment of a pose: on `node`, the members of `state` named in `fields` take
 # the values `state` gives them, and every other member keeps the value in force.
 # `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
@@ -5334,8 +5426,59 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # The scene's generated video clips, in declaration order (GeneratedClip).
+    # Composition
+    def Generated(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = GeneratedClip()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def GeneratedLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def GeneratedIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+    # The 2D camera's view group (C3 V1): the node whose transform is the camera's. A
+    # Screen draw under it reaches scene units through the nodes' local transforms below
+    # it, composed as Read.frame's are, and the frame through the group's own transform
+    # and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
+    # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
+    # a Group, when it or an ancestor is not Screen content, when it, or a node that holds
+    # it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
+    # a layout box or travel, and when anything under it is not Screen content, is of a kind
+    # other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
+    # has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
+    # under it or holds it; and when a Morph is on the other side of it from its source or
+    # its target (the three all under it, or none of them), or its source or its target
+    # holds it (the Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds
+    # it, has a Rotation other than the constant identity: the camera turns its content in
+    # the frame's plane, by Angle. So is
+    # a World, AnchorBox or PointsBox read of it or of anything
+    # under it whose frame (Read.frame) is none or an ancestor of the view group: such a
+    # read would carry the camera. So is an AnchorBox or PointsBox read of a node that
+    # holds it, whatever its frame: the box takes in the camera's content.
+    # Composition
+    def ViewGroup(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(12)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -5384,6 +5527,15 @@ def CompositionAddLayoutPoses(builder, layoutPoses):
 
 def CompositionStartLayoutPosesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def CompositionAddGenerated(builder, generated):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(generated), 0)
+
+def CompositionStartGeneratedVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def CompositionAddViewGroup(builder, viewGroup):
+    builder.PrependUint32Slot(11, viewGroup, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -8641,8 +8793,22 @@ class Draw2D(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Path-local -> scene units, present exactly on an overlay draw of a node under the
+    # composition's view group, at every frame, the identity included; never on a card's
+    # draw. Absent, `transform` is that map. What the stroke's test of coincident ends
+    # reads (curve::scene_map; C1 K5.c).
+    # Draw2D
+    def SceneMap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Affine2f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def Draw2DStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Draw2DAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -8670,6 +8836,9 @@ def Draw2DAddPaint(builder, paint):
 
 def Draw2DAddOpacity(builder, opacity):
     builder.PrependFloat32Slot(8, opacity, 0.0)
+
+def Draw2DAddSceneMap(builder, sceneMap):
+    builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(sceneMap), 0)
 
 def Draw2DEnd(builder):
     return builder.EndObject()
