@@ -93,7 +93,7 @@ std::string load_average() {
 struct Args {
   std::string cmd, file, frames = "every:4", scales = "1", workload, commit, token;
   int threads = 0, repeat = 0, slots = 3, sustain = 20, samples = 12;
-  bool validation = false;
+  bool validation = false, reuse = false;
 };
 
 std::vector<uint32_t> frame_list(const std::string& spec, uint32_t count) {
@@ -119,6 +119,9 @@ int cmd_check(const Args& a) {
   Renderer r(c, 1);
   Packer pk;
   FrameGeom g;
+  GeomKey last_key;
+  bool have_key = false;
+  uint64_t reuses = 0;
   int bad = 0;
   for (auto& ss : split(a.scales)) {
     const float scale = std::stof(ss);
@@ -131,9 +134,20 @@ int cmd_check(const Args& a) {
       for (size_t oi : order) {
         const uint32_t f = fl[oi];
         t0::DisplayList dl = perf::pdl::frame(file, f, scale);
-        build_geom(dl, t0::kFlattenTolerance, 64, g, &pool);
-        r.stage(0, g, pk, &pool);
-        r.submit(0, pass == 0);
+        GeomKey key = geom_key(dl);
+        bool reused = false;
+        if (a.reuse && have_key && key == last_key) {  // paint only: the CPU geometry is kept, paints refreshed
+          refresh_paints(dl, g);
+          r.stage_paints(0, g, pk);
+          reused = true;
+          ++reuses;
+        } else {
+          build_geom(dl, t0::kFlattenTolerance, 64, g, &pool);
+          r.stage(0, g, pk, &pool);
+          last_key = std::move(key);
+          have_key = true;
+        }
+        r.submit(0, pass == 0, reused ? 8u : 31u);
         r.wait(0);
         std::vector<uint32_t> y5;
         r.read_y5(y5);
@@ -172,9 +186,9 @@ int cmd_check(const Args& a) {
           std::string d = tier0n::compare(exp, got);
           const bool ok = d.empty() && y5_diff == 0;
           bad += !ok;
-          std::printf("{\"frame\": %u, \"scale\": %s, \"rows\": %u, \"pieces\": %u, \"overlay\": \"%s\", \"diff_px\": %llu, "
+          std::printf("{\"frame\": %u, \"scale\": %s, \"geometry\": \"%s\", \"rows\": %u, \"pieces\": %u, \"overlay\": \"%s\", \"diff_px\": %llu, "
                       "\"y5_diff_px\": %llu, \"overflows_total\": %u, \"prod_overflows\": %llu, \"y5_hash\": \"%016llx\"}\n",
-                      f, ss.c_str(), pk.sizes.rows, pk.sizes.pieces, d.empty() ? "identical" : d.c_str(),
+                      f, ss.c_str(), reused ? "reused" : "built", pk.sizes.rows, pk.sizes.pieces, d.empty() ? "identical" : d.c_str(),
                       (unsigned long long)diff_px, (unsigned long long)y5_diff, r.read_overflows(),
                       (unsigned long long)exp.overflows, (unsigned long long)h);
         } else if (h != first_hash[oi]) {
@@ -188,6 +202,7 @@ int cmd_check(const Args& a) {
       std::printf("{\"scale\": %s, \"frames\": %zu, \"repeats\": %d, \"order\": \"shuffled\", \"repeat_identity\": \"%s\"}\n",
                   ss.c_str(), fl.size(), a.repeat, bad ? "checked above" : "every frame identical");
   }
+  if (a.reuse) std::printf("{\"geometry_reused_frames\": %llu}\n", (unsigned long long)reuses);
   return bad ? 1 : 0;
 }
 
@@ -206,22 +221,40 @@ int cmd_replay(const Args& a) {
     // CPU per frame (one slot, sequential): display list, geometry, packing; and the cost drivers
     std::vector<double> dl_ms, geom_ms, flat_ms, pack_ms, upload_bytes;
     double rows = 0, pieces = 0, frags = 0, evals = 0, items = 0, segments = 0;
+    GeomKey last_key;
+    bool have_key = false;
+    uint64_t reused = 0;
     for (uint32_t f : fl) {
       double t0c = now_ms();
       t0::DisplayList dl = perf::pdl::frame(file, f, scale);
       double t1c = now_ms();
-      build_geom(dl, t0::kFlattenTolerance, 64, gs[0], &pool);
+      GeomKey key = geom_key(dl);
+      const bool reuse = a.reuse && have_key && key == last_key;
+      uint32_t up = 31u;
+      if (reuse) {
+        refresh_paints(dl, gs[0]);
+        ++reused;
+      } else {
+        build_geom(dl, t0::kFlattenTolerance, 64, gs[0], &pool);
+        last_key = std::move(key);
+        have_key = true;
+      }
       double t2c = now_ms();
       double pms = 0;
-      r.stage(0, gs[0], pks[0], &pool, &pms);
+      if (reuse) {
+        r.stage_paints(0, gs[0], pks[0]);
+        up = 8u;
+      } else {
+        r.stage(0, gs[0], pks[0], &pool, &pms);
+      }
       double t3c = now_ms();
-      r.submit(0, false);
+      r.submit(0, false, up);
       r.wait(0);
       dl_ms.push_back(t1c - t0c);
       geom_ms.push_back(t2c - t1c);
-      flat_ms.push_back(gs[0].items_ms);
+      flat_ms.push_back(reuse ? 0.0 : gs[0].items_ms);
       pack_ms.push_back(t3c - t2c);
-      upload_bytes.push_back(double(r.upload_bytes(0)));
+      upload_bytes.push_back(double(reuse ? r.paint_bytes(0) : r.upload_bytes(0)));
       rows += pks[0].sizes.rows;
       pieces += pks[0].sizes.pieces;
       items += double(gs[0].items.size());
@@ -274,18 +307,30 @@ int cmd_replay(const Args& a) {
     // pipelined: display list, geometry, packing and submission per frame, K slots in flight
     double tp0 = now_ms();
     uint32_t slot = 0;
+    std::vector<GeomKey> slot_key(K);
+    std::vector<bool> slot_has(K, false);
     for (uint32_t f : fl) {
       r.wait(slot);
       t0::DisplayList dl = perf::pdl::frame(file, f, scale);
-      build_geom(dl, t0::kFlattenTolerance, 64, gs[slot], &pool);
-      r.stage(slot, gs[slot], pks[slot], &pool);
-      r.submit(slot, false);
+      GeomKey key = geom_key(dl);
+      if (a.reuse && slot_has[slot] && key == slot_key[slot]) {
+        refresh_paints(dl, gs[slot]);
+        r.stage_paints(slot, gs[slot], pks[slot]);
+        r.submit(slot, false, 8u);
+      } else {
+        build_geom(dl, t0::kFlattenTolerance, 64, gs[slot], &pool);
+        r.stage(slot, gs[slot], pks[slot], &pool);
+        r.submit(slot, false);
+        slot_key[slot] = std::move(key);
+        slot_has[slot] = true;
+      }
       slot = (slot + 1) % K;
     }
     for (uint32_t s = 0; s < K; ++s) r.wait(s);
     const double wall = now_ms() - tp0;
     std::printf(
-        "{\"ws\": \"h1\", \"variant\": \"rows-interlock-cpu-pieces\", \"regime\": \"per-frame\", \"workload\": \"%s\", "
+        "{\"ws\": \"h1\", \"variant\": \"rows-interlock-cpu-pieces\", \"regime\": \"per-frame\", \"class\": \"%s\", "
+        "\"geometry_reused_frames\": %llu, \"workload\": \"%s\", "
         "\"width\": %d, \"height\": %d, \"frames\": %zu, \"batch\": 1, \"threads\": %d, "
         "\"cpu_ms\": {\"display_list\": %.3f, \"flatten_pieces\": %.3f, \"items_parallel\": %.3f, \"pack\": %.3f}, "
         "\"cpu_total_ms\": %.3f, \"upload_bytes\": %.0f, \"upload_ms\": %.4f, "
@@ -294,7 +339,7 @@ int cmd_replay(const Args& a) {
         "\"load\": %s, \"commit\": \"%s\", \"uptime_token\": \"%s\", "
         "\"items_mean\": %.0f, \"segments_mean\": %.0f, \"rows_mean\": %.0f, \"pieces_mean\": %.0f, "
         "\"fragments_mean\": %.0f, \"piece_evals_mean\": %.0f}\n",
-        a.workload.c_str(), gs[0].W, gs[0].H, fl.size(), pool.size(), median(dl_ms), median(geom_ms), median(flat_ms),
+        a.reuse ? "paint-only" : "geometry", (unsigned long long)reused, a.workload.c_str(), gs[0].W, gs[0].H, fl.size(), pool.size(), median(dl_ms), median(geom_ms), median(flat_ms),
         median(pack_ms), median(dl_ms) + median(geom_ms) + median(pack_ms), median(upload_bytes), median(copy_ms),
         median(copy_ms), median(row_ms), median(fin_ms), median(tot_ms), nf * 1000.0 / wall, K, c.adapter.c_str(),
         c.driver.c_str(), load_average().c_str(), a.commit.c_str(), a.token.c_str(), items / nf, segments / nf, rows / nf,
@@ -332,6 +377,7 @@ int main(int argc, char** argv) {
       else if (k == "--commit") a.commit = next();
       else if (k == "--token") a.token = next();
       else if (k == "--validation") a.validation = true;
+      else if (k == "--reuse") a.reuse = true;
       else throw std::runtime_error("unknown option " + k);
     }
     if (a.cmd == "check") return cmd_check(a);

@@ -23,7 +23,12 @@ class Renderer {
   // Waits for nothing: the caller owns the slot (it waited for the slot's previous submission).
   void stage(uint32_t slot, const FrameGeom& g, Packer& pk, t0::ThreadPool* pool, double* pack_ms = nullptr);
   // Records slot `slot`'s frame into a command buffer and submits it; returns its fence (signalled on completion).
-  void submit(uint32_t slot, bool debug, bool upload = true);
+  // `upload`: which of the five inputs (bit 0 rows, 1 pieces, 2 far, 3 paints, 4 tile slots) are copied from
+  // staging; the others keep what the slot's device buffers hold from an earlier frame.
+  void submit(uint32_t slot, bool debug, uint32_t upload = 31u);
+  // For a frame whose geometry key equals the slot's last staged frame: only the paints are rewritten.
+  void stage_paints(uint32_t slot, const FrameGeom& g, const Packer& pk);
+  uint64_t paint_bytes(uint32_t slot) const { return slots_[slot].bytes[3]; }
   void wait(uint32_t slot);
   GpuTimes times(uint32_t slot);
   // After wait(): debug floats (9 words a pixel), Y5 records, overflow count.

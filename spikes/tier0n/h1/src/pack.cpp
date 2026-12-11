@@ -41,19 +41,28 @@ void Packer::plan(const FrameGeom& g, t0::ThreadPool* pool) {
   sizes.slots = slots;
 }
 
+namespace {
+void paint_words(const FrameGeom& g, size_t i, uint32_t* pw) {
+  const t0::Paint& p = g.paints[i];
+  pw[0] = p.flags;
+  pw[1] = p.entity;
+  pw[2] = uint32_t(g.items[i].rule);
+  pw[3] = g.item_planes[i];
+  std::memcpy(pw + 4, p.color, 16);
+  std::memcpy(pw + 8, p.fixed, 16);
+}
+}  // namespace
+
+void Packer::write_paints(const FrameGeom& g, uint32_t* paints) const {
+  for (size_t i = 0; i < g.paints.size(); ++i) paint_words(g, i, paints + 12 * i);
+}
+
 void Packer::write(const FrameGeom& g, uint32_t* rows, uint32_t* pieces, double* far, uint32_t* paints,
                    t0::ThreadPool* pool) const {
   const size_t n = g.items.size();
   auto one = [&](int ii, int) {
     const size_t i = size_t(ii);
-    const t0::Paint& p = g.paints[i];
-    uint32_t* pw = paints + 12 * i;
-    pw[0] = p.flags;
-    pw[1] = p.entity;
-    pw[2] = uint32_t(g.items[i].rule);
-    pw[3] = g.item_planes[i];
-    std::memcpy(pw + 4, p.color, 16);
-    std::memcpy(pw + 8, p.fixed, 16);
+    paint_words(g, i, paints + 12 * i);
     uint32_t r = item_rows[i], f = item_far[i];
     int last = -1;
     uint32_t* rr = nullptr;

@@ -25,6 +25,7 @@ struct Packer {
   void plan(const FrameGeom& g, t0::ThreadPool* pool);
   // Writes rows, pieces, far, paints into the given destinations (parallel over items).
   void write(const FrameGeom& g, uint32_t* rows, uint32_t* pieces, double* far, uint32_t* paints, t0::ThreadPool* pool) const;
+  void write_paints(const FrameGeom& g, uint32_t* paints) const;
 };
 
 }  // namespace tier0n::h1

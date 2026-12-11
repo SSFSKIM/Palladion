@@ -257,7 +257,14 @@ uint64_t Renderer::upload_bytes(uint32_t slot) const {
   return t;
 }
 
-void Renderer::submit(uint32_t slot, bool debug, bool upload) {
+void Renderer::stage_paints(uint32_t slot, const FrameGeom& g, const Packer& pk) {
+  Slot& s = slots_[slot];
+  if (s.pending) vkWaitForFences(c_.dev, 1, &s.fence, VK_TRUE, UINT64_MAX), s.pending = false;
+  auto* base = static_cast<uint8_t*>(s.staging.map);
+  pk.write_paints(g, reinterpret_cast<uint32_t*>(base + s.off[3]));
+}
+
+void Renderer::submit(uint32_t slot, bool debug, uint32_t upload) {
   Slot& s = slots_[slot];
   if (s.pending) vkWaitForFences(c_.dev, 1, &s.fence, VK_TRUE, UINT64_MAX);
   vkResetFences(c_.dev, 1, &s.fence);
@@ -294,7 +301,7 @@ void Renderer::submit(uint32_t slot, bool debug, bool upload) {
   vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, s.qp, 0);
   if (upload) {
     for (int k = 0; k < 5; ++k)
-      if (s.bytes[k]) {
+      if (s.bytes[k] && ((upload >> k) & 1u)) {
         VkBufferCopy bc{s.off[k], 0, s.bytes[k]};
         vkCmdCopyBuffer(cmd, s.staging.buf, s.in[k].buf, 1, &bc);
       }

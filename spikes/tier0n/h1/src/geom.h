@@ -56,6 +56,19 @@ struct FrameGeom {
 // flags a set union). `flatten_ms` and `pieces_ms` report the wall time of the two parts.
 void build_geom(const t0::DisplayList& list, float tolerance, int wide_w, FrameGeom& g, t0::ThreadPool* pool = nullptr);
 
+// What H1's CPU front end depends on (the coverage key of design v3): the frame size and, per draw, its
+// path, device transform (bit patterns), fill rule and whether it shows (production's own test: alpha exactly
+// zero or an empty path drops the draw, shifting every later paint index). Colour is not in it.
+struct GeomKey {
+  int W = 0, H = 0;
+  std::vector<uint64_t> words;
+  friend bool operator==(const GeomKey&, const GeomKey&) = default;
+};
+GeomKey geom_key(const t0::DisplayList& list);
+// For a list whose geom_key equals the one `g` was built from: the paints (colour, opacity, entity) of the
+// new list, everything else reused. Throws std::logic_error if the visible set differs.
+void refresh_paints(const t0::DisplayList& list, FrameGeom& g);
+
 // The 64-sample mask a piece contributes at pixel column j of its row (j >= its first column):
 // production's per-sample test for j in [j0, j1], the full range [k0, k1) beyond.
 uint64_t piece_mask(const Piece& p, int j);

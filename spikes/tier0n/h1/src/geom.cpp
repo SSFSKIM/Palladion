@@ -170,6 +170,42 @@ uint64_t piece_mask(const Piece& p, int j) {
   return t0::detail::lt_bits(t, float(j)) & rm;
 }
 
+GeomKey geom_key(const t0::DisplayList& list) {
+  GeomKey k;
+  k.W = list.width;
+  k.H = list.height;
+  k.words.reserve(list.draws.size() * 5);
+  for (const t0::Draw& d : list.draws) {
+    uint32_t t[6];
+    std::memcpy(t, &d.transform, sizeof t);
+    k.words.push_back(uint64_t(reinterpret_cast<uintptr_t>(d.path)));
+    k.words.push_back(uint64_t(t[0]) | (uint64_t(t[1]) << 32));
+    k.words.push_back(uint64_t(t[2]) | (uint64_t(t[3]) << 32));
+    k.words.push_back(uint64_t(t[4]) | (uint64_t(t[5]) << 32));
+    const bool shows = d.path && !(d.color[3] == 0 || d.path->empty());
+    k.words.push_back(uint64_t(d.rule) | (uint64_t(shows) << 8));
+  }
+  return k;
+}
+
+void refresh_paints(const t0::DisplayList& list, FrameGeom& g) {
+  size_t n = 0;
+  for (const t0::Draw& d : list.draws) {
+    const auto& c = d.color;
+    if (c[3] == 0 || d.path->empty()) continue;
+    if (n >= g.paints.size()) throw std::logic_error("refresh_paints: the visible set grew");
+    t0::Paint p;
+    p.flags = c[3] == 1.f ? t0::kPaintOpaque : 0;
+    p.entity = d.entity;
+    for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
+    for (int k = 0; k < 4; ++k) p.fixed[k] = t0::to_fixed(p.color[k]);
+    g.paints[n] = p;
+    g.items[n].p = p;
+    ++n;
+  }
+  if (n != g.paints.size()) throw std::logic_error("refresh_paints: the visible set shrank");
+}
+
 void build_geom(const t0::DisplayList& list, float tolerance, int ww, FrameGeom& g, t0::ThreadPool* pool) {
   double ta = now_ms();
   g.W = list.width;
