@@ -258,6 +258,11 @@ struct DrawW {
   std::vector<uint32_t> cnt, first, inc;  // per path tile: in-list count and first; the incidences' segments
   std::vector<int32_t> backdrop;          // per path tile, after the prefix
   std::vector<std::pair<uint32_t, uint32_t>> pairs;
+  struct Ent {
+    uint32_t col, pt, cnt;  // tile column, path tile, in-list segments (0: solid)
+  };
+  std::vector<Ent> ents;           // its path tiles that make tile entries (edged, or solid where its winding covers)
+  std::vector<uint32_t> ent_row;   // per tile row of its box: the first of them
 };
 struct Entry {
   uint32_t draw, pt;
@@ -299,8 +304,9 @@ struct Executor::Impl {
   std::vector<DrawW> draws;
   std::vector<std::vector<curve::Point>> fbuf;
   std::vector<Scratch> scratch;
-  std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cnt, tile_cost;
-  std::vector<Entry> entries;
+  std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cost;
+  std::vector<std::vector<Entry>> band_ents;  // per tile row: its tiles' entries, in tile then paint order
+  std::vector<uint32_t> band_total;
   std::vector<TileCoverage> tiles;
   std::vector<std::pair<uint64_t, int>> order;
   std::map<std::string, double> stage, stage_extra;
@@ -429,6 +435,16 @@ struct Executor::Impl {
       for (const auto& [pt, si] : w.pairs) w.inc[at[pt]++] = si;
       for (size_t pt = 0; pt < npt; ++pt) at[pt] -= w.first[pt];
     }
+    // the path tiles that make entries, row by row
+    w.ents.clear();
+    w.ent_row.assign(size_t(bh) + 1, 0);
+    for (int r = 0; r < bh; ++r) {
+      for (int cc = 0; cc < bw; ++cc) {
+        const uint32_t pt = uint32_t(r * bw + cc);
+        if (w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule)) w.ents.push_back({uint32_t(w.tx0 + cc), pt, w.cnt[pt]});
+      }
+      w.ent_row[size_t(r) + 1] = uint32_t(w.ents.size());
+    }
     PT(kPBin, g0);
   }
 
@@ -449,8 +465,8 @@ struct Executor::Impl {
   void coverage_(int ti, int TX, int W, int H, Scratch& s, TileCoverage& out) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
-    const Entry* all = entries.data() + tile_first[size_t(ti)];
-    const size_t n = tile_first[size_t(ti) + 1] - tile_first[size_t(ti)];
+    const Entry* all = band_ents[size_t(ty)].data() + tile_first[size_t(ti)];
+    const size_t n = (tx + 1 < TX ? tile_first[size_t(ti) + 1] : band_total[size_t(ty)]) - tile_first[size_t(ti)];
     out.entries.clear();
     out.records.clear();
     std::memset(out.complex, 0, sizeof out.complex);
@@ -1051,33 +1067,40 @@ struct Executor::Impl {
           for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) band_draws[at[r]++] = uint32_t(i);
     });
     const size_t NT = size_t(TX) * size_t(TY);
-    tile_cnt.assign(NT, 0);
-    auto is_entry = [&](const DrawW& w, uint32_t pt) { return w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule); };
+    // per tile row, in one pass of its own: its tiles' entries counted, placed (band-local offsets) and costed
+    tile_first.resize(NT + 1);
+    tile_cost.assign(NT, 0);
+    band_total.assign(size_t(TY), 0);
+    if (band_ents.size() < size_t(TY)) band_ents.resize(size_t(TY));
     pool.run(TY, [&](int r, int) {
+      uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
+      std::fill(first, first + TX, 0u);
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
         const DrawW& w = draws[band_draws[k]];
-        for (int c = w.tx0; c <= w.tx1; ++c)
-          if (is_entry(w, uint32_t((r - w.ty0) * w.bw + (c - w.tx0)))) ++tile_cnt[size_t(r) * size_t(TX) + size_t(c)];
+        for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) ++first[w.ents[q].col];
       }
-    });
-    tile_first.assign(NT + 1, 0);
-    for (size_t t = 0; t < NT; ++t) tile_first[t + 1] = tile_first[t] + tile_cnt[t];
-    entries.resize(tile_first[NT]);
-    tile_cost.assign(NT, 0);
-    pool.run(TY, [&](int r, int) {
-      std::vector<uint32_t> at(static_cast<size_t>(TX));
-      for (int c = 0; c < TX; ++c) at[size_t(c)] = tile_first[size_t(r) * size_t(TX) + size_t(c)];
+      uint32_t a = 0;
+      for (int cc = 0; cc < TX; ++cc) {
+        const uint32_t v = first[cc];
+        first[cc] = a;
+        a += v;
+      }
+      std::vector<Entry>& be = band_ents[size_t(r)];
+      be.resize(a + 1);
+      be[a] = {0, 0, false};
+      std::vector<uint32_t> at(first, first + TX);
+      uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
         const uint32_t di = band_draws[k];
         const DrawW& w = draws[di];
-        for (int c = w.tx0; c <= w.tx1; ++c) {
-          const uint32_t pt = uint32_t((r - w.ty0) * w.bw + (c - w.tx0));
-          if (!is_entry(w, pt)) continue;
-          entries[at[size_t(c)]++] = {di, pt, w.cnt[pt] > 0};
-          tile_cost[size_t(r) * size_t(TX) + size_t(c)] += 4 + w.cnt[pt];
+        for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) {
+          const DrawW::Ent& en = w.ents[q];
+          be[at[en.col]++] = {di, en.pt, en.cnt > 0};
+          cost[en.col] += 4 + en.cnt;
         }
       }
-    });
+      band_total[size_t(r)] = a;
+    }, 1);
     // heaviest tiles first: a counting sort on the cost's bit width, descending, stable in tile order
     order.resize(NT);
     {
