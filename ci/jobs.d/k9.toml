@@ -11,13 +11,10 @@
 # validation, writing a private frame cache; rendered again from its .pldn by the native
 # `palladion` binary with no Python on its path and no cache (raw frames bit-identical, every
 # frame rendered); and once more with the cache on, rendering nothing (cached against
-# --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. On
-# the `mac` host alone (PALLADION_GATE_HOST; the kept render must be Metal's) it also renders
-# every frame of each scene once more with entity ids and
-# carries them compressed (xbackend/frames.json and frames.bin: each buffer a delta from the one
-# before it of its kind, then zlib; the render manifest's per-frame `tier1` gives each frame's
-# class), which with its package are what `examples-xbackend` renders again on the L4; the L4
-# (Vulkan) makes none. The fixture binds its narration at build, so the job carries its blob.
+# --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. It
+# carries no cross-backend set on any host: what it keeps of each scene's first run on `mac`
+# (run/: the package, its render's manifest and report) is what `xbackend-carrier` carries from.
+# The fixture binds its narration at build, so the job carries its blob.
 name = "replay"
 hosts = ["mac", "l4"]
 needs = ["build"]
@@ -27,11 +24,33 @@ groups = ["premerge"]
 timeout = 40
 
 [[job]]
-# K9's member of xbackend (FD15): every frame `replay` left on the mini (Metal) against the same
-# frame of the same package rendered here on the L4 (Vulkan), every pixel within one code for a
+# The reference side of K9's member of xbackend (FD15), a job of its own so that it does not count
+# against replay's node: from each scene's run directory `replay` kept on `mac` (Metal), the package
+# and its render's manifest and report copied into this node, and every frame of that package
+# rendered once more with entity ids, no cache and no reuse, under the backend's validation, and
+# carried compressed (xbackend/frames.json and frames.bin: each buffer a delta from the one before
+# it of its kind, then zlib; the render manifest's per-frame `tier1` gives each frame's class)
+# (`replay_check.py --xbackend-only`). One package, the one replay built on `mac`, is what both
+# backends render (root I3). Rendering reads no blob. Bound: the gate's 64 MiB artifact cap per
+# node; the job prints each scene's carried bytes and the node's total against the cap whether it
+# passes or not (a row that adds a scene quotes them), and above the cap fails, naming the scenes
+# a second carrier job would take (issue #251). At 640x360 the four scenes' 3089 frames carry
+# about 24 MB (18.9 MB of it expr_surface's colour, whose every frame changes).
+name = "xbackend-carrier"
+hosts = ["mac"]
+needs = ["build"]
+consumes = [{ job = "replay", hosts = ["mac"] }]
+run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 examples/tools/replay_check.py --out "$PALLADION_ARTIFACTS/xbackend" --xbackend-only "$PALLADION_GATE_INPUTS/replay/mac/replay"'
+groups = ["xbackend", "premerge"]
+timeout = 20
+
+[[job]]
+# K9's member of xbackend (FD15): every frame `xbackend-carrier` carried on the mini (Metal)
+# against the same frame of the same package rendered here on the L4 (Vulkan), every pixel within one code for a
 # 2D-only frame and `xbackend-3d` for a frame with Tier-1 content, each frame's class from the
 # render manifest's `tier1` on both hosts (a frame classed differently fails; a manifest without
-# the field is refused, never guessed at) (examples/tools/examples_xbackend.py). One package on
+# the field is refused, never guessed at) (examples/tools/examples_xbackend.py). It reads that
+# job's artifacts and nothing else (the package travels in them). One package on
 # both sides (root I3: the package crosses hosts), so the verdict is about the backends and not
 # the builders' maths libraries. Rendering reads no blob, so the job carries none. Which scenes:
 # every line of examples/SUPPORTED (a scene with no artifacts fails). Which frames: every frame
@@ -39,12 +58,7 @@ timeout = 40
 # the mini. `xbackend-3d` excepts an isolated pixel from "none beyond 8 codes" (no in-image
 # neighbour differs by more than 1 code; pld-compare names each one). The report lists every failing frame with pld-compare's three figures (pixels beyond
 # one code, the largest code difference, entity ids differing) and each scene's carried bytes; a
-# scene whose carrier is missing or incomplete fails. Bound: the gate's 64 MiB artifact cap holds
-# per node, and replay's node carries the set beside its own artifacts (about 20 MB), failing by
-# name at the cap with each scene's carried bytes; at 640x360 the four scenes' 3089 frames take
-# about 25 MB (18 MB of it expr_surface's colour, whose every frame changes). A scene set beyond
-# about 40 MB carried needs the carrier in a job of its own on `mac` (`replay_check.py
-# --xbackend-only`, up to about 60 MiB a node), or one such job per group of scenes.
+# scene whose carrier is missing or incomplete fails.
 # In `premerge` again since K6.g: foundation_seams' frame 1695 had failed all three xbackend-3d
 # checks (6.81e-4 of pixels beyond one code, largest difference 143 codes, 2.56e-4 of entity ids
 # differing) because a tilted card's layers took their depths from their own quads, which the two
@@ -52,8 +66,8 @@ timeout = 40
 # bits on both, and the card's order decides (cpp/render/tier1/include/palladion/render/tier1/tier1.h).
 name = "examples-xbackend"
 hosts = ["cross"]
-consumes = [{ job = "replay", hosts = ["mac"] }]
-run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
+consumes = [{ job = "xbackend-carrier", hosts = ["mac"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/xbackend-carrier/mac/xbackend" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
 groups = ["xbackend", "premerge"]
 timeout = 20
 

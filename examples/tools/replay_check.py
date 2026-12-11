@@ -18,19 +18,24 @@ environment with no Python on the path and no Python variables; and require
 - no call into the typesetting library while rendering or cutting the sheet, in the first run
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
-- `xbackend` frames, made only where the first run rendered on Metal (the mini), the
-  reference side: every frame of the package rendered once more with no cache, no reuse and
-  entity ids (the render manifest's per-frame `tier1` says whether each ran the 3D pass; a
-  manifest without it is refused), carried compressed as DIR/<name>/xbackend/frames.json and
-  frames.bin (each buffer as a delta from the one before it of its kind, then zlib), which
-  with the package kept in DIR/<name>/run/ is what `examples_xbackend.py` renders again on the
-  other backend and compares frame by frame (FD15). Every other check runs on every host;
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
   node key it lists at each point, with the scene's file and a line, and nothing drawn where
   it lists null (`picks.py`).
 
     python3 examples/tools/replay_check.py --out DIR [SCENE ...]   # default: examples/SUPPORTED
-    python3 examples/tools/replay_check.py --out DIR --xbackend-only REPLAY_DIR [SCENE ...]   # the carrier alone
+    python3 examples/tools/replay_check.py --out DIR --xbackend-only REPLAY_DIR [SCENE ...]   # the carrier
+
+`--xbackend-only` is the carrier, the reference side of `examples-xbackend` (FD15), run by the
+gate job `xbackend-carrier` on the `mac` host over the run directories `replay` kept there
+(REPLAY_DIR/<name>/run/), never by the replay itself, so the carried set does not count against
+the replay's artifacts. Per scene it copies the kept package and its render's manifest and report
+to DIR/<name>/run/, renders every frame of that copy once more with no cache, no reuse and entity
+ids (the render manifest's per-frame `tier1` says whether each ran the 3D pass; a manifest without
+it is refused), on Metal only, and carries them compressed as DIR/<name>/xbackend/frames.json and
+frames.bin (each buffer as a delta from the one before it of its kind, then zlib). DIR is then
+what `examples_xbackend.py` renders again on the other backend and compares frame by frame. It
+prints each scene's carried bytes and the node's total against ARTIFACT_CAP, and above the cap
+fails, naming a group of scenes for a second carrier job.
 
 A SCENE is a directory of `examples/` holding a scene.py, given by its name or by a relative
 path; its artifacts go to DIR/<name>. With no SCENE, every scene examples/SUPPORTED lists, each
@@ -58,6 +63,7 @@ import sys
 import tempfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -129,21 +135,14 @@ def supported() -> list[tuple[str, list[str]]]:
     return out
 
 
-# The every-frame set examples-xbackend compares (FD15): on the reference host, every frame of the kept package
-# rendered once with entity ids and carried compressed, DIR/<name>/xbackend/frames.json and frames.bin.
+# The every-frame set examples-xbackend compares (FD15): on the reference host (the gate job `xbackend-carrier`, on
+# `mac`), every frame of the kept package rendered once with entity ids and carried compressed,
+# DIR/<name>/xbackend/frames.json and frames.bin.
 XB_FORMAT = "palladion.xbackend-frames/2"
 # Each buffer minus the previous one of its kind, bytewise mod 256 (a frame's colour against the frame before it, a
 # Tier-1 frame's entity ids against the previous Tier-1 frame's; the first of each kind as it is), then zlib level 6.
 XB_CODEC = "delta-zlib6"
 XB_REFERENCE = "metal "  # the device the reference is rendered on (FD15: Metal against Vulkan)
-XB_HOST = "mac"  # the gate host whose replay examples-xbackend consumes (ci/jobs.d/k9.toml)
-
-
-def carries(device: str) -> bool:
-    """Whether this run carries the every-frame set: on the gate's `mac` host (the gate exports PALLADION_GATE_HOST
-    to each job); outside the gate, where the kept render ran on Metal. carry() checks the device either way."""
-    host = os.environ.get("PALLADION_GATE_HOST")
-    return host == XB_HOST if host else device.startswith(XB_REFERENCE)
 
 
 def render_every(package: Path, count: int, sized: list[str], env: dict[str, str], out: Path) -> dict:
@@ -293,8 +292,7 @@ def carry(run: Path, dest: Path, env: dict[str, str], scratch: Path, result: dic
     """The carrier, self-contained: from a scene's kept run directory as replay keeps it (DIR/<name>/run/:
     scene.pldn, frames.json, report.json), every frame of its package rendered on this host and packed into `dest`
     (xbackend_frames), its bytes in result["xbackend"]. The reference must be Metal, so a kept render from another
-    device is a failure and nothing is carried. replay calls it per scene; `--xbackend-only` runs it alone over a
-    replay's artifacts, which is how a job of its own would carry a scene set beyond one node's artifact cap."""
+    device is a failure and nothing is carried. `--xbackend-only` (xbackend_only) calls it per scene."""
     try:
         kept = json.loads((run / "frames.json").read_text())
         report = json.loads((run / "report.json").read_text())
@@ -310,8 +308,7 @@ def carry(run: Path, dest: Path, env: dict[str, str], scratch: Path, result: dic
     xbackend_frames(run / "scene.pldn", len(kept.get("frames", [])), sized, env, scratch, dest, result)
 
 
-def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python: Path, result: dict,
-          dest: Path) -> None:
+def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python: Path, result: dict) -> None:
     """Runs and replays `scene` with both passes' outputs in `scratch` (run/, replay/, warm/),
     filling `result` as it goes, so what it found survives an exception from a later step."""
     fail = result["failures"].append
@@ -431,9 +428,6 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
             result["first_differing_cached"] = f["frame"]
             break
-    # The reference side of examples-xbackend is Metal (the mini's): elsewhere nothing consumes it.
-    if carries(str(a.get("device", ""))):
-        carry(first, dest / "xbackend", bare, scratch / "xbackend", result)
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
         preset = json.loads((first / "report.json").read_text())["preset"]
@@ -474,9 +468,44 @@ def artifact_bytes(out: Path) -> int:
     return sum(f.stat().st_size for f in out.rglob("*") if f.is_file() and not f.is_symlink())
 
 
+CARRIED_RUN = ("scene.pldn", "frames.json", "report.json")  # of the kept run, beside the set: what the cross side reads
+
+
+def second_group(results: list[dict], fixed: int) -> tuple[list[str], str]:
+    """The remedy the carrier names at the cap: the fewest scenes (in list order) a second carrier job would take so
+    that both nodes, each with `fixed` bytes of its own beside its scenes', are within ARTIFACT_CAP, and "". Where it
+    finds no such split, no scenes and the reason: the scenes no job can hold, that no split into two fits, or (past
+    16 scenes, where it tries only largest first) that that order found none."""
+    alone = [r["scene"] for r in results if fixed + r["node_bytes"] > ARTIFACT_CAP]
+    if alone:
+        return [], f"{' '.join(alone)}: each alone is over the cap, so no carrier job can hold it"
+    sizes = [r["node_bytes"] for r in results]
+    total = sum(sizes)
+    if len(results) <= 16:  # every split, fewest moved first
+        for k in range(1, len(results) + 1):
+            for moved in combinations(range(len(results)), k):
+                there = sum(sizes[i] for i in moved)
+                if fixed + there <= ARTIFACT_CAP and fixed + total - there <= ARTIFACT_CAP:
+                    return [results[i]["scene"] for i in moved], ""
+        return [], "no split of these scenes into two jobs is within the cap, so they need three or more"
+    here, moved_set = fixed, set()  # too many to search: largest first, each kept while it fits
+    for r in sorted(results, key=lambda r: -r["node_bytes"]):
+        if here + r["node_bytes"] <= ARTIFACT_CAP:
+            here += r["node_bytes"]
+        else:
+            moved_set.add(r["scene"])
+    there = fixed + sum(r["node_bytes"] for r in results if r["scene"] in moved_set)
+    if there > ARTIFACT_CAP:
+        return [], "placing the scenes largest first found no split into two jobs within the cap; one may still exist"
+    return [r["scene"] for r in results if r["scene"] in moved_set], ""
+
+
 def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
-    """`--xbackend-only REPLAY_DIR`: the carrier alone, for each scene over the run directory a replay kept
-    (REPLAY_DIR/<name>/run/), into OUT/<name>/xbackend/, under the backend's validation and the artifact cap."""
+    """`--xbackend-only REPLAY_DIR`: the carrier, for each scene over the run directory a replay kept
+    (REPLAY_DIR/<name>/run/): the kept package, manifest and report copied to OUT/<name>/run/, and every frame of
+    that copy carried into OUT/<name>/xbackend/, under the backend's validation. Prints each scene's carried bytes
+    and the node's total against ARTIFACT_CAP, whether it passes or not, so a row that adds a scene can quote them;
+    over the cap it fails and names the scenes a second carrier job would take."""
     results = []
     with tempfile.TemporaryDirectory(prefix="pldxo-", dir="/tmp") as rt:
         runtime = Path(rt) / "rt"
@@ -487,20 +516,45 @@ def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
             for scene in scenes:
                 r: dict = {"scene": scene, "failures": []}
                 results.append(r)
-                carry(replay_dir / scene / "run", out / scene / "xbackend", env, Path(rt) / scene, r)
+                run = out / scene / "run"
+                try:  # the package rendered here is the one the cross side renders: this job's own copy of it
+                    run.mkdir(parents=True, exist_ok=True)
+                    for name in CARRIED_RUN:
+                        shutil.copy(replay_dir / scene / "run" / name, run / name)
+                except OSError as e:
+                    r["failures"].append(f"xbackend frames: the kept run: {e}")
+                    continue
+                try:
+                    carry(run, out / scene / "xbackend", env, Path(rt) / scene, r)
+                except Exception as e:  # named, and the other scenes and the figures still come
+                    r["failures"].append(f"xbackend frames: the carrier raised {type(e).__name__}: {e}")
         finally:
             daemon(env, "stop")
-    (out / "xbackend.json").write_text(json.dumps(results, indent=2) + "\n")
-    size = artifact_bytes(out)
-    ok = all(not r["failures"] for r in results) and size <= ARTIFACT_CAP
     for r in results:
-        print(f"replay: {r['scene']}: {'carried' if not r['failures'] else 'FAIL'} "
-              f"{r.get('xbackend', {}).get('bytes', 0)} bytes")
+        r["node_bytes"] = artifact_bytes(out / r["scene"])
+    (out / "xbackend.json").write_text(json.dumps(results, indent=2) + "\n")
+    # The gate measures the node's whole artifact directory; OUT is usually one directory inside it.
+    arts = Path(os.environ["PALLADION_ARTIFACTS"]).resolve() if os.environ.get("PALLADION_ARTIFACTS") else None
+    root = arts if arts is not None and (out == arts or arts in out.parents) else out
+    size = artifact_bytes(root)
+    fixed = size - sum(r["node_bytes"] for r in results)
+    for r in results:
+        print(f"xbackend-carrier: {r['scene']}: {'carried' if not r['failures'] else 'FAIL'} "
+              f"{r.get('xbackend', {}).get('bytes', 0)} bytes ({r['node_bytes']} bytes in the node with its package "
+              "and manifests)")
         for f in r["failures"]:
-            print(f"replay:   {f}")
-    print(f"replay: {size / 2**20:.1f} MiB of artifacts in {out} (cap {ARTIFACT_CAP // 2**20} MiB)"
-          + ("" if size <= ARTIFACT_CAP else ": FAIL, over the cap"))
-    return 0 if ok else 1
+            print(f"xbackend-carrier:   {f}")
+    cap = ARTIFACT_CAP // 2**20
+    print(f"xbackend-carrier: the node holds {size} bytes ({size / 2**20:.1f} MiB) of the gate's cap of {cap} MiB "
+          f"({size / ARTIFACT_CAP:.0%})")
+    over = size > ARTIFACT_CAP
+    if over:
+        group, why = second_group(results, fixed)
+        print(f"xbackend-carrier: FAIL: over the cap of {cap} MiB a node, so the gate would copy none of it back. "
+              + (f"Remedy: a second carrier job on `mac` (ci/jobs.d/k9.toml) running `--xbackend-only` for the scenes "
+                 f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)"
+                 if group else f"No second carrier job is named: {why} (issue #251)"))
+    return 0 if all(not r["failures"] for r in results) and not over else 1
 
 
 def main() -> int:
@@ -557,7 +611,7 @@ def main() -> int:
                 results.append(r)
                 scratches.append((r, scratch))
                 try:
-                    check(scene, flags[scene], scratch, runtime, no_python, r, out / scene)
+                    check(scene, flags[scene], scratch, runtime, no_python, r)
                 except Exception as e:  # the evidence is kept, as for any failure
                     r["failures"].append(f"the check raised {type(e).__name__}: {e}")
                 keep(scratch, out / scene, r)
@@ -571,9 +625,7 @@ def main() -> int:
     size = artifact_bytes(out)
     print(f"replay: {size / 2**20:.1f} MiB of artifacts in {out} (cap {ARTIFACT_CAP // 2**20} MiB)")
     if size > ARTIFACT_CAP:
-        carried = ", ".join(f"{r['scene']} {r['xbackend']['bytes'] / 2**20:.1f} MiB" for r in results if "xbackend" in r)
-        print("replay: FAIL: the artifacts exceed the cap; raw frames belong in the scratch directory"
-              + (f"; the every-frame sets carried: {carried}" if carried else ""))
+        print("replay: FAIL: the artifacts exceed the cap; raw frames belong in the scratch directory")
         ok = False
     for r, scratch in scratches:  # removed only once the run as a whole, cap included, passed
         if ok:
@@ -583,9 +635,7 @@ def main() -> int:
     for r in results:
         print(f"replay: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'} "
               f"({r.get('frames', 0)} frames, {r.get('rendered_first', 0)} rendered then "
-              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')}"
-              + (f"; every frame carried for examples-xbackend, {r['xbackend']['bytes']} bytes" if "xbackend" in r else "")
-              + ")")
+              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')})")
         for f in r["failures"]:
             print(f"replay:   {f}")
     return 0 if ok else 1

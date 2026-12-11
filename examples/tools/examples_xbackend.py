@@ -1,11 +1,11 @@
 """K9's member of `xbackend` (C1 FD15): every frame of every example scene on Metal (the mini)
 against the same frame of the same package on Vulkan (this host, the L4, in the `cross` role).
 
-`replay` on the mini leaves, per scene of examples/SUPPORTED, the package it built and the
-render it kept (DIR/<scene>/run/: scene.pldn, frames.json, report.json naming its preset and
-size) and every frame of that package rendered once more with no cache, no reuse and entity ids,
-carried compressed as DIR/<scene>/xbackend/frames.json and frames.bin
-(replay_check.pack_frames: per frame its class, whether it ran the 3D pass, from the render
+`xbackend-carrier` on the mini (`replay_check.py --xbackend-only`) leaves, per scene of
+examples/SUPPORTED, the package `replay` built there and the render it kept (DIR/<scene>/run/:
+scene.pldn, frames.json, report.json naming its preset and size) and every frame of that package
+rendered once more with no cache, no reuse and entity ids, carried compressed as
+DIR/<scene>/xbackend/frames.json and frames.bin (replay_check.pack_frames: per frame its class, whether it ran the 3D pass, from the render
 manifest's `tier1`, and its colour and, for a frame with Tier-1 content, its entity ids, each a
 delta from the buffer before it of its kind, zlib-compressed, with the raw buffer's SHA-256).
 
