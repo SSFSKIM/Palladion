@@ -97,6 +97,8 @@ class Model {
   void debug_pixel(int x, int y) { dbg_x_ = x, dbg_y_ = y; }
   void keys(bool on) { keys_ = on; }
   void keep(bool on) { keep_ = on; }
+  // The two denormal rules (denorm.h), on by default: part of the function. Off only to show a test reaches them.
+  void denorm_rules(bool on) { denorm_rules_ = on; }
   // The frame's pixels from kept coverage (kept: a render's output with keep(true); dl gives the paints): the
   // composite-only entry's function. Writes out.rgba8 and out.bs and returns true; false (nothing written) when
   // kept's geometry key is not dl's, or a record's draw is not drawn or a solid's opacity is not as recorded. With
@@ -113,6 +115,7 @@ class Model {
   int dbg_x_ = -1, dbg_y_ = -1;
   bool keys_ = false;
   bool keep_ = false;
+  bool denorm_rules_ = true;
 };
 
 }  // namespace tier0n::g2
