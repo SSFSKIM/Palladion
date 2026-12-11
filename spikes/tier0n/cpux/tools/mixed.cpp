@@ -6,6 +6,7 @@
 //
 //   tier0n-mixed FILE.pdl [--backend vulkan|metal] [--scales 1,2] [--frames LIST | --every N] [--loops L]
 //                [--modes gpu,cpu,mixed] [--workers W] [--worker-threads T] [--slots S] [--check 1] [--model-threads M]
+//                [--compose plain|lanes|tg|split] [--mapped 1]
 // Per scale and mode, one JSON line: frames rendered (the frame list L times), wall seconds, frames per second, the
 // frames each side took, and with --check the frames whose RGBA8 and b_s (halves) equal G2's model's (every frame
 // is read back and compared, whichever side took it; the check passes run first, on their own instances, and the
@@ -388,6 +389,11 @@ int main(int argc, char** argv) {
     const int loops = std::stoi(get("--loops", "3"));
     const int nwork = std::stoi(get("--workers", "1")), wthreads = std::stoi(get("--worker-threads", "0"));
     const bool check = get("--check", "1") == "1";
+    // the composite-only entry's form for the CPU frames (GpuOptions::compose; the same bytes)
+    const std::string compose_name = get("--compose", "plain");
+    const std::map<std::string, uint32_t> forms{{"plain", 0}, {"lanes", 1}, {"tg", 2}, {"split", 3}};
+    if (!forms.count(compose_name)) throw std::runtime_error("--compose plain|lanes|tg|split");
+    const uint32_t compose = forms.at(compose_name);
     // upload_records takes the stored form, which names no grid; upload_mapped refuses another grid itself
     if (cpux::Executor::grid_bits() != g2::kGridBits)
       throw std::runtime_error("tier0n-mixed: the executor's snap grid is not G2's");
@@ -421,6 +427,7 @@ int main(int argc, char** argv) {
         g2::GpuOptions gco = gfo;
         gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
         gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
+        gco.compose = compose;
         std::pair<std::unique_ptr<g2::Gpu>, std::unique_ptr<g2::Gpu>> p{
             std::make_unique<g2::Gpu>(*dev, file.paths, gfo), std::make_unique<g2::Gpu>(*dev, file.paths, gco)};
         for (size_t i = 0; i < dls.size(); ++i)
@@ -509,7 +516,7 @@ int main(int argc, char** argv) {
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
                     "\"mapped\": %s, \"device_thread_busy\": %.3f, \"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
-                    "\"set_frame_ms\": %.3f, \"compose_slots\": %u, \"t_g2_alone_ms\": %.3f, \"t_upload_compose_alone_ms\": %.3f, "
+                    "\"set_frame_ms\": %.3f, \"compose_slots\": %u, \"compose\": \"%s\", \"t_g2_alone_ms\": %.3f, \"t_upload_compose_alone_ms\": %.3f, "
                     "\"upload_host_alone_ms\": %.3f, \"fps_cpu_path\": %.2f, \"ceiling_fps\": %.2f, "
                     "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
                     "\"backend\": \"%s\", \"adapter\": \"%s\", \"load\": %s, \"untimed\": true}\n",
@@ -517,7 +524,7 @@ int main(int argc, char** argv) {
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
                     chk.cpu_frames, wk.mapped ? "true" : "false", 1.0 - r.wait_s / r.wall_s, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
-                    med(r.set_frame_ms), gc.slots(), t_g2, t_cu, med(cal_up_host), fps_cpu, mode == "mixed" ? ceiling : 0.0,
+                    med(r.set_frame_ms), gc.slots(), compose_name.c_str(), t_g2, t_cu, med(cal_up_host), fps_cpu, mode == "mixed" ? ceiling : 0.0,
                     r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);
         if (check && chk.equal != chk.checked) return 1;

@@ -6,7 +6,8 @@
 #   mixed.sh <data dir> <out.jsonl> <commit> <backend: vulkan|metal> <host alias> [workers x threads ...]
 # Worker layouts default to "1x0" (one executor with every core) and "4x0" (four sharing them); LOOPS (W-illus-flat,
 # default 20) and LOOPS_S (S-60k, 40) set the rate pass's length in loops of the frame list, SLOTS G2's frames in flight,
-# MAPPED=1 the executor writing its records in place into G2's staging (map_records, upload_mapped). Every line carries
+# MAPPED=1 the executor writing its records in place into G2's staging (map_records, upload_mapped), COMPOSE the
+# composite-only entry's form for the CPU frames (plain, lanes, tg, split; default plain). Every line carries
 # the host, the commit, the boot id and the one-minute load.
 set -euo pipefail
 data="${1:?usage: mixed.sh <data dir> <out.jsonl> <commit> <backend> <host> [WxT ...]}"
@@ -26,7 +27,7 @@ for w in W-illus-flat S-60k; do
   for l in "${layouts[@]}"; do
     case "$w" in W-illus-flat) loops="${LOOPS:-20}" ;; *) loops="${LOOPS_S:-40}" ;; esac
     "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops "$loops" --modes gpu,cpu,mixed \
-      --workers "${l%x*}" --worker-threads "${l#*x}" --slots "${SLOTS:-3}" --mapped "${MAPPED:-0}" --check 1 |
+      --workers "${l%x*}" --worker-threads "${l#*x}" --slots "${SLOTS:-3}" --mapped "${MAPPED:-0}" --compose "${COMPOSE:-plain}" --check 1 |
       python3 -c '
 import json, sys
 host, commit, token = sys.argv[1:4]
