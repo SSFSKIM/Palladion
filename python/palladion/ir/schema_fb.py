@@ -9783,8 +9783,32 @@ class Tuning(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # Tuning
+    def Entries(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = TuningEntry()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Tuning
+    def EntriesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Tuning
+    def EntriesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def TuningStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(4)
 
 def TuningAddFramesInFlight(builder, framesInFlight):
     builder.PrependUint32Slot(0, framesInFlight, 0)
@@ -9795,7 +9819,142 @@ def TuningAddCopyQueue(builder, copyQueue):
 def TuningAddWorkerThreads(builder, workerThreads):
     builder.PrependUint32Slot(2, workerThreads, 0)
 
+def TuningAddEntries(builder, entries):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(entries), 0)
+
+def TuningStartEntriesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
 def TuningEnd(builder):
+    return builder.EndObject()
+
+
+
+# A named tuning value (C12 N3, NX8). Resolution refuses a name the registry does not know.
+class TuningEntry(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = TuningEntry()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsTuningEntry(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def TuningEntryBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # TuningEntry
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # TuningEntry
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # TuningEntry
+    def Value(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint64Flags, o + self._tab.Pos)
+        return 0
+
+def TuningEntryStart(builder):
+    builder.StartObject(2)
+
+def TuningEntryAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def TuningEntryAddValue(builder, value):
+    builder.PrependUint64Slot(1, value, 0)
+
+def TuningEntryEnd(builder):
+    return builder.EndObject()
+
+
+
+# One line of a preset on the new path (C12 N3, NX8): for a node kind and a device class (cpp/gpu's
+# DeviceClass: 1 apple_tile, 2 vulkan_core), identity-group ids in order of preference.
+class ClassPreference(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClassPreference()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClassPreference(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClassPreferenceBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClassPreference
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClassPreference
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ClassPreference
+    def DeviceClass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, o + self._tab.Pos)
+        return 0
+
+    # ClassPreference
+    def Implementations(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # ClassPreference
+    def ImplementationsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ClassPreference
+    def ImplementationsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def ClassPreferenceStart(builder):
+    builder.StartObject(3)
+
+def ClassPreferenceAddNode(builder, node):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(node), 0)
+
+def ClassPreferenceAddDeviceClass(builder, deviceClass):
+    builder.PrependUint16Slot(1, deviceClass, 0)
+
+def ClassPreferenceAddImplementations(builder, implementations):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(implementations), 0)
+
+def ClassPreferenceStartImplementationsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ClassPreferenceEnd(builder):
     return builder.EndObject()
 
 
@@ -9873,8 +10032,32 @@ class Preset(object):
             return obj
         return None
 
+    # Preset
+    def ClassPreferences(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ClassPreference()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Preset
+    def ClassPreferencesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Preset
+    def ClassPreferencesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
 def PresetStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def PresetAddName(builder, name):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
@@ -9890,6 +10073,12 @@ def PresetStartPreferencesVector(builder, numElems):
 
 def PresetAddTuning(builder, tuning):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(tuning), 0)
+
+def PresetAddClassPreferences(builder, classPreferences):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(classPreferences), 0)
+
+def PresetStartClassPreferencesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
 
 def PresetEnd(builder):
     return builder.EndObject()
@@ -10049,6 +10238,167 @@ def ResolvedPresetAddTuning(builder, tuning):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(tuning), 0)
 
 def ResolvedPresetEnd(builder):
+    return builder.EndObject()
+
+
+
+# A preset resolved for one device class on the new path (C12 N3, NX8): its canonical hash is the
+# preset key there, so the class enters the render key through it. A table beside ResolvedPreset,
+# which it leaves as it is: the canonical encoding writes every field, an absent one as its default,
+# so a field added there would move every preset key of the present path.
+class ClassPreset(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClassPreset()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClassPreset(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ClassPresetBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ClassPreset
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClassPreset
+    def Name(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ClassPreset
+    def Settings(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = PresetSettings()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClassPreset
+    def DeviceClass(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, o + self._tab.Pos)
+        return 0
+
+    # ClassPreset
+    def Implementations(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ResolvedImplementation()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ClassPreset
+    def ImplementationsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ClassPreset
+    def ImplementationsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # ClassPreset
+    def Tuning(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Tuning()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ClassPresetStart(builder):
+    builder.StartObject(5)
+
+def ClassPresetAddName(builder, name):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(name), 0)
+
+def ClassPresetAddSettings(builder, settings):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(settings), 0)
+
+def ClassPresetAddDeviceClass(builder, deviceClass):
+    builder.PrependUint16Slot(2, deviceClass, 0)
+
+def ClassPresetAddImplementations(builder, implementations):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(implementations), 0)
+
+def ClassPresetStartImplementationsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ClassPresetAddTuning(builder, tuning):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(tuning), 0)
+
+def ClassPresetEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a ClassPreset resolved for one node kind (C12 N3, NX8): the identity group whose members run it.
+class ResolvedImplementation(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ResolvedImplementation()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsResolvedImplementation(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ResolvedImplementationBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ResolvedImplementation
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ResolvedImplementation
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # ResolvedImplementation
+    def Group(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+def ResolvedImplementationStart(builder):
+    builder.StartObject(2)
+
+def ResolvedImplementationAddNode(builder, node):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(node), 0)
+
+def ResolvedImplementationAddGroup(builder, group):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(group), 0)
+
+def ResolvedImplementationEnd(builder):
     return builder.EndObject()
 
 

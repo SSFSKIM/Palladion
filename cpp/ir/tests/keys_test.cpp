@@ -133,6 +133,69 @@ TEST(PresetKey, OutputAffectingFieldsChangeItAndTuningDoesNot) {
   }
 }
 
+// The preset key of each built-in preset (cpp/rhi's builtinPreset, resolved by resolvePreset over the production
+// registry, which registers tier1.transparency's abuf_px_cs for both backends and tile for Metal with tile memory),
+// on each backend, pinned from the schema as it was before C12 N3's ClassPreset, ClassPreference,
+// Preset.class_preferences, TuningEntry and Tuning.entries: a schema change that moves an existing preset key fails
+// here. The tables are written as the resolution gives them (the name and the tuning included, which the key skips);
+// a tuning entry leaves them.
+TEST(PresetKey, BuiltinPresetKeysAreUnmovedByTablesAddedBesideResolvedPreset) {
+  struct Builtin {
+    const char* name;
+    std::uint32_t width, height;
+    S::ExprEvaluator evaluator;
+    const char* metal;  // the variant Metal resolves (tile on a device with tile memory; "shared" pins abuf_px_cs)
+    const char* vulkan_key;
+    const char* metal_key;
+  };
+  const Builtin builtins[] = {
+      {"preview", 1920, 1080, S::ExprEvaluator::Tape, "tile",
+       "b79e0fc78f255820d7dcab6ff772d189b8f46ba3337922739413f82b489270f5",
+       "0024b36fe7ec8271f55d907b2788dc31a281b0f42d5453ee556694b781664c5d"},
+      {"master-1080p", 1920, 1080, S::ExprEvaluator::Kernel, "tile",
+       "d8a1776c9b5908172b91ca544e0e72afb8c7dd419f7ad924d7714040983f74da",
+       "e5466610fd0bdb806ef70f354751fd44db04577731fe2ca06d39b74e8ac79019"},
+      {"master-4k", 3840, 2160, S::ExprEvaluator::Kernel, "tile",
+       "22d8f7e045a43d4185cc24beb63faf14d439b7bc362214c686a2a6045b3fab92",
+       "bf36e0bec618c7bd617f4f387a9e6153d329222ff3dc17fcc71007b8a2659b11"},
+      {"shared", 1920, 1080, S::ExprEvaluator::Tape, "abuf_px_cs",
+       "b79e0fc78f255820d7dcab6ff772d189b8f46ba3337922739413f82b489270f5",
+       "89eddc0bb5492be4a573ffc2e60ee39dd6e9fcab01072c9ea3f150cd1607e97b"},
+  };
+  for (const Builtin& b : builtins)
+    for (const S::Backend backend : {S::Backend::Vulkan, S::Backend::Metal}) {
+      S::ResolvedPresetT p;
+      p.name = b.name;
+      p.settings = std::make_unique<S::PresetSettingsT>();
+      p.settings->output_width = b.width;
+      p.settings->output_height = b.height;
+      p.settings->samples_3d = 4;
+      p.settings->shutter_steps = 1;
+      p.settings->view_transform = "AgX";
+      p.settings->output_transform = "sRGB";
+      p.settings->expr_evaluator = b.evaluator;
+      p.settings->tier0_mode = S::Tier0Mode::Hybrid64;
+      p.backend = backend;
+      auto v = std::make_unique<S::ResolvedVariantT>();
+      v->pass = "tier1.transparency";
+      v->variant = backend == S::Backend::Metal ? b.metal : "abuf_px_cs";
+      p.variants.push_back(std::move(v));
+      p.tuning = std::make_unique<S::TuningT>();
+      p.tuning->frames_in_flight = 3;
+      p.tuning->copy_queue = true;
+      p.tuning->worker_threads = 0;
+      const char* on = backend == S::Backend::Metal ? "Metal" : "Vulkan";
+      const char* pinned = backend == S::Backend::Metal ? b.metal_key : b.vulkan_key;
+      EXPECT_EQ(preset_key_of(p).hex(), pinned) << "the preset key of '" << b.name << "' on " << on << " moved";
+      // A named tuning value rides in the tuning the key skips.
+      auto entry = std::make_unique<S::TuningEntryT>();
+      entry->name = "lists_per_frame";
+      entry->value = 4;
+      p.tuning->entries.push_back(std::move(entry));
+      EXPECT_EQ(preset_key_of(p).hex(), pinned) << "a tuning entry moves the preset key of '" << b.name << "' on " << on;
+    }
+}
+
 RenderEpochInputs epoch_inputs() {
   return {h(1), h(2), h(3), {S::Backend::Vulkan, "NVIDIA L4", "615.71.10"}};
 }
