@@ -204,3 +204,26 @@ def test_a_handle_the_trace_does_not_rebind_is_refused():
 
     with pytest.raises(UpdaterRefused, match="through a name the emitter does not follow"):
         trace(far, d, dt=DT)
+
+
+@pytest.mark.parametrize("fn, growing", [
+    (lambda m, dt: m.set_x(m.get_x() + dt), (True, False, False)),
+    (lambda m, dt: m.move_to(m.get_center() + C.RIGHT * dt), (True, False, False)),
+    (lambda m, dt: (m.set_x(2.0), m.shift(C.UP * dt)), (False, True, False)),
+    (lambda m, dt: m.shift(C.RIGHT * dt), (True, False, False)),
+    (lambda m, dt: m.move_to(C.RIGHT * 2), (False, False, False)),
+], ids=["set_x of get_x", "move_to of get_center", "set_x then shift", "shift", "move_to"])
+def test_a_component_is_incremental_where_its_step_reads_its_own_old_value(fn, growing):
+    """Decided from the traced step, not from the methods' names: a component that reads
+    its own previous value other than by passing it through unchanged."""
+    d = Dot()
+    _scene(d)
+    w = trace(fn, d, dt=DT).writes[_key(d, "translation")]
+    assert w.growing == growing and w.incremental == any(growing)
+
+
+def test_a_trackers_value_read_and_set_again_is_incremental():
+    tr = ValueTracker(0.0)
+    _scene(tr)
+    w = trace(lambda m, dt: m.set_value(m.get_value() + dt), tr, dt=DT).writes[_key(tr, "value")]
+    assert w.incremental and w.growing[0]

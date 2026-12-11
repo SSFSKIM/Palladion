@@ -99,10 +99,13 @@ updater of an object outside the scene's list. It shows in two cases:
 Its cost: a clip steps every frame of its span, on or off the scene, so an updater never
 cleared on an object faded out early is baked to the scene's end.
 
-**Limits.** The refusal of an animation beside a step that advances from its own old
-value counts a rotation or a scale about the object's own centre as such a step, though
-Manim's sum is then exact. A read the tracer does not rebind (a path through a library's
-own objects) is taken as a constant, its value at the compile.
+**Incremental**, per component of a written property: its traced step reads that
+component's previous value other than by passing it through (`_growing`), whatever
+methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() + dt)`
+advance it.
+
+**Limits.** A read the tracer does not rebind (a path through a library's own objects)
+is taken as a constant, its value at the compile.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -579,27 +582,6 @@ def _new_family():
     return _Family()
 
 
-# Methods that set a property outright: what the property was does not reach what it
-# becomes (an updater that only calls these is absolute on that property; one that
-# calls anything else on it advances it from its own old value).
-_POSITION = {"move_to", "next_to", "set_x", "set_y", "set_z", "set_coord", "align_to", "to_edge", "to_corner",
-             "center", "match_x", "match_y", "match_z", "match_coord", "align_on_border", "replace", "surround",
-             "put_start_and_end_on", "become", "restore", "set_points", "set_points_as_corners", "match_points"}
-_SIZE = {"set_width", "set_height", "set_depth", "scale_to_fit_width", "scale_to_fit_height", "scale_to_fit_depth",
-         "stretch_to_fit_width", "stretch_to_fit_height", "stretch_to_fit_depth", "match_width", "match_height",
-         "match_depth", "match_dim_size", "rescale_to_fit", "replace", "surround", "become", "restore",
-         "put_start_and_end_on"}
-SETS = {"translation": _POSITION, "scale": _SIZE, "angle": {"set_angle", "become", "restore", "put_start_and_end_on"},
-        "rotation": {"become", "restore"}, "value": {"set_value", "become", "restore"}}
-
-
-def _sets(prop: str, method: str) -> bool:
-    got = SETS.get(prop)
-    if got is not None:
-        return method in got
-    return method.startswith("set_") or method in ("become", "restore", "match_style", "match_color")
-
-
 @dataclass
 class Write:
     """One property of one node an updater writes: its step from the previous frame."""
@@ -609,9 +591,10 @@ class Write:
     handle: object  # the handle whose view wrote it
     change: object  # timeline.animation.Change, taken at progress 1
     path: str | None  # "argument" | "captured"; None where the trace did not tell them apart
-    incremental: bool  # advanced from its own old value
+    incremental: bool  # some component advanced from its own old value (`growing`)
     lines: list = field(default_factory=list)  # (file, line) of the calls that wrote it
     fn: object = None  # the step itself, where no view's change gives it (a value kept in Python)
+    growing: tuple = ()  # per component: whether its step reads its own previous value (`_growing`)
 
     def step(self, s):
         if self.fn is not None:
@@ -752,13 +735,71 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
             calls = _calls_on(fam, v)
             for ch in changes:
                 key = (id(ch.node), ch.prop)
-                incremental = not any(_sets(ch.prop, name) for name, _ in calls)
-                w = Write(ch.node, ch.prop, v._real, ch, path, incremental, [line for _, line in calls])
+                w = Write(ch.node, ch.prop, v._real, ch, path, False, [line for _, line in calls])
+                w.growing = _growing(w)
+                w.incremental = any(w.growing)
                 if key in writes:
                     both.append((ch.node, ch.prop, writes[key].lines, w.lines))
                     continue
                 writes[key] = w
     return Trace(writes, both, log)
+
+
+def _growing(w: Write) -> tuple:
+    """Per component of what `w` writes, whether its traced step reads that component's
+    own previous value (the step's parameter for it, or a read of the property, which a
+    step reads at the previous frame) other than by passing it through unchanged: a step
+    from its own old value (Manim adds an animation's change to it), not one that sets the
+    property outright, whatever methods made it. Told by the step's value at two old
+    values of the component, every other leaf held (the node's own box and world
+    translation moving with its translation): a step that cancels the old value
+    (`move_to`, shifting by the target less the centre) sets it outright."""
+    from palladion.core.nodes import Components, StepState
+    from palladion.expr import const, param, replace_leaves
+    from palladion.ir.schema_fb import ExprOp as Op
+    from palladion.ir.schema_fb import ExprType as Type
+
+    p = w.node._prop(w.prop)
+    n = p.components
+    out = w.step(StepState(Components(tuple(param(1 + j) for j in range(n))), param(n + 2), param(n + 1), param(0)))
+
+    def at(old):
+        def leaf(e):
+            if e.op == Op.Const:
+                return None
+            if e.type == Type.Bool:
+                return const(False)
+            if e.op == Op.Param and 1 <= e.index <= n:
+                return const(old[e.index - 1])
+            t = e.owner if e.op == Op.Read else None
+            held = 0.375 + 0.0625 * ((e.index + (t.component if t is not None else 0)) % 7)
+            if t is not None and t.node is w.node:
+                if t.channel == "property" and t.property == p.pid:
+                    return const(old[t.component])
+                if w.prop == "translation" and t.channel in ("anchor_box", "points_box"):
+                    return const(held + old[t.component % 3])  # its box moves with it
+                if w.prop == "translation" and t.channel == "world" and 12 <= t.component < 15:
+                    return const(held + old[t.component - 12])
+            return const(held)  # any other leaf held at one value
+
+        try:
+            return [float(x) for x in replace_leaves(out, leaf)]
+        except (TypeError, ValueError, ArithmeticError):
+            return None
+
+    base = [0.25 + 0.5 * j for j in range(n)]
+    a = at(base)
+    grows = []
+    for i in range(n):
+        moved = list(base)
+        moved[i] += 1.75
+        b = at(moved)
+        if a is None or b is None:  # not evaluated here: taken as a step from its old value
+            grows.append(True)
+            continue
+        through = a[i] == base[i] and b[i] == moved[i]
+        grows.append(abs(a[i] - b[i]) > 1e-9 and not through)
+    return tuple(grows)
 
 
 def _changes_of(fam, chain) -> list:
