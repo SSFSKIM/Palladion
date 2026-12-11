@@ -484,7 +484,8 @@ int cmd_time(const Args& a) {
             if (i < st.size() && (i == 0 || st[i].first != "begin")) continue;
             for (size_t k = first + 1; k < i; ++k) {
               g[st[k].first].push_back((ns[st[k].second] - ns[st[k - 1].second]) * 1e-6);
-              if (gpu_order.size() < 6 && first == 0) gpu_order.push_back(st[k].first);
+              if (first == 0 && std::find(gpu_order.begin(), gpu_order.end(), st[k].first) == gpu_order.end())
+                gpu_order.push_back(st[k].first);
             }
             tot.push_back(i - first > 1 ? (ns[st[i - 1].second] - ns[st[first].second]) * 1e-6 : 0.0);
             first = i;
