@@ -41,7 +41,11 @@ Key128 geometry_key(const t0::DisplayList& list, const t0::Config& config, PathH
 class ReusingBuilder {
  public:
   enum Class { kNothing = 0, kPaint = 1, kGeometry = 2 };
-  explicit ReusingBuilder(int threads = 0) : fast_(threads) {}
+  // production: rebuild with production's StripBuilder (the control "present Tier 0 plus the cache"); otherwise
+  // with C0+'s FastBuilder.
+  explicit ReusingBuilder(int threads = 0, bool production = false)
+      : fast_(production ? 1 : threads), pool_(production ? threads : 1), prod_(pool_), production_(production) {}
+  int threads() const { return production_ ? pool_.size() : fast_.threads(); }
   // The frame's strips in `out` (kept from the last call when the key is equal). Throws as build does.
   Class build(const t0::DisplayList& list, const t0::Config& config, t0::StripBuffer& out, bool content_hash = false);
   double key_ms = 0, paints_ms = 0, build_ms = 0;  // the last call's
@@ -49,6 +53,9 @@ class ReusingBuilder {
 
  private:
   FastBuilder fast_;
+  t0::ThreadPool pool_;
+  t0::StripBuilder prod_;
+  bool production_;
   PathHashes paths_;
   bool have_ = false;
   Key128 key_;

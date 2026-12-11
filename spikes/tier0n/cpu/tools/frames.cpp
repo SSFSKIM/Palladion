@@ -8,6 +8,8 @@
 //     Per class: the median key, paints and build ms, the bytes a frame uploads (strip words + paints,
 //     paints only, or nothing), and that every reused frame's strips equal a fresh build's (production's).
 //     --content hashes every path's bytes every frame (the per-frame display-list regime) instead of once.
+//     With GEOMETRY.pdl == PAINT.pdl: that file's frames in order (a "sequence"), with --trace naming each
+//     frame's class and comparing its strips and the mirror's overlay with a fresh production build.
 //   tier0n-cpu-frames identity FILE.pdl [--scale S] [--threads LIST] [--frames N]
 //     The fast builder's strips and the CPU mirror's overlay, hashed per frame, over: frames in order at
 //     each thread count, the same frames shuffled, and a repeat; every hash must agree, and agree with
@@ -73,17 +75,19 @@ int cmd_classes(int argc, char** argv) {
   std::string gfile = argv[2], pfile = argv[3];
   float scale = 1;
   int threads = 0, repeat = 16;
-  bool content = false;
+  bool content = false, production = false, trace = false;
   for (int i = 4; i < argc; ++i) {
     std::string a = argv[i];
-    if (a == "--scale") scale = std::stof(argv[++i]);
+    if (a == "--production") production = true;
+    else if (a == "--trace") trace = true;
+    else if (a == "--scale") scale = std::stof(argv[++i]);
     else if (a == "--threads") threads = std::stoi(argv[++i]);
     else if (a == "--content") content = true;
     else if (a == "--repeat") repeat = std::stoi(argv[++i]);
     else throw std::runtime_error("unknown option " + a);
   }
   perf::pdl::File G = perf::pdl::read(gfile), Pf = perf::pdl::read(pfile);
-  ReusingBuilder rb(threads);
+  ReusingBuilder rb(threads, production);
   ThreadPool prod_pool(threads);
   StripBuilder prod(prod_pool);
   int failures = 0;
@@ -100,10 +104,11 @@ int cmd_classes(int argc, char** argv) {
       double t0 = now_ms();
       ReusingBuilder::Class c = rb.build(dl, cfg, out, content);
       double t = now_ms() - t0;
-      if (first) {
+      if (first && !trace) {
         first = false;
         continue;
       }
+      first = false;
       ++got[c];
       total.push_back(t);
       m["key"].push_back(rb.key_ms);
@@ -118,13 +123,23 @@ int cmd_classes(int argc, char** argv) {
         std::fprintf(stderr, "%s frame %u: reused strips differ from a fresh build: %s\n", cls, fr, d.c_str());
         ++failures;
       }
+      if (trace) {
+        Overlay o1, o2;
+        resolve(ref, prod_pool, o1);
+        resolve(out, prod_pool, o2);
+        std::string od = tier0n::compare(o1, o2);
+        if (!od.empty()) ++failures;
+        std::fprintf(stderr, "%s frame %u: %s, %zu commands, overlay %s\n", cls, fr,
+                     c == ReusingBuilder::kGeometry ? "rebuilt" : c == ReusingBuilder::kPaint ? "paints only" : "nothing",
+                     ref.commands.size() / 2, od.empty() ? "equal to a fresh build's" : od.c_str());
+      }
     }
     std::printf("{\"ws\": \"cpu\", \"tool\": \"classes\", \"class\": \"%s\", \"workload\": \"%s\", \"scale\": %g, "
-                "\"threads\": %d, \"content_hash\": %s, \"frames\": %zu, \"classified\": {\"nothing\": %d, \"paint\": %d, "
+                "\"builder\": \"%s\", \"threads\": %d, \"content_hash\": %s, \"frames\": %zu, \"classified\": {\"nothing\": %d, \"paint\": %d, "
                 "\"geometry\": %d}, \"cpu_ms\": {\"total\": %.4f, \"key\": %.4f, \"paints\": %.4f, \"build\": %.4f}, "
                 "\"upload_bytes\": %.0f, \"equal_to_fresh_build\": %s}\n",
                 cls, cls[0] == 'g' ? gfile.substr(gfile.find_last_of('/') + 1).c_str() : pfile.substr(pfile.find_last_of('/') + 1).c_str(),
-                double(scale), rb.fast().threads(), content ? "true" : "false", total.size(), got[0], got[1], got[2],
+                double(scale), production ? "production" : "fast", rb.threads(), content ? "true" : "false", total.size(), got[0], got[1], got[2],
                 median(total), median(m["key"]), median(m["paints"]), median(m["build"]), median(m["upload_bytes"]),
                 failures ? "false" : "true");
     std::fflush(stdout);
@@ -132,6 +147,10 @@ int cmd_classes(int argc, char** argv) {
   std::vector<uint32_t> rep(size_t(repeat) + 1, 0), pf, gf;
   for (uint32_t i = 0; i < Pf.frame_count; ++i) pf.push_back(i);
   for (uint32_t i = 0; i < G.frame_count; ++i) gf.push_back(i);
+  if (gfile == pfile) {  // sequence: one file's frames in order, traced
+    run("sequence", G, gf);
+    return failures ? 1 : 0;
+  }
   run("nothing", Pf, rep);
   run("paint", Pf, pf);
   run("geometry", G, gf);

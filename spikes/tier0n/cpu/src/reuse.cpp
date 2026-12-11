@@ -142,7 +142,8 @@ ReusingBuilder::Class ReusingBuilder::build(const DisplayList& list, const Confi
     paints_ms = now_ms() - t1;
     return same ? kNothing : kPaint;
   }
-  fast_.build(list, config, out);
+  if (production_) prod_.build(list, config, out);
+  else fast_.build(list, config, out);
   build_ms = now_ms() - t1;
   key_ = k;
   have_ = true;
