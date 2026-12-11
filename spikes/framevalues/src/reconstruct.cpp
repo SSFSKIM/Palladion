@@ -6,14 +6,14 @@
 
 namespace fv {
 
-std::vector<std::uint8_t> reconstruct(const Program&, const FrameOut& f) {
+std::vector<std::uint8_t> reconstruct(const Program&, const FrameBody& f) {
   S::FrameSnapshotT s;
   s.view = std::make_unique<S::ViewSectionT>(*f.s3d->view);
   s.tier1 = std::make_unique<S::Tier1SectionT>(*f.s3d->tier1);
   s.overlay = std::make_unique<S::OverlaySectionT>();
-  for (const auto& draws : f.overlay) {
+  for (std::size_t k = 0; k < f.overlay_steps; ++k) {
     auto step = std::make_unique<S::OverlayStepT>();
-    for (const DrawRec* r : draws) step->draws.push_back(to_draw2d(*r));
+    for (const DrawRec* r : f.steps[k]) step->draws.push_back(to_draw2d(*r));
     s.overlay->steps.push_back(std::move(step));
   }
   flatbuffers::FlatBufferBuilder fbb(4096);

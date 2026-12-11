@@ -26,8 +26,8 @@ for s in "${want[@]}"; do
     *)
       dir="${s%%:*}"; src="examples/$dir/scene.py"
       [ "$s" != "$dir" ] && src="${s#*:}"   # name:path for an edited copy of a script
-      python3 "$src" --build --out "$OUT/$s.out" > "$OUT/$dir.log" 2>&1; echo "$s: $?"
-      cp "$OUT/$s.out/"*.pldn "$OUT/$s.pldn" 2>/dev/null ;;
+      python3 "$src" --build --out "$OUT/$dir.out" > "$OUT/$dir.log" 2>&1; echo "$dir: $?"
+      cp "$OUT/$dir.out/"*.pldn "$OUT/$dir.pldn" 2>/dev/null ;;
   esac
 done
 "$BIN/bin/palladion" daemon stop >/dev/null 2>&1 || true

@@ -28,6 +28,9 @@
 #include "palladion/ir/snapshot.h"
 #include "program.h"
 
+#include <blake3.h>
+#include <tuple>
+
 namespace ir = palladion::ir;
 using namespace fv;
 
@@ -48,7 +51,7 @@ Args parse(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
-      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle";
+      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle" || s == "--no-memo" || s == "--flat-key" || s == "--no-shortcut" || s == "--all-dynamic";
       a.opt[s] = flag || i + 1 >= argc ? "1" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -85,8 +88,12 @@ std::unique_ptr<Loaded> load(const std::string& path, std::uint64_t* ns = nullpt
 Options options_of(const Args& a) {
   Options o;
   o.steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
-  o.gen_key = a.get("--gen", "output") == "input" ? GenKey::Input : GenKey::Output;
+  o.memo = !a.has("--no-memo");
   o.incremental = !a.has("--random");
+  o.flat_key = a.has("--flat-key");
+  o.shortcut = !a.has("--no-shortcut");
+  if (a.has("--memo-cap")) o.memo_cap = std::stoul(a.get("--memo-cap", ""));
+  o.all_dynamic = a.has("--all-dynamic");
   return o;
 }
 
@@ -188,6 +195,51 @@ void print_stats(const fv::Program& P) {
 
 // ------------------------------------------------------------------------- verify
 
+/// The geometry part of a frame's overlay (what coverage depends on: each draw's path, transform,
+/// scene map, fill rule, stroke shape, and whether it shows, in paint order) and its paint part.
+std::pair<Hash, Hash> parts(const FrameBody& b) {
+  blake3_hasher g, p;
+  blake3_hasher_init(&g);
+  blake3_hasher_init(&p);
+  for (std::size_t k = 0; k < b.overlay_steps; ++k) {
+    const std::uint64_t n = b.steps[k].size();
+    blake3_hasher_update(&g, &n, 8);
+    for (const DrawRec* r : b.steps[k]) {
+      const float a = r->color[3] * r->opacity;
+      const std::uint8_t shows = a != 0.0f;
+      blake3_hasher_update(&g, r->geo.bytes.data(), 32);
+      blake3_hasher_update(&g, &r->inline_path, 1);
+      blake3_hasher_update(&g, r->transform.data(), 24);
+      blake3_hasher_update(&g, &r->has_scene_map, 1);
+      if (r->has_scene_map) blake3_hasher_update(&g, r->scene_map.data(), 24);
+      blake3_hasher_update(&g, &r->fill_rule, 1);
+      blake3_hasher_update(&g, &r->stroked, 1);
+      if (r->stroked) {
+        blake3_hasher_update(&g, &r->width, 4);
+        blake3_hasher_update(&g, &r->join, 1);
+        blake3_hasher_update(&g, &r->cap, 1);
+        blake3_hasher_update(&g, &r->miter, 4);
+      }
+      blake3_hasher_update(&g, &shows, 1);
+      blake3_hasher_update(&p, r->color.data(), 16);
+      blake3_hasher_update(&p, &r->opacity, 4);
+    }
+  }
+  Hash x, y;
+  blake3_hasher_finalize(&g, x.bytes.data(), 32);
+  blake3_hasher_finalize(&p, y.bytes.data(), 32);
+  return {x, y};
+}
+
+struct Checked {
+  bool done = false, equal = false, refused = false, refused_mismatch = false;
+  std::string diff;
+  Hash prod, proto, prod_view, prod_tier1, view, tier1, geometry, paint;
+  std::size_t block = 0, record = 0, gen = 0, gen_draws = 0, dyn = 0, draws = 0, steps_run = 0, snapshot = 0, delta = 0, remade = 0;
+  bool reused = false;
+  std::size_t m1_hits = 0;
+};
+
 int verify(const Args& a) {
   auto L = load(a.pos.at(0));
   if (!L) return 1;
@@ -198,13 +250,6 @@ int verify(const Args& a) {
   // Production on its own evaluator, so the prototype's evaluator shares no cache with it.
   ir::Diagnostics d;
   auto prod_ev = SceneEvaluator::create(*L->c, d);
-  std::unique_ptr<std::ofstream> jl;
-  if (a.has("--jsonl")) jl = std::make_unique<std::ofstream>(a.get("--jsonl", ""));
-  Worker w(*P);
-  std::size_t equal = 0, differ_n = 0, both_refused = 0, refused_mismatch = 0;
-  std::vector<std::pair<Hash, Hash>> keys;
-  double block = 0, record = 0, gen = 0, gen_draws = 0, dyn = 0, draws = 0, steps_run = 0;
-  std::size_t max_block = 0, max_gen = 0;
   std::vector<std::int64_t> frames;
   for (std::int64_t f = lo; f < hi; ++f) frames.push_back(f);
   if (a.has("--shuffle")) {
@@ -214,52 +259,113 @@ int verify(const Args& a) {
       std::swap(frames[k - 1], frames[x % k]);
     }
   }
-  std::map<std::int64_t, std::pair<Hash, Hash>> by_frame;
-  for (std::int64_t f : frames) {
-    FrameOut out = w.frame(f);
-    Prod prod = production(*prod_ev, f, o.steps);
-    const bool refused = !out.unresolved.empty();
-    if (refused || !prod.bytes) {
-      if (refused && !prod.bytes)
-        both_refused++;
-      else
+  const int T = std::stoi(a.get("--threads", "1"));
+  std::vector<Checked> res(std::size_t(hi - lo));
+  auto work = [&](std::size_t a0, std::size_t a1) {
+    Worker w(*P);
+    for (std::size_t q = a0; q < a1; ++q) {
+      const std::int64_t f = frames[q];
+      Checked& c = res[std::size_t(f - lo)];
+      FrameOut fo = w.frame(f);
+      const FrameBody& out = *fo.body;
+      Prod prod = production(*prod_ev, f, o.steps);
+      c.done = true;
+      c.refused = !out.unresolved.empty();
+      if (c.refused || !prod.bytes) {
+        c.refused_mismatch = c.refused != !prod.bytes;
+        continue;
+      }
+      const std::vector<std::uint8_t> rec = reconstruct(*P, out);
+      c.equal = rec == *prod.bytes;
+      if (!c.equal) c.diff = differ(rec, *prod.bytes) + " (" + std::to_string(rec.size()) + " vs " +
+                             std::to_string(prod.bytes->size()) + " bytes)";
+      c.prod = prod.key;
+      c.proto = out.key;
+      c.prod_view = prod.sections.view;
+      c.prod_tier1 = prod.sections.tier1;
+      c.view = out.s3d->view_hash;
+      c.tier1 = out.s3d->tier1_hash;
+      std::tie(c.geometry, c.paint) = parts(out);
+      c.block = out.block_bytes;
+      c.delta = fo.reused ? 0 : out.delta_bytes;
+      c.remade = fo.reused ? 0 : out.remade_nodes;
+      c.record = out.record_bytes;
+      c.gen = out.gen_bytes;
+      c.gen_draws = out.gen_draws;
+      c.dyn = out.dyn_draws;
+      c.draws = out.draws;
+      c.steps_run = fo.steps_run;
+      c.reused = fo.reused;
+      c.m1_hits = fo.m1_hits;
+      c.snapshot = prod.bytes->size();
+    }
+  };
+  {
+    std::vector<std::thread> th;
+    for (int k = 0; k < T; ++k)
+      th.emplace_back(work, frames.size() * std::size_t(k) / std::size_t(T),
+                      frames.size() * std::size_t(k + 1) / std::size_t(T));
+    for (auto& x : th) x.join();
+  }
+  std::unique_ptr<std::ofstream> jl;
+  if (a.has("--jsonl")) jl = std::make_unique<std::ofstream>(a.get("--jsonl", ""));
+  std::size_t equal = 0, differ_n = 0, both_refused = 0, refused_mismatch = 0, reused = 0, m1_hits = 0;
+  double block = 0, record = 0, gen = 0, gen_draws = 0, dyn = 0, draws = 0, steps_run = 0, delta = 0, remade = 0;
+  std::size_t max_block = 0, max_gen = 0;
+  // Of consecutive frames whose keys differ: how many keep the overlay's geometry part (paint
+  // only), and how many keep the 3D view and Tier 1 sections.
+  std::size_t changed = 0, paint_only = 0, still3d = 0;
+  std::vector<std::pair<Hash, Hash>> keys;
+  const Checked* before = nullptr;
+  for (std::size_t q = 0; q < res.size(); ++q) {
+    const Checked& c = res[q];
+    const std::int64_t f = lo + std::int64_t(q);
+    if (c.refused || !c.done || c.refused_mismatch) {
+      if (c.refused_mismatch)
         refused_mismatch++;
+      else
+        both_refused++;
+      before = nullptr;
       continue;
     }
-    const std::vector<std::uint8_t> rec = reconstruct(*P, out);
-    if (rec == *prod.bytes) {
+    if (c.equal) {
       equal++;
     } else {
-      if (differ_n < 5)
-        std::fprintf(stderr, "frame %" PRId64 ": differs (%zu vs %zu bytes): %s\n", f, rec.size(), prod.bytes->size(),
-                     differ(rec, *prod.bytes).c_str());
+      if (differ_n < 5) std::fprintf(stderr, "frame %" PRId64 ": differs: %s\n", f, c.diff.c_str());
       differ_n++;
     }
-    by_frame[f] = {prod.key, out.key};
-    block += double(out.block_bytes);
-    record += double(out.record_bytes);
-    gen += double(out.gen_bytes);
-    gen_draws += double(out.gen_draws);
-    dyn += double(out.dyn_draws);
-    draws += double(out.draws);
-    steps_run += double(out.steps_run);
-    max_block = std::max(max_block, out.block_bytes);
-    max_gen = std::max(max_gen, out.gen_bytes);
+    keys.emplace_back(c.prod, c.proto);
+    if (before && before->prod != c.prod) {
+      changed++;
+      paint_only += before->geometry == c.geometry && before->view == c.view && before->tier1 == c.tier1;
+      still3d += before->view == c.view && before->tier1 == c.tier1;
+    }
+    before = &c;
+    block += double(c.block);
+    delta += double(c.delta);
+    remade += double(c.remade);
+    record += double(c.record);
+    gen += double(c.gen);
+    gen_draws += double(c.gen_draws);
+    dyn += double(c.dyn);
+    draws += double(c.draws);
+    steps_run += double(c.steps_run);
+    reused += c.reused;
+    m1_hits += c.m1_hits;
+    max_block = std::max(max_block, c.block);
+    max_gen = std::max(max_gen, c.gen);
     if (jl)
-      *jl << "{\"frame\":" << f << ",\"prod\":\"" << prod.key.hex() << "\",\"proto\":\"" << out.key.hex()
-          << "\",\"prod_view\":\"" << hex8(prod.sections.view) << "\",\"prod_tier1\":\"" << hex8(prod.sections.tier1)
-          << "\",\"prod_overlay\":\"" << hex8(prod.sections.overlay) << "\",\"view\":\"" << hex8(out.s3d->view_hash)
-          << "\",\"tier1\":\"" << hex8(out.s3d->tier1_hash) << "\",\"overlay\":\"" << hex8(out.overlay_hash)
-          << "\",\"overlay_steps\":" << out.overlay.size() << ",\"draws\":" << out.draws
-          << ",\"dyn_draws\":" << out.dyn_draws << ",\"gen_draws\":" << out.gen_draws
-          << ",\"block_bytes\":" << out.block_bytes << ",\"gen_bytes\":" << out.gen_bytes
-          << ",\"steps_run\":" << out.steps_run << ",\"snapshot_bytes\":" << prod.bytes->size() << "}\n";
+      *jl << "{\"frame\":" << f << ",\"prod\":\"" << c.prod.hex() << "\",\"proto\":\"" << c.proto.hex()
+          << "\",\"geometry\":\"" << hex8(c.geometry) << "\",\"paint\":\"" << hex8(c.paint) << "\",\"view\":\""
+          << hex8(c.view) << "\",\"tier1\":\"" << hex8(c.tier1) << "\",\"draws\":" << c.draws
+          << ",\"dyn_draws\":" << c.dyn << ",\"gen_draws\":" << c.gen_draws << ",\"block_bytes\":" << c.block
+          << ",\"gen_bytes\":" << c.gen << ",\"steps_run\":" << c.steps_run << ",\"reused\":" << c.reused
+          << ",\"snapshot_bytes\":" << c.snapshot << "}\n";
   }
-  for (auto& [f, k] : by_frame) keys.push_back(k);
-  const Partition part = compare(keys, by_frame.empty() ? 0 : by_frame.begin()->first);
+  const Partition part = compare(keys, lo);
   const double n = double(std::max<std::size_t>(1, equal + differ_n));
-  std::printf("{\n  \"package\": \"%s\", \"steps\": %u, \"gen_key\": \"%s\", \"order\": \"%s\", \"frames\": %zu,\n",
-              a.pos[0].c_str(), o.steps, o.gen_key == GenKey::Input ? "input" : "output",
+  std::printf("{\n  \"package\": \"%s\", \"steps\": %u, \"memo\": %d, \"memo_cap\": %zu, \"all_dynamic\": %d, \"threads\": %d, \"order\": \"%s\", \"frames\": %zu,\n",
+              a.pos[0].c_str(), o.steps, int(o.memo), o.memo_cap, int(o.all_dynamic), T,
               a.has("--shuffle") ? "shuffled" : (o.incremental ? "incremental" : "random-access"), frames.size());
   print_stats(*P);
   std::printf("  \"equal\": %zu, \"differ\": %zu, \"both_refused\": %zu, \"refused_mismatch\": %zu,\n", equal, differ_n,
@@ -268,14 +374,26 @@ int verify(const Args& a) {
               part.proto_classes, part.split, part.merged);
   for (auto [x, y] : part.merged_examples) std::printf("  \"merged_example\": [%" PRId64 ", %" PRId64 "],\n", x, y);
   for (auto [x, y] : part.split_examples) std::printf("  \"split_example\": [%" PRId64 ", %" PRId64 "],\n", x, y);
+  std::printf("  \"consecutive_changed\": %zu, \"paint_only\": %zu, \"still_3d_and_view\": %zu,\n", changed, paint_only,
+              still3d);
   std::printf(
       "  \"per_frame\": {\"draws\": %.1f, \"dynamic_draws\": %.1f, \"generated_draws\": %.2f, \"block_bytes\": %.1f, "
-      "\"record_bytes\": %.1f, \"generated_bytes\": %.1f, \"steps_run\": %.1f, \"max_block\": %zu, \"max_generated\": %zu},\n",
-      draws / n, dyn / n, gen_draws / n, block / n, record / n, gen / n, steps_run / n, max_block, max_gen);
-  std::printf("  \"gen_store\": {\"entries\": %zu, \"hits\": %" PRIu64 ", \"misses\": %" PRIu64
-              ", \"bytes_generated\": %" PRIu64 "},\n",
-              P->gen.map.size(), P->gen.hits.load(), P->gen.misses.load(), P->gen.bytes_generated.load());
-  std::printf("  \"resident_records\": %zu\n}\n", P->resident_records);
+      "\"record_bytes\": %.1f, \"generated_bytes\": %.1f, \"steps_run\": %.1f, \"max_block\": %zu, \"max_generated\": %zu, "
+      "\"delta_bytes\": %.1f, \"remade_nodes\": %.1f},\n",
+      draws / n, dyn / n, gen_draws / n, block / n, record / n, gen / n, steps_run / n, max_block, max_gen, delta / n, remade / n);
+  std::printf("  \"reused_frames\": %zu, \"m1\": {\"hits\": %" PRIu64 ", \"misses\": %" PRIu64 ", \"entries\": %zu, \"evicted\": %" PRIu64 "}, \"m2\": {\"hits\": %" PRIu64
+              ", \"misses\": %" PRIu64 ", \"entries\": %zu, \"evicted\": %" PRIu64 "},\n",
+              reused, P->m1.hits.load(), P->m1.misses.load(), P->m1.map.size(), P->m1.evicted.load(), P->m2.hits.load(),
+              P->m2.misses.load(), P->m2.map.size(), P->m2.evicted.load());
+  std::printf("  \"generated_classes\": {");
+  {
+    bool first = true;
+    for (auto& [k, v] : P->gen_classes) {
+      std::printf("%s\"%s\": %zu", first ? "" : ", ", k.c_str(), v);
+      first = false;
+    }
+  }
+  std::printf("},\n  \"resident_records\": %zu\n}\n", P->resident_records);
   return differ_n == 0 && refused_mismatch == 0 && part.merged == 0 ? 0 : 2;
 }
 
@@ -354,11 +472,12 @@ int cost(const Args& a) {
     best_t.values = std::min(best_t.values, t.values);
     best_t.s3d = std::min(best_t.s3d, t.s3d);
     best_t.key = std::min(best_t.key, t.key);
+    best_t.reused = t.reused;
   }
   auto us = [&](std::uint64_t ns) { return double(ns) / 1000.0 / double(nf); };
-  std::printf("{\n  \"package\": \"%s\", \"steps\": %u, \"gen_key\": \"%s\", \"mode\": \"%s\", \"frames\": %" PRId64
+  std::printf("{\n  \"package\": \"%s\", \"steps\": %u, \"memo\": %d, \"mode\": \"%s\", \"frames\": %" PRId64
               ", \"reps\": %d, \"threads_hw\": %u,\n",
-              a.pos[0].c_str(), o.steps, o.gen_key == GenKey::Input ? "input" : "output",
+              a.pos[0].c_str(), o.steps, int(o.memo),
               o.incremental ? "incremental" : "random-access", nf, reps, std::thread::hardware_concurrency());
   print_stats(*P);
   std::printf("  \"open_ms\": {\"parse_verify\": %.3f", double(parse_ns) / 1e6);
@@ -367,9 +486,9 @@ int cost(const Args& a) {
               "\"total\": %.2f, \"snapshot_bytes\": %.0f},\n",
               us(p_eval), us(p_snap) - us(p_eval), us(p_key), us(p_snap + p_key), double(snap_bytes) / double(nf));
   std::printf("  \"prototype_us_per_frame\": {\"evaluate\": %.2f, \"generate\": %.2f, \"values\": %.2f, \"sections3d\": "
-              "%.2f, \"key\": %.2f, \"total\": %.2f},\n",
+              "%.2f, \"key\": %.2f, \"total\": %.2f, \"reused_frames\": %" PRIu64 "},\n",
               us(best_t.eval), us(best_t.gen), us(best_t.values), us(best_t.s3d), us(best_t.key),
-              us(best_t.eval + best_t.gen + best_t.values + best_t.s3d + best_t.key));
+              us(best_t.eval + best_t.gen + best_t.values + best_t.s3d + best_t.key), best_t.reused);
   // Threads: frames per second over the range, `reps` passes, contiguous chunks per thread.
   std::printf("  \"threads\": [\n");
   const auto list = int_list(a.get("--threads", "1"));
@@ -427,7 +546,7 @@ std::optional<KeySets> keysets(const std::string& path, const Options& o) {
     FrameOut out = w.frame(f);
     Prod prod = production(P->evaluator(), f, o.steps);
     k.prod.push_back(prod.key);
-    k.proto.push_back(out.key);
+    k.proto.push_back(out.body->key);
   }
   for (const Slot& s : P->slots)
     if (s.rec) k.leaves.insert(s.rec->leaf);
@@ -461,6 +580,18 @@ int edit(const Args& a) {
     }
     return s;
   };
+  // Frame by frame where the frame counts agree: the prototype re-keys a frame production keeps
+  // (bookkeeping leaking into the key), or keeps a key production changes (a missed change).
+  std::size_t rekeyed = 0, missed = 0, aligned = std::min(A->prod.size(), B->prod.size());
+  std::vector<std::size_t> rekeyed_at;
+  for (std::size_t f = 0; f < aligned; ++f) {
+    const bool p_same = A->prod[f] == B->prod[f], q_same = A->proto[f] == B->proto[f];
+    if (p_same && !q_same) {
+      rekeyed++;
+      if (rekeyed_at.size() < 8) rekeyed_at.push_back(f);
+    }
+    if (!p_same && q_same) missed++;
+  }
   std::size_t shared_leaves = 0, shared_res = 0;
   for (const Hash& h : B->leaves) shared_leaves += A->leaves.count(h);
   for (const Hash& h : B->resources) shared_res += A->resources.count(h);
@@ -471,6 +602,8 @@ int edit(const Args& a) {
               same_sets ? "true" : "false");
   std::printf(" \"production_frames\": \"%s\",\n \"prototype_frames\": \"%s\",\n", ranges(wp).c_str(),
               ranges(wq).c_str());
+  std::printf(" \"aligned_frames\": %zu, \"rekeyed_by_bookkeeping\": %zu, \"missed_changes\": %zu, \"rekeyed_at\": \"%s\",\n",
+              aligned, rekeyed, missed, ranges(rekeyed_at).c_str());
   std::printf(" \"resident_records_b\": %zu, \"shared_with_a\": %zu, \"resources_b\": %zu, \"resources_shared\": %zu}\n",
               B->leaves.size(), shared_leaves, B->resources.size(), shared_res);
   return 0;
