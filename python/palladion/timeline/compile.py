@@ -785,7 +785,8 @@ class Compiler(PresenceMixin):
         from the families as they stand when it is first asked in a compile, so an item
         that grows a frozen subject's subtree in a later `_plan` or `emit` is not seen by
         an earlier ask; nothing does that today. What a stepped property's split goes
-        around is `freeze_spans`, the gaps the freeze plans, not these spans."""
+        around is `suspension_spans`, these leaves clustered as the freeze clusters them,
+        not these spans one by one."""
         del prop  # per node until the live and frozen rule makes it per property (AD7)
         spans = self.__dict__.get("_suspender_spans")
         if spans is None:
@@ -837,9 +838,9 @@ class Compiler(PresenceMixin):
         an internal error).
 
         What follows is the emitter's: Manim's suspension of the object is the emitter's
-        split of its step clip around `freeze_spans(node, prop)`, the gaps the freeze
-        would have held, each piece's end value held until the next piece starts (AD7: a
-        clip's end value is held), which is the object frozen and resuming.
+        split of its step clip around `suspension_spans(node, prop)`, each piece's end
+        value held until the next piece starts (AD7: a clip's end value is held), which is
+        the object frozen and resuming.
 
         Beside the frame clock's planned `declare_steps(node, span)` (frame_clock="manim",
         part 1 of its plan; not built yet): the same emitter will declare the same
@@ -855,30 +856,47 @@ class Compiler(PresenceMixin):
         animation's copies are live and an updater writes the property through its
         argument, so Manim shows the updater's value and not the animation's). `item`'s
         own clips of that property are not written (`released` answers that it writes
-        nothing there), a member's of `item` included, and the freeze holds nothing on it
-        for `item` (`freeze_spans`). Called by the updater emitter, only by declaration
-        (the compile never infers it), from `Animation._plan` on and before the leaves'
-        clips are written (a later call is an internal error); a declaration for an item
-        that does not write the property changes nothing."""
+        nothing there), a member's of `item` included, the freeze holds nothing on it for
+        `item`, and `item` is no suspension of it (`suspension_spans`). Called by the
+        updater emitter, only by declaration (the compile never infers it), from
+        `Animation._plan` on and before the leaves' clips are written (a later call is an
+        internal error); a declaration for an item that does not write the property
+        changes nothing but its suspension."""
         if self.__dict__.get("_leaves_emitting"):
             raise RuntimeError(f"internal: {_name(node)}'s {prop} was declared live for {type(item).__name__} after "
                                "the leaves' clips began to be written; declare it from Animation._plan on, before "
                                "emit_leaves")
         self.__dict__.setdefault("_live", set()).add((id(node), prop, id(item)))
 
-    def _is_live(self, node: Node, prop: str, item: Item) -> bool:
-        """Whether `item`, or an item that holds it, declared `node.prop` live (`live`)."""
+    def _is_live(self, node: Node, prop: str | None, item: Item) -> bool:
+        """Whether `item`, or an item that holds it, declared `node.prop` live (`live`); with
+        `prop` None, any property of `node`."""
         live = self.__dict__.get("_live")
         if not live:
             return False
-        return any((id(node), prop, id(x)) in live for x in (item, *self._ancestors(item)))
+        scope = {id(x) for x in (item, *self._ancestors(item))}
+        if prop is None:
+            return any(nid == id(node) and xid in scope for nid, _, xid in live)
+        return any((id(node), prop, xid) in live for xid in scope)
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
         not write, planned over all leaves together so each property has one writer at any
-        instant (`freeze_spans` plans them: the gaps it gives are the holds written here,
-        and only here), each a released hold over its gap. A property declared `stepped`
-        is planned and not held: its freeze is the emitter's split around the same gaps."""
+        instant (`_freeze_plan`), each a released hold over its gap (`_gaps`). A property
+        declared `stepped` is not held: its freeze is the emitter's split around
+        `suspension_spans`.
+
+        The plan: each suspending leaf of a frame or more that holds the node, unless the
+        node is read-only and the leaf is not its owner's (`_suspends`, the leaves
+        `suspension_spans` takes), freezes the followed properties (`_followed`; `z_index`
+        never) of that node that it does not write, unless an author's clip of the property
+        is not ordered against it, or the emitter declared it `live` for that leaf. Leaves
+        the tree does not order against one another are grouped (connected groups, after
+        the leaves above are dropped): one leaf's gap is its own interval; a group whose
+        leaves provably start together shares one gap from that start to the latest of
+        their ends (an interval the solve puts at the earliest it may); a group whose
+        starts the tree does not prove equal has no gap (the property follows its
+        expression meanwhile, a named difference)."""
         self.__dict__["_freeze_planned"] = True
         stepped = self.__dict__.get("_stepped", set())  # the emitter's split is their freeze (`stepped`)
         for (nid, prop), (n, holds) in self._freeze_plan().items():
@@ -893,63 +911,72 @@ class Compiler(PresenceMixin):
                                             site=items[0].site))
         self.current = None
 
-    def freeze_spans(self, node: Node, prop: str) -> list[tuple[tuple[Item, ...], T.Interval]]:
-        """The gaps over which the compile freezes `node.prop` (AD7: Manim suspends the
-        object's updaters while an animation plays on it), each with the suspending items
-        it freezes for: what `freeze_unwritten` holds, made by the same plan, so the two
-        cannot differ. For a property declared `stepped` it is what the freeze would have
-        held, which the emitter splits its step clip around. Empty for a property the
-        compile does not freeze. Asked from the end of `emit_leaves` on (the leaves' own
-        writers decide it), before or after the freeze has written its holds: the same
-        gap is the same interval each time it is asked. The leaves' writers are fixed once
-        it has been asked: the emitter writes its step clips outside them (`node.step`),
-        and a clip written through `change`, `tween` or `warp` after that is an internal
-        error (`_wrote`), so the gaps given and the holds written cannot part.
+    def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
+        """Where Manim's suspension holds `node`'s updaters still (AD7), clustered: each
+        span with the suspending items it stands for, in the order of `suspending`. What
+        the emitter splits a step clip of `node.prop` around (`stepped`), and, with `prop`
+        None, the step of an updater `node` carries that writes something else (another
+        object, or a value kept in Python).
 
-        The plan: each suspending leaf of a frame or more (`suspending`) freezes the
-        followed properties (`_followed`; `z_index` never) of the nodes it holds
-        (`suspended`) that it does not write, unless the node is read-only and the leaf
-        is not its owner's (`_foreign_to`), an author's clip of the property is not
-        ordered against it, or the emitter declared it `live` for that leaf. Leaves the
-        tree does not order against one another are grouped (connected groups, after the
-        leaves above are dropped): one leaf's gap is its own interval; a group whose
-        leaves provably start together shares one gap from that start to the latest of
-        their ends (an interval the solve puts at the earliest it may); a group whose
-        starts the tree does not prove equal has no gap (the property follows its
-        expression meanwhile, a named difference)."""
-        holds = self._freeze_plan().get((id(node), prop))
-        return [] if holds is None else list(self._gaps(node, prop, holds[1]))
+        The leaves: every suspending leaf of a frame or more whose suspension holds the
+        node (`suspenders`), the leaves that write the property included, unless the node
+        is read-only and the leaf is not its owner's (`_suspends`), less those the emitter
+        declared `live` for `node.prop` (with `prop` None, for any property of the node).
+        They are clustered by the freeze's own code (`_clusters`, `_gap`): one leaf's span
+        is its own interval; leaves the tree does not order against one another that
+        provably start together share one span from that start to the latest of their
+        ends; a cluster whose starts the tree does not prove equal has no span. The freeze
+        (`freeze_unwritten`) is the same leaves under its own filter (a followed property
+        the leaf does not write, `z_index` never), clustered by the same code.
+
+        Asked from `emit_leaves` on, once `live` is closed: it reads no writer, so any
+        hook after that may ask it. The same span is the same interval each time it is
+        asked; an interval of its own, not the freeze's (a stepped property has no hold)."""
+        if not self.__dict__.get("_leaves_emitting"):
+            raise RuntimeError("internal: suspension_spans is asked before `live` is closed (ask it from "
+                               "emit_leaves on: Animation.emit, Mobject._emit_updaters, Animation._check)")
+        ids = self._suspender_ids(node)
+        holds = [(a, iv) for a, iv in self.suspending if id(a) in ids and self._suspends(a, iv, node)
+                 and not self._is_live(node, prop, a)]
+        return list(self._clustered(("suspension", id(node), prop), holds))
+
+    def _suspends(self, item: Item, iv, node: Node) -> bool:
+        """Whether `item`, a suspending leaf over `iv` that holds `node` (`suspended`), takes
+        part in its suspension: an interval of a frame or more, and the node not read-only
+        unless the leaf writes as its owner (`_foreign_to`: its follow is the owner's to
+        hold). The leaves `suspension_spans` and the freeze both start from."""
+        return id(iv) not in self.brief and not self._foreign_to(node, item)
 
     def _gaps(self, node: Node, prop: str, holds: list):
-        """`freeze_spans`' gaps for one property's `[(item, interval)]`, one group at a time
-        (the freeze writes each hold before the next group's interval is made, as it did
-        before the plan was shared), each group's interval made once per compile and
-        property, as the freeze made one per property."""
+        """The freeze's gaps for one property's `[(item, interval)]` (`_clustered`), one
+        group at a time: the freeze writes each hold before the next group's interval is
+        made, as it did before the plan was shared; an interval per property."""
+        return self._clustered((id(node), prop), holds)
+
+    def _clustered(self, key: tuple, holds: list):
+        """`[(item, interval)]` in connected groups of leaves the tree does not order against
+        one another (`_clusters`), each with its interval (`_gap`), lazily, the interval made
+        once per compile for `key` and the group's leaves; a group with none is skipped."""
         made = self.__dict__.setdefault("_freeze_gaps", {})
         for cluster in _clusters(holds, lambda x, y: not self._ordered(x[0], y[0])):
-            key = (id(node), prop, *(id(item) for item, _ in cluster))
-            if key not in made:
-                made[key] = self._gap(cluster)
-            if made[key] is not None:
-                yield tuple(item for item, _ in cluster), made[key]
+            k = (*key, *(id(item) for item, _ in cluster))
+            if k not in made:
+                made[k] = self._gap(cluster)
+            if made[k] is not None:
+                yield tuple(item for item, _ in cluster), made[k]
 
     def _ordered(self, x: Item, y: Item) -> bool:
         return self._before(x, y) or self._before(y, x)
 
     def _freeze_plan(self) -> dict:
         """`(id(node), prop) -> (node, [(item, interval)])`: the suspending leaves that
-        freeze each followed property, in the order of `suspending` (`freeze_spans`)."""
-        if "suspending" not in self.__dict__:
-            raise RuntimeError("internal: the freeze is planned before the leaves' clips are written (ask "
-                               "freeze_spans from the end of emit_leaves on)")
-        self.__dict__["_freeze_asked"] = True  # the leaves' writers are fixed from here (`_wrote`)
+        freeze each followed property, in the order of `suspending` (`freeze_unwritten`).
+        Asked once the leaves' writers are all written, as the freeze is."""
         live = self.__dict__.get("_live", set())
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
-            if id(iv) in self.brief:
-                continue
             for n in self.suspended(item):
-                if self._foreign_to(n, item):  # a read-only node's follow is its owner's to hold
+                if not self._suspends(item, iv, n):  # brief, or a read-only node's follow (its owner's)
                     continue
                 for prop in _followed(n):
                     if prop == "z_index" or (live and self._is_live(n, prop, item)):
@@ -961,7 +988,7 @@ class Compiler(PresenceMixin):
         return plan
 
     def _gap(self, cluster: list):
-        """The interval one group of unordered suspending leaves freezes over (`freeze_spans`),
+        """The interval one group of unordered suspending leaves freezes over (`_clustered`),
         or None where their starts are not proved equal."""
         if len(cluster) == 1:
             return cluster[0][1]
@@ -1344,10 +1371,6 @@ class Compiler(PresenceMixin):
         along the scene's axes of a node another animation turns is a shear, which its
         transform cannot hold. A clip on a read-only handle's node by any item but its
         owner is refused here (`handle.read_only`)."""
-        if self.__dict__.get("_freeze_asked"):
-            raise RuntimeError(f"internal: {_name(node)}'s {prop} is written by {type(self.current).__name__} after "
-                               "the freeze was planned (freeze_spans): the leaves' writers are fixed by then; write "
-                               "the clip from emit_leaves, or outside the leaves' writers (node.step)")
         self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
