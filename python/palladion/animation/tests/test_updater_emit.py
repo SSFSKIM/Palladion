@@ -449,7 +449,8 @@ def test_an_updater_on_a_replaced_source_after_its_play_is_refused_and_the_remed
 def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspending, monkeypatch):
     """V3's `Compiler.live(node, prop, item)` drops the play's own clip of the property: an
     absolute write through the argument overrides it in Manim, an increment adds to it
-    (refused, not declared)."""
+    (refused, not declared). The carrier's form (`prop` None) is declared for every live
+    play on it: its updaters run through the play's copies."""
     from palladion.timeline import compile as K
 
     told = []
@@ -458,11 +459,24 @@ def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspen
     d = dot("d")
     s, a = _fading(d)
     s.to_wire()
-    assert told == []
+    assert told == [(d.node, None, a)]
+    told.clear()
     e = dot("e")
     s, a = _fading(e, lambda m: m.set_x(1.0))
     s.to_wire()
-    assert told == [(e.node, "translation", a)]
+    assert told == [(e.node, "translation", a), (e.node, None, a)]
+    told.clear()
+    f = dot("f")
+    f.add_updater(mover())
+    scene(f, timeline=Sequential(AnimationGroup(Indicate(f)))).to_wire()
+    assert told == []
+
+
+@pending("suspension_spans")
+def test_a_carriers_split_of_another_objects_write_through_the_seam(classing):
+    e, inc = dot("e"), dot("inc", (0.0, -1.0, 0.0))
+    e.add_updater(lambda m, dt: inc.shift(C.RIGHT * dt))
+    scene(e, inc, timeline=Sequential(Wait(0.5), AnimationGroup(Indicate(e)), Wait(0.5))).to_wire()
 
 
 @pending("live", "the animation's own change of what the updater sets through its argument does not show (AD7)")

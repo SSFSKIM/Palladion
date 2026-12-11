@@ -206,11 +206,14 @@ def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
 
 
 def _declare_live(compiler, item, node, prop) -> None:
-    """Tells the compile that the updater sets `node`'s `prop` outright through its argument
-    while live copies of `item` play: its own change there does not show (V3's
-    `Compiler.live(node, prop, item)`). Declared for an absolute write only: Manim adds an
-    increment to the play's change, which is refused (`_check_writers`). Without that read
-    the clash shows only once the animations' clips are written (`_live_rule`)."""
+    """V3's `Compiler.live(node, prop, item)`, asked in the plan phase. With `prop`: the
+    updater sets `node`'s `prop` outright through its argument while live copies of `item`
+    play, so the play's own change there does not show; declared for an absolute write
+    only (Manim adds an increment to the play's change, which is refused,
+    `_check_writers`), and without the read the clash shows only once the animations'
+    clips are written (`_live_rule`). With `prop` None: `node` carries updaters that run
+    through `item`'s live copies, so its suspension spans for the carrier
+    (`suspension_spans(node, None)`) leave `item` out."""
     read = getattr(compiler, "live", None)
     if read is not None:
         read(node, prop, item)
@@ -1485,6 +1488,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             for it, _ in live:
                 _declare_live(compiler, it, w.node, w.prop)
         out.append(_Planned(w, h, s0, s1, rank, fns, splits, live, mine))
+    for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
+        _declare_live(compiler, it, h.node, None)
 
 
 def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
@@ -1493,17 +1498,14 @@ def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
     of items clustered together and its interval) that meet a suspension splitting this
     write (`_Planned.splits`: an increment through the argument under live copies steps
     through them). Any other write (another object's, a value kept in Python) stops while
-    the updater does, over the frozen plays on the object as `suspenders` gives them."""
+    the updater does: over the carrier's suspension spans (`suspension_spans(node, None)`),
+    which leave out the plays declared live for it."""
     if not pw.splits:
         return []
     w = pw.write
     if not pw.mine:
-        # INTERIM (C3, 2026-12-11): one span per suspension, not the freeze's clustering. Replaced by
-        # V3's read of the carrier's clustered spans (a carrier-live declaration with
-        # `suspension_spans(node)`); gone before
-        # head 1's review.
-        return sorted(((_Pt(g, "start", giv), _Pt(g, "end", giv), (g,)) for g, giv in pw.splits),
-                      key=functools.cmp_to_key(lambda p, q: -1 if clock.le(p[1], q[0]) else 1))
+        return [(_Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv), items)
+                for items, iv in suspension_spans(compiler, pw.h.node, None)]
     out = []
     for items, iv in suspension_spans(compiler, w.node, w.prop):
         a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
