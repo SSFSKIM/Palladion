@@ -1496,6 +1496,9 @@ def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
         return []
     w = pw.write
     if not pw.mine:
+        # INTERIM (C3, 2026-12-11): one span per suspension, not the freeze's clustering. Replaced by
+        # V3's read of the carrier's clustered spans (asked with the `freeze_spans` fix); gone before
+        # head 1's review.
         return sorted(((_Pt(g, "start", giv), _Pt(g, "end", giv), (g,)) for g, giv in pw.splits),
                       key=functools.cmp_to_key(lambda p, q: -1 if clock.le(p[1], q[0]) else 1))
     out = []
