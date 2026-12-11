@@ -30,10 +30,12 @@ else
 fi
 # Up to 300 s: the untimed pass just before leaves the one-minute load near the core count (28 on the L4), and it
 # decays by e every minute.
+# Linux: also no other process on the GPU (nvidia-smi's compute processes empty) before the rows start.
+gpuapps() { command -v nvidia-smi >/dev/null && nvidia-smi --query-compute-apps=pid,name --format=csv,noheader | tr '\n' ';' || true; }
 for i in $(seq 31); do
-  l=$(load1)
-  awk -v l="$l" 'BEGIN{exit !(l <= 3)}' && break
-  [[ $i == 31 ]] && { echo "percore_timed.sh: one-minute load $l stayed above 3 for 300 s; not starting" >&2; exit 75; }
+  l=$(load1); a=$(gpuapps)
+  awk -v l="$l" 'BEGIN{exit !(l <= 3)}' && [[ -z "$a" ]] && break
+  [[ $i == 31 ]] && { echo "percore_timed.sh: after 300 s the one-minute load is $l and the GPU's other processes are '$a'; not starting" >&2; exit 75; }
   sleep 10
 done
 skip=build/pgl-scratch/percore/identity.jsonl
