@@ -1,5 +1,7 @@
 # Below the package: a clean-sheet design for the highest speed ceiling
 
+> **Parent:** `docs/doperpowers/specs/2026-12-05-phase1-studio-visual-core.md`, child `C12`, `parent-pin: <the Phase 1 spec's commit that first carries this child's section> (sha256:<hash of that section as this document received it>)`. **Level name:** the second foundation. **Consumes:** `C1`'s landed children (`K0`–`K9`) as the present path, which is the oracle and the baseline; the findings of spikes A to D (`docs/doperpowers/ledgers/2026-12-10-archrev-*-findings.md`). Children dispatch per their grain hint, each carrying its section as its spec; every child artifact (plan, ledger, PR or ticket) opens by citing this document (path + child id + parent pin).
+
 **Status:** draft v4, 2026-12-11 (v3 plus the measured results of spike C, frame values; spike B, the GPU layer; spike A, native 2D, with one candidate reopened on the owner's question; and spike D, encoding; three critic rounds are folded in and listed in section 11; the owner's ruling on package shaders is in 4.11). **Direction approved by the owner, 2026-12-11 at about 17:58Z** ("Approve"; section 9, items 1, 2 and 7; asked 17:56Z), with 2D's identities (item 5) left open for a separate ruling. Written by the session "architecture-revise" (a fork of the Phase 1 design session). Four spikes measure its open claims; all four have reported and changed it. Spike A's reopened candidate has reported on the L4; its speed on Metal, its reuse and its CPU executor are still open. Section 4.13 (what Phase 2 needs) was added on the owner's question of 2026-12-11.
 
 **Ruling it answers (owner, 2026-12-10).** The RHI was shaped like WebGPU and then extended, where the aim had been the highest native ceiling. Redesign from a clean sheet, from Metal 4 and Vulkan as they are, before more is built on the present shape. Scope chosen: everything below the closed `ScenePackage`. How much existing work is reopened "is not reason to hold back". Engineering capacity is assumed unlimited.
@@ -446,6 +448,8 @@ One root term changes as well: `palladiond` is defined with a serialized job que
 
 ## 10. Sequence after approval (coarse)
 
+Sections 14 (the children `N1`–`N7`) and 16 (their ordering) replace this coarse sequence; it stays as the reasoning they were cut from.
+
 0. **Before any of it, on today's code** (the critic's second round): knock-out runs of the existing `encode` job on real scenes on both machines (a null sink for the render ceiling; one frame re-sent for the encoder ceiling through the real hand-off; dispatches skipped for the CPU ceiling per stage; one recorded frame replayed for the GPU ceiling with composite and conversion). K daemon processes on disjoint frame lists as a lower bound on what parallel frame production buys. The share of changed frames whose geometry part is unchanged, counted from snapshot dumps. Coverage reuse and the fused resolve as measurement prototypes on the present Tier 0, so that spike A has the baseline it is judged against. These test section 5's bounds directly and were run inside spikes A to D (the knock-outs are in section 2, the fused resolve in 4.5 and 4.7, the share count in 4.4; the K-process rows are spike D's).
 
 1. The frame graph (4.12): the logical graph, product types, the lowering to an execution plan with reuse and conditioned fusion and an unfused oracle, with the graphs the ceiling needs as its first instances (fused 2D output, frames in flight in parallel, the 3D frame); and, from them, the GPU layer on both backends, beside `cpp/rhi/`, with the conformance battery carried over and extended (many recording threads, pack sizes, forced eviction).
@@ -499,3 +503,278 @@ The critic's closing line on v2: "Nothing else in v2 would change the design."
 | Fix now only the domains, the conversions and stages 1, 6, 7; stages 3 and 5 are premature | Adopted |
 
 Verified in code: `tier1.cpp:1546-1556` (bands double on overflow), `device_mtl.mm:1553` (`MTLMathModeSafe`), `gpu_resolve.h:33-48` (`Y5` is binary16). No further critic round is planned on 4.12: what remains open belongs to the owner, `C2`, `C5` and Phase 2.
+
+---
+
+**The cut below (sections 12 to 20) awaits the owner's approval; the design above it was approved on 2026-12-11.**
+
+## 12. Purpose and parent-level acceptance
+
+**Purpose.** Build sections 4.1 to 4.13 beside the present renderer, prove them against it, move the engine onto them, and remove what they replace, so that the Phase 1 children not yet built are built once, on the forms the engine keeps and Phase 1 freezes.
+
+**Parent-level acceptance.** All seven hold on the gate's two hosts, the mini (Metal 4) and the L4 (Vulkan), because GPU work that can hang is kept off the MacBook. The MacBook is used for one thing only: showing that a master render yields to its load guard (`NA5`). The speed-ceiling machine's rows are `C11`'s. No figure below is a pass/fail bar (`P1-D8`); each is reported.
+
+1. **NA1 — The same pictures.** Every job of `premerge` passes with the engine on the new path: `C1`'s jobs, the cross-backend member that compares every frame of every supported scene between Metal and Vulkan, `C3`'s parity jobs and `C6`'s `materializer-engine` among them.
+   - **Against the present path, as `B16` words it.** Where the arithmetic is unchanged, identity with the present path on the same host is the check: colour, `b_s`, and the entity buffer on request. Where a mechanism changes, the registered `FD15` row is the contract, and the change is registered before its run. A faster form that moves a bit inside a registered tolerance does not fail this item.
+   - **Between the backends.** Metal and Vulkan agree on every fixture within `FD15` on the new path, as `G3` and `A3` require of the present one.
+   - **The clips the owner accepted.** If the 2D function changes (section 9, item 5), `G7`'s three clips are rendered again and compared with the accepted renders by root `I5`'s perceptual comparison. The owner is shown only what it flags.
+2. **NA2 — Purity.** A frame's bytes are the same in any production order, with any number of workers, any number of frames in flight, any frames per submission, with caches cold, warm or evicted by force, and under any memory budget that lets the frame complete. A standing test sweeps each of these. The caches swept are the ones this child builds (resident memory, generator memos, shared derived products, kept coverage) and the frame cache as it stands; bounding and evicting the frame cache stays `C7`'s.
+3. **NA3 — Keys.** The key's contract holds on the new keys:
+   - `G6`'s two properties: equal frame keys over a hold; a beat shifted by whole frames keeps its keys and re-renders nothing from a warm cache.
+   - The key half of `A2`'s two incremental-render fixtures: one frame inserted and deleted early re-keys nothing after the edited chunk; an edit that makes the solve change later durations re-keys exactly the frames it changes.
+   - The edits spike C tested: a colour, a position, a late animation on a constant node, ranks renumbered without reordering, a constant plot made time-dependent.
+   - The self-check mode (full evaluation against the frame description) passes on every supported example.
+4. **NA4 — The ceiling, measured on the implementation.** Every row of section 5 is retaken, timed, on the implementation and not on a spike's harness, beside `C1`'s recomposition rows as the baseline, and recorded in `perf/` by `C11`'s one command. A row below its spike figure is explained.
+5. **NA5 — Jobs.** The daemon runs several jobs, and several shards of one job, at once on one device.
+   - **Order, not a clock.** While a master render runs, the scheduler admits an edit-loop job's work before it admits any further master frame. The test counts admissions; the latency is measured and reported on the mini, the L4 and the MacBook under its load guard. The MacBook's latency row runs only code that has first passed `N2`'s battery and `N4`'s frame loop on the mini.
+   - **Recovery.** A typesetting hang during a master render ends with the daemon restarted, its on-disk caches intact, the next job served (Phase 1's `A5`), and the render resumed by its client from what was durable: frames in the cache by render key and encoded chunks.
+6. **NA6 — One path.** `cpp/rhi/` and the old frame path are removed, after the preset and variant registry has moved out of `cpp/rhi/` (`NX8`). The full evaluation path stays as the self-check oracle. No production file includes the old interface.
+7. **NA7 — Phase 2 is not blocked.** The four rules of 4.13 are stated in the layer's and the material extension point's interface documents, and each has a test that fails if it is broken: a frame split over many submissions gives the same bytes; a resource evicted and loaded again gives the same bytes; no long-lived data holds a GPU address; a material compiles into a compute kernel with its footprint passed in.
+
+## 13. What in the design binds the children
+
+Everything in section 4 is advisory unless listed here. Each binding item names the reason only the joint view could settle it.
+
+| Id | Binding decision | Section | Why it binds |
+|---|---|---|---|
+| `B1` | The frame key is a function of the frame's logical content by value: one leaf per active draw, sections in resolved paint order, the logical graph's Merkle hash. Engine bookkeeping (what is resident, how reuse is grouped, bands, packs, the preset) never enters the frame key. Entity ids never enter it either, as today. | 4.4, 4.12 | every cache, the chunk store, `C6`'s pins and `X4` rest on it |
+| `B2` | The frame description is, logically, today's flat snapshot, canonical by value. The full evaluation path stays as the standing oracle. | 4.3, 4.4 | the renderer reads by reference while the key hashes content; only the oracle catches a stale reference |
+| `B3` | Generated geometry: it counts in the key by the hash of its output; it arrives in local float32 and goes through the same transform implementation as resident geometry; every draw's transform reaches the GPU in anchor form with the property `K5.d` set (0.05 px for zoom × distance up to 10⁹). | 4.3 | exact abutment and deep zoom are properties across resident and generated shapes |
+| `B4` | The layer's three carried rules: a pass declares what it touches and the backend derives all synchronisation; submission never blocks and completion is per serial; the encoder hand-off states who holds a surface when. | 3, 4.6 | every pass of every child is written against them |
+| `B5` | The four ownership classes and pins: resident, frame-local, shared derived (one producer, immutable after its serial, single flight, a fault invalidates consumers), encoder surfaces; a range is pinned at lookup and released at its reader's completion. | 4.6 | cross-frame safety is by construction only if every child uses the classes |
+| `B6` | Long-lived data refers to a GPU resource by table index only; a GPU address appears only in per-frame data the plan writes; a package shader never receives a pointer. | 4.6, 4.11, 4.13 | owner's ruling (2026-12-11); eviction and partial loading depend on every child keeping it |
+| `B7` | One binding path on every executor (the L4, the Vulkan-on-Metal pre-flight, a CPU Vulkan driver). A newer mechanism enters only if it measures a gain and every executor has it. | 4.6 | the pre-flight and CPU executors are evidence only while they run production's path |
+| `B8` | GPU-sized work is deterministic: sized by count and prefix sum, or consumed order-insensitively, or sorted by a total key. | 4.6 | same-host bit identity (root `I6`) |
+| `B9` | Two graphs: the logical product graph carries types, key and reuse; the execution plan is a function of the graph's shape, the resolved preset and the device class and of nothing else. | 4.12 | cached equals uncached (root `I4`) fails if the plan can see cache state |
+| `B10` | Fusion's four conditions, with the unfused mode as a standing oracle held to bit identity per device, and contraction pinned off wherever identity between two forms is claimed. | 4.12 | the same |
+| `B11` | Product types and the conversion list are `I4`'s rules and the only conversions; stage 3's restricted form; stages 1, 6 and 7 fixed. | 4.12 | root `X5`; several children add nodes |
+| `B12` | A frame may span many submissions; its completion is an event of the plan; how its work is split never changes its bytes; a stopping rule is in the preset and never in wall time. | 4.13 | owner's ruling (2026-12-11); the scheduler and every long pass depend on it |
+| `B13` | What a frame reads is a function of the frame alone; a part not in memory makes the frame wait or continue after a load, never render differently. | 4.13 | owner's ruling (2026-12-11); frame purity |
+| `B14` | A material is a function of a surface-point record with an explicit footprint. | 4.13 | owner's ruling (2026-12-11); Phase 1 packages must path-trace unchanged |
+| `B15` | Package shaders are raw Slang compiled by the builder with the pinned compiler, carried in the package as a resource, and pass the five-part checker before a package is written. | 4.11 | owner's rulings (2026-12-10); root `I2` and `X1` (the closed package) |
+| `B16` | The new path is built beside the old one and nothing is switched over on trust: identical frames on the same host wherever the arithmetic is unchanged, a tolerance registered before the run wherever a mechanism changes. | 4.1 | it is how every child's acceptance is checked; root `I6` makes the tolerance the contract and identity a regression check |
+| `B17` | Priority classes and budgets: a master render yields to the edit loop and to the MacBook's load guard; frames in flight are budgeted from memory before recording. | 4.5 | the machines are shared; one child's scheduler serves every job |
+| `B18` | The encoder setting the owner ruled is carried unchanged: on the mini, VideoToolbox speed priority with quality 0.9 for every hardware session, real-time mode off; on the L4, NVENC at P1. `K7.b` builds it on the present tree, and no child here rebuilds or retunes it. | 4.9, 9 | owner's ruling (2026-12-11) |
+
+Named advisory items a reader might take as binding: arena layout and upload routes by size; frames per submission; where a frame target's memory lives; descriptor indexing against heaps (subject to `B7`); the generator memo's structure; constant frame rate with constructed repeats (4.9's recommendation, `C7`'s to confirm); the two compiled forms of a pointwise package kernel; the stored coverage form's layout (its rules are `N5`'s inheritance); the defaults of section 9, items 6(c) and 6(d), which a child may overturn with evidence.
+
+**Delegated unknowns.**
+
+| Unknown | Who answers it, and by when |
+|---|---|
+| Which identities 2D keeps (section 9, item 5), and so which 2D function `N5` builds | spike A (timed rows, the mixed row, Metal), then the owner; before `N5` dispatches |
+| The integer 2D function's speed on Metal (first run 4 to 12 times over target) | spike A; before the owner's ruling |
+| The scope of the inside-pixel correlation (section 9, item 6a) | the owner, before Phase 1's recomposition, because `X5` freezes there; asked when `N5`'s figures make it concrete |
+| The denoiser rule; the algebra of the backdrop triple at a translucent pixel | Phase 2, with the owner |
+| What a node that moves or spreads pixels does to the entity-id buffer (`X4`; 4.12) | `N3`, before `N6` lets a package node move pixels |
+| Whether a group's edge that abuts a draw outside the group has to stay free of conflation, and at what cost (4.7) | `N5` states the cost; `C2` decides at its dispatch |
+| The layer's 3D speed and its render pipelines on Vulkan (spike B built compute only) | `N2`, `N4` |
+| A CPU Vulkan executor with guard regions; the Vulkan-on-Metal driver's GPU path | `N2` |
+| About 4,000 minor page faults a frame in spike B's heavy rows | `N4` |
+| Thread scaling of generated geometry with a per-worker memo | `N1` |
+| Skip pictures in browsers, on Android, under NVDEC and after an upload | `C7` |
+
+## 14. Children
+
+Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks. Those `N1` and `N2` name are on trunk (spec 513), so neither edge delays a dispatch. `N4` ports what is on trunk when it starts, which includes the correctness fixes still landing under the owner's split (`K8.s`, `K5.d`, #277, #241, #257). Proposed paths and gate jobs are in section 15.
+
+#### N1: Frame Values — Resident Scene, Frame Description, Keys — `plan`
+
+- **Purpose:** Replace the per-frame rebuild of everything with the resident scene, the frame program, generators and the by-value key (4.2 to 4.4), on the CPU, with production's snapshot as the oracle.
+- **Acceptance:**
+  - **Same draws:** on every supported example and every `C1` fixture, at 1 and 8 shutter steps, in order, shuffled and at random access, the frame description equals production's snapshot byte for byte, and equal-key classes match production's in both directions.
+  - **Keys:** the fixtures of `NA3` pass.
+  - **Opening:** opening is incremental by content hash and lazy. The gate is a count: a contact sheet of twelve frames realizes only the resources those frames reference. Opening times are reported beside today's on every example.
+  - **Generators:** generators run in the worker threads with a memo that is per worker or lock-free on reads (spike C's shared table stopped scaling at 4 to 8 threads); a generator's output is the same bytes from any worker in any order.
+  - **Reads:** a value that reads another node varies only when the value it reads varies, and a frame with one varying shutter step does not copy the scene per step. The tests on `origin`'s branch `c3/v1-read-varies` pass.
+  - **Reference fixtures:** `K4`'s closed-form fixtures enter the new path as hand-built frame descriptions, with no package, so `G5`'s runner can be retaken on the new path.
+  - **Carried from trunk:** the float64 inline form of `K5.d` with `B3`'s property, and the step clip's sample read (schema 27).
+  - Timed on the L4 and the mini beside production: the rows of spike C's verdict, retaken on the implementation, and thread scaling from 1 to every core on scenes with and without generated geometry.
+- **Edges:** `blocked-by: C1` (`K1`'s evaluation and keys, `K4`'s closed-form runner, `K9.a`'s `keys`); `blocks: N3, N4`.
+- **Contracts:** `NX1`, `NX2`; root `I2`, `I3`.
+- **Design inheritance:** 4.2, 4.3, 4.4, 4.10; `B1`, `B2`, `B3`, `B13`. Advisory: spike C's model and findings (per-worker state for varying nodes only; one flat hashing pass; the anchor as a snapped per-draw value; carrying a camera or group value by reference recommended against). From `C3` (2026-12-11, evidence to absorb): trunk counts any value that reads a tracked value as varying at every instant, and a frame with one varying step copies the whole scene per step. Its rows (`C3` composite, Deferred; `palladion-cpu`, loaded): `foundation_seams` with its plot reading a tracker tweened only at the end, 8 steps, reruns 1,696 frames where 372 would, at 154 µs against 52 µs a frame; a still `W-math` of about 2,400 nodes with one square reading such a tracker takes 7.8 ms against 0.74 ms for a frame's 8 steps; a frame with nothing to rerun costs the same at 8 steps as at 1. The tests were written first, with a timing harness and no engine change, on `origin`'s branch `c3/v1-read-varies` at its sha (pushed to `origin` as a tests-only branch at the Phase 1 writer's request; sha to be filled when pushed), in `cpp/eval/tests/read_varies_test.cpp`. Same family, not started: reusing a plot's last sampling when the values it reads are unchanged (a generator memo keyed by values gives this, 4.3 rule 1); the support read's new read channels; `point_frames` in `reads.cpp` as an open list.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (the cut awaits the owner's approval)`.
+
+#### N2: The GPU Layer — Both Backends and Its Battery — `plan`
+
+- **Purpose:** The layer of 4.6 on Metal 4 and Vulkan, beside `cpp/rhi/`, with a conformance battery that proves its rules, so that every pass after it is written once against the forms the engine keeps.
+- **Acceptance:**
+  - **Battery:** it passes on the mini, the L4, the Vulkan-on-Metal pre-flight and a CPU Vulkan executor. Derived barriers equal the conservative oracle bit for bit over randomised pass graphs, recorded on one thread and on many. Negative controls change results, and are written to the rule that keeps a control from hanging an Apple GPU. Guard regions catch a read past a range on the CPU executor.
+  - **Zero errors, kept:** every GPU job runs under the backend's validation and fails on a non-zero backend error count, with the shader-access tracking and its positive control, as `C1` binds today (C1 doc 124). Validation is silent for a shader's access by address or through the table, so identity against the oracle is the proof there; the rule still catches everything else.
+  - **Errors per submission:** a backend error or a fault is counted against the submission it belongs to and delivered with that submission's completion, never only at a job's end, so the frame loop can stop a job's output at once (`N4`). A faulted submission's consumers are invalidated.
+  - **Interface gaps closed:** "after everything submitted before"; a stream ring's close; a frame slot that adopts growing regions; pins released at completion; a list that is dropped unsubmitted.
+  - **Pipelines:** render pipelines exist on both backends (spike B built compute only), with indirect draw and dispatch.
+  - **Phase 2's rules:** `B6` and `B12` each have a battery test: a resource moved or evicted between frames changes no result; a frame's work split over many submissions gives the same bytes.
+  - **Budget:** memory has a budget; frames in flight are admitted from it before recording, and no admitted frame fails at submission.
+  - **Encoder surfaces:** the encoder-surface class hands a frame to VideoToolbox and to NVENC with no CPU copy, with the ownership rule `Y11` states today.
+  - **Device class:** the layer reports the device class the plan lowers by (`NX8`).
+  - The rows of 4.5's table that belong to the layer alone (nouns, mapped writes, uploads by size) are retaken and reported.
+- **Edges:** `blocked-by: C1` (`K0`'s build and gate; `K2.a`–`K2.d`'s interface, battery and generator, which it starts from); `blocks: N3, N4, N5, N6, C5, C7, C9`.
+- **Contracts:** `NX3`, `NX4`, `NX5`, `NX8`; root `I6`.
+- **Design inheritance:** 4.6, 4.13; `B4`–`B8`, `B12`, `B13`, `B16`. Advisory: spike B's harness and findings (uploads by size; frame-target placement per backend; packing off by default; Metal's barrier at every encoder after a list's first).
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (the cut awaits the owner's approval)`.
+
+#### N3: The Frame Graph and the Execution Plan — `plan`
+
+- **Purpose:** The logical product graph with its types and key, and the lowering to an execution plan with reuse, conditioned fusion and an unfused oracle (4.12), so that every engine pass and every later insertion is a node.
+- **Acceptance:**
+  - **Types:** a graph that breaks a type or conversion rule does not build; the checks are `I4`'s list. The 3D pass's buffers for the composite (`Y10` today) are a typed product.
+  - **Key:** the frame key is the logical graph's Merkle hash and passes `N1`'s key tests on today's node kinds. A node at its identity is absent from the graph, so frames that differ only in such a node share a key where production's snapshot gives them two; that is the one place the "both directions" test of `N1` is relaxed, and it is stated per node kind.
+  - **Plan:** the plan is a function of shape, resolved preset and device class only: the same frame planned with caches cold and warm gives the same plan.
+  - **Preset and variants:** the resolved preset, how a pass's implementations register, and where the device class enters the render key are defined here and moved out of `cpp/rhi/` (`NX8`) with `C1`'s leave while `C1` is live, with `FD8`'s rule kept: resolved variant ids are in the preset key and output-neutral tuning fields are outside it.
+  - **Fusion:** fused equals unfused, bit for bit, on each device, for the first instances (the fused 2D output; the 3D frame), with contraction pinned.
+  - **Reuse:** reuse by node hash (an unchanged layer, the static view, equal shutter steps, a run of identical frames) gives the same bytes as rendering again, with and without the cache.
+  - **Insertion:** stages 1, 6 and 7 accept a node; a product read from another frame at a stated offset keys and renders correctly at a shard boundary.
+  - **Entity buffer:** the entity buffer is a product rendered on request; what a node that moves or spreads pixels does to it is defined in the node interface before `N6` admits such a package node.
+  - The cost of planning a frame, cold and from the memo, is reported.
+- **Edges:** `blocked-by: N1, N2; C1` (`K1.a`'s preset tables and `K2.c`'s resolution, which it takes over); `blocks: N4, N5, N6, C4, C9`.
+- **Contracts:** `NX2`, `NX4`, `NX6`, `NX8`; root `I3`, `I4`, `I6`.
+- **Design inheritance:** 4.12; `B1`, `B9`, `B10`, `B11`. Advisory: the insertion-stage table's "named, not fixed" rows; the product disk cache.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by N1, N2)`. Its residue (the node interface, the type checks, the preset's form) can be grilled while they run.
+
+#### N4: Frame Production — Workers, Scheduler, and the Present Passes Ported — `decomposing`
+
+- **Purpose:** Workers per core, frames in flight, completion and readback off the producing threads, the job scheduler with priority classes (4.5), and the present passes ported so that today's scenes render and encode through the new path with today's bytes.
+- **Acceptance (coarse; its own cut refines it):**
+  - **Ported passes:** the Tier 0 resolve as it is, Tier 1, the expression kernels, the composite and the conversion to the encoder's format. `Y7`'s operation table, tape format and kernel ABI (`abi.h`) are kept as they are; only the recording against the old interface is rewritten.
+  - **Ported output:** the four sink classes of `Y11` (`NvencSink` in `nvenc_sink.cpp`, `VtSink` in `vt_sink.mm`, and `ReadbackSink` and `FfmpegSink` in `readback.cpp`) and the `encode-check` gate with its negative controls, one session, today's bytes. `C7` then builds on a path that already encodes.
+  - **Same pictures:** `NA1` for everything except a changed 2D function; `NA2`.
+  - **Jobs:** `NA5`, under `NX7`.
+  - **Errors stop output:** a counted backend error stops the job's output at once: no frame of that job reaches an encoder or a raw file after the error is counted. Today the daemon fails a job only at its end, and frames keep going to the encoder and to raw files meanwhile, though nothing is cached, published or named in a manifest (issue #2, comment 7630233983, relayed 2026-12-11). This is 4.5's rule made a test: a frame is handed to an encoder only after its submission completed without a fault, an overflow or a counted error.
+  - **Commands kept:** `palladion keys` and `palladion frame` keep their output format (ledger 76); key values change once at the cut-over, every cached frame and chunk misses once, and `C6`'s pins fall back to re-render and compare without spending.
+  - The rows of 4.5's table and section 5's heavy rows are retaken on the implementation, and the 3D frame's rate on the new layer is reported for the first time.
+- **Edges:** `blocked-by: N1, N2, N3; C1` (`K5`, `K6`, `K7`, `K8`, `K9`: the passes, sinks and jobs it ports); `blocks: N5, N7, C4, C5, C7, C11`.
+- **Contracts:** `NX1`, `NX4`, `NX5`, `NX7`; root `I3`, `I4`, `I5`.
+- **Design inheritance:** 4.5, 4.8, 4.9 (the hand-off only), 4.10; `B12`, `B16`, `B17`, `B18`. Its cut separates at least the pipeline and scheduler from the 3D port, and puts the 3D port early, because 3D on this layer is unmeasured and `C5` is designed on it.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by N1, N2, N3)`.
+
+#### N5: The 2D Function on the New Foundation — `decomposing`
+
+- **Purpose:** 2D at its ceiling (4.7): the fused output, coverage kept across frames, and the builder the owner's identity ruling selects (production's function restructured on the CPU, or the integer 2D function with a CPU executor and a GPU executor that join at per-tile coverage), then the resolve.
+- **Acceptance (coarse; its own cut refines it once the owner has ruled):**
+  - **Properties:** the visual properties of `FD15` and the Tier 0 fixtures; same-host identity from run to run.
+  - **Rows kept whatever is ruled:** `FD15`'s two cross-backend rows are registered already and are not what item 5 asks: 2D-only pixels within 1 code between the backends, and equal `b_s` and entity hashes between the two hosts. The integer function is expected to meet both exactly.
+  - **Identities as ruled:** identity between the CPU and GPU executors and between Metal and Vulkan, if the owner keeps them, is shown by byte comparison of each tile's canonical record and of the output.
+  - **Entity buffer:** the fused output still yields the entity buffer on request, equal to the present path's.
+  - **Kept coverage:** reuse never changes bytes: a frame composited from kept records equals the frame rendered directly; a standing mode recomputes every kept tile and compares; the reference is any completed frame the plan names, never "the previous frame".
+  - **Groups:** what a clip and an isolated group cost, and what it costs to keep a group's edge free of conflation where it abuts a draw outside the group, are stated before `C2` builds on it.
+  - Section 5's 2D rows are retaken; `S1`'s 4K `W-illus` margins, which `C2` was to repeat "on production Tier 0" (spec 293), are repeated on this function when `C2`'s layers and filters exist.
+- **Edges:** `blocked-by: N2, N3, N4`; waits for the owner's ruling on section 9, item 5; `blocks: N7, C2`.
+- **Contracts:** `NX6`; root `I4`, `I6`.
+- **Design inheritance:** 4.7; `B8`, `B10`, `B16`; spike A's findings when it closes. Advisory, from spike A (2026-12-11, untimed unless marked): the integer function on the L4 is level with the CPU path on `W-math` at 1080p and 1.5 to 1.9 times faster elsewhere (timed); its CPU executor equals it byte for byte and costs 19% less to 11% more than the restructured production builder on one core; the composite is the one step dear on a core and cheap on a GPU, so the executors join at coverage; the stored per-tile record, its value-only tile key and the rules the design holds it to are in 4.7. If production's function stays, the strip format's 16-bit paint index and whether it widens (spec 296) come here with `C11`; if the integer function is chosen there is no strip record, and this child states the limit on visible draws.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by N2, N3, N4; waits for the owner's ruling)`.
+
+#### N6: Package Shaders — `plan`
+
+- **Purpose:** A package carries compiled Slang (4.11): the resource kind, the builder's compile with the pinned compiler, the five-part checker, the daemon's load with pipelines warmed at open, and the two compiled forms of a pointwise kernel.
+- **Acceptance (coarse):**
+  - **Build and refusal:** a package with a paint and a whole-frame effect written in Slang builds, and the checker refuses a package for each of its five classes of fault, with a diagnostic that names the source line.
+  - **Same pictures:** it renders within the registered tolerance on both backends and never receives a pointer (`B6`); emitted arithmetic is marked no-contraction (#261).
+  - **Extension points:** the points for stages 1 and 6 exist. `C2` adds the paint and filter points, `C4` the look hook, `C5` the material point with `B14`'s signature.
+  - Compile time in the build and pipeline warm-up at open are reported.
+- **Edges:** `blocked-by: N2, N3`; needs the schema owner (the new resource kind), `C3` (the SDK's extension points), and changes in `K9`'s builder paths, `K2`'s shader toolchain and `K0`'s dependency lock, each through `C1` while it is live, then as the ledger's shared-files table says; `blocks: N7, C2, C4, C5`.
+- **Contracts:** `NX6`; root `I2`, `I5`, `I6`; `X1`.
+- **Design inheritance:** 4.11, 4.12 (what generality costs); `B6`, `B14`, `B15`. This child is above the package in part (the resource kind, the builder, the SDK) and is the one exception to "above the package is out of scope" (section 19).
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by N2, N3)`.
+
+#### N7: Cut-Over and Removal — `plan`
+
+- **Purpose:** Move every production caller onto the new path, retake the gates, remove `cpp/rhi/` and the old frame path.
+- **Acceptance:**
+  - **Gates:** `NA1`, `NA4`, `NA6`, `NA7`; the properties of `G3`–`G6` retaken on the new path beside `C1`'s recomposition rows (`G3`'s by `N2`'s battery, `G4`'s with the ported `encode-check`, `G5`'s on `N1`'s hand-built frame descriptions, `G6`'s on the new keys).
+  - **Removal:** the preset and variant registry is out of `cpp/rhi/` before the directory goes; `FrameSnapshot` and the full evaluation path stay as the self-check oracle.
+  - The final rows of section 5 are recorded in `perf/`.
+- **Edges:** `blocked-by: N4, N5, N6`; closes after `C1`'s recomposition; `blocks: —`.
+- **Contracts:** all of `NX1`–`NX8`.
+- **Design inheritance:** 4.1 (principle 5), section 10 step 6; `B2`, `B16`.
+- **Required:** required for parent acceptance.
+- **Status:** `not-dispatched (blocked-by N4, N5, N6)`.
+
+The output stage (4.9) is not a child here. Its hand-off is `N2`'s and `N4`'s; its sessions, repeats and chunks are `C7`'s (Part II).
+
+## 15. Cross-child contracts, paths and gate jobs
+
+| Id | Contract | Owner | Binds | What it replaces or amends |
+|---|---|---|---|---|
+| `NX1` | The frame description: its records, sections, canonical-by-value rules, and the pin a worker holds on what it references. | `N1` | `N3`, `N4`, `C2`, `C4`, `C5` | `Y3`'s `FrameSnapshot` as the renderer's input (the snapshot stays as the oracle's form) |
+| `NX2` | Leaves and section hashes, and the frame key, render key and render epoch built from them. The output format of `palladion keys` and `palladion frame` is kept. | `N1` (leaves), `N3` (the graph's hash) | `N4`, `C2`, `C4`, `C5`, `C7` (chunk keys), `C11`, `C6` (through `keys`), `C3` (`V3`) | `Y3`'s key composition; every cached frame and chunk misses once |
+| `NX3` | The layer's interface: arenas and classes, the table, declarations, recording, submission and serials, completion events, errors per submission, budgets. | `N2` | every pass; `C2`, `C4`, `C5`, `C7`, `C9`, `C11` | `Y4`'s RHI half |
+| `NX4` | The instantiated pass graph: what `N3`'s lowering produces and `N2`'s derivation consumes. | `N3` (form), `N2` (derivation) | `N4`, `N5`, `C9` | the RHI's per-pass declarations as the synchronisation input |
+| `NX5` | The encoder-surface hand-off, and the ring depth as a bound on frames in flight. `FrameSink`'s meaning is kept, so what is written above it carries over. | `N2` (the class), `N4` (the ported sinks and `encode-check`) | `C7` | `Y11`'s hand-off primitives |
+| `NX6` | A node: its declared types, parameters, identity condition, reach, its rule for the entity buffer, and for a package kernel its Slang signature per extension point. The 3D pass's buffers for the composite are a product under this contract. | `N3` | `N4`, `N5`, `N6`, `C2`, `C4`, `C5` | `Y10`; `C4`'s "interface through which a 3D pass supplies its resolved buffers" |
+| `NX7` | A job: its priority class, its budget, what the scheduler promises the edit loop, and recovery. Crash-only stays the one recovery mechanism, so a client whose executing job passes its deadline may still end the daemon, as `FD14` says. New and binding: a job ended with the daemon loses at most what was not durable (frames in the cache by render key, encoded chunks) and is resumed by its client; a counted backend error stops a job's output at once. | `N4` | `C7`, `C8`, `C11`, `C9` (hardening) | amends `Y8` and `FD14` ("The queue is serial"; "the client whose job is executing"), and the root's "serialized local job queue" |
+| `NX8` | The resolved preset, how a pass's implementations register, and where the device class enters the render key. `FD8`'s rule stands: resolved variant ids are in the preset key; output-neutral tuning fields are outside it. | `N3`, with `N2` supplying the device class | `C4`, `C5`, `C9`, `C11` | `Y4`'s preset and variant half (`preset.h`), which moves out of `cpp/rhi/`, with `C1`'s leave while `C1` is live, before `N7` removes that directory |
+
+**Paths and gate jobs.** `C1` binds "no two children edit one file", and the same holds here. `C12` creates its own new directories, and its writer allocates paths among `N1`–`N7` in the table below, which is `C12`'s shared-files table. The files `C1` owns (`sink.h`, `cpp/daemon/jobs/` and `Y8`, `tools/shaders/`, `deps.lock`, `preset.h`, the top-level CMake) are changed through `C1` while `C1` is live. After `C1`'s recomposition the below-package ones (`cpp/rhi/`, `cpp/render/*`, `cpp/media/`, `shaders/`, the daemon's frame and job path) pass to `C12`, and the rest (`deps.lock`, `CMakePresets.json`, `tools/`, `cpp/ir/`, the top-level build) stay with the interface ledger's writer, who assigns them per request. A new directory's entry in the top-level build is such a change. The gate jobs are proposals for the ledger's writer.
+
+| Child | Paths | Proposed gate job |
+|---|---|---|
+| `N1` | `cpp/scene/` (new). It edits no file under `cpp/eval/` or `cpp/curve/`, which stay `C1`'s and `C3`'s (ledger 116); the full evaluation path there is its oracle | `scene-values` (description against snapshot; the key fixtures) |
+| `N2` | `cpp/gpu/` with `metal/` and `vulkan/` (new); `shaders/gpu/` for battery kernels | `gpu-battery` (beside `rhi-battery` until `N7`) |
+| `N3` | `cpp/graph/` (new); the preset and variant registry moves here from `cpp/rhi/include/palladion/rhi/preset.h`, with `C1`'s leave while `C1` is live | `graph-check` |
+| `N4` | `cpp/engine/` (workers, scheduler, the frame loop) and `cpp/passes/` (the ported passes) (new); the sinks stay in `cpp/media/` and job changes are in `cpp/daemon/jobs/`, both through `C1` while it is live, then as the ledger's shared-files table says | `engine-parity` (new path against present path); `encode-check` carried |
+| `N5` | `cpp/passes/tier0/` and `shaders/passes/tier0/` (new) | `tier0-parity`; a member of `xbackend` |
+| `N6` | `cpp/graph/kernel/` (load and specialisation, new); the resource kind in `cpp/ir/` through the schema owner; the compile in `cpp/daemon/jobs/`, `tools/shaders/` and `deps.lock` through `C1` while it is live, then as the ledger's shared-files table says; `python/palladion/` through `C3` | `shader-check` |
+| `N7` | removes `cpp/rhi/` and the old frame path (`cpp/render/frame/` and the recording halves of `cpp/render/{tier0,tier1,expr,delegate}/`) as each is replaced; what is kept there stays (`abi.h`; the CPU builder and the CPU mirror, as oracles); the top-level build is edited through `C1` while it is live, then as the ledger's shared-files table says | `premerge` on the new path |
+
+## 16. Ordering
+
+```
+C1 milestones on trunk ──► N1 frame values ──┐
+                      └──► N2 GPU layer ─────┼──► N3 frame graph ──► N4 frame production ──► N5 2D function ──► N7 cut-over
+                                             │           │                  ▲   (N5 also waits for the owner's ruling)
+                                             │           └──► N6 package shaders ──────────────────────────────► N7
+C1 recomposition (present tree; G1–G6 rows are the baseline) ─────────────────────────────────────────────────► N7 closes
+```
+
+`N1` and `N2` start at once and in parallel; they share no file. `N3` follows both, and its residue (the node interface, the type checks, the preset's form) can be settled while they run. `N6` follows `N2` and `N3` and runs beside `N4`. `N4` is the longest: it ports the present passes and the output. `N5` waits for the owner's ruling and for `N4`'s pipeline; its fused output can be the first node `N3` proves. `N7` is last and cannot close before `C1` recomposes, because the rows it measures against are `C1`'s recomposition rows. `C5`'s design can be grilled against `N2`'s interface as soon as that is fixed, before `N4` lands.
+
+## 17. Verification
+
+- **This cut:** read once by the `doperpowers:adversarial-reviewer` agent before any child is dispatched; the Phase 1 spec's writer checked it on 2026-12-11 and ruled on its placement, hosts, path ownership and sinks.
+- **Plans:** each plan child's execution document gets the same agent's buildability read.
+- **Branches:** whole-branch `doperpowers:review-code` at `high` for `N1`–`N5` (a second foundation takes `C1`'s level, and a wrong key serves a stale frame with no error) and `medium` for `N6` and `N7`.
+- **Recomposition:** an integration review at `high` over `NX1`–`NX8`, then a scale review.
+
+## 18. Risks & Mitigations
+
+- **The old path drifts while the new one is built beside it.** Correctness fixes still land on trunk (section 9, item 2). Each one that changes the per-frame path is listed in the interface ledger with the child here that must carry it; `N1` already carries two.
+- **Identity with the old path is claimed where the arithmetic changed.** `B16` requires a tolerance registered before the run for each mechanism change; a child may not widen one without this document's writer.
+- **3D on the layer is unmeasured.** `N4`'s cut puts the 3D port early, so that a surprise reaches `C5` before it is designed.
+- **The first video waits behind the longest child.** Part II's split of `C7` at the sink interface keeps `C10`'s first video off that path; it is the owner's choice, asked by the Phase 1 writer on 2026-12-11, answer pending.
+- **A Metal kernel that loops on corrupt data can hang the GPU for minutes.** Metal work that can hang runs on the mini under a watchdog, never on the MacBook.
+- **Two meanings of one name.** `G2` is `C1`'s gate; the design's body uses the same name for spike A's candidate and says so at its first use.
+
+## 19. Deferred / Out of Scope
+
+**Deferred (may return):** the wide-tile cache beyond what `N5` needs; descriptor heaps; frames per submission as a tuned per-device setting; the product disk cache beyond frames; everything of 4.13 beyond its rules; the speed-ceiling machine's rows (`C11`'s).
+
+**Explicitly out of scope:** anything above the package, with one exception, `N6`, which adds a resource kind, a builder step and SDK extension points through their owners; DirectX and Windows; the web player (Phase 5 writes its own passes from the package and the shader mathematics); the master's encoder settings (`B18`).
+
+## 20. Tracking Map
+
+> **Approved direction:** `c9c3be378` (the owner, 2026-12-11, "Approve (Recommended)"). **This cut (sections 12 to 20) is not yet approved.**
+
+| Child | Grain | Artifact | Status | Closing Evidence |
+|---|---|---|---|---|
+| spike A | `spike` | `docs/doperpowers/ledgers/2026-12-10-archrev-tier0-native-findings.md` (on its local branch until it closes) | `in-flight` | — |
+| spike B | `spike` | `docs/doperpowers/ledgers/2026-12-10-archrev-gpu-layer-findings.md` | `done` | findings `c516caa7f` on `spike/gpu-layer`; applied to 4.5, 4.6, 4.11, 4.12 |
+| spike C | `spike` | `docs/doperpowers/ledgers/2026-12-10-archrev-frame-values-findings.md` | `done` | findings `406a2fc50` on `spike/frame-values`; applied to 4.2–4.4 |
+| spike D | `spike` | `docs/doperpowers/ledgers/2026-12-10-archrev-encode-ceiling-findings.md` | `done` | findings `2f7968989` on `spike/encode-ceiling`; applied to 4.9 |
+| `N1` | `plan` | `docs/doperpowers/plans/2026-12-11-p1-c12-n1-frame-values.md` | `not-dispatched (the cut awaits the owner's approval)` | — |
+| `N2` | `plan` | `docs/doperpowers/plans/2026-12-11-p1-c12-n2-gpu-layer.md` | `not-dispatched (the cut awaits the owner's approval)` | — |
+| `N3` | `plan` | `docs/doperpowers/plans/2026-12-11-p1-c12-n3-frame-graph.md` | `not-dispatched (blocked-by N1, N2)` | — |
+| `N4` | `decomposing` | its own composite, at dispatch | `not-dispatched (blocked-by N1, N2, N3)` | — |
+| `N5` | `decomposing` | its own composite, at dispatch | `not-dispatched (blocked-by N2, N3, N4; waits for the owner's ruling)` | — |
+| `N6` | `plan` | `docs/doperpowers/plans/2026-12-11-p1-c12-n6-package-shaders.md` | `not-dispatched (blocked-by N2, N3)` | — |
+| `N7` | `plan` | `docs/doperpowers/plans/2026-12-11-p1-c12-n7-cut-over.md` | `not-dispatched (blocked-by N4, N5, N6)` | — |
+
+## Outcomes & Retrospective
+
+Pending — written when this child closes, after its recomposition against `NA1`–`NA7`.
