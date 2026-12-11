@@ -85,8 +85,52 @@ struct Resolve {
 #else
     DescriptorHandle<WTexture2D<float4>> target;  // the fused resolve: rgba8unorm, sRGB-encoded
 #endif
+#if PGL_PAINT_FORM == 1
+    DescriptorHandle<Texture2D<float4>> paintProduct;  // a package paint, form (i): the package kernel's product
+#elif PGL_PAINT_FORM == 2
+    PglPaint::Params* paintParams;  // a package paint, form (ii): the paint's parameter block, read by value
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<Resolve> gR;"""
+
+# A package paint (design 4.12), present only when PGL_PAINT_FORM is 1 or 2 (paint_hook.slang): with it 0 the
+# generated text is production's apart from preprocessor lines.
+PAINT_INCLUDE = """#include "half.slang"
+#ifndef PGL_PAINT_FORM
+#define PGL_PAINT_FORM 0
+#endif
+#if PGL_PAINT_FORM
+#include "paint_hook.slang"
+#endif"""
+PIXEL_APPLY = """    Points P;
+
+    [mutating] void apply(uint w0, uint off, Paint p) {
+        uint op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
+        if (lx < x0 || lx > x1) return;
+"""
+PIXEL_APPLY_HOOKED = """    Points P;
+#if PGL_PAINT_FORM
+    uint2 pos;      // spike B: the pixel in the frame, for a package paint
+#endif
+
+#if PGL_PAINT_FORM
+    [mutating] void apply(uint w0, uint off, Paint pIn) {
+#else
+    [mutating] void apply(uint w0, uint off, Paint p) {
+#endif
+        uint op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
+        if (lx < x0 || lx > x1) return;
+#if PGL_PAINT_FORM
+        Paint p = pglPaint(pIn, pos);
+#endif
+"""
+PIXEL_POS = """    px.ly = s.ly;
+"""
+PIXEL_POS_SET = """    px.ly = s.ly;
+#if PGL_PAINT_FORM
+    px.pos = uint2(s.px, s.py);
+#endif
+"""
 
 COMPOSITE_BLOCK_RE = r"struct CompositeParams \{.*?\};\nParameterBlock<CompositeParams> gC;"
 
@@ -145,6 +189,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     t0 = (root / "shaders/tier0/tier0_resolve_common.slang").read_text()
     t0 = once(t0, RESOLVE_BLOCK, RESOLVE_PUSHED, "the resolve's ParameterBlock")
+    t0 = once(t0, '#include "half.slang"', PAINT_INCLUDE, "the resolve's half include")
+    t0 = once(t0, PIXEL_APPLY, PIXEL_APPLY_HOOKED, "the pixel's apply")
+    t0 = once(t0, PIXEL_POS, PIXEL_POS_SET, "the pixel's position")
     t0 = once(t0, "void store<E : IEntitySink>(Site s, float4 c, Points p) {",
               "void pglStoreY5<E : IEntitySink>(Site s, float4 c, Points p) {", "the resolve's store")
     t0 = once(t0, "    store<E>(s, px.frag ? px.F.mean() : px.fc, px.P);",
