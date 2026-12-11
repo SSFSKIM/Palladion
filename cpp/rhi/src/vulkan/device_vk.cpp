@@ -164,7 +164,7 @@ constexpr uint64_t kStagingChunk = 4ull << 20;
 }  // namespace palladion::rhi::detail (K5.e probe counters, evidence only)
 namespace palladion::k5e {
 double stage_ms = 0, memcpy_ms = 0, alloc_ms = 0, upload_rec_ms = 0, queue_submit_ms = 0;
-uint64_t allocs = 0, stage_flt = 0, memcpy_flt = 0;
+uint64_t allocs = 0, stage_flt = 0, memcpy_flt = 0, held_bytes = 0;  // held: every chunk ever allocated (none is freed before teardown)
 uint64_t minflt() { struct rusage u; getrusage(RUSAGE_SELF, &u); return uint64_t(u.ru_minflt); }
 static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }
@@ -2145,6 +2145,7 @@ uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
             tally([](SyncCounters& k) { ++k.stagingChunks; });
             k5e::alloc_ms += k5e::now() - k5e_t0;
             ++k5e::allocs;
+            k5e::held_bytes += ai.allocationSize;
         }
         c.used = 0;
         chunks.push_back(c);

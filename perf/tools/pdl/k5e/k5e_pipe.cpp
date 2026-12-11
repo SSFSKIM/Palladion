@@ -22,7 +22,7 @@
 
 namespace palladion::k5e {
 extern double stage_ms, memcpy_ms, alloc_ms, upload_rec_ms, queue_submit_ms, pack_ms, ensure_ms, write_ms, groups_ms, pass_ms;
-extern uint64_t allocs, stage_flt, memcpy_flt, pack_flt, ensure_flt, write_flt, groups_flt, pass_flt;
+extern uint64_t held_bytes, allocs, stage_flt, memcpy_flt, pack_flt, ensure_flt, write_flt, groups_flt, pass_flt;
 uint64_t minflt();
 }
 
@@ -42,6 +42,12 @@ static double mean(const std::vector<double>& v) {
   double s = 0;
   for (double x : v) s += x;
   return v.empty() ? 0 : s / double(v.size());
+}
+static std::string pool_state(rhi::Device& d) {
+  char b[160];
+  std::snprintf(b, sizeof b, "\"staging_chunks_total\": %llu, \"staging_bytes_held\": %llu",
+                (unsigned long long)d.syncCounters().stagingChunks, (unsigned long long)k::held_bytes);
+  return b;
 }
 static std::string load() {
   double l[3] = {0, 0, 0};
@@ -155,7 +161,7 @@ int main(int argc, char** argv) {
           }
           gpu_ms.push_back(median(t));
         }
-        std::printf("{\"loop\": \"sustain\", \"gpu_ms_median\": %.4f, \"load\": %s}\n", median(gpu_ms), load().c_str());
+        std::printf("{\"loop\": \"sustain\", \"gpu_ms_median\": %.4f, %s, \"load\": %s}\n", median(gpu_ms), pool_state(*dev).c_str(), load().c_str());
       }
       // Pipelined (the tool's loop, phase by phase).
       for (const char* loop : {"pipelined", "serial"}) {
@@ -231,6 +237,7 @@ int main(int argc, char** argv) {
         fs_slots.drain();
         const double wall = now_ms() - t0;
         ph.print(loop, wall, frames.size(), pool.size(), dev->syncCounters().stagingChunks - c0);
+        std::printf("{\"loop\": \"%s\", \"threads\": %d, \"after\": true, %s}\n", loop, pool.size(), pool_state(*dev).c_str());
       }
     };
     run(threads, true);
