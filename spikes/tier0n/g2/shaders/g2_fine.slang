@@ -459,6 +459,15 @@ uint kc_alloc(uint t, uint words) {
 // a visible draw's display-list index, and a display-list draw's visible ordinal (~0: not drawn)
 uint dl_of(uint d) { return gDraws[cU(C_ND) * G2_DRAW_WORDS + d]; }
 uint vis_of(uint i) { return gDraws[cU(C_ND) * (G2_DRAW_WORDS + 1u) + i]; }
+// a chunk offset or payload index read from a record, checked against the region (records another executor wrote
+// are not parsed on the host): its two words lie inside, or the frame fails (E_BOUNDS) and it reads as none
+uint kc_chunk(uint ch) {
+  if (ch != 0u && ch >= regCap(R_KC) - 1u) {
+    error(E_BOUNDS);
+    return 0u;
+  }
+  return ch;
+}
 
 // ---------------------------------------------------------------- composite from kept coverage
 // The tile's pixels from a record r (its coverage) and this frame's draws: the entry of rank j is sDraw[d0 + j] (the
@@ -494,7 +503,7 @@ struct KPix {
       const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
       if (((met >> q) & 1u) != 0u) {
         const uint before = met & ((1u << q) - 1u);
-        const uint a = chi + 2u + countbits(before) + countbits(before & cx32);
+        const uint a = kc_chunk(chi + 2u + countbits(before) + countbits(before & cx32));
         if (complex) {
           M = uint2(gWork[kcw(a)], gWork[kcw(a + 1u)]);
           mask = true;
@@ -556,7 +565,7 @@ void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {  // plain
     const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
     uint ch = 0u, r0 = 0u, r1 = 0u;
     if (ed) {
-      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      ch = kc_chunk(gWork[kcw(tab0 + 8u * er + sg)]);
       er += 1u;
       if (ch != 0u) {
         r0 = gWork[kcw(ch)];
@@ -590,7 +599,7 @@ void compose_pixels_lanes(uint r, uint d0, uint lid, bool inframe, uint p) {
     const bool ed = jl < n && (ew & 0x80000000u) != 0u;
     const uint eb = WaveActiveBallot(ed).x;
     if (ed) {
-      ch = gWork[kcw(tab0 + 8u * (erb + countbits(eb & ((1u << q) - 1u))) + sg)];
+      ch = kc_chunk(gWork[kcw(tab0 + 8u * (erb + countbits(eb & ((1u << q) - 1u))) + sg)]);
       if (ch != 0u) {
         r0 = gWork[kcw(ch)];
         r1 = gWork[kcw(ch + 1u)];
@@ -638,7 +647,7 @@ void compose_pixels_tg(uint r, uint d0, uint lid, bool inframe, uint p) {
       const uint i = lid >> 3, c = lid & 7u;
       uint ch = 0u, a0 = 0u, a1 = 0u;
       if (j0 + i < n && (tEw[i] & 0x80000000u) != 0u) {
-        ch = gWork[kcw(tab0 + 8u * (erb + tRk[i]) + c)];
+        ch = kc_chunk(gWork[kcw(tab0 + 8u * (erb + tRk[i]) + c)]);
         if (ch != 0u) {
           a0 = gWork[kcw(ch)];
           a1 = gWork[kcw(ch + 1u)];
@@ -1364,7 +1373,7 @@ struct KPixS {  // a simple pixel (a complex one only walks, and writes nothing)
       if (((met >> q) & 1u) != 0u) {
         if (!skip) {
           const uint before = met & ((1u << q) - 1u);
-          const uint w = gWork[kcw(chi + 2u + countbits(before) + countbits(before & cx32))];
+          const uint w = gWork[kcw(kc_chunk(chi + 2u + countbits(before) + countbits(before & cx32)))];
           cov = w & 0x1FFFFu;
           bits = w >> 17;
         }
@@ -1475,7 +1484,7 @@ void g2_compose_s(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
     uint ch = 0u, r0 = 0u, r1 = 0u;
     if (ed) {
-      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      ch = kc_chunk(gWork[kcw(tab0 + 8u * er + sg)]);
       er += 1u;
       if (ch == 0u) continue;  // nothing of it in these two rows: no coverage, no b_s (the subgroup skips it)
       r0 = gWork[kcw(ch)];
@@ -1548,7 +1557,7 @@ void g2_compose_c32(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       const bool ed = (w & 0x80000000u) != 0u;
       uint ch = 0u, r0 = 0u, r1 = 0u;
       if (ed) {
-        ch = gWork[kcw(tab0 + 8u * er + sg)];
+        ch = kc_chunk(gWork[kcw(tab0 + 8u * er + sg)]);
         er += 1u;
         if (ch == 0u) continue;  // nothing of it in this pixel's two rows
         r0 = gWork[kcw(ch)];

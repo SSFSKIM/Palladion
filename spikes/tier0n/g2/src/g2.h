@@ -89,6 +89,19 @@ class Gpu {
   // is beyond a bank (keep_mb / 2).
   void upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
                       const std::vector<uint32_t>& kc_off);
+  // The same without the host's copy and parse: map_records gives `words` words of f's slot's staging (host-visible)
+  // for the records in the stored form, written in place, and the bank word their offsets count from: write every
+  // record and chunk offset as base + i, i the word's index in the writer's array (index 0 is the pad, as Output::kc's),
+  // and pass upload_mapped kc_off the same way (0: no entries). The slot's previous frame must have completed (as for
+  // set_frame); nothing may pin, clear or upload between the two calls. upload_mapped writes the header and the index,
+  // records the device copy and pins the bank, as upload_records does; it checks kc_off on the host, and the kernels
+  // check every chunk and payload offset they follow against the region (E_BOUNDS fails the frame).
+  struct MappedRecords {
+    uint32_t* words;  // the writer's array: words[0] is the pad
+    uint32_t base;    // the bank word of words[0]
+  };
+  MappedRecords map_records(const GpuFrame& f, size_t words);
+  void upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off);
   // After the frame completed: its counts; true when it overflowed (regions grown: run it again).
   bool finish(const GpuFrame& f, GpuCounts& c);
   // The frame's output (capture), rows top to bottom: RGBA8 bytes and, with b_s, 4 halves a pixel.

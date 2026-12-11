@@ -58,7 +58,9 @@ double now_ms() {
 struct Gpu::Impl {
   struct Slot {
     gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr, *kc_rb = nullptr;
-    gpu::Buffer* up = nullptr;  // upload_records' staging (records, then the index's offsets)
+    gpu::Buffer* up = nullptr;  // the mixed row's staging: bank header, records, index
+    uint32_t up_bank = 3, up_ref = 3;  // map_records' bank (3: none mapped) and the reference then
+    uint64_t up_words = 0;
     int W = 0, H = 0;
     uint32_t wbank = 0;  // the kept-coverage bank this frame writes
     uint32_t tiles = 0;
@@ -490,23 +492,34 @@ struct Gpu::Impl {
     e->barrier();
   }
 
-  void upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
-                      const std::vector<uint32_t>& kc_off) {
-    if (!opt.keep) throw std::logic_error("g2: upload_records needs GpuOptions::keep");
+  // the mixed row: f's slot's staging laid out as [bank header, 8 words][records: `words`, kc[0] the pad][index: 5
+  // words a tile]; the records go to the bank not pinned, at its word G2_KC_HDR - 1 on (the pad on the header's last
+  // word, which is free), so an offset i of the writer's array is the bank word base + i
+  Gpu::MappedRecords map_records(const GpuFrame& f, size_t words) {
+    if (!opt.keep) throw std::logic_error("g2: map_records needs GpuOptions::keep");
     Slot& s = slots[f.slot];
-    if (kc_off.size() != s.tiles) throw std::invalid_argument("g2: upload_records: kc_off is not the frame's tile count");
     const uint64_t bank = cap[R_KC] / 2;
-    if (kc.size() + G2_KC_HDR > bank)
-      throw std::length_error("g2: upload_records: the records exceed a kept-coverage bank (GpuOptions::keep_mb)");
+    if (words < 1 || words + G2_KC_HDR > bank)
+      throw std::length_error("g2: the records exceed a kept-coverage bank (GpuOptions::keep_mb)");
     const uint32_t u = ref_bank < 2 ? 1u - ref_bank : 0u;  // the bank not pinned
-    // the records at the bank's word G2_KC_HDR - 1 on (kc[0], the pad, on the header's last word, which is free)
-    const uint32_t base = uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1);
-    const uint64_t rec_bytes = kc.size() * 4, idx_bytes = uint64_t(s.tiles) * 5 * 4;
-    const uint64_t need = 8 * 4 + rec_bytes + idx_bytes;
+    const uint64_t need = (8 + uint64_t(words) + uint64_t(s.tiles) * 5) * 4;
     if (!s.up || s.up->size < need) {
       if (s.up) dev.destroy(s.up);
       s.up = dev.create(need, gpu::Mem::Upload);
     }
+    s.up_bank = u;
+    s.up_words = words;
+    s.up_ref = ref_bank;
+    return {static_cast<uint32_t*>(s.up->map) + 8, uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1)};
+  }
+  void upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off) {
+    Slot& s = slots[f.slot];
+    if (s.up_bank > 1 || s.up_words != words || s.up_ref != ref_bank)
+      throw std::logic_error("g2: upload_mapped without its map_records (or the reference changed between them)");
+    if (kc_off.size() != s.tiles) throw std::invalid_argument("g2: upload: kc_off is not the frame's tile count");
+    const uint64_t bank = cap[R_KC] / 2;
+    const uint32_t u = s.up_bank, base = uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1);
+    s.up_bank = 3;
     uint32_t* hdr = static_cast<uint32_t*>(s.up->map);
     const uint32_t* cw = static_cast<const uint32_t*>(s.consts->map);  // f's constants (set_frame)
     for (uint32_t k = 0; k < 4; ++k) hdr[k] = cw[C_GKEY + k];
@@ -514,19 +527,49 @@ struct Gpu::Impl {
     hdr[5] = G2_KC_MAGIC;
     hdr[6] = 0;
     hdr[7] = 0;
-    uint32_t* rec = hdr + 8;
-    if (!kc.empty()) std::memcpy(rec, kc.data(), rec_bytes);
-    uint32_t* idx = rec + kc.size();
-    const uint64_t n_kc = kc.size();
-    auto bad = [](const char* what) { throw std::invalid_argument(std::string("g2: upload_records: ") + what); };
+    uint32_t* idx = hdr + 8 + words;
     for (uint32_t t = 0; t < s.tiles; ++t) {
       const uint32_t r = kc_off[t];
+      if (r != 0 && (r <= base || uint64_t(r) >= uint64_t(base) + words))
+        throw std::invalid_argument("g2: upload: a tile's offset is outside the mapped records");
       uint32_t* w = idx + uint64_t(t) * 5;
+      w[0] = r;
       w[1] = w[2] = w[3] = w[4] = 0;  // no coverage keys: the bank serves the composite-only entry alone
-      if (r == 0) {
-        w[0] = 0;
-        continue;
-      }
+    }
+    // the header and records into bank u, the offsets into its index; then the composite-only entry reads bank u
+    if (dirty) {  // a new layout: the regions that must start at zero (record() would do it first)
+      e->fill(work, 0, work->size, 0);
+      e->barrier();
+      dirty = false;
+    }
+    const uint64_t b0 = (off[R_KC] + uint64_t(u) * bank) * 4, rec_bytes = uint64_t(words) * 4;
+    e->barrier();  // earlier frames' reads of bank u (and of its index) are done
+    e->copy(s.up, 0, work, b0, 8 * 4);
+    if (words > 1) e->copy(s.up, 8 * 4 + 4, work, b0 + uint64_t(G2_KC_HDR) * 4, rec_bytes - 4);
+    e->copy(s.up, 8 * 4 + rec_bytes, work, (off[R_KCI] + uint64_t(u) * (cap[R_KCI] / 2) * 5) * 4,
+            uint64_t(s.tiles) * 20);
+    e->barrier();
+    ref_bank = u;
+    ref_uploaded = true;
+  }
+  // the model's form (offsets into kc): parsed, copied and relocated into the mapped staging
+  void upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
+                      const std::vector<uint32_t>& kc_off) {
+    Slot& s = slots[f.slot];
+    if (kc_off.size() != s.tiles) throw std::invalid_argument("g2: upload_records: kc_off is not the frame's tile count");
+    const Gpu::MappedRecords mr = map_records(f, std::max<size_t>(kc.size(), 1));
+    uint32_t* rec = mr.words;
+    const uint32_t base = mr.base;
+    if (!kc.empty()) std::memcpy(rec, kc.data(), kc.size() * 4);
+    const uint64_t n_kc = kc.size();
+    auto bad = [&](const char* what) {
+      s.up_bank = 3;
+      throw std::invalid_argument(std::string("g2: upload_records: ") + what);
+    };
+    std::vector<uint32_t> off(s.tiles, 0);
+    for (uint32_t t = 0; t < s.tiles; ++t) {
+      const uint32_t r = kc_off[t];
+      if (r == 0) continue;
       if (r >= n_kc) bad("a tile's offset is beyond the records");
       const uint32_t h = kc[r], n = h & 0xFFFFu;
       const uint64_t e0 = uint64_t(r) + 1 + (((h >> 16) & 1u) ? 8u : 0u);
@@ -539,22 +582,9 @@ struct Gpu::Impl {
         if (uint64_t(kc[c]) + 2 > n_kc) bad("a chunk offset is beyond the records");
         rec[c] = kc[c] + base;
       }
-      w[0] = r + base;
+      off[t] = r + base;
     }
-    // the header and records into bank u, the offsets into its index; then the composite-only entry reads bank u
-    if (dirty) {  // a new layout: the regions that must start at zero (record() would do it first)
-      e->fill(work, 0, work->size, 0);
-      e->barrier();
-      dirty = false;
-    }
-    const uint64_t b0 = (off[R_KC] + uint64_t(u) * bank) * 4;
-    e->barrier();  // earlier frames' reads of bank u (and of its index) are done
-    e->copy(s.up, 0, work, b0, 8 * 4);
-    if (rec_bytes > 4) e->copy(s.up, 8 * 4 + 4, work, b0 + uint64_t(G2_KC_HDR) * 4, rec_bytes - 4);
-    e->copy(s.up, 8 * 4 + rec_bytes, work, (off[R_KCI] + uint64_t(u) * (cap[R_KCI] / 2) * 5) * 4, idx_bytes);
-    e->barrier();
-    ref_bank = u;
-    ref_uploaded = true;
+    upload_mapped(e, f, std::max<size_t>(kc.size(), 1), off);
   }
 
   bool finish(const GpuFrame& f, GpuCounts& c) {
@@ -628,6 +658,10 @@ void Gpu::clear_reference() {
 void Gpu::upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
                          const std::vector<uint32_t>& kc_off) {
   impl_->upload_records(e, f, kc, kc_off);
+}
+Gpu::MappedRecords Gpu::map_records(const GpuFrame& f, size_t words) { return impl_->map_records(f, words); }
+void Gpu::upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off) {
+  impl_->upload_mapped(e, f, words, kc_off);
 }
 void Gpu::record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
   impl_->record_compose(e, f, stamps);
