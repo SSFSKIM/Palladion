@@ -29,17 +29,8 @@ Branch `spike/gpu-layer`, local only (never pushed).
   and a package paint in two forms (`frame/shaders/paint*.slang`): (i) a package kernel writing a binary16 product
   the resolve reads, (ii) the resolve specialised over the paint's type.
 
-## In progress (subagents, each in its own worktree and local branch off this one)
-- Vulkan backend: `spike-gpu-layer-vk` / `spike/gpu-layer-vk` (descriptor indexing first; heap optional; L4, lavapipe,
-  KosmicKrisp notes in `notes/vulkan.md`).
-- Metal 4 backend: `spike-gpu-layer-mtl` / `spike/gpu-layer-mtl` (`notes/metal.md`).
-- Frame harness: `spike-gpu-layer-frames` / `spike/gpu-layer-frames` (W-math and examples, production reference,
-  every execution-model switch, fusion chain to NV12, package paint forms; `notes/harness.md`).
-- Knock-outs of production's encode job: `spike-gpu-layer-ko` / `spike/gpu-layer-ko` (`notes/knockouts.md`).
-
-## Hosts
-- mini and L4 open for untimed work (L4 under `tools/l4 hold`); timed blocks of other lanes are relayed by the
-  coordinator, and every agent stays off both hosts during one. Timed batches of this spike: none requested yet.
-
-## Measured
-- Nothing timed yet.
+## Done (2026-12-11)
+- Both backends (Metal 4 on the mini, Vulkan on the L4) merged here; the 2D path bit-identical to production on both
+  (harness on `spike/gpu-layer-frames`); timed knock-outs (`spike/gpu-layer-ko`) and the layer matrix on both hosts.
+- Raw timed rows: `results/*.jsonl`. Findings: `docs/doperpowers/ledgers/2026-12-10-archrev-gpu-layer-findings.md`.
+- Worktrees and local branches kept until the spike closes: `spike-gpu-layer{,-vk,-mtl,-ko,-frames}`.

@@ -15,7 +15,7 @@ Everything here is on the local branch `spike/gpu-layer` (never pushed), under `
 | L4 (Vulkan) | 1080p | W-math | 425 fps | 1,567 fps (3.7x) | 2,237 / 3,304 fps | delivered: the CPU's memcpy of the frame; on the GPU: GPU 84% busy, CPU strip build next (2.5 ms) | the same | `cae81ee8-9fda-46d2-a59b-af998dfb9945` |
 | L4 (Vulkan) | 4K | W-math | 119 fps | 388 fps (3.3x) | 649 / 1,143 fps | delivered: the memcpy (2.4 ms a frame); on the GPU: GPU (1.44 ms RGBA8, 0.75 NV12) | the same | the same |
 
-Every figure is timed (section 5) and every frame of every configuration equals production's bits (section 4). Where the gain comes from, in order: no CPU wait per frame (1.4x to 2.2x alone), a worker per core (1.5x to 3.1x alone), fusion (halves the frame's GPU time). The interface's own changes, the root pointer with a global table and direct mapped writes, are neutral for speed (within 1%); their worth is what they remove (bind groups, layouts, staging, upload ordering) and that synchronisation stays provable.
+Every figure is timed (section 5); the layer's frames equal production's bit for bit in every configuration of the identity set, on both machines at both sizes (section 4). Where the gain comes from, in order: no CPU wait per frame (1.4x to 2.2x alone), a worker per core (1.5x to 3.1x alone), fusion (halves the frame's GPU time). The interface's own changes, the root pointer with a global table and direct mapped writes, are neutral for speed (within 1%); their worth is what they remove (bind groups, layouts, staging, upload ordering) and that synchronisation stays provable.
 
 **What bounds a finished file is elsewhere.** Production's encode job on the example scenes is bound by the mini's hardware encoder (192 fps at 1080p, 52 at 4K, on every scene, against render ceilings of 533 to 2,782 and 145 to 845) and, on the L4, by the CPU's strip build for 2D at 1080p and by the GPU for 3D at 4K (5.1). So on the mini the layer's gains reach a file only with spike D's encoder work; on the L4 they reach it for 2D directly.
 
@@ -259,7 +259,7 @@ The key (`spikes/gpulayer/tools/pgl_reuse.cpp`): a strip buffer depends, apart f
 ## 9. What could not be made to work, what was not built
 
 - Not built: Vulkan render pipelines and render passes, hand-off on Vulkan, the descriptor-heap carrier; on Metal the render path beyond one probe draw. So the 3D path (Tier 1) was not ported; W-3d was not measured.
-- Not run: anything on KosmicKrisp's GPU path (capabilities read only), a CPU Vulkan executor (none installed on `palladion-cpu`), an induced GPU fault, the watchdog, the pipeline cache.
+- Not run: anything on KosmicKrisp's GPU path (capabilities read only), a CPU Vulkan executor (none installed on `palladion-cpu`), an induced GPU fault, the watchdog, the pipeline cache; coverage-reuse counts on circle_area (its package was not where the run looked).
 
 ## 10. Provisional
 
