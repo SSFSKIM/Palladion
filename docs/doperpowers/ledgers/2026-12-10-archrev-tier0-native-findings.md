@@ -1118,7 +1118,45 @@ stages a frame's kept records through its slot, and the composite-only entry com
   host-visible memory over PCIe). An entry that lets the executor emit straight into mapped staging would remove it,
   and on the mini's unified memory make it free.
 
-The combined rows are pending.
+
+**The combined rows on the L4** [untimed, indicative]. L4, 19:17-19:19Z, one short hold, 384f3236d, foreign CPU at or
+below 0.24 cores except one row at 0.96, load rising from 0.6 to 9.6 under our own workers; rows in
+`results/tier0n-cpux-mixed-l4-1918Z.jsonl`.
+
+The three modes:
+- **G2 alone:** a G2 instance builds every frame in full, with no reuse and two slots.
+- **The CPU path alone:** executor workers build every frame's kept form, which is uploaded and composited on a second
+  instance.
+- **Mixed:** each next frame goes to whichever side is free.
+
+Each mode first runs a check pass, every frame read back against the model's RGBA8 and `b_s`: all equal, on both
+sides. Then a rate pass reads nothing back. Workers run as 1 x 28 (one executor on all threads) or 4 x 7. Frames per
+second:
+
+| workload | workers | G2 alone | CPU path alone | mixed (GPU / CPU frames) | mixed against G2 alone |
+|---|---|---|---|---|---|
+| W-illus-flat 1080p | 1 x 28 | 200.5 | 109.5 | 244.2 (85 / 35) | +22% |
+| W-illus-flat 1080p | 4 x 7 | 200.4 | 141.7 | 265.9 (72 / 48) | +33% |
+| W-illus-flat 4K | 1 x 28 | 86.0 | 47.6 | 98.5 (79 / 41) | +15% |
+| W-illus-flat 4K | 4 x 7 | 86.0 | 75.3 | 110.7 (60 / 60) | +29% |
+| S-60k 1080p | 1 x 28 | 108.1 | 44.8 | 118.7 (46 / 18) | +10% |
+| S-60k 1080p | 4 x 7 | 108.2 | 52.2 | 110.8 (36 / 28) | +2% |
+| S-60k 4K | 1 x 28 | 50.3 | 29.6 | 56.3 (43 / 21) | +12% |
+| S-60k 4K | 4 x 7 | 50.2 | 31.1 | 56.8 (35 / 29) | +13% |
+
+Both executors on one render beat G2 alone by 2-33%. On W-illus-flat 1080p that is 266 fps, 1.8x spike B's CPU path
+(150) on the same machine. It reaches 70-79% of the sum of the two rates, for three reasons:
+- a CPU frame still costs the GPU its upload and composite;
+- the device thread competes with the workers for cores;
+- the rate passes are short (0.5-2.5 s).
+
+This harness's G2 alone runs at 5.0 ms a frame against G2's timed 4.14 ms of GPU, so part of the gap is the harness.
+Being measured next:
+- the GPU time of a composited CPU frame, which sets the ceiling;
+- a core reserved for the device thread;
+- longer passes.
+
+An entry that lets the executor emit straight into mapped staging would remove the upload's copy.
 
 On the mini this is the likely answer for Metal: the CPU path's cores plus a GPU composite, once the composite is
 near `cs8b`'s cost (section 15.4).
