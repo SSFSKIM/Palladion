@@ -24,6 +24,13 @@
 #include <thread>
 #include <vector>
 
+#include <sys/resource.h>
+#include <unistd.h>
+#include <fstream>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
+
 #include "g2.h"
 #include "model.h"
 #include "palladion/perf/pdl.h"
@@ -63,6 +70,35 @@ std::string load() {
   return b;
 }
 
+// CPU seconds: every process's busy time on the machine (all CPUs), and this process's (every thread). Their
+// difference over a row, per wall second, is the CPU other processes used meanwhile, in cores ("foreign").
+double machine_busy_s() {
+  const double tck = double(sysconf(_SC_CLK_TCK));
+#if defined(__APPLE__)
+  natural_t n = 0;
+  processor_info_array_t info = nullptr;
+  mach_msg_type_number_t cnt = 0;
+  if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &cnt) != KERN_SUCCESS) return 0;
+  double busy = 0;
+  for (natural_t i = 0; i < n; ++i) {
+    const integer_t* t = info + CPU_STATE_MAX * i;
+    busy += double(uint32_t(t[CPU_STATE_USER])) + double(uint32_t(t[CPU_STATE_SYSTEM])) + double(uint32_t(t[CPU_STATE_NICE]));
+  }
+  vm_deallocate(mach_task_self(), vm_address_t(info), vm_size_t(cnt * sizeof(integer_t)));
+  return busy / tck;
+#else
+  std::ifstream f("/proc/stat");
+  std::string cpu;
+  double v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  f >> cpu >> v[0] >> v[1] >> v[2] >> v[3] >> v[4] >> v[5] >> v[6] >> v[7];  // user nice system idle iowait irq softirq steal
+  return (v[0] + v[1] + v[2] + v[5] + v[6] + v[7]) / tck;
+#endif
+}
+double self_cpu_s() {
+  rusage u{};
+  getrusage(RUSAGE_SELF, &u);
+  return double(u.ru_utime.tv_sec) + double(u.ru_stime.tv_sec) + 1e-6 * double(u.ru_utime.tv_usec + u.ru_stime.tv_usec);
+}
 std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
   tier0n::gpu::Options o;
   if (backend == "vulkan") return tier0n::gpu::vulkan(o);
@@ -183,7 +219,7 @@ void upload(g2::Gpu& gc, tier0n::gpu::Encoder* e, const g2::GpuFrame& f, const c
 }
 
 struct Run {
-  double wall_s = 0;
+  double wall_s = 0, foreign_cores = 0, self_cores = 0;
   int gpu_frames = 0, cpu_frames = 0, checked = 0, equal = 0;
   std::vector<double> worker_ms;
 };
@@ -221,7 +257,7 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
     (x.compose ? run.cpu_frames : run.gpu_frames) += 1;
   };
   size_t next = 0, done = 0;
-  const double t0 = now_s();
+  const double t0 = now_s(), busy0 = machine_busy_s(), self0 = self_cpu_s();
   while (done < seq.size()) {
     bool moved = false;
     // CPU results: upload and composite (one compose in flight per compose slot)
@@ -266,6 +302,8 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
     }
   }
   run.wall_s = now_s() - t0;
+  const double busy = machine_busy_s() - busy0, self = self_cpu_s() - self0;
+  run.foreign_cores = std::max(0.0, busy - self) / run.wall_s, run.self_cores = self / run.wall_s;
   return run;
 }
 
@@ -342,11 +380,12 @@ int main(int argc, char** argv) {
                     "\"mode\": \"%s\", \"frames\": %zu, \"wall_s\": %.3f, \"fps\": %.2f, \"gpu_frames\": %d, "
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
+                    "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
                     "\"backend\": \"%s\", \"adapter\": \"%s\", \"load\": %s, \"untimed\": true}\n",
                     name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
-                    chk.cpu_frames, info.backend.c_str(), info.adapter.c_str(), load().c_str());
+                    chk.cpu_frames, r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);
         if (check && chk.equal != chk.checked) return 1;
       }
