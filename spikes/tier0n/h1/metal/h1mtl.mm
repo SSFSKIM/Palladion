@@ -190,7 +190,7 @@ class Gpu {
  public:
   id<MTLDevice> dev;
   id<MTLCommandQueue> q;
-  id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso, tile_simple_pso, tile_complex_pso;
+  id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso, tile_simple_pso, tile_complex_pso, tile_bg_pso;
   id<MTLComputePipelineState> cs8_pso, y5_pso, cs8b_pso, y5b_pso, compose_pso;
   struct Slot {
     id<MTLBuffer> buf[5];  // uniforms, tiles, commands, data, paints (shared: the CPU writes them in place)
@@ -225,7 +225,9 @@ class Gpu {
     tile_simple_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
     td.tileFunction = [lib newFunctionWithName:@"tile_complex_b"];
     tile_complex_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
-    if (!tile_simple_pso || !tile_complex_pso) throw std::runtime_error("tile2 pipelines");
+    td.tileFunction = [lib newFunctionWithName:@"tile_bg"];
+    tile_bg_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
+    if (!tile_simple_pso || !tile_complex_pso || !tile_bg_pso) throw std::runtime_error("tile2 pipelines");
     // The threadgroup is the tile: as tall as the pipeline's thread limit allows (32 x 32, 32 x 16 or 16 x 16).
     const NSUInteger mt = std::min({tile_pso.maxTotalThreadsPerThreadgroup, tileb_pso.maxTotalThreadsPerThreadgroup,
                                     tile_complex_pso.maxTotalThreadsPerThreadgroup, tile_simple_pso.maxTotalThreadsPerThreadgroup});
@@ -296,9 +298,9 @@ class Gpu {
   id<MTLCommandBuffer> run(uint32_t s, const std::string& variant, bool readback_out) {
     Slot& sl = slots[s];
     id<MTLCommandBuffer> cb = [q commandBuffer];
-    const bool two = variant == "tile2", y5c = variant == "y5c";
+    const bool two = variant == "tile2", y5c = variant == "y5c", bgonly = variant == "tilebg";
     const bool blk = two || y5c || (variant.size() > 1 && variant.back() == 'b');
-    const std::string base = two ? "tile" : y5c ? "y5" : blk ? variant.substr(0, variant.size() - 1) : variant;
+    const std::string base = (two || bgonly) ? "tile" : y5c ? "y5" : blk ? variant.substr(0, variant.size() - 1) : variant;
     if (base == "tile" || base == "frag") {
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
@@ -309,7 +311,11 @@ class Gpu {
         rp.tileHeight = tile_h;
       }
       id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-      if (two) {
+      if (bgonly) {
+        [e setRenderPipelineState:tile_bg_pso];
+        [e setTileBuffer:sl.buf[0] offset:0 atIndex:0];
+        [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];
+      } else if (two) {
         for (int k = 0; k < 5; ++k) [e setTileBuffer:sl.buf[k] offset:0 atIndex:NSUInteger(k)];
         [e setRenderPipelineState:tile_simple_pso];
         [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];

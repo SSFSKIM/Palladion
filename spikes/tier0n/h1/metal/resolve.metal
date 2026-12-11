@@ -258,6 +258,14 @@ kernel void tile_complex_b(imageblock<TileOut, imageblock_layout_implicit> ib, c
   ib.write(o, lp);
 }
 
+// Diagnostic (wrong output by design): the tile pass with no resolve, the background only: its fixed cost.
+kernel void tile_bg(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
+                    ushort2 lid [[thread_position_in_threadgroup]]) {
+  TileOut o;
+  o.color = u.bg;
+  ib.write(o, lid);
+}
+
 kernel void tile_resolve(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
                          device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
                          device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],

@@ -36,10 +36,10 @@ prod_run() {  # workload scales frames
 V=tile,tileb,tile2,frag,cs8b,y5b,y5c
 run W-math 1,2 all $V
 prod_run W-math 1,2 all
-run W-illus-flat 1,2 every:2 $V
-prod_run W-illus-flat 1,2 every:2
+run W-illus-flat 1,2 all $V
+prod_run W-illus-flat 1,2 all
 run S-60k 1 all $V
 prod_run S-60k 1 all
 run W-math-paint 1,2 all tile2 --reuse
-run W-illus-flat-paint 1,2 every:2 tile2 --reuse
+run W-illus-flat-paint 1,2 all tile2 --reuse
 run S-60k-paint 1 all tile2 --reuse
