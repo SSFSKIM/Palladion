@@ -1,0 +1,492 @@
+// tier0n-g2: G2 on the GPU against its CPU model (byte for byte), judged without bytes, and its timings.
+//
+//   tier0n-g2 check FILE.pdl [--frames LIST|all|every:N] [--scales 1,2] [--repeat N] [--shuffle SEED] [--batch B]
+//                   [--no-bs] [--judge] [--threads T] [--backend vulkan|metal] [--where]
+//       Per (frame, scale): the GPU's RGBA8 and b_s (halves) against the model's (model.h, on this host's CPU),
+//       byte for byte. Passes after the first (--repeat, each in a --shuffle'd order, --batch frames a submission)
+//       compare with the first pass's output. --judge adds the judge's distribution against the FXP and production
+//       oracles (first pass). The last line: "N of N frames identical (...)".
+//   tier0n-g2 time FILE.pdl [--scales 1,2] [--frames LIST] [--batch B] [--sustain 20] [--cpu-reps 5] [--empty]
+//                  [--no-bs] [--workload NAME] [--commit C] [--token T] [--backend B]
+//       One JSON line per scale: the CPU's part (pack, record, submit, finish: median over frames of each frame's
+//       median), GPU passes at a sustained clock (each frame submitted --sustain times back to back, median of the
+//       second half), the pipelined rate, dispatches and barriers, counts and bytes each pass writes.
+//   tier0n-g2 render FILE.pdl FRAME SCALE OUT [--backend B]
+//       One frame's RGBA8 to OUT (the FD15 shim's command form).
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "g2.h"
+#include "model.h"
+#include "palladion/perf/pdl.h"
+#include "tier0n/judge.h"
+
+namespace pdl = palladion::perf::pdl;
+namespace jd = tier0n::judge;
+namespace g2 = tier0n::g2;
+namespace t0 = palladion::render::tier0;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+std::vector<std::string> split(const std::string& s) {
+  std::vector<std::string> v;
+  size_t a = 0;
+  while (a <= s.size()) {
+    size_t b = s.find(',', a);
+    if (b == std::string::npos) b = s.size();
+    if (b > a) v.push_back(s.substr(a, b - a));
+    a = b + 1;
+  }
+  return v;
+}
+
+std::vector<uint32_t> frames_of(const std::string& spec, uint32_t n) {
+  std::vector<uint32_t> out;
+  if (spec == "all") {
+    for (uint32_t i = 0; i < n; ++i) out.push_back(i);
+  } else if (spec.rfind("every:", 0) == 0) {
+    uint32_t k = uint32_t(std::stoul(spec.substr(6)));
+    for (uint32_t i = 0; i < n; i += k) out.push_back(i);
+  } else {
+    for (auto& t : split(spec)) {
+      uint32_t v = uint32_t(std::stoul(t));
+      if (v >= n) throw std::runtime_error("frame " + t + " beyond the file's " + std::to_string(n));
+      out.push_back(v);
+    }
+  }
+  return out;
+}
+
+double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+}
+
+std::string jesc(const std::string& s) {
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\';
+    if (uint8_t(c) >= 0x20) o += c;
+  }
+  return o;
+}
+
+struct Args {
+  std::string cmd, file, frames = "0", scales = "1", backend = "vulkan", workload, commit, token;
+  std::vector<std::string> pos;
+  int repeat = 1, batch = 1, threads = 0, sustain = 20, cpu_reps = 5, pipelined = 0;
+  uint32_t shuffle = 0;
+  bool bs = true, judge = false, where = false, empty = false;
+};
+
+std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
+  tier0n::gpu::Options o;
+  if (backend == "vulkan") return tier0n::gpu::vulkan(o);
+#ifdef __APPLE__
+  if (backend == "metal") return tier0n::gpu::metal(o);
+#endif
+  throw std::runtime_error("--backend vulkan|metal");
+}
+
+// one frame through the GPU with its overflow retries (nothing else in flight)
+g2::GpuFrame run_once(tier0n::gpu::Device& dev, g2::Gpu& g, const t0::DisplayList& dl, const std::array<float, 4>& bg,
+                      g2::GpuCounts& c, int* retries = nullptr) {
+  for (int k = 0;; ++k) {
+    g2::GpuFrame f = g.set_frame(dl, bg);
+    auto* e = dev.begin();
+    g.record(e, f);
+    dev.wait(dev.submit(e));
+    if (!g.finish(f, c)) {
+      if (c.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(c.error));
+      return f;
+    }
+    if (retries) ++*retries;
+    if (k > 32) throw std::runtime_error("g2: still overflowing");
+  }
+}
+
+int cmd_check(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  const std::string name = a.file.substr(a.file.find_last_of('/') + 1);
+  auto dev = make_device(a.backend);
+  g2::GpuOptions go;
+  go.bs = a.bs;
+  go.capture = true;
+  go.slots = uint32_t(std::max(2 * a.batch, 2));
+  g2::Gpu gpu(*dev, file.paths, go);
+  t0::ThreadPool pool(a.threads);
+  g2::Model model(pool);
+  const std::array<float, 4> bg = pdl::background(file);
+  const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
+  const std::vector<std::string> st = split(a.scales);
+  struct Key {
+    uint32_t frame;
+    size_t si;
+  };
+  std::vector<Key> keys;
+  for (uint32_t f : frames)
+    for (size_t si = 0; si < st.size(); ++si) keys.push_back({f, si});
+  std::map<std::pair<uint32_t, size_t>, std::string> first;  // the first pass's hash
+  uint64_t total = 0, same = 0, retries = 0;
+  std::mt19937 rng(a.shuffle);
+  for (int pass = 0; pass < a.repeat; ++pass) {
+    std::vector<Key> order = keys;
+    if (a.shuffle && pass > 0) std::shuffle(order.begin(), order.end(), rng);
+    for (size_t at = 0; at < order.size(); at += size_t(a.batch)) {
+      const size_t n = std::min(order.size() - at, size_t(a.batch));
+      std::vector<t0::DisplayList> dls;
+      for (size_t i = 0; i < n; ++i) dls.push_back(pdl::frame(file, order[at + i].frame, std::stof(st[order[at + i].si])));
+      // a batch: set and record every frame, one submission; on an overflow, the batch again from the start
+      std::vector<g2::GpuFrame> fs;
+      for (int tries = 0;; ++tries) {
+        fs.clear();
+        if (pass == 0 || tries > 0) {  // warm the capacities one frame at a time before batching
+          for (auto& dl : dls) {
+            g2::GpuCounts c;
+            int r = 0;
+            run_once(*dev, gpu, dl, bg, c, &r);
+            retries += uint64_t(r);
+          }
+        }
+        auto* e = dev->begin();
+        for (auto& dl : dls) {
+          fs.push_back(gpu.set_frame(dl, bg));
+          gpu.record(e, fs.back());
+        }
+        dev->wait(dev->submit(e));
+        bool again = false;
+        for (auto& f : fs) {
+          g2::GpuCounts c;
+          if (gpu.finish(f, c)) again = true;
+          else if (c.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(c.error));
+        }
+        if (!again) break;
+        if (tries > 8) throw std::runtime_error("g2: the batch keeps overflowing");
+      }
+      for (size_t i = 0; i < n; ++i) {
+        const Key& k = order[at + i];
+        std::vector<uint8_t> rgba;
+        std::vector<uint16_t> bsh;
+        gpu.read(fs[i], rgba, &bsh);
+        const jd::Frame cand{fs[i].width, fs[i].height, rgba.data(), a.bs ? bsh.data() : nullptr,
+                             a.bs ? jd::BsFormat::F16 : jd::BsFormat::None};
+        const std::string h = jd::frame_hash(cand);
+        const std::string label = name + " f" + std::to_string(k.frame) + " s" + st[k.si];
+        ++total;
+        if (pass == 0) {
+          first[{k.frame, k.si}] = h;
+          g2::Output mo;
+          g2::Stats ms;
+          model.render(dls[i], bg, mo, &ms);
+          uint64_t px_diff = 0, bs_diff = 0;
+          int max_code = 0;
+          long where = -1;
+          for (size_t p = 0; p < rgba.size() / 4; ++p) {
+            int m = 0;
+            for (int c = 0; c < 4; ++c) m = std::max(m, std::abs(int(rgba[4 * p + c]) - int(mo.rgba8[4 * p + c])));
+            if (m) {
+              ++px_diff;
+              if (where < 0) where = long(p);
+            }
+            max_code = std::max(max_code, m);
+            if (a.bs) {
+              bool d = false;
+              for (int j = 0; j < 4; ++j) d = d || bsh[4 * p + j] != jd::to_half(mo.bs[4 * p + j]);
+              bs_diff += d;
+            }
+          }
+          const bool ok = px_diff == 0 && bs_diff == 0;
+          same += ok;
+          if (!ok) {
+            std::printf("%s: %llu pixels differ (max %d codes), b_s on %llu", label.c_str(), (unsigned long long)px_diff,
+                        max_code, (unsigned long long)bs_diff);
+            if (a.where && where >= 0) std::printf(", first at (%ld, %ld)", where % fs[i].width, where / fs[i].width);
+            std::printf("; model culled %llu complex %llu\n", (unsigned long long)ms.culled, (unsigned long long)ms.complex_px);
+          }
+          if (a.judge) {
+            std::string line = "{\"key\":\"" + label + "\",\"hash\":\"" + h + "\"";
+            for (jd::Oracle o : {jd::Oracle::Fxp, jd::Oracle::Production}) {
+              const jd::Reference ref = jd::reference(file, k.frame, std::stof(st[k.si]), o, pool);
+              line += ",\"" + std::string(jd::oracle_name(o)) + "\":" + jd::to_json(jd::compare(ref, cand));
+            }
+            std::printf("%s}\n", line.c_str());
+          }
+        } else {
+          const bool ok = first[{k.frame, k.si}] == h;
+          same += ok;
+          if (!ok) std::printf("%s: pass %d differs from pass 0 (batch %d)\n", label.c_str(), pass, a.batch);
+        }
+      }
+      std::fflush(stdout);
+    }
+  }
+  std::printf("%llu of %llu frames identical (%llu overflow retries)\n", (unsigned long long)same,
+              (unsigned long long)total, (unsigned long long)retries);
+  return same == total ? 0 : 1;
+}
+
+int cmd_render(const Args& a) {
+  if (a.pos.size() != 3) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
+  const pdl::File file = pdl::read(a.file);
+  auto dev = make_device(a.backend);
+  g2::GpuOptions go;
+  go.bs = false;
+  go.capture = true;
+  g2::Gpu gpu(*dev, file.paths, go);
+  const t0::DisplayList dl = pdl::frame(file, uint32_t(std::stoul(a.pos[0])), std::stof(a.pos[1]));
+  g2::GpuCounts c;
+  g2::GpuFrame f = run_once(*dev, gpu, dl, pdl::background(file), c);
+  std::vector<uint8_t> rgba;
+  gpu.read(f, rgba, nullptr);
+  std::ofstream o(a.pos[2], std::ios::binary);
+  o.write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
+  if (!o) throw std::runtime_error("cannot write the output");
+  std::printf("{\"overflows\":%u,\"complex_tiles\":0,\"complex_px\":%u}\n", c.frag_overflows, c.complex);
+  return 0;
+}
+
+int cmd_time(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  auto dev = make_device(a.backend);
+  const auto& info = dev->info();
+  const std::string workload = a.workload.empty() ? a.file : a.workload;
+  const int B = std::max(a.batch, 1);
+  const std::array<float, 4> bg = pdl::background(file);
+  for (const std::string& ss : split(a.scales)) {
+    const float scale = std::stof(ss);
+    g2::GpuOptions go;
+    go.bs = a.bs;
+    go.slots = uint32_t(2 * B);
+    g2::Gpu gpu(*dev, file.paths, go);
+    std::vector<t0::DisplayList> dls;
+    if (a.empty) {
+      t0::DisplayList e0 = pdl::frame(file, 0, scale);
+      e0.draws.clear();
+      dls.push_back(std::move(e0));
+    } else {
+      for (uint32_t f : frames_of(a.frames, file.frame_count)) dls.push_back(pdl::frame(file, f, scale));
+    }
+    int retries = 0;
+    const auto tw = Clock::now();
+    for (auto& dl : dls) {
+      g2::GpuCounts c;
+      run_once(*dev, gpu, dl, bg, c, &retries);
+    }
+    const double warm_ms = ms_since(tw);
+    std::map<std::string, std::vector<double>> cpu_f, gpu_f, cnt_f, bytes_f;
+    std::vector<double> cpu_tot, gpu_tot, gpu_batched, up_bytes;
+    std::vector<std::string> gpu_order;
+    uint32_t n_dispatch = 0, n_barrier = 0;
+    for (size_t fi = 0; fi < dls.size(); ++fi) {
+      const t0::DisplayList& dl = dls[fi];
+      std::map<std::string, std::vector<double>> cpu_r;
+      std::vector<double> cpu_tr;
+      for (int r = 0; r < a.cpu_reps; ++r) {
+        g2::GpuFrame f = gpu.set_frame(dl, bg);
+        auto t0c = Clock::now();
+        auto* e = dev->begin();
+        gpu.record(e, f);
+        const double t_rec = ms_since(t0c);
+        t0c = Clock::now();
+        const uint64_t serial = dev->submit(e);
+        const double t_sub = ms_since(t0c);
+        dev->wait(serial);
+        t0c = Clock::now();
+        g2::GpuCounts c;
+        if (gpu.finish(f, c)) throw std::runtime_error("g2: overflow after warming");
+        const double t_fin = ms_since(t0c);
+        cpu_r["pack"].push_back(f.pack_ms);
+        cpu_r["record"].push_back(t_rec);
+        cpu_r["submit"].push_back(t_sub);
+        cpu_r["finish"].push_back(t_fin);
+        cpu_tr.push_back(f.pack_ms + t_rec + t_sub + t_fin);
+        if (r == 0) {
+          up_bytes.push_back(double(f.upload_bytes));
+          const double px = double(dl.width) * double(dl.height), tiles = std::ceil(dl.width / 16.0) * std::ceil(dl.height / 16.0);
+          cnt_f["draws"].push_back(f.draws);
+          cnt_f["verbs"].push_back(c.verbs);
+          cnt_f["path_tiles"].push_back(c.path_tiles);
+          cnt_f["rows"].push_back(c.rows);
+          cnt_f["seg_slots"].push_back(c.seg_slots);
+          cnt_f["entries"].push_back(c.entries);
+          cnt_f["culled"].push_back(c.culled);
+          cnt_f["complex_px"].push_back(c.complex);
+          cnt_f["max_entries"].push_back(c.max_entries);
+          // bytes each pass writes (atomics counted as one word each)
+          bytes_f["prep"].push_back(double(f.draws) * 32 + 192);
+          bytes_f["count"].push_back(double(c.seg_slots) * 4);  // plus a word per backdrop crossing
+          bytes_f["rows"].push_back(double(c.path_tiles) * 8 + double(c.entries) * 4 + double(c.rows) * 4);
+          bytes_f["scan"].push_back(tiles * 8);
+          bytes_f["place"].push_back(double(c.entries) * 12 + double(c.seg_slots) * 20);
+          bytes_f["fine"].push_back(px * (a.bs ? 12 : 4) + double(c.entries) * 8 + tiles * 4);
+        }
+      }
+      for (auto& [k, v] : cpu_r) cpu_f[k].push_back(median(v));
+      cpu_tot.push_back(median(cpu_tr));
+      // GPU: the frame submitted `sustain` times back to back, B copies a submission
+      g2::GpuFrame f = gpu.set_frame(dl, bg);
+      std::vector<uint64_t> serials;
+      std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
+      for (int r = 0; r < a.sustain; ++r) {
+        auto* e = dev->begin();
+        for (int b = 0; b < B; ++b) gpu.record(e, f, &st[size_t(r)]);
+        if (r == 0 && fi == 0) {
+          n_dispatch = e->dispatches / uint32_t(B);
+          n_barrier = e->barriers / uint32_t(B);
+        }
+        serials.push_back(dev->submit(e));
+      }
+      dev->wait(serials.back());
+      std::map<std::string, std::vector<double>> g;
+      std::vector<double> tot, batched;
+      for (int r = a.sustain / 2; r < a.sustain; ++r) {
+        auto ns = dev->timestamps(serials[size_t(r)]);
+        const auto& s = st[size_t(r)];
+        size_t first = 0;
+        for (size_t i = 0; i <= s.size(); ++i) {
+          if (i < s.size() && (i == 0 || s[i].first != "begin")) continue;
+          for (size_t k = first + 1; k < i; ++k) {
+            g[s[k].first].push_back((ns[s[k].second] - ns[s[k - 1].second]) * 1e-6);
+            if (fi == 0 && r == a.sustain / 2 && first == 0) gpu_order.push_back(s[k].first);
+          }
+          tot.push_back(i - first > 1 ? (ns[s[i - 1].second] - ns[s[first].second]) * 1e-6 : 0.0);
+          first = i;
+        }
+        if (!s.empty()) batched.push_back((ns[s.back().second] - ns[s.front().second]) * 1e-6 / B);
+      }
+      g2::GpuCounts c;
+      if (gpu.finish(f, c)) throw std::runtime_error("g2: overflow after warming");
+      for (auto& [k, v] : g) gpu_f[k].push_back(median(v));
+      gpu_tot.push_back(median(tot));
+      gpu_batched.push_back(median(batched));
+    }
+    // pipelined: frames in order, cycled, batches of B, 2 slots a batch... in flight
+    double fps = 0;
+    {
+      const int npipe = a.pipelined > 0 ? a.pipelined : std::max<int>(int(dls.size()) * 4, 64);
+      const uint32_t inflight = std::max<uint32_t>(gpu.slots() / uint32_t(B), 1);
+      std::vector<std::pair<uint64_t, std::vector<g2::GpuFrame>>> ring;
+      dev->idle();
+      const auto t0p = Clock::now();
+      int sent = 0;
+      size_t next = 0;
+      auto drain = [&]() {
+        auto& [serial, frs] = ring.front();
+        dev->wait(serial);
+        for (auto& f : frs) {
+          g2::GpuCounts c;
+          if (gpu.finish(f, c)) throw std::runtime_error("g2: overflow in the pipelined run");
+        }
+        ring.erase(ring.begin());
+      };
+      while (sent < npipe) {
+        if (ring.size() >= inflight) drain();
+        const int n = std::min(B, npipe - sent);
+        std::vector<g2::GpuFrame> frs;
+        auto* e = dev->begin();
+        for (int i = 0; i < n; ++i) {
+          frs.push_back(gpu.set_frame(dls[next], bg));
+          next = (next + 1) % dls.size();
+          gpu.record(e, frs.back());
+        }
+        ring.push_back({dev->submit(e), std::move(frs)});
+        sent += n;
+      }
+      while (!ring.empty()) drain();
+      fps = npipe / (ms_since(t0p) * 1e-3);
+    }
+    auto obj = [](const std::map<std::string, std::vector<double>>& m) {
+      std::string o;
+      for (auto& [k, v] : m) {
+        char b[96];
+        std::snprintf(b, sizeof b, "%s\"%s\":%.0f", o.empty() ? "" : ",", k.c_str(), median(v));
+        o += b;
+      }
+      return o;
+    };
+    double load[3] = {0, 0, 0};
+    getloadavg(load, 3);
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+                "\"batch\":%d,\"cpu_ms\":{",
+                a.bs ? "-bs" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+    bool firstk = true;
+    for (auto& [k, v] : cpu_f) {
+      std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(v));
+      firstk = false;
+    }
+    std::printf("},\"cpu_total_ms\":%.4f,\"upload_bytes\":%.0f,\"gpu_ms\":{", median(cpu_tot), median(up_bytes));
+    firstk = true;
+    for (auto& k : gpu_order) {
+      std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(gpu_f[k]));
+      firstk = false;
+    }
+    std::printf("},\"gpu_total_ms\":%.4f,\"gpu_batched_frame_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,"
+                "\"backend\":\"%s\",\"adapter\":\"%s\",\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\","
+                "\"uptime_token\":\"%s\",\"warm_retries\":%d,\"warm_ms\":%.1f,\"device_bytes\":%llu,\"dispatches\":%u,"
+                "\"barriers\":%u,\"empty\":%s,\"counts\":{%s},\"bytes_written\":{%s}}\n",
+                median(gpu_tot), median(gpu_batched), fps, gpu.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
+                jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_ms,
+                (unsigned long long)gpu.device_bytes(), n_dispatch, n_barrier, a.empty ? "true" : "false",
+                obj(cnt_f).c_str(), obj(bytes_f).c_str());
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    Args a;
+    if (argc < 3) throw std::runtime_error("usage: tier0n-g2 check|time|render FILE.pdl ...");
+    a.cmd = argv[1];
+    a.file = argv[2];
+    for (int i = 3; i < argc; ++i) {
+      std::string s = argv[i];
+      auto next = [&]() -> std::string {
+        if (i + 1 >= argc) throw std::runtime_error(s + " needs a value");
+        return argv[++i];
+      };
+      if (s == "--frames") a.frames = next();
+      else if (s == "--scales") a.scales = next();
+      else if (s == "--backend") a.backend = next();
+      else if (s == "--repeat") a.repeat = std::stoi(next());
+      else if (s == "--shuffle") a.shuffle = uint32_t(std::stoul(next()));
+      else if (s == "--batch") a.batch = std::stoi(next());
+      else if (s == "--threads") a.threads = std::stoi(next());
+      else if (s == "--sustain") a.sustain = std::stoi(next());
+      else if (s == "--cpu-reps") a.cpu_reps = std::stoi(next());
+      else if (s == "--pipelined") a.pipelined = std::stoi(next());
+      else if (s == "--workload") a.workload = next();
+      else if (s == "--commit") a.commit = next();
+      else if (s == "--token") a.token = next();
+      else if (s == "--no-bs") a.bs = false;
+      else if (s == "--judge") a.judge = true;
+      else if (s == "--where") a.where = true;
+      else if (s == "--empty") a.empty = true;
+      else if (s.rfind("--", 0) == 0) throw std::runtime_error("unknown option " + s);
+      else a.pos.push_back(s);
+    }
+    if (a.cmd == "check") return cmd_check(a);
+    if (a.cmd == "time") return cmd_time(a);
+    if (a.cmd == "render") return cmd_render(a);
+    throw std::runtime_error("unknown command " + a.cmd);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "tier0n-g2: %s\n", e.what());
+    return 2;
+  }
+}

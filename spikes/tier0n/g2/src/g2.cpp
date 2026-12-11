@@ -1,0 +1,383 @@
+#include "g2.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+#include "g2_layout.h"
+#include "palladion/render/tier0/fixed.h"
+#include "palladion/render/tier0/pattern.h"
+#include "palladion/render/tier0/strips.h"
+
+tier0n::gpu::Module tier0n_mod_g2_geom();
+tier0n::gpu::Module tier0n_mod_g2_fine();
+
+namespace tier0n::g2 {
+
+namespace curve = palladion::curve;
+
+namespace {
+
+uint32_t fbits(float v) {
+  uint32_t u;
+  std::memcpy(&u, &v, 4);
+  return u;
+}
+
+double now_ms() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+}  // namespace
+
+struct Gpu::Impl {
+  struct Slot {
+    gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr;
+    int W = 0, H = 0;
+    uint32_t tiles = 0;
+  };
+
+  gpu::Device& dev;
+  GpuOptions opt;
+  const std::vector<curve::Path>* path_list = nullptr;
+  gpu::Kernel *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine;
+  gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
+              *ctr = nullptr;
+  std::vector<Slot> slots;
+  uint32_t next_slot = 0;
+  // region capacities (records) and offsets (words); they only grow, and a growth zero-fills WORK in the next frame
+  uint64_t cap[R_COUNT] = {}, off[R_COUNT] = {};
+  bool dirty = true;  // WORK must be zero-filled before the next frame (new layout, or a frame that failed)
+  uint64_t out_pixels = 0;
+  std::vector<uint32_t> rec;
+
+  Impl(gpu::Device& d, const std::vector<curve::Path>& ps, const GpuOptions& o) : dev(d), opt(o), path_list(&ps) {
+    gpu::Module geom = tier0n_mod_g2_geom(), fine = tier0n_mod_g2_fine();
+    k_prep = dev.kernel(geom, "g2_prep");
+    k_count = dev.kernel(geom, "g2_count");
+    k_rows = dev.kernel(geom, "g2_rows");
+    k_scan = dev.kernel(geom, "g2_scan");
+    k_place = dev.kernel(geom, "g2_place");
+    k_fine = dev.kernel(fine, "g2_fine");
+    upload_resident(ps);
+    ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
+    slots.resize(std::max<uint32_t>(opt.slots, 1));
+    for (Slot& s : slots) {
+      s.consts = dev.create(C_WORDS * 4, gpu::Mem::Upload);
+      s.ctr_rb = dev.create(CTR_WORDS * 4, gpu::Mem::Readback);
+    }
+    cap[R_PT] = 1 << 16;
+    cap[R_SEGT] = 1 << 18;
+    cap[R_ENT] = 1 << 16;
+  }
+  ~Impl() {
+    try {
+      dev.idle();
+    } catch (...) {
+    }
+    for (auto* b : {paths, verbs, points, work, out, bs, ctr})
+      if (b) dev.destroy(b);
+    for (Slot& s : slots)
+      for (auto* b : {s.consts, s.draws, s.ctr_rb, s.out_rb})
+        if (b) dev.destroy(b);
+  }
+
+  gpu::Buffer* put(const std::vector<uint32_t>& v) {
+    const uint64_t bytes = std::max<size_t>(v.size(), 4) * 4;
+    gpu::Buffer* staging = dev.create(bytes, gpu::Mem::Upload);
+    if (!v.empty()) std::memcpy(staging->map, v.data(), v.size() * 4);
+    gpu::Buffer* b = dev.create(bytes, gpu::Mem::Device);
+    gpu::Encoder* e = dev.begin();
+    e->copy(staging, 0, b, 0, bytes);
+    dev.wait(dev.submit(e));
+    dev.destroy(staging);
+    return b;
+  }
+
+  // Per path: its verb and point ranges and its local bounds; per verb: kind and flags, first point, contour start
+  // (path-static, so the per-verb flatten needs no scan).
+  void upload_resident(const std::vector<curve::Path>& ps) {
+    std::vector<uint32_t> pw, vw, pt;
+    for (const curve::Path& p : ps) {
+      pw.push_back(uint32_t(vw.size() / G2_VERB_WORDS));
+      pw.push_back(uint32_t(p.verbs().size()));
+      pw.push_back(uint32_t(pt.size() / 2));
+      pw.push_back(uint32_t(p.points().size()));
+      float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
+      for (const auto& q : p.points()) {
+        lx0 = std::min(lx0, q.x), lx1 = std::max(lx1, q.x), ly0 = std::min(ly0, q.y), ly1 = std::max(ly1, q.y);
+      }
+      pw.push_back(fbits(lx0));
+      pw.push_back(fbits(ly0));
+      pw.push_back(fbits(lx1));
+      pw.push_back(fbits(ly1));
+      uint32_t pl = 0, cs = 0;
+      const auto& vs = p.verbs();
+      for (size_t v = 0; v < vs.size(); ++v) {
+        const uint32_t kind = uint32_t(vs[v]);
+        const bool after = v > 0 && (vs[v - 1] == curve::Verb::Line || vs[v - 1] == curve::Verb::Quad ||
+                                     vs[v - 1] == curve::Verb::Cubic);
+        const bool last = v + 1 == vs.size();
+        vw.push_back(kind | (after ? 8u : 0u) | (last ? 16u : 0u));
+        vw.push_back(pl);
+        vw.push_back(cs);  // the last move strictly before this verb
+        const uint32_t np = vs[v] == curve::Verb::Move || vs[v] == curve::Verb::Line ? 1u
+                            : vs[v] == curve::Verb::Quad                             ? 2u
+                            : vs[v] == curve::Verb::Cubic                            ? 3u
+                                                                                     : 0u;
+        if (vs[v] == curve::Verb::Move) cs = pl;
+        pl += np;
+      }
+      const size_t at = pt.size();
+      pt.resize(at + p.points().size() * 2);
+      if (!p.points().empty()) std::memcpy(pt.data() + at, p.points().data(), p.points().size() * 8);
+    }
+    paths = put(pw);
+    verbs = put(vw);
+    points = put(pt);
+  }
+
+  static constexpr uint64_t stride(int r) {
+    return r == R_DRAWX ? G2_DX_WORDS : r == R_PT ? G2_PT_WORDS : r == R_SEGT ? G2_SEG_WORDS : r == R_ENT ? G2_ENT_WORDS : 1;
+  }
+
+  // capacities for the frame; a growth re-lays WORK out (zero-filled before the next frame)
+  void fit(uint32_t nd, uint32_t tiles) {
+    bool grow = false;
+    auto need = [&](int r, uint64_t n) {
+      if (n > cap[r]) {
+        cap[r] = std::max<uint64_t>(n, cap[r] + cap[r] / 2);
+        grow = true;
+      }
+    };
+    need(R_DRAWX, std::max<uint32_t>(nd, 1));
+    need(R_TCNT, tiles);
+    need(R_TOFF, uint64_t(tiles) + 1);
+    if (!work || grow) relayout();
+  }
+  void relayout() {
+    uint64_t o = 0;
+    for (int r = 0; r < R_COUNT; ++r) {
+      off[r] = o;
+      o += cap[r] * stride(r);
+      o = (o + 63) / 64 * 64;
+    }
+    const uint64_t bytes = std::max<uint64_t>(o, 64) * 4;
+    if (!work || work->size < bytes) {
+      if (work) {
+        dev.idle();
+        dev.destroy(work);
+      }
+      work = dev.create(bytes * 5 / 4, gpu::Mem::Device);
+    }
+    dirty = true;
+  }
+
+  GpuFrame set_frame(const t0::DisplayList& dl, const std::array<float, 4>& bg) {
+    const double t0ms = now_ms();
+    GpuFrame f;
+    f.slot = next_slot;
+    next_slot = (next_slot + 1) % uint32_t(slots.size());
+    Slot& s = slots[f.slot];
+    const int W = dl.width, H = dl.height;
+    if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
+    const int WA = (W + 63) / 64 * 64, HA = (H + 3) / 4 * 4;
+    const float b = std::min(1024.f, float((int64_t(1) << 16) - 1) - float(std::max(WA, HA)));
+    if (!(b >= 4.f)) throw std::invalid_argument("g2: frame too large for the grid");
+    const int TX = (W + 15) / 16, TY = (H + 15) / 16;
+    f.width = W;
+    f.height = H;
+    s.W = W;
+    s.H = H;
+    s.tiles = uint32_t(TX) * uint32_t(TY);
+    // the visible draws in paint order
+    const curve::Path* base = path_list->data();
+    rec.clear();
+    uint32_t nd = 0;
+    for (const t0::Draw& d : dl.draws) {
+      const auto& c = d.color;
+      if (c[3] == 0.f || d.path->empty()) continue;
+      const ptrdiff_t pid = d.path - base;
+      if (pid < 0 || size_t(pid) >= path_list->size()) throw std::invalid_argument("g2: a draw's path is not resident");
+      rec.resize(rec.size() + G2_DRAW_WORDS);
+      uint32_t* r = rec.data() + size_t(nd) * G2_DRAW_WORDS;
+      r[0] = uint32_t(pid);
+      const float m[6] = {d.transform.a, d.transform.b, d.transform.c, d.transform.d, d.transform.e, d.transform.f};
+      for (int k = 0; k < 6; ++k) r[1 + k] = fbits(m[k]);
+      float col[4];
+      for (int k = 0; k < 4; ++k) col[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
+      for (int k = 0; k < 4; ++k) r[7 + k] = fbits(col[k]);
+      r[11] = (d.rule == t0::FillRule::EvenOdd ? 1u : 0u) | (col[3] == 1.f ? 2u : 0u);
+      for (int k = 0; k < 4; ++k) r[12 + k] = t0::to_fixed(col[k]);
+      ++nd;
+    }
+    f.draws = nd;
+    fit(nd, s.tiles);
+    if (!s.draws || s.draws->size < std::max<size_t>(rec.size(), 16) * 4) {
+      if (s.draws) dev.destroy(s.draws);
+      s.draws = dev.create(std::max<size_t>(rec.size(), 16) * 4 * 3 / 2, gpu::Mem::Upload);
+    }
+    if (!rec.empty()) std::memcpy(s.draws->map, rec.data(), rec.size() * 4);
+    // constants
+    uint32_t cw[C_WORDS] = {};
+    cw[C_W] = uint32_t(W);
+    cw[C_H] = uint32_t(H);
+    cw[C_WA] = uint32_t(WA);
+    cw[C_HA] = uint32_t(HA);
+    cw[C_TX] = uint32_t(TX);
+    cw[C_TY] = uint32_t(TY);
+    cw[C_ND] = nd;
+    cw[C_TOL] = fbits(t0::kFlattenTolerance);
+    cw[C_FLAGS] = opt.bs ? F_BS : 0u;
+    const float bo[4] = {-b, -b, float(WA) + b, float(HA) + b};
+    const float bi[4] = {-1.f, -1.f, float(WA + 1), float(HA + 1)};
+    for (int k = 0; k < 4; ++k) {
+      cw[C_BANDO + k] = fbits(bo[k]);
+      cw[C_BANDI + k] = fbits(bi[k]);
+      cw[C_BG + k] = fbits(bg[size_t(k)]);
+    }
+    const t0::SamplePattern& pat = t0::standard_pattern();
+    for (int j = 0; j < 4; ++j) cw[C_POS + j] = uint32_t(pat.bits[size_t(j)]);
+    for (int k = 0; k < 64; ++k) {
+      cw[C_SXQ + k] = uint32_t(int32_t(std::floor(double(pat.x[size_t(k)]) * 256.0)));
+      cw[C_SYQ + k] = uint32_t(int32_t(std::floor(double(pat.y[size_t(k)]) * 256.0)));
+    }
+    for (int r = 0; r < R_COUNT; ++r) {
+      cw[C_REG + 2 * r] = uint32_t(off[r]);
+      cw[C_REG + 2 * r + 1] = uint32_t(cap[r]);
+    }
+    std::memcpy(s.consts->map, cw, sizeof cw);
+    // outputs
+    const uint64_t px = uint64_t(W) * uint64_t(H);
+    if (px > out_pixels) {
+      if (out) {
+        dev.idle();
+        dev.destroy(out);
+        if (bs) dev.destroy(bs);
+      }
+      out_pixels = px;
+      out = dev.create(px * 4, gpu::Mem::Device);
+      bs = dev.create(opt.bs ? px * 8 : 16, gpu::Mem::Device);
+    }
+    if (opt.capture) {
+      const uint64_t need = px * 4 + (opt.bs ? px * 8 : 0);
+      if (!s.out_rb || s.out_rb->size < need) {
+        if (s.out_rb) dev.destroy(s.out_rb);
+        s.out_rb = dev.create(need, gpu::Mem::Readback);
+      }
+    }
+    f.upload_bytes = rec.size() * 4 + sizeof cw;
+    f.pack_ms = now_ms() - t0ms;
+    return f;
+  }
+
+  void record(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
+    Slot& s = slots[f.slot];
+    dev.bind(G2_B_CONST, s.consts);
+    dev.bind(G2_B_DRAWS, s.draws);
+    dev.bind(G2_B_PATHS, paths);
+    dev.bind(G2_B_VERBS, verbs);
+    dev.bind(G2_B_POINTS, points);
+    dev.bind(G2_B_WORK, work);
+    dev.bind(G2_B_OUT, out);
+    dev.bind(G2_B_BS, bs);
+    dev.bind(G2_B_CTR, ctr);
+    e->rebind();
+    auto stamp = [&](const char* name) {
+      if (stamps) stamps->push_back({name, e->timestamp()});
+    };
+    if (dirty) {  // a new layout, or a failed frame: the regions that must start at zero
+      e->fill(work, 0, work->size, 0);
+      e->barrier();
+      dirty = false;
+    }
+    stamp("begin");
+    e->dispatch(k_prep, 1);
+    e->barrier();
+    stamp("prep");
+    e->dispatch_indirect(k_count, ctr, (K_ARGS + 4 * A_P2) * 4);
+    e->barrier();
+    stamp("count");
+    e->dispatch_indirect(k_rows, ctr, (K_ARGS + 4 * A_P3) * 4);
+    e->barrier();
+    stamp("rows");
+    e->dispatch(k_scan, 1);
+    e->barrier();
+    stamp("scan");
+    e->dispatch_indirect(k_place, ctr, (K_ARGS + 4 * A_P5) * 4);
+    e->barrier();
+    stamp("place");
+    e->dispatch(k_fine, s.tiles);
+    e->barrier();
+    stamp("fine");
+    e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);
+    if (opt.capture) {
+      const uint64_t px = uint64_t(s.W) * uint64_t(s.H);
+      e->copy(out, 0, s.out_rb, 0, px * 4);
+      if (opt.bs) e->copy(bs, 0, s.out_rb, px * 4, px * 8);
+    }
+    e->barrier();  // a frame recorded after this one rewrites the counters and the outputs these copies read
+  }
+
+  bool finish(const GpuFrame& f, GpuCounts& c) {
+    const uint32_t* k = static_cast<const uint32_t*>(slots[f.slot].ctr_rb->map);
+    c.error = k[K_ERROR];
+    c.verbs = k[K_NVERBS];
+    c.path_tiles = k[K_NPT];
+    c.rows = k[K_NROWS];
+    c.seg_slots = k[K_NSEG];
+    c.entries = k[K_NENT];
+    c.culled = k[K_STAT + S_CULLED];
+    c.complex = k[K_STAT + S_COMPLEX];
+    c.max_entries = k[K_STAT + S_MAXENT];
+    c.frag_overflows = k[K_STAT + S_OVERFLOWS];
+    if (c.error != 0) dirty = true;
+    if ((c.error & E_OVERFLOW) == 0) return false;
+    for (int r : {R_PT, R_SEGT, R_ENT})
+      if (k[K_NEED + r] > cap[r]) cap[r] = uint64_t(k[K_NEED + r]) * 5 / 4 + 1024;
+    relayout();
+    return true;
+  }
+
+  void read(const GpuFrame& f, std::vector<uint8_t>& rgba8, std::vector<uint16_t>* bsv) {
+    const Slot& s = slots[f.slot];
+    if (!s.out_rb) throw std::logic_error("g2: read() needs GpuOptions::capture");
+    const uint64_t px = uint64_t(s.W) * uint64_t(s.H);
+    rgba8.resize(px * 4);
+    std::memcpy(rgba8.data(), s.out_rb->map, px * 4);
+    if (bsv) {
+      bsv->resize(opt.bs ? px * 4 : 0);
+      if (opt.bs) std::memcpy(bsv->data(), static_cast<const uint8_t*>(s.out_rb->map) + px * 4, px * 8);
+    }
+  }
+};
+
+Gpu::Gpu(gpu::Device& dev, const std::vector<curve::Path>& paths, const GpuOptions& o)
+    : impl_(std::make_unique<Impl>(dev, paths, o)) {}
+Gpu::~Gpu() = default;
+GpuFrame Gpu::set_frame(const t0::DisplayList& dl, const std::array<float, 4>& bg) { return impl_->set_frame(dl, bg); }
+void Gpu::record(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
+  impl_->record(e, f, stamps);
+}
+bool Gpu::finish(const GpuFrame& f, GpuCounts& c) { return impl_->finish(f, c); }
+void Gpu::read(const GpuFrame& f, std::vector<uint8_t>& rgba8, std::vector<uint16_t>* bs) { impl_->read(f, rgba8, bs); }
+uint32_t Gpu::slots() const { return uint32_t(impl_->slots.size()); }
+uint64_t Gpu::device_bytes() const {
+  uint64_t n = 0;
+  for (auto* b : {impl_->paths, impl_->verbs, impl_->points, impl_->work, impl_->out, impl_->bs, impl_->ctr})
+    if (b) n += b->size;
+  return n;
+}
+std::string Gpu::error_text(uint32_t e) {
+  std::string s;
+  if (e & E_OVERFLOW) s += "region overflow; ";
+  if (e & E_NONFINITE) s += "curve with non-finite control points; ";
+  if (e & E_CURVE) s += "curve too deep or too long; ";
+  if (e & E_CLIP) s += "clip did not finish; ";
+  if (e & E_ENTRIES) s += "a tile with more than 1024 entries; ";
+  return s;
+}
+
+}  // namespace tier0n::g2
