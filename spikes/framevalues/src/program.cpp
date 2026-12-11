@@ -680,9 +680,12 @@ namespace {
 constexpr std::size_t kPage = 64;
 
 Hash page_hash(const DrawRec* const* draws, std::size_t n) {
+  // The leaves gathered first: one update over the page lets BLAKE3 hash its chunks together.
+  std::array<std::uint8_t, kPage * 32> buf;
+  for (std::size_t k = 0; k < n; ++k) std::memcpy(buf.data() + 32 * k, draws[k]->leaf.bytes.data(), 32);
   H h("fv.page.v1");
   h.u64(n);
-  for (std::size_t k = 0; k < n; ++k) h.hash(draws[k]->leaf);
+  h.bytes(buf.data(), 32 * n);
   return h.done();
 }
 
@@ -869,9 +872,11 @@ FrameOut Worker::frame(std::int64_t f, Timing* timing) {
   for (std::size_t k = 0; k < m; ++k) {
     const std::vector<const DrawRec*>& draws = B.steps[k];
     if (o.flat_key) {
+      std::vector<std::uint8_t> buf(draws.size() * 32);
+      for (std::size_t q = 0; q < draws.size(); ++q) std::memcpy(buf.data() + 32 * q, draws[q]->leaf.bytes.data(), 32);
       H h("fv.overlay.step.flat.v1");
       h.u64(draws.size());
-      for (const DrawRec* r : draws) h.hash(r->leaf);
+      h.bytes(buf.data(), buf.size());
       B.step_hashes.push_back(h.done());
       continue;
     }

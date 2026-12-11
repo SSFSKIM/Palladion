@@ -198,6 +198,15 @@ def geom_class(p0, p1):
     return "nonaffine", res / scale
 
 
+def mech_hint(label: str) -> str:
+    lab = label.split(":", 1)[1] if label.startswith("finish:") else label
+    if lab.startswith("updater:"):
+        return "updater"
+    if lab in ("between-plays", "other"):
+        return "outside"
+    return "animation"
+
+
 CLASSES = ["new", "unchanged", "style", "translate", "similarity", "affine", "nonaffine", "count"]
 
 
@@ -222,6 +231,7 @@ class Recorder:
         self.img_frames = 0
         self.mobject_kinds = defaultdict(int)  # Manim class of drawn VMobjects, draw-frames
         self.tex_compiles = 0
+        self.geo_kinds = defaultdict(int)  # (class, updater|animation|other, Manim class) -> draw-frames
         self.label_ids: dict[str, int] = {}
         self.frame_labels = []  # per frame record: label ids of its new/class-4/class-5 draws
         self.text_renders = 0
@@ -420,6 +430,7 @@ class Recorder:
                 rec[0] += 1
                 rec[1] += n
                 if cls in ("new", "nonaffine", "count"):
+                    self.geo_kinds[(cls, mech_hint(lab), manim_label(m))] += 1
                     geo_labels.add(self.label_ids.setdefault(lab, len(self.label_ids)))
         cam = self._cam_state(scene)
         cam_changed = self.prev_cam is not None and cam != self.prev_cam
@@ -612,6 +623,7 @@ def main():
     out["attr"] = [[c, l, b, v[0], v[1]] for (c, l, b), v in rec.attr.items()]
     out["labels"] = sorted(rec.label_ids, key=rec.label_ids.get)
     out["frame_labels"] = rec.frame_labels
+    out["geo_kinds"] = [[c, h, k, v] for (c, h, k), v in rec.geo_kinds.items()]
     out["resid_hist"] = dict(rec.resid_hist)
     out["mobject_kinds"] = dict(rec.mobject_kinds)
     Path(a.out).write_text(json.dumps(out))

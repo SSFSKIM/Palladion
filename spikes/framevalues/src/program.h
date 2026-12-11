@@ -138,7 +138,7 @@ struct Options {
   std::uint32_t steps = 1;
   bool memo = true;         // M1 and M2
   bool incremental = true;  // rerun only the steps that vary since this worker's previous frame
-  bool flat_key = false;    // the step hash over the leaves in one pass instead of pages (cost comparison)
+  bool flat_key = true;     // the step hash over the leaves in one pass (else in pages of 64, kept per worker)
   bool shortcut = true;     // a frame in which no step ran is the previous frame's description
   std::size_t memo_cap = 1u << 14;
   bool all_dynamic = false; // treat every step as varying (no resident records): the key must not change

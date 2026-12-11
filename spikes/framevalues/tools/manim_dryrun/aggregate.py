@@ -114,6 +114,7 @@ def main():
     fc_check = Counter()
     fc_detail = []
     kinds = Counter()
+    geo_kinds = Counter()
     for item in order:
         f = scratch / "out" / f"{item['idx']}.json"
         if not f.exists():
@@ -143,6 +144,8 @@ def main():
                 attr_b[(c, l)][0] += n
                 attr_b[(c, l)][1] += p
         kinds.update(d.get("mobject_kinds", {}))
+        for c, h, k, v in d.get("geo_kinds", []):
+            geo_kinds[(c, h, k)] += v
         for k, v in d.get("resid_hist", {}).items():
             resid[int(k)] += v
         nfr = sum(fr[idx["rep"]] for fr in frames)
@@ -278,6 +281,14 @@ def main():
             P(f"| {k} | {v[0]} | {pct(v[0], tot)} | {pct(v[1], totp)} |")
         P("")
 
+    P("### Manim class of the geometry-changing draws, by driver kind (draw-frames)\n")
+    for cls in ("new", "nonaffine", "count"):
+        for h in ("updater", "animation", "outside"):
+            sub = Counter({k: v for (c, hh, k), v in geo_kinds.items() if c == cls and hh == h})
+            t = sum(sub.values())
+            if t:
+                P(f"- {cls} / {h} ({t}): " + ", ".join(f"{k} {pct(v, t)}" for k, v in sub.most_common(6)))
+    P("")
     P("### Frames by the mechanisms their new/class-4/class-5 draws need\n")
     P("A frame counts under every mechanism one of its geometry-changing draws maps to.\n")
     P("| mechanism | share of all frames | share of changing frames |\n|---|---|---|")
@@ -317,6 +328,59 @@ def main():
     for k in sorted(resid):
         P(f"| {k} | {resid[k]} |")
     P(f"\nNoise-level changes (below tolerance) counted as unchanged: {int((R[:, I['noise']] * rep).sum())} draw-frames\n")
+
+    P("## Robustness over scenes (the sampling unit)\n")
+    P("Pooled share, its 95% bootstrap interval (2000 resamples of scenes, seed 1), and the per-scene median "
+      "and interquartile range.\n")
+    P("| metric | pooled | bootstrap 95% | per-scene median | per-scene IQR | scenes with any |\n|---|---|---|---|---|---|")
+    regen_set = {"regeneration/updater", "outside animations (code between plays, other objects' updaters)", "other animation"}
+    sc_rows = []  # per scene: dict metric -> (numerator, denominator)
+    off = 0
+    for _, d, idx in per_scene:
+        if not idx:
+            continue
+        n_ = len(d["frames"])
+        fr = R[off:off + n_]
+        fm = frame_mechs[off:off + n_]
+        off += n_
+        r_ = fr[:, I["rep"]]
+        tot = int(r_.sum())
+        st = fr[:, I["static32"]] == 1
+        chg_ = int(r_[~st].sum())
+        g45 = (fr[:, I["nonaffine"]] + fr[:, I["count"]]) > 0
+        gn = fr[:, I["new"]] > 0
+        rg = np.array([bool(x & regen_set) for x in fm])
+        tm = np.array([bool(x) and not (x & regen_set) for x in fm])
+        dfr = int((fr[:, I["draws"]] * r_).sum())
+        c45d = int(((fr[:, I["nonaffine"]] + fr[:, I["count"]] + fr[:, I["new"]]) * r_).sum())
+        c3d = int(((fr[:, I["translate"]] + fr[:, I["similarity"]] + fr[:, I["affine"]]) * r_).sum())
+        c2d = int((fr[:, I["style"]] * r_).sum())
+        sc_rows.append({
+            "fully static frames": (int(r_[st].sum()), tot),
+            "frames with a class 4/5 draw": (int(r_[g45].sum()), tot),
+            "frames with a new draw": (int(r_[gn].sum()), tot),
+            "frames with regenerated geometry (updater/outside)": (int(r_[rg].sum()), tot),
+            "frames whose geometry changes are all trim/morph": (int(r_[tm].sum()), tot),
+            "paint-only frames, of changing frames": (int(r_[fr[:, I["paint_only"]] == 1].sum()), chg_),
+            "draw-frames in class 4/5/new": (c45d, dfr),
+            "draw-frames in class 3 (affine)": (c3d, dfr),
+            "draw-frames in class 2 (style)": (c2d, dfr),
+        })
+    rng = np.random.default_rng(1)
+    for key in sc_rows[0]:
+        num = np.array([r[key][0] for r in sc_rows], float)
+        den = np.array([r[key][1] for r in sc_rows], float)
+        pooled = num.sum() / den.sum()
+        bs = []
+        for _ in range(2000):
+            k = rng.integers(0, len(num), len(num))
+            bs.append(num[k].sum() / max(den[k].sum(), 1))
+        lo, hi = np.percentile(bs, [2.5, 97.5])
+        per = num[den > 0] / den[den > 0]
+        q1, q2, q3 = np.percentile(per, [25, 50, 75])
+        P(f"| {key} | {pooled * 100:.1f}% | {lo * 100:.1f}–{hi * 100:.1f}% | {q2 * 100:.1f}% | {q1 * 100:.1f}–{q3 * 100:.1f}% | "
+          f"{int((num > 0).sum())}/{len(num)} |")
+    P("")
 
     P("## Per scene (opaque index; counts only)\n")
     P("| idx | fps | frames | median draws | max draws | static (f32) | frames w/ class 4/5 | frames w/ new | paint-only of changing |\n|---|---|---|---|---|---|---|---|---|")

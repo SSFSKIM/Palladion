@@ -51,7 +51,7 @@ Args parse(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
-      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle" || s == "--no-memo" || s == "--flat-key" || s == "--no-shortcut" || s == "--all-dynamic";
+      const bool flag = s == "--random" || s == "--no-prod" || s == "--shuffle" || s == "--no-memo" || s == "--paged-key" || s == "--no-shortcut" || s == "--all-dynamic";
       a.opt[s] = flag || i + 1 >= argc ? "1" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -90,7 +90,7 @@ Options options_of(const Args& a) {
   o.steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
   o.memo = !a.has("--no-memo");
   o.incremental = !a.has("--random");
-  o.flat_key = a.has("--flat-key");
+  o.flat_key = !a.has("--paged-key");
   o.shortcut = !a.has("--no-shortcut");
   if (a.has("--memo-cap")) o.memo_cap = std::stoul(a.get("--memo-cap", ""));
   o.all_dynamic = a.has("--all-dynamic");

@@ -27,9 +27,9 @@ for s in $SCENES; do
     row "cost.$s.s$st" $B cost $P/$s.pldn --steps $st --threads $THREADS --reps 3 $x
     row "cost-random.$s.s$st" $B cost $P/$s.pldn --steps $st --threads 1 --reps 3 --random $x
   done
-  # One step, one thread: the flat key, no static-frame shortcut, and the floor (every step and
+  # One step, one thread: the paged key, no static-frame shortcut, and the floor (every step and
   # record made every frame, no memo, random access).
-  row "cost-flat.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --flat-key $x
+  row "cost-paged.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --paged-key $x
   row "cost-noshortcut.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --no-shortcut $x
   row "cost-floor.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --all-dynamic --random --no-memo --no-shortcut $x
   row "sheet.$s" $B sheet $P/$s.pldn --reps 5
