@@ -5,9 +5,17 @@
 # delivery, so the GPU-consumer ceiling (an encoder reading the frame on the GPU) shows apart from the memcpy a CPU
 # consumer pays.
 #
-#   tools/measure spikes/gpulayer/frame/timed_extra.sh <W-math.pdl> <out dir> [--dry]
+#   tools/measure spikes/gpulayer/frame/timed_extra.sh <W-math.pdl> <out dir> [--dry | --with-dry]
+#
+# --with-dry first runs every row on two frames into <out dir>-dry and stops if any row failed, so the dry run is inside
+# the same measurement lock as the timed rows (a dry run outside it would be GPU work beside another lane's timed run).
 set -euo pipefail
 pdl="$1"; out="$2"; dry="${3:-}"
+if [ "$dry" = --with-dry ]; then
+  "$0" "$pdl" "$out-dry" --dry
+  if grep -q '"failed"' "$out-dry/rows.jsonl"; then echo "timed_extra.sh: a dry row failed" >&2; exit 1; fi
+  dry=
+fi
 bin=build/release/bin/pgl-frames
 mkdir -p "$out"; log="$out/rows.jsonl"
 frames=(--repeat 5); [ "$dry" = --dry ] && frames=(--frames 0-1 --repeat 1)
