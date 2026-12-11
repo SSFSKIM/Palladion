@@ -57,6 +57,7 @@ struct Builder::Impl {
     gpu::Buffer *draws = nullptr, *consts = nullptr, *ctr_rb = nullptr, *capture = nullptr;
     gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // per-frame regime
     uint32_t W = 0, H = 0, WA = 0, HA = 0, ww = 64, nrows = 0, ntw = 0, nt4 = 0, ndraws = 0;
+    uint64_t nverbs = 0;  // verbs of the visible draws' paths
     const t0::SamplePattern* pat = nullptr;
     Class cls = Class::Geometry;
     uint32_t ctr[CTR_WORDS] = {};
@@ -66,8 +67,9 @@ struct Builder::Impl {
   gpu::Device& dev;
   Options opt;
   gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_prep_flags, *k_prep_items, *k_prep_paints,
-      *k_flatten, *k_bucket, *k_pieces, *k_pair_sizes, *k_sweep, *k_rows, *k_rowdata, *k_data_copy, *k_assemble,
-      *k_lists;
+      *k_fl_items, *k_fl_points, *k_fl_count, *k_fl_kept, *k_fl_begins, *k_fl_records, *k_fl_emit, *k_fl_finish,
+      *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sweep, *k_rows, *k_rowdata,
+      *k_data_copy, *k_assemble, *k_lists;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // resident regime
   gpu::Buffer *work = nullptr, *paints = nullptr, *data = nullptr, *tiles = nullptr, *cmds = nullptr,
               *lists = nullptr, *ctr = nullptr;
@@ -100,10 +102,21 @@ struct Builder::Impl {
     k_prep_flags = dev.kernel(u, "prep_flags");
     k_prep_items = dev.kernel(u, "prep_items");
     k_prep_paints = dev.kernel(u, "prep_paints");
-    k_flatten = dev.kernel(spv(tier0n_spv_g1_flatten, tier0n_spv_g1_flatten_words), "flatten");
+    auto fl = spv(tier0n_spv_g1_flatten, tier0n_spv_g1_flatten_words);
+    k_fl_items = dev.kernel(fl, "fl_items");
+    k_fl_points = dev.kernel(fl, "fl_points");
+    k_fl_count = dev.kernel(fl, "fl_count");
+    k_fl_kept = dev.kernel(fl, "fl_kept");
+    k_fl_begins = dev.kernel(fl, "fl_begins");
+    k_fl_records = dev.kernel(fl, "fl_records");
+    k_fl_emit = dev.kernel(fl, "fl_emit");
+    k_fl_finish = dev.kernel(fl, "fl_finish");
     auto r = spv(tier0n_spv_g1_rows, tier0n_spv_g1_rows_words);
-    k_bucket = dev.kernel(r, "bucket");
-    k_pieces = dev.kernel(r, "pieces");
+    k_bk_items = dev.kernel(r, "bk_items");
+    k_bk_span = dev.kernel(r, "bk_span");
+    k_bk_count = dev.kernel(r, "bk_count");
+    k_bk_pairs = dev.kernel(r, "bk_pairs");
+    k_bk_pieces = dev.kernel(r, "bk_pieces");
     k_pair_sizes = dev.kernel(r, "pair_sizes");
     k_sweep = dev.kernel(spv(tier0n_spv_g1_sweep, tier0n_spv_g1_sweep_words), "sweep");
     auto a = spv(tier0n_spv_g1_assemble, tier0n_spv_g1_assemble_words);
@@ -257,15 +270,25 @@ struct Builder::Impl {
         layout_dirty = true;
       }
     };
+    const uint64_t nv = s.nverbs + 1;
     at_least(R_FLAGS, n + 1);
     at_least(R_ITEMS, uint64_t(n + 1) * G1_ITEM_WORDS);
-    at_least(R_ICNT, uint64_t(n + 1) * 2);
     at_least(R_PCNT, n + 1);
+    at_least(R_IVB, n + 1);
+    at_least(R_IB, n + 1);
+    at_least(R_VP, 2 * nv);
+    at_least(R_VTB, 2 * nv);
+    at_least(R_VK, nv);
+    at_least(R_VR, nv);
+    at_least(R_CSTART, nv);
+    at_least(R_BKEPT, nv);
+    at_least(R_BSPAN, 2u << 14);
+    at_least(R_BSZ, 1u << 14);
+    at_least(R_BROW, 2u << 16);
     at_least(R_SEGS, 4u << 16);
     at_least(R_CONT, 1u << 14);
     at_least(R_PAIRS, G1_PAIR_WORDS << 16);
     at_least(R_BCNT, 2u << 16);
-    at_least(R_BUCKET, 3u << 17);
     at_least(R_PIECES, G1_PIECE_WORDS << 18);
     at_least(R_OWNER, uint64_t(s.nrows) * s.nt4);
     at_least(R_SCRATCH, 1u << 20);
@@ -277,7 +300,8 @@ struct Builder::Impl {
     at_least(R_ROWDATA, 1u << 16);
     at_least(R_DATAUB, 1u << 20);
     at_least(R_PSIZE, 3u << 16);
-    uint64_t biggest = std::max<uint64_t>({cap[R_PAIRS] / G1_PAIR_WORDS * 3, cap[R_WTFLAG], uint64_t(n) * 2 + 2});
+    uint64_t biggest = std::max<uint64_t>({cap[R_PAIRS] / G1_PAIR_WORDS * 3, cap[R_WTFLAG], uint64_t(n) * 2 + 2, 2 * nv,
+                                           cap[R_BSZ]});
     at_least(R_SCANTMP, 4 * (biggest / 1024 + 4));
     ocap[0] = std::max<uint64_t>(ocap[0], 1u << 20);
     ocap[1] = std::max<uint64_t>(ocap[1], 2u << 18);
@@ -349,26 +373,52 @@ struct Builder::Impl {
     e->dispatch(k_prep_items, (ndraws + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
     set_args(e, K_NITEMS, 64, 0);
+    set_args(e, K_NITEMS, 1, 6);
     e->barrier();
     stamp("prepare");
-    dispatch_args(e, k_flatten, 0, P(0));
+    // flatten, per verb (g1_flatten.slang)
+    dispatch_args(e, k_fl_items, 0, none);
     e->barrier();
-    scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND);
-    dispatch_args(e, k_flatten, 0, P(1));
+    scan(e, R_IVB, 1, K_NITEMS, 0, K_NVERBS);
+    set_args(e, K_NVERBS, 64, 4);
+    e->barrier();
+    dispatch_args(e, k_fl_points, 4, none);
+    e->barrier();
+    scan(e, R_VP, 2, K_NVERBS, 0, K_NPTS);
+    dispatch_args(e, k_fl_count, 4, none);
+    e->barrier();
+    scan(e, R_VTB, 2, K_NVERBS, 0, K_NSEGBOUND);
+    dispatch_args(e, k_fl_kept, 4, none);
+    e->barrier();
+    scan(e, R_VK, 1, K_NVERBS, 0, K_NKEPT);
+    dispatch_args(e, k_fl_begins, 4, none);
+    e->barrier();
+    dispatch_args(e, k_fl_records, 4, none);
+    e->barrier();
+    scan(e, R_VR, 1, K_NVERBS, 0, K_NREC);
+    dispatch_args(e, k_fl_emit, 4, none);
+    dispatch_args(e, k_fl_finish, 6, none);
     e->barrier();
     stamp("flatten");
+    // buckets and pieces, per block of 32 segments (g1_rows.slang)
     scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
-    dispatch_args(e, k_bucket, 0, P(0));
+    dispatch_args(e, k_bk_items, 0, none);
     e->barrier();
-    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
-    dispatch_args(e, k_bucket, 0, P(1));
-    e->barrier();
-    set_args(e, K_NBUCKET, 64, 1);
+    scan(e, R_IB, 1, K_NITEMS, 0, K_NBLOCKS);
+    set_args(e, K_NBLOCKS, 2, 5);
     set_args(e, K_NPAIRS, 64, 2);
     set_args(e, K_NPAIRS, 1, 3);
     e->barrier();
+    dispatch_args(e, k_bk_span, 5, none);
+    e->barrier();
+    scan(e, R_BSZ, 1, K_NBLOCKS, 0, K_NBSPAN);
+    dispatch_args(e, k_bk_count, 5, none);
+    e->barrier();
+    dispatch_args(e, k_bk_pairs, 2, none);
+    e->barrier();
+    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
     stamp("bucket");
-    dispatch_args(e, k_pieces, 1, none);
+    dispatch_args(e, k_bk_pieces, 5, none);
     e->barrier();
     dispatch_args(e, k_pair_sizes, 2, none);
     e->barrier();
@@ -465,6 +515,7 @@ struct Builder::Impl {
     s.ntw = s.WA / s.ww;
     s.nt4 = s.WA / 4;
     s.ndraws = uint32_t(dl.draws.size());
+    s.nverbs = 0;
 
     // draw records and the geometry key, validated as production's prepare() validates them
     const bool res = opt.regime == Regime::Resident;
@@ -509,6 +560,7 @@ struct Builder::Impl {
         pid = pmap[pid];
       }
       const bool shows = !(c[3] == 0 || d.path->empty());  // production's prepare(): the draw is left out
+      if (shows) s.nverbs += d.path->verbs().size();
       uint32_t* r = rec.data() + size_t(i) * G1_DRAW_WORDS;
       r[0] = pid;
       const float mm[6] = {m.a, m.b, m.c, m.d, m.e, m.f};
@@ -627,18 +679,23 @@ struct Builder::Impl {
     // counts the frame did reach size the regions derived from them exactly
     auto at_least = [&](int r, uint64_t words) { grow(r, words + 1024); };
     at_least(R_SEGS, uint64_t(c.seg_bound) * 4);
+  at_least(R_VP, uint64_t(k[K_NVERBS]) * 2 + 2);
+  at_least(R_VTB, uint64_t(k[K_NVERBS]) * 2 + 2);
     at_least(R_CONT, k[K_NCONTBOUND]);
     at_least(R_PAIRS, uint64_t(c.pairs) * G1_PAIR_WORDS);
     at_least(R_BCNT, uint64_t(c.pairs) * 2);
     at_least(R_PSIZE, uint64_t(c.pairs) * 3);
     at_least(R_ROWPAIRS, c.pairs);
     at_least(R_ROWDATA, c.pairs);
-    at_least(R_BUCKET, uint64_t(c.bucket) * 3);
+    at_least(R_BSPAN, uint64_t(k[K_NBLOCKS]) * 2);
+  at_least(R_BSZ, k[K_NBLOCKS]);
+  at_least(R_BROW, uint64_t(k[K_NBSPAN]) * 2);
     at_least(R_PIECES, uint64_t(c.pieces) * G1_PIECE_WORDS);
     at_least(R_SCRATCH, c.scratch);
     at_least(R_DATAUB, c.data_ub);
     at_least(R_SPANS, uint64_t(c.span_ub) * 4);
-    uint64_t biggest = std::max<uint64_t>({uint64_t(c.pairs) * 3, uint64_t(s.nrows) * s.ntw, uint64_t(s.ndraws) * 2});
+    uint64_t biggest = std::max<uint64_t>({uint64_t(c.pairs) * 3, uint64_t(s.nrows) * s.ntw, uint64_t(s.ndraws) * 2,
+                                         uint64_t(k[K_NVERBS]) * 2, uint64_t(k[K_NBLOCKS])});
     at_least(R_SCANTMP, 4 * (biggest / 1024 + 4));
     ocap[0] = std::max<uint64_t>(ocap[0], uint64_t(c.data) + 1024);
     ocap[1] = std::max<uint64_t>(ocap[1], uint64_t(c.cmds) * 2 + 1024);
