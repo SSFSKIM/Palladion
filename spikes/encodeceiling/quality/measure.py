@@ -19,12 +19,18 @@ def packets_bytes(ffprobe, path):
 def measure(a, enc):
     w, h = map(int, a.size.split("x"))
     model = "vmaf_4k_v0.6.1" if h >= 2160 else "vmaf_v0.6.1"
-    with tempfile.TemporaryDirectory(prefix="encceil-q-") as td:
+    with tempfile.TemporaryDirectory(prefix="encceil-q-", dir=a.tmp) as td:
         log = os.path.join(td, "vmaf.json")
-        lavfi = (f"[0:v]format=yuv420p,setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];"
-                 f"[d][r]libvmaf=model=version={model}:feature=name=psnr:log_fmt=json:log_path={log}:n_threads={a.threads}")
-        subprocess.run([a.ffmpeg, "-v", "error", "-i", enc, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", a.size,
-                        "-r", str(a.fps), "-i", a.src, "-lavfi", lavfi, "-f", "null", "-"], check=True)
+        # Decode to raw first (passthrough: one output frame per coded picture), then compare two raw inputs by
+        # index. Feeding the container straight into libvmaf let ffmpeg's timestamp handling pair neighbouring frames.
+        dec = os.path.join(td, "dec.yuv")
+        subprocess.run([a.ffmpeg, "-v", "error", "-i", enc, "-fps_mode", "passthrough", "-f", "rawvideo",
+                        "-pix_fmt", "yuv420p", "-y", dec], check=True)
+        lavfi = (f"[0:v][1:v]libvmaf=model=version={model}:feature=name=psnr:log_fmt=json:log_path={log}"
+                 f":n_threads={a.threads}:shortest=1")
+        raw = ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", a.size, "-r", str(a.fps)]
+        subprocess.run([a.ffmpeg, "-v", "error"] + raw + ["-i", dec] + raw + ["-i", a.src, "-lavfi", lavfi,
+                        "-f", "null", "-"], check=True)
         d = json.load(open(log))
     frames = d["frames"]
     n = len(frames)
@@ -53,6 +59,7 @@ def main():
     ap.add_argument("--size", required=True)
     ap.add_argument("--fps", type=float, default=60)
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--tmp", default=None, help="scratch directory for the decoded clip")
     ap.add_argument("--tag", action="append", default=[])
     ap.add_argument("encoded", nargs="+")
     a = ap.parse_args()

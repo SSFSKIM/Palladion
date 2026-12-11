@@ -41,12 +41,12 @@ if [[ " $parts " == *" sw "* ]]; then
   sw() {  # label size clip frames codec args...
     local label=$1 size=$2 clip=$3 frames=$4; shift 4
     local t0 t1; t0=$(python3 -c 'import time;print(time.monotonic())')
-    "$FF" -v error -f rawvideo -pix_fmt yuv420p -s $size -r 60 -i "$RAW/$clip.yuv" -frames:v $frames "$@" -f null - 2>>"$R/sw.log"
+    "$FF" -v error -stream_loop ${SWLOOP:-0} -f rawvideo -pix_fmt yuv420p -s $size -r 60 -i "$RAW/$clip.yuv" -frames:v $frames "$@" -f null - 2>>"$R/sw.log"
     local rc=$?; t1=$(python3 -c 'import time;print(time.monotonic())')
     python3 -c "import json,sys;f=$frames;w=$t1-$t0;print(json.dumps({'label':'$label','clip':'$clip','frames':f,'wall_s':round(w,3),'fps':round(f/w,2),'rc':$rc,'threads':$NCPU}))" | tee -a "$R/sw.jsonl"
   }
   X265="keyint=120:min-keyint=120:scenecut=0:open-gop=0:log-level=error"
-  for c in math-manim-1080p:1920x1080:480 math-manim-2160p:3840x2160:120; do
+  for c in ${SW_CLIPS:-math-manim-1080p:1920x1080:480 math-manim-2160p:3840x2160:120}; do
     IFS=: read -r clip size fr <<<"$c"
     log "sw $clip"
     sw x264-veryfast-crf20 $size $clip $fr -c:v libx264 -preset veryfast -crf 20 -g 120 -sc_threshold 0
@@ -60,10 +60,10 @@ if [[ " $parts " == *" sw "* ]]; then
     B=spikes/encodeceiling/vt/build/vtceil
     $B run --src "$RAW/math-manim-1080p.yuv" --size 1920x1080 --codec hevc --frames 480 --duration 12 --speed 1 --realtime 1 \
       --json "$R/sw-beside.jsonl" --tag beside-alone >>"$R/sw.log" 2>&1
-    $B run --src "$RAW/math-manim-1080p.yuv" --size 1920x1080 --codec hevc --frames 480 --duration 12 --speed 1 --realtime 1 \
+    $B run --src "$RAW/math-manim-1080p.yuv" --size 1920x1080 --codec hevc --frames 480 --duration ${BESIDE_S:-12} --speed 1 --realtime 1 \
       --json "$R/sw-beside.jsonl" --tag beside-with-svt >>"$R/sw.log" 2>&1 &
     vpid=$!
-    sw svtav1-p10-beside 1920x1080 math-manim-1080p 480 -c:v libsvtav1 -preset 10 -crf 32 -g 120 -svtav1-params irefresh-type=2:scd=0
+    sw svtav1-p10-beside 1920x1080 ${BESIDE_CLIP:-math-manim-1080p} ${BESIDE_FRAMES:-480} -c:v libsvtav1 -preset 10 -crf 32 -g 120 -svtav1-params irefresh-type=2:scd=0
     wait $vpid
   fi
   meta sw-end
