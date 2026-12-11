@@ -556,3 +556,37 @@ phase 10-20x its L4 time. Suspects: int64 products (emulated on Apple GPUs) and 
 memory). Apple flushes denormals (Metal selftest of div_rn, sqrt_rn and unfused multiply-add fails; no checked output
 reached a denormal): a latent difference from the CPU model, to be closed by the function (flush in the model too, or
 avoid denormals in the kernels).
+
+**G2 and frames with 3D** (designed, `notes/g2.md`; not built). Production's 3D frames read Tier 0 through `Y5`: the
+overlay's area colour and `b_s` at the four 3D sample positions, so the frame resolve pairs each 3D sample's backdrop
+with the overlay's alpha at that sample but with the pixel's area colour. G2's second form keeps `Y5` word for word
+and adds the correlation it lacks: per 3D sample, the paint-order `over` of the paints whose coverage contains that
+point (the same point tests that give `b_s`), as four fixed-point accumulators a pixel and 32 bytes of halves written
+beside or instead of `Y5`'s 16. The resolve then composites colour and coverage from one point per 3D sample. G2
+already produces `b_s` exactly; the 2D form's colour before the background is `Y5`'s colour words.
+
+**G2 and the compositor (layers, clips, mattes, blend modes)** [reasoned from the function as built; nothing here is
+built]. As built, G2's function is over production's flat display list: fills (path, transform, rule, premultiplied
+colour) composited source-over onto one target. It has no layer, clip, matte or blend-mode concept, as production's
+Tier 0 has none (its builders refuse a layer with a clip); S1's prototype expressed them on strips as more draws into
+more targets. Nothing in G2's front passes (flatten, count, place, the scans) assumes one target beyond indexing tiles
+by position: a target becomes one more coordinate of the tile index, a layout change rather than a new pass. The
+flat-target assumptions sit in three places. (1) The opaque cut is valid within one target and only below an opaque
+draw composited source-over; inside a group it cuts the group's list only, and a draw with a backdrop-reading blend
+mode is never a cut point. (2) The fine pass keeps one per-pixel state (a fixed-point colour, or KF = 6 fragments in
+complex pixels) that starts from the frame's background; a group starts transparent in its own target, and there is
+no per-pixel stack. (3) The tile key is over the tile's own entries; a group's entry in its parent must carry the
+child target's tile keys as values. What each costs in that form: a **clip** is a path flattened and binned like a
+draw and, in the fine pass, a per-pixel push whose 64-sample coverage is intersected with the clipped draws' masks;
+exactness forces masks wherever a clip edge meets an edged pixel (the area of an intersection is not the product of
+areas), tiles wholly outside the clip drop the clipped entries in the coarse list and tiles wholly inside pay nothing.
+An **isolated group** (opacity below 1, a non-normal blend, a filter, a matte) is a target of its own: its draws go
+through the same dispatches, the fine pass runs once per nesting depth (children before parents, so dispatches grow
+with depth, not with the number of groups), and the group enters its parent as one image-paint entry over its bounds,
+costing its target's memory (8-16 bytes a pixel over its bounds at the fragments' precision) and one fetch a parent
+pixel. A **matte** is two such targets and a two-source composite op in the parent. A **blend mode** is a per-entry
+composite op in the fine pass: separable and non-separable modes apply per fragment, since fragments carry colour, and
+the op enters the tile key. S1 measured layers at +0.9 / 3.2 ms and filters at +3.1 / 4.0 ms of GPU on W-illus over
+strips (section 7); in G2 the same pixels pass through the same fine arithmetic once per target, so the order of cost
+should carry over, unmeasured. So G2 can carry C2's compositor; the work is a target coordinate in the layout, a
+group-composite entry, a clip push and per-depth fine levels.
