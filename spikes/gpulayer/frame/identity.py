@@ -180,7 +180,8 @@ def main():
             inputs.append((f"{Path(a.pdl).stem}@{s}", ["--pdl", a.pdl, "--scale", s], 1920 * 1080 * float(s) ** 2))
     for p in a.package:
         w, h = (int(x) for x in a.size.split("x"))
-        inputs.append((f"{Path(p).stem}@{a.size}", ["--package", p, "--size", a.size], w * h))
+        stem = Path(p).parent.name if Path(p).stem == "scene" else Path(p).stem
+        inputs.append((f"{stem}@{a.size}", ["--package", p, "--size", a.size], w * h))
     failed = 0
     summary = []
 

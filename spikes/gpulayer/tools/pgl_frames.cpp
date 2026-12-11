@@ -329,7 +329,9 @@ void loadInput(const Args& a, Input& in) {
         in.frames = parseFrames(a.frames, in.pdl.frame_count);
     } else {
         in.package = true;
-        in.name = fs::path(a.package).stem().string();
+        // A package named scene.pldn (a scene script's output) is named by its directory: the scene's name.
+        const fs::path pp(a.package);
+        in.name = pp.stem() == "scene" && pp.has_parent_path() ? pp.parent_path().filename().string() : pp.stem().string();
         ir::Diagnostics d;
         in.pkg = render::delegate::PackageFrames::open(readFile(a.package, "the package input"), d);
         if (!in.pkg) throw std::runtime_error("the package did not open");
