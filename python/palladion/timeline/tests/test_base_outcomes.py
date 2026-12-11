@@ -1,7 +1,8 @@
 """The default path against the base (C3 AD17 stage A, term A): every recorded case and hand
 row compiles at the head to the outcome it had at the base commit `base_outcomes.json`
-names (the same wire, or a refusal of the same code). The digests were taken on linux; a
-platform without its own compares whether each case builds, and each refusal's code.
+names (the same wire, or a refusal of the same code and message). The wires' digests were
+taken on linux; a platform without its own compares whether each case builds, and each
+refusal exactly (its message names no platform's path).
 `base_outcomes.py` says how the file is made; it is regenerated, in a commit of its own, whenever the base moves, and every case
 whose outcome moves then is listed."""
 
@@ -22,7 +23,7 @@ def test_every_case_compiles_on_the_default_path_as_at_the_base(monkeypatch) -> 
     want = json.loads(FILE.read_text())
     got = B.outcomes(B.sources())
     assert set(got) == set(want["outcomes"]), "the cases changed: regenerate base_outcomes.json"
-    if not sys.platform.startswith("linux"):  # the wire's bytes are the platform's: built or refused, and how
+    if not sys.platform.startswith("linux"):  # the wire's bytes are the platform's: built, or the refusal
 
         def coarse(o: str) -> str:
             return "built" if o.startswith("sha256:") else o
