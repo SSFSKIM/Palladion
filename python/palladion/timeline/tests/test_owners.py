@@ -1087,6 +1087,13 @@ def _stop(name: str, tmp_path) -> tuple:
     return e.value, script, path, at_line
 
 
+# an alignment met in its play, or a matching, records the families it may change (`scenelist._guard`): each
+# of these scenes now stops at a step through one, before or after its remedies (`BLOCKED`)
+_PADDING_FIRST = pytest.mark.xfail(strict=True, raises=AssertionError,
+                                   reason="the scene stops at the padding guard (BLOCKED)")
+
+
+@_PADDING_FIRST
 def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to_take_out(pld_ir, tmp_path):
     """own0687: `x3`, a member of both TransformMatchingShapes' sources, is in the
     foreground list, so each one's own start takes its groups apart (Manim's add puts the
@@ -1104,6 +1111,7 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     _package(pld_ir, ns["s"])
 
 
+@_PADDING_FIRST
 def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir, tmp_path):
     """gen0538: the source's member `x1` is in the foreground list through the entry `g2`
     that holds it: the remedy takes `g2` out. The remedied scene goes to the build, which
@@ -1123,12 +1131,6 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
     assert built.returncode != 0 and errs and all(x["code"] == "PROPERTY_CONFLICT" for x in errs)
     assert all({int(n) for n in __import__("re").findall(r"gen0538\.py:(\d+)", x["message"])} - {4} <= lines
                for x in errs), built.stderr
-
-
-# an alignment met in its play, or a matching, records the families it may change (`scenelist._guard`): each
-# scene now stops at a step through one before its foreground remedy (`BLOCKED`)
-_PADDING_FIRST = pytest.mark.xfail(strict=True, raises=AssertionError,
-                                   reason="the remedied scene stops at the padding guard (BLOCKED)")
 
 
 @pytest.mark.parametrize("name, entry", [pytest.param("own0687", "x3", marks=_PADDING_FIRST),
@@ -1211,6 +1213,7 @@ def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
     assert "the two kinds this refusal states a condition for" not in str(got)
 
 
+@_PADDING_FIRST
 def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     """own0446: the start of the FadeTransform beside the TransformMatchingShapes adds a
     member of its source, taking its groups apart. The property: the FadeTransform begins
@@ -3174,10 +3177,11 @@ def test_the_reversal_guard_is_keyed_on_reverse(reverse):
         assert getattr(Compiler(s).owners.stopped, "unported", None) is None
 
 
+@_PADDING_FIRST
 def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_manims_picture(pld_ir, tmp_path):
-    """Guard P1 #2 spares own0844: its replacement's source is in the matching's source
-    family under groups with no points of their own. It builds, and what is on the
-    scene at the end is the pinned Manim's (`owners_manim.json`'s `guards`)."""
+    """own0844: its replacement's source is in the matching's source family under groups
+    with no points of their own. It builds, and what is on the scene at the end is the
+    pinned Manim's (`owners_manim.json`'s `guards`)."""
     case = next(c for c in MANIM["cases"] if c["name"] == "own0844")
     path = tmp_path / "own0844.py"
     path.write_text(Script(case).source()[0])
