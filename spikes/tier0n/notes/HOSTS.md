@@ -1,7 +1,7 @@
 # Host rules for this spike's workstreams (kept current by the lead; read before every remote GPU use)
 
 - **05:38Z 2026-12-11: `palladion-l4` and `mini` are OPEN for untimed correctness/development work.** Other lanes' untimed gate jobs share both: any number read there is untimed. A ~25-minute timed block of another lane will be announced here; stay off both hosts during it.
-- **From 06:58Z 2026-12-11: `mini` and `palladion-l4` are CLOSED to us entirely, untimed included, until the lead says a gap or our window is open (other lanes' blocks, then a landing's premerge; our timed window expected about 09:15-09:30Z). Every process of ours on both stopped by 06:58Z by pid; no holds. `palladion-cpu` builds meanwhile with `-l 32` (a landing's composite build shares it).**
+- **13:08Z 2026-12-11: untimed L4 gap for G1 only (round-two checks), until 13:55Z at the latest (hold released, every process off by then; earlier if the lead says "timed block starts"). A landing's premerge shares the L4: no figure counts. The mini: closed except the lead's timed turn and G1's Metal minutes through the gate slot when the lead says. Everyone else stays off both hosts.**
 - `mini`: open for UNTIMED development (Metal), under the mini's rules (repo-facts: a by-hand run is unannounced; keep runs short; leave other projects' processes alone; a run longer than a few minutes goes under `tools/gate hold mac -- '<command>'`). Builds there only of your own targets.
 - `palladion-l4`: open for UNTIMED development under `tools/l4 hold --for <work + 10 min> --reason "tier0n <ws>: <what>"`;
   release the hold (`tools/l4 release <id>`) when the batch ends. Sibling spikes share it: take no figures.
