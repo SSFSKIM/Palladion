@@ -1444,19 +1444,17 @@ second:
 | S-60k 4K | 1 x 28 | 50.3 | 29.6 | 56.3 (43 / 21) | +12% |
 | S-60k 4K | 4 x 7 | 50.2 | 31.1 | 56.8 (35 / 29) | +13% |
 
-**These rows compare against a handicapped G2.** With two slots in flight the harness left the GPU idle 18-31% of the
-time; per-submission GPU spans could not show it, because overlapping submissions sum to the wall time either way. The
-same G2 instance at three slots runs W-illus-flat at 243.9 / 124.1 fps, which is 4.10 / 8.06 ms a frame, close to
-G2's timed 4.14 / 7.91 ms at 2^-8. Against that rate the 4 x 7 mixed rows above are:
+**These rows compare against a handicapped G2.** The harness read every frame back to host memory, rate passes
+included, and that capture held G2 alone at 200 fps on W-illus-flat 1080p at two slots and at three alike. A probe
+without capture ran the same instance at 243.9 / 124.1 fps (4.10 / 8.06 ms a frame), close to G2's timed 4.14 / 7.91
+ms at 2^-8. (The first reading blamed two slots in flight for idling the GPU. The slot count never mattered: capture
+was the cause, and per-submission GPU spans could not show it, because overlapping submissions sum to the wall time
+either way.) Against the probe's rate, the 4 x 7 mixed rows above are:
 - +9% at 1080p (265.9 against 243.9);
 - -11% at 4K (110.7 against 124.1).
 
-An estimated ceiling, rate_cpu + (1 - rate_cpu x
-t_cpu_frame) / t_g2, is provisional (the per-frame composite-plus-upload time comes from spans that may overlap):
-- W-illus-flat 1080p, 4 x 7 workers: 321 fps;
-- W-illus-flat 4K: 141 fps.
-
-The driver now measures each kind of submission alone, before the passes, and writes the ceiling beside each row.
+The driver now measures each kind of submission alone, before the passes, and writes an estimated ceiling,
+rate_cpu + (1 - rate_cpu x t_cpu_frame) / t_g2, beside each row.
 
 **The retake at 2^-10** [untimed; L4, 20:20-20:25Z, three slots, foreign CPU 0-0.5 cores;
 `results/tier0n-cpux-mixed-l4-g10-2020Z.jsonl`]. Every checked frame equals the model, 414 frames from both sides, the
