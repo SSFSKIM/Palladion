@@ -14,3 +14,25 @@ target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 # judging what each lowering records over seeded random scenarios.
 pld_test(pld_gpu_symcheck_test SOURCES symcheck_test.cpp sync_model.cpp DEPS pld_gpu_trace)
 target_compile_options(pld_gpu_symcheck_test PRIVATE ${_pld_gpu_prefix_map})
+
+# The core battery (the plan's M2): run by the gpu-battery job (ci/jobs.d/n2.toml) through
+# cpp/gpu/testkit/run_battery.sh, one process per executor, each under its validation. Not a ctest: it needs a GPU and
+# its validation environment, and the MacBook runs no GPU program.
+set(_classic_spv "${CMAKE_CURRENT_BINARY_DIR}/battery/classic.spv")
+set(_classic_h "${CMAKE_CURRENT_BINARY_DIR}/battery/include/classic_spirv.h")
+add_custom_command(OUTPUT "${_classic_h}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/battery/include"
+  COMMAND "${PLD_SLANGC}" "${_t}/battery/classic.slang" -target spirv -entry main -stage compute -o "${_classic_spv}"
+  COMMAND "${CMAKE_COMMAND}" -DIN=${_classic_spv} -DOUT=${_classic_h} -P "${_t}/battery/embed.cmake"
+  DEPENDS "${_t}/battery/classic.slang" "${_t}/battery/embed.cmake"
+  COMMENT "slangc classic.slang (the validation control's classic descriptor kernel)"
+  VERBATIM)
+add_executable(pld_gpu_battery
+  battery/basics_test.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
+  battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp "${_classic_h}")
+target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
+# Vulkan structures are initialised as {sType} with the rest zeroed.
+set_source_files_properties(battery/validation_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
+target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
+  pld_gpu_test_guard)

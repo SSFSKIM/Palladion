@@ -1,0 +1,58 @@
+// The differential generator (differential_test.cpp), shared with the negative controls (mutations_test.cpp).
+#pragma once
+
+#include "battery.h"
+
+namespace palladion::gpu::battery {
+
+// One pass of a generated graph, with what it reads and writes (~0u: none).
+struct Op {
+    enum Kind { Compute, Render, Copy, Fill, Args } kind = Compute;
+    uint32_t pass = ~0u;
+    uint32_t dst = ~0u, src0 = ~0u, src1 = ~0u, texIn = ~0u, texOut = ~0u, args = ~0u;
+    uint32_t color = ~0u, depth = ~0u;
+    bool loadColor = false, loadDepth = false, degenerate = false, noVertices = false, zero = false;
+    bool vertexWrite = false, fragmentWrite = false, capture = false;
+    uint32_t salt = 0, iters = 0;
+};
+
+struct GenOptions {
+    uint32_t width = 16;     // of a texture; a byte slot holds width * width words
+    uint32_t maxPasses = 14;
+    uint32_t maxIters = 8;   // the kernels' work per thread, at most
+    bool gpuArgs = true;     // indirect arguments a kernel writes (not on a mutated Apple device: the hang rule)
+    bool vertexWrites = false;
+};
+
+struct GenGraph {
+    Builder b;
+    PassGraph g;
+    std::vector<Op> ops;
+    std::vector<uint32_t> captures;  // Readback slots, in order
+    uint32_t width = 16, n = 256, streamArgs = 0, depthSlot = 0;
+    uint32_t add(PassKind, const std::vector<U>&);
+};
+
+GenGraph generate(uint32_t seed, const GenOptions&);
+
+struct GenPipelines {
+    explicit GenPipelines(Device&);
+    std::shared_ptr<Pipeline> mix, args, draw, drawDepthWrite, drawDepthTest;
+};
+
+bool recordOp(const GenGraph&, const GenPipelines&, List&, uint32_t pass);
+
+struct PackOptions {
+    bool threads = false;
+    uint32_t packSeed = 1;
+    uint32_t maxPack = 4;   // graphs a submission
+    uint32_t inFlight = 3;  // submissions
+};
+// Each graph in a frame of its own, in packs of one to maxPack graphs a submission (segment by segment), up to
+// inFlight submissions outstanding; per graph, its captures.
+std::vector<Captures> runPacks(Device&, const std::vector<GenGraph>&, const PackOptions&);
+
+bool vertexStores(Device&);
+uint32_t envOr(const char* name, uint32_t fallback);
+
+}  // namespace palladion::gpu::battery

@@ -84,13 +84,18 @@ struct Feats {
     }
 };
 
+// core: in the class, required to open and enabled on every device of it. enable: enabled where present, so the
+// battery can use it and the manifest shows which executors have it, before it is fixed in or out of the class.
+// Neither: read into the manifest only.
 struct Feature {
     const char* name;
     VkBool32* (*at)(Feats&);
     bool core;
+    bool enable = false;
 };
 #define PLD_F(part, field, core) {#field, [](Feats& f) -> VkBool32* { return &f.part.field; }, core}
 #define PLD_F0(field, core) {#field, [](Feats& f) -> VkBool32* { return &f.f2.features.field; }, core}
+#define PLD_FE(field) {#field, [](Feats& f) -> VkBool32* { return &f.f2.features.field; }, false, true}
 const Feature kFeatures[] = {
     // What the layer itself needs: pointers, the table, timelines, synchronization2 and dynamic rendering.
     PLD_F(f12, bufferDeviceAddress, true),
@@ -113,7 +118,7 @@ const Feature kFeatures[] = {
     PLD_F0(fragmentStoresAndAtomics, true),
     PLD_F(mut, mutableDescriptorType, true),
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
-    PLD_F0(vertexPipelineStoresAndAtomics, false),
+    PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_F0(independentBlend, false),
     PLD_F0(sampleRateShading, false),
     PLD_F0(multiDrawIndirect, false),
@@ -141,6 +146,7 @@ const Feature kFeatures[] = {
 };
 #undef PLD_F
 #undef PLD_F0
+#undef PLD_FE
 
 VkFormat toVk(Format f) {
     switch (f) {
@@ -462,7 +468,9 @@ private:
         Serial serial = 0;
         std::shared_ptr<const SubmissionRec> rec;
         std::vector<CmdSet> glue;
+        VkQueryPool timing = VK_NULL_HANDLE;  // the submission's GPU interval: queries 0 (its start) and 1 (its end)
         bool fail = false, lose = false;
+        std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
@@ -625,7 +633,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     for (const Feature& f : kFeatures) {
         const bool present = (std::strcmp(f.name, "mutableDescriptorType") != 0 || mutableExt) && *f.at(have) == VK_TRUE;
         if (f.core && !present) missing += std::string(missing.empty() ? "" : ", ") + f.name, all = false;
-        if (f.core) *f.at(want) = VK_TRUE;
+        if (f.core || (f.enable && present)) *f.at(want) = VK_TRUE;
     }
     if (unifiedExt && have.uni.unifiedImageLayouts) want.uni.unifiedImageLayouts = VK_TRUE;
 
@@ -1222,7 +1230,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty())
+    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
     return std::make_shared<VkPipe>(d.module, d.label, p, true, dev);
 }
@@ -1316,7 +1324,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
         return nullptr;
     }
-    if (!cachePath.empty())
+    if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
     return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
 }
@@ -1560,6 +1568,23 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
     }
+    // Its GPU interval (Completion::gpuStartNs, gpuEndNs): a timestamp before everything and one after.
+    CmdSet timingSet;
+    if (facts_.timestamps) {
+        timingSet = takeSet();
+        if (!timingSet.queries) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = kQueriesPerList;
+            vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
+        }
+        vkCmdResetQueryPool(timingSet.cb, timingSet.queries, 0, 2);
+        vkCmdWriteTimestamp2(timingSet.cb, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timingSet.queries, 0);
+        vkEndCommandBuffer(timingSet.cb);
+        add(timingSet.cb);
+        f.glue.push_back(timingSet);
+        f.timing = timingSet.queries;
+    }
     if (!init.empty() || !rec->head.empty()) {
         CmdSet g = takeSet();
         if (!init.empty()) {
@@ -1616,10 +1641,18 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             f.glue.push_back(g);
         }
     }
+    if (f.timing) {
+        CmdSet e = takeSet();
+        vkCmdWriteTimestamp2(e.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, f.timing, 1);
+        vkEndCommandBuffer(e.cb);
+        add(e.cb);
+        f.glue.push_back(e);
+    }
     {
         std::lock_guard<std::mutex> l(m);
         f.fail = std::exchange(armFail, false);
         f.lose = std::exchange(armLose, false);
+        if (f.fail) f.what = "the device failed the submission (testing::failSubmission)";
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     sig.semaphore = timeline;
@@ -1632,7 +1665,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.pSignalSemaphoreInfos = &sig;
     const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
     if (r != VK_SUCCESS) {
-        core->raise("vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")");
+        f.what = "vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")";
+        core->raise(f.what);
         if (r == VK_ERROR_DEVICE_LOST) f.fail = true;
         if (!f.lose) {
             // Nothing will signal it: the CPU does, so the completion thread reports it (failed).
@@ -1712,12 +1746,12 @@ void VkBackend::complete() {
             while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
         }
         uint64_t start = 0, end = 0;
-        for (auto& [k, v] : stamps) {
-            if (!start || v < start) start = v;
-            end = std::max(end, v);
+        if (f->timing && !failed) {
+            uint64_t v[2] = {};
+            if (vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
-        core->backendFinished(serial, failed, failed ? "the device failed the submission (testing::failSubmission)" : "",
-                              start, end);
+        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end);
         std::vector<CmdSet> glue;
         std::shared_ptr<const SubmissionRec> keep;
         {

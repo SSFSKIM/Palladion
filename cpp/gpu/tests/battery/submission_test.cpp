@@ -1,0 +1,320 @@
+// Submission and completion on a GPU (the plan's M2): submit never blocks and completions arrive in serial order; the
+// backend's failures under its test hooks (a failed submission; Metal's commit feedback lost, failed at its bound; a
+// lost completion signal, which the watchdog ends by aborting its own process, in a child); timestamps bracket the work
+// between them; the pipeline cache reloads across processes.
+#include "battery.h"
+
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace palladion::gpu::battery {
+namespace {
+
+namespace shaders = palladion::gpu::battery;
+using Clock = std::chrono::steady_clock;
+
+// One recording of a single compute pass of `iters` work per thread over n words, submitted; its serial.
+struct Busy {
+    std::shared_ptr<Frame> frame;
+    std::shared_ptr<Recording> rec;
+};
+Serial submitBusy(Device& d, Pipeline& write, uint32_t n, uint32_t iters, std::vector<Busy>& keep, double* submitMs) {
+    Builder b;
+    const uint32_t S = b.scratch(n * 4);
+    b.compute({{S, W, kStageCompute}});
+    const PassGraph g = b.build();
+    Busy x;
+    x.frame = testkit::admit(d, g);
+    if (!x.frame) return 0;
+    x.rec = d.record(x.frame, g);
+    List* l = x.rec->list(0);
+    PassEncoder* e = l->compute(0);
+    if (!e) return 0;
+    WritePush w;
+    w.dst = e->address(0), w.n = n, w.iters = iters;
+    e->dispatch(&write, &w, sizeof w, n / 64);
+    e->end();
+    l->end();
+    const SegmentRef ref{x.rec, 0};
+    const auto t0 = Clock::now();
+    const Serial s = d.submit({&ref, 1});
+    if (submitMs) *submitMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    keep.push_back(x);
+    return s;
+}
+
+TEST(Submission, NeverBlocksAndCompletesInSerialOrder) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    std::vector<Busy> keep;
+    // Calibrate: one submission alone.
+    constexpr uint32_t n = 1u << 18;
+    const auto c0 = Clock::now();
+    d->wait(submitBusy(*d, *write, n, 20000, keep, nullptr));
+    const double aloneMs = std::chrono::duration<double, std::milli>(Clock::now() - c0).count();
+    std::mutex m;
+    std::vector<Serial> order;
+    std::vector<double> submitMs;
+    std::vector<Serial> serials;
+    for (int i = 0; i < 6; ++i) {
+        double ms = 0;
+        const Serial s = submitBusy(*d, *write, n, 20000, keep, &ms);
+        ASSERT_NE(s, 0u);
+        serials.push_back(s);
+        submitMs.push_back(ms);
+        d->onComplete(s, [&, s](const Completion& c) {
+            std::lock_guard<std::mutex> l(m);
+            order.push_back(c.serial);
+            EXPECT_EQ(c.serial, s);
+        });
+    }
+    const Serial finishedAtReturn = d->finished();
+    d->wait(serials.back());
+    d->wait(d->mark());
+    double worst = 0;
+    for (double ms : submitMs) worst = std::max(worst, ms);
+    std::printf("[gpu-battery] %s: one submission alone %.1f ms; six submitted with the slowest submit taking %.2f ms; "
+                "finished at return %llu of %llu\n",
+                testkit::executor().c_str(), aloneMs, worst, (unsigned long long)finishedAtReturn,
+                (unsigned long long)serials.back());
+    EXPECT_LT(finishedAtReturn, serials.back()) << "every submission had finished when the last submit returned";
+    EXPECT_LT(worst, aloneMs) << "a submit took longer than the GPU work of one submission";
+    std::lock_guard<std::mutex> l(m);
+    ASSERT_EQ(order.size(), serials.size());
+    for (size_t i = 0; i < order.size(); ++i) EXPECT_EQ(order[i], serials[i]);
+    for (Busy& b : keep) b.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST(Hooks, AFailedSubmissionIsFailedAndCounted) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    std::vector<Busy> keep;
+    ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::FailSubmission));
+    const Serial s = submitBusy(*d, *write, 4096, 0, keep, nullptr);
+    try {
+        d->wait(s);
+        ADD_FAILURE() << "a submission the device failed completed";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.outcome, Outcome::Failed);
+    }
+    EXPECT_EQ(d->errorCount(), 1u);
+    d->wait(submitBusy(*d, *write, 4096, 0, keep, nullptr));  // the device goes on
+    for (Busy& b : keep) b.frame->release();
+}
+
+TEST(Hooks, LostCommitFeedbackFailsAtItsBound) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (d->facts().backend != Backend::Metal) GTEST_SKIP() << "commit feedback is Metal's";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    std::vector<Busy> keep;
+    ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::DropFeedback));
+    const auto t0 = Clock::now();
+    const Serial s = submitBusy(*d, *write, 4096, 0, keep, nullptr);
+    std::string what;
+    try {
+        d->wait(s);
+    } catch (const SubmissionFailed& e) {
+        what = e.what();
+    }
+    const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
+    EXPECT_NE(what.find("did not arrive within"), std::string::npos) << what;
+    EXPECT_GE(seconds, 9.5);
+    EXPECT_LT(seconds, 20.0) << "the feedback bound acted after the watchdog's";
+    for (Busy& b : keep) b.frame->release();
+}
+
+// The watchdog: a submission whose completion is never signalled, in a child process of this binary, which the
+// watchdog must end by aborting (crash-only) within its bound.
+TEST(Child, LoseCompletionSignal) {
+    const char* v = std::getenv("PALLADION_GPU_CHILD");
+    if (!v || std::string(v) != "lose") GTEST_SKIP() << "run by Hooks.ALostCompletionSignalEndsInTheWatchdog";
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    std::vector<Busy> keep;
+    testkit::armNext(*d, testkit::Hook::LoseCompletionSignal);
+    d->wait(submitBusy(*d, *write, 4096, 0, keep, nullptr));
+    ADD_FAILURE() << "a submission whose completion was never signalled completed";
+}
+
+// Runs this binary's test `filter` with PALLADION_GPU_CHILD=`child` (and `extra` set), its stderr to `log`; the status
+// waitpid gave, or -1 when it ran past `limit` (and was stopped, by its pid).
+int runChild(const std::string& filter, const std::string& child, const std::string& log,
+             std::chrono::seconds limit, const std::vector<std::string>& extra = {}) {
+    const std::string self = ::testing::internal::GetArgvs()[0];
+    std::vector<std::string> args = {self, "--gtest_filter=" + filter};
+    std::vector<std::string> env;
+    for (char** e = environ; *e; ++e)
+        if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0) env.push_back(*e);
+    env.push_back("PALLADION_GPU_CHILD=" + child);
+    for (const auto& x : extra) env.push_back(x);
+    std::vector<char*> argv, envp;
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    for (auto& e : env) envp.push_back(e.data());
+    envp.push_back(nullptr);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 2, log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawn_file_actions_adddup2(&fa, 2, 1);
+    pid_t pid = 0;
+    const int rc = posix_spawn(&pid, self.c_str(), &fa, nullptr, argv.data(), envp.data());
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc != 0) return -2;
+    const auto until = Clock::now() + limit;
+    int status = 0;
+    while (Clock::now() < until) {
+        if (waitpid(pid, &status, WNOHANG) == pid) return status;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return -1;
+}
+
+std::string scratchDir() {
+    std::string base = testkit::artifacts();
+    if (base.empty()) base = (std::filesystem::temp_directory_path() / ("pld-gpu-battery-" + std::to_string(getpid()))).string();
+    std::filesystem::create_directories(base);
+    return base;
+}
+
+std::string slurp(const std::string& path) {
+    std::ifstream in(path);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    const std::string log = scratchDir() + "/watchdog-child.log";
+    const auto t0 = Clock::now();
+    const int status = runChild("Child.LoseCompletionSignal", "lose", log, std::chrono::seconds(60));
+    const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
+    const std::string out = slurp(log);
+    ASSERT_NE(status, -1) << "the child ran past 60 s: the watchdog did not end it\n" << out;
+    EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) << "status " << status << "\n" << out;
+    EXPECT_NE(out.find("watchdog"), std::string::npos) << out;
+    EXPECT_GE(seconds, 19.0);
+    std::printf("[gpu-battery] %s: the watchdog ended the child after %.1f s\n", testkit::executor().c_str(), seconds);
+}
+
+// Timestamps bracket the work between them: the interval between a Timestamp pass before a kernel and one after it
+// holds the kernel's GPU time (measured alone, from its completion's interval), and the completion carries its GPU
+// interval. A device whose facts say it has none (KosmicKrisp, whose timestamps do not bracket) gives none.
+TEST(Timestamps, BracketTheWorkBetweenThem) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    constexpr uint32_t n = 1u << 18, iters = 20000;
+    Builder b;
+    const uint32_t S = b.scratch(n * 4);
+    b.timestamp();
+    b.compute({{S, W, kStageCompute}});
+    b.timestamp();
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    List* l = r->list(0);
+    ASSERT_TRUE(l->timestamp(0));
+    PassEncoder* e = l->compute(1);
+    ASSERT_TRUE(e);
+    WritePush w;
+    w.dst = e->address(0), w.n = n, w.iters = iters;
+    e->dispatch(write.get(), &w, sizeof w, n / 64);
+    e->end();
+    ASSERT_TRUE(l->timestamp(2));
+    ASSERT_TRUE(l->end());
+    const SegmentRef ref{r, 0};
+    const Completion c = d->wait(d->submit({&ref, 1}));
+    const auto t0 = r->timestamp(0), t2 = r->timestamp(2);
+    if (!d->facts().timestamps) {
+        EXPECT_FALSE(t0 || t2) << "a device without timestamps gave one";
+        f->release();
+        GTEST_SKIP() << testkit::executor() << " reports no timestamps";
+    }
+    ASSERT_TRUE(t0 && t2);
+    EXPECT_GT(c.gpuEndNs, c.gpuStartNs);
+    std::vector<Busy> keep;
+    const Completion alone = d->wait(submitBusy(*d, *write, n, iters, keep, nullptr));
+    const double between = double(*t2 - *t0) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6;
+    std::printf("[gpu-battery] %s: %.3f ms between the timestamps; the kernel alone %.3f ms\n",
+                testkit::executor().c_str(), between, kernel);
+    EXPECT_GT(*t2, *t0);
+    EXPECT_GE(between, 0.5 * kernel) << "the timestamps did not bracket the kernel";
+    f->release();
+    for (Busy& x : keep) x.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
+// hits and misses; the second child finds them all. On Metal only under API validation (shader validation
+// instruments pipelines, and an archive of instrumented ones does not load again: the script runs this case so).
+TEST(Child, MakePipelines) {
+    const char* v = std::getenv("PALLADION_GPU_CHILD");
+    if (!v || std::string(v) != "cache") GTEST_SKIP() << "run by PipelineCache.ReloadsAcrossProcesses";
+    DeviceOptions o = testkit::options();
+    o.pipelineCache = std::getenv("PALLADION_GPU_CACHE_DIR");
+    {
+        PLD_GPU_OPEN(d, o);
+        Kernels k(*d);
+        for (const char* e : {"csWrite", "csScaleAdd", "csPointers", "csBump"}) ASSERT_TRUE(k.compute(shaders::basics(), e));
+        ASSERT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
+        const auto s = testkit::pipelineCacheStats(*d);
+        std::printf("pipeline-cache hits %llu misses %llu\n", (unsigned long long)s.hits, (unsigned long long)s.misses);
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }  // the cache is written as the device closes
+}
+
+TEST(PipelineCache, ReloadsAcrossProcesses) {
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (testkit::executor() == "metal" && std::getenv("MTL_SHADER_VALIDATION") &&
+        std::string(std::getenv("MTL_SHADER_VALIDATION")) == "1")
+        GTEST_SKIP() << "Metal's cache is off under shader validation; the script runs this case under API validation";
+    const std::string dir = scratchDir() + "/pipeline-cache";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    uint64_t hits[2] = {}, misses[2] = {};
+    for (int run = 0; run < 2; ++run) {
+        const std::string log = scratchDir() + "/pipeline-cache-" + std::to_string(run) + ".log";
+        const int status = runChild("Child.MakePipelines", "cache", log, std::chrono::seconds(120),
+                                    {"PALLADION_GPU_CACHE_DIR=" + dir});
+        const std::string out = slurp(log);
+        ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
+        unsigned long long h = 0, m = 0;
+        const size_t at = out.find("pipeline-cache hits");
+        ASSERT_NE(at, std::string::npos) << out;
+        ASSERT_EQ(std::sscanf(out.c_str() + at, "pipeline-cache hits %llu misses %llu", &h, &m), 2) << out;
+        hits[run] = h, misses[run] = m;
+    }
+    std::printf("[gpu-battery] %s: pipeline cache, first process %llu hits %llu misses; second %llu hits %llu misses\n",
+                testkit::executor().c_str(), (unsigned long long)hits[0], (unsigned long long)misses[0],
+                (unsigned long long)hits[1], (unsigned long long)misses[1]);
+    if (hits[0] + misses[0] + hits[1] + misses[1] == 0)
+        GTEST_SKIP() << "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
+    EXPECT_GT(misses[0], 0u);
+    EXPECT_GT(hits[1], 0u) << "the second process found nothing the first one cached";
+    EXPECT_EQ(misses[1], 0u);
+    std::filesystem::remove_all(dir);
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

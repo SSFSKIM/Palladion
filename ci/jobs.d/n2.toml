@@ -1,0 +1,25 @@
+# N2's jobs (C12): the GPU layer's battery (cpp/gpu, the plan docs/doperpowers/plans/2026-12-11-p1-c12-n2-gpu-layer.md).
+
+[[job]]
+# The core battery (M2) on every executor of the host, each under its validation, with zero backend errors: Metal 4
+# under the debug layer and shader validation, and KosmicKrisp, on the mini; Vulkan on the L4, under Khronos
+# validation with synchronisation validation and its shader-access heuristic. Derived equals Oracle on the
+# differential generator's fixed seeds, the negative controls show, validation is shown to be on. The capability
+# manifest of each executor lands in the artifacts under <executor>/manifest.json. It joins premerge once M2 has
+# landed (request 4).
+name = "gpu-battery"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 30
+
+[[job]]
+# On demand (no group: `tools/gate run gpu-fuzz`): the differential generator beyond its fixed seeds, Derived against
+# Oracle on every capture, on every executor of the host under its validation, as gpu-battery runs them. Seeds
+# 25..1024 by default; another window by PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS on the
+# host itself (the gate does not carry the environment). A failure names its seed.
+name = "gpu-fuzz"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 90
