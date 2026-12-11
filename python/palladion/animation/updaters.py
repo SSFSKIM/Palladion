@@ -559,6 +559,7 @@ class _AddUpdater(_UpdaterItem):
     write: refused."""
 
     kind = "add"
+    _no_play = True  # V3's scene-list model plays no updater item: it changes no list
 
     def __init__(self, mobject, update_function, index=None, call_updater=False):
         index = _checked(update_function, index, ITEMS["add"])
@@ -576,6 +577,7 @@ class _RemoveUpdater(_UpdaterItem):
     root `Sequential`."""
 
     kind = "remove"
+    _no_play = True  # V3's scene-list model plays no updater item: it changes no list
 
     def __init__(self, mobject, update_function):
         _checked(update_function, None, ITEMS["remove"])
@@ -588,6 +590,7 @@ class _ClearUpdaters(_UpdaterItem):
     previous child of positive length of the scene's root `Sequential`."""
 
     kind = "clear"
+    _no_play = True  # V3's scene-list model plays no updater item: it changes no list
 
     def __init__(self, mobject, recursive=True):
         super().__init__(mobject, recursive=bool(recursive))

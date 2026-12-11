@@ -97,6 +97,7 @@ def test_the_items_are_named_in_one_place_and_exported(kind) -> None:
     name = updaters.ITEMS[kind]
     cls = getattr(palladion, name)
     assert cls is getattr(updaters, name) and cls.__name__ == name and cls.kind == kind
+    assert cls.__dict__.get("_no_play") is True  # V3's scene-list model plays no updater item
     assert set(updaters.LATER_ITEMS.values()) == {"SuspendUpdating", "ResumeUpdating"}
     assert not any(hasattr(palladion, n) for n in updaters.LATER_ITEMS.values())
 
