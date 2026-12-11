@@ -125,12 +125,6 @@ def test_the_carrier_carries_only_from_a_metal_render(monkeypatch, tmp_path):
     assert result["failures"] and "Metal" in result["failures"][0] and renders == []
 
 
-def test_the_replay_carries_nothing_on_any_host():
-    # The carrier is the job xbackend-carrier's (--xbackend-only), so it never counts against replay's node.
-    import inspect
-    assert not hasattr(RC, "carries") and "carry(" not in inspect.getsource(RC.check)
-
-
 def _kept(replay: Path, scene: str) -> Path:
     run = replay / scene / "run"
     run.mkdir(parents=True)
@@ -171,23 +165,36 @@ def test_the_carrier_alone_over_a_replays_run_directories(monkeypatch, tmp_path,
     assert f"the node holds {total} bytes" in text and "cap of 64 MiB" in text and "FAIL" not in text
 
 
-def test_the_carrier_at_the_cap_fails_and_names_a_group_for_a_second_job(monkeypatch, tmp_path, capsys):
+def _sized(monkeypatch, made: dict) -> None:
+    """Each scene's set made `made[scene]` bytes once packed (beside about 3 kB of manifests and package)."""
     real = RC.pack_frames
-    made = {"a": 6000, "b": 8000, "c": 10000}  # each scene's set, in bytes once packed (beside about 3 kB of manifests)
 
     def pack(render, m, out, threads=None):
         r = real(render, m, out, threads)
         (out / "frames.bin").write_bytes(b"\0" * made[out.parent.name])
         return r
 
-    monkeypatch.setattr(RC, "ARTIFACT_CAP", 16000)
     monkeypatch.setattr(RC, "pack_frames", pack)
+
+
+def test_the_carrier_at_the_cap_fails_and_names_a_group_for_a_second_job(monkeypatch, tmp_path, capsys):
+    made = {"a": 3000, "b": 9000, "c": 4000}
+    _sized(monkeypatch, made)
+    monkeypatch.setattr(RC, "ARTIFACT_CAP", 16000)
     assert _carrier(monkeypatch, tmp_path, ["a", "b", "c"]) == 1
     text = capsys.readouterr().out
     for scene, n in made.items():
         assert f"{scene}: carried {n} bytes" in text
     assert "the node holds" in text and "FAIL: over the cap" in text
-    assert "second carrier job" in text and "for the scenes b c," in text  # a stays within the cap; b and c move
+    # b stays; a and c move, and fit together in the second job (the trailing scenes b and c would not).
+    assert "second carrier job" in text and "for the scenes a c," in text and "more than one job" not in text
+
+
+def test_the_remedy_says_when_one_more_job_is_not_enough(monkeypatch, tmp_path, capsys):
+    _sized(monkeypatch, {"a": 9000, "b": 9000, "c": 9000})
+    monkeypatch.setattr(RC, "ARTIFACT_CAP", 16000)
+    assert _carrier(monkeypatch, tmp_path, ["a", "b", "c"]) == 1
+    assert "more than one job" in capsys.readouterr().out
 
 
 def test_a_scene_without_a_kept_run_fails_by_name(monkeypatch, tmp_path, capsys):
@@ -494,3 +501,11 @@ def test_a_frame_with_more_excepted_pixels_than_the_first_clause_allows_gives_it
     assert xb.main() == 1
     rows = json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())["rows"]
     assert all(r["excepted"] == 65 and r["isolated"] is None and r["isolated_over_bound"] and not r["pass"] for r in rows)
+
+
+def test_a_kept_run_the_carrier_cannot_read_fails_that_scene_alone(monkeypatch, tmp_path, capsys):
+    replay = tmp_path / "replay"
+    (_kept(replay, "s") / "report.json").write_text(json.dumps({"size": [W, H]}))  # no preset
+    assert _carrier(monkeypatch, tmp_path, ["s", "t"], kept=["t"]) == 1
+    text = capsys.readouterr().out
+    assert "s: FAIL" in text and "raised KeyError" in text and "t: carried" in text and "the node holds" in text

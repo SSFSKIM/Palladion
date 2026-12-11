@@ -470,16 +470,20 @@ def artifact_bytes(out: Path) -> int:
 CARRIED_RUN = ("scene.pldn", "frames.json", "report.json")  # of the kept run, beside the set: what the cross side reads
 
 
-def second_group(results: list[dict], fixed: int) -> list[str]:
-    """The scenes, from the end of the list, that a second carrier job would take so that what stays (`fixed` bytes
-    of the node's own plus each kept scene's) is within ARTIFACT_CAP: the remedy the carrier names at the cap."""
-    kept, total = list(results), fixed + sum(r["node_bytes"] for r in results)
-    moved: list[str] = []
-    while kept and total > ARTIFACT_CAP:
-        r = kept.pop()
-        total -= r["node_bytes"]
-        moved.insert(0, r["scene"])
-    return moved
+def second_group(results: list[dict], fixed: int) -> tuple[list[str], bool]:
+    """The scenes a second carrier job would take, in list order, and whether that job's share is itself within
+    ARTIFACT_CAP: the remedy the carrier names at the cap. Largest scene first, each stays in this job while it fits
+    beside `fixed` (the node's own bytes) and moves otherwise, so a split into two jobs is found when one exists for
+    that order."""
+    here = there = fixed
+    moved: set[str] = set()
+    for r in sorted(results, key=lambda r: -r["node_bytes"]):
+        if here + r["node_bytes"] <= ARTIFACT_CAP:
+            here += r["node_bytes"]
+        else:
+            there += r["node_bytes"]
+            moved.add(r["scene"])
+    return [r["scene"] for r in results if r["scene"] in moved], there <= ARTIFACT_CAP
 
 
 def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
@@ -506,7 +510,10 @@ def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
                 except OSError as e:
                     r["failures"].append(f"xbackend frames: the kept run: {e}")
                     continue
-                carry(run, out / scene / "xbackend", env, Path(rt) / scene, r)
+                try:
+                    carry(run, out / scene / "xbackend", env, Path(rt) / scene, r)
+                except Exception as e:  # named, and the other scenes and the figures still come
+                    r["failures"].append(f"xbackend frames: the carrier raised {type(e).__name__}: {e}")
         finally:
             daemon(env, "stop")
     for r in results:
@@ -528,10 +535,11 @@ def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
           f"({size / ARTIFACT_CAP:.0%})")
     over = size > ARTIFACT_CAP
     if over:
-        group = second_group(results, fixed)
+        group, fits = second_group(results, fixed)
         print(f"xbackend-carrier: FAIL: over the cap of {cap} MiB a node, so the gate would copy none of it back. "
               f"Remedy: a second carrier job on `mac` (ci/jobs.d/k9.toml) running `--xbackend-only` for the scenes "
-              f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)")
+              f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)"
+              + ("" if fits else "; those scenes alone are over the cap too, so they need more than one job"))
     return 0 if all(not r["failures"] for r in results) and not over else 1
 
 
