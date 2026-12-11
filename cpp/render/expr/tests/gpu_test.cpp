@@ -1266,22 +1266,22 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
   }
 }
 
-/// One pair decides a range: a range closed but for one pair of end samples, displaced far past the bound, stays open,
-/// with its lone open pair decided by a lane of a partly filled SIMD group. A group's combine or election that dropped
-/// one lane's bit would close a range that must stay open, and no other fixture has an open range resting on one lane.
-/// At 10 x 40 the deciders are threads 0-49: SIMD group 0 (lanes 0-31: u pairs 0-31) is full and group 1 is not (its
-/// lanes 0-17: u pairs 32-39, then v pairs 0-9). The lone pair: u pair 32 (thread 32, group 1's first lane), u pair 39
-/// (thread 39, its lane 7), v pair 9 (thread 49, its last deciding lane), and, as a control, u pair 5 (thread 5, the
-/// full group's lane 5). The other range is open in each, so nothing is welded and every word is the reference's; and
-/// the seam word carries the lone range's extent bit with its open bit, so the range would have closed and the lone
-/// bit arrived. The group and lane numbers describe 32-wide SIMD groups of consecutive threads, which the three backends
-/// here have; the test holds for any other width.
+/// One pair decides a range: a range closed but for one pair of end samples, displaced far past the bound, stays open.
+/// Its lone open bit is raised by one thread and reaches the copy only through its workgroup's combine and the copy's OR
+/// over the step's seam words (abi.h S): a combine that dropped one thread's bit, or a copy that read only some of the
+/// words, would close a range that must stay open. At 10 x 80 the deciders are threads 0-89 (u pairs 0-79, then v pairs
+/// 0-9) in two words: word 0 holds u pairs 0-63, word 1 u pairs 64-79 and v pairs 0-9. The lone pair: u pair 5 (word 0:
+/// the control), u pair 63 (word 0's last thread), u pair 64 (word 1's first), u pair 70 (inside word 1, while word 0
+/// carries the range's extent bit without its open bit, so only the OR across words keeps the range open), and v pair 9
+/// (thread 89, the last decider of a partly filled workgroup). The other range is open in each, so nothing is welded and
+/// every word is the reference's; the lone open bit is in its thread's word and in no other, and the words together carry
+/// the lone range's extent bit with it, so the range would have closed and the lone bit arrived.
 TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
   using namespace seam;
   Prepasses pp = prepasses(dev(), GetParam());
   ASSERT_TRUE(pp.on && pp.off);
   const std::vector<float> steps = {0.0f, 0.4f, 1.3f, 2.9f};
-  constexpr std::uint32_t kU = 10, kV = 40;
+  constexpr std::uint32_t kU = 10, kV = 80;
   const Grid g{kU, kV, 0, 1, 0, 1};
   // 1 at the grid's sample `at` along p in [0, 1] (n samples), 0 at every other sample.
   auto spike = [](pe::E p, double at, std::uint32_t n, pe::E zero) {
@@ -1292,9 +1292,9 @@ TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
     std::uint32_t pair;  // the lone open pair: a row (u) or a column (v)
     bool along_u;
   };
-  for (const Case& c : {Case{"u pair 32 (group 1, lane 0)", 32, true}, Case{"u pair 39 (group 1, lane 7)", 39, true},
-                        Case{"v pair 9 (group 1, lane 17, its last decider)", 9, false},
-                        Case{"u pair 5 (group 0, full: the control)", 5, true}}) {
+  for (const Case& c : {Case{"u pair 5 (word 0: the control)", 5, true}, Case{"u pair 63 (word 0's last)", 63, true},
+                        Case{"u pair 64 (word 1's first)", 64, true}, Case{"u pair 70 (inside word 1)", 70, true},
+                        Case{"v pair 9 (thread 89, the last decider)", 9, false}}) {
     const double at = double(c.pair) / double((c.along_u ? kV : kU) - 1);
     const Fixture fx = fixture(
         "lone open " + c.name, g, steps, [&](auto u, auto v, auto t, auto) {
@@ -1311,9 +1311,14 @@ TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
     expect_weld(on, off, fx, always(false, false));
     const std::uint32_t open = c.along_u ? kabi::kSeamOpenU : kabi::kSeamOpenV;
     const std::uint32_t extent = c.along_u ? kabi::kSeamExtentU : kabi::kSeamExtentV;
+    ASSERT_EQ(on.o.seam_words, 2u) << fx.name;
+    const std::uint32_t word = (c.along_u ? c.pair : kV + c.pair) / kabi::kGroupSize;  // the deciding thread's
     for (std::uint32_t st = 0; st < on.o.steps; ++st) {
       EXPECT_TRUE(on.seam(st) & extent) << fx.name << " step " << st << ": the lone range's extent bit";
       EXPECT_TRUE(on.seam(st) & open) << fx.name << " step " << st << ": the lone range's open bit";
+      for (std::uint32_t k = 0; k < on.o.seam_words; ++k)
+        EXPECT_EQ(bool(on.w[on.o.seam_offset(st) / 4 + k] & open), k == word)
+            << fx.name << " step " << st << ": the lone open bit in word " << k;
     }
     // The displacement took: the lone pair's ends are apart in the reference.
     const std::uint32_t j0 = c.along_u ? c.pair * kU : c.pair, jl = j0 + (c.along_u ? kU - 1 : (kV - 1) * kU);
@@ -1343,10 +1348,10 @@ TEST_P(Streams, EveryFlagWordIsWritten) {
   }
 }
 
-/// The seam word left by the last recording into the same buffers decides nothing: each step's is zeroed before it is
-/// raised, so a range closed after a recording where it was open closes, one open after a recording where it closed
-/// stays open, and one collapsed to a point after a recording where it closed is not welded (its zeros keep their
-/// signs), each word for word as against a fresh reference.
+/// The seam words left by the last recording into the same buffers decide nothing: every word is written whole in every
+/// recording (its workgroup's bits, zero included), so a range closed after a recording where it was open closes, one
+/// open after a recording where it closed stays open, and one collapsed to a point after a recording where it closed is
+/// not welded (its zeros keep their signs), each word for word as against a fresh reference.
 TEST_P(Streams, AStaleSeamWordDecidesNothing) {
   using namespace seam;
   Prepasses pp = prepasses(dev(), GetParam());

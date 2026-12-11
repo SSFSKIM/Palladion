@@ -390,7 +390,8 @@ struct Prepass::Impl {
       pass->setBindGroup(abi::kGroup, b.group);
       pass->dispatch(gx, o.steps);
       if (sp) {
-        pass->setPipeline(sp);
+        pass->setPipeline(sp);  // which unbinds the group (rhi.h): the seam's pipeline has the interpreter's layout
+        pass->setBindGroup(abi::kGroup, b.group);
         pass->dispatch(sx, o.steps);
         ++stats.seam_dispatches;
       }
