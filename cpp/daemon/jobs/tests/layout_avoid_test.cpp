@@ -2520,6 +2520,34 @@ TEST(ViewGroupLayout, ARefusalsChainPrintsACycleOnce) {
       << said[0];
 }
 
+// The repeat rule holds on the whole chain a refusal prints, the node the read reached included:
+// outside the group, an avoider beside the group under their holder, whose Opacity reads its own
+// Translation, reaches the holder as an ancestor and then by that read; the chain prints the holder
+// once. Its remedy as worded (no avoid on it) builds.
+TEST(ViewGroupLayout, ARefusalsChainPrintsTheReadNodeOnce) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t h = p.group();
+  p.pkg->composition->nodes[h]->key = "holder";
+  const std::uint32_t g = p.group(h);
+  p.pkg->composition->nodes[g]->key = "view";
+  p.pkg->composition->view_group = g;
+  sdk_stroke(p, g);
+  const std::uint32_t a = square(p, 0.2, {0, 0}, h);
+  p.pkg->composition->nodes[a]->key = "a";
+  const std::uint32_t o = square(p, 0.3, {0, -3}, 0);
+  p.pkg->composition->nodes[o]->key = "o";
+  p.base(h, P::Opacity, et::expr({read(p, h, S::ReadChannel::Property, 0, P::Translation).id}));
+  avoid(p, a, {{0, 0}, {0, 2}}, {o});
+  const std::string m = refusal(p);
+  EXPECT_EQ(m, "Path[a] (node 3, scene.py:13): its box reads the translation of Group[holder] (node 1, scene.py:11), "
+               "which holds the camera's view group Group[view] (node 2, scene.py:12), through Path[a] (node 3, "
+               "scene.py:13) -> Group[holder] (node 1, scene.py:11), so its choice could follow the camera. Drop its "
+               "avoid and the re-choice poses on it");
+  p.pkg->composition->nodes[a]->avoid.reset();
+  builds(p);
+}
+
 // With no view group, avoidance's order and trial checks are trunk's, word for word. Trunk's two
 // checks treat a framed read differently: the trial's (NodeReach::chains) follows a read's target to
 // all its ancestors, the order's (NodeReach::reached) only to below the read's frame.
