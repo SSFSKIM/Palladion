@@ -34,6 +34,7 @@ def main():
     ap.add_argument("--times", type=int, default=1, help="repeat the frame range this many times (runs long enough to time)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--pin", action="store_true")
+    ap.add_argument("--discard", action="store_true", help="delete each K's outputs (and warm-up outputs) after it is timed")
     ap.add_argument("--tag", action="append", default=[])
     a = ap.parse_args()
     out = a.out or tempfile.mkdtemp(prefix="encceil-kproc-")
@@ -89,6 +90,15 @@ def main():
                 row[kk] = v
             print(json.dumps(row), flush=True)
         finally:
+            if a.discard:
+                for i in range(k):
+                    for nm in (f"k{k}_{i}", f"warm{k}_{i}"):
+                        for ext in ("", ".mp4", ".mp4.json", ".json"):
+                            pth = os.path.join(out, nm + ext)
+                            if os.path.isdir(pth):
+                                shutil.rmtree(pth, ignore_errors=True)
+                            elif os.path.exists(pth):
+                                os.remove(pth)
             for i in range(k):
                 run([a.cli, "daemon", "stop"], envs[i])
                 shutil.rmtree(rts[i], ignore_errors=True)

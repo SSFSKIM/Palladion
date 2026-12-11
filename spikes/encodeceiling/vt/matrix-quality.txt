@@ -1,0 +1,123 @@
+# Untimed quality streams (vt/matrix.py --quality-only). One loop of each clip per configuration.
+set D=~/.local/share/palladion-encodeceiling
+set R=$D/src/raw
+q-math-manim-1080p-hevc-default-q0.5: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5
+q-math-manim-1080p-hevc-speedrt-q0.5: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-math-manim-1080p-hevc-default-q0.65: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65
+q-math-manim-1080p-hevc-speedrt-q0.65: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-math-manim-1080p-hevc-default-q0.8: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8
+q-math-manim-1080p-hevc-speedrt-q0.8: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-math-manim-1080p-hevc-default-q0.9: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9
+q-math-manim-1080p-hevc-speedrt-q0.9: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-math-manim-1080p-h264-default-q0.65: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.65
+q-math-manim-1080p-h264-default-q0.8: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.8
+q-math-manim-1080p-prores422proxy: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422proxy
+q-math-manim-1080p-prores422lt: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422lt
+q-math-manim-1080p-prores422: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422
+q-math-manim-1080p-prores422hq: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422hq
+q-math-manim-1080p-prores4444: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores4444
+q-math-manim-2160p-hevc-default-q0.5: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5
+q-math-manim-2160p-hevc-speedrt-q0.5: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-math-manim-2160p-hevc-default-q0.65: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65
+q-math-manim-2160p-hevc-speedrt-q0.65: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-math-manim-2160p-hevc-default-q0.8: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8
+q-math-manim-2160p-hevc-speedrt-q0.8: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-math-manim-2160p-hevc-default-q0.9: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9
+q-math-manim-2160p-hevc-speedrt-q0.9: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-math-manim-2160p-h264-default-q0.65: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.65
+q-math-manim-2160p-h264-default-q0.8: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.8
+q-math-manim-2160p-prores422proxy: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422proxy
+q-math-manim-2160p-prores422lt: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422lt
+q-math-manim-2160p-prores422: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422
+q-math-manim-2160p-prores422hq: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422hq
+q-math-manim-2160p-prores4444: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores4444
+q-illus-1080p-hevc-default-q0.5: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.5
+q-illus-1080p-hevc-speedrt-q0.5: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-illus-1080p-hevc-default-q0.65: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.65
+q-illus-1080p-hevc-speedrt-q0.65: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-illus-1080p-hevc-default-q0.8: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.8
+q-illus-1080p-hevc-speedrt-q0.8: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-illus-1080p-hevc-default-q0.9: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.9
+q-illus-1080p-hevc-speedrt-q0.9: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-illus-1080p-h264-default-q0.65: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec h264 --quality 0.65
+q-illus-1080p-h264-default-q0.8: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec h264 --quality 0.8
+q-illus-1080p-prores422proxy: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec prores422proxy
+q-illus-1080p-prores422lt: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec prores422lt
+q-illus-1080p-prores422: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec prores422
+q-illus-1080p-prores422hq: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec prores422hq
+q-illus-1080p-prores4444: --src $R/illus-1080p.yuv --size 1920x1080 --frames 118 --loops 1 --codec prores4444
+q-illus-2160p-hevc-default-q0.5: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.5
+q-illus-2160p-hevc-speedrt-q0.5: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-illus-2160p-hevc-default-q0.65: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.65
+q-illus-2160p-hevc-speedrt-q0.65: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-illus-2160p-hevc-default-q0.8: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.8
+q-illus-2160p-hevc-speedrt-q0.8: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-illus-2160p-hevc-default-q0.9: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.9
+q-illus-2160p-hevc-speedrt-q0.9: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-illus-2160p-h264-default-q0.65: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec h264 --quality 0.65
+q-illus-2160p-h264-default-q0.8: --src $R/illus-2160p.yuv --size 3840x2160 --frames 118 --loops 1 --codec h264 --quality 0.8
+q-illus-2160p-prores422proxy: --src $R/illus-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422proxy
+q-illus-2160p-prores422lt: --src $R/illus-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422lt
+q-illus-2160p-prores422: --src $R/illus-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422
+q-illus-2160p-prores422hq: --src $R/illus-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422hq
+q-illus-2160p-prores4444: --src $R/illus-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores4444
+q-3d-1080p-hevc-default-q0.5: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5
+q-3d-1080p-hevc-speedrt-q0.5: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-3d-1080p-hevc-default-q0.65: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65
+q-3d-1080p-hevc-speedrt-q0.65: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-3d-1080p-hevc-default-q0.8: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8
+q-3d-1080p-hevc-speedrt-q0.8: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-3d-1080p-hevc-default-q0.9: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9
+q-3d-1080p-hevc-speedrt-q0.9: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-3d-1080p-h264-default-q0.65: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.65
+q-3d-1080p-h264-default-q0.8: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.8
+q-3d-1080p-prores422proxy: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422proxy
+q-3d-1080p-prores422lt: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422lt
+q-3d-1080p-prores422: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422
+q-3d-1080p-prores422hq: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422hq
+q-3d-1080p-prores4444: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores4444
+q-3d-2160p-hevc-default-q0.5: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5
+q-3d-2160p-hevc-speedrt-q0.5: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-3d-2160p-hevc-default-q0.65: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65
+q-3d-2160p-hevc-speedrt-q0.65: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-3d-2160p-hevc-default-q0.8: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8
+q-3d-2160p-hevc-speedrt-q0.8: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-3d-2160p-hevc-default-q0.9: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9
+q-3d-2160p-hevc-speedrt-q0.9: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-3d-2160p-h264-default-q0.65: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.65
+q-3d-2160p-h264-default-q0.8: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.8
+q-3d-2160p-prores422proxy: --src $R/3d-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422proxy
+q-3d-2160p-prores422lt: --src $R/3d-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422lt
+q-3d-2160p-prores422: --src $R/3d-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422
+q-3d-2160p-prores422hq: --src $R/3d-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422hq
+q-3d-2160p-prores4444: --src $R/3d-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores4444
+q-math-engine-1080p-hevc-default-q0.5: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5
+q-math-engine-1080p-hevc-speedrt-q0.5: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-math-engine-1080p-hevc-default-q0.65: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65
+q-math-engine-1080p-hevc-speedrt-q0.65: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-math-engine-1080p-hevc-default-q0.8: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8
+q-math-engine-1080p-hevc-speedrt-q0.8: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-math-engine-1080p-hevc-default-q0.9: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9
+q-math-engine-1080p-hevc-speedrt-q0.9: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-math-engine-1080p-h264-default-q0.65: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.65
+q-math-engine-1080p-h264-default-q0.8: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec h264 --quality 0.8
+q-math-engine-1080p-prores422proxy: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422proxy
+q-math-engine-1080p-prores422lt: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422lt
+q-math-engine-1080p-prores422: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422
+q-math-engine-1080p-prores422hq: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores422hq
+q-math-engine-1080p-prores4444: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 --loops 1 --codec prores4444
+q-math-engine-2160p-hevc-default-q0.5: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5
+q-math-engine-2160p-hevc-speedrt-q0.5: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.5 --speed 1 --realtime 1
+q-math-engine-2160p-hevc-default-q0.65: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65
+q-math-engine-2160p-hevc-speedrt-q0.65: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.65 --speed 1 --realtime 1
+q-math-engine-2160p-hevc-default-q0.8: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8
+q-math-engine-2160p-hevc-speedrt-q0.8: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.8 --speed 1 --realtime 1
+q-math-engine-2160p-hevc-default-q0.9: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9
+q-math-engine-2160p-hevc-speedrt-q0.9: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec hevc --quality 0.9 --speed 1 --realtime 1
+q-math-engine-2160p-h264-default-q0.65: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.65
+q-math-engine-2160p-h264-default-q0.8: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 --loops 1 --codec h264 --quality 0.8
+q-math-engine-2160p-prores422proxy: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422proxy
+q-math-engine-2160p-prores422lt: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422lt
+q-math-engine-2160p-prores422: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422
+q-math-engine-2160p-prores422hq: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores422hq
+q-math-engine-2160p-prores4444: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 60 --loops 1 --codec prores4444

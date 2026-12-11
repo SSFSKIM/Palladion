@@ -1,0 +1,34 @@
+# Untimed NVENC quality rows (nvenc/matrix.sh --quality-only DIR FILE RESULTS -- --input <clip> --size WxH --frames N)
+hevc-p1-qp18 --codec hevc --qp 18
+hevc-p4-qp18 --codec hevc --preset p4 --qp 18
+hevc-p7-qp18 --codec hevc --preset p7 --qp 18
+h264-p1-qp18 --codec h264 --qp 18
+hevc-p1-qp22 --codec hevc --qp 22
+hevc-p4-qp22 --codec hevc --preset p4 --qp 22
+hevc-p7-qp22 --codec hevc --preset p7 --qp 22
+h264-p1-qp22 --codec h264 --qp 22
+hevc-p1-qp26 --codec hevc --qp 26
+hevc-p4-qp26 --codec hevc --preset p4 --qp 26
+hevc-p7-qp26 --codec hevc --preset p7 --qp 26
+h264-p1-qp26 --codec h264 --qp 26
+hevc-p1-qp30 --codec hevc --qp 30
+hevc-p4-qp30 --codec hevc --preset p4 --qp 30
+hevc-p7-qp30 --codec hevc --preset p7 --qp 30
+h264-p1-qp30 --codec h264 --qp 30
+hevc-p1-ref1-qp22 --codec hevc --refs 1 --qp 22
+hevc-p1-s1split2-qp22 --codec hevc --split 2 --qp 22
+hevc-uhq-p4-qp22 --codec hevc --tuning uhq --preset p4 --bframes preset --lookahead preset --aq preset --taq preset --multipass preset --qp 22
+av1-p1-qp64 --codec av1 --qp 64
+av1-p4-qp64 --codec av1 --preset p4 --qp 64
+av1-p7-qp64 --codec av1 --preset p7 --qp 64
+av1-p1-qp96 --codec av1 --qp 96
+av1-p4-qp96 --codec av1 --preset p4 --qp 96
+av1-p7-qp96 --codec av1 --preset p7 --qp 96
+av1-p1-qp128 --codec av1 --qp 128
+av1-p4-qp128 --codec av1 --preset p4 --qp 128
+av1-p7-qp128 --codec av1 --preset p7 --qp 128
+av1-p1-qp160 --codec av1 --qp 160
+av1-p4-qp160 --codec av1 --preset p4 --qp 160
+av1-p7-qp160 --codec av1 --preset p7 --qp 160
+hevc-p4-vbrcq20 --codec hevc --preset p4 --rc vbr --cq 20
+hevc-p4-vbrcq26 --codec hevc --preset p4 --rc vbr --cq 26
