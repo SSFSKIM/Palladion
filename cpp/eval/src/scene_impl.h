@@ -388,8 +388,8 @@ struct SceneEvaluator::Impl {
   mutable SharedStates states;
 
   /// K5.d's writer (frame_snapshot.cpp rebased_draws), for tests: the form it takes, set between
-  /// snapshots (Switch by default), and the draws its snapshots wrote re-based and left out as off
-  /// the view. A snapshot counts in locals and adds them here once, when not zero (one evaluator
+  /// snapshots (Switch by default), and the draws its snapshots wrote re-based, left out as off
+  /// the view, and took past the switch (counted at the decision). A snapshot counts in locals and adds them here once, when not zero (one evaluator
   /// takes snapshots from several threads, scene.h, so these are atomic; the cull path itself
   /// touches no atomic). The reference path under the self-check (snapshot()) is not counted.
   struct Rebase {

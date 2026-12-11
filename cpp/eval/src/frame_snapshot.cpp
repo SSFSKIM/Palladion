@@ -255,6 +255,8 @@ class Realizer {
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
   /// K5.d's counts for the frame run() wrote: draws re-based, and left out as off the view.
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
+  /// The draws past the switch in the frame run() wrote (the census's count).
+  std::uint64_t switched_count() const { return switched_; }
 
   std::unique_ptr<S::FrameSnapshotT> run() const {
     auto s = std::make_unique<S::FrameSnapshotT>();
@@ -417,6 +419,9 @@ class Realizer {
     // form's to refuse, as it refused before: in either form, the forced one included.
     for (double v : a)
       if (!std::isfinite(v)) return false;
+    // Past the switch: counted here, at the decision, whatever is then written (none, culled,
+    // re-based, or the plain form again below), for the census (Impl::rebase).
+    switched_ += std::uint64_t(fill.has_value()) + std::uint64_t(stroke.has_value());
     const std::array<double, 2> h = frame_half(e_.frame_size);
     const double r = stroke ? stroke_reach(e_, n, i) : 0;
     const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
@@ -768,7 +773,7 @@ class Realizer {
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   const RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);  // read once a frame
   // K5.d's counts for this frame (Impl::rebase), added to the evaluator's once, by snapshot().
-  mutable std::uint64_t rebased_ = 0, culled_ = 0;
+  mutable std::uint64_t rebased_ = 0, culled_ = 0, switched_ = 0;
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const EvaluatedPath* source = nullptr;
     Mat4 world{};
@@ -795,6 +800,7 @@ struct Realized {
   std::vector<std::uint8_t> bytes;
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
+  std::uint64_t switched = 0;                       // Realizer::switched_count
 };
 
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
@@ -803,6 +809,7 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   Realized out;
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
+  out.switched = realizer.switched_count();
   if (!out.unresolved.empty()) return out;
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);
@@ -1007,6 +1014,7 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
   if (r.rebase.first) impl_->rebase.rebased.fetch_add(r.rebase.first, std::memory_order_relaxed);
   if (r.rebase.second) impl_->rebase.culled.fetch_add(r.rebase.second, std::memory_order_relaxed);
+  if (r.switched) impl_->rebase.switched.fetch_add(r.switched, std::memory_order_relaxed);
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
   if (fast && ir::self_check() && reference_checked(frame)) {
