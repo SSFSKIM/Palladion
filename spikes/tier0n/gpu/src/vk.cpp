@@ -58,6 +58,7 @@ class VkEnc final : public Encoder {
   void dispatch(Kernel* k, uint32_t x, uint32_t y, uint32_t z, const void* push, uint32_t bytes) override;
   void dispatch_indirect(Kernel* k, Buffer* args, uint64_t off, const void* push, uint32_t bytes) override;
   void barrier() override {
+    ++barriers;
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
@@ -327,7 +328,9 @@ class VkDev final : public Device {
     delete b;
   }
 
-  Kernel* kernel(std::span<const uint32_t> spirv, const char* entry) override {
+  Kernel* kernel(const Module& m, const char* entry) override {
+    std::span<const uint32_t> spirv = m.spirv;
+    if (spirv.empty()) throw std::runtime_error(std::string("vulkan: no SPIR-V for ") + entry);
     auto* k = new VkKern;
     VkShaderModuleCreateInfo smi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = spirv.size() * 4;
@@ -403,6 +406,8 @@ class VkDev final : public Device {
     }
     e->open = true;
     e->nqueries = 0;
+    e->dispatches = 0;
+    e->barriers = 0;
     vkResetCommandBuffer(e->cmd, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -473,12 +478,14 @@ void VkEnc::rebind() { dev->push_table(cmd); }
 
 void VkEnc::dispatch(Kernel* k, uint32_t x, uint32_t y, uint32_t z, const void* push, uint32_t bytes) {
   if (!x || !y || !z) return;
+  ++dispatches;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkKern*>(k->impl)->pipeline);
   if (bytes) vkCmdPushConstants(cmd, dev->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, push);
   vkCmdDispatch(cmd, x, y, z);
 }
 
 void VkEnc::dispatch_indirect(Kernel* k, Buffer* args, uint64_t off, const void* push, uint32_t bytes) {
+  ++dispatches;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, static_cast<VkKern*>(k->impl)->pipeline);
   if (bytes) vkCmdPushConstants(cmd, dev->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, bytes, push);
   vkCmdDispatchIndirect(cmd, static_cast<VkBuf*>(args->impl)->buffer, off);

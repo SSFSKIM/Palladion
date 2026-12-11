@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <stdexcept>
@@ -10,14 +11,16 @@
 #include "g1_layout.h"
 #include "palladion/render/tier0/pattern.h"
 
-#define G1_SPV(name)                     \
-  extern const uint32_t tier0n_spv_##name[]; \
-  extern const size_t tier0n_spv_##name##_words;
-G1_SPV(g1_util)
-G1_SPV(g1_flatten)
-G1_SPV(g1_rows)
-G1_SPV(g1_sweep)
-G1_SPV(g1_assemble)
+#define G1_MOD(name) tier0n::gpu::Module tier0n_mod_##name();
+G1_MOD(g1_util)
+G1_MOD(g1_flatten)
+G1_MOD(g1_rows)
+G1_MOD(g1_sweep)
+G1_MOD(g1_assemble)
+G1_MOD(g1_v1_flatten)
+G1_MOD(g1_v1_rows)
+G1_MOD(g1_v1_sweep)
+G1_MOD(g1_v1_assemble)
 
 namespace tier0n::g1 {
 
@@ -25,8 +28,8 @@ const char* name(Class c) { return c == Class::Geometry ? "geometry" : c == Clas
 
 namespace {
 
-std::span<const uint32_t> spv(const uint32_t* w, size_t n) { return {w, n}; }
 
+static_assert(K_OVER + R_COUNT + 3 <= K_ARGS, "the overflow needs overlap the indirect arguments");
 struct Push {
   uint32_t a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0;
 };
@@ -57,6 +60,7 @@ struct Builder::Impl {
     gpu::Buffer *draws = nullptr, *consts = nullptr, *ctr_rb = nullptr, *capture = nullptr;
     gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // per-frame regime
     uint32_t W = 0, H = 0, WA = 0, HA = 0, ww = 64, nrows = 0, ntw = 0, nt4 = 0, ndraws = 0;
+    uint64_t nverbs = 0;  // verbs of the visible draws' paths
     const t0::SamplePattern* pat = nullptr;
     Class cls = Class::Geometry;
     uint32_t ctr[CTR_WORDS] = {};
@@ -65,9 +69,15 @@ struct Builder::Impl {
 
   gpu::Device& dev;
   Options opt;
-  gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_prep_flags, *k_prep_items, *k_prep_paints,
-      *k_flatten, *k_bucket, *k_pieces, *k_pair_sizes, *k_sweep, *k_rows, *k_rowdata, *k_data_copy, *k_assemble,
-      *k_lists;
+  gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_scan_one, *k_prep_flags, *k_prep_items, *k_prep_paints,
+      *k_fl_items, *k_fl_points, *k_fl_count, *k_fl_kept, *k_fl_begins, *k_fl_records, *k_fl_emit, *k_fl_finish,
+      *k_bk_items, *k_bk_pairinit, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sw_prep,
+      *k_sw_big, *k_sw_tmap, *k_sw_tile, *k_sw_spans,
+      *k_rowdata, *k_data_copy, *k_lists, *k_set_div, *k_rw_span, *k_rw_count, *k_rw_rows, *k_rw_write, *k_as_span,
+      *k_as_count, *k_as_tiles, *k_as_write, *k_as_finish;
+  // round one's stages, for bisecting: G1_V1=flatten,bucket,sweep,rows,assemble (any of them)
+  gpu::Kernel *k_flatten_v1, *k_bucket_v1, *k_pieces_v1, *k_sweep_v1, *k_rows_v1, *k_assemble_v1;
+  bool v1_flatten = false, v1_bucket = false, v1_sweep = false, v1_rows = false, v1_assemble = false;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // resident regime
   gpu::Buffer *work = nullptr, *paints = nullptr, *data = nullptr, *tiles = nullptr, *cmds = nullptr,
               *lists = nullptr, *ctr = nullptr;
@@ -92,26 +102,68 @@ struct Builder::Impl {
   uint32_t prod_ctr[CTR_WORDS] = {};
 
   Impl(gpu::Device& d, const Options& o) : dev(d), opt(o) {
-    auto u = spv(tier0n_spv_g1_util, tier0n_spv_g1_util_words);
+    auto u = tier0n_mod_g1_util();
     k_set_args = dev.kernel(u, "set_args");
     k_scan_reduce = dev.kernel(u, "scan_reduce");
     k_scan_top = dev.kernel(u, "scan_top");
     k_scan_down = dev.kernel(u, "scan_down");
+    k_scan_one = dev.kernel(u, "scan_one");
     k_prep_flags = dev.kernel(u, "prep_flags");
     k_prep_items = dev.kernel(u, "prep_items");
     k_prep_paints = dev.kernel(u, "prep_paints");
-    k_flatten = dev.kernel(spv(tier0n_spv_g1_flatten, tier0n_spv_g1_flatten_words), "flatten");
-    auto r = spv(tier0n_spv_g1_rows, tier0n_spv_g1_rows_words);
-    k_bucket = dev.kernel(r, "bucket");
-    k_pieces = dev.kernel(r, "pieces");
+    auto fl = tier0n_mod_g1_flatten();
+    k_fl_items = dev.kernel(fl, "fl_items");
+    k_fl_points = dev.kernel(fl, "fl_points");
+    k_fl_count = dev.kernel(fl, "fl_count");
+    k_fl_kept = dev.kernel(fl, "fl_kept");
+    k_fl_begins = dev.kernel(fl, "fl_begins");
+    k_fl_records = dev.kernel(fl, "fl_records");
+    k_fl_emit = dev.kernel(fl, "fl_emit");
+    k_fl_finish = dev.kernel(fl, "fl_finish");
+    auto r = tier0n_mod_g1_rows();
+    k_bk_items = dev.kernel(r, "bk_items");
+    k_bk_pairinit = dev.kernel(r, "bk_pairinit");
+    k_bk_span = dev.kernel(r, "bk_span");
+    k_bk_count = dev.kernel(r, "bk_count");
+    k_bk_pairs = dev.kernel(r, "bk_pairs");
+    k_bk_pieces = dev.kernel(r, "bk_pieces");
     k_pair_sizes = dev.kernel(r, "pair_sizes");
-    k_sweep = dev.kernel(spv(tier0n_spv_g1_sweep, tier0n_spv_g1_sweep_words), "sweep");
-    auto a = spv(tier0n_spv_g1_assemble, tier0n_spv_g1_assemble_words);
-    k_rows = dev.kernel(a, "rows");
+    auto sw = tier0n_mod_g1_sweep();
+    k_sw_prep = dev.kernel(sw, "sw_prep");
+    k_sw_big = dev.kernel(sw, "sw_big");
+    k_sw_tmap = dev.kernel(sw, "sw_tmap");
+    k_sw_tile = dev.kernel(sw, "sw_tile");
+    k_sw_spans = dev.kernel(sw, "sw_spans");
+    auto a = tier0n_mod_g1_assemble();
+    k_set_div = dev.kernel(u, "set_div");
+    k_rw_span = dev.kernel(a, "rw_span");
+    k_rw_count = dev.kernel(a, "rw_count");
+    k_rw_rows = dev.kernel(a, "rw_rows");
+    k_rw_write = dev.kernel(a, "rw_write");
+    k_as_span = dev.kernel(a, "as_span");
+    k_as_count = dev.kernel(a, "as_count");
+    k_as_tiles = dev.kernel(a, "as_tiles");
+    k_as_write = dev.kernel(a, "as_write");
+    k_as_finish = dev.kernel(a, "as_finish");
     k_rowdata = dev.kernel(a, "rowdata");
     k_data_copy = dev.kernel(a, "data_copy");
-    k_assemble = dev.kernel(a, "assemble");
     k_lists = dev.kernel(a, "lists");
+    k_flatten_v1 = dev.kernel(tier0n_mod_g1_v1_flatten(), "flatten_v1");
+    auto r1 = tier0n_mod_g1_v1_rows();
+    k_bucket_v1 = dev.kernel(r1, "bucket_v1");
+    k_pieces_v1 = dev.kernel(r1, "pieces_v1");
+    k_sweep_v1 = dev.kernel(tier0n_mod_g1_v1_sweep(), "sweep_v1");
+    auto a1 = tier0n_mod_g1_v1_assemble();
+    k_rows_v1 = dev.kernel(a1, "rows_v1");
+    k_assemble_v1 = dev.kernel(a1, "assemble_v1");
+    if (const char* v = std::getenv("G1_V1")) {
+      std::string w = std::string(",") + v + ",";
+      v1_flatten = w.find(",flatten,") != std::string::npos;
+      v1_bucket = w.find(",bucket,") != std::string::npos;
+      v1_sweep = w.find(",sweep,") != std::string::npos;
+      v1_rows = w.find(",rows,") != std::string::npos;
+      v1_assemble = w.find(",assemble,") != std::string::npos;
+    }
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max(o.slots, 1u));
     for (auto& s : slots) {
@@ -120,7 +172,10 @@ struct Builder::Impl {
     }
   }
   ~Impl() {
-    dev.idle();
+    try {
+      dev.idle();
+    } catch (...) {  // a lost device: report the error that lost it, not a terminate
+    }
     for (auto* b : {paths, verbs, points, work, paints, data, tiles, cmds, lists, ctr})
       if (b) dev.destroy(b);
     for (auto& s : slots)
@@ -257,15 +312,39 @@ struct Builder::Impl {
         layout_dirty = true;
       }
     };
+    const uint64_t nv = s.nverbs + 1;
     at_least(R_FLAGS, n + 1);
     at_least(R_ITEMS, uint64_t(n + 1) * G1_ITEM_WORDS);
-    at_least(R_ICNT, uint64_t(n + 1) * 2);
     at_least(R_PCNT, n + 1);
+    at_least(R_ICNT, uint64_t(n + 1) * 2);
+    at_least(R_BUCKET, 3u << 17);
+    at_least(R_IVB, n + 1);
+    at_least(R_IB, n + 1);
+    at_least(R_VP, 2 * nv);
+    at_least(R_VTB, 2 * nv);
+    at_least(R_VK, nv);
+    at_least(R_VR, nv);
+    at_least(R_CSTART, nv);
+    at_least(R_BKEPT, nv);
+    at_least(R_BSPAN, 2u << 14);
+    at_least(R_BSZ, 1u << 14);
+    at_least(R_BROW, 2u << 16);
+    at_least(R_TCNT, 1u << 16);
+    at_least(R_TRES, 1u << 16);
+    at_least(R_RBSPAN, 2 * (uint64_t(n) / 32 + 2));
+    at_least(R_RBSZ, uint64_t(n) / 32 + 2);
+    at_least(R_RBROW, 1u << 16);
+    at_least(R_ABSPAN, 2u << 12);
+    at_least(R_ABSZ, 1u << 12);
+    at_least(R_ABROW, 1u << 16);
+    at_least(R_TCMD, uint64_t(s.nrows) * s.ntw + 1);
+    at_least(R_TPAIR, 1u << 16);
+    at_least(R_BITEM, 1u << 14);
+    at_least(R_BIGLIST, 1u << 10);
     at_least(R_SEGS, 4u << 16);
     at_least(R_CONT, 1u << 14);
     at_least(R_PAIRS, G1_PAIR_WORDS << 16);
     at_least(R_BCNT, 2u << 16);
-    at_least(R_BUCKET, 3u << 17);
     at_least(R_PIECES, G1_PIECE_WORDS << 18);
     at_least(R_OWNER, uint64_t(s.nrows) * s.nt4);
     at_least(R_SCRATCH, 1u << 20);
@@ -277,7 +356,8 @@ struct Builder::Impl {
     at_least(R_ROWDATA, 1u << 16);
     at_least(R_DATAUB, 1u << 20);
     at_least(R_PSIZE, 3u << 16);
-    uint64_t biggest = std::max<uint64_t>({cap[R_PAIRS] / G1_PAIR_WORDS * 3, cap[R_WTFLAG], uint64_t(n) * 2 + 2});
+    uint64_t biggest = std::max<uint64_t>({cap[R_PAIRS] / G1_PAIR_WORDS * 3, cap[R_WTFLAG], uint64_t(n) * 2 + 2, 2 * nv,
+                                           cap[R_BSZ]});
     at_least(R_SCANTMP, 4 * (biggest / 1024 + 4));
     ocap[0] = std::max<uint64_t>(ocap[0], 1u << 20);
     ocap[1] = std::max<uint64_t>(ocap[1], 2u << 18);
@@ -303,17 +383,32 @@ struct Builder::Impl {
     p.d = mul;
     e->dispatch(k_set_args, 1, 1, 1, &p, sizeof p);
   }
+  void div(gpu::Encoder* e, uint32_t src, uint32_t d, uint32_t dst) {
+    Push p;
+    p.a = src;
+    p.b = d;
+    p.c = dst;
+    e->dispatch(k_set_div, 1, 1, 1, &p, sizeof p);
+  }
   void dispatch_args(gpu::Encoder* e, gpu::Kernel* k, uint32_t set, const Push& p) {
     e->dispatch_indirect(k, ctr, (K_ARGS + 4 * set) * 4, &p, sizeof p);
   }
-  void scan(gpu::Encoder* e, uint32_t region, uint32_t k, uint32_t count_slot, uint32_t n, uint32_t total) {
+  // `est`: the expected count (any value is correct; at most kScanOne takes one dispatch instead of four).
+  // `per` != 0: the scan also sets argument set `set` to ceil(its first total / per) groups (set_args folded in).
+  static constexpr uint64_t kScanOne = 16384;
+  void scan(gpu::Encoder* e, uint32_t region, uint32_t k, uint32_t count_slot, uint32_t n, uint32_t total,
+            uint64_t est = ~uint64_t(0), uint32_t per = 0, uint32_t set = 0) {
     Push p;
     p.a = region;
     p.b = k;
     p.c = count_slot;
     p.d = n;
     p.e = total;
-    if (count_slot != kNone) {
+    p.f = per;
+    p.g = set;
+    if ((count_slot == kNone ? n : est) <= kScanOne) {
+      e->dispatch(k_scan_one, 1, 1, 1, &p, sizeof p);
+    } else if (count_slot != kNone) {
       set_args(e, count_slot, 1024, 15);
       e->barrier();
       dispatch_args(e, k_scan_reduce, 15, p);
@@ -339,6 +434,8 @@ struct Builder::Impl {
       return p;
     };
     const uint32_t ndraws = s.ndraws, nrows = s.nrows, ntw = s.ntw;
+    // the last built frame's counts as estimates (none yet: unknown, so the four-dispatch scan)
+    auto est = [&](uint32_t slot) -> uint64_t { return prod_ctr[K_NITEMS] ? prod_ctr[slot] : ~uint64_t(0); };
     e->fill(ctr, 0, CTR_WORDS * 4, 0);
     e->fill(work, off[R_OWNER] * 4, std::max<uint64_t>(uint64_t(nrows) * s.nt4, 1) * 4, 0);
     e->barrier();
@@ -349,53 +446,159 @@ struct Builder::Impl {
     e->dispatch(k_prep_items, (ndraws + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
     set_args(e, K_NITEMS, 64, 0);
+    set_args(e, K_NITEMS, 1, 6);
     e->barrier();
     stamp("prepare");
-    dispatch_args(e, k_flatten, 0, P(0));
+    if (v1_flatten) {
+      dispatch_args(e, k_flatten_v1, 0, P(0));
+      e->barrier();
+      scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND, ndraws);
+      dispatch_args(e, k_flatten_v1, 0, P(1));
+      e->barrier();
+    } else {
+    // flatten, per verb (g1_flatten.slang)
+    dispatch_args(e, k_fl_items, 0, none);
     e->barrier();
-    scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND);
-    dispatch_args(e, k_flatten, 0, P(1));
+    scan(e, R_IVB, 1, K_NITEMS, 0, K_NVERBS, ndraws);
+    set_args(e, K_NVERBS, 64, 4);
     e->barrier();
+    dispatch_args(e, k_fl_points, 4, none);
+    e->barrier();
+    scan(e, R_VP, 2, K_NVERBS, 0, K_NPTS, s.nverbs);
+    dispatch_args(e, k_fl_count, 4, none);
+    e->barrier();
+    scan(e, R_VTB, 2, K_NVERBS, 0, K_NSEGBOUND, s.nverbs);
+    dispatch_args(e, k_fl_kept, 4, none);
+    e->barrier();
+    scan(e, R_VK, 1, K_NVERBS, 0, K_NKEPT, s.nverbs);
+    dispatch_args(e, k_fl_begins, 4, none);
+    e->barrier();
+    dispatch_args(e, k_fl_records, 4, none);
+    e->barrier();
+    scan(e, R_VR, 1, K_NVERBS, 0, K_NREC, s.nverbs);
+    dispatch_args(e, k_fl_emit, 4, none);
+    dispatch_args(e, k_fl_finish, 6, none);
+    e->barrier();
+    }
     stamp("flatten");
-    scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
-    dispatch_args(e, k_bucket, 0, P(0));
+    if (v1_bucket) {
+      scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS, ndraws);
+      dispatch_args(e, k_bucket_v1, 0, P(0));
+      e->barrier();
+      scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET, est(K_NPAIRS));
+      dispatch_args(e, k_bucket_v1, 0, P(1));
+      e->barrier();
+      set_args(e, K_NBUCKET, 64, 1);
+      set_args(e, K_NPAIRS, 64, 2);
+      set_args(e, K_NPAIRS, 1, 3);
+      e->barrier();
+      stamp("bucket");
+      dispatch_args(e, k_pieces_v1, 1, none);
+      e->barrier();
+      dispatch_args(e, k_pair_sizes, 2, P(0));
+      e->barrier();
+    } else {
+    // buckets and pieces, per block of 32 segments and per (block, row) record (g1_rows.slang)
+    scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS, ndraws, 64, 2);
+    dispatch_args(e, k_bk_items, 0, none);
     e->barrier();
-    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
-    dispatch_args(e, k_bucket, 0, P(1));
-    e->barrier();
-    set_args(e, K_NBUCKET, 64, 1);
-    set_args(e, K_NPAIRS, 64, 2);
+    scan(e, R_IB, 1, K_NITEMS, 0, K_NBLOCKS, ndraws, 2, 5);
     set_args(e, K_NPAIRS, 1, 3);
+    dispatch_args(e, k_bk_span, 5, none);
+    dispatch_args(e, k_bk_pairinit, 2, none);
     e->barrier();
+    scan(e, R_BSZ, 1, K_NBLOCKS, 0, K_NBSPAN, est(K_NBLOCKS), 2, 10);
+    dispatch_args(e, k_bk_count, 10, none);
+    e->barrier();
+    dispatch_args(e, k_bk_pairs, 2, none);
+    e->barrier();
+    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET, est(K_NPAIRS));
     stamp("bucket");
-    dispatch_args(e, k_pieces, 1, none);
+    dispatch_args(e, k_bk_pieces, 10, none);
     e->barrier();
-    dispatch_args(e, k_pair_sizes, 2, none);
+    dispatch_args(e, k_pair_sizes, 2, P(1));
     e->barrier();
-    scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB);
+    }
+    scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB, est(K_NPAIRS));
     stamp("pieces");
-    dispatch_args(e, k_sweep, 3, none);
-    e->dispatch(k_rows, nrows, 1, 1, &none, sizeof none);
+    // the sweep: per pair, per tile, per pair (g1_sweep.slang)
+    if (v1_sweep) {
+      dispatch_args(e, k_sweep_v1, 3, none);
+    } else {
+      dispatch_args(e, k_sw_prep, 3, none);
+      e->barrier();
+      dispatch_args(e, k_sw_big, A_BIG, none);
+      e->barrier();
+      scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES, est(K_NPAIRS), 2, 7);
+      stamp("sw_prep");
+      dispatch_args(e, k_sw_tmap, 3, none);
+      e->barrier();
+      dispatch_args(e, k_sw_tile, 7, none);
+      e->barrier();
+      stamp("sw_tile");
+      dispatch_args(e, k_sw_spans, 3, none);
+    }
+    div(e, K_NITEMS, 32, K_NIBLK);
     e->barrier();
     stamp("sweep");
-    scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
-    {
-      Push p = P(1);
-      e->dispatch(k_rows, nrows, 1, 1, &p, sizeof p);
-    }
+    // each row's pairs in item order, by blocks of 32 items (g1_assemble.slang)
+    if (v1_rows) {
+      e->dispatch(k_rows_v1, nrows, 1, 1, &none, sizeof none);
+      e->barrier();
+      scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
+      {
+        Push p1 = P(1);
+        e->dispatch(k_rows_v1, nrows, 1, 1, &p1, sizeof p1);
+      }
+      e->barrier();
+    } else {
+    set_args(e, K_NIBLK, 2, 8);
     e->barrier();
+    dispatch_args(e, k_rw_span, 8, none);
+    e->barrier();
+    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW, ndraws / 32 + 1, 2, 11);
+    dispatch_args(e, k_rw_count, 11, none);
+    e->barrier();
+    e->dispatch(k_rw_rows, (nrows * 32 + 63) / 64, 1, 1, &none, sizeof none);
+    e->barrier();
+    scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
+    dispatch_args(e, k_rw_write, 11, none);
+    e->barrier();
+    }
+    stamp("rows");
     dispatch_args(e, k_rowdata, 2, none);
     e->barrier();
-    scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA);
-    dispatch_args(e, k_data_copy, 3, none);
-    e->dispatch(k_assemble, nrows, 1, 1, &none, sizeof none);
+    scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA, est(K_NPAIRS));
+    // round two's sweep and round one's leave each pair's data contiguous; round three's leaves it in tile slots
+    dispatch_args(e, k_data_copy, 3, P(v1_sweep ? 0 : 1));
+    div(e, K_NPAIRS, 32, K_NABLK);
     e->barrier();
-    scan(e, R_ROWCMD, 1, kNone, nrows, K_NCMDS);
-    {
-      Push p = P(1);
-      e->dispatch(k_assemble, nrows, 1, 1, &p, sizeof p);
+    stamp("data");
+    // commands per wide tile, by blocks of 32 row-major pairs
+    if (v1_assemble) {
+      e->dispatch(k_assemble_v1, nrows, 1, 1, &none, sizeof none);
+      e->barrier();
+      scan(e, R_ROWCMD, 1, kNone, nrows, K_NCMDS);
+      {
+        Push p1 = P(1);
+        e->dispatch(k_assemble_v1, nrows, 1, 1, &p1, sizeof p1);
+      }
+      e->barrier();
+    } else {
+    set_args(e, K_NABLK, 2, 9);
+    e->barrier();
+    dispatch_args(e, k_as_span, 9, none);
+    e->barrier();
+    scan(e, R_ABSZ, 1, K_NABLK, 0, K_NABROW, est(K_NPAIRS) / 32 + 1, 2, 12);
+    dispatch_args(e, k_as_count, 12, none);
+    e->barrier();
+    e->dispatch(k_as_tiles, (nrows * ntw * 32 + 63) / 64, 1, 1, &none, sizeof none);
+    e->barrier();
+    scan(e, R_TCMD, 1, kNone, nrows * ntw, K_NCMDS);
+    dispatch_args(e, k_as_write, 12, none);
+    e->dispatch(k_as_finish, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
+    e->barrier();
     }
-    e->barrier();
     scan(e, R_WTFLAG, 1, kNone, nrows * ntw, K_NCOMPLEX);
     e->dispatch(k_lists, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
@@ -465,6 +668,7 @@ struct Builder::Impl {
     s.ntw = s.WA / s.ww;
     s.nt4 = s.WA / 4;
     s.ndraws = uint32_t(dl.draws.size());
+    s.nverbs = 0;
 
     // draw records and the geometry key, validated as production's prepare() validates them
     const bool res = opt.regime == Regime::Resident;
@@ -509,6 +713,7 @@ struct Builder::Impl {
         pid = pmap[pid];
       }
       const bool shows = !(c[3] == 0 || d.path->empty());  // production's prepare(): the draw is left out
+      if (shows) s.nverbs += d.path->verbs().size();
       uint32_t* r = rec.data() + size_t(i) * G1_DRAW_WORDS;
       r[0] = pid;
       const float mm[6] = {m.a, m.b, m.c, m.d, m.e, m.f};
@@ -603,6 +808,11 @@ struct Builder::Impl {
     c.scratch = k[K_NDATA_UB];
     c.data_ub = k[K_NDATA_UB + 1];
     c.span_ub = k[K_NDATA_UB + 2];
+    c.verbs = k[K_NVERBS];
+    c.segs = k[K_NKEPT];
+    c.tiles = k[K_NTILES];
+    c.blocks = k[K_NBLOCKS];
+    c.big = k[K_ARGS + 4 * A_BIG];
     if (f.cls != Class::Geometry) return false;
     if (!(c.error & E_OVERFLOW)) {
       if (c.error) {
@@ -627,18 +837,32 @@ struct Builder::Impl {
     // counts the frame did reach size the regions derived from them exactly
     auto at_least = [&](int r, uint64_t words) { grow(r, words + 1024); };
     at_least(R_SEGS, uint64_t(c.seg_bound) * 4);
+    at_least(R_BUCKET, uint64_t(c.bucket) * 3);
+    at_least(R_VP, uint64_t(k[K_NVERBS]) * 2 + 2);
+    at_least(R_VTB, uint64_t(k[K_NVERBS]) * 2 + 2);
     at_least(R_CONT, k[K_NCONTBOUND]);
     at_least(R_PAIRS, uint64_t(c.pairs) * G1_PAIR_WORDS);
     at_least(R_BCNT, uint64_t(c.pairs) * 2);
     at_least(R_PSIZE, uint64_t(c.pairs) * 3);
     at_least(R_ROWPAIRS, c.pairs);
     at_least(R_ROWDATA, c.pairs);
-    at_least(R_BUCKET, uint64_t(c.bucket) * 3);
+    at_least(R_BSPAN, uint64_t(k[K_NBLOCKS]) * 2);
+    at_least(R_BSZ, k[K_NBLOCKS]);
+    at_least(R_BROW, uint64_t(k[K_NBSPAN]) * 2);
+    at_least(R_TCNT, c.pairs);
+    at_least(R_TRES, k[K_NTILES]);
+    at_least(R_TPAIR, k[K_NTILES]);
+    at_least(R_BITEM, k[K_NBLOCKS]);
+    at_least(R_RBROW, k[K_NRBROW]);
+    at_least(R_ABSPAN, 2 * (uint64_t(c.pairs) / 32 + 2));
+    at_least(R_ABSZ, uint64_t(c.pairs) / 32 + 2);
+    at_least(R_ABROW, k[K_NABROW]);
     at_least(R_PIECES, uint64_t(c.pieces) * G1_PIECE_WORDS);
     at_least(R_SCRATCH, c.scratch);
     at_least(R_DATAUB, c.data_ub);
     at_least(R_SPANS, uint64_t(c.span_ub) * 4);
-    uint64_t biggest = std::max<uint64_t>({uint64_t(c.pairs) * 3, uint64_t(s.nrows) * s.ntw, uint64_t(s.ndraws) * 2});
+    uint64_t biggest = std::max<uint64_t>({uint64_t(c.pairs) * 3, uint64_t(s.nrows) * s.ntw, uint64_t(s.ndraws) * 2,
+                                         uint64_t(k[K_NVERBS]) * 2, uint64_t(k[K_NBLOCKS])});
     at_least(R_SCANTMP, 4 * (biggest / 1024 + 4));
     ocap[0] = std::max<uint64_t>(ocap[0], uint64_t(c.data) + 1024);
     ocap[1] = std::max<uint64_t>(ocap[1], uint64_t(c.cmds) * 2 + 1024);

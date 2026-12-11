@@ -66,13 +66,17 @@ def nocontract(src, dst):
     print(f"{dst}: {len(targets)} results NoContraction")
 
 
-def embed(out, name, src):
+def embed(out, name, src, mod=None):
+    """The SPIR-V words as `name[]` / `name_words`; with `mod`, also `tier0n::gpu::Module mod()` (no Metal part)."""
     w = words(src)
     lines = [f"#include <cstddef>\n#include <cstdint>\nextern const uint32_t {name}[];\nextern const size_t {name}_words;\n",
              f"const uint32_t {name}[] = {{"]
     for k in range(0, len(w), 8):
         lines.append("  " + ", ".join(f"0x{x:08x}u" for x in w[k:k + 8]) + ",")
     lines.append(f"}};\nconst size_t {name}_words = {len(w)};\n")
+    if mod:
+        lines.append('#include "tier0n/gpu.h"')
+        lines.append(f"tier0n::gpu::Module {mod}() {{ return tier0n::gpu::Module{{{{{name}, {name}_words}}}}; }}\n")
     open(out, "w").write("\n".join(lines))
 
 
@@ -81,6 +85,6 @@ if __name__ == "__main__":
     if cmd == "nocontract":
         nocontract(sys.argv[2], sys.argv[3])
     elif cmd == "embed":
-        embed(sys.argv[2], sys.argv[3], sys.argv[4])
+        embed(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
     else:
         raise SystemExit(__doc__)

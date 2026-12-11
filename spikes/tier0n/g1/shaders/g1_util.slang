@@ -7,21 +7,40 @@
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void set_args(uint3 tid : SV_DispatchThreadID) {
-  uint n = gCtr[pc.a] * max(pc.d, 1u);
+  // after an overflow every later dispatch is empty: its counts may come from regions a skipped stage left stale
+  uint n = overflowed() ? 0u : gCtr[pc.a] * max(pc.d, 1u);
   uint g = (n + pc.b - 1u) / pc.b;
   gCtr[K_ARGS + 4u * pc.c] = g;
   gCtr[K_ARGS + 4u * pc.c + 1u] = 1u;
   gCtr[K_ARGS + 4u * pc.c + 2u] = 1u;
 }
 
+// gCtr[pc.c] = ceil(gCtr[pc.a] / pc.b)
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void set_div(uint3 tid : SV_DispatchThreadID) {
+  gCtr[pc.c] = overflowed() ? 0u : (gCtr[pc.a] + pc.b - 1u) / pc.b;
+}
+
 // ---------------------------------------------------------------- scan
 // Exclusive prefix sums, in place, of n records of k words (k <= 4, each component on its own) at region pc.a.
 // pc.b = k; n = pc.c != ~0 ? gCtr[pc.c] : pc.d; totals to CTR[pc.e + c] (pc.e != ~0) and CTR[K_SCANTOTAL + c].
+// pc.f != 0: also argument set pc.g for ceil(total of component 0 / pc.f) groups (set_args folded into the scan, a
+// dispatch and a barrier fewer; after an overflow the scan returns first, so the set keeps the frame's zero).
 static const uint kScanGroup = 256u, kScanPer = 4u, kScanBlock = 1024u;
 groupshared uint sWave[32];
 groupshared uint sTot;
 
 uint scan_n() { return pc.c != 0xffffffffu ? gCtr[pc.c] : pc.d; }
+void scan_total(uint c, uint t) {
+  gCtr[K_SCANTOTAL + c] = t;
+  if (pc.e != 0xffffffffu) gCtr[pc.e + c] = t;
+  if (c == 0u && pc.f != 0u) {
+    gCtr[K_ARGS + 4u * pc.g] = (t + pc.f - 1u) / pc.f;
+    gCtr[K_ARGS + 4u * pc.g + 1u] = 1u;
+    gCtr[K_ARGS + 4u * pc.g + 2u] = 1u;
+  }
+}
 
 uint wg_exclusive(uint v, uint lid, uint nthreads, out uint total) {
   uint pre = WavePrefixSum(v);
@@ -46,6 +65,7 @@ uint wg_exclusive(uint v, uint lid, uint nthreads, out uint total) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void scan_reduce(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   for (uint c = 0u; c < k; ++c) {
     uint s = 0u;
@@ -62,6 +82,7 @@ void scan_reduce(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(1024, 1, 1)]
 void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   uint nb = (n + kScanBlock - 1u) / kScanBlock;
   uint per = (nb + 1023u) / 1024u;
@@ -81,16 +102,45 @@ void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         base += v;
       }
     }
-    if (lid == 0u) {
-      gCtr[K_SCANTOTAL + c] = t;
-      if (pc.e != 0xffffffffu) gCtr[pc.e + c] = t;
+    if (lid == 0u) scan_total(c, t);
+  }
+}
+
+// The whole scan in one group of 1024 (chunks of 4096 with a carry): one dispatch instead of four, for the small
+// arrays most frames scan. Same sums, same results.
+[shader("compute")]
+[numthreads(1024, 1, 1)]
+void scan_one(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
+  uint n = scan_n(), k = pc.b;
+  for (uint c = 0u; c < k; ++c) {
+    uint carry = 0u;
+    for (uint base = 0u; base < n; base += 4096u) {
+      uint v[4];
+      uint s = 0u;
+      for (uint e = 0u; e < 4u; ++e) {
+        uint i = base + lid * 4u + e;
+        v[e] = i < n ? wget(pc.a, i * k + c) : 0u;
+        s += v[e];
+      }
+      uint t;
+      uint at = carry + wg_exclusive(s, lid, 1024u, t);
+      for (uint e = 0u; e < 4u; ++e) {
+        uint i = base + lid * 4u + e;
+        if (i < n) wput(pc.a, i * k + c, at);
+        at += v[e];
+      }
+      carry += t;
     }
+    if (lid == 0u) scan_total(c, carry);
+    AllMemoryBarrierWithGroupSync();
   }
 }
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void scan_down(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   for (uint c = 0u; c < k; ++c) {
     uint v[4];
@@ -124,6 +174,10 @@ bool draw_visible(uint d) {
 [numthreads(64, 1, 1)]
 void prep_flags(uint3 tid : SV_DispatchThreadID) {
   uint d = tid.x;
+  if (d == 0u) {  // sw_prep counts its big pairs into this set's x
+    gCtr[K_ARGS + 4u * A_BIG + 1u] = 1u;
+    gCtr[K_ARGS + 4u * A_BIG + 2u] = 1u;
+  }
   if (d >= cU(C_NDRAWS)) return;
   wput(R_FLAGS, d, draw_visible(d) ? 1u : 0u);
 }

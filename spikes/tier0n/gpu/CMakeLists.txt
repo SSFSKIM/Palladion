@@ -5,11 +5,17 @@ set_source_files_properties(src/vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-
 
 set(TIER0N_SPV_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/spv_tool.py" CACHE INTERNAL "")
 
-# tier0n_kernels(<target> SOURCES <module.slang>... [INCLUDES <dir>...]): each module compiled by slangc to one
-# SPIR-V module (every entry point), every float op decorated NoContraction, validated (Vulkan 1.3), and embedded
-# as `tier0n_spv_<module>[]` / `tier0n_spv_<module>_words` in a static library.
+# tier0n_kernels(<target> SOURCES <module.slang>... [INCLUDES <dir>...] [DEFINES <name=value>...] [SUFFIX <s>]):
+# each module compiled by slangc to one SPIR-V module (every entry point), every float op decorated NoContraction,
+# validated (Vulkan 1.3), and embedded as `tier0n_spv_<module><s>[]` / `_words` and as
+# `tier0n::gpu::Module tier0n_mod_<module><s>()` in a static library. DEFINES and SUFFIX build a variant of the same
+# sources (G1's FXP rule).
 function(tier0n_kernels target)
-  cmake_parse_arguments(A "" "" "SOURCES;INCLUDES" ${ARGN})
+  cmake_parse_arguments(A "" "SUFFIX" "SOURCES;INCLUDES;DEFINES" ${ARGN})
+  set(defs "")
+  foreach(d IN LISTS A_DEFINES)
+    list(APPEND defs "-D${d}")
+  endforeach()
   set(out "${CMAKE_CURRENT_BINARY_DIR}/${target}")
   file(MAKE_DIRECTORY "${out}")
   set(gen "")
@@ -20,13 +26,15 @@ function(tier0n_kernels target)
   foreach(src IN LISTS A_SOURCES)
     get_filename_component(abs "${src}" ABSOLUTE)
     get_filename_component(name "${src}" NAME_WE)
+    set(name "${name}${A_SUFFIX}")
     add_custom_command(OUTPUT "${out}/${name}.gen.cpp"
       COMMAND "${PLD_SLANGC}" "${abs}" -O2 -fvk-use-entrypoint-name -target spirv -profile spirv_1_6
               -capability spvGroupNonUniformBallot -capability spvGroupNonUniformArithmetic
-              ${incs} -o "${out}/${name}.raw.spv" -depfile "${out}/${name}.d"
+              ${defs} ${incs} -o "${out}/${name}.raw.spv" -depfile "${out}/${name}.d"
       COMMAND "${PLD_PYTHON}" "${TIER0N_SPV_TOOL}" nocontract "${out}/${name}.raw.spv" "${out}/${name}.spv"
       COMMAND "${PLD_SPIRV_VAL}" --target-env vulkan1.3 "${out}/${name}.spv"
       COMMAND "${PLD_PYTHON}" "${TIER0N_SPV_TOOL}" embed "${out}/${name}.gen.cpp" "tier0n_spv_${name}" "${out}/${name}.spv"
+              "tier0n_mod_${name}"
       DEPENDS "${abs}" "${TIER0N_SPV_TOOL}"
       DEPFILE "${out}/${name}.d"
       COMMENT "tier0n kernels ${name}.slang"
@@ -34,6 +42,7 @@ function(tier0n_kernels target)
     list(APPEND gen "${out}/${name}.gen.cpp")
   endforeach()
   add_library(${target} STATIC ${gen})
+  target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/spikes/tier0n/gpu/include")
 endfunction()
 
 add_executable(tier0n-gpu-selftest src/selftest.cpp)

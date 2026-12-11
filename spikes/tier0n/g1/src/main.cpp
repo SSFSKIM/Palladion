@@ -136,7 +136,8 @@ struct Args {
   std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", anchor = "first", workload,
       commit = "unknown",
                          token = "unknown";
-  int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5;
+  int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5, gpu_batch = 0;
+  bool empty = false;
   long shuffle = -1;
   bool resolve = false, resolve_all = false, validation = false, reuse = true, classes = false;
 };
@@ -377,7 +378,14 @@ int cmd_time(const Args& a) {
     tier0n::g1::Builder g1(*dev, file.paths, go);
     Config cfg;
     std::vector<DisplayList> dls;
-    for (uint32_t f : list) dls.push_back(perf::pdl::frame(file, f, scale));
+    if (a.empty) {  // the fixed per-frame floor: frame 0's size, no draws
+      DisplayList e0 = perf::pdl::frame(file, 0, scale);
+      e0.draws.clear();
+      dls.push_back(std::move(e0));
+    } else {
+      for (uint32_t f : list) dls.push_back(perf::pdl::frame(file, f, scale));
+    }
+    const int GB = a.gpu_batch > 0 ? a.gpu_batch : B;  // frames per submission in the sustained GPU timing
     DisplayList base;  // paint class: the frame the paint-only frames are against
     if (a.cls == "paint") base = perf::pdl::frame(file, 0, scale);
 
@@ -406,8 +414,9 @@ int cmd_time(const Args& a) {
     }
 
     // per frame: CPU stages over `sustain` repetitions, GPU stages at a sustained clock
-    std::map<std::string, std::vector<double>> cpu_f, gpu_f;
-    std::vector<double> cpu_tot, gpu_tot, up_bytes;
+    std::map<std::string, std::vector<double>> cpu_f, gpu_f, cnt_f, bytes_f;
+    std::vector<double> cpu_tot, gpu_tot, up_bytes, gpu_batched;
+    uint32_t n_dispatch = 0, n_barrier = 0;
     std::vector<std::string> gpu_order;
     for (size_t fi = 0; fi < dls.size(); ++fi) {
       const DisplayList& dl = dls[fi];
@@ -454,32 +463,65 @@ int cmd_time(const Args& a) {
         cpu_r["submit"].push_back(t_sub);
         cpu_r["finish"].push_back(t_fin);
         cpu_tr.push_back(f.pack_ms + f.key_ms + f.upload_ms + t_rec + t_sub + t_fin);
-        if (r == 0) up_bytes.push_back(double(f.upload_bytes));
+        if (r == 0) {
+          up_bytes.push_back(double(f.upload_bytes));
+          if (f.cls == tier0n::g1::Class::Geometry) {  // what the frame built, and the bytes each pass wrote
+            double W = dl.width, H = dl.height, tiles_w = std::ceil(W / 64.0) * std::ceil(H / 4.0);
+            cnt_f["items"].push_back(c.items);
+            cnt_f["verbs"].push_back(c.verbs);
+            cnt_f["segments"].push_back(c.segs);
+            cnt_f["pairs"].push_back(c.pairs);
+            cnt_f["pieces"].push_back(c.pieces);
+            cnt_f["sweep_tiles"].push_back(c.tiles);
+            cnt_f["sweep_big_pairs"].push_back(c.big);
+            cnt_f["data_words"].push_back(c.data);
+            cnt_f["commands"].push_back(c.cmds);
+            bytes_f["prepare"].push_back(double(dl.draws.size()) * 4 + double(c.items) * (64 + 48));
+            bytes_f["flatten"].push_back(double(c.verbs) * 28 + double(c.segs) * 16 + double(c.items) * 64);
+            bytes_f["bucket"].push_back(double(c.blocks) * 12 + double(c.pairs) * 72);
+            bytes_f["pieces"].push_back(double(c.pieces) * 64);
+            bytes_f["sweep"].push_back(double(c.scratch) * 4 + double(c.tiles) * 8 + double(c.data_ub) * 4 +
+                                       double(c.span_ub) * 16);
+            bytes_f["assemble"].push_back(double(c.pairs) * 16 + double(c.data) * 8 + double(c.cmds) * 8 + tiles_w * 20);
+          }
+        }
       }
       for (auto& [k, v] : cpu_r) cpu_f[k].push_back(median(v));
       cpu_tot.push_back(median(cpu_tr));
-      // GPU: the frame's work submitted `sustain` times back to back
+      // GPU: the frame's work submitted `sustain` times back to back, GB copies per submission
       prime();
       auto f = g1.set_frame(dl, cfg);
       std::vector<uint64_t> serials;
       std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
       for (int r = 0; r < a.sustain; ++r) {
         auto* e = dev->begin();
-        g1.record(e, f, &st[size_t(r)]);
+        for (int b = 0; b < GB; ++b) g1.record(e, f, &st[size_t(r)]);
+        if (r == 0 && fi == 0) {
+          n_dispatch = e->dispatches / uint32_t(GB);
+          n_barrier = e->barriers / uint32_t(GB);
+        }
         serials.push_back(dev->submit(e));
       }
       dev->wait(serials.back());
       std::map<std::string, std::vector<double>> g;
-      std::vector<double> tot;
+      std::vector<double> tot, batched;
       for (int r = a.sustain / 2; r < a.sustain; ++r) {
         auto ns = dev->timestamps(serials[size_t(r)]);
         const auto& s = st[size_t(r)];
-        for (size_t i = 1; i < s.size(); ++i) {
-          g[s[i].first].push_back((ns[s[i].second] - ns[s[i - 1].second]) * 1e-6);
-          if (fi == 0 && r == a.sustain / 2) gpu_order.push_back(s[i].first);
+        size_t first = 0;
+        for (size_t i = 0; i <= s.size(); ++i) {
+          if (i < s.size() && (i == 0 || s[i].first != "start")) continue;
+          // one copy: s[first .. i)
+          for (size_t k = first + 1; k < i; ++k) {
+            g[s[k].first].push_back((ns[s[k].second] - ns[s[k - 1].second]) * 1e-6);
+            if (fi == 0 && r == a.sustain / 2 && first == 0) gpu_order.push_back(s[k].first);
+          }
+          tot.push_back(i - first > 1 ? (ns[s[i - 1].second] - ns[s[first].second]) * 1e-6 : 0.0);
+          first = i;
         }
-        tot.push_back(s.size() > 1 ? (ns[s.back().second] - ns[s.front().second]) * 1e-6 : 0.0);
+        if (!s.empty()) batched.push_back((ns[s.back().second] - ns[s.front().second]) * 1e-6 / GB);
       }
+      gpu_batched.push_back(median(batched));
       tier0n::g1::Counts c;
       if (g1.finish(f, c)) throw std::runtime_error("g1: overflow after warming");
       for (auto& [k, v] : g) gpu_f[k].push_back(median(v));
@@ -526,6 +568,15 @@ int cmd_time(const Args& a) {
       fps = npipe / (ms_since(t0) * 1e-3);
     }
 
+    auto obj = [](const std::map<std::string, std::vector<double>>& m) {
+      std::string o;
+      for (auto& [k, v] : m) {
+        char b[96];
+        std::snprintf(b, sizeof b, "%s\"%s\":%.0f", o.empty() ? "" : ",", k.c_str(), median(v));
+        o += b;
+      }
+      return o;
+    };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
     const char* rg = go.regime == tier0n::g1::Regime::Resident ? "resident" : "per-frame";
@@ -550,10 +601,12 @@ int cmd_time(const Args& a) {
     }
     std::printf("},\"gpu_total_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,\"backend\":\"%s\",\"adapter\":\"%s\","
                 "\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\",\"warm_retries\":%d,"
-                "\"warm_ms\":%.1f,\"work_bytes\":%llu,\"out_bytes\":%llu}\n",
+                "\"warm_ms\":%.1f,\"work_bytes\":%llu,\"out_bytes\":%llu,\"gpu_batch\":%d,\"gpu_batched_frame_ms\":%.4f,"
+                "\"dispatches\":%u,\"barriers\":%u,\"empty\":%s,\"counts\":{%s},\"bytes_written\":{%s}}\n",
                 median(gpu_tot), fps, g1.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
                 jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_t,
-                (unsigned long long)g1.work_bytes(), (unsigned long long)g1.out_bytes());
+                (unsigned long long)g1.work_bytes(), (unsigned long long)g1.out_bytes(), GB, median(gpu_batched),
+                n_dispatch, n_barrier, a.empty ? "true" : "false", obj(cnt_f).c_str(), obj(bytes_f).c_str());
     std::fflush(stdout);
   }
   return 0;
@@ -594,6 +647,8 @@ int main(int argc, char** argv) {
       else if (s == "--sustain") a.sustain = std::stoi(next());
       else if (s == "--pipelined") a.pipelined = std::stoi(next());
       else if (s == "--cpu-reps") a.cpu_reps = std::max(1, std::stoi(next()));
+      else if (s == "--gpu-batch") a.gpu_batch = std::max(1, std::stoi(next()));
+      else if (s == "--empty") a.empty = true;
       else if (s == "--workload") a.workload = next();
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();

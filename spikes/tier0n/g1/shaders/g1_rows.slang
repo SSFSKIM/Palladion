@@ -1,9 +1,12 @@
-// G1 rows: production's bucket_all and make_pieces (strips.cpp). `bucket` (one thread per item; pass 0 counts,
-// pass 1 fills) lists, per (item, strip row) pair, the item's segments crossing the row in segment order, and gives
-// every bucket entry the position of its first piece, so pieces land where production's per-row order puts them.
-// `pieces` (one thread per bucket entry) cuts a segment into its per-pixel-row pieces exactly as make_pieces does,
-// marks each 4 x 4 tile it touches with its item (a tile two items touch is complex: production's counts >= 2),
-// and counts the pair's (tile, piece) entries and winding deltas for the sweep.
+// G1 rows: production's bucket_all and make_pieces (strips.cpp), in parallel per block of 32 consecutive segments
+// of an item (one subgroup each). Production's order within a pair (item, strip row) is segment order, and within a
+// segment pixel-row order, so a piece's position is: the pair's base, plus the pieces of the item's earlier blocks
+// in that row, plus those of earlier lanes of its block (a subgroup prefix sum), plus its rank in its segment.
+// `bk_span` finds each block's span of strip rows, `bk_count` counts per (block, row) the entries and pieces,
+// `bk_pairs` (one thread per pair) turns them into the block's offsets in the pair, in block order, and the pair's
+// totals, and `bk_pieces` cuts each segment into its per-pixel-row pieces exactly as make_pieces does, marks each
+// 4 x 4 tile it touches with its item (a tile two items touch is complex: production's counts >= 2), and counts the
+// pair's (tile, piece) entries and winding deltas for the sweep (commutative integer sums).
 #include "g1_common.slang"
 
 // pair record words
@@ -45,62 +48,128 @@ uint piece_count(float4 g, int R) {
   return n;
 }
 
-// pc.a: 0 count, 1 fill
+// per item: its blocks (none without rows)
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void bucket(uint3 tid : SV_DispatchThreadID) {
+void bk_items(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint it = tid.x;
   if (it >= gCtr[K_NITEMS]) return;
   uint ib = it * G1_ITEM_WORDS;
   int r0 = int(wget(R_ITEMS, ib + 11u)), r1 = int(wget(R_ITEMS, ib + 12u));
-  if (r1 < r0) return;
-  uint pb = wget(R_PCNT, it);  // the item's first pair
   uint nseg = wget(R_ITEMS, ib + 4u);
-  if (pc.a == 0u) {
-    for (int R = r0; R <= r1; ++R) {
-      uint p = pb + uint(R - r0);
-      wput(R_BCNT, 2u * p, 0u);
-      wput(R_BCNT, 2u * p + 1u, 0u);
-    }
-    for (uint s = 0u; s < nseg; ++s) {
-      int a, b;
-      float4 g;
-      seg_rows(it, s, r0, r1, a, b, g);
-      for (int R = a; R <= b; ++R) {
-        uint p = pb + uint(R - r0);
-        wput(R_BCNT, 2u * p, wget(R_BCNT, 2u * p) + 1u);
-        wput(R_BCNT, 2u * p + 1u, wget(R_BCNT, 2u * p + 1u) + piece_count(g, R));
-      }
-    }
-    for (int R = r0; R <= r1; ++R) {
-      uint p = pb + uint(R - r0), q = p * G1_PAIR_WORDS;
-      wput(R_PAIRS, q + P_ITEM, it);
-      wput(R_PAIRS, q + P_ROW, uint(R));
-      wput(R_PAIRS, q + P_BN, wget(R_BCNT, 2u * p));
-      wput(R_PAIRS, q + P_PN, wget(R_BCNT, 2u * p + 1u));
-      for (uint k = P_PT; k < G1_PAIR_WORDS; ++k) wput(R_PAIRS, q + k, 0u);
-    }
-    return;
+  wput(R_IB, it, r1 >= r0 ? (nseg + 31u) / 32u : 0u);
+}
+
+// per pair: its record (item, row, zeros); the item from the scanned R_PCNT (fl_finish clamps the rows to the frame)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_pairinit(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint p = tid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  uint it = record_block(p, R_PCNT, gCtr[K_NITEMS]);
+  int r0 = int(wget(R_ITEMS, it * G1_ITEM_WORDS + 11u));
+  uint q = p * G1_PAIR_WORDS;
+  wput(R_PAIRS, q + P_ITEM, it);
+  wput(R_PAIRS, q + P_ROW, uint(r0 + int(p - wget(R_PCNT, it))));
+  for (uint k = 2u; k < G1_PAIR_WORDS; ++k) wput(R_PAIRS, q + k, 0u);
+}
+
+// the item holding block j (R_IB scanned; an item without blocks shares its base with the next item)
+uint item_of_block(uint j) { return record_block(j, R_IB, gCtr[K_NITEMS]); }
+
+struct Lane {
+  uint it, s, pb;
+  int r0, a, b;
+  bool has;  // a segment with at least one row
+  float4 g;
+};
+// lane l of block j, whose item is `it`
+Lane lane_at(uint j, uint l, uint it) {
+  Lane x;
+  x.it = it;
+  uint ib = x.it * G1_ITEM_WORDS;
+  x.r0 = int(wget(R_ITEMS, ib + 11u));
+  int r1 = int(wget(R_ITEMS, ib + 12u));
+  x.pb = wget(R_PCNT, x.it);
+  x.s = (j - wget(R_IB, x.it)) * 32u + l;
+  x.has = x.s < wget(R_ITEMS, ib + 4u);
+  x.a = 0;
+  x.b = -1;
+  x.g = float4(0.0, 0.0, 0.0, 0.0);
+  if (x.has) {
+    seg_rows(x.it, x.s, x.r0, r1, x.a, x.b, x.g);
+    x.has = x.a <= x.b;
   }
-  for (int R = r0; R <= r1; ++R) {
-    uint p = pb + uint(R - r0), q = p * G1_PAIR_WORDS;
-    wput(R_PAIRS, q + P_BOFF, wget(R_BCNT, 2u * p));
-    wput(R_PAIRS, q + P_POFF, wget(R_BCNT, 2u * p + 1u));
+  return x;
+}
+Lane lane_of(uint j, uint l) { return lane_at(j, l, item_of_block(j)); }
+
+// 2 blocks per group of 64: block j = tid.x / 32 (a subgroup), lane = tid.x % 32
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_span(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NBLOCKS]) return;
+  Lane x = lane_of(j, l);
+  int mn = WaveActiveMin(x.has ? x.a : 0x7fffffff), mx = WaveActiveMax(x.has ? x.b : -0x7fffffff);
+  if (l == 0u) {
+    bool any = mn <= mx;
+    wput(R_BSPAN, 2u * j, uint(any ? mn : 0));
+    wput(R_BSPAN, 2u * j + 1u, uint(any ? mx : -1));
+    wput(R_BSZ, j, any ? uint(mx - mn + 1) : 0u);
+    wput(R_BITEM, j, x.it);
   }
-  for (uint s = 0u; s < nseg; ++s) {
-    int a, b;
-    float4 g;
-    seg_rows(it, s, r0, r1, a, b, g);
-    for (int R = a; R <= b; ++R) {
-      uint p = pb + uint(R - r0);
-      uint e = wget(R_BCNT, 2u * p), pp = wget(R_BCNT, 2u * p + 1u);
-      wput(R_BUCKET, 3u * e, s);
-      wput(R_BUCKET, 3u * e + 1u, pp);
-      wput(R_BUCKET, 3u * e + 2u, p);
-      wput(R_BCNT, 2u * p, e + 1u);
-      wput(R_BCNT, 2u * p + 1u, pp + piece_count(g, R));
-    }
+}
+
+// one subgroup per (block, row) record of the scanned spans, 2 per group of 64
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_count(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint r = tid.x / 32u, l = tid.x % 32u;
+  if (r >= gCtr[K_NBSPAN]) return;
+  uint j = record_block(r, R_BSZ, gCtr[K_NBLOCKS]);
+  int R = int(wget(R_BSPAN, 2u * j)) + int(r - wget(R_BSZ, j));
+  if (R < 0 || R >= int(cU(C_NROWS))) return;
+  Lane x = lane_at(j, l, wget(R_BITEM, j));
+  bool c = x.has && x.a <= R && R <= x.b;
+  uint e = WaveActiveCountBits(c);
+  uint n = WaveActiveSum(c ? piece_count(x.g, R) : 0u);
+  if (l == 0u) {
+    wput(R_BROW, 2u * r, e);
+    wput(R_BROW, 2u * r + 1u, n);
   }
+}
+
+// per pair: its blocks' offsets (in block order) and its totals (R_BCNT, then scanned)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_pairs(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint p = tid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  uint q = p * G1_PAIR_WORDS;
+  uint it = wget(R_PAIRS, q + P_ITEM);
+  int R = int(wget(R_PAIRS, q + P_ROW));
+  uint j0 = wget(R_IB, it), j1 = min(it + 1u < gCtr[K_NITEMS] ? wget(R_IB, it + 1u) : gCtr[K_NBLOCKS], gCtr[K_NBLOCKS]);
+  uint eo = 0u, po = 0u;
+  for (uint j = j0; j < j1; ++j) {
+    int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
+    if (R < mn || R > mx) continue;
+    uint o = 2u * (wget(R_BSZ, j) + uint(R - mn));
+    uint e = wget(R_BROW, o), n = wget(R_BROW, o + 1u);
+    wput(R_BROW, o, eo);
+    wput(R_BROW, o + 1u, po);
+    eo += e;
+    po += n;
+  }
+  wput(R_PAIRS, q + P_BN, eo);
+  wput(R_PAIRS, q + P_PN, po);
+  wput(R_BCNT, 2u * p, eo);
+  wput(R_BCNT, 2u * p + 1u, po);
 }
 
 // pattern.h's Samples::first_at_or_above, for the 64 samples and for the four 3D positions
@@ -164,17 +233,9 @@ void count_for_sweep(uint p, int j0, int j1, int dir) {
   if (dir != 0) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_ND, 1u);
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void pieces(uint3 tid : SV_DispatchThreadID) {
-  uint e = tid.x;
-  if (e >= gCtr[K_NBUCKET]) return;
-  uint s = wget(R_BUCKET, 3u * e), pos = wget(R_BUCKET, 3u * e + 1u), p = wget(R_BUCKET, 3u * e + 2u);
-  uint it = wget(R_PAIRS, p * G1_PAIR_WORDS + P_ITEM);
-  int R = int(wget(R_PAIRS, p * G1_PAIR_WORDS + P_ROW));
-  uint sb = wget(R_ITEMS, it * G1_ITEM_WORDS + 3u);
-  uint o = (sb + s) * 4u;
-  float gx0 = wgetf(R_SEGS, o), gy0 = wgetf(R_SEGS, o + 1u), gx1 = wgetf(R_SEGS, o + 2u), gy1 = wgetf(R_SEGS, o + 3u);
+// make_pieces for segment s (g) of item it in strip row R (pair p), its first piece at position pos
+void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
+  float gx0 = gg.x, gy0 = gg.y, gx1 = gg.z, gy1 = gg.w;
   int y0 = 4 * R;
   int WA = int(cU(C_WA));
   if (gy0 == gy1) {  // horizontal: no winding, but its tiles are swept
@@ -216,6 +277,26 @@ void pieces(uint3 tid : SV_DispatchThreadID) {
   }
 }
 
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_pieces(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint r = tid.x / 32u, l = tid.x % 32u;
+  if (r >= gCtr[K_NBSPAN]) return;
+  uint j = record_block(r, R_BSZ, gCtr[K_NBLOCKS]);
+  int R = int(wget(R_BSPAN, 2u * j)) + int(r - wget(R_BSZ, j));
+  if (R < 0 || R >= int(cU(C_NROWS))) return;
+  Lane x = lane_at(j, l, wget(R_BITEM, j));
+  bool c = x.has && x.a <= R && R <= x.b;
+  uint n = c ? piece_count(x.g, R) : 0u;
+  uint before = WavePrefixSum(n);
+  if (c) {
+    uint p = x.pb + uint(R - x.r0);
+    uint pos = wget(R_BCNT, 2u * p + 1u) + wget(R_BROW, 2u * r + 1u) + before;
+    make_pieces(x.it, x.s, R, p, pos, x.g);
+  }
+}
+
 // per pair: its sort scratch (both key lists, each a power of two), its data bound (a 4 x 4 tile writes at most 32
 // words, and the pair reaches at most min(entries, tiles in a row) distinct tiles) and its span bound
 uint pow2ceil(uint n) { return n <= 1u ? n : 1u << (firstbithigh(n - 1u) + 1u); }
@@ -223,13 +304,19 @@ uint pow2ceil(uint n) { return n <= 1u ? n : 1u << (firstbithigh(n - 1u) + 1u); 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void pair_sizes(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint p = tid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   uint q = p * G1_PAIR_WORDS;
+  if (pc.a != 0u) {  // round one's bucket (G1_V1) wrote them itself
+    wput(R_PAIRS, q + P_BOFF, wget(R_BCNT, 2u * p));
+    wput(R_PAIRS, q + P_POFF, wget(R_BCNT, 2u * p + 1u));
+  }
   uint pt = wget(R_PAIRS, q + P_PT), nd = wget(R_PAIRS, q + P_ND);
   if (wget(R_PAIRS, q + P_PN) > 65536u) error(16u);  // the sweep's 16-bit piece index
   uint d = min(pt, cU(C_NT4));
-  wput(R_PSIZE, 3u * p, pow2ceil(pt) + pow2ceil(nd));
+  // sort keys (both lists, each a power of two), delta records (4 words), tile list (2 words a tile)
+  wput(R_PSIZE, 3u * p, pow2ceil(pt) + pow2ceil(nd) + 4u * nd + 2u * d);
   wput(R_PSIZE, 3u * p + 1u, 32u * d);
   wput(R_PSIZE, 3u * p + 2u, 2u * d + 2u);
 }

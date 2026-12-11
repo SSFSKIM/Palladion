@@ -64,7 +64,32 @@
 #define R_ROWDATA 18    // per row-major pair: its data words (scanned to its final offset)
 #define R_DATAUB 19     // the sweep's data, per pair at an upper bound (prefix-summed, so placement is fixed)
 #define R_PSIZE 20      // per pair 3 words: sort scratch, data bound, span bound (scanned to offsets)
-#define R_COUNT 21      // regions
+#define R_IVB 21        // per item: its verb count (scanned to its first verb's global index)
+#define R_VP 22         // per verb 2 words: points, is-a-move (scanned: point index, moves before)
+#define R_VTB 23        // per verb 2 words: targets (line() calls), begins (scanned: their offsets = segment and
+                        // contour bounds' prefix sums, so an item's bases are its first verb's)
+#define R_VK 24         // per verb: segments kept (zero-length drop), scanned
+#define R_VR 25         // per verb: records a contour start (0 or 1), scanned
+#define R_CSTART 26     // per move (global ordinal): its item-local point index
+#define R_BKEPT 27      // per begin (global ordinal): segments kept up to it (global, inclusive)
+#define R_IB 28         // per item: its segment blocks of 32 (scanned to its first block)
+#define R_BSPAN 29      // per block 2 words: first and last strip row its segments reach (last < first: none)
+#define R_BSZ 30        // per block: rows in its span (scanned to its R_BROW base)
+#define R_BROW 31       // per (block, row of its span) 2 words: entries and pieces, then their offsets in the pair
+#define R_TCNT 32       // per pair: its distinct 4 x 4 tiles (scanned to its first tile's global index)
+#define R_TRES 33       // per tile (global): op | gap filled before it << 4 | data words << 8
+#define R_RBSPAN 34     // per block of 32 items 2 words: first and last strip row of its items
+#define R_RBSZ 35       // per item block: rows in its span (scanned to its R_RBROW base)
+#define R_RBROW 36      // per (item block, row of its span): pairs, then their offset in the row
+#define R_ABSPAN 37     // per block of 32 row-major pairs 2 words: first and last wide tile (global index) they reach
+#define R_ABSZ 38       // per pair block: wide tiles in its span (scanned to its R_ABROW base)
+#define R_ABROW 39      // per (pair block, wide tile of its span): commands, then their offset in the wide tile
+#define R_TCMD 40       // per wide tile: commands (scanned to its first command)
+#define R_TPAIR 41      // per tile (global): its pair
+#define R_BITEM 42      // per segment block: its item
+#define R_BIGLIST 43    // the sweep's big pairs (more than 1024 keys of a kind), in no particular order: each entry's
+                        // work writes only its own pair's scratch, so the order reaches no output
+#define R_COUNT 44      // regions
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -82,10 +107,23 @@
 #define K_NSPAN_UB 21
 #define K_NSCRATCH 22
 #define K_NDATA 23      // the frame's strip data words
+#define K_NVERBS 24     // verbs of the frame's items
+#define K_NPTS 25       // 2 words with K_NMOVES (one scan of R_VP)
+#define K_NMOVES 26
+#define K_NKEPT 27      // segments kept (the frame's segments)
+#define K_NREC 28       // contour starts recorded
+#define K_NBLOCKS 29    // segment blocks
+#define K_NBSPAN 30     // (block, row) records
+#define K_NTILES 31     // the sweep's tiles (distinct tiles of every pair)
+#define K_NIBLK 32      // blocks of 32 items
+#define K_NABLK 33      // blocks of 32 row-major pairs
+#define K_NRBROW 34     // (item block, row) records
+#define K_NABROW 35     // (pair block, wide tile) records
 #define K_ERROR 16      // bit flags: 1 overflow of a region (see K_OVER), 2 too many paints, 4 non-finite curve,
                         // 8 curve too long or too deep, 16 sweep with more than 8 segments in a pixel (impossible)
-#define K_OVER 64       // per region: the words it needed when it overflowed (max), R_COUNT + 8 words
-#define K_ARGS 96       // indirect dispatch arguments, 4 words each (x, y, z, pad), 16 sets
+#define K_OVER 64       // per region and output buffer: the words it needed when it overflowed (max), R_COUNT + 3
+#define K_ARGS 120      // indirect dispatch arguments, 4 words each (x, y, z, pad), 16 sets
+#define A_BIG 13        // the argument set sw_prep counts big pairs into (y, z set to 1 when the frame begins)
 #define CTR_WORDS (K_ARGS + 64)
 // output buffers checked like regions: their overflow index in K_OVER
 #define O_DATA (R_COUNT + 0)

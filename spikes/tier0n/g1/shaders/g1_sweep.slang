@@ -1,10 +1,17 @@
-// G1 sweep: production's StripBuilder::Impl::sweep (strips.cpp) for one (item, strip row) pair per 32-thread group
-// (one subgroup). Lane l holds the 64-sample pattern's samples l and l + 32; their winding counters are ints, exact
-// where production's bit-sliced counters are (production picks enough planes that no winding wraps). Everything
-// order-dependent keeps production's order: the deltas stable-sorted by column (key column, then piece index), the
-// (tile, piece) entries sorted by tile then piece, the float sums of the analytic tiles in piece order per pixel.
-// Output per pair: its data words at its fixed upper-bound region (R_DATAUB), its spans (x0, x1, op, offset in the
-// pair's data) and their counts; the assembly turns spans into production's commands and layout.
+// G1 sweep: production's StripBuilder::Impl::sweep (strips.cpp) for an (item, strip row) pair, in kernels:
+// `sw_prep` (a subgroup per pair) sorts the pair's deltas by column (key column, then piece index: production's
+// stable order) and its (tile, piece) entries by tile then piece, writes the deltas as compact records and lists the
+// pair's distinct tiles; a pair with more than 1024 keys of a kind is listed instead and `sw_big` does the same for
+// it with a group of 1024; `sw_tmap` maps each global tile to its pair; `sw_tile` (a subgroup per tile, every
+// pair's tiles at once) recomputes the winding at the tile from the pair's deltas in order (so the float sums Wa are
+// summed exactly as the serial sweep sums them) and does production's per-tile work (gap test, analytic_exact, mask
+// or analytic coverage), writing the tile's data in its slot of the pair's data region; `sw_spans` (a subgroup per
+// pair, 32 tiles at a time) builds the spans as production's push_span does and gives each tile its data offset.
+// Lane l holds the 64-sample pattern's samples l and l + 32; their winding counters are ints, exact where
+// production's bit-sliced counters are.
+// Output per pair: its tiles' data words in their slots of its upper-bound region (R_DATAUB) with each tile's offset
+// in the pair's data (the tile list's second word), its spans (x0, x1, op, offset in the pair's data) and their
+// counts; the assembly copies the data to its place and turns spans into production's commands and layout.
 #include "g1_common.slang"
 
 static const uint P_ITEM = 0u, P_ROW = 1u, P_POFF = 4u, P_PN = 5u, P_PT = 6u, P_ND = 7u, P_SCR = 8u, P_DUB = 9u,
@@ -161,298 +168,690 @@ void bitonic(uint base, uint n, uint lane) {
     }
 }
 
-// ---------------------------------------------------------------- the sweep's state
-struct Sweep {
-  uint lane, rule, poff, dbase, nd, di;
-  float sxA, syA, sxB, syB;
+// The keys are distinct (each holds its piece index), so every correct sort gives the same order: up to 1024 keys
+// in group memory, more in place in the scratch.
+groupshared uint sKeys[1024];
+void sort_keys(uint base, uint n, uint lane) {
+  if (n <= 1u) return;
+  if (n <= 32u) {  // in registers: the same network, partners exchanged by shuffle (n a power of 2, so lane < n
+                   // only ever meets lane < n)
+    uint v = lane < n ? wget(R_SCRATCH, base + lane) : 0xffffffffu;
+    for (uint k = 2u; k <= n; k <<= 1)
+      for (uint j = k >> 1; j > 0u; j >>= 1) {
+        uint o = WaveReadLaneAt(v, lane ^ j);
+        bool keep_min = ((lane & k) == 0u) == ((lane & j) == 0u);
+        v = keep_min ? min(v, o) : max(v, o);
+      }
+    if (lane < n) wput(R_SCRATCH, base + lane, v);
+    AllMemoryBarrierWithGroupSync();
+    return;
+  }
+  if (n > 1024u) {
+    bitonic(base, n, lane);
+    return;
+  }
+  for (uint i = lane; i < n; i += 32u) sKeys[i] = wget(R_SCRATCH, base + i);
+  GroupMemoryBarrierWithGroupSync();
+  for (uint k = 2u; k <= n; k <<= 1)
+    for (uint j = k >> 1; j > 0u; j >>= 1) {
+      for (uint i = lane; i < n; i += 32u) {
+        uint l = i ^ j;
+        if (l > i) {
+          uint a = sKeys[i], b = sKeys[l];
+          bool up = (i & k) == 0u;
+          if ((a > b) == up) {
+            sKeys[i] = b;
+            sKeys[l] = a;
+          }
+        }
+      }
+      GroupMemoryBarrierWithGroupSync();
+    }
+  for (uint i = lane; i < n; i += 32u) wput(R_SCRATCH, base + i, sKeys[i]);
+  AllMemoryBarrierWithGroupSync();
+}
+
+// ---------------------------------------------------------------- the pair's scratch layout
+// R_SCRATCH at the pair's R_PSIZE offset: sorted delta keys (pow2(nd)), sorted tile keys (pow2(npt)), delta records
+// (4 words each, sorted order: column, r | dir + 1 << 2 | k0 << 8 | k1 << 16, k40 | k41 << 4, add), tile list (2 words
+// per distinct tile: tile, first entry)
+uint pow2up(uint n) { return n <= 1u ? n : 1u << (firstbithigh(n - 1u) + 1u); }
+
+struct PairInfo {
+  uint q, it, poff, pn, npt, nd, scr, dub, spb, rule, seg_base, nseg, cont_base, ncont;
+  int R;
+  uint dbase, tbase, drec, tlist;
+
+  [mutating] void load(uint p) {
+    q = p * G1_PAIR_WORDS;
+    it = wget(R_PAIRS, q + P_ITEM);
+    R = int(wget(R_PAIRS, q + P_ROW));
+    poff = wget(R_PAIRS, q + P_POFF);
+    pn = wget(R_PAIRS, q + P_PN);
+    npt = wget(R_PAIRS, q + P_PT);
+    nd = wget(R_PAIRS, q + P_ND);
+    scr = wget(R_PSIZE, 3u * p);
+    dub = wget(R_PSIZE, 3u * p + 1u);
+    spb = wget(R_PSIZE, 3u * p + 2u);
+    uint ib = it * G1_ITEM_WORDS;
+    rule = wget(R_ITEMS, ib + 2u);
+    seg_base = wget(R_ITEMS, ib + 3u);
+    nseg = wget(R_ITEMS, ib + 4u);
+    cont_base = wget(R_ITEMS, ib + 5u);
+    ncont = wget(R_ITEMS, ib + 6u);
+    dbase = scr;
+    tbase = dbase + pow2up(nd);
+    drec = tbase + pow2up(npt);
+    tlist = drec + 4u * nd;
+  }
+};
+
+// piece i of the pair: the 4 x 4 tiles it reaches [a, b] (none: b < a) and whether it makes a delta
+void piece_keys(PairInfo pi, uint i, out int a, out int b, out bool dl, out int j1) {
+  a = 0;
+  b = -1;
+  dl = false;
+  j1 = 0;
+  if (i >= pi.pn) return;
+  Piece pp = load_piece(pi.poff + i);
+  if (pp.j0 < int(cU(C_WA))) {
+    a = max(pp.j0 >> 2, 0);
+    b = min(pp.j1 >> 2, int(cU(C_NT4)) - 1);
+    dl = pp.dir != 0;
+    j1 = pp.j1;
+  }
+}
+// delta record i, from sorted delta key i
+void delta_record(PairInfo pi, uint i) {
+  uint key = wget(R_SCRATCH, pi.dbase + i);
+  Piece pp = load_piece(pi.poff + (key & 0xffffu));
+  uint o = pi.drec + 4u * i;
+  wput(R_SCRATCH, o, key >> 16);
+  wput(R_SCRATCH, o + 1u, pp.r | (uint(pp.dir + 1) << 2) | (pp.k0 << 8) | (pp.k1 << 16));
+  wput(R_SCRATCH, o + 2u, pp.k40 | (pp.k41 << 4));
+  wput(R_SCRATCH, o + 3u, asuint(float(pp.dir) * (pp.lb - pp.la)));
+}
+// sorted tile entry i: its tile, and whether it begins a distinct tile
+uint tile_entry(PairInfo pi, uint i, out bool head) {
+  uint tile = i < pi.npt ? wget(R_SCRATCH, pi.tbase + i) >> 16 : 0u;
+  uint before = i > 0u && i < pi.npt ? wget(R_SCRATCH, pi.tbase + i - 1u) >> 16 : 0xffffffffu;
+  head = i < pi.npt && tile != before;
+  return tile;
+}
+static const uint kBigKeys = 1024u;  // more keys of a kind than this: sw_big's pair
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
+  uint p = gid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  PairInfo pi;
+  pi.load(p);
+  // hard bounds: the sweep's 16-bit piece index, and the scratch its sizes were given (pair_sizes)
+  if (pi.pn > 65536u) {
+    error(16u);
+    return;
+  }
+  uint need = (pi.tlist - pi.dbase) + 2u * min(pi.npt, cU(C_NT4));
+  if (pi.npt > regCap(R_SCRATCH) || pi.nd > regCap(R_SCRATCH) || pi.scr + need > regCap(R_SCRATCH)) {
+    overflow(R_SCRATCH, pi.scr + need);
+    return;
+  }
+  uint lane = lid;
+  uint ndp = pow2up(pi.nd), ntp = pow2up(pi.npt);
+  if (ndp > kBigKeys || ntp > kBigKeys) {
+    if (lane == 0u) {
+      uint at;
+      InterlockedAdd(gCtr[K_ARGS + 4u * A_BIG], 1u, at);
+      wput(R_BIGLIST, at, p);
+    }
+    return;
+  }
+  // the keys: deltas (column, piece) and (tile, piece) entries, in piece order, then sorted
+  uint dpos = 0u, tpos = 0u;
+  for (uint c0 = 0u; c0 < pi.pn; c0 += 32u) {
+    uint i = c0 + lane;
+    int a, b, j1;
+    bool dl;
+    piece_keys(pi, i, a, b, dl, j1);
+    uint nt = b >= a ? uint(b - a + 1) : 0u;
+    uint dp = dpos + WavePrefixCountBits(dl), tp = tpos + WavePrefixSum(nt);
+    if (dl) wput(R_SCRATCH, pi.dbase + dp, (uint(j1 + 1) << 16) | i);
+    for (int t = a; t <= b; ++t) wput(R_SCRATCH, pi.tbase + tp + uint(t - a), (uint(t) << 16) | i);
+    dpos += WaveActiveCountBits(dl);
+    tpos += WaveActiveSum(nt);
+  }
+  for (uint i = pi.nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, pi.dbase + i, 0xffffffffu);
+  for (uint i = pi.npt + lane; i < ntp; i += 32u) wput(R_SCRATCH, pi.tbase + i, 0xffffffffu);
+  AllMemoryBarrierWithGroupSync();
+  sort_keys(pi.dbase, ndp, lane);
+  sort_keys(pi.tbase, ntp, lane);
+  for (uint i = lane; i < pi.nd; i += 32u) delta_record(pi, i);
+  // the distinct tiles, in order
+  uint nt = 0u;
+  for (uint c0 = 0u; c0 < pi.npt; c0 += 32u) {
+    uint i = c0 + lane;
+    bool head;
+    uint tile = tile_entry(pi, i, head);
+    uint at = nt + WavePrefixCountBits(head);
+    if (head) {
+      wput(R_SCRATCH, pi.tlist + 2u * at, tile);
+      wput(R_SCRATCH, pi.tlist + 2u * at + 1u, i);
+    }
+    nt += WaveActiveCountBits(head);
+  }
+  if (lane == 0u) {
+    wput(R_PAIRS, pi.q + 13u, nt);
+    wput(R_TCNT, p, nt);
+  }
+}
+
+// ---------------------------------------------------------------- big pairs: sw_prep's work with a group of 1024
+static const uint kBigThreads = 1024u, kBigChunk = 4096u;
+groupshared uint sBig[4096];
+groupshared uint sG[64];
+groupshared uint sGT[2];
+groupshared uint sStop;
+
+// exclusive prefix sums of two values over the group's 1024 threads, with their totals
+uint2 group_excl2(uint2 v, uint lid, out uint2 total) {
+  uint2 pre = uint2(WavePrefixSum(v.x), WavePrefixSum(v.y));
+  uint2 ws = uint2(WaveActiveSum(v.x), WaveActiveSum(v.y));
+  uint w = lid / 32u;
+  if (WaveIsFirstLane()) {
+    sG[w] = ws.x;
+    sG[32u + w] = ws.y;
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (lid < 32u) {
+    uint a = sG[lid], b = sG[32u + lid];
+    uint pa = WavePrefixSum(a), pb = WavePrefixSum(b);
+    uint ta = WaveActiveSum(a), tb = WaveActiveSum(b);
+    sG[lid] = pa;
+    sG[32u + lid] = pb;
+    if (lid == 0u) {
+      sGT[0] = ta;
+      sGT[1] = tb;
+    }
+  }
+  GroupMemoryBarrierWithGroupSync();
+  uint2 r = pre + uint2(sG[w], sG[32u + w]);
+  total = uint2(sGT[0], sGT[1]);
+  GroupMemoryBarrierWithGroupSync();
+  return r;
+}
+
+// one bitonic step (k, j) over the chunk at c0 held in sBig (direction from the global index)
+void big_step(uint c0, uint ch, uint k, uint j, uint lid) {
+  for (uint i = lid; i < ch; i += kBigThreads) {
+    uint l = i ^ j;
+    if (l > i) {
+      uint a = sBig[i], b = sBig[l];
+      bool up = ((c0 + i) & k) == 0u;
+      if ((a > b) == up) {
+        sBig[i] = b;
+        sBig[l] = a;
+      }
+    }
+  }
+}
+// on every chunk of ch keys, in group memory: the steps (k, j) for k from k0 to k1 and j from k / 2 (j0 for k0)
+// down to 1
+void big_chunks(uint base, uint n, uint ch, uint k0, uint k1, uint j0, uint lid) {
+  for (uint c0 = 0u; c0 < n; c0 += ch) {
+    for (uint i = lid; i < ch; i += kBigThreads) sBig[i] = wget(R_SCRATCH, base + c0 + i);
+    GroupMemoryBarrierWithGroupSync();
+    for (uint k = k0; k <= k1; k <<= 1)
+      for (uint j = k == k0 ? j0 : k >> 1; j > 0u; j >>= 1) {
+        big_step(c0, ch, k, j, lid);
+        GroupMemoryBarrierWithGroupSync();
+      }
+    for (uint i = lid; i < ch; i += kBigThreads) wput(R_SCRATCH, base + c0 + i, sBig[i]);
+    GroupMemoryBarrierWithGroupSync();
+  }
+  AllMemoryBarrierWithGroupSync();
+}
+// n keys (a power of 2) at base, sorted ascending: bitonic, its steps with j < 4096 on chunks in group memory and
+// the wider ones in the scratch (the same compare-exchanges as one global bitonic sort)
+void big_sort(uint base, uint n, uint lid) {
+  if (n <= 1u) return;
+  uint ch = min(n, kBigChunk);
+  big_chunks(base, n, ch, 2u, ch, 1u, lid);
+  for (uint k = ch << 1; k <= n; k <<= 1) {
+    for (uint j = k >> 1; j >= ch; j >>= 1) {
+      for (uint i = lid; i < n; i += kBigThreads) {
+        uint l = i ^ j;
+        if (l > i) {
+          uint a = wget(R_SCRATCH, base + i), b = wget(R_SCRATCH, base + l);
+          bool up = (i & k) == 0u;
+          if ((a > b) == up) {
+            wput(R_SCRATCH, base + i, b);
+            wput(R_SCRATCH, base + l, a);
+          }
+        }
+      }
+      AllMemoryBarrierWithGroupSync();
+    }
+    big_chunks(base, n, ch, k, k, ch >> 1, lid);
+  }
+}
+
+// one group of 1024 per listed big pair (sw_prep checked its bounds)
+[shader("compute")]
+[numthreads(1024, 1, 1)]
+void sw_big(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  // the overflow flag read once for the whole group (overflowed() is uniform only within a subgroup)
+  if (lid == 0u) sStop = (gCtr[K_ERROR] & E_OVERFLOW) != 0u ? 1u : 0u;
+  GroupMemoryBarrierWithGroupSync();
+  if (sStop != 0u) return;
+  uint p = wget(R_BIGLIST, gid.x);
+  PairInfo pi;
+  pi.load(p);
+  uint ndp = pow2up(pi.nd), ntp = pow2up(pi.npt);
+  uint dpos = 0u, tpos = 0u;
+  for (uint c0 = 0u; c0 < pi.pn; c0 += kBigThreads) {
+    uint i = c0 + lid;
+    int a, b, j1;
+    bool dl;
+    piece_keys(pi, i, a, b, dl, j1);
+    uint nt = b >= a ? uint(b - a + 1) : 0u;
+    uint2 tot;
+    uint2 at = group_excl2(uint2(dl ? 1u : 0u, nt), lid, tot);
+    if (dl) wput(R_SCRATCH, pi.dbase + dpos + at.x, (uint(j1 + 1) << 16) | i);
+    for (int t = a; t <= b; ++t) wput(R_SCRATCH, pi.tbase + tpos + at.y + uint(t - a), (uint(t) << 16) | i);
+    dpos += tot.x;
+    tpos += tot.y;
+  }
+  for (uint i = pi.nd + lid; i < ndp; i += kBigThreads) wput(R_SCRATCH, pi.dbase + i, 0xffffffffu);
+  for (uint i = pi.npt + lid; i < ntp; i += kBigThreads) wput(R_SCRATCH, pi.tbase + i, 0xffffffffu);
+  AllMemoryBarrierWithGroupSync();
+  big_sort(pi.dbase, ndp, lid);
+  big_sort(pi.tbase, ntp, lid);
+  for (uint i = lid; i < pi.nd; i += kBigThreads) delta_record(pi, i);
+  uint nt = 0u;
+  for (uint c0 = 0u; c0 < pi.npt; c0 += kBigThreads) {
+    uint i = c0 + lid;
+    bool head;
+    uint tile = tile_entry(pi, i, head);
+    uint2 tot;
+    uint2 at = group_excl2(uint2(head ? 1u : 0u, 0u), lid, tot);
+    if (head) {
+      wput(R_SCRATCH, pi.tlist + 2u * (nt + at.x), tile);
+      wput(R_SCRATCH, pi.tlist + 2u * (nt + at.x) + 1u, i);
+    }
+    nt += tot.x;
+  }
+  if (lid == 0u) {
+    wput(R_PAIRS, pi.q + 13u, nt);
+    wput(R_TCNT, p, nt);
+  }
+}
+
+// per pair, a group of 32: each of its tiles' pair, at the tile's global index (R_TCNT scanned)
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void sw_tmap(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
+  uint p = gid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  uint nt = min(wget(R_PAIRS, p * G1_PAIR_WORDS + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
+  for (uint k = lid; k < nt; k += 32u) wput(R_TPAIR, tb + k, p);
+}
+
+// ---------------------------------------------------------------- winding at a column, from the delta records
+struct Wind {
+  uint lane, drec, nd, di;
   int wmA[4], wmB[4];  // winding of samples lane and lane + 32 per pixel row (production's Wm)
   int w4[4][4];        // the 3D positions' winding per pixel row (production's W4), in every lane
   float wa[4];         // production's Wa, in every lane
-  // span being built (production's s.spans.back()), and what has been flushed
-  bool hs;
-  int sx0, sx1;
-  uint sop, soff, nsp, span_base;
+  // the records from cbase on, 32 at a time: lane l holds record cbase + l (applied in order from the subgroup's
+  // registers, so the float sums Wa are summed in the serial order)
+  uint cbase, ccol, cf, cf4;
+  float cadd;
 
+  [mutating] void init(uint l, uint d, uint n) {
+    lane = l;
+    drec = d;
+    nd = n;
+    di = 0u;
+    cbase = 0xffffffffu;
+    ccol = 0u;
+    cf = 0u;
+    cf4 = 0u;
+    cadd = 0.0f;
+    [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
+      wmA[r] = 0;
+      wmB[r] = 0;
+      wa[r] = 0.0f;
+      [ForceUnroll] for (uint j = 0u; j < 4u; ++j) w4[r][j] = 0;
+    }
+  }
+  // every record at a column up to `upto`, in order (called in uniform control flow: di is uniform)
   [mutating] void apply_deltas(int upto) {
     while (di < nd) {
-      uint key = wget(R_SCRATCH, dbase + di);
-      if (int(key >> 16) > upto) break;
-      Piece p = load_piece(poff + (key & 0xffffu));
+      if (cbase == 0xffffffffu || di >= cbase + 32u) {
+        cbase = di;
+        uint o = drec + 4u * (cbase + lane);
+        bool have = cbase + lane < nd;
+        ccol = have ? wget(R_SCRATCH, o) : 0xffffffffu;
+        cf = have ? wget(R_SCRATCH, o + 1u) : 0u;
+        cf4 = have ? wget(R_SCRATCH, o + 2u) : 0u;
+        cadd = have ? asfloat(wget(R_SCRATCH, o + 3u)) : 0.0f;
+      }
+      uint at = di - cbase;
+      if (int(WaveReadLaneAt(ccol, at)) > upto) break;
+      uint f = WaveReadLaneAt(cf, at), f4 = WaveReadLaneAt(cf4, at);
+      float add = WaveReadLaneAt(cadd, at);
+      uint pr = f & 3u, k0 = (f >> 8) & 255u, k1 = (f >> 16) & 255u, k40 = f4 & 15u, k41 = (f4 >> 4) & 15u;
+      int dir = int((f >> 2) & 3u) - 1;
       uint sA = lane, sB = lane + 32u;
-      bool inA = p.k0 <= sA && sA < p.k1, inB = p.k0 <= sB && sB < p.k1;
-      float add = float(p.dir) * (p.lb - p.la);
+      bool inA = k0 <= sA && sA < k1, inB = k0 <= sB && sB < k1;
       [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-        if (r == p.r) {
-          if (inA) wmA[r] += p.dir;
-          if (inB) wmB[r] += p.dir;
+        if (r == pr) {
+          if (inA) wmA[r] += dir;
+          if (inB) wmB[r] += dir;
           wa[r] = wa[r] + add;
           [ForceUnroll] for (uint j = 0u; j < 4u; ++j)
-            if (p.k40 <= j && j < p.k41) w4[r][j] += p.dir;
+            if (k40 <= j && j < k41) w4[r][j] += dir;
         }
       di += 1u;
     }
   }
-  bool gap_filled() { return WaveReadLaneFirst(cover(wmA[0], rule) ? 1u : 0u) != 0u; }
-  [mutating] void flush() {
-    if (!hs) return;
-    uint o = (span_base + nsp) * 4u;
-    if (lane == 0u) {
-      wput(R_SPANS, o, uint(sx0));
-      wput(R_SPANS, o + 1u, uint(sx1));
-      wput(R_SPANS, o + 2u, sop);
-      wput(R_SPANS, o + 3u, soff);
-    }
-    nsp += 1u;
-    hs = false;
-  }
-  [mutating] void push_span(int x0, int x1, uint op, uint off) {
-    if (hs) {
-      uint words = uint(sx1 - sx0) * (op == kOpMask ? 8u : 2u);
-      if (sx1 == x0 && sop == op && (op == kOpFill || soff + words == off)) {
-        sx1 = x1;
-        return;
-      }
-      flush();
-    }
-    hs = true;
-    sx0 = x0;
-    sx1 = x1;
-    sop = op;
-    soff = off;
-  }
 };
+
+// one tile per subgroup, 2 per group of 64
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void sw_tile(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint g = tid.x / 32u, lane = tid.x % 32u;
+  if (g >= gCtr[K_NTILES]) return;
+  uint p = wget(R_TPAIR, g);
+  PairInfo pi;
+  pi.load(p);
+  uint k = g - wget(R_TCNT, p), nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4));
+  if (k >= nt || pi.npt > regCap(R_SCRATCH)) return;
+  uint tile = wget(R_SCRATCH, pi.tlist + 2u * k), ti = wget(R_SCRATCH, pi.tlist + 2u * k + 1u);
+  uint te = k + 1u < nt ? wget(R_SCRATCH, pi.tlist + 2u * k + 3u) : pi.npt;
+  int cur = k == 0u ? 0 : int(wget(R_SCRATCH, pi.tlist + 2u * k - 2u)) * 4 + 4;
+  int xt = int(tile) * 4;
+  int y0 = 4 * pi.R;
+  uint rule = pi.rule, poff = pi.poff;
+  Wind s;
+  s.init(lane, pi.drec, pi.nd);
+  float sxA = cF(C_SX + lane), syA = cF(C_SY + lane), sxB = cF(C_SX + lane + 32u), syB = cF(C_SY + lane + 32u);
+  float p4x[4], p4y[4];
+  uint ord[4];
+  [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) {
+    p4x[kk] = cF(C_P4X + kk);
+    p4y[kk] = cF(C_P4Y + kk);
+    ord[kk] = cU(C_ORDER4 + kk);
+  }
+  uint myr = lane & 3u, myjj = (lane >> 2) & 3u;  // the pixel of lanes 0..15 in an analytic tile
+
+  s.apply_deltas(cur);
+  bool gap = xt > cur && WaveReadLaneFirst(cover(s.wmA[0], rule) ? 1u : 0u) != 0u;
+  uint slot = pi.dub + 32u * k;
+  uint op = 0u, words = 0u;
+  bool cplx = (wget(R_OWNER, uint(pi.R) * cU(C_NT4) + tile) & 0x80000000u) != 0u;
+  bool tmask = cplx;
+  if (!tmask) {  // analytic_exact: lanes 0..15 each take one pixel
+    uint segs[8];
+    uint n = 0u;
+    bool over = false;
+    int myj = xt + int(myjj);
+    if (lane < 16u)
+      for (uint e = ti; e < te; ++e) {
+        Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+        if (pp.r == myr && myj >= max(pp.j0, xt) && myj <= min(pp.j1, xt + 3)) {
+          if (n == 8u) over = true;
+          else { segs[n] = pp.seg; n += 1u; }
+        }
+      }
+    bool exact;
+    if (WaveActiveAnyTrue(over)) exact = false;
+    else if (!WaveActiveAnyTrue(n > 1u)) exact = true;
+    else {
+      bool ok = n <= 1u || single_arc(segs, n, float(myj), float(y0 + int(myr)), pi.seg_base, pi.nseg, pi.cont_base, pi.ncont);
+      exact = WaveActiveAllTrue(ok);
+    }
+    tmask = !exact;
+  }
+  if (tmask) {
+    int aA[16], aB[16];
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      s.apply_deltas(xt + int(jj));
+      [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
+        aA[r * 4u + jj] = s.wmA[r];
+        aB[r * 4u + jj] = s.wmB[r];
+      }
+    }
+    for (uint e = ti; e < te; ++e) {
+      Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+      if (pp.k0 >= pp.k1) continue;
+      float tA = edge_t(pp, sxA, syA), tB = edge_t(pp, sxB, syB);
+      bool inA = pp.k0 <= lane && lane < pp.k1, inB = pp.k0 <= lane + 32u && lane + 32u < pp.k1;
+      int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
+      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+        int j = xt + int(jj);
+        if (j < ja || j > jb) continue;
+        [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
+          if (r == pp.r) {
+            if (inA && tA < float(j)) aA[r * 4u + jj] += pp.dir;
+            if (inB && tB < float(j)) aB[r * 4u + jj] += pp.dir;
+          }
+      }
+    }
+    uint lo[16], hi[16];
+    bool full = true, empty = true;
+    [ForceUnroll] for (uint x = 0u; x < 16u; ++x) {
+      lo[x] = WaveActiveBallot(cover(aA[x], rule)).x;
+      hi[x] = WaveActiveBallot(cover(aB[x], rule)).x;
+      full = full && lo[x] == 0xffffffffu && hi[x] == 0xffffffffu;
+      empty = empty && lo[x] == 0u && hi[x] == 0u;
+    }
+    if (full) {
+      op = kOpFill;
+    } else if (!empty) {
+      // word w = (jj * 4 + r) * 2 + half: production writes column-major, low word first
+      uint jj = lane >> 3, r = (lane >> 1) & 3u, half = lane & 1u;
+      uint v = 0u;
+      [ForceUnroll] for (uint x = 0u; x < 16u; ++x)
+        if (x == r * 4u + jj) v = half != 0u ? hi[x] : lo[x];
+      wput(R_DATAUB, slot + lane, v);
+      op = kOpMask;
+      words = 32u;
+    }
+  } else {
+    float myacc = 0.0f;
+    int my4[4] = {0, 0, 0, 0};
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      s.apply_deltas(xt + int(jj));
+      if (myjj == jj) {
+        [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
+          if (r == myr) {
+            myacc = s.wa[r];
+            [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) my4[kk] = s.w4[r][kk];
+          }
+      }
+    }
+    int myj = xt + int(myjj);
+    if (lane < 16u)
+      for (uint e = ti; e < te; ++e) {
+        Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+        if (pp.r != myr) continue;
+        int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
+        if (myj < ja || myj > jb) continue;
+        float h = pp.lb - pp.la;
+        myacc = myacc + (float(pp.dir) * h) * area_right(pp.xa, pp.xb, float(myj));
+        if (pp.k40 < pp.k41) {
+          [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) {
+            float t4 = edge_t(pp, p4x[kk], p4y[kk]);
+            if (t4 < float(myj) && pp.k40 <= kk && kk < pp.k41) my4[kk] += pp.dir;
+          }
+        }
+      }
+    float a = myacc, c;
+    if (rule != 0u) {
+      a = abs(a);
+      a = a - 2.0f * floor(a * 0.5f);
+      c = a > 1.0f ? 2.0f - a : a;
+    } else {
+      float fa = abs(a);
+      c = fa < 1.0f ? fa : 1.0f;
+    }
+    uint q8 = uint(lround_pos(c * 255.0f));
+    uint bits = 0u;
+    [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk)
+      if (cover(my4[kk], rule)) bits |= 1u << ord[kk];
+    bool act = lane < 16u;
+    bool full = WaveActiveAllTrue(!act || (q8 == 255u && bits == 15u));
+    bool empty = WaveActiveAllTrue(!act || (q8 == 0u && bits == 0u));
+    uint aw[4], bw[4];
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      aw[jj] = WaveActiveBitOr(act && myjj == jj ? q8 << (8u * myr) : 0u);
+      bw[jj] = WaveActiveBitOr(act && myjj == jj ? bits << (4u * myr) : 0u);
+    }
+    if (full) {
+      op = kOpFill;
+    } else if (!empty) {
+      if (lane < 8u) {
+        uint jj = lane >> 1;
+        uint v = 0u;
+        [ForceUnroll] for (uint x = 0u; x < 4u; ++x)
+          if (x == jj) v = (lane & 1u) != 0u ? bw[x] : aw[x];
+        wput(R_DATAUB, slot + lane, v);
+      }
+      op = kOpAlpha;
+      words = 8u;
+    }
+  }
+  if (lane == 0u) wput(R_TRES, g, op | ((gap ? 1u : 0u) << 4) | (words << 8));
+}
+
+// ---------------------------------------------------------------- spans
+// Production's push_span over the pair's candidate spans in order: per tile, the gap it fills before it (cur, xt) and
+// its own span (xt, xt + 4); after the last tile, the gap to the row's end. A candidate extends the open span exactly
+// when it extends the candidate before it (touching, same op, data contiguous: by induction the open span's end, op
+// and data end are those of its last candidate), so the spans are the runs that begin at head candidates, numbered
+// by a prefix count. A subgroup per pair, 32 tiles at a time; each data tile's offset in the pair's data (a prefix
+// sum of the words) goes to the tile list's second word for data_copy.
+void span_put(uint spb, uint si, uint w, uint v) { wput(R_SPANS, (spb + si) * 4u + w, v); }
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
-void sweep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+void sw_spans(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
   uint p = gid.x;
   if (p >= gCtr[K_NPAIRS]) return;
-  uint q = p * G1_PAIR_WORDS;
-  uint it = wget(R_PAIRS, q + P_ITEM);
-  int R = int(wget(R_PAIRS, q + P_ROW));
-  uint poff = wget(R_PAIRS, q + P_POFF), pn = wget(R_PAIRS, q + P_PN);
-  uint npt = wget(R_PAIRS, q + P_PT), nd = wget(R_PAIRS, q + P_ND);
-  uint scr = wget(R_PSIZE, 3u * p), dub = wget(R_PSIZE, 3u * p + 1u), spb = wget(R_PSIZE, 3u * p + 2u);
-  uint ib = it * G1_ITEM_WORDS;
-  uint rule = wget(R_ITEMS, ib + 2u), seg_base = wget(R_ITEMS, ib + 3u), nseg = wget(R_ITEMS, ib + 4u);
-  uint cont_base = wget(R_ITEMS, ib + 5u), ncont = wget(R_ITEMS, ib + 6u);
-  int WA = int(cU(C_WA)), thi = int(cU(C_NT4)) - 1;
-  int y0 = 4 * R;
+  PairInfo pi;
+  pi.load(p);
   uint lane = lid;
-  uint ndp = nd <= 1u ? nd : 1u << (firstbithigh(nd - 1u) + 1u);
-  uint ntp = npt <= 1u ? npt : 1u << (firstbithigh(npt - 1u) + 1u);
-  uint dbase = scr, tbase = scr + ndp;
-
-  // the keys: deltas (column, piece) and (tile, piece) entries, in piece order, then sorted
-  uint dpos = 0u, tpos = 0u;
-  for (uint c0 = 0u; c0 < pn; c0 += 32u) {
+  int WA = int(cU(C_WA));
+  uint nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
+  uint nsp = 0u, data_n = 0u;
+  // the last candidate before this chunk: whether there is one, its x1, op and data end
+  bool ph = false;
+  int px1 = 0;
+  uint pop = 0u, pend = 0u;
+  int cur_end = 0;
+  for (uint c0 = 0u; c0 < nt; c0 += 32u) {
+    uint k = c0 + lane;
+    bool in = k < nt;
+    int xt = 0, cur = 0;
+    uint res = 0u;
+    if (in) {
+      xt = int(wget(R_SCRATCH, pi.tlist + 2u * k)) * 4;
+      cur = k == 0u ? 0 : int(wget(R_SCRATCH, pi.tlist + 2u * k - 2u)) * 4 + 4;
+      res = wget(R_TRES, tb + k);
+    }
+    uint op = res & 15u;
+    bool ga = in && ((res >> 4) & 1u) != 0u;  // the gap before the tile
+    bool gt = in && op != 0u;                  // the tile's own span
+    uint w = gt && op != kOpFill ? (res >> 8) & 63u : 0u;
+    uint off = data_n + WavePrefixSum(w);
+    if (w > 0u) wput(R_SCRATCH, pi.tlist + 2u * k + 1u, off);
+    // this lane's last candidate
+    bool has = ga || gt;
+    int lx1 = gt ? xt + 4 : xt;
+    uint lop = gt ? op : kOpFill, lend = gt ? off + w : 0u;
+    // the candidate before this lane's first: the nearest earlier lane's last, else the one before the chunk
+    uint bal = WaveActiveBallot(has).x;
+    uint m = bal & ((1u << lane) - 1u);
+    uint src = m != 0u ? firstbithigh(m) : 0u;
+    int qx1 = WaveReadLaneAt(lx1, src);
+    uint qop = WaveReadLaneAt(lop, src), qend = WaveReadLaneAt(lend, src);
+    bool qh = m != 0u;
+    if (!qh) {
+      qh = ph;
+      qx1 = px1;
+      qop = pop;
+      qend = pend;
+    }
+    bool ha = ga && !(qh && qx1 == cur && qop == kOpFill);
+    bool hb = gt && (ga ? op != kOpFill : !(qh && qx1 == xt && qop == op && (op == kOpFill || qend == off)));
+    uint nh = (ha ? 1u : 0u) + (hb ? 1u : 0u);
+    uint si = nsp + WavePrefixSum(nh);
+    // a head writes its span's start, op and data offset, and closes the span before it at its previous candidate
+    if (ha) {
+      span_put(pi.spb, si, 0u, uint(cur));
+      span_put(pi.spb, si, 2u, kOpFill);
+      span_put(pi.spb, si, 3u, 0u);
+      if (si > 0u) span_put(pi.spb, si - 1u, 1u, uint(qx1));
+    }
+    if (hb) {
+      uint sb = si + (ha ? 1u : 0u);
+      span_put(pi.spb, sb, 0u, uint(xt));
+      span_put(pi.spb, sb, 2u, op);
+      span_put(pi.spb, sb, 3u, op == kOpFill ? 0u : off);
+      if (sb > 0u) span_put(pi.spb, sb - 1u, 1u, uint(ga ? xt : qx1));  // after a gap, its x1 (merged or not)
+    }
+    nsp += WaveActiveSum(nh);
+    data_n += WaveActiveSum(w);
+    if (bal != 0u) {
+      uint last = firstbithigh(bal);
+      ph = true;
+      px1 = WaveReadLaneAt(lx1, last);
+      pop = WaveReadLaneAt(lop, last);
+      pend = WaveReadLaneAt(lend, last);
+    }
+    uint lastk = min(c0 + 31u, nt - 1u) - c0;
+    cur_end = WaveReadLaneAt(xt, lastk) + 4;
+  }
+  // the gap after the last tile: sample 0 of pixel row 0 after every delta at or left of cur_end (the records are in
+  // column order, so a chunk past it ends the walk; an int sum, so its order is free)
+  int wsum = 0;
+  for (uint c0 = 0u; c0 < pi.nd; c0 += 32u) {
     uint i = c0 + lane;
-    bool have = i < pn;
-    Piece pp;
-    int a = 0, b = -1;
-    bool dl = false;
-    if (have) {
-      pp = load_piece(poff + i);
-      if (pp.j0 < WA) {
-        a = max(pp.j0 >> 2, 0);
-        b = min(pp.j1 >> 2, thi);
-        dl = pp.dir != 0;
-      }
+    bool at = false;
+    int dw = 0;
+    if (i < pi.nd) {
+      uint o = pi.drec + 4u * i;
+      at = int(wget(R_SCRATCH, o)) <= cur_end;
+      uint f = wget(R_SCRATCH, o + 1u);
+      if (at && (f & 3u) == 0u && ((f >> 8) & 255u) == 0u && 0u < ((f >> 16) & 255u)) dw = int((f >> 2) & 3u) - 1;
     }
-    uint nt = b >= a ? uint(b - a + 1) : 0u;
-    uint dp = dpos + WavePrefixCountBits(dl), tp = tpos + WavePrefixSum(nt);
-    if (dl) wput(R_SCRATCH, dbase + dp, (uint(pp.j1 + 1) << 16) | i);
-    for (int t = a; t <= b; ++t) wput(R_SCRATCH, tbase + tp + uint(t - a), (uint(t) << 16) | i);
-    dpos += WaveActiveCountBits(dl);
-    tpos += WaveActiveSum(nt);
+    wsum += WaveActiveSum(dw);
+    if (!WaveActiveAnyTrue(at)) break;
   }
-  for (uint i = nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, dbase + i, 0xffffffffu);
-  for (uint i = npt + lane; i < ntp; i += 32u) wput(R_SCRATCH, tbase + i, 0xffffffffu);
-  AllMemoryBarrierWithGroupSync();
-  bitonic(dbase, ndp, lane);
-  bitonic(tbase, ntp, lane);
-
-  Sweep s;
-  s.lane = lane;
-  s.rule = rule;
-  s.poff = poff;
-  s.dbase = dbase;
-  s.nd = nd;
-  s.di = 0u;
-  s.sxA = cF(C_SX + lane);
-  s.syA = cF(C_SY + lane);
-  s.sxB = cF(C_SX + lane + 32u);
-  s.syB = cF(C_SY + lane + 32u);
-  [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
-    s.wmA[r] = 0;
-    s.wmB[r] = 0;
-    s.wa[r] = 0.0f;
-    [ForceUnroll] for (uint j = 0u; j < 4u; ++j) s.w4[r][j] = 0;
-  }
-  s.hs = false;
-  s.nsp = 0u;
-  s.span_base = spb;
-  uint data_n = 0u;
-  float p4x[4], p4y[4];
-  uint ord[4];
-  [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-    p4x[k] = cF(C_P4X + k);
-    p4y[k] = cF(C_P4Y + k);
-    ord[k] = cU(C_ORDER4 + k);
-  }
-  uint owner_base = uint(R) * cU(C_NT4);
-  uint myr = lane & 3u, myjj = (lane >> 2) & 3u;  // the pixel of lanes 0..15 in an analytic tile
-
-  int cur = 0;
-  uint ti = 0u;
-  for (uint guard = 0u; ti < npt && guard < 0x1000000u; ++guard) {
-    uint tile = wget(R_SCRATCH, tbase + ti) >> 16;
-    uint te = ti + 1u;
-    while (te < npt && (wget(R_SCRATCH, tbase + te) >> 16) == tile) te += 1u;
-    int xt = int(tile) * 4;
-    s.apply_deltas(cur);
-    if (xt > cur && s.gap_filled()) s.push_span(cur, xt, kOpFill, 0u);
-    bool cplx = (wget(R_OWNER, owner_base + tile) & 0x80000000u) != 0u;
-    bool tmask = cplx;
-    if (!tmask) {  // analytic_exact: lanes 0..15 each take one pixel
-      uint segs[8];
-      uint n = 0u;
-      bool over = false;
-      int myj = xt + int(myjj);
-      if (lane < 16u)
-        for (uint e = ti; e < te; ++e) {
-          Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-          if (pp.r == myr && myj >= max(pp.j0, xt) && myj <= min(pp.j1, xt + 3)) {
-            if (n == 8u) over = true;
-            else { segs[n] = pp.seg; n += 1u; }
-          }
-        }
-      bool exact;
-      if (WaveActiveAnyTrue(over)) exact = false;
-      else if (!WaveActiveAnyTrue(n > 1u)) exact = true;
-      else {
-        bool ok = n <= 1u || single_arc(segs, n, float(myj), float(y0 + int(myr)), seg_base, nseg, cont_base, ncont);
-        exact = WaveActiveAllTrue(ok);
+  if (WA > cur_end && cover(wsum, pi.rule)) {
+    bool hz = !(ph && px1 == cur_end && pop == kOpFill);
+    if (hz) {
+      if (lane == 0u) {
+        span_put(pi.spb, nsp, 0u, uint(cur_end));
+        span_put(pi.spb, nsp, 2u, kOpFill);
+        span_put(pi.spb, nsp, 3u, 0u);
+        if (nsp > 0u) span_put(pi.spb, nsp - 1u, 1u, uint(px1));
       }
-      tmask = !exact;
+      nsp += 1u;
     }
-    if (tmask) {
-      int aA[16], aB[16];
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        s.apply_deltas(xt + int(jj));
-        [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
-          aA[r * 4u + jj] = s.wmA[r];
-          aB[r * 4u + jj] = s.wmB[r];
-        }
-      }
-      for (uint e = ti; e < te; ++e) {
-        Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-        if (pp.k0 >= pp.k1) continue;
-        float tA = edge_t(pp, s.sxA, s.syA), tB = edge_t(pp, s.sxB, s.syB);
-        bool inA = pp.k0 <= lane && lane < pp.k1, inB = pp.k0 <= lane + 32u && lane + 32u < pp.k1;
-        int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
-        [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-          int j = xt + int(jj);
-          if (j < ja || j > jb) continue;
-          [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-            if (r == pp.r) {
-              if (inA && tA < float(j)) aA[r * 4u + jj] += pp.dir;
-              if (inB && tB < float(j)) aB[r * 4u + jj] += pp.dir;
-            }
-        }
-      }
-      uint lo[16], hi[16];
-      bool full = true, empty = true;
-      [ForceUnroll] for (uint x = 0u; x < 16u; ++x) {
-        lo[x] = WaveActiveBallot(cover(aA[x], rule)).x;
-        hi[x] = WaveActiveBallot(cover(aB[x], rule)).x;
-        full = full && lo[x] == 0xffffffffu && hi[x] == 0xffffffffu;
-        empty = empty && lo[x] == 0u && hi[x] == 0u;
-      }
-      if (full) {
-        s.push_span(xt, xt + 4, kOpFill, 0u);
-      } else if (!empty) {
-        // word w = (jj * 4 + r) * 2 + half: production writes column-major, low word first
-        uint jj = lane >> 3, r = (lane >> 1) & 3u, half = lane & 1u;
-        uint v = 0u;
-        [ForceUnroll] for (uint x = 0u; x < 16u; ++x)
-          if (x == r * 4u + jj) v = half != 0u ? hi[x] : lo[x];
-        wput(R_DATAUB, dub + data_n + lane, v);
-        s.push_span(xt, xt + 4, kOpMask, data_n);
-        data_n += 32u;
-      }
-    } else {
-      float myacc = 0.0f;
-      int my4[4] = {0, 0, 0, 0};
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        s.apply_deltas(xt + int(jj));
-        if (myjj == jj) {
-          [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-            if (r == myr) {
-              myacc = s.wa[r];
-              [ForceUnroll] for (uint k = 0u; k < 4u; ++k) my4[k] = s.w4[r][k];
-            }
-        }
-      }
-      int myj = xt + int(myjj);
-      if (lane < 16u)
-        for (uint e = ti; e < te; ++e) {
-          Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-          if (pp.r != myr) continue;
-          int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
-          if (myj < ja || myj > jb) continue;
-          float h = pp.lb - pp.la;
-          myacc = myacc + (float(pp.dir) * h) * area_right(pp.xa, pp.xb, float(myj));
-          if (pp.k40 < pp.k41) {
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-              float t4 = edge_t(pp, p4x[k], p4y[k]);
-              if (t4 < float(myj) && pp.k40 <= k && k < pp.k41) my4[k] += pp.dir;
-            }
-          }
-        }
-      float a = myacc, c;
-      if (rule != 0u) {
-        a = abs(a);
-        a = a - 2.0f * floor(a * 0.5f);
-        c = a > 1.0f ? 2.0f - a : a;
-      } else {
-        float fa = abs(a);
-        c = fa < 1.0f ? fa : 1.0f;
-      }
-      uint q8 = uint(lround_pos(c * 255.0f));
-      uint bits = 0u;
-      [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-        if (cover(my4[k], rule)) bits |= 1u << ord[k];
-      bool act = lane < 16u;
-      bool full = WaveActiveAllTrue(!act || (q8 == 255u && bits == 15u));
-      bool empty = WaveActiveAllTrue(!act || (q8 == 0u && bits == 0u));
-      uint aw[4], bw[4];
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        aw[jj] = WaveActiveBitOr(act && myjj == jj ? q8 << (8u * myr) : 0u);
-        bw[jj] = WaveActiveBitOr(act && myjj == jj ? bits << (4u * myr) : 0u);
-      }
-      if (full) {
-        s.push_span(xt, xt + 4, kOpFill, 0u);
-      } else if (!empty) {
-        if (lane < 8u) {
-          uint jj = lane >> 1;
-          uint v = 0u;
-          [ForceUnroll] for (uint x = 0u; x < 4u; ++x)
-            if (x == jj) v = (lane & 1u) != 0u ? bw[x] : aw[x];
-          wput(R_DATAUB, dub + data_n + lane, v);
-        }
-        s.push_span(xt, xt + 4, kOpAlpha, data_n);
-        data_n += 8u;
-      }
-    }
-    cur = xt + 4;
-    ti = te;
+    ph = true;
+    px1 = WA;
   }
-  s.apply_deltas(cur);
-  if (WA > cur && s.gap_filled()) s.push_span(cur, WA, kOpFill, 0u);
-  s.flush();
   if (lane == 0u) {
-    wput(R_PAIRS, q + P_DATAN, data_n);
-    wput(R_PAIRS, q + P_SPANN, s.nsp);
+    if (nsp > 0u) span_put(pi.spb, nsp - 1u, 1u, uint(px1));
+    wput(R_PAIRS, pi.q + P_DATAN, data_n);
+    wput(R_PAIRS, pi.q + P_SPANN, nsp);
   }
 }
