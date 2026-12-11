@@ -1,10 +1,14 @@
 """The SDK states no Close (C3 AD4), and every closure read answers as trunk's own predicate
 answers it: a differential of the shape vocabulary against trunk's recorded answers
-(`closure_reads.py`, `closure_reads.json`), and every shape's package read for a Close.
+(`closure_reads.py`, one record per platform in `closure_reads.<platform>.json`), and every
+shape's package read for a Close.
 
-Trunk's reads test coincidence in the path's own units where Manim tests the scene's, so a
-gap within tolerance before a scale and beyond it after still reads as closed; the head
-keeps that, and only the stroke (the engine's, in scene units) changed."""
+On an expression path trunk's reads test coincidence in the path's own units where Manim
+tests the scene's, so a gap within tolerance before a scale and beyond it after still reads
+as closed (a constant path's `is_closed` reads its points with the node's constant transform
+applied: the fixture's `r1 node-scaled seam (constant)`). The head keeps every read; what
+changed is drawn: the stroke's join (the engine's, in scene units), the joining of a pattern's
+dashes across an expression path's seam, and the chord count `EMITTED` names."""
 
 from __future__ import annotations
 
