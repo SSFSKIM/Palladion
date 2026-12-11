@@ -725,7 +725,8 @@ At 2^-10 G2 meets production's margins or better on every fixture. F-axis 4K, wh
 0.12 dB.
 
 **How far G2's pixels are from production's, at 2^-10** [untimed; `tier0n-g2-diff` at grid 10, checked equal to the
-2^-10 model frame by frame; its replica of production's resolve equals production's mirror at every pixel]. The
+2^-10 model bit for bit on all 60 frame-sizes judged (7b26daad8); its replica of production's resolve equals
+production's mirror at every pixel]. The
 frames are W-math every 10th, W-illus-flat every 6th and S-60k all. Each differing pixel is counted by its largest
 channel difference in 8-bit codes:
 
@@ -776,6 +777,11 @@ nine:
 | W-math | f0 1080p, f110 1080p, f0 4K | 0.167 / 0.176, 0.169 / 0.183, 0.126 / 0.129 |
 | W-illus-flat | f54 1080p, f0 1080p, f0 4K | 0.452 / 0.459, 0.454 / 0.461, 0.362 / 0.366 |
 | S-60k | f0 1080p, f1 1080p, f0 4K | 1.03 / 1.14, 1.03 / 1.13, 0.756 / 0.818 |
+
+The six worst pixels above are each workload's and size's worst; within single frames there are pixels the other
+way (S-60k f0 (1610, 25): G2 9.7 codes from exact, production 0.4; W-illus-flat f54 (107, 430): 5.6 against 3.4). On
+W-math 4K production is nearer at more of the differing pixels (6,544 against 1,377). These are the long line's
+one-code flips, each within 0.03 code of a rounding boundary, and the RMS still favours G2.
 
 The edge rule no longer pulls mathematics away from exact. On W-math f0 1080p it moves 122 pixels: 32 more than half
 a code away from exact, 46 toward it. At 2^-8 it moved 3,485, production nearer at 3,248.
