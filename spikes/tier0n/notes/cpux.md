@@ -96,22 +96,27 @@ where it is edged nothing changes; where it is the bottom solid only the paint-d
 ## Floating-point mode (condition 3 of G2's denormal closure)
 
 The executor computes in IEEE binary32 and binary64 with gradual underflow, as the model does:
-- **No FTZ or DAZ anywhere.** Nothing in the executor, C0+'s flatten it calls or the pool sets MXCSR or FPCR, and
-  `tier0n-cpux fpmode` reads them on every pool thread: FTZ 0 and DAZ 0 on arm64 (MacBook, 10 threads and 4).
-  x86 (palladion-cpu, the L4) is to be read the same way when those hosts reopen.
+- **No FTZ or DAZ anywhere.** Nothing in the executor, its flatten or the pool sets MXCSR or FPCR, and
+  `tier0n-cpux fpmode` reads them on the pool's threads (threads inherit the mode of the one that made them; the
+  reading lists how many took part): FTZ 0 and DAZ 0 on arm64 (MacBook: 10 threads, 7 read; 4 of 4) and on x86
+  (palladion-cpu, EPYC: 32 threads, 27 read; 28 threads, 26 read).
 - **The SIMD lanes are integers.** The 64-sample lanes (lanes.cpp) add and compare int32 only; the one float-typed
   instruction, AVX2's movemask of a cast, reads sign bits, which neither mode changes. Their inputs are integers on
   the 2^-8 px grid, so no denormal can reach them.
 - **The float work is scalar and compiled strictly.** Flatten (C0+'s copy of production's), the cut and snap (float
   midpoints, double rounding to the grid), the box margin and the analytic area's float32 parts per edge are scalar
   code built with `-O3 -ffp-contract=off -fno-fast-math`, set for every C and C++ target on every host by
-  cmake/Palladion.cmake. No `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` or `-ffinite-math-only` reaches
+  cmake/Palladion.cmake (read from compile_commands.json: AppleClang on the Mac; `/usr/bin/clang++-20 -O3 -fPIC
+  -ffp-contract=off -fno-fast-math` on palladion-cpu, whose binaries the L4 runs). No `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` or `-ffinite-math-only` reaches
   them, and none is passed at link, so no startup object (crtfastmath) sets FTZ/DAZ. The compilers are AppleClang
   on macOS and clang 20 on Linux (deps.lock); AVX2 is per function (`target("avx2")`) with runtime dispatch, no
   `-march`.
-- The denormal rules G2's model adopts (flushing denormal input floats, the 2^-100 px endpoint rule in the walk's
-  start) apply to the executor's copy of the same code paths once the model has them; `tier0n-cpux check` is the
-  entry point a directed denormal fixture runs against.
+- **G2's two denormal rules** (g2/src/denorm.h, included): the executor's own flatten copy (src/flat.cpp) and its
+  bounds read every path point and transform entry flushed (rule 1), and a curve's direction compares coordinates
+  below 2^-100 px as 0 (rule 2), as the model does. `tier0n-cpux check` on G2-denorm and G2-denorm-fuzz (the G1
+  worker's `gen_denorm.py directed` and `fuzz 1 24`), 1080p and 4K: 0 mismatches at 1 and 4 threads (Mac) and at
+  1 and 28 (palladion-cpu); against the model without the rules (`--no-denorm-rules 1`) 4 of 4 and 90 of 96 runs
+  differ, so the fixtures reach both rules' paths.
 
 ## Checks (all untimed)
 
