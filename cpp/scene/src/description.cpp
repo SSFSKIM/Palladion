@@ -1,0 +1,212 @@
+#include "palladion/scene/description.h"
+
+#include <algorithm>
+#include <string>
+
+#include "palladion/ir/snapshot.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
+
+namespace palladion::scene {
+
+std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::vector<Vec2> points) {
+  auto p = std::make_shared<Path32>();
+  p->verbs = std::move(verbs);
+  p->points = std::move(points);
+  p->hash = path32_hash(p->verbs, p->points);
+  return p;
+}
+
+void seal(Draw2& d) { d.leaf = draw2_leaf(d); }
+void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
+
+std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
+                                                     std::vector<std::shared_ptr<const void>> blocks) {
+  auto s = std::make_shared<OverlayStep>();
+  s->draws = std::move(draws);
+  s->blocks = std::move(blocks);
+  s->hash = overlay_step_hash(s->draws);
+  return s;
+}
+
+std::vector<Section> sections(const FrameDescription& d) {
+  std::vector<Section> out;
+  out.push_back({SectionKind::View, d.view ? d.view->hash : Hash{}});
+  out.push_back({SectionKind::Scene3, d.scene3 ? d.scene3->hash : Hash{}});
+  if (d.scene3)
+    for (const Card& c : d.scene3->cards) out.push_back({SectionKind::CardContent, c.content ? c.content->hash : Hash{}});
+  for (const auto& s : d.overlay) out.push_back({SectionKind::Overlay, s ? s->hash : Hash{}});
+  return out;
+}
+
+std::size_t scene3_steps(const FrameDescription& d) {
+  std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
+  if (d.scene3) {
+    for (const Draw3& x : d.scene3->draws) {
+      n = std::max(n, x.model.size());
+      // A kernel's params: leaf_count values, or leaf_count per step when the slices differ.
+      if (x.kind == Draw3::Kind::Kernel && x.kernel.leaf_count > 0)
+        n = std::max(n, x.kernel.params.size() / x.kernel.leaf_count);
+    }
+    for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
+  }
+  return n;
+}
+
+// ---- DescriptionBuilder ------------------------------------------------------------------------
+
+void DescriptionBuilder::view(View v) {
+  v.hash = view_hash(v);
+  view_ = std::make_shared<View>(std::move(v));
+}
+
+void DescriptionBuilder::light(const Light& l) { scene3_->lights.push_back(l); }
+
+void DescriptionBuilder::environment(const Vec3& e) { scene3_->environment = e; }
+
+void DescriptionBuilder::draw3(Draw3 d) {
+  seal(d);
+  scene3_->draws.push_back(std::move(d));
+}
+
+void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
+                              std::uint32_t entity) {
+  auto c = std::make_shared<CardContent>();
+  c->draws = std::move(content);
+  for (Draw2& d : c->draws) seal(d);
+  c->hash = card_content_hash(c->draws);
+  Card card;
+  card.plane = std::move(plane);
+  card.domain = domain;
+  card.content = std::move(c);
+  card.entity = entity;
+  card.leaf = card_leaf(card);
+  scene3_->cards.push_back(std::move(card));
+}
+
+void DescriptionBuilder::overlay_step(std::vector<Draw2> draws) {
+  auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
+  std::vector<const Draw2*> order;
+  order.reserve(block->size());
+  for (Draw2& d : *block) {
+    seal(d);
+    order.push_back(&d);
+  }
+  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}));
+}
+
+void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
+
+std::shared_ptr<const FrameDescription> DescriptionBuilder::finish() {
+  auto d = std::make_shared<FrameDescription>();
+  if (!view_) view(View{});
+  scene3_->hash = scene3_hash(*scene3_);
+  d->view = std::move(view_);
+  d->scene3 = std::move(scene3_);
+  d->overlay = std::move(overlay_);
+  d->pins = std::move(pins_);
+  std::vector<Hash> steps;
+  steps.reserve(d->overlay.size());
+  for (const auto& s : d->overlay) steps.push_back(s->hash);
+  d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
+  *this = DescriptionBuilder{};
+  return d;
+}
+
+// ---- validate_description ----------------------------------------------------------------------
+
+namespace {
+
+class Integrity {
+ public:
+  explicit Integrity(ir::Diagnostics& d) : out_(d) {}
+
+  void fail(const std::string& path, const std::string& what) {
+    out_.add(ir::code("SNAPSHOT_INVALID"), path + ": " + what);
+  }
+  void check(const std::string& path, const Hash& stored, const Hash& recomputed, const char* what) {
+    if (stored != recomputed) fail(path, std::string("its stored ") + what + " is not the hash of its values");
+  }
+
+  void draw2(const std::string& path, const Draw2& d) {
+    const GeometryRef& g = d.geometry;
+    if (g.kind == GeometryRef::Kind::Generated) {
+      if (!g.path) {
+        fail(path + ".geometry", "generated with no Path32");
+      } else {
+        check(path + ".geometry", g.path->hash, path32_hash(g.path->verbs, g.path->points), "Path32 hash");
+        if (g.hash != g.path->hash) fail(path + ".geometry", "names a hash other than its Path32's");
+      }
+    } else if (g.kind == GeometryRef::Kind::Resource) {
+      if (g.path) fail(path + ".geometry", "a resource reference that holds a Path32");
+    } else {
+      fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
+    }
+    if (d.paint != PaintKind::Solid) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
+    check(path, d.leaf, draw2_leaf(d), "leaf");
+  }
+
+ private:
+  ir::Diagnostics& out_;
+};
+
+}  // namespace
+
+ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t shutter_steps) {
+  ir::Diagnostics out;
+  Integrity in(out);
+  if (!d.view) in.fail("view", "absent; the field is required (one frame has one encoding)");
+  if (!d.scene3) in.fail("tier1", "absent; the field is required (one frame has one encoding)");
+  if (d.view) in.check("view", d.view->hash, view_hash(*d.view), "hash");
+  if (d.scene3) {
+    const Scene3& t = *d.scene3;
+    for (std::size_t k = 0; k < t.draws.size(); ++k) {
+      const std::string at = "tier1.draws[" + std::to_string(k) + "]";
+      if (t.draws[k].kind != Draw3::Kind::Mesh && t.draws[k].kind != Draw3::Kind::Kernel)
+        in.fail(at + ".geometry", "kind " + std::to_string(unsigned(t.draws[k].kind)) + " is not a Draw3 kind");
+      in.check(at, t.draws[k].leaf, draw3_leaf(t.draws[k]), "leaf");
+    }
+    for (std::size_t k = 0; k < t.cards.size(); ++k) {
+      const Card& c = t.cards[k];
+      const std::string at = "tier1.cards[" + std::to_string(k) + "]";
+      if (!c.content) {
+        in.fail(at + ".draws", "a card with no content section");
+        continue;
+      }
+      for (std::size_t j = 0; j < c.content->draws.size(); ++j)
+        in.draw2(at + ".draws[" + std::to_string(j) + "]", c.content->draws[j]);
+      in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
+      in.check(at, c.leaf, card_leaf(c), "leaf");
+    }
+    in.check("tier1", t.hash, scene3_hash(t), "hash");
+  }
+  std::vector<Hash> steps;
+  bool steps_whole = true;
+  for (std::size_t k = 0; k < d.overlay.size(); ++k) {
+    const std::string at = "overlay.steps[" + std::to_string(k) + "]";
+    const OverlayStep* s = d.overlay[k].get();
+    if (!s) {
+      in.fail(at, "absent");
+      steps_whole = false;
+      continue;
+    }
+    bool whole = true;
+    for (std::size_t j = 0; j < s->draws.size(); ++j) {
+      if (!s->draws[j]) {
+        in.fail(at + ".draws[" + std::to_string(j) + "]", "absent");
+        whole = false;
+        continue;
+      }
+      in.draw2(at + ".draws[" + std::to_string(j) + "]", *s->draws[j]);
+    }
+    if (whole) in.check(at, s->hash, overlay_step_hash(s->draws), "hash");
+    steps_whole = steps_whole && whole;
+    steps.push_back(s->hash);
+  }
+  if (d.view && d.scene3 && steps_whole)
+    in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
+  if (!out.items().empty()) return out;  // the snapshot below would read what is absent or misnamed
+  return ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+}
+
+}  // namespace palladion::scene

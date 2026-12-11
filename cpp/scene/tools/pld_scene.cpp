@@ -1,0 +1,344 @@
+// pld-scene: the frame program's tool for the gate and for measurement (C12 N1).
+//
+//   pld-scene verify <package> [--all-modes | --steps n [--order in|shuffled|random] [--every-step]
+//                    [--no-shortcut]] [--frames a:b]
+//       Every frame's description against the snapshot of a second evaluator, byte for byte, and
+//       the two key partitions. Exits 0 when every run has differing 0, refused_one_side 0,
+//       split 0, merged 0.
+//   pld-scene keys <package> [--steps n] [--frames a:b]
+//       Per frame: its sections_digest and ir::frame_key, or the refusal.
+//   pld-scene edit <base> <edited> [--steps n] [--frames a:b]
+//       The frames whose key is new (absent from the base's key set) under sections_digest and
+//       under ir::frame_key; exits 0 when the two sets are the same frames.
+//   pld-scene open <package> [--frames a:b] [--steps 1,8]
+//       The opening, stage by stage, beside production's (read and verify, SceneEvaluator::create;
+//       N1's analysis, resident evaluation, records), and one worker's state after describing the
+//       frames in order at each step count. Untimed figures from a steady clock.
+//   pld-scene cost <package> [--steps n] [--frames a:b]
+//       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
+//       frames in one run, with N1's steps run and records made per frame. Untimed.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+#include "palladion/ir/keys.h"
+#include "palladion/scene/frame_program.h"
+#include "palladion/scene/verify.h"
+
+namespace {
+
+using namespace palladion;
+
+struct Args {
+  std::vector<std::string> pos;
+  std::map<std::string, std::string> opt;
+  bool has(const std::string& k) const { return opt.count(k) != 0; }
+  std::string get(const std::string& k, const std::string& d) const {
+    auto it = opt.find(k);
+    return it == opt.end() ? d : it->second;
+  }
+};
+
+Args parse(int argc, char** argv) {
+  Args a;
+  for (int i = 2; i < argc; ++i) {
+    std::string s = argv[i];
+    if (s.rfind("--", 0) == 0) {
+      const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut";
+      a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
+    } else {
+      a.pos.push_back(s);
+    }
+  }
+  return a;
+}
+
+std::string messages(const ir::Diagnostics& d) {
+  std::string out;
+  for (const ir::Diagnostic& x : d.items()) out += std::string(x.code->code) + ": " + x.message + "\n";
+  return out;
+}
+
+std::string hex(const ir::Hash& h) {
+  static const char* digits = "0123456789abcdef";
+  std::string out;
+  for (std::uint8_t b : h.bytes) {
+    out += digits[b >> 4];
+    out += digits[b & 15];
+  }
+  return out;
+}
+
+std::pair<std::int64_t, std::int64_t> frames_of(const Args& a) {
+  const std::string f = a.get("--frames", "");
+  if (f.empty()) return {0, -1};
+  const auto colon = f.find(':');
+  return {std::stoll(f.substr(0, colon)), colon == std::string::npos ? -1 : std::stoll(f.substr(colon + 1))};
+}
+
+std::optional<std::vector<std::uint8_t>> read(const std::string& path) {
+  std::string error;
+  auto bytes = ir::read_file(path, error);
+  if (!bytes) std::fprintf(stderr, "pld-scene: %s: %s\n", path.c_str(), error.c_str());
+  return bytes;
+}
+
+int verify(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  std::vector<scene::VerifyMode> modes;
+  if (a.has("--all-modes")) {
+    modes = scene::all_modes();
+  } else {
+    scene::VerifyMode m;
+    m.steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+    const std::string order = a.get("--order", "in");
+    m.order = order == "shuffled" ? scene::VerifyMode::Order::Shuffled
+              : order == "random" ? scene::VerifyMode::Order::Random
+                                  : scene::VerifyMode::Order::InOrder;
+    m.every_step_varies = a.has("--every-step");
+    m.shortcut = !a.has("--no-shortcut");
+    m.name = order + "-s" + std::to_string(m.steps) + (m.every_step_varies ? "-every-step" : "") +
+             (m.shortcut ? "" : "-no-shortcut");
+    modes.push_back(m);
+  }
+  const auto [first, last] = frames_of(a);
+  bool ok = true;
+  for (const scene::VerifyMode& m : modes) {
+    ir::Diagnostics d;
+    const auto r = scene::verify(*bytes, m, first, last, d);
+    if (!r) {
+      std::fprintf(stderr, "pld-scene: %s: %s", a.pos[0].c_str(), messages(d).c_str());
+      return 1;
+    }
+    std::printf("%s\n", scene::summary(*r).c_str());
+    for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
+    if (m.threads > 1 || m.memo_cap || !m.memos)
+      std::printf("  (one worker, no memo: the threaded and memo variants run on what exists before M3)\n");
+    ok = ok && r->ok();
+  }
+  std::fflush(stdout);
+  return ok ? 0 : 1;
+}
+
+/// Per frame of [first, last): the digest, the production key and the refusal of each side.
+struct Keys {
+  std::vector<std::int64_t> frames;
+  std::vector<std::optional<ir::Hash>> digest, key;
+};
+
+std::optional<Keys> keys_of(const std::vector<std::uint8_t>& bytes, std::uint32_t steps, std::int64_t first,
+                            std::int64_t last) {
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open(bytes, d);
+  if (!opened) {
+    std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+    return std::nullopt;
+  }
+  if (last < 0) last = std::max(opened->duration(), first + 1);
+  scene::Worker w(opened);
+  Keys out;
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x, y;
+    const auto desc = w.describe(f, steps, x);
+    const auto snap = opened->evaluator().snapshot(f, steps, y);
+    out.frames.push_back(f);
+    out.digest.push_back(desc ? std::optional(desc->digest) : std::nullopt);
+    out.key.push_back(snap ? ir::frame_key(std::span<const std::uint8_t>(*snap)) : std::nullopt);
+  }
+  return out;
+}
+
+int keys(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  const auto [first, last] = frames_of(a);
+  const auto k = keys_of(*bytes, std::uint32_t(std::stoul(a.get("--steps", "1"))), first, last);
+  if (!k) return 1;
+  for (std::size_t i = 0; i < k->frames.size(); ++i)
+    std::printf("%lld %s %s\n", static_cast<long long>(k->frames[i]),
+                k->digest[i] ? hex(*k->digest[i]).c_str() : "refused", k->key[i] ? hex(*k->key[i]).c_str() : "refused");
+  return 0;
+}
+
+int edit(const Args& a) {
+  if (a.pos.size() < 2) return 2;
+  const auto base = read(a.pos[0]), edited = read(a.pos[1]);
+  if (!base || !edited) return 1;
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  const auto [first, last] = frames_of(a);
+  const auto kb = keys_of(*base, steps, first, last), ke = keys_of(*edited, steps, first, last);
+  if (!kb || !ke) return 1;
+  std::set<ir::Hash> base_digests, base_keys;
+  for (const auto& d : kb->digest)
+    if (d) base_digests.insert(*d);
+  for (const auto& k : kb->key)
+    if (k) base_keys.insert(*k);
+  std::vector<std::int64_t> by_digest, by_key;
+  for (std::size_t i = 0; i < ke->frames.size(); ++i) {
+    if (ke->digest[i] && !base_digests.count(*ke->digest[i])) by_digest.push_back(ke->frames[i]);
+    if (ke->key[i] && !base_keys.count(*ke->key[i])) by_key.push_back(ke->frames[i]);
+  }
+  auto text = [](const std::vector<std::int64_t>& v) {
+    std::string out;
+    for (std::int64_t f : v) out += (out.empty() ? "" : ",") + std::to_string(f);
+    return out.empty() ? std::string("none") : out;
+  };
+  std::printf("frames with a new key: by digest %zu (%s); by frame_key %zu (%s)\n", by_digest.size(),
+              text(by_digest).c_str(), by_key.size(), text(by_key).c_str());
+  return by_digest == by_key ? 0 : 1;
+}
+
+int open_table(const Args& a) {
+  using Clock = std::chrono::steady_clock;
+  auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  if (a.pos.empty()) return 2;
+  const std::string path = a.pos[0];
+  // Production's opening: the file read, parse_container(Verify::Full), SceneEvaluator::create.
+  double p_read = 0, p_verify = 0, p_create = 0;
+  {
+    auto t = Clock::now();
+    const auto bytes = read(path);
+    if (!bytes) return 1;
+    p_read = ms(t);
+    ir::Diagnostics d;
+    t = Clock::now();
+    auto c = ir::parse_container(*bytes, ir::Verify::Full, d);
+    p_verify = ms(t);
+    if (!c) return 1;
+    t = Clock::now();
+    auto e = eval::SceneEvaluator::create(*c, d);
+    p_create = ms(t);
+    if (!e) return 1;
+  }
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(path, d);
+  if (!opened) {
+    std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+    return 1;
+  }
+  const scene::OpenStages& s = opened->stages();
+  const scene::OpenCounts& c = opened->counts();
+  std::printf(
+      "{\"package\": \"%s\", \"nodes\": %u, \"steps\": %u, \"varying_steps\": %u, \"varying_nodes\": %u, "
+      "\"resident_draws\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, \"resident_scene_bytes\": %zu, "
+      "\"resident_record_bytes\": %zu, \"duration\": %lld,\n"
+      " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
+      " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
+      "\"records\": %.3f}",
+      path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_draws,
+      c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes,
+      c.resident_record_bytes, static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
+      s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms);
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
+  std::string list = a.get("--steps", "1,8");
+  for (std::size_t at = 0; at < list.size();) {
+    const std::size_t comma = std::min(list.find(',', at), list.size());
+    const std::uint32_t steps = std::uint32_t(std::stoul(list.substr(at, comma - at)));
+    at = comma + 1;
+    scene::Worker w(opened);
+    std::size_t max_bytes = 0;
+    std::uint64_t refused = 0;
+    const auto t = Clock::now();
+    for (std::int64_t f = first; f < last; ++f) {
+      ir::Diagnostics x;
+      if (!w.describe(f, steps, x)) ++refused;
+      max_bytes = std::max(max_bytes, w.state_bytes());
+    }
+    const double total = ms(t);
+    std::printf(
+        ",\n \"worker_s%u\": {\"frames\": %lld, \"refused\": %llu, \"state_bytes\": %zu, \"scene_copies\": %llu, "
+        "\"steps_run\": %llu, \"records_made\": %llu, \"ms_per_frame\": %.4f}",
+        steps, static_cast<long long>(last - first), static_cast<unsigned long long>(refused), max_bytes,
+        static_cast<unsigned long long>(w.counts().scene_copies), static_cast<unsigned long long>(w.counts().steps_run),
+        static_cast<unsigned long long>(w.counts().records_made), last > first ? total / double(last - first) : 0.0);
+  }
+  std::printf("}\n");
+  return 0;
+}
+
+/// Production beside N1 over the same frames, in order, one thread, in one run: snapshot alone,
+/// snapshot with ir::frame_key, and N1's describe on a fresh worker (its steps run and records made
+/// from the worker's counters). Untimed figures from a steady clock.
+int cost(const Args& a) {
+  using Clock = std::chrono::steady_clock;
+  auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) {
+    std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+    return 1;
+  }
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
+  const double frames = double(last - first);
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  // Production on a second evaluator of its own, so neither side warms the other's caches.
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  auto c = ir::parse_container(*bytes, ir::Verify::Full, d);
+  if (!c) return 1;
+  auto prod = eval::SceneEvaluator::create(*c, d);
+  if (!prod) return 1;
+  std::uint64_t sink = 0;
+  auto t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto s = prod->snapshot(f, steps, x);
+    sink += s ? s->size() : 0;
+  }
+  const double snapshot_ms = ms(t);
+  t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto s = prod->snapshot(f, steps, x);
+    if (s) sink += ir::frame_key(std::span<const std::uint8_t>(*s))->bytes[0];
+  }
+  const double keyed_ms = ms(t);
+  scene::Worker w(opened);
+  t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, steps, x);
+    sink += desc ? desc->digest.bytes[0] : 0;
+  }
+  const double n1_ms = ms(t);
+  std::printf(
+      "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
+      "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f}, \"n1_per_frame\": {\"steps_run\": %.1f, "
+      "\"records_made\": %.1f}, \"n1_scene_copies\": %llu, \"sink\": %llu}\n",
+      a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames,
+      double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
+      static_cast<unsigned long long>(w.counts().scene_copies), static_cast<unsigned long long>(sink % 7));
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost ...\n");
+    return 2;
+  }
+  const std::string cmd = argv[1];
+  const Args a = parse(argc, argv);
+  int rc = 2;
+  if (cmd == "verify") rc = verify(a);
+  else if (cmd == "keys") rc = keys(a);
+  else if (cmd == "edit") rc = edit(a);
+  else if (cmd == "open") rc = open_table(a);
+  else if (cmd == "cost") rc = cost(a);
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost <package> ...\n");
+  return rc;
+}
