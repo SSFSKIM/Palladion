@@ -82,7 +82,7 @@ class Executor {
   // segment, 16-31 met), then its payloads row-major (simple: cov | b_s bits << 17; complex: the mask, low first).
   void canonical(int tile, std::vector<uint32_t>& out) const;
   // The tile's coverage key as the kernel builds it (four murmur3 lanes, order-free sums; the G1 worker's statement):
-  // a header term over (W, H, tolerance bits, the pattern's 64 sx, 64 sy and 4 positions); per entry from the cut, seeded by its rank, the steps (rule, backdrop
+  // a header term over (the grid F, W, H, tolerance bits, the pattern's 64 sx, 64 sy and 4 positions); per entry from the cut, seeded by its rank, the steps (rule, backdrop
   // at the tile's corner before the in-list segments are subtracted, edged); per in-list segment of an edged entry,
   // seeded by rank | 1 << 31, the steps (x0, y0, x1, y1) on the grid, absolute (relative: minus the tile's corner).
   std::array<uint32_t, 4> coverage_key(int tile, bool relative = false) const;
@@ -100,6 +100,8 @@ class Executor {
   size_t prepare_kept();
   void write_kept(uint32_t* words, uint32_t base, uint32_t* tile_offsets);
   size_t tile_count() const;
+  // The snap grid the executor computes on and its records are of, 2^-F px (G2's upload_mapped takes it).
+  static int grid_bits();
   // The floating-point mode on every pool thread: bit 0 set when any thread flushes denormal results to zero (x86
   // MXCSR.FZ, arm64 FPCR.FZ), bit 1 when any treats denormal inputs as zero (MXCSR.DAZ). 0: IEEE, as the model's.
   // `threads_read`: how many of the pool's threads took part (threads inherit the mode of the one that made them).

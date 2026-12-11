@@ -3,9 +3,6 @@
 #ifndef CPUX_NS
 #define CPUX_NS cpux
 #endif
-#ifndef CPUX_GRID_SHIFT
-#define CPUX_GRID_SHIFT 8
-#endif
 #include "tier0n/cpux_api.inc"
 
 #include "lanes.h"
@@ -20,6 +17,7 @@
 #include <thread>
 
 #include "flat.h"
+#include "model.h"  // G2's snap grid (kGridBits), when the build names none
 #include "palladion/curve/flatten.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
@@ -32,11 +30,18 @@ namespace {
 namespace curve = palladion::curve;
 namespace judge = tier0n::judge;
 
-// The snap grid, 2^-F px (F = CPUX_GRID_SHIFT). A pixel's area is 2^16 at every F: a grid unit of height across a
-// whole pixel is 2^16 / 2^F. The int32 lanes take an edge whose dx and dy are below 2^(30 - F) grid units (each
-// product of a sample offset, below 2^F, and dy or dx below 2^30, so G_k below 2^31); a side test F decides alone
-// at or beyond 2^31.
+// The snap grid, 2^-F px: G2's model's (model.h kGridBits) unless the build names another (CPUX_GRID_SHIFT: the
+// cpux8 and cpux10 comparison builds). A pixel's area is 2^16 at every F: a grid unit of height across a whole pixel
+// is 2^16 / 2^F. The band and the frame stay below 2^(24 - F) px (FxpBuilder's, the model's kGridLimit). The int32
+// lanes take an edge whose dx and dy are below 2^(30 - F) grid units (each product of a sample offset, below 2^F, and
+// dy or dx below 2^30, so G_k below 2^31); a side test F decides alone at or beyond 2^31.
+#ifdef CPUX_GRID_SHIFT
 constexpr int kGridShift = CPUX_GRID_SHIFT;
+#else
+constexpr int kGridShift = tier0n::g2::kGridBits;
+#endif
+static_assert(kGridShift >= 3 && kGridShift <= 10, "FxpBuilder's range, and kAreaUnit an integer");
+constexpr int64_t kGridLimit = int64_t(1) << (24 - kGridShift);
 constexpr int kTile = 16, kGrid = 1 << kGridShift, kTileGrid = kTile * kGrid, kFragments = 6, kMaxShortcut = 8;
 constexpr int kHalf = kGrid / 2;
 constexpr int64_t kAreaUnit = 65536 / kGrid;
@@ -1164,7 +1169,7 @@ struct Executor::Impl {
     std::array<uint32_t, 4> k{};
     for (uint32_t l = 0; l < 4; ++l) {
       uint32_t h = hash_lane(l, 0xFFFFFFFEu);
-      h = hash_step(hash_step(hash_step(h, uint32_t(W_)), uint32_t(H_)), tol);
+      h = hash_step(hash_step(hash_step(hash_step(h, uint32_t(kGridShift)), uint32_t(W_)), uint32_t(H_)), tol);
       for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(sxq[q]));
       for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(syq[q]));
       for (int q = 0; q < 4; ++q) h = hash_step(h, uint32_t(pos[q]));
@@ -1198,7 +1203,7 @@ struct Executor::Impl {
     const int64_t L = relative ? int64_t(ti % TX_) * kTileGrid : 0, T = relative ? int64_t(ti / TX_) * kTileGrid : 0;
     uint32_t tol;
     std::memcpy(&tol, &tol_, 4);
-    out.insert(out.end(), {uint32_t(W_), uint32_t(H_), tol});
+    out.insert(out.end(), {uint32_t(kGridShift), uint32_t(W_), uint32_t(H_), tol});
     for (int q = 0; q < 64; ++q) out.push_back(uint32_t(sxq[q]));
     for (int q = 0; q < 64; ++q) out.push_back(uint32_t(syq[q]));
     for (int q = 0; q < 4; ++q) out.push_back(uint32_t(pos[q]));
@@ -1292,7 +1297,7 @@ struct Executor::Impl {
     const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
     Grid grid;
     {
-      const float lim = float((int64_t(1) << 16) - 1);
+      const float lim = float(kGridLimit - 1);  // FxpBuilder's band: 2^(24 - F) - 1 px
       const float b = std::min(1024.f, lim - float(std::max(WA, HA)));
       if (!(b >= 4.f)) throw std::invalid_argument("cpux: frame too large for the grid");
       grid.o = curve::Bounds{-b, -b, float(WA) + b, float(HA) + b};
@@ -1469,6 +1474,7 @@ void Executor::lanes_off(bool off) { impl_->lanes_off_ = off; }
 size_t Executor::prepare_kept() { return impl_->prepare_kept(); }
 void Executor::write_kept(uint32_t* words, uint32_t base, uint32_t* tile_offsets) { impl_->write_kept(words, base, tile_offsets); }
 size_t Executor::tile_count() const { return impl_->tiles.size(); }
+int Executor::grid_bits() { return kGridShift; }
 int Executor::fp_mode(int* threads_read) {
   std::atomic<int> m{0};
   std::vector<std::atomic<int>> seen(size_t(impl_->pool.size()));

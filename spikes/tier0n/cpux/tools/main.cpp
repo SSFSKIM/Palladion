@@ -192,9 +192,9 @@ int cmd_check(const Opts& o) {
         std::fflush(stdout);
       }
     }
-  std::printf("{\"ws\": \"cpux\", \"tool\": \"check\", \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"runs\": %d, "
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"check\", \"grid_bits\": %d, \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"runs\": %d, "
               "\"mismatches\": %d}\n",
-              name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), runs, bad);
+              cpux::Executor::grid_bits(), name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), runs, bad);
   return bad ? 1 : 0;
 }
 
@@ -290,9 +290,9 @@ int cmd_time(const Opts& o) {
         std::snprintf(b, sizeof b, "%s\"%s\": %.3f", ms.empty() ? "" : ", ", k.c_str(), median(v));
         ms += b;
       }
-      std::printf("{\"ws\": \"cpux\", \"tool\": \"time\", \"workload\": \"%s\", \"width\": %d, \"height\": %d, \"frames\": %zu, "
+      std::printf("{\"ws\": \"cpux\", \"tool\": \"time\", \"grid_bits\": %d, \"workload\": \"%s\", \"width\": %d, \"height\": %d, \"frames\": %zu, "
                   "\"threads\": %d, \"repeat\": %d, \"ms\": {%s}, \"load_start\": %s, \"load\": %s, %s}\n",
-                  name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load0.c_str(), load().c_str(),
+                  cpux::Executor::grid_bits(), name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load0.c_str(), load().c_str(),
                   span.json().c_str());
       std::fflush(stdout);
     }
@@ -416,9 +416,9 @@ int cmd_kept(const Opts& o) {
         }
       }
     }
-  std::printf("{\"ws\": \"cpux\", \"tool\": \"kept\", \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"tiles\": %llu, "
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"kept\", \"grid_bits\": %d, \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"tiles\": %llu, "
               "\"records\": %llu, \"words\": %llu, \"mismatches\": %llu, \"stored_form_mismatches\": %llu}\n",
-              name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), (unsigned long long)tiles,
+              cpux::Executor::grid_bits(), name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), (unsigned long long)tiles,
               (unsigned long long)records, (unsigned long long)words, (unsigned long long)bad, (unsigned long long)bad_buf);
   return bad || bad_buf ? 1 : 0;
 }

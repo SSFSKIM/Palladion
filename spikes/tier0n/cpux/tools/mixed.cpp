@@ -307,7 +307,7 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
           x->ex->write_kept(m.words, m.base, x->off.data());
           e = dev.begin();
           ts0 = e->timestamp();
-          gc.upload_mapped(e, f, x->words, x->off);
+          gc.upload_mapped(e, f, x->words, x->off, cpux::Executor::grid_bits());
 #endif
         } else {
           e = dev.begin();
@@ -385,6 +385,9 @@ int main(int argc, char** argv) {
     const int loops = std::stoi(get("--loops", "3"));
     const int nwork = std::stoi(get("--workers", "1")), wthreads = std::stoi(get("--worker-threads", "0"));
     const bool check = get("--check", "1") == "1";
+    // upload_records takes the stored form, which names no grid; upload_mapped refuses another grid itself
+    if (cpux::Executor::grid_bits() != g2::kGridBits)
+      throw std::runtime_error("tier0n-mixed: the executor's snap grid is not G2's");
     auto dev = make_device(get("--backend", "vulkan"));
     const auto& info = dev->info();
     for (const std::string& ss : split(get("--scales", "1"))) {

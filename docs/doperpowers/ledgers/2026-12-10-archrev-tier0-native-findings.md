@@ -108,6 +108,10 @@ What the numbers say, in order of weight:
     W-illus-flat, and its whole-frame error is lower on all three frames checked. The exception is the integer edge
     rule on mathematics: it shifts edges by up to 1/512 px, and there production is nearer at most of the pixels it
     moves (W-math f0: 3,248 of 3,485).
+    A snap grid of 2^-10 px in place of 2^-8 would remove most of that. Pixels moved more than half a code away from
+    exact on W-math 1080p fall from 37,655 to 427, and F-axis 4K returns to 73.04 dB against production's 73.16. The
+    exactness arguments are kept, and the CPU executor's 32-bit lanes are bounded at 512 px. It is proposed, not yet
+    ruled.
 
 **Round one's answer, byte identity kept** (Part I; the design's CPU default). Strips are byte-identical to
 production's throughout.
@@ -813,9 +817,36 @@ which is nearer:
 Pixels changed by complexity or the analytic rule go G2's way 70-90% of the time, and precision is a wash. **The one
 cause that moves pixels away from exact is the edge rule on mathematics content.** On W-math f0, production is nearer
 at 3,248 of the 3,485 pixels the edge rule chiefly moves. FXP's 2^-8 grid shifts an edge by up to 1/512 px: up to half
-a code on a full-contrast edge in area pixels, a few samples in masked ones. A finer snap grid is the lever, unmeasured.
-int64 has room for it; its cost would fall on the CPU executor's int32 lanes, which fall back on shorter edges as the
-grid gets finer.
+a code on a full-contrast edge in area pixels, a few samples in masked ones.
+
+**A finer snap grid** [untimed; a diagnostic copy of G2 with the grid as a parameter, checked bit-identical to the
+model at 2^-8; `~/.local/share/tier0n-diff/grid/` holds the figures]. On W-math, 12 frames, the edge rule's pixels
+against production. "Away" and "toward" count pixels where the grid's side is more than half a code farther from, or
+nearer to, exact than production's:
+
+| grid | moved, 1080p / 4K | away / toward, 1080p | away / toward, 4K | worst edge-only pixel | FD15 F-axis 4K | executor's 32-bit lanes exact for edges under |
+|---|---|---|---|---|---|---|
+| 2^-8 (as built) | 42,694 / 17,360 | 37,655 / 1,994 | 5,239 / 4,880 | 11 codes (G2 11.5 from exact) | 71.00 dB | 8,192 px |
+| 2^-10 | 1,659 / 75,530 | 427 / 629 | 1,237 / 1,243 | 4 codes (G2 4.5) | 73.04 dB | 512 px |
+| 2^-12 | 1,145 / 4,419 | 58 / 223 | 375 / 350 | 4 codes (G2 4.5) | 73.58 dB | 32 px |
+
+Production scores 73.16 dB on F-axis 4K. All 32 FD15 renders pass at every grid, and the other fixtures improve
+slightly or stay level.
+
+The large 2^-10 4K count is one horizontal line whose exact value sits 0.012 code from a rounding boundary: the finer
+grid moves it closer to exact and flips the whole line by one code. `b_s` against production falls with the grid:
+W-math 114 / 338 pixels at 2^-8, 39 / 68 at 2^-10, 16 / 13 at 2^-12.
+
+What a finer grid costs:
+- **The CPU executor's lanes.** Edges over the lane bound take its int64 path, correct but slower: 7-8% of W-math's
+  mask side tests at 2^-10, 10-19% at 2^-12.
+- **int64 headroom** stays (terms under 2^53 at 2^-10, 2^57 at 2^-12).
+- **Float exactness.** Snapped coordinates are exact floats only below 2^(24 - F) px. At 2^-12 that is 4,096 px,
+  under a 4K frame's in-band spans, so the analytic setup's and the float boundary's exactness arguments would need
+  redoing; 2^-10 keeps them for frames up to 16K.
+
+Nothing else in the function moves. The recommendation is 2^-10, a one-parameter change, put to the design session
+for a ruling.
 
 **A viewing set for the owner** is kept outside the repository (`view-2d/` in the design session's scratch; its
 README describes each file). It holds three 1080p frames (W-illus-flat f54, S-60k f0, W-math f0), each with:

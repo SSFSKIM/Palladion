@@ -105,6 +105,11 @@ struct Output {
   std::vector<uint8_t> cls;      // per pixel: bit 0 G2 complex, 1 oracle complex, 2 production complex,
                                  // 3 G2's fragments merged, 4 the oracle's merged, 5 production's merged
   std::vector<uint8_t> dx;       // per pixel: the FXP oracle against production, the largest channel difference
+  std::vector<float> bs;          // b_s per pixel (four values), as G2 computes it
+  std::vector<uint8_t> pre_edge, post_edge;  // V6 and V7 per pixel (RGBA8): either side of the edge step
+  uint64_t lane_edges = 0, lane_long = 0;     // (edge, pixel) side tests in mask pixels, and those whose edge is too
+                                              // long for the CPU executor's int32 lanes at this grid (cpux.cpp:
+                                              // dy, |dx| < 2^(29 - F) grid units)
   uint64_t replica_mismatch = 0;  // pixels where the diagnostic's replica of production's resolve, run on production's
                                   // or the oracle's commands, differs from that function's RGBA8 (0: it is exact)
 };
@@ -115,11 +120,15 @@ class Diag {
   void render(const t0::DisplayList& dl, const Background& bg, const Inputs& in, Output& out,
               float tolerance = 0.05f);
   void debug_pixel(int x, int y) { dbg_.x = x, dbg_.y = y; }
+  // The snap grid, 2^-F px (8: G2's). Every other rule stays G2's. inputs.p == nullptr renders G2's pixels only (and
+  // b_s); inputs.x == nullptr leaves the oracle out (the chain's area step is folded into its edge step).
+  void grid(int f) { grid_bits_ = f; }
   const PixelDebug& debug() const { return dbg_; }
 
  private:
   t0::ThreadPool& pool_;
   PixelDebug dbg_;
+  int grid_bits_ = 8;
 };
 
 }  // namespace tier0n::g2diff
