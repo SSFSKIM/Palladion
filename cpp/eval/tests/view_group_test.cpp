@@ -52,12 +52,12 @@ constexpr float kIdentity2[6] = {1, 0, 0, 1, 0, 0};
 
 /// A package with a view group (a Group under the root) holding view_content, its camera set by `camera`.
 std::unique_ptr<Built> camera_scene(const Camera& camera, ViewContent* content = nullptr,
-                                    std::uint32_t* mark_out = nullptr, bool morph = true) {
+                                    std::uint32_t* mark_out = nullptr) {
   Package s;
   const std::uint32_t mark = s.group();
   s.pkg->composition->nodes[mark]->key = "view";
   s.pkg->composition->view_group = mark;
-  ViewContent c = view_content(s, mark, mark, morph);
+  ViewContent c = view_content(s, mark, mark);
   // Two dots under the group placed by World reads of the moving path, one framed at the group and
   // one below it (at the path's own group): framed reads that cross into the group's content.
   for (const std::uint32_t frame : {mark, c.holder}) {
@@ -1708,20 +1708,20 @@ TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
 // ------------------------------------------------------------------ the static path
 
 // Under a moving camera, a shutter step reruns the transforms below the group and a curve's
-// geometry (its octave may change), but no plain path's geometry, glyph's or trimmed path's:
-// their points hold while they move. The snapshot compares the two paths under the self-check.
+// geometry (its octave may change), but no plain path's geometry, glyph's, trimmed path's or held
+// morph's: their points hold while they move. The snapshot compares the two paths under the
+// self-check.
 TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
   ViewContent c;
   auto b = camera_scene(
       [](Package& s, std::uint32_t mark, const ViewContent& c) {
         s.tween(mark, P::Scale, c.b, constant({1, 1, 1}), constant({40, 40, 1}));
       },
-      &c, nullptr, false);  // no morph: a morph turns the static path off (static_path.cpp)
+      &c);
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const auto& impl = impl_of(*e);
-  ASSERT_FALSE(impl.static_plan.off);
   auto step_of = [&](std::uint32_t node, EvalStep::Kind kind) {
     for (std::uint32_t k = 0; k < impl.order.size(); ++k)
       if (impl.order[k].node == node && impl.order[k].kind == kind) return std::optional<std::uint32_t>(k);
@@ -1737,7 +1737,7 @@ TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
     EXPECT_TRUE(k) << node;
     return k && std::count(rerun.begin(), rerun.end(), *k) != 0;
   };
-  for (std::uint32_t n : {c.path, c.dashed, c.follower, c.glyphs.node, c.glyphs.glyphs[0]}) {
+  for (std::uint32_t n : {c.path, c.dashed, c.follower, c.morph, c.glyphs.node, c.glyphs.glyphs[0]}) {
     EXPECT_TRUE(reruns(n, EvalStep::Kind::Transform)) << n;
     EXPECT_FALSE(reruns(n, EvalStep::Kind::Geometry)) << n;
   }
@@ -1783,7 +1783,6 @@ TEST(ViewGroup, AHeldWarpThroughAPanRerunsNoGeometry) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const auto& impl = impl_of(*e);
-  ASSERT_FALSE(impl.static_plan.off);
   auto step_of = [&](EvalStep::Kind kind) {
     for (std::uint32_t k = 0; k < impl.order.size(); ++k)
       if (impl.order[k].node == warped && impl.order[k].kind == kind) return k;
