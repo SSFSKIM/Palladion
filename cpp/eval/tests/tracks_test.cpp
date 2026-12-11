@@ -431,7 +431,6 @@ TEST(Tracks, AStepClipsStartMayNotDependOnARuntimeInput) {
     const auto n = s.node();
     const auto a = s.frames(30);
     s.t().root = a;
-    s.slider("amplitude");
     auto rd = std::make_unique<S::ReadT>();
     rd->node = 99;  // no such node
     rd->channel = S::ReadChannel::Property;
@@ -447,6 +446,8 @@ TEST(Tracks, AStepClipsStartMayNotDependOnARuntimeInput) {
                                            "the scene's reads, which validation accepted: ",
                                            0),
               0u)
+        << messages(r.d);
+    EXPECT_NE(r.d.items()[0].message.find("Composition.reads[0]: node 99 does not exist"), std::string::npos)
         << messages(r.d);
   }
   {  // time is fine: the loop evaluates it at each frame
