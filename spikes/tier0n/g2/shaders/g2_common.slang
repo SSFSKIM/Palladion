@@ -5,11 +5,11 @@
 #include "g2_layout.h"
 #include "exact.slang"
 
-[[vk::binding(G2_B_CONST, 0)]] RWStructuredBuffer<uint> gConst;
-[[vk::binding(G2_B_DRAWS, 0)]] RWStructuredBuffer<uint> gDraws;
-[[vk::binding(G2_B_PATHS, 0)]] RWStructuredBuffer<uint> gPaths;
-[[vk::binding(G2_B_VERBS, 0)]] RWStructuredBuffer<uint> gVerbs;
-[[vk::binding(G2_B_POINTS, 0)]] RWStructuredBuffer<uint> gPoints;
+[[vk::binding(G2_B_CONST, 0)]] StructuredBuffer<uint> gConst;  // read only: the read-only data path
+[[vk::binding(G2_B_DRAWS, 0)]] StructuredBuffer<uint> gDraws;  // read only: the read-only data path
+[[vk::binding(G2_B_PATHS, 0)]] StructuredBuffer<uint> gPaths;  // read only: the read-only data path
+[[vk::binding(G2_B_VERBS, 0)]] StructuredBuffer<uint> gVerbs;  // read only: the read-only data path
+[[vk::binding(G2_B_POINTS, 0)]] StructuredBuffer<uint> gPoints;  // read only: the read-only data path
 [[vk::binding(G2_B_WORK, 0)]] RWStructuredBuffer<uint> gWork;
 [[vk::binding(G2_B_OUT, 0)]] RWStructuredBuffer<uint> gOut;
 [[vk::binding(G2_B_BS, 0)]] RWStructuredBuffer<uint> gBs;

@@ -294,10 +294,10 @@ int cmd_profile(const Args& a) {
       auto mc = [](uint32_t v, double unit) { return double(v) * unit * 1e-6; };
       std::printf("{\"workload\":\"%s\",\"width\":%u,\"height\":%u,\"frame\":%u,\"knob\":%u,\"tiles\":%u,"
                   "\"edged_entries\":%u,\"solid_entries\":%u,\"group_mcycles\":{\"setup\":%.3f,\"complexity\":%.3f,"
-                  "\"phase_a\":%.3f,\"phase_b\":%.3f,\"solids\":%.3f,\"tail\":%.3f,\"total\":%.3f},\"max_group_kcycles\":%.1f,"
+                  "\"phase_a\":%.3f,\"phase_b\":%.3f,\"phase_b2\":%.3f,\"solids\":%.3f,\"tail\":%.3f,\"total\":%.3f},\"max_group_kcycles\":%.1f,"
                   "\"hist_kcycles_log2\":[",
                   jesc(workload).c_str(), dl.width, dl.height, fr, a.knob, d[38], d[36], d[37], mc(d[0], 256), mc(d[1], 256),
-                  mc(d[2], 256), mc(d[3], 256), mc(d[4], 256), mc(d[5], 256), mc(d[6], 256), double(d[7]) * 256e-3);
+                  mc(d[2], 256), mc(d[3], 256), mc(d[39], 256), mc(d[4], 256), mc(d[5], 256), mc(d[6], 256), double(d[7]) * 256e-3);
       for (int b = 0; b < 16; ++b) std::printf("%s%u", b ? "," : "", d[8 + b]);
       std::printf("],\"pixel_forms\":{");
       const char* names[6] = {"uniform", "analytic", "mask_simple", "mask_complex", "more_than_8", "fragments"};

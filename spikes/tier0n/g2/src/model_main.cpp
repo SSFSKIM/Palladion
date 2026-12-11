@@ -90,13 +90,14 @@ std::vector<uint32_t> frames_of(const Opts& o, const pdl::File& f) {
 }
 
 std::string stats_json(const g2::Stats& s) {
-  char b[2048];
+  char b[4096];
   std::snprintf(b, sizeof b,
                 "{\"draws\":%llu,\"visible\":%llu,\"segments\":%llu,\"incidences\":%llu,\"crossings\":%llu,"
                 "\"path_tiles\":%llu,\"edged\":%llu,\"solid\":%llu,\"entries\":%llu,\"culled\":%llu,\"tiles\":%llu,"
                 "\"empty_tiles\":%llu,\"max_entries\":%llu,\"complex_px\":%llu,\"analytic\":%llu,\"masked\":%llu,"
                 "\"uniform\":%llu,\"solid_px\":%llu,\"edge_evals\":%llu,\"frag_overflows\":%llu,\"open_vertices\":%llu,"
-                "\"mask_touch\":%llu,\"mask_cnt\":%llu,\"many\":%llu,\"many_touch\":%llu,\"many_cnt\":%llu,\"max_cnt\":%llu}",
+                "\"mask_touch\":%llu,\"mask_cnt\":%llu,\"many\":%llu,\"many_touch\":%llu,\"many_cnt\":%llu,\"max_cnt\":%llu,"
+                "\"max_all_entries\":%llu,\"max_edged\":%llu,\"edged_hist\":[%s]}",
                 (unsigned long long)s.draws, (unsigned long long)s.visible, (unsigned long long)s.segments,
                 (unsigned long long)s.incidences, (unsigned long long)s.crossings, (unsigned long long)s.path_tiles,
                 (unsigned long long)s.edged, (unsigned long long)s.solid, (unsigned long long)s.entries,
@@ -106,7 +107,13 @@ std::string stats_json(const g2::Stats& s) {
                 (unsigned long long)s.edge_evals, (unsigned long long)s.frag_overflows,
                 (unsigned long long)s.open_vertices, (unsigned long long)s.mask_touch, (unsigned long long)s.mask_cnt,
                 (unsigned long long)s.many, (unsigned long long)s.many_touch, (unsigned long long)s.many_cnt,
-                (unsigned long long)s.max_cnt);
+                (unsigned long long)s.max_cnt, (unsigned long long)s.max_all_entries, (unsigned long long)s.max_edged,
+                [&] {
+                  static thread_local std::string h;
+                  h.clear();
+                  for (int i = 0; i < 12; ++i) h += (i ? "," : "") + std::to_string(s.edged_hist[i]);
+                  return h.c_str();
+                }());
   return b;
 }
 

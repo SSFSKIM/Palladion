@@ -89,4 +89,4 @@
 
 #define G2_TILE 16
 #define G2_GRID 256
-#define G2_MAX_ENT 512
+#define G2_MAX_ENT 512  // at least 512: the fine pass's phase B reuses sKey, sPt and sOrd (dead after the sort) as 256- and 512-word arrays

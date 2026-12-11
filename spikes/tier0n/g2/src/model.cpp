@@ -443,6 +443,13 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
     ts.tiles += 1;
     if (all.empty()) ts.empty_tiles += 1;
     ts.max_entries = std::max<uint64_t>(ts.max_entries, all.size() - cut);
+    ts.max_all_entries = std::max<uint64_t>(ts.max_all_entries, all.size());
+    {
+      uint64_t ne = 0;
+      for (size_t i = cut; i < all.size(); ++i) ne += all[i].edged ? 1 : 0;
+      ts.max_edged = std::max(ts.max_edged, ne);
+      ts.edged_hist[ne == 0 ? 0 : std::min<size_t>(size_t(std::bit_width(ne)), 11)] += 1;
+    }
     // per edged entry: its edges and the constant K (the winding at the tile's top-left corner less what the
     // in-list edges give there)
     struct Ed {
@@ -681,6 +688,9 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       s.complex_px += t.complex_px, s.analytic += t.analytic, s.masked += t.masked, s.uniform += t.uniform;
       s.solid_px += t.solid_px, s.edge_evals += t.edge_evals, s.frag_overflows += t.frag_overflows;
       s.max_entries = std::max(s.max_entries, t.max_entries);
+      s.max_all_entries = std::max(s.max_all_entries, t.max_all_entries);
+      s.max_edged = std::max(s.max_edged, t.max_edged);
+      for (int b = 0; b < 12; ++b) s.edged_hist[b] += t.edged_hist[b];
       s.mask_touch += t.mask_touch, s.mask_cnt += t.mask_cnt, s.many += t.many, s.many_touch += t.many_touch;
       s.many_cnt += t.many_cnt, s.max_cnt = std::max(s.max_cnt, t.max_cnt);
     }

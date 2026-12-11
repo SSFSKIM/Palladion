@@ -49,6 +49,7 @@ groupshared int sKacc[2];                  // the current entry's K less its bac
 groupshared uint sFirst[256];              // per pixel: the first edged entry meeting it (~0: none)
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
 groupshared uint sKeep;
+groupshared uint sQN;  // phase B's queue of pixels whose samples a subgroup computes (its items alias dead arrays)
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
 
 // ---------------------------------------------------------------- fixed point (production's fixed.h)
@@ -463,6 +464,16 @@ struct Planes<let N : int> {
   }
 };
 
+// e's contribution to the winding at sample (sx, sy) of the pixel at (Xp0, Yp0): d right of it in its rows, and the
+// pixel form's corner corrections
+int at_sample(Edge e, int64_t Xp0, int64_t Yp0, int sx, int sy) {
+  const int64_t X = Xp0 + sx, Y = Yp0 + sy;
+  int c = (e.dir != 0 && in_rows(e, Y) && right_of(e, X, Y)) ? e.dir : 0;
+  if (e.sx < Xp0 && e.sy > Yp0 && e.sy <= Y) c -= 1;
+  if (e.ex < Xp0 && e.ey > Yp0 && e.ey <= Y) c += 1;
+  return c;
+}
+
 // e's value at the pixel corner (Xp0, Yp0): what it adds to the winding there
 int at_corner(Edge e, int64_t Xp0, int64_t Yp0) {
   return (e.dir != 0 && in_rows(e, Yp0) && right_of(e, Xp0, Yp0)) ? e.dir : 0;
@@ -508,6 +519,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     sSY[lid] = cI(C_SYQ + lid);
   }
   sFirst[lid] = 0xffffffffu;
+  if (lid == 0u) sQN = 0u;
   sCx[lid] = 0u;
   sDelta[0][lid] = 0;
   sDelta[1][lid] = 0;
@@ -667,7 +679,8 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       }
       GroupMemoryBarrierWithGroupSync();
       PROF(pe1 = pclk();)
-      // phase B: a thread per pixel
+      // phase B: a thread per pixel (B1), the queued pixels' samples (B2)
+      bool need = false;
       {
         int64_t Wc = sK[s] + sKacc[buf];
         const uint row = (lid >> 4) * 16u;
@@ -712,15 +725,21 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
               }
               if (cover(w, rule)) bits |= 1u << j;
             }
+          } else if ((knob & 32u) == 0u) {
+            need = true;
           } else {
             Planes<6> P;  // at most 8 segments: |counter| <= 24
             P.zero();
             for (uint i = 0u; i < nt; ++i) P.accumulate(seg_at(sBase[s] + sTL[lid * 8u + i]), Xp0, Yp0);
             M = P.covered(Kp, rule);
-            mask = true;
-            kind = 4u;
           }
-        } else if (nt <= 8u) {  // a complex pixel: the 64 samples through the counters, the listed segments
+          mask = kind != 3u;
+          kind = mask ? 4u : kind;
+        } else if ((knob & 32u) == 0u) {  // the 64 samples by a subgroup (phase B2)
+          need = true;
+          mask = true;
+          kind = 4u;
+        } else if (nt <= 8u) {  // timing probe: a complex pixel's samples in this thread, through counters
           Planes<6> P;  // at most 8 segments: |counter| <= 24
           P.zero();
           int64_t Kp = Wc;
@@ -732,11 +751,10 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           M = P.covered(Kp, rule);
           mask = true;
           kind = 4u;
-        } else {  // more than 8 meet the pixel: every segment of the entry meeting it, into wide counters
+        } else {  // timing probe: more than 8 meet the pixel, in this thread
           Planes<16> P;
           P.zero();
           int64_t Kp = Wc;
-          if (nt > 10922u) error(E_PIXEL);
           for (uint j = 0u; j < cnt; ++j) {
             Edge e = seg_at(sBase[s] + j);
             if (!meets(e, Xp0, Xp1, Yp0, Yp1)) continue;
@@ -747,13 +765,13 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           mask = true;
           kind = 4u;
         }
-        if (mask) {
-          cov = popc2(M) * 1024u;
-          bits = 0u;
-          [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
-            const uint k = cU(C_POS + j);
-            bits |= ((((k >> 5) != 0u ? M.y : M.x) >> (k & 31u)) & 1u) << j;
-          }
+        if (nt > 10922u) error(E_PIXEL);
+        if (need) {  // into the queue, with its corner winding
+          uint q;
+          InterlockedAdd(sQN, 1u, q);
+          sKey[q] = lid;
+          sPt[2u * lid] = uint(Wc);
+          sPt[2u * lid + 1u] = uint(Wc >> 32);
         }
 #if G2_PROFILE
         {  // per pixel form: uniform, analytic, mask (simple), mask (complex, listed), more than 8
@@ -766,6 +784,48 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         }
 #endif
       }
+      GroupMemoryBarrierWithGroupSync();
+      // phase B2: a subgroup per queued pixel, a lane per two samples; the winding at each sample from the pixel's
+      // corner winding and the segments meeting it (listed, or every segment of the entry when more than 8 do)
+      PROF(const uint pq0 = pclk();)
+      const uint nq = sQN;
+      if (nq > 0u) {
+        const uint lane = lid & 31u, wv = lid >> 5;
+        const int sx0 = sSX[lane], sy0 = sSY[lane], sx1 = sSX[lane + 32u], sy1 = sSY[lane + 32u];
+        for (uint q = wv; q < nq && q < 256u; q += 8u) {
+          const uint pp = sKey[q];
+          const int64_t X0 = L + int64_t(pp & 15u) * 256, Y0 = top + int64_t(pp >> 4) * 256;
+          const uint ntq = sTN[buf][pp];
+          const bool listed = ntq <= 8u;
+          const uint m = listed ? ntq : cnt;
+          int64_t Kq = int64_t(sPt[2u * pp]) | (int64_t(sPt[2u * pp + 1u]) << 32);
+          int w0 = 0, w1 = 0;
+          for (uint i = 0u; i < m; ++i) {
+            Edge e = seg_at(sBase[s] + (listed ? sTL[pp * 8u + i] : i));
+            if (!listed && !meets(e, X0, X0 + 256, Y0, Y0 + 256)) continue;
+            Kq -= at_corner(e, X0, Y0);
+            w0 += at_sample(e, X0, Y0, sx0, sy0);
+            w1 += at_sample(e, X0, Y0, sx1, sy1);
+          }
+          const uint b0 = WaveActiveBallot(cover(Kq + w0, rule)).x, b1 = WaveActiveBallot(cover(Kq + w1, rule)).x;
+          if (lane == 0u) {
+            sOrd[2u * pp] = b0;
+            sOrd[2u * pp + 1u] = b1;
+          }
+        }
+        GroupMemoryBarrierWithGroupSync();
+      }
+      PROF(pAcc[5] += pclk() - pq0;)
+      if (need) M = uint2(sOrd[2u * lid], sOrd[2u * lid + 1u]);
+      if (mask) {
+        cov = popc2(M) * 1024u;
+        bits = 0u;
+        [ForceUnroll] for (uint j = 0u; j < 4u; ++j) {
+          const uint k = cU(C_POS + j);
+          bits |= ((((k >> 5) != 0u ? M.y : M.x) >> (k & 31u)) & 1u) << j;
+        }
+      }
+      if (lid == 0u) sQN = 0u;
       // clear the other buffer (last read in the previous entry's phase B, before the barrier above)
       sDelta[buf ^ 1u][lid] = 0;
       sTN[buf ^ 1u][lid] = 0u;
@@ -835,6 +895,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedAdd(gCtr[K_DBG + 3u], pAcc[3] >> 8);
     InterlockedAdd(gCtr[K_DBG + 4u], pAcc[4] >> 8);
     InterlockedAdd(gCtr[K_DBG + 5u], (pend - pc3) >> 8);
+    InterlockedAdd(gCtr[K_DBG + 39u], pAcc[5] >> 8);
     InterlockedAdd(gCtr[K_DBG + 6u], tot >> 8);
     InterlockedMax(gCtr[K_DBG + 7u], tot >> 8);
     InterlockedAdd(gCtr[K_DBG + 8u + min(firstbithigh(max(tot >> 10, 1u)), 15u)], 1u);

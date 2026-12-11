@@ -47,6 +47,9 @@ struct Stats {
   uint64_t analytic = 0, masked = 0, uniform = 0, solid_px = 0;  // (draw, pixel) coverage kinds
   uint64_t edge_evals = 0;          // (edge, draw, pixel) evaluations
   uint64_t max_entries = 0;         // the most entries in a tile (after the cut)
+  uint64_t max_all_entries = 0;     // the most entries in a tile (before the cut)
+  uint64_t max_edged = 0;           // the most edged entries in a tile (after the cut)
+  uint64_t edged_hist[12] = {};     // tiles by edged entries after the cut: 0, 1, 2-3, 4-7, ... (log2 buckets)
   uint64_t frag_overflows = 0;
   // the fine stage's cost shape: masked (draw, pixel) pairs by the segments meeting the pixel
   uint64_t mask_touch = 0, mask_cnt = 0;          // sums over masked pairs: segments meeting the pixel, in the tile
