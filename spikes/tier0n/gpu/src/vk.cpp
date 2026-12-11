@@ -78,6 +78,7 @@ class VkEnc final : public Encoder {
     vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, nqueries);
     return nqueries++;
   }
+  void rebind() override;
 };
 
 class VkDev final : public Device {
@@ -432,6 +433,8 @@ class VkDev final : public Device {
     check(vkWaitForFences(device, 1, &e->fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
   }
 
+  void idle() override { check(vkQueueWaitIdle(queue), "vkQueueWaitIdle"); }
+
   std::vector<double> timestamps(uint64_t serial) override {
     VkEnc* e = find(serial);
     std::vector<uint64_t> t(e->nqueries);
@@ -444,6 +447,8 @@ class VkDev final : public Device {
     return ns;
   }
 };
+
+void VkEnc::rebind() { dev->push_table(cmd); }
 
 void VkEnc::dispatch(Kernel* k, uint32_t x, uint32_t y, uint32_t z, const void* push, uint32_t bytes) {
   if (!x || !y || !z) return;

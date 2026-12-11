@@ -112,7 +112,7 @@ void scan_down(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 
 // ---------------------------------------------------------------- prepare
 // A draw record (G1_DRAW_WORDS): path, a b c d e f (device transform), r g b a (premultiplied, sRGB-encoded,
-// validated on the CPU), rule, entity.
+// validated on the CPU), rule, entity, shows (the host's !(a == 0 || path empty)), two zero words.
 bool draw_visible(uint d) {
   uint path = gDraws[d * G1_DRAW_WORDS];
   float a = asfloat(gDraws[d * G1_DRAW_WORDS + 10u]);
@@ -142,20 +142,10 @@ uint to_fixed(float v) {
   return (m + (1u << (s - 1u))) >> s;
 }
 
-[shader("compute")]
-[numthreads(64, 1, 1)]
-void prep_items(uint3 tid : SV_DispatchThreadID) {
-  uint d = tid.x;
-  if (d >= cU(C_NDRAWS) || !draw_visible(d)) return;
-  uint i = wget(R_FLAGS, d);
-  if (i >= cU(C_MAXPAINTS)) {
-    error(E_PAINTS);
-    return;
-  }
+// production's Paint for draw `d`, visible, at paint index `i`: flags (opaque when alpha is exactly 1), entity,
+// colour with one zero, the colour in fixed point
+void write_paint(uint d, uint i) {
   uint base = d * G1_DRAW_WORDS;
-  wput(R_ITEMS, i * G1_ITEM_WORDS + 0u, d);
-  wput(R_ITEMS, i * G1_ITEM_WORDS + 1u, gDraws[base]);
-  wput(R_ITEMS, i * G1_ITEM_WORDS + 2u, gDraws[base + 11u]);
   float c[4];
   for (uint k = 0u; k < 4u; ++k) {
     c[k] = asfloat(gDraws[base + 7u + k]);
@@ -174,4 +164,34 @@ void prep_items(uint3 tid : SV_DispatchThreadID) {
     gPaints[p + 4u + k] = asuint(c[k]);
     gPaints[p + 8u + k] = to_fixed(c[k]);
   }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void prep_items(uint3 tid : SV_DispatchThreadID) {
+  uint d = tid.x;
+  if (d >= cU(C_NDRAWS) || !draw_visible(d)) return;
+  uint i = wget(R_FLAGS, d);
+  if (i >= cU(C_MAXPAINTS)) {
+    error(E_PAINTS);
+    return;
+  }
+  uint base = d * G1_DRAW_WORDS;
+  wput(R_ITEMS, i * G1_ITEM_WORDS + 0u, d);
+  wput(R_ITEMS, i * G1_ITEM_WORDS + 1u, gDraws[base]);
+  wput(R_ITEMS, i * G1_ITEM_WORDS + 2u, gDraws[base + 11u]);
+  write_paint(d, i);
+}
+
+// A paint-only frame (its geometry part equal to the frame whose coverage the buffers hold): the paints alone,
+// at the paint indices that build scanned into R_FLAGS (the same visible set, so the same indices). Reads no
+// other part of the coverage and writes nothing else.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void prep_paints(uint3 tid : SV_DispatchThreadID) {
+  uint d = tid.x;
+  // word 13: the host's shows bit, by production's expression (part of the geometry key, so equal to the build's
+  // draw_visible); read instead of the path, which a per-frame regime's paint-only frame does not upload
+  if (d >= cU(C_NDRAWS) || gDraws[d * G1_DRAW_WORDS + 13u] == 0u) return;
+  write_paint(d, wget(R_FLAGS, d));
 }

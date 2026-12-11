@@ -54,8 +54,8 @@
 #define R_BUCKET 8      // 2 words per entry: segment, piece position
 #define R_PIECES 9      // per piece G1_PIECE_WORDS
 #define R_OWNER 10      // per (strip row, 4x4 tile): owning item + 1 (0 none), bit 31: complex
-#define R_SCRATCH 11    // sweep sort scratch, bump-allocated
-#define R_SPANS 12      // 4 words per span: x0, x1, op, off (absolute data offset)
+#define R_SCRATCH 11    // sweep sort scratch, per pair at its R_PSIZE offset
+#define R_SPANS 12      // 4 words per span: x0, x1, op, off (pair-relative data offset), per pair at its R_PSIZE offset
 #define R_ROWCNT 13     // per row: pairs in the row (scanned to offsets)
 #define R_ROWPAIRS 14   // per row its pairs in item order
 #define R_ROWCMD 15     // per row: commands (scanned to bases)
@@ -74,9 +74,6 @@
 #define K_NPAIRS 3
 #define K_NBUCKET 4     // 2 words with K_NPIECES (one scan of R_BCNT)
 #define K_NPIECES 5
-#define K_SCRATCH 6     // bump counters
-#define K_DATA 7
-#define K_SPANS 8
 #define K_NROWPAIRS 9
 #define K_NCMDS 10      // the frame's commands
 #define K_NCOMPLEX 11

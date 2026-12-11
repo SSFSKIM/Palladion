@@ -62,6 +62,8 @@ class Encoder {
   virtual void copy(Buffer* src, uint64_t src_off, Buffer* dst, uint64_t dst_off, uint64_t bytes) = 0;
   // returns the timestamp's index in this encoder; read with Device::timestamps after wait
   virtual uint32_t timestamp() = 0;
+  // Re-binds the device's current table (Device::bind since begin()) for the dispatches that follow.
+  virtual void rebind() = 0;
 };
 
 class Device {
@@ -78,6 +80,8 @@ class Device {
   // Submits the encoder (which ends it); returns a serial for wait().
   virtual uint64_t submit(Encoder* e) = 0;
   virtual void wait(uint64_t serial) = 0;
+  // Waits until every submission completed.
+  virtual void idle() = 0;
   // Nanoseconds of each timestamp the encoder of `serial` wrote, relative to its first; after wait().
   virtual std::vector<double> timestamps(uint64_t serial) = 0;
 };

@@ -1,12 +1,29 @@
-// tier0n-g1: G1 (production's strip builder on the GPU) against production's CPU builder.
+// tier0n-g1: G1 (production's strip builder on the GPU) against production's CPU builder, and its timings.
 //
-//   tier0n-g1 check FILE.pdl [--frames LIST|all|every:N] [--scales 1,2] [--wide 64] [--resolve]
-//       per frame: G1's strip buffer against production's (same_content: every field, byte for byte); on a
-//       difference, the first one named by tier0n::compare. --resolve also runs production's CPU mirror on both and
-//       requires identical overlays. Exit 0 when every frame is identical.
+//   tier0n-g1 check FILE.pdl [--frames LIST|all|every:N] [--scales 1,2] [--wide 64] [--resolve] [--regime R]
+//                   [--batch B] [--repeat N] [--shuffle SEED] [--no-reuse] [--classes]
+//       Per frame: G1's strip buffer against production's (same_content: every field, byte for byte); on a
+//       difference, the first one tier0n::compare names. --resolve also runs production's CPU mirror on both and
+//       requires identical overlays. --repeat runs the frame list N times (the first pass compares in full, later
+//       passes compare a digest of the bytes with the first pass's); --shuffle permutes the list in each pass;
+//       --batch records B frames per submission. Frames are classed (geometry / paint / none) unless --no-reuse;
+//       --classes prints each frame's class. Exit 0 when every frame is identical.
+//
+//   tier0n-g1 time FILE.pdl --scales 1,2 [--frames LIST] [--regime resident|frame] [--class geometry|paint|none]
+//                  [--batch B] [--slots N] [--sustain 20] [--pipelined N] [--workload NAME] [--commit C]
+//                  [--token T]
+//       One JSON line per scale (BRIEF-COMMON's fields): CPU stages (median over frames of each frame's median),
+//       upload bytes, GPU stages at a sustained clock (each frame submitted --sustain times back to back, median of
+//       the second half), and the pipelined rate over --pipelined frames in batches of B with N slots. --class:
+//       geometry (every frame built in full: the workload as captured), paint (frame 0 builds, every timed frame
+//       is paint-only against it: the *-paint workloads), none (one frame repeated: nothing to do).
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -18,8 +35,11 @@
 
 using namespace palladion;
 using namespace palladion::render::tier0;
+using Clock = std::chrono::steady_clock;
 
 namespace {
+
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
 std::vector<std::string> split(const std::string& s) {
   std::vector<std::string> v;
@@ -43,65 +63,394 @@ std::vector<uint32_t> frames_of(const std::string& spec, uint32_t n) {
   } else {
     for (auto& s : split(spec)) f.push_back(uint32_t(std::stoul(s)));
   }
+  for (uint32_t x : f)
+    if (x >= n) throw std::runtime_error("frame " + std::to_string(x) + " out of range");
   return f;
 }
 
+double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  size_t n = v.size();
+  return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
+}
+
+// 64-bit digest of bytes (for repeated runs: identity with the first pass)
+struct Digest {
+  uint64_t h = 0x9e3779b97f4a7c15ull;
+  void add(const void* p, size_t n) {
+    const uint8_t* b = static_cast<const uint8_t*>(p);
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+      uint64_t w;
+      std::memcpy(&w, b + i, 8);
+      mix(w);
+    }
+    uint64_t w = 0;
+    std::memcpy(&w, b + i, n - i);
+    mix(w ^ (uint64_t(n) << 56));
+  }
+  void mix(uint64_t w) {
+    h ^= w + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33;
+  }
+  template <class T>
+  void vec(const std::vector<T>& v) {
+    uint64_t n = v.size();
+    add(&n, 8);
+    if (n) add(v.data(), n * sizeof(T));
+  }
+};
+uint64_t digest(const StripBuffer& s) {
+  Digest d;
+  int head[6] = {s.width, s.height, s.wide_w, s.tiles_x, s.tiles_y, int(s.mode)};
+  d.add(head, sizeof head);
+  d.add(&s.sample_bits, 4);
+  d.vec(s.positions);
+  d.vec(s.tiles);
+  d.vec(s.commands);
+  d.vec(s.data);
+  d.vec(s.paints);
+  d.vec(s.simple);
+  d.vec(s.complex);
+  return d.h;
+}
+uint64_t digest(const Overlay& o) {
+  Digest d;
+  int head[2] = {o.width, o.height};
+  d.add(head, sizeof head);
+  d.vec(o.rgba);
+  d.vec(o.alpha_at);
+  d.vec(o.entity);
+  d.add(&o.overflows, 8);
+  return d.h;
+}
+
 struct Args {
-  std::string cmd, file, frames = "all", scales = "1";
-  int wide = 64;
-  bool resolve = false, validation = false;
+  std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", workload, commit = "unknown",
+                         token = "unknown";
+  int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0;
+  long shuffle = -1;
+  bool resolve = false, validation = false, reuse = true, classes = false;
 };
 
+tier0n::g1::Regime regime_of(const std::string& r) {
+  if (r == "resident") return tier0n::g1::Regime::Resident;
+  if (r == "frame" || r == "per-frame") return tier0n::g1::Regime::PerFrame;
+  throw std::runtime_error("--regime resident|frame");
+}
+
+// ------------------------------------------------------------------ check
 int cmd_check(const Args& a) {
   perf::pdl::File file = perf::pdl::read(a.file);
   tier0n::gpu::Options o;
   o.validation = a.validation;
   auto dev = tier0n::gpu::vulkan(o);
   std::printf("device: %s | %s\n", dev->info().adapter.c_str(), dev->info().driver.c_str());
-  tier0n::g1::Builder g1(*dev, file.paths);
+  tier0n::g1::Options go;
+  go.regime = regime_of(a.regime);
+  go.slots = uint32_t(std::max(a.batch, 1));
+  go.reuse = a.reuse;
+  go.capture = true;
+  tier0n::g1::Builder g1(*dev, file.paths, go);
   ThreadPool pool(0);
   StripBuilder prod(pool);
+  struct Want {
+    uint64_t strips = 0, overlay = 0;
+    bool seen = false;
+  };
+  std::map<std::pair<std::string, uint32_t>, Want> want;
   int bad = 0, done = 0, retries = 0;
+  int ncls[3] = {0, 0, 0};
+  std::mt19937_64 rng(uint64_t(a.shuffle < 0 ? 0 : a.shuffle));
   for (auto& ss : split(a.scales)) {
     float scale = std::stof(ss);
-    for (uint32_t f : frames_of(a.frames, file.frame_count)) {
-      DisplayList dl = perf::pdl::frame(file, f, scale);
-      Config cfg;
-      cfg.wide_w = a.wide;
-      StripBuffer want, got;
-      prod.build(dl, cfg, want);
-      tier0n::g1::Counts c;
-      for (int attempt = 0;; ++attempt) {
-        g1.set_frame(dl, cfg);
+    std::vector<uint32_t> base = frames_of(a.frames, file.frame_count);
+    for (int pass = 0; pass < a.repeat; ++pass) {
+      std::vector<uint32_t> list = base;
+      if (a.shuffle >= 0) std::shuffle(list.begin(), list.end(), rng);
+      g1.invalidate();
+      size_t at = 0;
+      while (at < list.size()) {
+        size_t n = std::min<size_t>(size_t(std::max(a.batch, 1)), list.size() - at);
+        std::vector<DisplayList> dls;
+        dls.reserve(n);
+        for (size_t i = 0; i < n; ++i) dls.push_back(perf::pdl::frame(file, list[at + i], scale));
+        Config cfg;
+        cfg.wide_w = a.wide;
+        std::vector<tier0n::g1::Frame> fr;
         auto* e = dev->begin();
-        g1.record(e);
+        for (size_t i = 0; i < n; ++i) {
+          fr.push_back(g1.set_frame(dls[i], cfg));
+          g1.record(e, fr.back());
+        }
         dev->wait(dev->submit(e));
-        if (!g1.finish(c)) break;
-        ++retries;
-        if (attempt > 8) throw std::runtime_error("g1: still overflowing after 8 retries");
+        size_t ok_upto = n;
+        std::vector<tier0n::g1::Counts> cs(n);
+        for (size_t i = 0; i < n; ++i)
+          if (g1.finish(fr[i], cs[i])) {
+            ok_upto = i;  // it and every frame after it in the batch run again
+            ++retries;
+            break;
+          }
+        for (size_t i = 0; i < ok_upto; ++i) {
+          uint32_t f = list[at + i];
+          ++ncls[int(fr[i].cls)];
+          StripBuffer got;
+          g1.read(fr[i], got);
+          Want& w = want[{ss, f}];
+          std::string why, rv;
+          if (!w.seen) {
+            StripBuffer ref;
+            prod.build(dls[i], cfg, ref);
+            bool same = ref.same_content(got);
+            why = same ? "" : tier0n::compare(ref, got);
+            if (!same && why.empty()) why = "same decoded content, different layout";
+            w.strips = digest(ref);
+            if (a.resolve) {
+              Overlay ow, og;
+              resolve(ref, pool, ow);
+              resolve(got, pool, og);
+              rv = tier0n::compare(ow, og);
+              w.overlay = digest(ow);
+              if (rv.empty() && digest(og) != w.overlay) rv = "overlay digest differs";
+            }
+            w.seen = true;
+          } else {
+            if (digest(got) != w.strips) why = "strip bytes differ from the first pass";
+            if (a.resolve) {
+              Overlay og;
+              resolve(got, pool, og);
+              if (digest(og) != w.overlay) rv = "overlay bytes differ from the first pass";
+            }
+          }
+          bool ok = why.empty() && rv.empty();
+          bad += !ok;
+          ++done;
+          if (!ok || a.classes)
+            std::printf("scale %s pass %d frame %u (%s): %s%s%s | items %u pairs %u pieces %u data %u cmds %u complex %u\n",
+                        ss.c_str(), pass, f, tier0n::g1::name(fr[i].cls), ok ? "identical" : "DIFFERENT: ", why.c_str(),
+                        rv.empty() ? "" : (" overlay: " + rv).c_str(), cs[i].items, cs[i].pairs, cs[i].pieces,
+                        cs[i].data, cs[i].cmds, cs[i].complex);
+        }
+        at += ok_upto;
+        if (ok_upto < n && retries > 64) throw std::runtime_error("g1: still overflowing after 64 retries");
       }
-      g1.read(got);
-      bool same = want.same_content(got);
-      std::string why = same ? "" : tier0n::compare(want, got);
-      if (!same && why.empty()) why = "same decoded content, different layout";
-      std::string rv;
-      if (a.resolve) {
-        Overlay ow, og;
-        resolve(want, pool, ow);
-        resolve(got, pool, og);
-        rv = tier0n::compare(ow, og);
-      }
-      bool ok = same && rv.empty();
-      bad += !ok;
-      ++done;
-      std::printf("scale %s frame %u: %s%s%s | items %u segs<=%u pairs %u pieces %u data %u cmds %u complex %u\n",
-                  ss.c_str(), f, ok ? "identical" : "DIFFERENT: ", why.c_str(), rv.empty() ? "" : (" overlay: " + rv).c_str(),
-                  c.items, c.seg_bound, c.pairs, c.pieces, c.data, c.cmds, c.complex);
-      std::fflush(stdout);
     }
   }
-  std::printf("%d of %d frames identical (%d overflow retries)\n", done - bad, done, retries);
+  std::printf("%d of %d frames identical (%d overflow retries; classes: %d geometry, %d paint, %d none)\n", done - bad,
+              done, retries, ncls[0], ncls[1], ncls[2]);
   return bad ? 1 : 0;
+}
+
+// ------------------------------------------------------------------ time
+std::string jesc(const std::string& s) {
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') o += '\\';
+    o += c;
+  }
+  return o;
+}
+
+int cmd_time(const Args& a) {
+  perf::pdl::File file = perf::pdl::read(a.file);
+  auto dev = tier0n::gpu::vulkan({});
+  const auto& info = dev->info();
+  const std::string workload = a.workload.empty() ? a.file : a.workload;
+  const int B = std::max(a.batch, 1);
+  for (auto& ss : split(a.scales)) {
+    float scale = std::stof(ss);
+    std::vector<uint32_t> list = frames_of(a.frames, file.frame_count);
+    if (a.cls == "paint") list.erase(std::remove(list.begin(), list.end(), 0u), list.end());  // frame 0 is the base
+    if (list.empty()) throw std::runtime_error("no frames to time");
+    tier0n::g1::Options go;
+    go.regime = regime_of(a.regime);
+    go.slots = uint32_t(a.slots > 0 ? a.slots : 2 * B);
+    go.reuse = a.cls != "geometry";
+    tier0n::g1::Builder g1(*dev, file.paths, go);
+    Config cfg;
+    std::vector<DisplayList> dls;
+    for (uint32_t f : list) dls.push_back(perf::pdl::frame(file, f, scale));
+    DisplayList base;  // paint class: the frame the paint-only frames are against
+    if (a.cls == "paint") base = perf::pdl::frame(file, 0, scale);
+
+    // warm: every frame once (with its overflow retries), so the timed runs never grow a buffer
+    int retries = 0;
+    auto run_once = [&](const DisplayList& dl) {
+      for (int k = 0;; ++k) {
+        auto f = g1.set_frame(dl, cfg);
+        auto* e = dev->begin();
+        g1.record(e, f);
+        dev->wait(dev->submit(e));
+        tier0n::g1::Counts c;
+        if (!g1.finish(f, c)) return f;
+        ++retries;
+        if (k > 64) throw std::runtime_error("g1: still overflowing");
+      }
+    };
+    double warm_t = 0;
+    {
+      auto t0 = Clock::now();
+      for (auto& dl : dls) {
+        g1.invalidate();
+        run_once(dl);
+      }
+      warm_t = ms_since(t0);
+    }
+
+    // per frame: CPU stages over `sustain` repetitions, GPU stages at a sustained clock
+    std::map<std::string, std::vector<double>> cpu_f, gpu_f;
+    std::vector<double> cpu_tot, gpu_tot, up_bytes;
+    std::vector<std::string> gpu_order;
+    for (size_t fi = 0; fi < dls.size(); ++fi) {
+      const DisplayList& dl = dls[fi];
+      std::map<std::string, std::vector<double>> cpu_r;
+      std::vector<double> cpu_tr;
+      // the frame's class state before each repetition
+      auto prime = [&]() {
+        if (a.cls == "geometry") {
+          g1.invalidate();
+        } else if (a.cls == "paint") {
+          g1.invalidate();
+          run_once(base);
+        } else {  // none: the same frame already built
+          g1.invalidate();
+          run_once(dl);
+        }
+      };
+      // CPU: set_frame, record, submit, wait, finish, one frame at a time
+      for (int r = 0; r < a.sustain; ++r) {
+        prime();
+        auto t0 = Clock::now();
+        auto f = g1.set_frame(dl, cfg);
+        double t_set = ms_since(t0);
+        if (a.cls == "paint" && f.cls != tier0n::g1::Class::Paint)
+          throw std::runtime_error("frame is not paint-only against frame 0 (class " + std::string(tier0n::g1::name(f.cls)) + ")");
+        if (a.cls == "none" && f.cls != tier0n::g1::Class::None) throw std::runtime_error("repeated frame is not class none");
+        t0 = Clock::now();
+        auto* e = dev->begin();
+        g1.record(e, f);
+        double t_rec = ms_since(t0);
+        t0 = Clock::now();
+        auto serial = dev->submit(e);
+        double t_sub = ms_since(t0);
+        dev->wait(serial);
+        t0 = Clock::now();
+        tier0n::g1::Counts c;
+        if (g1.finish(f, c)) throw std::runtime_error("g1: overflow after warming");
+        double t_fin = ms_since(t0);
+        cpu_r["pack"].push_back(f.pack_ms);
+        cpu_r["key"].push_back(f.key_ms);
+        cpu_r["upload"].push_back(f.upload_ms);
+        (void)t_set;
+        cpu_r["record"].push_back(t_rec);
+        cpu_r["submit"].push_back(t_sub);
+        cpu_r["finish"].push_back(t_fin);
+        cpu_tr.push_back(f.pack_ms + f.key_ms + f.upload_ms + t_rec + t_sub + t_fin);
+        if (r == 0) up_bytes.push_back(double(f.upload_bytes));
+      }
+      for (auto& [k, v] : cpu_r) cpu_f[k].push_back(median(v));
+      cpu_tot.push_back(median(cpu_tr));
+      // GPU: the frame's work submitted `sustain` times back to back
+      prime();
+      auto f = g1.set_frame(dl, cfg);
+      std::vector<uint64_t> serials;
+      std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
+      for (int r = 0; r < a.sustain; ++r) {
+        auto* e = dev->begin();
+        g1.record(e, f, &st[size_t(r)]);
+        serials.push_back(dev->submit(e));
+      }
+      dev->wait(serials.back());
+      std::map<std::string, std::vector<double>> g;
+      std::vector<double> tot;
+      for (int r = a.sustain / 2; r < a.sustain; ++r) {
+        auto ns = dev->timestamps(serials[size_t(r)]);
+        const auto& s = st[size_t(r)];
+        for (size_t i = 1; i < s.size(); ++i) {
+          g[s[i].first].push_back((ns[s[i].second] - ns[s[i - 1].second]) * 1e-6);
+          if (fi == 0 && r == a.sustain / 2) gpu_order.push_back(s[i].first);
+        }
+        tot.push_back(s.size() > 1 ? (ns[s.back().second] - ns[s.front().second]) * 1e-6 : 0.0);
+      }
+      tier0n::g1::Counts c;
+      if (g1.finish(f, c)) throw std::runtime_error("g1: overflow after warming");
+      for (auto& [k, v] : g) gpu_f[k].push_back(median(v));
+      gpu_tot.push_back(median(tot));
+    }
+
+    // pipelined: frames in order, cycled, batches of B, slots in flight
+    double fps = 0;
+    int npipe = a.pipelined > 0 ? a.pipelined : std::max<int>(int(dls.size()) * 4, 64);
+    {
+      g1.invalidate();
+      if (a.cls == "paint") run_once(base);
+      if (a.cls == "none") run_once(dls[0]);
+      uint32_t inflight_batches = std::max<uint32_t>(g1.slots() / uint32_t(B), 1);
+      std::vector<std::pair<uint64_t, std::vector<tier0n::g1::Frame>>> ring;
+      dev->idle();
+      auto t0 = Clock::now();
+      int sent = 0;
+      size_t next = 0;
+      auto drain_one = [&]() {
+        auto& [serial, frs] = ring.front();
+        dev->wait(serial);
+        for (auto& f : frs) {
+          tier0n::g1::Counts c;
+          if (g1.finish(f, c)) throw std::runtime_error("g1: overflow in the pipelined run");
+        }
+        ring.erase(ring.begin());
+      };
+      while (sent < npipe) {
+        if (ring.size() >= inflight_batches) drain_one();
+        int n = std::min(B, npipe - sent);
+        std::vector<tier0n::g1::Frame> frs;
+        auto* e = dev->begin();
+        for (int i = 0; i < n; ++i) {
+          const DisplayList& dl = a.cls == "none" ? dls[0] : dls[next];
+          next = (next + 1) % dls.size();
+          frs.push_back(g1.set_frame(dl, cfg));
+          g1.record(e, frs.back());
+        }
+        ring.push_back({dev->submit(e), std::move(frs)});
+        sent += n;
+      }
+      while (!ring.empty()) drain_one();
+      fps = npipe / (ms_since(t0) * 1e-3);
+    }
+
+    double load[3] = {0, 0, 0};
+    getloadavg(load, 3);
+    const char* rg = go.regime == tier0n::g1::Regime::Resident ? "resident" : "per-frame";
+    std::printf("{\"ws\":\"G1\",\"variant\":\"g1-fp64-%s\",\"regime\":\"%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
+                "\"frames\":%zu,\"batch\":%d,\"threads\":1,\"cpu_ms\":{",
+                a.cls.c_str(), rg, jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+    bool first = true;
+    double cpu_sum = 0;
+    for (auto& [k, v] : cpu_f) {
+      double m = median(v);
+      std::printf("%s\"%s\":%.4f", first ? "" : ",", k.c_str(), m);
+      first = false;
+      cpu_sum += m;
+    }
+    (void)cpu_sum;
+    std::printf("},\"cpu_total_ms\":%.4f,\"upload_bytes\":%.0f,\"upload_ms\":%.4f,\"gpu_ms\":{", median(cpu_tot),
+                median(up_bytes), median(cpu_f["upload"]));
+    first = true;
+    for (auto& k : gpu_order) {
+      std::printf("%s\"%s\":%.4f", first ? "" : ",", k.c_str(), median(gpu_f[k]));
+      first = false;
+    }
+    std::printf("},\"gpu_total_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,\"backend\":\"%s\",\"adapter\":\"%s\","
+                "\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\",\"warm_retries\":%d,"
+                "\"warm_ms\":%.1f}\n",
+                median(gpu_tot), fps, g1.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
+                jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_t);
+    std::fflush(stdout);
+  }
+  return 0;
 }
 
 }  // namespace
@@ -110,7 +459,7 @@ int main(int argc, char** argv) {
   try {
     Args a;
     if (argc < 3) {
-      std::fprintf(stderr, "usage: tier0n-g1 check FILE.pdl [--frames LIST] [--scales LIST] [--wide W] [--resolve]\n");
+      std::fprintf(stderr, "usage: tier0n-g1 check|time FILE.pdl [options] (see the head of main.cpp)\n");
       return 2;
     }
     a.cmd = argv[1];
@@ -126,9 +475,24 @@ int main(int argc, char** argv) {
       else if (s == "--wide") a.wide = std::stoi(next());
       else if (s == "--resolve") a.resolve = true;
       else if (s == "--validation") a.validation = true;
+      else if (s == "--regime") a.regime = next();
+      else if (s == "--batch") a.batch = std::stoi(next());
+      else if (s == "--repeat") a.repeat = std::stoi(next());
+      else if (s == "--shuffle") a.shuffle = std::stol(next());
+      else if (s == "--no-reuse") a.reuse = false;
+      else if (s == "--classes") a.classes = true;
+      else if (s == "--class") a.cls = next();
+      else if (s == "--slots") a.slots = std::stoi(next());
+      else if (s == "--sustain") a.sustain = std::stoi(next());
+      else if (s == "--pipelined") a.pipelined = std::stoi(next());
+      else if (s == "--workload") a.workload = next();
+      else if (s == "--commit") a.commit = next();
+      else if (s == "--token") a.token = next();
       else throw std::runtime_error("unknown option " + s);
     }
+    if (a.cls != "geometry" && a.cls != "paint" && a.cls != "none") throw std::runtime_error("--class geometry|paint|none");
     if (a.cmd == "check") return cmd_check(a);
+    if (a.cmd == "time") return cmd_time(a);
     std::fprintf(stderr, "unknown command %s\n", a.cmd.c_str());
     return 2;
   } catch (const std::exception& e) {
