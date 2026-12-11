@@ -18,3 +18,9 @@ pld_library(pld_gpu_trace SOURCES trace/trace.cpp PUBLIC_DEPS pld_gpu)
 target_compile_options(pld_gpu_trace PRIVATE ${_pld_gpu_prefix_map})
 
 add_subdirectory(tests)
+
+# What handing a graph over costs on the CPU (the M1 report's measurement); not a test.
+add_executable(pld-gpu-handover tools/pld_gpu_handover.cpp)
+target_compile_options(pld-gpu-handover PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-handover PRIVATE pld_gpu_trace)
+set_target_properties(pld-gpu-handover PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

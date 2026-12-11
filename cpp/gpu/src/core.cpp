@@ -402,6 +402,7 @@ public:
 
 class RecordingImpl final : public Recording, public std::enable_shared_from_this<RecordingImpl> {
 public:
+    ~RecordingImpl() override;
     RecordingState state() const override;
     std::string refusal() const override;
     uint32_t lists() const override { return uint32_t(lists_.size()); }
@@ -1179,6 +1180,19 @@ std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     std::lock_guard<std::recursive_mutex> l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
     return timestamps[pass];
+}
+
+// Nothing in flight holds it (a submission holds its recordings until delivered): a recording whose last handle goes
+// before it is over is dropped, so its frame's memory and the frame itself are not held forever.
+RecordingImpl::~RecordingImpl() {
+    if (!dev) return;
+    Deferred d;
+    {
+        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
+        else maybeDone(d);
+    }
+    orphan(d);
 }
 
 void RecordingImpl::drop() {

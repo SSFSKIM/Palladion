@@ -577,7 +577,7 @@ public:
     // Abandons the recording before its last segment is submitted: nothing more of it is submitted, and what it had not
     // submitted never had a serial. Its pins, slots and surfaces, and its hold on the frame's stream regions, are
     // released when its last submitted segment completes, since that segment still reads and writes them, and at once
-    // only when it had submitted none.
+    // only when it had submitted none. A recording whose last handle is released before it is over is dropped.
     virtual void drop() = 0;
 };
 

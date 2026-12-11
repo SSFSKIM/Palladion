@@ -1076,6 +1076,28 @@ TEST(Release, WhatARecordingHoldsGoesAtItsLastSubmittedSegmentsCompletion) {
     }
 }
 
+TEST(Release, ARecordingWhoseLastHandleGoesIsDropped) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    Builder b;
+    b.compute({{b.scratch(1 * KiB, 1), W, kStageCompute}});
+    bool done = false;
+    {
+        auto r = f.record(frame, b.build());
+        r->onDone([&](const Completion& c) { done = c.outcome == Outcome::Failed; });
+        EXPECT_EQ(frame->used(), 1 * KiB);
+    }
+    EXPECT_EQ(frame->used(), 0u) << "its memory went back to the frame";
+    // Its hook runs by the device's next call at the latest (a destructor may run where no callback may).
+    auto again = f.record(frame, b.build());
+    EXPECT_TRUE(done);
+    // A frame released with such a recording finishes, and its reservation returns to the budget.
+    again.reset();
+    const uint64_t before = f.d().frameBudget().used();
+    frame->release();
+    EXPECT_LT(f.d().frameBudget().used(), before);
+}
+
 TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {
     Fixture f;
     auto frame = f.admit(8 * KiB);
