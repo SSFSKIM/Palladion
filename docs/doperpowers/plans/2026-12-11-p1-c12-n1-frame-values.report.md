@@ -140,14 +140,14 @@ All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
 
 | Proof | Command (on `palladion-cpu`) | Result |
 |---|---|---|
-| Same draws, kit corpus: 16 fixtures and the 9 read packages, each in all ten modes over every frame and two past the end (corpus below) | `ctest --preset release -R pld_scene` (self-check on) | 3 of 3 passed (`pld_scene_corpus_test` 25 of 25 in 5.5 s, `pld_scene_test`, `pld_scene_key_contract_test`); no warning from `cpp/scene/` |
+| Same draws, kit corpus: 17 fixtures and the 9 read packages, each in all ten modes over every frame and two past the end (corpus below) | `ctest --preset release -R pld_scene` (self-check on) | 3 of 3 passed (`pld_scene_corpus_test` 26 of 26 in 6.8 s, `pld_scene_test`, `pld_scene_key_contract_test`); no warning from `cpp/scene/` |
 | Same draws, `D9` packages at 1 and 8 steps in order, self-check on | `PALLADION_SELF_CHECK=1 pld-scene verify <pkg> --steps {1,8}` | every package, including `W-math` at 1 step: differing 0, refused one side 0, split 0, merged 0 (`W-math` at 8 steps under the self-check: below) |
 | Same draws, `--all-modes` over every `D9` package | `PALLADION_SELF_CHECK=1 pld-scene verify <pkg> --all-modes` on the 12 packages other than `W-math`; on `W-math`, all 2,820 frames with the self-check off (the comparison is the oracle) and frames 0 to 239 with it on | 140 of 140 runs (14 package runs × 10 modes): differing 0, refused one side 0, split 0, merged 0; every run exited 0. The packages are both glyph tilings at both sizes, `static_paths` 10⁴, `W-math`, both `read_leaf` packages and the five examples |
 | Keys: the five snapshot cases and ten built from packages (a hold; a beat shifted by whole frames; a frame inserted and deleted; a solve change through a cue; a colour; a position; a late animation on a constant node; ranks renumbered without reordering; a constant plot made to read a tracker that moves late; one digest resident and with every step varying), each judged at 1 and 8 steps: the frames with a key new to the base are the same under `sections_digest` as under `ir::frame_key`, and equal digests are equal production keys both ways | `pld_scene_key_contract_test` | 15 of 15 passed |
 | Reads: (a) to (f) ported, (g) and (h) added, each in both directions within frames at 2 and 8 steps and between consecutive frames; each package also in all ten modes | `pld_scene_corpus_test`, `SceneReads.*` | passed |
 | The copy counter: over a run of frames with one varying step, a worker's copies equal the shutter steps it needs (1, 2, 8) | `SceneReads.AWorkerCopiesTheSceneOncePerShutterStep` | passed |
 | The tests can fail: with reads not followed in `varies.cpp`, the self-check aborts on the first stale scene ("frame 41 … node 2: property 0") and `verify` counts 21 to 47 differing frames per mode. With the layout pose and travel of a read in a frame not followed, (h) counts 47 differing frames per mode. Both mutations were reverted | the corpus test's `SceneReads` cases, by hand | caught |
-| Sanitize build | `ctest --test-dir build/sanitize -R pld_scene` | 3 of 3 passed (address and undefined-behaviour sanitizers, which abort on a finding; the self-check is always on there). The only warnings in the build are `cpp/eval/src/bake.cpp`'s `-Wmissing-field-initializers`, which predate this work |
+| Sanitize build | `ctest --test-dir build/sanitize -R pld_scene` | 3 of 3 passed (the corpus in 55 s) (address and undefined-behaviour sanitizers, which abort on a finding; the self-check is always on there). The only warnings in the build are `cpp/eval/src/bake.cpp`'s `-Wmissing-field-initializers`, which predate this work |
 | `N3`'s two additions | `SceneSteps.*`; the golden test over the moved encoder | passed |
 
 **The corpus** (`tests/corpus_test.cpp`, `tests/reads_test.cpp`, built with `cpp/eval/tests/`'s kit and included from where it is):
@@ -165,7 +165,8 @@ All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
 - visibility, blinking and inherited, and inherited opacity;
 - a spring, two zero-length steps at one instant, and a released clip;
 - runtime inputs at their defaults and set;
-- frames refused for an unresolved plot and for a non-finite scale.
+- frames refused for an unresolved plot and for a non-finite scale;
+- a constant plot that never resolves, its records resident (flagged at open and refused at every frame with the snapshot's message at each shutter step's time), alone and beside a moving node.
 
 ### Carried from trunk
 

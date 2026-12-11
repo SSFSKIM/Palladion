@@ -374,5 +374,33 @@ TEST(SceneCorpus, RefusedFrames) {
   EXPECT_GT(results[0].refused_both, 0u);
 }
 
+TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
+  // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
+  // every frame that draws it is refused with the snapshot's message at each shutter step's time;
+  // alone (the whole overlay resident), and beside a node that moves (its records resident).
+  for (bool moving : {false, true}) {
+    Package s;
+    const double f = std::ldexp(std::numbers::pi, 20);
+    const E t = s.b.param(0);
+    styled(s, s.curve(0, t, sin(t * f), 0, 1), 0.02, 0);
+    if (moving) {
+      const auto m = s.path(0, unit_square());
+      styled(s, m);
+      s.tween(m, P::Translation, s.frames(4), constant({0, 0, 0}), constant({1, 0, 0}));
+    }
+    s.t().root = s.frames(6);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(moving ? "unresolved-beside-a-move" : "unresolved-alone", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, results[0].frames);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    EXPECT_EQ(o->counts().varying_nodes, moving ? 1u : 0u);  // the plot is resident: it draws nothing, flagged
+    EXPECT_EQ(o->counts().overlay_resident, !moving);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::scene::test
