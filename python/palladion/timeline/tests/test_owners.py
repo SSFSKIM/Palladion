@@ -2677,6 +2677,7 @@ def _compiled_as_in_manim(case, tmp_path, fps: int = 30) -> int:
                 "members": {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}}
         if case.get("copies"):
             want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
+        want = {k: v for k, v in want.items() if k != "made"}  # TransformMatchingShapes' groups: the replay's
         assert seen == want, (case["name"], play.item, seen, want)
     return len(steps)
 
@@ -2850,8 +2851,8 @@ def test_a_reversed_write_stops_the_model_only_where_a_replace_comes_between_its
     spared = ["unwrite_first", "unwrite_alone", "unwrite_kept", "unwrite_unreversed", "unwrite_unshared"]
     first = _record("unwrite_first")
     assert [a["a"] for a in first["steps"][1][1]] == ["Unwrite", "ReplacementTransform"] and \
-        {k: v for k, v in first.items() if k not in ("name", "steps", "after")} == \
-        {k: v for k, v in stop.items() if k not in ("name", "steps", "after")}  # the nearest neighbour: the order alone
+        {k: v for k, v in first.items() if k not in ("name", "steps", "after", "start")} == \
+        {k: v for k, v in stop.items() if k not in ("name", "steps", "after", "start")}  # the order alone
     for name in spared:
         Replay(_record(name)).run(guard=True)
         _compiled_as_in_manim(_record(name), tmp_path, fps=60)

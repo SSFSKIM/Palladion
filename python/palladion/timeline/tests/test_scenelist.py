@@ -114,18 +114,38 @@ class Replay:
             self.recorded.append(label)
         return anim
 
-    def state(self) -> dict:
+    def state(self, made=()) -> dict:
+        """The model's lists and recorded groups' members now; `made`, the labels of
+        TransformMatchingShapes' groups whose members the record holds (its `made`)."""
         for anim in self.matching:
             for sg in anim._shape_groups:
-                self.names[id(sg)] = sg.label
+                self._name(sg.label, sg)
         n = lambda xs: [self.names.get(id(x), repr(x)) for x in xs]  # noqa: E731
-        return {"mobjects": n(self.scene.mobjects), "foreground": n(self.scene.foreground_mobjects),
-                "members": {g: n(self.scene.submobjects(self.objs[g])) for g in self.recorded}}
+        out = {"mobjects": n(self.scene.mobjects), "foreground": n(self.scene.foreground_mobjects),
+               "members": {g: n(self.scene.submobjects(self.objs[g])) for g in self.recorded}}
+        if made:
+            out["made"] = {g: n(self.scene.submobjects(self.objs[g])) if g in self.objs else None for g in made}
+        return out
+
+    def compared(self, want: dict, got_of, inverted=frozenset()) -> tuple:
+        """`want`, a recorded state, against the model's (`got_of(made)`): the faded copies
+        Manim's alignment pads member lists with ("?") left out, as the model adds none
+        (`copies` cases, after a play, and every start); the member lists of `inverted`
+        (the groups a reversed `Write` holds inverted while it plays, which the model
+        does not invert: `scenelist.ReversedWrite`) read in their order again."""
+        made = tuple(want.get("made", ()))
+        got = got_of(made)
+        for key in ("members", "made"):
+            if key in want:
+                want = {**want, key: {g: [x for x in m if x != "?"][::-1 if g in inverted else 1]
+                                      for g, m in want[key].items()}}
+        return got, want
 
     def run(self, guard: bool = False) -> int:
         """Replays the case, comparing after every play; returns the number of plays.
         `guard`: as the compile runs the model (`SL.run`'s)."""
         after = iter(self.case["after"])
+        starts = iter(self.case.get("start", ()))
         plays = 0
         for step, arg in self.case["steps"]:
             if step == "add":
@@ -145,15 +165,55 @@ class Replay:
                     want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
                 plays += 1
                 play = SL.Play(*(self.build(a) for a in arg))
+                begun = self._starts(next(starts, None))
                 if "raises" in want:
-                    with pytest.raises(SL.ManimRaises, match=want["raises"]):
+                    with begun, pytest.raises(SL.ManimRaises, match=want["raises"]):
                         SL.run(self.scene, play, guard=guard)
+                    begun.check(self.case["name"], plays)
                     return plays
-                [res] = SL.run(self.scene, play, guard=guard)
-                got = self.state()
+                with begun:
+                    [res] = SL.run(self.scene, play, guard=guard)
+                begun.check(self.case["name"], plays)
+                got = self.state(tuple(want.get("made", ())))
+                if "made" in want:
+                    got, want = self.compared(want, lambda made, got=got: got)
                 assert got == want, f"{self.case['name']}, play {plays}: {arg}"
                 assert [id(x) for x in res.mobjects] == [id(x) for x in self.scene.mobjects]
         return plays
+
+    def _starts(self, want):
+        """A context in which the model's state at the play's begin (after its adds, every
+        set-up and begin) is taken, to `check` against the record's `start` (`want`; none,
+        nothing)."""
+        replay = self
+
+        class Begun:
+            got = None
+
+            def __enter__(self):
+                self.real = SL._apply
+
+                def apply(ev, scene, plans, fps):
+                    self.real(ev, scene, plans, fps)
+                    if ev.kind == "begin" and want is not None:
+                        inverted = {replay.names.get(id(x)) for a in SL._all_animations(ev.play.animations)
+                                    if isinstance(a, SL.ReversedWrite) for x in scene.get_family(a.mobject)}
+                        self.got = replay.compared(want, replay.state, inverted)
+
+                SL._apply = apply
+                return self
+
+            def __exit__(self, *exc):
+                SL._apply = self.real
+                return False
+
+            def check(self, name, play):
+                if want is not None:
+                    assert self.got is not None, f"{name}, play {play}: the model did not begin the play"
+                    got, w = self.got
+                    assert got == w, f"{name}, play {play}'s start"
+
+        return Begun()
 
 
 @pytest.mark.parametrize("name", ROWS)
