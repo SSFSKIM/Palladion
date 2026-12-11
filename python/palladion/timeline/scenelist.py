@@ -46,7 +46,8 @@ anchor, the same fixed length) are one play, in authored order; leaves that end 
 are plays of their own, each cleaned up at its own end (a named difference from Manim,
 which cleans up every animation of a play at the play's end). For the model's verdicts
 (`scene_adds`), an `Add` of no length standing alone in a `Sequential` is Manim's
-`Scene.add` between plays (`SceneAdd`), not an `Add` play.
+`Scene.add` between plays (`SceneAdd`), not an `Add` play, and V5's `Remove` is
+`Scene.remove` between plays (`SceneRemove`).
 
 **Order.** What the tree orders is applied in that order. The children of a `Par` start
 at one instant, their first set-ups in authored order; past that, two branches are
@@ -573,6 +574,33 @@ class SceneAdd(Add):
             raise Unmodelled("an Add of no length between plays adds a Group: Manim's `self.add` of its members "
                              "or of the group itself, which the model cannot tell apart")
         scene.add(self.mobject)
+
+
+class SceneRemove(Animation):
+    """Manim's `Scene.remove(*mobjects)` between plays (`self.remove`, no play): what the
+    SDK's `Remove` means (V5's, `palladion.animation.remove`, which stands only between
+    two children of the root `Sequential`). `Scene.remove` restructures both lists by
+    identity (`extract_families=False`): a subject is taken off where it is an entry or
+    held under one, which splits a listed group holding it into its other members, and
+    a subject not on the lists changes nothing. The model gives it a play of its own
+    (`from_timeline`, `scene_adds`) whose begin is that `Scene.remove` alone of the
+    subjects as given (`_subjects_given`; without that record, a stop; an empty record,
+    V5's `Remove` of the camera's frame alone, which it leaves out, changes nothing): an
+    introducer to the play, so the play's own adds skip it, and its clean-up does nothing.
+    Only the lists follow Manim; what is drawn is presence's."""
+
+    def __init__(self, mobject, *, item=None, label=None):
+        super().__init__(mobject, run_time=0.0, introducer=True, item=item, label=label)
+
+    def _setup_scene(self, scene: SceneList) -> None:
+        given = getattr(self.item, "_subjects_given", None)
+        if given is None:
+            raise Unmodelled("a Remove between plays that does not keep its subjects as given")
+        if given:
+            scene.remove(*given)
+
+    def clean_up_from_scene(self, scene, remover: bool = False) -> None:
+        pass
 
 
 class Transform(Animation):
@@ -1909,7 +1937,7 @@ def _cleaned(a, remover: bool) -> list:
     """The handles `a`'s clean-up passes to `add`, `remove` or `replace`."""
     if isinstance(a, ChangeSpeed):
         return _cleaned(a.animations[0], False)
-    if isinstance(a, (Wait, Add)):
+    if isinstance(a, (Wait, Add, SceneRemove)):
         return []
     if isinstance(a, TransformMatchingShapes):
         return list(a._handles())
@@ -1947,7 +1975,7 @@ def _sets_up(a) -> bool:
 def _cleans_up(a, remover: bool) -> bool:
     if isinstance(a, ChangeSpeed):  # its held animation's clean-up, which a group's `remover` does not reach
         return _cleans_up(a.animations[0], False)
-    if isinstance(a, (Wait, Add)):
+    if isinstance(a, (Wait, Add, SceneRemove)):
         return False
     if isinstance(a, (FadeTransform, TransformMatchingShapes)):
         return True
@@ -2225,6 +2253,21 @@ def _between(item) -> bool:
         item._at is None and item._until is None
 
 
+def _scene_remove(item) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.remove` between plays
+    (`SceneRemove`): V5's `Remove` itself (`palladion.animation.remove`, absent before it
+    lands), with no stand-in."""
+    from .animation import played
+
+    if type(item).__name__ != "Remove":
+        return False
+    try:
+        from palladion.animation.remove import Remove as SdkRemove
+    except ImportError:
+        return False
+    return type(item) is SdkRemove and played(item) is item
+
+
 def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None,
                   scene_adds: bool = False):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
@@ -2235,8 +2278,10 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     `animation_of`'s. `scene_adds` (the model's verdicts, `listpresence`): an `Add` of no
     length standing alone as a child of a `Sequential` is Manim's `Scene.add` between plays
     (`SceneAdd`, a play of its own); an `Add` with a run time, or beside other animations
-    in a play, is Manim's `Add` animation (`Add`) either way. Off (the owners' table on the
-    default path, as the base had it), every `Add` is Manim's `Add`."""
+    in a play, is Manim's `Add` animation (`Add`) either way; V5's `Remove` there is Manim's
+    `Scene.remove` between plays (`SceneRemove`). Off (the owners' table on the default
+    path, as the base had it), every `Add` is Manim's `Add`, and a `Remove` is played as
+    `animation_of` gives it."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2247,7 +2292,9 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     path = _path and _plain(item)
     if isinstance(item, Sequential):
         kids = [Play(SceneAdd(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
-                if scene_adds and _between(c) else from_timeline(c, frame, path, _targets, classify, scene_adds)
+                if scene_adds and _between(c) else
+                Play(SceneRemove(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
+                if scene_adds and _scene_remove(c) else from_timeline(c, frame, path, _targets, classify, scene_adds)
                 for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None

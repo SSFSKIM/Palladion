@@ -493,7 +493,10 @@ def table() -> dict:
     form the model plays the class in, each admitted by its own recorded case: `Add` with
     a run time, or beside other animations in a play, is Manim's `Add` animation
     (`SL.Add`, `animation_of`'s); `Add` of no length standing alone in a `Sequential` is
-    Manim's `Scene.add` between plays (`SL.SceneAdd`, `scenelist.from_timeline`'s)."""
+    Manim's `Scene.add` between plays (`SL.SceneAdd`, `scenelist.from_timeline`'s). V5's
+    `Remove` (`palladion.animation.remove`, a row only where it is importable) is Manim's
+    `Scene.remove` between plays (`SL.SceneRemove`, `from_timeline`'s alone): its lists
+    follow Manim, what it draws is presence's (a named difference)."""
     global _TABLE
     if _TABLE is None:
         from palladion.animation.add import Add
@@ -519,6 +522,12 @@ def table() -> dict:
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
             AnimationBuilder: SL.Animation, Add: (SL.Add, SL.SceneAdd),
         }
+        try:  # V5's, which may land before or after this table
+            from palladion.animation.remove import Remove
+        except ImportError:
+            pass
+        else:
+            _TABLE[Remove] = SL.SceneRemove
     return _TABLE
 
 
@@ -546,6 +555,9 @@ def _unported(item) -> str | None:
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
             return f"{name} declares its own {decl}"
+    if row is SL.SceneRemove:  # played only as `from_timeline` places it (`scene_adds`), never `animation_of`'s
+        return None if getattr(it, "_subjects_given", None) is not None else \
+            f"{name} does not keep its subjects as given"
     if isinstance(it, AnimationGroup):
         # its row's model class is `animation_of`'s branch by name (an empty group plays
         # `EmptyGroup`, at whose begin the model stops, as Manim raises)

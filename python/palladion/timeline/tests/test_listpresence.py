@@ -172,7 +172,7 @@ def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
     assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
 
 
-def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path) -> None:
+def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path, remove_class) -> None:
     """The table's admission: for each row, a recorded case of the differential against
     the pinned release (the scene-list, owners, lagged, padding, ported and rows records) whose
     SDK script plays that exact class, played as the row's model class, and whose
@@ -180,7 +180,8 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     (`test_owners._compiled_as_in_manim`). A row of several model classes (one per form)
     needs a case for each: the model class an item is played as is `animation_of`'s, or the
     one the model's verdicts play it as in its place in the tree (`from_timeline`'s, with
-    `scene_adds`: `SL.SceneAdd`)."""
+    `scene_adds`: `SL.SceneAdd`, `SL.SceneRemove`). V5's `Remove` is a row only where it
+    imports: here it, or the tests' stand-in in its place (`remove_standin`)."""
     from palladion.timeline import scenelist as SL
     from palladion.timeline.animation import played
 
@@ -412,6 +413,56 @@ def test_an_add_of_no_length_between_plays_adds_its_subjects_as_given(tmp_path, 
     sl = SL.SceneList([a])
     SL.SceneAdd(g, item=Add(g))._setup_scene(sl)
     assert [id(x) for x in sl.mobjects] == [id(g)]  # `self.add(group)`: `a` taken out of the lists, the group appended
+
+
+def _remove_scene(Remove, given=None):
+    """`g(a, b)` listed, a play, then `Remove(a)` between plays (`given` replacing the
+    subjects it keeps as given), a play."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    g = P.VGroup(a, b)
+    s.add(g)
+    rm = Remove(a)
+    if given is not None:
+        rm._subjects_given = given
+    s.timeline = TL.Sequential(P.Indicate(g), rm, P.Indicate(b))
+    return s, g, a, b, rm
+
+
+def test_a_remove_between_plays_is_scene_remove(monkeypatch, remove_class) -> None:
+    """V5's `Remove` between plays is Manim's `Scene.remove` (`SL.SceneRemove`): with
+    `g(a, b)` listed, `Remove(a)` splits `g` and leaves `b` on the lists; `on_lists` reads
+    `g` and `a` off at the Remove's begin and `b` on throughout (V5's joint test's read)."""
+    from palladion.timeline import scenelist as SL
+
+    from .test_on_lists import Edge, _lists
+
+    s, g, a, b, rm = _remove_scene(remove_class)
+    plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True).children
+    assert type(plays[1].animations[0]) is SL.SceneRemove
+    assert _stop_of(s) is None
+    s, g, a, b, rm = _remove_scene(remove_class)
+    on_g, on_a, on_b = _lists(monkeypatch, s, g, a, b)
+    assert on_g.stop is None and [sp.off for sp in on_g.spans] == [Edge(rm, rm, "begin")]
+    assert [sp.off for sp in on_a.spans] == [Edge(rm, rm, "begin")]
+    assert [sp.off for sp in on_b.spans] == [None]
+
+
+def test_a_remove_of_nothing_changes_nothing_and_one_without_its_subjects_is_a_stop(remove_class) -> None:
+    """An empty record (V5 leaves a camera frame out of `_subjects_given`) is a `Scene.remove`
+    of nothing; no record at all is a stop."""
+    from palladion.timeline import scenelist as SL
+
+    s, *_ = _remove_scene(remove_class, ())
+    assert _stop_of(s) is None
+    _, g, a, b, rm = _remove_scene(remove_class)
+    lists = SL.SceneList([g])
+    SL.SceneRemove(a, item=rm)._setup_scene(lists)
+    assert lists.mobjects == [b]
+    rm.__dict__.pop("_subjects_given")
+    assert (LP._unported(rm) or "").startswith("Remove does not keep its subjects as given")
+    with pytest.raises(SL.Unmodelled, match="does not keep its subjects as given"):
+        SL.SceneRemove(a, item=rm)._setup_scene(SL.SceneList([g]))
 
 
 class _Between(TL.Animation):

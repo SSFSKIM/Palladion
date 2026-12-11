@@ -19,7 +19,11 @@ play, then a `lists` step that records the lists it leaves), which the SDK write
 `Add` of no length standing alone in its `Sequential` (Manim cannot play one: its only
 meaning is `self.add`), of an absent object, of one already on (moved to the end), of a
 listed group's member (the group split), of an owner of a listed object, and with a
-foreground. `removed` holds `Scene.remove` before the timeline (a `lists` step
+foreground; and `Scene.remove` between plays (a `remove` step after a play, then a
+`lists` step), which the SDK writes as V5's `Remove`, of a listed object, of a listed
+group's member (the group split), of an object not on the lists (nothing changes), of a
+listed owner and of an owner not listed whose member is, of several, and of a foreground
+object and beside one. `removed` holds `Scene.remove` before the timeline (a `lists` step
 records what it leaves, then one `Wait`): of a group not listed whose member is (nothing
 changes), of a listed group's member, of a group not listed holding a listed group's
 member, and of an owner's member (Manim dissolves the owner, the SDK keeps it whole: a
@@ -191,6 +195,49 @@ def between_cases() -> list[dict]:
     ]
 
 
+def removal(names, *, then) -> list:
+    """`Scene.remove(*names)` between plays, the lists it leaves recorded, then the plays `then`."""
+    return [["remove", list(names)], ["lists", []], *(["play", [x]] for x in then)]
+
+
+def remove_cases() -> list[dict]:
+    q = {"a": "Indicate", "m": "q", "label": "a1"}
+    end = fade("FadeOut", ["r", "q", "t"], "a3")
+    h = G + [["h", ["p"]]]
+
+    def at(m):
+        return {"a": "Indicate", "m": m, "label": "a1"}
+
+    return [
+        # C3's acceptance cases: a group not listed holding a listed object, alone or a listed group's
+        # member, takes nothing off (a remover play would); a listed group's member splits the group
+        case("remove_wrapper_alone", [["add", ["p"]], ["play", [at("p")]],
+                                      *removal(["h"], then=[rt("p", "t", "a2"), fade("FadeOut", "t", "a3")])],
+             groups=h),
+        case("remove_wrapper_of_member", [["add", ["g"]], ["play", [at("g")]],
+                                          *removal(["h"], then=[rt("p", "t", "a2"), fade("FadeOut", "g", "a3")])],
+             groups=h),
+        case("remove_member_alone", [["add", ["g"]], ["play", [at("g")]],
+                                     *removal(["p"], then=[rt("r", "t", "a2"), fade("FadeOut", "t", "a3")])]),
+        case("remove_listed", [["add", ["p", "q", "r"]], ["play", [q]],
+                               *removal(["p"], then=[rt("r", "t", "a2"), fade("FadeOut", ["q", "t"], "a3")])]),
+        case("remove_member", [["add", ["g", "q"]], ["play", [q]],
+                               *removal(["p"], then=[rt("r", "t", "a2"), fade("FadeOut", ["q", "t"], "a3")])]),
+        case("remove_absent", [["add", ["g", "q"]], ["play", [q]],
+                               *removal(["u"], then=[rt("p", "t", "a2"), fade("FadeOut", ["g", "q"], "a3")])]),
+        case("remove_owner", [["add", ["g", "q"]], ["play", [q]],
+                              *removal(["g"], then=[rt("q", "t", "a2"), fade("FadeOut", "t", "a3")])]),
+        case("remove_owner_unlisted", [["add", ["p", "q"]], ["play", [q]],
+                                       *removal(["g"], then=[rt("p", "t", "a2"), fade("FadeOut", ["q", "t"], "a3")])]),
+        case("remove_several", [["add", ["g", "q", "u"]], ["play", [q]],
+                                *removal(["p", "u"], then=[rt("r", "t", "a2"), fade("FadeOut", ["q", "t"], "a3")])]),
+        case("remove_foreground", [["add", ["g"]], ["add_foreground", ["q"]], ["play", [q]],
+                                   *removal(["q"], then=[rt("p", "t", "a2"), fade("FadeOut", "g", "a3")])]),
+        case("remove_beside_foreground", [["add", ["g"]], ["add_foreground", ["q"]], ["play", [q]],
+                                          *removal(["p"], then=[rt("r", "t", "a2"), end])]),
+    ]
+
+
 def removed_cases() -> list[dict]:
     """`Scene.remove` before the timeline (C3's four cases and an owner's)."""
     h = G + [["h", ["p"]]]
@@ -232,7 +279,7 @@ def main() -> None:
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     gen.require_hash_seed()
-    cases, zero, several = animate_cases() + add_cases() + between_cases(), zero_cases(), \
+    cases, zero, several = animate_cases() + add_cases() + between_cases() + remove_cases(), zero_cases(), \
         several_cases()
     removed = removed_cases()
     for c in cases + zero + several + removed:

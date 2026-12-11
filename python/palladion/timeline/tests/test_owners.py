@@ -2444,15 +2444,16 @@ ANIMS = {"FadeIn": FadeIn, "FadeOut": FadeOut, "Indicate": Indicate, "Wait": Wai
 def _writable(case) -> bool:
     """A recorded timeline the SDK can write: its adds before its first play (a scene's
     `add` is frame 0's here), or after a play where the record reads the lists right after
-    (an `add` step then a `lists` step: `Scene.add` between plays, which the SDK writes as
-    an `Add` of no length standing alone, `Script`), and no `Transform` (refused here) or
-    replacement with its flag set off."""
+    (an `add` or `remove` step then a `lists` step: `Scene.add` or `Scene.remove` between
+    plays, which the SDK writes as an `Add` of no length standing alone or as V5's
+    `Remove`, `Script`), and no `Transform` (refused here) or replacement with its flag set
+    off."""
     steps = case["steps"]
     first = next((i for i, (s, _) in enumerate(steps) if s == "play"), len(steps))
     for i in range(first, len(steps)):
         step = steps[i][0]
-        if step == "add" and i + 1 < len(steps) and steps[i + 1][0] == "lists" or \
-                step == "lists" and steps[i - 1][0] == "add" or step == "play":
+        if step in ("add", "remove") and i + 1 < len(steps) and steps[i + 1][0] == "lists" or \
+                step == "lists" and steps[i - 1][0] in ("add", "remove") or step == "play":
             continue
         return False
 
@@ -2481,6 +2482,9 @@ class Script:
             lines += ["import palladion.rate as R", "from palladion.animation import ChangeSpeed, "
                       "ShowSubmobjectsOneByOne, Unwrite, Write",
                       "from palladion.morph import ClockwiseTransform, CounterclockwiseTransform"]
+        if any(st == "remove" and k > next((i for i, (x, _) in enumerate(c["steps"]) if x == "play"), k)
+               for k, (st, _) in enumerate(c["steps"])):  # V5's, or the tests' stand-in (`remove_standin`)
+            lines.append("from palladion.animation.remove import Remove")
         lines.append(f"s = TL.Scene(fps={self.fps})")
         for n, cls in c["leaves"].items():
             lines.append(f"{n} = {cls}()")
@@ -2491,12 +2495,12 @@ class Script:
         plays = []
         opened = next((i for i, (s, _) in enumerate(c["steps"]) if s == "play"), len(c["steps"]))
         for k, (step, arg) in enumerate(c["steps"]):
-            if step == "lists":  # the record's read of the lists after `Scene.add` between plays
+            if step == "lists":  # the record's read of the lists after `Scene.add` or `Scene.remove` between plays
                 continue
-            if step == "add" and k > opened:  # `Scene.add` between plays: an `Add` of no length standing alone
-                lines.append(f"i_add{k} = Add({', '.join(arg)})")
-                at_line[len(lines)] = f"add{k}"
-                plays.append(f"i_add{k}")
+            if step in ("add", "remove") and k > opened:  # between plays: an `Add` of no length, V5's `Remove`
+                lines.append(f"i_{step}{k} = {step.capitalize()}({', '.join(arg)})")
+                at_line[len(lines)] = f"{step}{k}"
+                plays.append(f"i_{step}{k}")
             elif step == "add":
                 lines.append(f"s.add({', '.join(arg)})")
             elif step == "add_foreground":
@@ -2944,7 +2948,7 @@ def test_the_ported_kinds_leave_manims_lists_in_the_replay_and_the_compile(tmp_p
     assert len(PORTED["cases"]) >= 220 and plays >= 650 and compiled >= 500, (plays, compiled)
 
 
-def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path):
+def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path, remove_class):
     """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`) and
     `Add` where their list effects show: on an object not yet on the scene, a group's
     member listed or not, an object already on, several at once, beside another animation
@@ -2953,10 +2957,16 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
     between plays (an `add` step after a play, its lists recorded), which the SDK writes as
     an `Add` of no length standing alone and the model's verdicts play as `SL.SceneAdd`:
     of an absent object, one already on, a listed group's member, an owner, with a
-    foreground, twice in a row. The model, guards on and off, leaves the pinned Manim's
-    lists and members at every play's start and after every play (and the lists after each
-    `Scene.add`) in the replay of each, and guards on in the compile of each (the SDK writes
-    every one as one play per Manim play, and one per `Scene.add`)."""
+    foreground, twice in a row; and `Scene.remove` between plays, which the SDK writes as
+    V5's `Remove` (or the tests' stand-in, `remove_standin`) and the verdicts play as
+    `SL.SceneRemove`: C3's acceptance cases (a group not listed holding a listed object,
+    alone or a listed group's member: nothing comes off; a listed group's member: the group
+    split), a listed object, an object not on the lists, a listed owner and one not listed,
+    several, a foreground object and beside one. The model, guards on and off, leaves the
+    pinned Manim's lists and members at every play's start and after every play (and the
+    lists after each `Scene.add` and `Scene.remove`) in the replay of each, and guards on in
+    the compile of each (the SDK writes every one as one play per Manim play, and one per
+    `Scene.add` and `Scene.remove`)."""
     from palladion.timeline.tests.test_scenelist import Replay
 
     plays = compiled = adds = 0
@@ -2970,7 +2980,8 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
         adds += sum(st == "lists" for st, _ in case["steps"])
     assert kinds >= {"animate", "Add", "AnimationGroup", "LaggedStart", "Succession", "FadeOut",
                      "ReplacementTransform"}, kinds
-    assert len(ROWS["cases"]) >= 34 and adds >= 7 and compiled == plays + adds >= 86 + 7 + 18, (plays, adds, compiled)
+    assert sum(st == "remove" for c in ROWS["cases"] for st, _ in c["steps"]) >= 11
+    assert len(ROWS["cases"]) >= 45 and adds >= 18 and compiled == plays + adds >= 137 + 18, (plays, adds, compiled)
 
 
 @pytest.mark.parametrize("name", [c["name"] for c in ROWS["removed"]])
