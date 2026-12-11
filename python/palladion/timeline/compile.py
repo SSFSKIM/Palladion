@@ -794,6 +794,89 @@ class Compiler(PresenceMixin):
             spans = self.__dict__["_suspender_spans"] = dict(self._suspending())
         return [(a, spans[id(a)][1]) for a in self._suspenders(node)]
 
+    def on_lists(self, handle) -> listpresence.OnLists:
+        """Where Manim's scene list holds `handle`, as the scene-list model plays the timeline
+        (C3 AD17's model, `listpresence.entries`): each `Span(on, off)` over which the handle
+        is in the family of the list's entries (Manim's `get_mobject_family_members`, the
+        objects whose updaters Manim calls), each end an `Edge(child, item, at)`. It
+        comes on at a play's "begin" (after the play's own additions: its introducers, an
+        absent animated object's add), a `Succession` member's "setup" mid-play, a play's
+        "end" (a replacement's target), or the root's "begin" for a handle listed before
+        the timeline; it goes off at a play's "end" (the item whose clean-up it is: a
+        remover's play, a `Succession`'s or a lagged group's play for a member, Manim
+        cleaning members up at the group's end), where a replace edits it out of a listed
+        owner among them. `off` None: to the scene's end. Asked from `Animation._plan` on.
+
+        Where the model stops (`stop`, a `listpresence.ModelStops` whose `fact` is the stop
+        as a clause), the spans are right up to the stop and nothing after it is known: a
+        span open at the stop ends `STOPPED`. The model is run for this at the first ask,
+        from authored handles and flags; `presence` runs it again as before, and every
+        answer given here is checked against that run (`_check_on_lists`), an internal
+        error where they part, until the lens's contract 6 (the model never sees planning)
+        makes the second run unneeded. The lens's `at` does not subsume it: `at` answers
+        which nodes a handle stands for, this when Manim's lists hold the authored handle;
+        a read needing both calls both."""
+        if "leaves" not in self.__dict__:
+            raise RuntimeError("internal: on_lists is asked before the timeline's intervals are made (ask it from "
+                               "Animation._plan on)")
+        run = self.__dict__.get("_on_lists_run")
+        if run is None:
+            from . import listpresence as LP
+
+            run = self.__dict__["_on_lists_run"] = LP.entries(self)
+        got = self._on_lists_of(run, handle)
+        self.__dict__.setdefault("_on_lists_asked", {})[id(handle)] = (handle, got)
+        return got
+
+    def _on_lists_of(self, run, handle):
+        """`on_lists`' answer for `handle` from one run of the model (`listpresence.entries`)."""
+        from . import listpresence as LP
+
+        verdicts, spans = run
+
+        def entry(where):
+            item, edge = where
+            return LP.Edge(self._root_child(item), item, edge)
+
+        stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
+        out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
+                    for on, off in spans.get(id(handle), ()))
+        return LP.OnLists(out, stop)
+
+    def _root_child(self, item: Item) -> Item:
+        """The child of the timeline's root `Sequential` that holds `item` (the root's first
+        child for the root itself); the root where it is not a `Sequential`."""
+        root = self.root_item
+        if not isinstance(played(root), Sequential):
+            return root
+        if item is root:
+            return played(root).items[0]
+        top = {id(root), id(played(root))}
+        x = item
+        while True:
+            place = self.places.get(id(x))
+            if place is None or place.parent is None or id(place.parent) in top:
+                return x
+            x = place.parent
+
+    def _check_on_lists(self, run) -> None:
+        """Every answer `on_lists` gave, against the same read on `presence`'s run of the
+        model: an internal error naming the handle where they part (a stop's place
+        included)."""
+        def same(x, y) -> bool:
+            if x is None or y is None or not isinstance(x, tuple):
+                return x is y
+            return len(x) == len(y) and all(a is b or (isinstance(a, str) and a == b) or same(a, b)
+                                            for a, b in zip(x, y))
+
+        for handle, early in self.__dict__.get("_on_lists_asked", {}).values():
+            late = self._on_lists_of(run, handle)
+            if not same(early.spans, late.spans) or (early.stop is None) != (late.stop is None) or (
+                    early.stop is not None and str(early.stop) != str(late.stop)):
+                name = _name(handle.node) if hasattr(handle, "node") else repr(handle)
+                raise RuntimeError(f"internal: on_lists({name}) answered {early!r} while planning and {late!r} at "
+                                   "presence: the scene-list model read something planning changed")
+
     def _suspending(self) -> list:
         """`(id(item), (item, interval))` for every leaf whose clips may suspend a node:
         the leaves, then a Succession's remapped members (what `emit_leaves` writes)."""

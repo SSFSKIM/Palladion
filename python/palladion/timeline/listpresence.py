@@ -60,6 +60,7 @@ verdicts are computed and not read (stage A).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from . import scenelist as SL
 
@@ -106,48 +107,126 @@ class Verdicts:
     model's order. `named`: every top node the model draws at some step, by id. `finish`:
     the ids of the leaves a `Succession` sets up only in its finish (Manim's frame loop
     never reaches their start), whose play draws them from its end alone. The drawn sets
-    (`initial`, each step's `drawn`, `named`) are computed on an arm only."""
+    (`initial`, each step's `drawn`, `named`) are computed on an arm only. `fact`: the stop
+    as a clause another message can quote."""
 
     stop: str | None = None
+    fact: str | None = None  # the stop as a clause, no remedy and no final period (`ModelStops.fact`)
     initial: list = field(default_factory=list)
     steps: list = field(default_factory=list)
     named: dict = field(default_factory=dict)
     finish: set = field(default_factory=set)
 
 
-def verdicts(compiler) -> Verdicts:
+def verdicts(compiler, watch=None) -> Verdicts:
     """The model's verdicts for the compile's scene (the module's docstring). Never raises:
-    a failure of the model is a stop."""
+    a failure of the model is a stop. `watch(edge, lists)`, where given, is called with the
+    lists before the timeline (`edge` None) and after each event the model applies (`edge`
+    the `(item, at)` it sits on, `_edge`), up to a stop (`entries`)."""
     try:
-        return _verdicts(compiler)
+        return _verdicts(compiler, watch)
     except Exception as e:  # noqa: BLE001 (the model never fails a compile: it stops)
-        return Verdicts(stop=f"the model raised {type(e).__name__}: {e}")
+        return Verdicts(stop=f"the model raised {type(e).__name__}: {e}", fact=f"the model raised {type(e).__name__}")
 
 
-def _verdicts(compiler) -> Verdicts:
+class ModelStops(Exception):
+    """Where the scene-list model stops (`OnLists.stop`): `str()` is the model's stop;
+    `fact` the same as a clause, no remedy and no final period, for a refusal to quote."""
+
+    def __init__(self, fact: str, reason: str):
+        super().__init__(reason)
+        self.fact = fact
+
+
+class Edge(NamedTuple):
+    """An instant of the timeline as the model's events sit on it (`Compiler.on_lists`):
+    `at` of the timeline item `item`, inside the root child `child`. `at` is "begin" (a
+    play's begin, after its own additions; the timeline's root for the lists before the
+    timeline), "setup" (a `Succession` member's set-up mid-play: `item` the member) or
+    "end" (a play's clean-up)."""
+
+    child: object
+    item: object
+    at: str
+
+
+class _Stopped:
+    def __repr__(self) -> str:
+        return "STOPPED"
+
+
+STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
+
+
+class Span(NamedTuple):
+    """One stretch over which Manim's lists hold a handle in their family: from `on` to
+    `off`, each an `Edge`; `off` None where it stays to the scene's end, `STOPPED` where
+    the model stopped while it was open (`OnLists.stop`)."""
+
+    on: Edge
+    off: object
+
+
+class OnLists(NamedTuple):
+    """`Compiler.on_lists`' answer: every `Span` up to the model's stop, in time order, and
+    `stop`, the `ModelStops` where the model stopped (None where it played the whole
+    timeline). Nothing after a stop is known: an open span ends `STOPPED`, and a handle off
+    the lists at the stop may come back after it."""
+
+    spans: tuple
+    stop: object
+
+
+def entries(compiler) -> tuple[Verdicts, dict]:
+    """The model's verdicts and, by object id, the stretches `[on, off]` (each an `(item,
+    at)`, `_edge`; `off` None while open) over which each object stands in the family of Manim's
+    scene list (`mobjects`, whose families Manim updates): the lists before the timeline
+    (the root, "begin"), then each event in the model's order, up to a stop; an object
+    comes on at the event after which it is in the family and goes off at the one after
+    which it is not. The family is Manim's `get_mobject_family_members` over the model's
+    lists (the members as the lists hold them); a copy the model made (`Made`) is in it by
+    id, which no handle shares (handles outlive the run)."""
+    spans: dict = {}
+    held: set = set()
+
+    def watch(edge, sl) -> None:
+        nonlocal held
+        where = (compiler.root_item, "begin") if edge is None else edge
+        now = sl.get_mobject_family_members()  # Manim's own: what `update_mobjects` reaches
+        for i in now - held:
+            spans.setdefault(i, []).append([where, None])
+        for i in held - now:
+            spans[i][-1][1] = where
+        held = now
+
+    return verdicts(compiler, watch), spans
+
+
+def _at(item) -> str:
+    site = getattr(item, "site", None)
+    return f"{site[0]}:{site[1]}" if site is not None else "an unknown line"
+
+
+def _verdicts(compiler, watch=None) -> Verdicts:
     scene, root_node = compiler.s, compiler.core.root
     root = compiler.root_item
     out = Verdicts()
     if root is None:
         return out
+    if watch is not None:  # the lists before the timeline hold whatever the model then decides
+        watch(None, _lists(scene))
     for item in compiler.items:
         why = _unported(item)
         if why is not None:
-            out.stop = why
+            out.stop, out.fact = why, f"{why}, at {_at(item)}"
             return out
     manim = scene._manim
-    for key in list(manim.members):  # the author's later edits of kept members (`owners.table`'s)
-        manim.of(manim.members[key][0])
+    sl = _lists(scene)
     if manim.unfollowed:
         out.stop = "an owner whose members the author edited where Manim's replace kept them"
+        out.fact = "an owner's members were edited where Manim's replace kept them"
         return out
 
-    def members(h) -> tuple:
-        from .owners import _members_now
-
-        return tuple(manim.of(h)) if id(h) in manim.members else _members_now(h)
-
-    sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
     arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
     out.initial = _drawn(sl, root_node) if arm else []
     plays = SL.from_timeline(root, compiler.core.frame)
@@ -165,6 +244,7 @@ def _verdicts(compiler) -> Verdicts:
     if frames > FRAME_LIMIT:
         out.stop = (f"the timeline's plays run {frames:.0f} frames, over the {FRAME_LIMIT} the model's port of "
                     "Manim's frame loop plays in a compile")
+        out.fact = f"the plays run {frames:.0f} frames, over the model's limit of {FRAME_LIMIT:,}"
         return out
     order = SL._Order(plays, fps)
     if order.concurrent:
@@ -174,7 +254,7 @@ def _verdicts(compiler) -> Verdicts:
         why = _order_stop(order, [fg or not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
                                   for e in order.events], plays)
         if why is not None:
-            out.stop = why
+            out.stop = out.fact = why  # already a clause naming both plays
             return out
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
     # own rule for edits with no proven order, `_order_stop`)
@@ -188,11 +268,15 @@ def _verdicts(compiler) -> Verdicts:
         try:
             SL._apply(ev, sl, plans, fps)
         except (SL.ManimRaises, SL.Unmodelled) as e:
-            out.stop = f"the model stops: {e}"
+            out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
+        if watch is not None:
+            edge = _edge(ev, compiler)
+            if edge is not None:
+                watch(edge, sl)
     for p in looped:  # the members Manim's loop never sets up: the Succession's finish does
         done = p._framed(fps)[1]
         for a in SL._all_animations(p.animations):
@@ -205,6 +289,22 @@ def _verdicts(compiler) -> Verdicts:
     for s in out.steps:
         _name(out, s.drawn)
     return out
+
+
+def _lists(scene) -> SL.SceneList:
+    """The model's lists before the timeline: Manim's `mobjects` and `foreground_mobjects` as
+    `scene.add` and the rest left them, members as the hand-over leaves them, the author's
+    later edits of kept members read first (`owners.table`'s: `unfollowed`)."""
+    from .owners import _members_now
+
+    manim = scene._manim
+    for key in list(manim.members):
+        manim.of(manim.members[key][0])
+
+    def members(h) -> tuple:
+        return tuple(manim.of(h)) if id(h) in manim.members else _members_now(h)
+
+    return SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
 
 
 def _plays(node) -> list:
@@ -262,22 +362,42 @@ def _leaves(items) -> list:
     return out
 
 
-def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
-    play = ev.play
-    items = _sdk_items(play.animations)
+def _stop_fact(e, ev) -> str:
+    """A stop at an event as a clause (`Verdicts.fact`)."""
+    at = SL._label(ev.play)
+    if isinstance(e, SL.ManimRaises):
+        return f"Manim raises at {at}"
+    kind = getattr(e, "kind", None)
+    if kind == "padding":
+        return f"an edit through a list Manim's alignment padded, at {at}"
+    if kind == "unwrite":
+        return f"a list edit while a reversed Write is open, at {at}"
+    if kind == "self_containing":
+        return f"a replace that makes an owner hold itself, at {at}"
+    return f"{at} reaches what the model does not port"
+
+
+def _edge(ev, compiler) -> tuple | None:
+    """The `(item, at)` an event sits on (`Edge`): a play's begin ("begin") and its clean-up
+    ("end") at its item, a `Succession` member's set-up ("setup") at the member; None for an
+    event that changes no list (the last member finished) or names no SDK item."""
     if ev.kind == "frame":
         _, _, succession, k = ev.data
         if k >= len(succession.animations):
             return None  # the last member finished, none set up: no list changes
         member = getattr(succession.animations[k], "item", None)
-        if member is None:
-            return None
-        return Step("frame", member, "start", ev.index, _drawn(sl, root_node) if arm else [], items)
+        return None if member is None else (member, "setup")
+    play = ev.play
     item = play.item if play.item is not None else _together(play, compiler)
-    if item is None:
+    return None if item is None else (item, "begin" if ev.kind == "begin" else "end")
+
+
+def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
+    edge = _edge(ev, compiler)
+    if edge is None:
         return None
-    return Step(ev.kind, item, "start" if ev.kind == "begin" else "end", ev.index,
-                _drawn(sl, root_node) if arm else [], items)
+    return Step("frame" if ev.kind == "frame" else ev.kind, edge[0], "end" if edge[1] == "end" else "start",
+                ev.index, _drawn(sl, root_node) if arm else [], _sdk_items(ev.play.animations))
 
 
 def _together(play, compiler):
