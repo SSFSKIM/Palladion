@@ -59,5 +59,10 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
 /// linear, a Rotation by the shorter arc.
 void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
                  std::span<double> out);
+/// The same over samples held anywhere (`values`, `dims` per sample, `step` Flicks apart): the
+/// one rule playback and the step stage's reads of the samples it has written share
+/// (step_bake.h).
+void sample_step(std::span<const double> values, std::uint32_t dims, std::int64_t step, schema::PropertyId property,
+                 std::int64_t local, std::span<double> out);
 
 }  // namespace palladion::eval
