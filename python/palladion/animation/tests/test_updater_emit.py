@@ -501,6 +501,24 @@ def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, 
     assert x(ev, "d", 20) == pytest.approx(4.0, abs=1e-12)
 
 
+@pending("suspension_spans")
+def test_a_split_around_two_suspensions_comes_out_in_timeline_order(classing, pld_ir, tmp_path):
+    """The split's gaps in timeline order (V3's `suspension_spans` orders them): a captured
+    write of the object is frozen under each play on it, the first a remapped `Succession`
+    member (a non-linear rate), the second a plain leaf after it, and each piece resumes
+    from the value the one before it held."""
+    d = dot("d")
+    d.add_updater(lambda m, dt: d.shift(C.RIGHT * 4 * dt))
+    s = scene(d, timeline=Sequential(Wait(0.5), Succession(Indicate(d), rate_func=lambda p: p * p * (3 - 2 * p)),
+                                     Wait(0.5), Indicate(d), Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    # frames: wait 0-5, the Succession 5-15, wait 15-20, Indicate 20-30, wait 30-35 (fps 10)
+    assert [x(ev, "d", k) for k in (5, 10, 15)] == pytest.approx([2.0] * 3, abs=1e-12)  # held through the first
+    assert x(ev, "d", 20) == pytest.approx(4.0, abs=1e-12)  # resumed from 2.0 over the wait
+    assert [x(ev, "d", k) for k in (25, 30)] == pytest.approx([4.0] * 2, abs=1e-12)  # held through the second
+    assert x(ev, "d", 35) == pytest.approx(6.0, abs=1e-12)
+
+
 def test_a_captured_write_under_fadeout_resumes_off_the_scene(suspending, steps):
     """The interpolation holds what the updater writes of its object through a captured
     name, and the clip resumes at FadeOut's end, with the object off the scene, where Manim
