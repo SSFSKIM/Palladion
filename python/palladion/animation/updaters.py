@@ -68,6 +68,7 @@ import itertools
 import sys
 import types
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import numpy as np
 
@@ -84,7 +85,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("emit", "suspenders", "live", "beside", "on_scene")}
+           for name in ("emit", "suspenders", "live", "beside", "on_scene", "follows")}
 
 
 class UpdaterRefused(ValueError):
@@ -869,6 +870,18 @@ class _Clock:
             return pt
         return pt
 
+    def outermost_group(self, item):
+        """`item`, or the outermost animation group holding it: Manim sets up a group's
+        members at the group's begin and cleans them up at its finish."""
+        from palladion.timeline.composition import AnimationGroup
+
+        out, x = item, self.parent.get(id(item))
+        while x is not None:
+            if isinstance(x, AnimationGroup):
+                out = x
+            x = self.parent.get(id(x))
+        return out
+
     def within(self, a, b) -> bool:
         """Whether item `a` is inside item `b`."""
         from palladion.timeline.animation import played
@@ -881,10 +894,78 @@ class _Clock:
         return False
 
     def same(self, a: _Pt, b: _Pt) -> bool:
-        return self.canon(a).key() == self.canon(b).key()
+        if self.canon(a).key() == self.canon(b).key():
+            return True
+        ta, tb = self.time(a), self.time(b)
+        return ta is not None and ta == tb
+
+    # Times where the tree fixes them: fixed lengths, no anchors (a translated scene's).
+    def time(self, pt: _Pt):
+        """`pt`'s time in seconds where the tree alone fixes it, else None."""
+        from palladion.timeline.animation import played
+
+        if pt.item is None:
+            return Fraction(0) if pt.which == "start" else self.length(self.root)
+        x = played(pt.item)
+        start = self.start_of(x)
+        if start is None or pt.which == "start":
+            return start
+        n = self.length(x)
+        return None if n is None else start + n
+
+    def start_of(self, x):
+        from palladion.rate import linear
+        from palladion.timeline.animation import Parallel, Sequential
+        from palladion.timeline.composition import AnimationGroup
+
+        if x._at is not None:
+            return None
+        p = self.parent.get(id(x))
+        if p is None:
+            return Fraction(0) if x is self.root and x._at is None else None
+        at = self.start_of(p)
+        if at is None:
+            return None
+        kids = self._children(p)
+        i = next((k for k, y in enumerate(kids) if y is x), None)
+        if i is None:
+            return None
+        if isinstance(p, Sequential):
+            before = [self.length(y) for y in kids[:i]]
+            return None if any(b is None for b in before) else at + sum(before, Fraction(0))
+        if isinstance(p, Parallel):
+            return at
+        if isinstance(p, AnimationGroup) and p.rate_func is linear and getattr(p, "timings", None):
+            n, whole = self.length(p), Fraction(p.max_end_time)
+            if n is None or not whole:
+                return None
+            return at + Fraction(p.timings[i][0]) * n / whole
+        return None
+
+    def length(self, x):
+        from palladion.timeline.animation import Animation, Parallel, Sequential, played
+
+        x = played(x)
+        if x._until is not None:
+            return None
+        if isinstance(x, (Sequential, Parallel)):
+            parts = [self.length(y) for y in self._children(x)]
+            if any(n is None for n in parts):
+                return None
+            if isinstance(x, Sequential):
+                return sum(parts, Fraction(0))
+            return max(parts, default=Fraction(0))
+        if isinstance(x, Animation):
+            n = getattr(x, "length", None)
+            if n is not None and n[0] == "fixed":
+                return Fraction(n[1])
+        return None
 
     def le(self, a: _Pt, b: _Pt) -> bool:
         """Whether the tree proves `a` no later than `b`."""
+        ta, tb = self.time(a), self.time(b)
+        if ta is not None and tb is not None:
+            return ta <= tb
         a, b = self.canon(a), self.canon(b)
         if a.key() == b.key() or a.item is None and a.which == "start" or b.item is None and b.which == "end":
             return True
@@ -1098,7 +1179,7 @@ def _presence(compiler, clock: _Clock, h) -> list:
                                 ("off", it.removes(), "end")):
             for x in xs:
                 if x is h:
-                    events.append((kind, _Pt(it, which)))
+                    events.append((kind, _Pt(clock.outermost_group(it), which)))
                 elif any(m is h for m in x.get_family()):
                     raise WAITING["on_scene"](f"whether {h!r} is on Manim's scene list, so that its updaters run, "
                                               f"where {type(it).__name__} brings on or takes off {x!r}, which holds "
@@ -1168,6 +1249,14 @@ def _emit_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         gaps = list(frozen)
         if w.path == "captured" and id(w.node) in family:
             gaps += live
+        across = [it for it, iv in sus if not any(it is g for g, _ in gaps)]
+        if across and id(w.node) in family and _follows(w.node, w.prop):
+            it = across[0]
+            raise WAITING["follows"](
+                f"{_node_name(w.node)}'s {w.prop} follows an expression and {upd} steps it while "
+                f"{type(it).__name__} at {_where(it.site)} suspends it: the compile's hold of a followed property "
+                "under a suspension (AD7) overlaps the step clip; leaving a stepped property alone there waits "
+                "for V3")
         for a, b in _between(clock, s0, s1, gaps, upd, h):
             _check_writers(compiler, clock, h, w, a, b, gaps, live, upd)
             pieces.setdefault(key, []).append(_Piece(w, a, b, rank, fns))
@@ -1226,6 +1315,11 @@ class _State:
             self.c.core.root.add(tr.node)
             got = self.made[place] = (tr.node.read("value", 0), tr.node)
         return got
+
+
+def _follows(node, prop: str) -> bool:
+    v = node.stored(prop)
+    return any(isinstance(c, Expr) for c in (v if isinstance(v, (tuple, list)) else (v,)))
 
 
 def _kind(item) -> str:
