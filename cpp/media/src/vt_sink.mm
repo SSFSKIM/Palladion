@@ -70,12 +70,13 @@ public:
         } props[] = {
             // A master encode prioritises encoding speed, at the Quality HardwareSinkOptions sets (the owner's ruling
             // of 2026-12-11, "Fast mode + higher quality": speed priority on, Quality 0.9, real-time off). Measured on
-            // the mini's M2 Pro against the earlier setting (no speed priority, Quality 0.8), in K7.b's pull request:
-            // the sink's rate on the synthetic hand-off sequence is about 1.9 times at 4K and 1.84 times at 1080p,
-            // with Quality 0.8 or 0.9 alike. Speed priority at 0.8 lost 5.5 to 6.4 dB of mean luma PSNR on two scenes
-            // at 1080p; at 0.9 luma is 0.4 to 0.85 dB above the earlier setting's, for about 1.9 times its bytes on
-            // those scenes and 4.2 to 4.4 times on the synthetic sequence. In those 1080p rows real-time mode changed
-            // neither the bytes nor any frame's decoded PSNR (its rate was not measured); it stays off.
+            // the mini's M2 Pro against the earlier setting (no speed priority, Quality 0.8), in the K7.b entry of
+            // docs/doperpowers/ledgers/2026-12-05-p1-c1-k7-report.md: the sink's rate on the synthetic hand-off
+            // sequence is about 1.9 times at 4K and 1.84 times at 1080p, with Quality 0.8 or 0.9 alike. Speed priority
+            // at 0.8 lost 5.5 to 6.4 dB of mean luma PSNR on two scenes at 1080p; at 0.9 luma is 0.4 to 0.85 dB above
+            // the earlier setting's, for about 1.9 times its bytes on those scenes and 4.2 to 4.4 times on the
+            // synthetic sequence. In those 1080p rows, at Quality 0.8, real-time mode changed neither the bytes nor any
+            // frame's decoded PSNR (its rate was not measured); it stays off.
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},

@@ -193,7 +193,8 @@ Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, ui
         o.format = f;
         o.output = file + (path == "readback-ffv1" ? ".mkv" : ".mp4");
         if (path == "readback-hevc")
-            // The hardware sink's master settings (sink.h): speed priority, Quality 0.9; NVENC P1, constant QP 20.
+            // Speed priority and Quality as the sink's; its other session properties are ffmpeg's defaults. NVENC: P1,
+            // constant QP 20, as the sink's.
             o.codecArgs = metal ? std::vector<std::string>{"-c:v", "hevc_videotoolbox", "-allow_sw", "0", "-prio_speed",
                                                            "1", "-q:v", "90", "-profile:v", "main", "-f", "mp4"}
                                 : std::vector<std::string>{"-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc",
