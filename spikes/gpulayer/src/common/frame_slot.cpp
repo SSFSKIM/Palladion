@@ -26,6 +26,7 @@ static Region* bump(Device& d, Arena* a, uint64_t& at, uint64_t bytes, const cha
     Region* r = d.createRegion(a, at, size, label);
     if (!r) throw std::runtime_error("FrameSlot: region");
     r->ownership = Ownership::FrameLocal;
+    static_cast<detail::RegionBase*>(r)->sync.dead.store(true, std::memory_order_release);
     at += size;
     return r;
 }
@@ -44,12 +45,16 @@ Texture* FrameSlot::texture(const TextureDesc& d) {
     Texture* t = dev_.createTexture(d);
     if (!t) throw std::runtime_error("FrameSlot: texture");
     t->ownership = Ownership::FrameLocal;
+    static_cast<detail::TextureBase*>(t)->sync.dead.store(true, std::memory_order_release);
     textures_.push_back(t);
     return t;
 }
 
 void FrameSlot::acquire() {
     if (last_) dev_.settle(last_);
+    // The slot's last frame completed: its contents are dead for the next frame (sync.h, ResourceSync::dead).
+    for (Region* r : regions_) static_cast<detail::RegionBase*>(r)->sync.dead.store(true, std::memory_order_release);
+    for (Texture* t : textures_) static_cast<detail::TextureBase*>(t)->sync.dead.store(true, std::memory_order_release);
 }
 
 }  // namespace palladion::gpu

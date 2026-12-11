@@ -220,10 +220,10 @@ Dep ListSync::join(SubmitSerial completed) {
     if (mode_ == SyncMode::Oracle) return kFull;
     Dep dep;
     for (const Local& l : locals_) {
-        // Frame memory is owned by one frame and reused only after the frame that last used it completed (FrameSlot):
-        // nothing to join, by construction.
-        if (l.first.own == Ownership::FrameLocal) continue;
         const ResourceSync& r = *l.res;
+        // Frame memory whose slot was just acquired: the frame that last used it completed and its contents are dead
+        // (FrameSlot::acquire), so nothing is owed. Otherwise (the same frame's earlier list) the rules below apply.
+        if (l.first.own == Ownership::FrameLocal && r.dead.load(std::memory_order_acquire)) continue;
         const Obligations& g = r.global;
         const bool writesDone = r.writeSerial <= completed;
         const bool readsDone = r.readSerial <= completed;
@@ -246,6 +246,7 @@ Dep ListSync::join(SubmitSerial completed) {
 void ListSync::commit(SubmitSerial serial) {
     for (Local& l : locals_) {
         ResourceSync& r = *l.res;
+        r.dead.store(false, std::memory_order_release);
         // Whatever the global state owed, it is discharged for all later work: by the join (whose destination is every
         // stage and access), or because it was dead (an overwrite of completed work), or because there was none. What
         // the resource owes later work is the list's own obligations.

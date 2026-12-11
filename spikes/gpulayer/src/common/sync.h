@@ -28,6 +28,8 @@
 //    first use of each is an Overwrite, needs no join: frames on recycled slots overlap freely on the GPU. Completion
 //    is never taken as visibility: a later read of what a completed submission wrote still gets a join (the negative
 //    control RetireWritesForReads removes that, and only the symbolic test can see it on today's GPUs).
+//  * New: FrameLocal memory whose FrameSlot was just acquired (ResourceSync::dead) joins nothing: the slot's last frame
+//    completed and its contents are dead. A frame spanning several lists joins its own earlier lists as usual.
 #pragma once
 
 #include <atomic>
@@ -89,6 +91,10 @@ struct ResourceSync {
     SubmitSerial writeSerial = 0;  // the last submission that wrote it (0: none)
     SubmitSerial readSerial = 0;   // the last submission that read it
     std::atomic<uint32_t> pins{0}; // lists recorded or in flight that declared it (Resident, SharedDerived)
+    // FrameLocal: set when its FrameSlot is acquired (the slot's last frame completed and its contents are dead), so
+    // the next list to use it joins nothing for it; cleared when that list commits. A frame recorded across several
+    // lists or submissions therefore joins its own earlier lists like any resource.
+    std::atomic<bool> dead{false};
     const char* label = "";
 };
 

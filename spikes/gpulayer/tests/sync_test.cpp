@@ -164,6 +164,45 @@ TEST(Pack, PhaseOrderPaysEachBarrierOnce) {
     }
 }
 
+// Frame memory joins nothing right after its slot is acquired, and joins the same frame's earlier list otherwise.
+TEST(Pack, FrameLocalJoinsOnlyItsOwnFrame) {
+    ResourceSync y5;
+    y5.dead = true;  // a fresh or just-acquired slot
+    ListSync a;
+    a.useMemo(nullptr);
+    const UseRec w[] = {{&y5, gpu::kStageCompute, kAccShaderWrite, true, false, gpu::Ownership::FrameLocal}};
+    a.pass(w);
+    EXPECT_FALSE(a.join(0).any());
+    a.commit(1);
+    // The same frame's next list reads it while list 1 is in flight: it joins.
+    ListSync b;
+    b.useMemo(nullptr);
+    const UseRec r[] = {{&y5, gpu::kStageCompute, kAccShaderRead, false, false, gpu::Ownership::FrameLocal}};
+    b.pass(r);
+    EXPECT_TRUE(b.join(0).any());
+    b.commit(2);
+    // Even once the writing list completed: completion is not visibility.
+    ResourceSync z;
+    z.dead = true;
+    ListSync c1, c2;
+    c1.useMemo(nullptr);
+    c2.useMemo(nullptr);
+    const UseRec wz[] = {{&z, gpu::kStageCompute, kAccShaderWrite, true, false, gpu::Ownership::FrameLocal}};
+    const UseRec rz[] = {{&z, gpu::kStageCompute, kAccShaderRead, false, false, gpu::Ownership::FrameLocal}};
+    c1.pass(wz);
+    c1.join(2);
+    c1.commit(3);
+    c2.pass(rz);
+    EXPECT_TRUE(c2.join(3).any());
+    c2.commit(4);
+    // The slot acquired for the next frame (its last frame completed): nothing to join, read or write.
+    z.dead = true;
+    ListSync d;
+    d.useMemo(nullptr);
+    d.pass(wz);
+    EXPECT_FALSE(d.join(4).any());
+}
+
 // The memo's barriers equal a fresh derivation's, over random shapes from a small vocabulary (compute passes reading
 // and writing random buffers of random ownership, copies), each shape recorded twice (the second from the memo).
 TEST(Memo, RandomShapesMatchFreshDerivation) {
