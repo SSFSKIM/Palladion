@@ -60,6 +60,10 @@ struct Frame2DOptions {
     uint32_t paintEvery = 1;
     bool noContract = false;  // every kernel's _nc variant: contraction pinned off (pgl_shaderc --no-contract)
 };
+// The wall time of createComputePipeline for one entry point of a frame shader module (the harness's
+// --pipeline-times: the build-time cost of a specialised kernel), the pipeline destroyed after.
+double createPipelineMs(gpu::Device&, const std::string& module, const char* entry, uint32_t threadsX, uint32_t threadsY);
+
 // Empty when the combination runs, else why not (legacy groups exist only for production's modules: the unfused
 // texture-target RGBA8 path; NV12 reads a texture target; BufferReadback is a buffer target).
 std::string unsupported(const Frame2DOptions&);

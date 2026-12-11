@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <map>
@@ -118,6 +119,25 @@ gpu::legacy::Kind kindOf(rhi::BindingType t) {
 }
 
 }  // namespace
+
+double createPipelineMs(gpu::Device& dev, const std::string& module, const char* entry, uint32_t tx, uint32_t ty) {
+    auto it = registry().find(module);
+    if (it == registry().end()) throw std::runtime_error("frame2d: no shader module " + module);
+    gpu::ComputePipelineDesc d;
+    d.code.spirv = it->second.spirv;
+    d.code.msl = it->second.msl;
+    d.code.entry = entry;
+    d.code.threads[0] = tx;
+    d.code.threads[1] = ty;
+    d.code.threads[2] = 1;
+    d.label = entry;
+    const auto t0 = std::chrono::steady_clock::now();
+    gpu::ComputePipeline* p = dev.createComputePipeline(d);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (!p) throw std::runtime_error("frame2d: the device refused " + module + "." + entry);
+    dev.destroy(p);
+    return ms;
+}
 
 std::string unsupported(const Frame2DOptions& o) {
     if (o.output == Output::Nv12 && o.target != Target::Texture)
