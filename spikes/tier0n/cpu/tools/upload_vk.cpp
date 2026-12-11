@@ -8,12 +8,13 @@
 //   transfer  the builder writes into mapped staging, and a copy on the transfer queue (a semaphore before the
 //             resolve) moves it to device-local memory.
 // The builder is production's (--builder prod) or C0+'s (--builder fast, the default); every variant but
-// staging needs fast (only it has the sink). Per variant: CPU build ms (into the target), the frame's upload
+// staging needs fast (only it has the sink). Per variant: CPU build ms (into the target; warm, back to back;
+// in_loop: the median inside the pipelined loop, where workers may have gone to sleep), the frame's upload
 // bytes, GPU ms at a sustained clock (copy and resolve), the pipelined rate with --slots frames in flight, and
 // a check that the resolved frame equals the CPU mirror within FD15 (colour within one code, b_s identical).
 //
 //   tier0n-cpu-upload FILE.pdl [--scale S] [--threads T] [--variants staging,host,rebar,transfer]
-//                     [--builder fast|prod] [--slots K] [--sustain R] [--samples N] [--frames all|a,b,...]
+//                     [--builder fast|prod] [--slots K] [--sustain R] [--samples N] [--reps B] [--frames all|a,b,...]
 //                     [--name NAME] [--commit C] [--token T]
 #include <vulkan/vulkan.h>
 
@@ -324,7 +325,7 @@ int main(int argc, char** argv) {
     std::string file = argv[1], variants_s = "staging,host,rebar,transfer", builder_s = "fast", frames_s = "all", name,
                 commit = "", token = "";
     float scale = 1;
-    int threads = 0, slots_n = 3, sustain = 20, samples = 6;
+    int threads = 0, slots_n = 3, sustain = 20, samples = 6, reps = 6;
     for (int i = 2; i < argc; ++i) {
       std::string a = argv[i];
       auto next = [&]() -> std::string { return argv[++i]; };
@@ -335,6 +336,7 @@ int main(int argc, char** argv) {
       else if (a == "--slots") slots_n = std::stoi(next());
       else if (a == "--sustain") sustain = std::stoi(next());
       else if (a == "--samples") samples = std::stoi(next());
+      else if (a == "--reps") reps = std::stoi(next());
       else if (a == "--frames") frames_s = next();
       else if (a == "--name") name = next();
       else if (a == "--commit") commit = next();
@@ -648,10 +650,18 @@ int main(int argc, char** argv) {
       for (size_t k = 0; k < ns; ++k) {
         uint32_t fr = frames[k * frames.size() / ns];
         Slot& s = slots[0];
-        double c, p;
-        build_into(s, fr, c, p);
-        cpu.push_back(c);
-        pack.push_back(p);
+        // the build back to back (warm workers and caches), median of the last `reps - 1`
+        std::vector<double> cs, ps;
+        for (int r = 0; r < reps; ++r) {
+          double c, p;
+          build_into(s, fr, c, p);
+          if (r > 0 || reps == 1) {
+            cs.push_back(c);
+            ps.push_back(p);
+          }
+        }
+        cpu.push_back(median(cs));
+        pack.push_back(median(ps));
         words_b.push_back(double(s.words_bytes));
         paints_b.push_back(double(s.paints_bytes));
         std::vector<double> cc, rr;
@@ -669,6 +679,7 @@ int main(int argc, char** argv) {
         res.push_back(median(rr));
       }
       // 3. pipelined: every frame, `slots` in flight; the build of frame f+1 overlaps the GPU of frame f
+      std::vector<double> loop_cpu;
       double t0 = now_ms();
       size_t k = 0;
       for (uint32_t fr : frames) {
@@ -676,18 +687,19 @@ int main(int argc, char** argv) {
         wait(s);
         double c, p;
         build_into(s, fr, c, p);
+        loop_cpu.push_back(c + p);
         submit(s);
       }
       for (Slot& s : slots) wait(s);
       const double wall = now_ms() - t0;
       std::printf("{\"ws\": \"cpu\", \"tool\": \"upload\", \"variant\": \"%s\", \"regime\": \"per-frame\", \"workload\": \"%s\", "
                   "\"width\": %d, \"height\": %d, \"frames\": %zu, \"batch\": 1, \"threads\": %d, \"builder\": \"%s\", "
-                  "\"cpu_ms\": {\"build\": %.3f, \"pack\": %.3f}, \"cpu_total_ms\": %.3f, \"upload_bytes\": %.0f, "
+                  "\"cpu_ms\": {\"build\": %.3f, \"pack\": %.3f, \"in_loop\": %.3f}, \"cpu_total_ms\": %.3f, \"upload_bytes\": %.0f, "
                   "\"gpu_ms\": {\"copy\": %.4f, \"resolve\": %.4f}, \"gpu_total_ms\": %.4f, \"pipelined_fps\": %.1f, "
                   "\"slots\": %d, \"check\": \"%s\", \"backend\": \"vulkan\", \"adapter\": \"%s\", \"driver\": \"%s\", "
                   "\"load\": %s, \"commit\": \"%s\", \"uptime_token\": \"%s\"}\n",
                   vs.c_str(), name.c_str(), W, H, frames.size(), use_fast ? fast.threads() : prod_pool.size(),
-                  builder_s.c_str(), median(cpu), median(pack), median(cpu) + median(pack),
+                  builder_s.c_str(), median(cpu), median(pack), median(loop_cpu), median(cpu) + median(pack),
                   median(words_b) + median(paints_b), median(copy), median(res), median(copy) + median(res),
                   double(frames.size()) * 1000.0 / wall, slots_n, check.c_str(), g.adapter.c_str(), g.driver.c_str(),
                   load_average().c_str(), commit.c_str(), token.c_str());

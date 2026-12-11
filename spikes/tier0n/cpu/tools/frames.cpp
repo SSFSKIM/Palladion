@@ -207,10 +207,18 @@ int cmd_identity(int argc, char** argv) {
       }
     }
   }
+  // every frame's hashes in frame order, for comparing hosts (AVX2 against NEON)
+  std::vector<Key128> all_s, all_o;
+  for (uint32_t fr : frames) {
+    all_s.push_back(ref[fr].first);
+    all_o.push_back(ref[fr].second);
+  }
   std::printf("{\"ws\": \"cpu\", \"tool\": \"identity\", \"workload\": \"%s\", \"scale\": %g, \"frames\": %zu, "
-              "\"threads\": \"%s\", \"runs\": %d, \"mismatches\": %d, \"first_strip_hash\": \"%s\"}\n",
+              "\"threads\": \"%s\", \"runs\": %d, \"mismatches\": %d, \"strips_hash\": \"%s\", "
+              "\"overlay_hash\": \"%s\"}\n",
               file.substr(file.find_last_of('/') + 1).c_str(), double(scale), frames.size(), threads_s.c_str(), runs,
-              mismatches, hex(ref[frames[0]].first).c_str());
+              mismatches, hex(hash_bytes(all_s.data(), all_s.size() * sizeof(Key128))).c_str(),
+              hex(hash_bytes(all_o.data(), all_o.size() * sizeof(Key128))).c_str());
   return mismatches ? 1 : 0;
 }
 }  // namespace

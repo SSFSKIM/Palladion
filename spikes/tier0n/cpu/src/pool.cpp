@@ -27,7 +27,9 @@ void SpinPool::work(int id) {
       std::lock_guard<std::mutex> l(err_m_);
       if (!err_) err_ = std::current_exception();
       next_.store(n_);
+      failed_.store(true);
     }
+    done_.fetch_add(e - b, std::memory_order_acq_rel);
   }
 }
 
@@ -35,14 +37,21 @@ void SpinPool::start(int n, int grain) {
   n_ = n;
   grain_ = grain;
   next_.store(0, std::memory_order_relaxed);
-  arrived_.store(0, std::memory_order_relaxed);
-  gen_.fetch_add(1);  // seq_cst with the sleepers' count (a store-load pair on each side)
+  done_.store(0, std::memory_order_relaxed);
+  failed_.store(false, std::memory_order_relaxed);
+  const uint32_t g = gen_.fetch_add(1) + 1;  // seq_cst with the sleepers' count (a store-load pair on each side)
   if (sleepers_.load() > 0) gen_.notify_all();
   work(0);
-  const int want = int(workers_.size());
-  // spin briefly, then yield: on a machine with more runnable threads than cores a worker may be waiting
-  // for this core
-  for (int spins = 0; arrived_.load(std::memory_order_acquire) != want; ++spins) {
+  // spin briefly, then yield: on a machine with more runnable threads than cores a worker holding the last
+  // items may be waiting for this core
+  for (int spins = 0; done_.load(std::memory_order_acquire) != n && !failed_.load(); ++spins) {
+    if (spins < 4096) relax();
+    else std::this_thread::yield();
+  }
+  // close the generation, then wait out the workers already inside it (seq_cst store-load against a
+  // worker's increment of active_ and its load of closed_: either it sees the close or this sees it)
+  closed_.store(g);
+  for (int spins = 0; active_.load() != 0; ++spins) {
     if (spins < 4096) relax();
     else std::this_thread::yield();
   }
@@ -74,8 +83,9 @@ void SpinPool::loop(int id) {
     }
     seen = g;
     if (stop_.load()) return;
-    work(id);
-    arrived_.fetch_add(1, std::memory_order_acq_rel);
+    active_.fetch_add(1);
+    if (int32_t(closed_.load() - g) < 0) work(id);  // g not closed yet: it is the running generation
+    active_.fetch_sub(1);
   }
 }
 
