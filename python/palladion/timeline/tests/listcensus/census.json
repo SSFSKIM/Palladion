@@ -1,53 +1,55 @@
 {
  "corpus": {
   "cases": 773,
-  "compiled": 429,
-  "decided": 383,
+  "compiled": 418,
+  "decided": 377,
   "stops": {
-   "two edits with no proven order": 17,
-   "the model stops": 27,
+   "two edits with no proven order": 14,
+   "the model stops": 25,
    "a Succession holds a Succession under a member": 2
   },
-  "differing_boundaries": 514,
+  "differing_boundaries": 505,
   "record_agrees_with": {
-   "model": 514
+   "model": 505
   },
   "classes": {
-   "order: held once [record agrees with: model]": 177,
-   "Manim draws: another entry [record agrees with: model]": 141,
-   "Manim draws: own entry [record agrees with: model]": 103,
-   "order: held several [record agrees with: model]": 63,
+   "order: held once [record agrees with: model]": 172,
+   "Manim draws: another entry [record agrees with: model]": 140,
+   "Manim draws: own entry [record agrees with: model]": 102,
+   "order: held several [record agrees with: model]": 61,
    "Manim draws: foreground [record agrees with: model]": 37,
    "SDK draws [record agrees with: model]": 1
   }
  },
  "suite": {
-  "compiles": 8764,
+  "compiles": 9884,
   "native_shapes": {
-   "none": 8697,
+   "none": 9817,
    "anchored": 52,
    "anchored+cue+narration": 13,
    "anchored+narration": 2
   },
   "stops": {
-   "decided": 6355,
-   "not on the table: AnimationBuilder": 471,
-   "the model stops (Manim raises, or a play it does not port)": 391,
-   "order not proven": 203,
+   "decided": 7246,
+   "not on the table: AnimationBuilder": 596,
+   "the model stops (Manim raises, or a play it does not port)": 418,
+   "order not proven": 182,
    "not on the table: GeneratedVideo": 143,
    "unported: makes a layout call": 114,
-   "not on the table: Create": 108,
+   "not on the table: Create": 111,
    "on the table, played as another model class: Write": 62,
    "not on the table: Rotate": 54,
    "not on the table: Homotopy": 50,
    "not on the table: PhaseFlow": 49,
-   "not on the table: ApplyPointwiseFunction": 39,
+   "not on the table: ApplyPointwiseFunction": 42,
+   "not on the table: Frame": 39,
    "not on the table: SpringTo": 32,
+   "not on the table: FrameAnimation": 30,
    "a Succession holding a Succession": 27,
    "not on the table: Show": 25,
    "not on the table: ApplyMatrix": 24,
+   "not on the table: MoveAlongPath": 24,
    "not on the table: FadeToColor": 23,
-   "not on the table: MoveAlongPath": 22,
    "not on the table: ComplexHomotopy": 22,
    "not on the table: GrowFromCenter": 21,
    "not on the table: Hide": 21,
@@ -66,21 +68,23 @@
    "not on the table: ApplyComplexFunction": 13,
    "not on the table: Hold": 13,
    "not on the table: Add": 12,
+   "not on the table: GrowArrow": 12,
    "not on the table: Swap": 12,
    "not on the table: Write": 12,
    "not on the table: Replace": 12,
-   "not on the table: GrowArrow": 10,
    "not on the table: ScaleInPlace": 10,
    "not on the table: ShrinkToCenter": 10,
    "not on the table: Rotating": 10,
    "not on the table: Circumscribe": 10,
+   "not on the table: SpiralIn": 9,
    "not on the table: Flash": 8,
    "not on the table: Blink": 8,
    "not on the table: Broadcast": 8,
+   "not on the table: Pan": 8,
+   "not on the table: Zoom": 8,
    "not on the table: Fade": 8,
    "not on the table: _Unsuspending": 8,
    "not on the table: ShowPassingFlash": 7,
-   "not on the table: SpiralIn": 7,
    "unported: replaces its source where Manim's keeps it": 7,
    "not on the table: ReplacementTransformish": 7,
    "not on the table: ApplyPointwiseFunctionToCenter": 6,
@@ -124,6 +128,7 @@
    "not on the table: Tilt": 1,
    "not on the table: SpinAboutOut": 1,
    "not on the table: SpinAboutOutInArrays": 1,
+   "not on the table: Sets": 1,
    "not on the table: Log": 1,
    "not on the table: Direct": 1,
    "not on the table: Steady": 1,
@@ -159,21 +164,22 @@
  "supported_examples": {
   "decided": 2,
   "not on the table: SpringTo": 1,
-  "not on the table: AnimationBuilder": 1
+  "not on the table: AnimationBuilder": 1,
+  "not on the table: Frame": 1
  },
  "natives": {
-  "compiles": 776,
+  "compiles": 736,
   "stops": {
-   "order not proven": 774,
+   "order not proven": 734,
    "a Succession holding a Succession": 2
   }
  },
  "engine_reading": {
-  "pairs": 5604,
-  "not_built": 1081,
+  "pairs": 5816,
+  "not_built": 1061,
   "boundaries": {
    "corpus tests | not built": [
-    928,
+    903,
     0
    ],
    "corpus tests | order: neither": [
@@ -181,75 +187,93 @@
     90
    ],
    "corpus tests | order: unnamed": [
-    6434,
-    1931
+    6314,
+    1891
    ],
    "corpus tests | order: verdict as today's": [
     64,
     64
    ],
    "corpus tests | order: verdict differs from today's": [
-    901,
-    575
+    881,
+    565
    ],
    "corpus tests | presence: neither": [
     178,
     163
    ],
    "corpus tests | presence: unnamed": [
-    8643,
-    2386
+    8336,
+    2317
    ],
    "corpus tests | presence: verdict as today's": [
-    246,
-    221
+    241,
+    216
    ],
    "corpus tests | presence: verdict differs from today's": [
-    1038,
-    657
+    1023,
+    647
    ],
    "hand-written | not built": [
-    153,
+    158,
     0
    ],
    "hand-written | order: neither": [
-    4,
-    2
+    6,
+    4
    ],
    "hand-written | order: unnamed": [
-    23,
-    11
+    34,
+    17
    ],
    "hand-written | order: verdict differs from today's": [
-    9,
-    3
+    22,
+    11
    ],
    "hand-written | presence: unnamed": [
     11,
     5
+   ],
+   "hand-written | presence: verdict differs from today's": [
+    1,
+    1
    ]
   },
   "neither_by_reading": {
    "corpus tests | a frame the next step shares, drawn as that step's verdict there and after": 273,
    "hand-written | the verdict in list order, the draw sorted by authored z_index": 3,
+   "hand-written | a frame the next step shares, drawn as that step's verdict there and after": 2,
    "hand-written | the verdict names a node that draws nothing": 1
   },
   "neither_unexplained": [],
   "hand_written_verdict_differs": {
    "carried": {
-    "boundaries": 6,
+    "boundaries": 17,
     "tests": [
+     "test_a_fade_in_of_a_copys_source_comes_on_above_the_copys_result",
+     "test_a_fade_in_of_several_on_screen_brings_them_to_the_top_in_its_order",
+     "test_a_fade_in_of_several_puts_one_on_screen_above_one_it_brings_on",
+     "test_a_fade_out_of_several_brings_a_collections_members_outside_the_foreground",
+     "test_a_fade_out_of_several_brings_them_to_the_top_in_its_order",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
+     "test_matched_pieces_come_on_above_an_earlier_copys_result",
+     "test_the_target_family_takes_the_slot_in_its_own_order"
+    ]
+   },
+   "clean-up": {
+    "boundaries": 4,
+    "tests": [
+     "test_a_copy_of_a_source_a_matching_transform_used_up_comes_on_at_the_top",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
      "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
      "test_the_target_family_takes_the_slot_in_its_own_order"
     ]
    },
-   "clean-up": {
-    "boundaries": 3,
+   "entry": {
+    "boundaries": 2,
     "tests": [
-     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
-     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
-     "test_the_target_family_takes_the_slot_in_its_own_order"
+     "test_a_group_brings_its_members_subjects_to_the_top_in_member_order"
     ]
    }
   }
