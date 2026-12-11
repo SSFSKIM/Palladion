@@ -68,10 +68,10 @@ def test_the_holds_the_freeze_writes_are_exactly_freeze_spans_gaps(monkeypatch) 
     once, again = probe.got
     assert once == again and all(x[1] is y[1] for x, y in zip(once, again))  # one gap, one interval
     assert [items for items, _ in once] and all(len(items) == 3 for items, _ in once)  # the group's shared gap
-    held = {p: d for p, i, d in written if any(x is first for x in i)}
-    assert set(held) == {"trim_start", "trim_end"}  # one hold per property over the group, as before
-    assert held["trim_end"] is once[0][1]  # what the freeze held is what freeze_spans gave
-    assert held["trim_start"] is not held["trim_end"]  # an interval per property, as the freeze made them
+    held = [(p, d) for p, i, d in written if any(x is first for x in i)]
+    assert [p for p, _ in held] == ["trim_start", "trim_end"]  # one hold per property over the group, in order
+    assert held[1][1] is once[0][1]  # what the freeze held is what freeze_spans gave
+    assert held[0][1] is not held[1][1]  # an interval per property, as the freeze made them
 
 
 def test_a_stepped_property_keeps_its_gaps_in_freeze_spans_and_gets_no_hold() -> None:
@@ -157,3 +157,44 @@ def test_the_emitter_is_handed_every_reached_handle_once_per_phase_around_the_le
     assert [k for k, _ in log] == ["_plan", "plan", "leaves", "emit", "_check"]
     handed = log[1][1]
     assert handed == log[3][1] and handed[:2] == [a, b]  # Manim's order of the scene's list
+
+
+def test_live_declared_on_an_item_that_holds_the_writer_neither_writes_nor_freezes_it() -> None:
+    from palladion.ir import schema_fb as fb
+
+    from .test_animate import Played
+    from .test_suspension import _OwnTrim
+    from .wiremodel import Model
+
+    def trim_end(scope):
+        a, b = _two_followed()
+        s = TL.Scene(fps=30)
+        s.add(a, b)
+        writer = _OwnTrim(a)  # suspends a and writes its followed trim_end
+        play = TL.Parallel(writer)
+        probe = _Asks(b, "_plan", lambda c: c.live(a.node, "trim_end", {"leaf": writer, "play": play}[scope])
+                      if scope else None)
+        late = _Asks(b, "_check", lambda c: c.freeze_spans(a.node, "trim_end"))
+        s.timeline = TL.Sequential(probe, play, late)
+        model = Model(s.to_wire())
+        clips = model.clips(Played(s).order.index(a.node), fb.PropertyId.TrimEnd)
+        return [c.release for c in clips], late.got
+
+    assert trim_end(None) == ([True], [])  # its own clip, released; nothing else frozen (it writes it)
+    for scope in ("leaf", "play"):  # on the leaf, or on the Parallel that holds it: live, and not frozen
+        assert trim_end(scope) == ([], []), scope
+
+
+def test_a_writer_after_freeze_spans_was_asked_is_an_internal_error() -> None:
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+
+    def ask_then_write(c):
+        c.freeze_spans(a.node, "trim_end")
+        c.tween(a.node, "trim_start", to=(0.2,), during=c.intervals[id(fade)])
+
+    fade = Fade(a)
+    s.timeline = TL.Sequential(fade, _Asks(b, "_check", ask_then_write))
+    with pytest.raises(RuntimeError, match="after the freeze was planned"):
+        s.to_wire()

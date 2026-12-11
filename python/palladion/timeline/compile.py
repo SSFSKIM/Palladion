@@ -901,7 +901,10 @@ class Compiler(PresenceMixin):
         held, which the emitter splits its step clip around. Empty for a property the
         compile does not freeze. Asked from the end of `emit_leaves` on (the leaves' own
         writers decide it), before or after the freeze has written its holds: the same
-        gap is the same interval each time it is asked.
+        gap is the same interval each time it is asked. The leaves' writers are fixed once
+        it has been asked: the emitter writes its step clips outside them (`node.step`),
+        and a clip written through `change`, `tween` or `warp` after that is an internal
+        error (`_wrote`), so the gaps given and the holds written cannot part.
 
         The plan: each suspending leaf of a frame or more (`suspending`) freezes the
         followed properties (`_followed`; `z_index` never) of the nodes it holds
@@ -939,6 +942,7 @@ class Compiler(PresenceMixin):
         if "suspending" not in self.__dict__:
             raise RuntimeError("internal: the freeze is planned before the leaves' clips are written (ask "
                                "freeze_spans from the end of emit_leaves on)")
+        self.__dict__["_freeze_asked"] = True  # the leaves' writers are fixed from here (`_wrote`)
         live = self.__dict__.get("_live", set())
         plan: dict[tuple, tuple] = {}
         for item, iv in self.suspending:
@@ -948,7 +952,7 @@ class Compiler(PresenceMixin):
                 if self._foreign_to(n, item):  # a read-only node's follow is its owner's to hold
                     continue
                 for prop in _followed(n):
-                    if prop == "z_index" or (id(n), prop, id(item)) in live:
+                    if prop == "z_index" or (live and self._is_live(n, prop, item)):
                         continue
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not self._ordered(w, item) for w in writers):
@@ -1340,6 +1344,10 @@ class Compiler(PresenceMixin):
         along the scene's axes of a node another animation turns is a shear, which its
         transform cannot hold. A clip on a read-only handle's node by any item but its
         owner is refused here (`handle.read_only`)."""
+        if self.__dict__.get("_freeze_asked"):
+            raise RuntimeError(f"internal: {_name(node)}'s {prop} is written by {type(self.current).__name__} after "
+                               "the freeze was planned (freeze_spans): the leaves' writers are fixed by then; write "
+                               "the clip from emit_leaves, or outside the leaves' writers (node.step)")
         self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
         if not additive:
