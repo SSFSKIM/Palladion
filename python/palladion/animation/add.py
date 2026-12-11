@@ -26,6 +26,7 @@ class Add(ManimAnimation):
         if not mobjects:
             raise TypeError("Add takes at least one mobject")
         _handles_only(mobjects, "Add")
+        self._subjects_given = tuple(mobjects)  # as written, in order: V3's model reads them
         if len(mobjects) == 1:
             mobject = mobjects[0]
         else:
