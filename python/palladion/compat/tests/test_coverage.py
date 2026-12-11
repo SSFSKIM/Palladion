@@ -199,6 +199,11 @@ CALLS = {
     "class:Axes.plot_line_graph": lambda m: m([0.0, 1.0, 2.0], [1.0, 0.0, 1.0]),
     "class:FunctionGraph.get_point_from_function": lambda m: m(0.5),
     "class:ParametricFunction.get_point_from_function": lambda m: m(0.5),
+    "class:NumberPlane.get_vector": lambda m: m((1.0, 1.0)),
+    "class:ComplexPlane.n2p": lambda m: m(1 + 1j),
+    "class:ComplexPlane.number_to_point": lambda m: m(1 + 1j),
+    "class:ComplexPlane.add_coordinates": _measured(lambda m: m()),
+    "camera.auto_zoom": lambda m: m([_path()]),
 }
 
 

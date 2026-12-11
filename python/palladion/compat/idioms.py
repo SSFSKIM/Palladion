@@ -116,6 +116,11 @@ class _IdiomClass(type):
         return super().__new__(mcs, name, bases, ns, **kwargs)
 
     def __call__(cls, *args, **kwargs):
+        if cls._row.name == "Restore" and args:  # a subject with its own text (V7's CameraFrame: SAVE_STATE_FRAME)
+            text = getattr(type(args[0]), "_idiom_restore", None)
+            if isinstance(text, str):
+                file, line = call_site()
+                raise DiagnosticError("MANIM_IDIOM", text, file, line)
         raise_idiom(cls._row)
 
     def _delegate(cls):

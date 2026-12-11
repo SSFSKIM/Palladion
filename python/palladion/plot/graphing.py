@@ -229,6 +229,13 @@ def _ordered(a, b, take_min: bool):
     return (X.minimum if take_min else X.maximum)(a, b)
 
 
+
+def _plain(y) -> bool:
+    """Whether `y` converts as one float64 does in `coords_to_point`'s array of numbers: a
+    float, or an integer that a float holds exactly."""
+    t = type(y)
+    return t is float or t is np.float64 or ((t is int or t is np.int64) and -2**53 <= y <= 2**53)
+
 class GraphMethods:
     """`CoordinateSystem`'s graphing (Manim's), on a system with `c2p`, `p2c` and axes."""
 
@@ -272,10 +279,32 @@ class GraphMethods:
                                       "draw yet: plot the pieces in their colours")
         graph = ParametricFunction(lambda t: self.coords_to_point(t, function(t)), t_range=t_range,
                                    scaling=self.x_axis.scaling, use_vectorized=use_vectorized, samples=samples,
-                                   key=key, **kwargs)
+                                   key=key, _held=self._held_samples(function), **kwargs)
         graph.underlying_function = function
         graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
         return graph
+
+    def _held_samples(self, function):
+        """For the samples a plot takes while it is made: `ts -> points`, each row
+        `coords_to_point(t, function(t))` bit for bit, the axes read once for the plot (where
+        they are when it is made, as every sample reads them) and the rows converted as one
+        array, `function` still called once a parameter, in order. Where a value is not a
+        plain number (an expression, an array) the samples are converted one at a time, as
+        the plot's function converts them. None where the axes cannot be read once
+        (`Axes._held_map`)."""
+        held = getattr(self, "_held_map", None)
+        points = held() if held is not None else None
+        if points is None:
+            return None
+
+        def samples(ts):
+            ys = [function(t) for t in ts]
+            if all(_plain(y) for y in ys):
+                return points(ts, ys)
+            out = [self.coords_to_point(t, y) for t, y in zip(ts, ys, strict=True)]
+            return [p if contains_expr(p) else np.asarray(p) for p in out]  # as ParametricFunction's function
+
+        return samples
 
     def _probe(self):
         """Three points of the axes as they are now, at coordinates the axes define (each

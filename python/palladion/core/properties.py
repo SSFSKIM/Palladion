@@ -14,7 +14,7 @@ P = fb.PropertyId
 # clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no stroke scaling, a
 # path's whole visible range, no dash offset, a morph at its source. Geometry has no
 # components: only a warp clip writes it (C3 AD8). A glyph draws its own item, choice 0
-# (C3 AD9).
+# (C3 AD9). A paint rank of 0: node order decides.
 UNSET: dict[int, tuple[float, ...]] = {
     P.Translation: (0.0, 0.0, 0.0),
     P.Rotation: (0.0, 0.0, 0.0, 1.0),
@@ -47,4 +47,5 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.MorphProgress: (0.0,),
     P.Geometry: (),
     P.Choice: (0.0,),
+    P.PaintRank: (0.0,),
 }

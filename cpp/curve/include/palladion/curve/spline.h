@@ -58,10 +58,11 @@ struct CurvePos {
   double t = 0;
 };
 
-// Whether a subpath's ends are one point, by the test the SDK applied before it wrote a Close
-// (python/palladion/mobject/vmobject.py, _structure and _equal_2d, on the path's own points in
+// Whether a subpath's ends are one point, by Manim's consider_points_equals_2d at its default
+// tolerance (python/palladion/mobject/vmobject.py, _equal_2d, on the path's own points in
 // float64): per coordinate, x then y, |first - last| <= 1e-6 + 1e-5 |last|, relative to the last
-// point, so the test is not symmetric. The one place that test lives in the engine: a Close whose
+// point, so the test is not symmetric. The SDK applied it to a constant path's ends before it
+// stopped writing Close (C3 AD4); an expression path's it decided by identity or alias. The one place that test lives in the engine: a Close whose
 // subpath's ends meet draws no closing curve (Spline::of), and a subpath whose ends meet is closed
 // for dashing (dash.h closed_for_dashing). Never a stroke's: the stroke closes a subpath by its
 // own test on scene units (stroke.h stroke_draw, C1 K5.c).

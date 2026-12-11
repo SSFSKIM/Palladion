@@ -1,0 +1,140 @@
+{
+  "S01_Hook": [
+    {
+      "text": "Here's an equation. The absolute value of x minus one, plus the absolute value of x minus three, equals two. How many real numbers x make it true? Equations like this usually have two answers, so let's hunt for them. x equals one works: zero plus two. x equals three works: two plus zero. There's the pair.",
+      "start": 0.0,
+      "seconds": 17.84,
+      "pause_after": 1.0
+    },
+    {
+      "text": "But now try x equals two. One plus one. That's two as well. So there's a third answer, and the count is no longer obvious at all. Hold on to this one. By the end, you'll be able to see the answer in a single picture.",
+      "start": 18.84,
+      "seconds": 11.66,
+      "pause_after": 0.0
+    }
+  ],
+  "S02_Machines": [
+    {
+      "text": "The left side of that equation is a function of x: a rule that takes in a number and hands back exactly one number. Sometimes the rule is a formula, like f of x equals two x plus one. Sometimes it's only a table, like this g: find the input on the top row, read the output underneath. Composing means feeding one function's output into the next. For f of g of two, the inside goes first. g sends two to three, then f sends three to seven. Now swap them. For g of f of two, f acts first, turning two into five, and g sends five to two. Same two rules, same input, different answers. So with nested functions, always work from the inside out, and never assume you can swap the order.",
+      "start": 0.0,
+      "seconds": 40.7,
+      "pause_after": 0.0
+    }
+  ],
+  "S03_P18Pose": [
+    {
+      "text": "The contest likes to hand you functions in stranger forms than a formula or a table. Here's problem eighteen from the 2021 AMC 10A. There's no formula for f at all. We're told two things: f of a product is the sum of the f values, and f of any prime is that prime itself. For which of these five numbers is f negative? See if you can pin it down before we work it.",
+      "start": 0.0,
+      "seconds": 22.06,
+      "pause_after": 0.0
+    }
+  ],
+  "S04_P18Solve": [
+    {
+      "text": "Look at what the property says: f turns multiplication into addition. So break each input into the smallest things you multiply: its primes. Take seventeen over thirty-two. Two small facts first. One times one is one, so f of one equals f of one plus f of one, which forces f of one to be zero. And b times one over b is one, so f of b and f of one over b add to zero: dividing flips the sign. Thirty-two is five twos multiplied together, so its f is five copies of two, which is ten. Seventeen is prime, so its f is seventeen. Seventeen minus ten is seven. Positive. That's the whole pattern: add up the primes on top, counted with repeats, and subtract the primes on the bottom. Down the list: seven, three, one, two, all positive, and then twenty-five over eleven. Five plus five, minus eleven: negative one. The answer is E.",
+      "start": 0.0,
+      "seconds": 50.65,
+      "pause_after": 0.0
+    }
+  ],
+  "S05_SplitAtSign": [
+    {
+      "text": "Back to absolute value. The absolute value of x minus one is the distance from x to one on the number line. That distance has a formula, but the formula changes partway along. To the right of one, x minus one is already positive, so the bars do nothing: it's just x minus one. To the left, x minus one is negative, and the bars flip its sign: one minus x. The switch happens exactly where the inside equals zero. That's the whole method. Find where each inside changes sign, cut the line there, and in every piece the bars disappear. And the graph shows it: two straight pieces, meeting at a corner, right at the cut.",
+      "start": 0.0,
+      "seconds": 35.05,
+      "pause_after": 0.0
+    }
+  ],
+  "S06_P6Pose": [
+    {
+      "text": "Here's a problem that's entirely about knowing which sign you're holding. Problem six from the 2022 AMC 10A. For a less than zero, which expression is equal to this one? Try deciding the sign of each piece before you touch the algebra.",
+      "start": 0.0,
+      "seconds": 13.24,
+      "pause_after": 0.0
+    }
+  ],
+  "S07_P6Solve": [
+    {
+      "text": "The words a less than zero are the clue. A sign condition like that means absolute values are about to split, and we'll need the sign of every inside. First, the square root. It's tempting to say the root of a minus one squared is just a minus one. Test that with a negative number: the root of negative three squared is the root of nine, which is three, not negative three. A square root never comes out negative, so it's really the absolute value of a minus one. Now use the sign. With a negative, a minus one is negative too, so the bars flip it: one minus a. Substitute, and the inside becomes two a minus three. That's negative as well, so the outer bars flip it once more: three minus two a. And to check, pick a equals negative one. The original is five, and only choice A gives five.",
+      "start": 0.0,
+      "seconds": 43.49,
+      "pause_after": 0.0
+    }
+  ],
+  "S08_FlatFloor": [
+    {
+      "text": "Now we can settle the opening equation. Two insides, so two places where a sign changes: one and three. Cut the line there. Left of one, both insides are negative, and the sum works out to four minus two x. Right of three, both are positive: two x minus four. And in the middle, one bar flips and the other doesn't, so the x's cancel, and the sum is just two, for every x in between. Draw it. The two slanted pieces are joined by a floor that's perfectly flat, at height two. The line y equals two doesn't cross this graph. It lies right along it.",
+      "start": 0.0,
+      "seconds": 30.43,
+      "pause_after": 1.0
+    },
+    {
+      "text": "So every x from one to three is a solution: infinitely many. That's what those three answers from the start were hinting at. Distance tells the same story: standing anywhere between one and three, your distances to the two ends always add up to the gap between them, which is two.",
+      "start": 31.43,
+      "seconds": 14.54,
+      "pause_after": 0.0
+    }
+  ],
+  "S09_CountCrossings": [
+    {
+      "text": "And now slide that level line. Raise it above two, and it cuts the graph exactly twice. Drop it below two, and it misses the graph completely: no solutions at all. Two, then infinitely many, then none, all from one picture. Counting solutions has become counting crossings. Inequalities read off the same picture. Ask where the sum is at most four, and you're asking where the graph sits on or under the line y equals four. That's everything from zero to four.",
+      "start": 0.0,
+      "seconds": 24.27,
+      "pause_after": 0.0
+    }
+  ],
+  "S10_P7Pose": [
+    {
+      "text": "Lines are the simplest graphs, and a quick sketch of three of them can replace a page of algebra. Problem seven from the 2019 AMC 10A. Two lines with slopes one half and two meet at the point two, two. What's the area of the triangle they form with the line x plus y equals ten? Sketch it before you compute anything.",
+      "start": 0.0,
+      "seconds": 19.17,
+      "pause_after": 0.0
+    }
+  ],
+  "S11_P7Solve": [
+    {
+      "text": "Start the sketch. The point two, two sits on the diagonal y equals x. Slopes two and one half are reciprocals, and swapping x and y turns one of these lines into the other. So they're mirror images across that diagonal. The line x plus y equals ten crosses the diagonal at a right angle, at five, five. The whole triangle is symmetric, so we only need one corner. The steep line is y equals two x minus two, and it meets x plus y equals ten at four, six. By the mirror, the other corner is six, four. The base between those corners is two root two, and the height, from two, two up to five, five, is three root two. Half of base times height: six. Answer C.",
+      "start": 0.0,
+      "seconds": 37.21,
+      "pause_after": 0.0
+    }
+  ],
+  "S12_Diamond": [
+    {
+      "text": "Absolute values work in two dimensions too, and there they make shapes. Take the absolute value of x plus the absolute value of y equals three. The insides change sign along the two axes, so those are the cuts. In the first quadrant, both bars do nothing, and it's the line x plus y equals three: a segment from three on one axis to three on the other. For the other quadrants, there's a shortcut. Switching x to negative x doesn't change its absolute value, so the graph has to be symmetric across the y axis. The same goes for y. Reflect the segment, then reflect again, and you get a diamond, with corners at three and negative three on each axis. Fill it in, and that's the inequality: every point where the two absolute values add to at most three.",
+      "start": 0.0,
+      "seconds": 41.09,
+      "pause_after": 0.0
+    }
+  ],
+  "S13_P14Pose": [
+    {
+      "text": "Here's a problem where that diamond does all the heavy lifting. Problem fourteen from the 2021 Fall AMC 10A. How many ordered pairs of real numbers satisfy both of these equations? Think about what each equation looks like as a picture.",
+      "start": 0.0,
+      "seconds": 13.56,
+      "pause_after": 0.0
+    }
+  ],
+  "S14_P14Solve": [
+    {
+      "text": "The second equation looks fearsome, but it only says that something squared is one. So that something is one or negative one, which means the absolute value of x plus the absolute value of y is three, or five. Two diamonds, one inside the other. The first equation is a parabola: y equals three minus x squared over three. It peaks at zero, three, and crosses the x axis at three and negative three. Now look where it lands.",
+      "start": 0.0,
+      "seconds": 24.5,
+      "pause_after": 1.0
+    },
+    {
+      "text": "Zero, three and both of those axis points are corners of the small diamond. A sketch is least reliable at a corner, so check them by substituting: all three satisfy both equations. Between those corners, the parabola bows outside the small diamond and never touches it again. Then it falls through the big diamond's lower edges, once on each side. Three plus two: five. Answer D.",
+      "start": 25.5,
+      "seconds": 21.39,
+      "pause_after": 0.0
+    }
+  ],
+  "S15_Close": [
+    {
+      "text": "Every problem here opened the same way. Find where the signs change, cut there, and the absolute value bars disappear. Then draw what's left, and the question how many solutions turns into how many crossings. Sometimes two, sometimes five, and once, a whole flat floor of them. Next time, nobody will tell you which idea a problem needs. Spotting it from the wording is the skill.",
+      "start": 0.0,
+      "seconds": 20.9,
+      "pause_after": 0.0
+    }
+  ]
+}

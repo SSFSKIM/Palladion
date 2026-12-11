@@ -41,6 +41,14 @@ def pld_ir_build(tmp_path: Path):
         assert out.returncode == 0, out.stderr
         return json.loads(out.stdout)
 
+    def evaluate_json(frame: int = 0):
+        """The built package's evaluated scene at `frame` as `pld-ir evaluate` prints it."""
+        out = subprocess.run([exe, "evaluate", str(tmp_path / "scene.pldn"), "--frames", f"{frame}:{frame + 1}"],
+                             capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout.splitlines()[0])
+
     build.snapshot = snapshot
     build.snapshot_json = snapshot_json
+    build.evaluate_json = evaluate_json
     return build

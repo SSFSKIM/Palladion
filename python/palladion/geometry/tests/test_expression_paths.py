@@ -98,15 +98,15 @@ def test_an_expression_path_read_at_a_value_is_the_shape_built_from_it(name) -> 
     for value in VALUES.get(name, (1.3, 2.7)):
         expected = _paths(BUILDS[name](value))
         with bound(value):
-            got = [(np.asarray(p.points, dtype=float), [len(s) for s in p.get_subpaths()], _closes(p))
+            got = [(np.asarray(p.points, dtype=float), [len(s) for s in p.get_subpaths()], p.is_closed())
                    for p in _paths(built)]
         assert len(got) == len(expected)
         for (points, subpaths, closes), e in zip(got, expected, strict=True):
             np.testing.assert_allclose(points, e.points, rtol=0, atol=1e-9, err_msg=f"{name} = {value}")
             assert subpaths == [len(s) for s in e.get_subpaths()]
-            # A path collapsed to a point closes in numbers; its structure, fixed when it
+            # A path collapsed to a point reads closed in numbers; its structure, fixed when it
             # was built, cannot know it (and a point draws the same either way).
-            assert closes == _closes(e) or np.ptp(np.asarray(e.points), axis=0).max() == 0
+            assert closes == e.is_closed() or np.ptp(np.asarray(e.points), axis=0).max() == 0
 
 
 @pytest.mark.parametrize("build", [
@@ -115,10 +115,20 @@ def test_an_expression_path_read_at_a_value_is_the_shape_built_from_it(name) -> 
     lambda: G.Arc(start_angle=V, angle=TAU),
 ], ids=["Annulus", "DashedVMobject", "Square", "Brace", "SurroundingRectangle of a live view", "Arc whole"])
 def test_each_closed_subpath_of_an_expression_path_closes(build) -> None:
+    # The engine closes a subpath whose ends meet in scene units (K5.c); the SDK states no
+    # Close, and each subpath's ends read equal by the path's own predicate.
     m = build()
     assert m.expression_points
-    assert _closes(m) == len(m.get_subpaths())
+    assert _closes(m) == 0
+    assert all(m.consider_points_equals(s[0], s[-1]) for s in m.get_subpaths())
 
+
+
+def test_an_open_expression_path_is_not_read_as_closed() -> None:
+    # The check above is not true of every expression path: a half arc's ends do not meet.
+    m = G.Arc(start_angle=V, angle=TAU / 2)
+    assert m.expression_points
+    assert not any(m.consider_points_equals(s[0], s[-1]) for s in m.get_subpaths())
 
 def _finite(m, value) -> bool:
     with bound(value):
