@@ -35,7 +35,8 @@ print(json.dumps({"label": label, "threads": j["threads"], "fps": j["fps"], "fps
 PY
   rm -f /tmp/pgl-profile.$$.json /tmp/pgl-profile.$$.time
 }
-big=glibc.malloc.mmap_threshold=4294967295:glibc.malloc.trim_threshold=4294967295
+# mmap_max=0: no allocation gets its own mapping (mmap_threshold is capped at 32 MiB, below a 65 MB strip buffer).
+big=glibc.malloc.mmap_max=0:glibc.malloc.trim_threshold=4294967295
 run w28 -- "${args[@]}" --threads 28 --count 224
 run w28-heap "GLIBC_TUNABLES=$big" -- "${args[@]}" --threads 28 --count 224
 run w14 -- "${args[@]}" --threads 14 --count 112
