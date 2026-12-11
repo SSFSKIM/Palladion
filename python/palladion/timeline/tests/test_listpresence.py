@@ -388,6 +388,32 @@ def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tm
         "the model stops: an Add of no length between plays adds a Group")
 
 
+def test_an_add_of_no_length_between_plays_adds_its_subjects_as_given(tmp_path, monkeypatch) -> None:
+    """Where the SDK's `Add` keeps its subjects as given (`_subjects_given`, the attribute
+    agreed with V5, a tuple in the order written), the model plays `Scene.add` of each:
+    `rows.json`'s `several` case (`self.add(p, u)`) compiles to Manim's lists, and an
+    `Add` of one group still adds the group."""
+    from palladion.animation.add import Add
+    from palladion.timeline import scenelist as SL
+
+    from . import test_owners as TO
+
+    real = Add.__init__
+
+    def keeping(self, *mobjects, **kwargs):
+        real(self, *mobjects, **kwargs)
+        self._subjects_given = tuple(mobjects)
+
+    monkeypatch.setattr(Add, "__init__", keeping)
+    [case] = TO.ROWS["several"]
+    assert TO._compiled_as_in_manim(case, tmp_path) == len(case["after"])
+    a, b = P.Square(), P.Circle()
+    g = P.Group(a, b)
+    sl = SL.SceneList([a])
+    SL.SceneAdd(g, item=Add(g))._setup_scene(sl)
+    assert [id(x) for x in sl.mobjects] == [id(g)]  # `self.add(group)`: `a` taken out of the lists, the group appended
+
+
 class _Between(TL.Animation):
     """A call Manim makes between plays (as the SDK's `add_updater`): a class of the
     `palladion` package (this test package) that says so, of no length."""

@@ -556,13 +556,19 @@ class SceneAdd(Add):
     them, so it moves what is already on, where an `Add` play's set-up adds only what is
     absent from the scene's family. The model gives it a play of its own (`from_timeline`)
     whose begin is that `Scene.add` alone: a play's own adds skip an introducer, and its
-    clean-up does nothing. Its subject a plain `Group` is a stop: the SDK's `Add(a, b)`
-    (`self.add(a, b)`) and `Add(Group(a, b))` (`self.add(group)`) both hold one, and the
-    model cannot tell them apart."""
+    clean-up does nothing. It adds the subjects as the SDK's `Add` was given them
+    (`_subjects_given`, a tuple in the order written: `self.add(a, b)` adds `a` and `b`,
+    `self.add(group)` the group). Without that record its subject a plain `Group` is a
+    stop: the SDK's `Add(a, b)` and `Add(Group(a, b))` both hold one, and the model cannot
+    tell them apart."""
 
     def _setup_scene(self, scene: SceneList) -> None:
         from palladion.mobject import Group
 
+        given = getattr(self.item, "_subjects_given", None)
+        if given is not None:
+            scene.add(*given)
+            return
         if type(self.mobject) is Group:
             raise Unmodelled("an Add of no length between plays adds a Group: Manim's `self.add` of its members "
                              "or of the group itself, which the model cannot tell apart")
