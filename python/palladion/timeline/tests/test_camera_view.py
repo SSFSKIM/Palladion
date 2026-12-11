@@ -1177,3 +1177,29 @@ def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> 
     end = _world(frames[-1], ids[V.VIEW_TYPE])
     k = 8.0 / 6.0
     np.testing.assert_allclose((end[0, 0], end[1, 1], end[0, 3], end[1, 3]), (k, k, -k * 1.0, -k * 0.5), atol=1e-12)
+
+
+# -- whether a camera call wrote the group (`camera_written`, V7's plane under V3's leave) --------
+def test_a_frame_set_once_to_its_default_is_a_camera_call() -> None:
+    s = TL.Scene(fps=FPS)
+    assert not V.camera_written(s)
+    V.set_frame(s, center=(0.0, 0.0), height=V.frame_height(s))
+    assert V.camera_written(s)
+
+
+def test_a_frame_change_is_a_camera_call_once_it_is_played() -> None:
+    s = TL.Scene(fps=FPS)
+    V.frame_changes(s, height=4.0)  # never played: its changes wrote nothing
+    assert not V.camera_written(s)
+    s, _ = follower_scene(camera="pan")
+    assert not V.camera_written(s)
+    s.to_wire()
+    assert V.camera_written(s)
+
+
+def test_a_read_of_the_frame_alone_is_no_camera_call() -> None:
+    s = TL.Scene(fps=FPS)
+    V.zoom_of(s)  # makes the group
+    V.frame_of(s)
+    assert s.__dict__.get("_view") is not None
+    assert not V.camera_written(s)

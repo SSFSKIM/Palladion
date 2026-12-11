@@ -131,7 +131,8 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
       o += ", \"embedding\": " + json_string(S::EnumNameEmbedding(e.embedding));
       o += ", \"visible\": " + std::string(e[S::PropertyId::Visible][0] != 0 ? "true" : "false") +
            ", \"shown\": " + (e.visible ? "true" : "false") + ", \"order\": " + std::to_string(i) +
-           ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) + ", \"opacity\": " + num(e.opacity) + "}";
+           ", \"z_index\": " + num(e[S::PropertyId::ZIndex][0]) +
+           ", \"paint_rank\": " + num(e[S::PropertyId::PaintRank][0]) + ", \"opacity\": " + num(e.opacity) + "}";
     }
     o += "\n    ]}";
   }

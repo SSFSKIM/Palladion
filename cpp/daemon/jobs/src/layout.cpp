@@ -451,10 +451,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           ir::Diagnostic& x = d.add(
               ir::code("LAYOUT_UNSUPPORTED"),
               sinks->named(k) + ": its layout lengths read " + c->clause +
-                  ", so the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
-                  "height, its item's basis, width and height, and its layout poses' rate and sets " +
-                  (sinks->under(k) ? "read nothing outside the camera's view group"
-                                   : "read neither the camera's view group nor a node that holds it"));
+                  ", so the boxes it lays out could follow the camera: write the container's gaps, padding, width and "
+                  "height, its item's basis, width and height, and its layout poses' rate and sets without reading "
+                  "another node");
           const S::Node& node = *pkg.composition()->nodes()->Get(k);
           x.node_id = node.id();
           if (const S::Provenance* pr = node.provenance()) {
@@ -635,6 +634,32 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const eval::FrameGrid grid(pkg.frame_rate()->num(), pkg.frame_rate()->den());
   const auto is_end = [&](std::int64_t f) { return std::binary_search(ends.begin(), ends.end(), f); };
   if (!outputs.empty()) {
+    // A length that reads another node: the sweep below evaluates with no scene to read (a bake does
+    // not evaluate reads yet, C3 V1 M4), so each is refused by name before it is evaluated.
+    for (std::size_t s = 0; s < outputs.size(); ++s)
+      if (const std::optional<std::string> read = layout::read_reached(pkg, graph(), std::span(&outputs[s], 1))) {
+        const auto& [node, member] = owner[s];
+        const int by = plan.owner_pose[s];
+        const std::string fact = " reads " + *read +
+                                 ", and the layout does not evaluate a read of another node yet: ";
+        if (by >= 0) {
+          declared.at(d, std::uint32_t(by), ir::code("LAYOUT_UNSUPPORTED"), node,
+                      layout::named(pkg, node) + ": its " + member + ", as " + pose_name(std::uint32_t(by)) +
+                          " sets it," + fact + "write that pose's " + member + " without reading another node");
+        } else {
+          ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), layout::named(pkg, node) + ": its " + member +
+                                                                        fact + "write its " + member +
+                                                                        " without reading another node");
+          const S::Node& n = *nodes->Get(node);
+          x.node_id = n.id();
+          if (const S::Provenance* pr = n.provenance()) {
+            if (pr->file()) x.file = pr->file()->str();
+            x.line = pr->line();
+          }
+        }
+        ok = false;
+      }
+    if (!ok) return false;
     std::string error;
     std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, 0, error);
     if (!program) {

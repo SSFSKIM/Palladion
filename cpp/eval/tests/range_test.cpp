@@ -1573,7 +1573,8 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
   // ProgressClip; the path sources PathResource and SampledCurve; the read channels
   // Property, World, AnchorBox and PointsBox; the values Constant, ExprRef and
   // FromCurrent; both clip modes; every path verb; the node kinds Group, Path2D, Text,
-  // FlexContainer and Tracker, and Camera, Light, GridContainer and Equation here. Refused, above: Spring,
+  // FlexContainer and Tracker, and Camera, Light, GridContainer and Equation here; LatticeLines in
+  // RangeLattice (its box enclosed, its footprint under a view refused). Refused, above: Spring,
   // WarpClip, ParametricCurve, Morph, PlanarInWorld, Surface. The rest here, each
   // written into a package at layout after validation, as a later stage's output or a
   // member the schema appends would arrive. (A value past an enum's members, such as a
@@ -3349,6 +3350,49 @@ TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
 
 // ------------------------------------------------------------------ presence
 
+TEST(RangeEvaluator, APaintRankIsEnclosedConstantAndTracked) {
+  // PaintRank (the SDK's place among siblings of equal z_index) is a scalar like ZIndex:
+  // a constant rank, a rank that steps at frame 10 and tweens over frames 20 to 30, and
+  // reads of the tracked one, live and captured at a clip's start, are enclosed at every
+  // range and instant the differential check asks, and over a range the enclosure holds the
+  // evaluator's values.
+  Package s;
+  const auto fixed = s.path(0, unit_square());
+  s.base(fixed, P::PaintRank, constant({3}));
+  const auto ranked = s.path(0, unit_square());
+  const auto step = s.elastic(0), tw = s.frames(10), pc = s.frames(10);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10), s.par({tw, pc}), s.frames(5)});
+  s.tween(ranked, P::PaintRank, step, constant({2}), constant({2}));
+  s.tween(ranked, P::PaintRank, tw, constant({2}), constant({-4}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation,
+         expr({read(s, ranked, C::Property, 0, P::PaintRank).id, read(s, fixed, C::Property, 0, P::PaintRank).id,
+               s.b.constant(0).id}));
+  const auto capturer = s.path(0, unit_square());
+  progress(s, capturer, P::Translation, pc,
+           {captured(s, ranked, C::Property, 0, P::PaintRank) + s.b.param(0), s.b.constant(0), s.b.constant(0)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("a paint rank, constant and tracked, and reads of it", tally, {0, fixed, ranked, reader, capturer});
+  ir::Diagnostics d;
+  const std::int64_t f = s.frame;
+  const auto c = t.r->property(fixed, P::PaintRank, 0, 0, 40 * f, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_TRUE(c->is_point());
+  EXPECT_EQ(c->lo, 3);
+  for (auto [t0, t1] : {std::pair{0 * f, 10 * f}, std::pair{10 * f, 20 * f}, std::pair{5 * f, 25 * f}}) {
+    const auto v = t.r->property(ranked, P::PaintRank, 0, t0, t1, d);
+    ASSERT_TRUE(v) << messages(d);
+    for (std::int64_t at = t0; at < t1; at += f / 4)
+      EXPECT_TRUE(v->contains(t.e->evaluate(at).nodes[ranked][P::PaintRank][0])) << at;
+  }
+  const auto held = t.r->property(ranked, P::PaintRank, 0, 10 * f, 20 * f, d);
+  ASSERT_TRUE(held) << messages(d);
+  EXPECT_TRUE(held->is_point());
+  EXPECT_EQ(held->lo, 2);
+}
+
 TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   Package s;
   const auto g = s.group();
@@ -3946,7 +3990,8 @@ TEST(RangeViewGroup, DISABLED_StrokeFootprintBytes) {
 // The differential test (contain) over view_group_scene.h's content under cameras: every answer for
 // a node below the group, in the group's coordinates, holds what the scene evaluator gives there
 // (its box read framed on the group; each drawn point with its stroke's half width on screen
-// divided by the group's magnification). A morph is left out (a runtime-input camera refuses it).
+// divided by the group's magnification). The morph is in: its points and style are its bake's, made
+// after layout, so the range evaluator refuses them by name, and those refusals are counted too.
 TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
   using Camera = std::function<void(Package&, std::uint32_t)>;
   const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
@@ -3978,7 +4023,7 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
     const std::uint32_t g = s.group();
     s.pkg->composition->nodes[g]->key = "view";
     s.pkg->composition->view_group = g;
-    const ViewContent c = view_content(s, g, g, false);
+    const ViewContent c = view_content(s, g, g);
     camera(s, g);
     auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
     ASSERT_TRUE(built);
@@ -4511,6 +4556,169 @@ TEST(RangeViewGroup, ACurveUnderAZoomOutDepartsWithinTheNamedBound) {
                 "(1.5 * 2^-16 * %g / zoom)\n",
                 name, least_zoom, chords, worst, height);
   }
+}
+
+// ------------------------------------------------------------------ a plane's lattice (C3 V7)
+
+/// A LatticeLines path of NumberPlane(x_range=(-5, 5, 1), y_range=(-3, 3, 1))'s grid: level
+/// 0's lines are x = -4..4 over y in [-3, 3] and y = -2..2 over x in [-5, 5].
+std::uint32_t lattice(Package& s, std::uint32_t parent, bool follows_view = false) {
+  S::LatticeLinesT l;
+  l.origin = std::make_unique<S::Vec2>(0, 0);
+  l.step = std::make_unique<S::Vec2>(1, 1);
+  l.x_first = -4;
+  l.x_last = 4;
+  l.y_first = -2;
+  l.y_last = 2;
+  l.domain_min = std::make_unique<S::Vec2>(-5, -3);
+  l.domain_max = std::make_unique<S::Vec2>(5, 3);
+  l.follows_view = follows_view;
+  l.ratios = {2, 5};
+  S::Path2DT p;
+  p.source.Set(std::move(l));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto n = s.add(std::move(k), parent, "LatticeLines");
+  s.base(n, P::StrokeWidth, constant({0.04}));
+  return n;
+}
+
+/// The same lines as a PathResource, written out in the read path's order: family 1 (y)
+/// then family 0 (x), each q = 0, 1, 2, ... then -1, -2, ...
+std::uint32_t lattice_as_path(Package& s, std::uint32_t parent) {
+  std::vector<S::PathVerb> verbs;
+  std::vector<double> points;
+  for (double y : {0, 1, 2, -1, -2}) {
+    verbs.insert(verbs.end(), {S::PathVerb::MoveTo, S::PathVerb::LineTo});
+    points.insert(points.end(), {-5, y, 5, y});
+  }
+  for (double x : {0, 1, 2, 3, 4, -1, -2, -3, -4}) {
+    verbs.insert(verbs.end(), {S::PathVerb::MoveTo, S::PathVerb::LineTo});
+    points.insert(points.end(), {x, -3, x, 3});
+  }
+  const auto n = s.path(parent, path_data(verbs, points));
+  s.base(n, P::StrokeWidth, constant({0.04}));
+  return n;
+}
+
+TEST(RangeLattice, ABoxReadUnderAMovingCameraIsLevelZerosBox) {
+  // The lines drawn depend on the view; a box read answers the constant read path, as if
+  // the lattice did not follow the view, carried by the view group's transform.
+  for (bool follows : {false, true}) {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
+    const auto l = lattice(s, view, follows);
+    const auto still = s.frames(5), move = s.frames(10);
+    s.t().root = s.seq({still, move, s.frames(2)});
+    s.tween(view, P::Translation, move, constant({0, 0, 0}), constant({2, 1, 0}));
+    s.tween(view, P::Scale, move, constant({1, 1, 1}), constant({3, 3, 1}));
+    Subject t(s);
+    ASSERT_TRUE(t.ok());
+    ir::Diagnostics d;
+    const auto b = t.r->box(l, 0, s.frame, d);
+    ASSERT_TRUE(b && !b->empty) << messages(d);
+    EXPECT_EQ(b->min(), (std::array<double, 2>{-5, -3})) << follows;
+    EXPECT_EQ(b->max(), (std::array<double, 2>{5, 3})) << follows;
+    EXPECT_TRUE(t.r->box(l, 0, 17 * s.frame, d)) << messages(d);  // over the move too
+    // Every answer the evaluator gives is enclosed (its footprints are refused: the next test).
+    Tally tally;
+    t.check(follows ? "a following lattice under a moving camera" : "a lattice under a moving camera", tally);
+    EXPECT_GT(tally.instants, 0u);
+  }
+}
+
+TEST(RangeLattice, AnObstacleWithNoViewIsDecidedAsAPathOfItsLines) {
+  Package s;
+  const auto l = lattice(s, 0);
+  const auto p = lattice_as_path(s, 0);
+  s.t().root = s.frames(5);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto a = t.r->footprint(l, 0, s.frame, d), b = t.r->footprint(p, 0, s.frame, d);
+  ASSERT_TRUE(a && b) << messages(d);
+  ASSERT_EQ(a->size(), b->size());
+  ASSERT_FALSE(a->empty());
+  for (std::size_t i = 0; i < a->size(); ++i) {
+    EXPECT_EQ((*a)[i].min, (*b)[i].min) << i;
+    EXPECT_EQ((*a)[i].max, (*b)[i].max) << i;
+    EXPECT_EQ((*a)[i].may_jump, (*b)[i].may_jump) << i;
+  }
+}
+
+TEST(RangeLattice, AnObstacleUnderAViewIsRefusedAndTakingItOffBuilds) {
+  // Refused for the node listed: "it" when the lattice is the obstacle, the listed node's
+  // name when the lattice is a member of it. The remedy as worded: the avoider's
+  // obstacles without the plane, whose other members' footprint answers.
+  for (bool marked : {true, false}) {
+    Package s;
+    const auto view = s.group();
+    if (marked) {
+      s.pkg->composition->view_group = view;
+      s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
+    }
+    S::NodeKindUnion g;
+    g.Set(S::GroupT{});
+    const auto plane = s.add(std::move(g), view, "NumberPlane");
+    const auto l = lattice(s, plane, !marked);  // not marked: it follows the view
+    const auto sq = s.path(view, unit_square());
+    s.base(sq, P::StrokeWidth, constant({0.1}));
+    const auto move = s.frames(10);
+    s.t().root = s.seq({move, s.frames(2)});
+    s.tween(view, P::Scale, move, constant({1, 1, 1}), constant({4, 4, 1}));
+    Subject t(s);
+    ASSERT_TRUE(t.ok());
+    const std::int64_t f = s.frame;
+    auto own = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(l, 0, f, d)); });
+    EXPECT_TRUE(says(own, "LAYOUT_UNSUPPORTED", {"LatticeLines", "take it off the avoider's obstacles"}))
+        << messages(own);
+    auto listed = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(plane, 0, f, d)); });
+    EXPECT_TRUE(says(listed, "LAYOUT_UNSUPPORTED", {"take NumberPlane (node 2) off the avoider's obstacles"}))
+        << messages(listed);
+    ir::Diagnostics d;
+    const auto rest = t.r->footprint(sq, 0, f, d);
+    ASSERT_TRUE(rest && !rest->empty()) << messages(d);
+    // A box read of the plane still answers (the constant branch).
+    EXPECT_TRUE(t.r->box(plane, 0, f, d)) << messages(d);
+  }
+}
+
+TEST(RangeLattice, AHiddenMemberAsksNoFootprint) {
+  // V8's rule: the lattice branch asks visible(), so its own Visible at 0, a Visible
+  // track at 0 over the range, and a hidden ancestor each leave the plane's other
+  // members to decide; where it may show, it is refused.
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
+  S::NodeKindUnion g;
+  g.Set(S::GroupT{});
+  const auto plane = s.add(std::move(g), view, "NumberPlane");
+  const auto own = lattice(s, plane);
+  s.base(own, P::Visible, constant({0}));
+  const auto later = lattice(s, plane);
+  s.base(later, P::Visible, constant({0}));
+  const auto hider = s.group(plane);
+  s.base(hider, P::Visible, constant({0}));
+  lattice(s, hider);
+  const auto fixed = lattice_as_path(s, plane);
+  const auto first = s.frames(5), shown = s.frames(5);
+  s.t().root = s.seq({first, shown});
+  s.tween(later, P::Visible, shown, constant({1}), constant({1}));
+  s.tween(view, P::Scale, first, constant({1, 1, 1}), constant({2, 2, 1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto plane_fp = t.r->footprint(plane, 0, 5 * f, d), lines = t.r->footprint(fixed, 0, 5 * f, d);
+  ASSERT_TRUE(plane_fp && lines) << messages(d);
+  ASSERT_EQ(plane_fp->size(), lines->size());
+  for (std::size_t i = 0; i < lines->size(); ++i) EXPECT_EQ((*plane_fp)[i].node, fixed);
+  auto refused = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(plane, 5 * f, 10 * f, d)); });
+  EXPECT_TRUE(says(refused, "LAYOUT_UNSUPPORTED", {"take NumberPlane (node 2) off the avoider's obstacles"}))
+      << messages(refused);
 }
 
 }  // namespace
