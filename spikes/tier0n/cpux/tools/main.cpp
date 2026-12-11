@@ -164,6 +164,7 @@ int cmd_time(const Opts& o) {
     for (const std::string& ss : scales) {
       const float scale = std::stof(ss);
       std::map<std::string, std::vector<double>> m;
+      const std::string load0 = load();
       int W = 0, H = 0;
       for (uint32_t fr : frames) {
         const t0::DisplayList dl = pdl::frame(f, fr, scale);
@@ -216,8 +217,8 @@ int cmd_time(const Opts& o) {
         ms += b;
       }
       std::printf("{\"ws\": \"cpux\", \"tool\": \"time\", \"workload\": \"%s\", \"width\": %d, \"height\": %d, \"frames\": %zu, "
-                  "\"threads\": %d, \"repeat\": %d, \"ms\": {%s}, \"load\": %s}\n",
-                  name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load().c_str());
+                  "\"threads\": %d, \"repeat\": %d, \"ms\": {%s}, \"load_start\": %s, \"load\": %s}\n",
+                  name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load0.c_str(), load().c_str());
       std::fflush(stdout);
     }
   }
@@ -326,30 +327,79 @@ int cmd_kept(const Opts& o) {
   return bad || bad_buf ? 1 : 0;
 }
 
-// The coverage key's collisions. Over every tile of every frame of the files at each scale: per distinct key input
-// (its canonical words, hashed to 128 bits by an unrelated hash) the key, and per distinct canonical coverage (the
-// record less draw indices and opaque flags) its hash. Truncated to 32, 40, 64 bits and whole: the colliding pairs
-// of distinct inputs, against the birthday expectation; and those among them whose coverage differs.
+// The coverage key's collisions, over every tile of every frame of the files at each scale. A key input is the tile's
+// key input in canonical order (key_input), identified by a 128-bit hash unrelated to the key; its coverage is the
+// canonical record less draw indices and opaque flags, hashed the same way. Two pools:
+//   global    distinct key inputs, wherever they occur: the key's mixing (a cache that matches across tiles needs
+//             the relative form; with absolute coordinates equal inputs at two tiles may cover differently)
+//   per tile  distinct (tile, key input): what a cache that compares a tile with its own past meets
+// Per pool and truncation (32, 40, 48, 64 bits of lanes 0-1; all 128): pairs of distinct inputs whose truncated keys
+// are equal, the birthday expectation, and those pairs whose coverage differs (the harmful ones); and, per pool, equal
+// inputs with different coverage (what the key input misses; per tile it must be 0).
 struct K128Hash {
   size_t operator()(const cpu::Key128& k) const { return size_t(k.a ^ (k.b * 0x9E3779B97F4A7C15ull)); }
 };
+struct KRec {
+  std::array<uint32_t, 4> key;
+  cpu::Key128 cov;
+};
+struct Pool {
+  std::unordered_map<cpu::Key128, KRec, K128Hash> in;
+  uint64_t conflicts = 0;
+  void add(const cpu::Key128& ih, const KRec& r) {
+    auto [it, fresh] = in.try_emplace(ih, r);
+    if (!fresh && !(it->second.cov == r.cov)) ++conflicts;
+  }
+};
+std::string collisions(const Pool& p, bool per_tile, const std::vector<uint64_t>& tile_n) {
+  double expect_base = 0;  // sum of n (n - 1) / 2 over the pools that compare
+  if (per_tile)
+    for (uint64_t n : tile_n) expect_base += double(n) * double(n - (n > 0)) / 2;
+  else
+    expect_base = double(p.in.size()) * double(p.in.size() - 1) / 2;
+  std::string lines;
+  for (int bits : {32, 40, 48, 64, 128}) {
+    std::unordered_map<cpu::Key128, std::vector<cpu::Key128>, K128Hash> by;  // (tile, truncated key) -> coverages
+    for (const auto& [ih, r] : p.in) {
+      uint64_t a = uint64_t(r.key[0]) | (uint64_t(r.key[1]) << 32), b = 0;
+      if (bits == 128) b = uint64_t(r.key[2]) | (uint64_t(r.key[3]) << 32);
+      else if (bits < 64) a &= (uint64_t(1) << bits) - 1;
+      if (per_tile) b ^= (ih.b >> 40) << 40;  // the tile index, carried in the identity's top bits (below)
+      by[cpu::Key128{a, b}].push_back(r.cov);
+    }
+    uint64_t pairs = 0, harmful = 0;
+    for (auto& [k, v] : by) {
+      if (v.size() < 2) continue;
+      const uint64_t n = v.size();
+      pairs += n * (n - 1) / 2;
+      std::unordered_map<cpu::Key128, uint64_t, K128Hash> same;
+      for (const auto& c : v) ++same[c];
+      uint64_t s = 0;
+      for (const auto& [c, m] : same) s += m * (m - 1) / 2;
+      harmful += n * (n - 1) / 2 - s;
+    }
+    char b[200];
+    std::snprintf(b, sizeof b, "%s{\"bits\": %d, \"pairs\": %llu, \"birthday\": %.3g, \"coverage_differs\": %llu}",
+                  lines.empty() ? "" : ", ", bits, (unsigned long long)pairs, expect_base / std::pow(2.0, bits),
+                  (unsigned long long)harmful);
+    lines += b;
+  }
+  return lines;
+}
 int cmd_keys(const Opts& o) {
   const auto scales = split(get(o, "--scales", "1,2"));
   const uint32_t every = uint32_t(std::stoul(get(o, "--every", "1")));
   const bool relative = get(o, "--relative", "0") == "1";
   cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
-  struct Rec {
-    std::array<uint32_t, 4> key;
-    cpu::Key128 cov;
-  };
-  std::unordered_map<cpu::Key128, Rec, K128Hash> inputs;  // distinct key input -> its key and coverage
-  uint64_t tiles = 0, cov_conflicts = 0;
+  Pool global, tiled;
+  std::vector<uint64_t> tile_n;  // distinct inputs per (scale, tile)
+  uint64_t tiles = 0;
   std::vector<uint32_t> in, rec;
-  for (const std::string& path : o.pos) {
-    const pdl::File f = pdl::read(path);
-    for (const std::string& ss : scales)
+  for (size_t si = 0; si < scales.size(); ++si)
+    for (const std::string& path : o.pos) {
+      const pdl::File f = pdl::read(path);
       for (uint32_t fr = 0; fr < f.frame_count; fr += every) {
-        const t0::DisplayList dl = pdl::frame(f, fr, std::stof(ss));
+        const t0::DisplayList dl = pdl::frame(f, fr, std::stof(scales[si]));
         ex.render(dl, pdl::background(f), nullptr);
         const int nt = int(ex.tiles().size());
         for (int t = 0; t < nt; ++t) {
@@ -362,72 +412,63 @@ int cmd_keys(const Opts& o) {
             const size_t e0 = ((rec[0] >> 16) & 1u) ? 9 : 1;
             for (size_t j = e0; j < e0 + n; ++j) rec[j] &= 0x80000000u;
           }
-          const cpu::Key128 ch = cpu::hash_bytes(rec.data(), rec.size() * 4, 0x636f76);
-          auto [it, fresh] = inputs.try_emplace(ih, Rec{ex.coverage_key(t, relative), ch});
-          if (!fresh && !(it->second.cov == ch)) ++cov_conflicts;  // equal inputs, different coverage: the key misses
+          const KRec r{ex.coverage_key(t, relative), cpu::hash_bytes(rec.data(), rec.size() * 4, 0x636f76)};
+          global.add(ih, r);
+          // per tile: the identity's top 24 bits replaced by (scale, tile); 88 bits of the input hash remain
+          const uint64_t slot = (uint64_t(si) << 20) | uint64_t(t);
+          const cpu::Key128 tid{ih.a, (ih.b & ((uint64_t(1) << 40) - 1)) | (slot << 40)};
+          const size_t before = tiled.in.size();
+          tiled.add(tid, r);
+          if (tiled.in.size() != before) {
+            if (tile_n.size() <= ((si << 20) | size_t(t))) tile_n.resize(((si << 20) | size_t(t)) + 1, 0);
+            ++tile_n[(si << 20) | size_t(t)];
+          }
         }
       }
-    std::fprintf(stderr, "keys: %s done, %zu distinct inputs so far\n", name_of(path).c_str(), inputs.size());
-  }
-  const double N = double(inputs.size());
-  std::string lines;
-  for (int bits : {32, 40, 48, 64, 128}) {
-    std::unordered_map<uint64_t, std::vector<cpu::Key128>> by;  // truncated key -> the coverages of its inputs
-    std::unordered_map<cpu::Key128, std::vector<cpu::Key128>, K128Hash> by128;
-    for (const auto& [ih, r] : inputs) {
-      if (bits == 128) {
-        by128[cpu::Key128{uint64_t(r.key[0]) | (uint64_t(r.key[1]) << 32), uint64_t(r.key[2]) | (uint64_t(r.key[3]) << 32)}].push_back(r.cov);
-        continue;
-      }
-      const uint64_t k64 = uint64_t(r.key[0]) | (uint64_t(r.key[1]) << 32);
-      by[bits == 64 ? k64 : (k64 & ((uint64_t(1) << bits) - 1))].push_back(r.cov);
+      std::fprintf(stderr, "keys: %s x%s done, %zu distinct inputs, %zu per tile\n", name_of(path).c_str(),
+                   scales[si].c_str(), global.in.size(), tiled.in.size());
     }
-    uint64_t pairs = 0, harmful = 0;
-    auto count = [&](const std::vector<cpu::Key128>& v) {
-      for (size_t i = 0; i < v.size(); ++i)
-        for (size_t j = i + 1; j < v.size(); ++j) {
-          ++pairs;
-          if (!(v[i] == v[j])) ++harmful;
-        }
-    };
-    for (auto& [k, v] : by) count(v);
-    for (auto& [k, v] : by128) count(v);
-    const double expect = N * (N - 1) / 2 / std::pow(2.0, bits);
-    char b[200];
-    std::snprintf(b, sizeof b, "%s{\"bits\": %d, \"pairs\": %llu, \"birthday\": %.3g, \"coverage_differs\": %llu}",
-                  lines.empty() ? "" : ", ", bits, (unsigned long long)pairs, expect, (unsigned long long)harmful);
-    lines += b;
-  }
-  std::printf("{\"ws\": \"cpux\", \"tool\": \"keys\", \"relative\": %s, \"tiles\": %llu, \"distinct_inputs\": %.0f, "
-              "\"equal_input_other_coverage\": %llu, \"truncations\": [%s]}\n",
-              relative ? "true" : "false", (unsigned long long)tiles, N, (unsigned long long)cov_conflicts, lines.c_str());
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"keys\", \"relative\": %s, \"files\": %zu, \"scales\": \"%s\", \"every\": %u, "
+              "\"tiles\": %llu, \"global\": {\"distinct_inputs\": %zu, \"equal_input_other_coverage\": %llu, "
+              "\"truncations\": [%s]}, \"per_tile\": {\"distinct_inputs\": %zu, \"equal_input_other_coverage\": %llu, "
+              "\"truncations\": [%s]}}\n",
+              relative ? "true" : "false", o.pos.size(), get(o, "--scales", "1,2").c_str(), every,
+              (unsigned long long)tiles, global.in.size(), (unsigned long long)global.conflicts,
+              collisions(global, false, tile_n).c_str(), tiled.in.size(), (unsigned long long)tiled.conflicts,
+              collisions(tiled, true, tile_n).c_str());
   return 0;
 }
 
-// A fade: the draws whose alpha changes between consecutive frames, and per frame the tiles that must be computed
-// again (coverage key changed, or an entry's opaque-solid flag changed), against the tiles those draws reach.
+// A fade: per frame, the draws whose alpha changed since the last frame, and the tiles the frame re-keys (coverage
+// key changed) against the tiles those draws reach as an entry (from the cut, in either frame) and the tiles where one
+// of them moved the cut (the rank-0 solid in one frame, above other entries in the other). Tiles whose key held but
+// whose opaque-solid flags changed are counted apart: the flags come from the current paints, not from the record.
 int cmd_fade(const Opts& o) {
   const std::string path = o.pos.at(0);
   const pdl::File f = pdl::read(path);
   const float scale = std::stof(get(o, "--scale", "1"));
   cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
-  std::vector<std::array<uint32_t, 4>> pkey;
-  std::vector<std::vector<uint32_t>> pflags;
+  struct Tile {
+    std::array<uint32_t, 4> key;
+    std::vector<uint32_t> flags;
+    std::vector<std::pair<uint32_t, bool>> ents;  // (draw, solid) from the cut
+  };
+  std::vector<Tile> prev, cur;
   std::vector<float> palpha;
   std::vector<uint32_t> rec;
   for (uint32_t fr = 0; fr < f.frame_count; ++fr) {
     const t0::DisplayList dl = pdl::frame(f, fr, scale);
     ex.render(dl, pdl::background(f), nullptr);
-    const int nt = int(ex.tiles().size());
-    std::vector<std::array<uint32_t, 4>> key(static_cast<size_t>(nt));
-    std::vector<std::vector<uint32_t>> flags(static_cast<size_t>(nt));
-    for (int t = 0; t < nt; ++t) {
-      key[size_t(t)] = ex.coverage_key(t);
-      ex.canonical(t, rec);
+    const size_t nt = ex.tiles().size();
+    cur.assign(nt, Tile{});
+    for (size_t t = 0; t < nt; ++t) {
+      cur[t].key = ex.coverage_key(int(t));
+      ex.canonical(int(t), rec);
+      for (const auto& en : ex.tiles()[t].entries) cur[t].ents.push_back({en.draw, en.solid});
       if (!rec.empty()) {
         const uint32_t n = rec[0] & 0xFFFFu;
         const size_t e0 = ((rec[0] >> 16) & 1u) ? 9 : 1;
-        for (size_t j = e0; j < e0 + n; ++j) flags[size_t(t)].push_back(rec[j] & 0x40000000u);
+        for (size_t j = e0; j < e0 + n; ++j) cur[t].flags.push_back(rec[j] & 0x40000000u);
       }
     }
     std::vector<float> alpha(dl.draws.size());
@@ -440,29 +481,34 @@ int cmd_fade(const Opts& o) {
           changed.push_back(uint32_t(i));
           crossing += (alpha[i] == 1.f) != (palpha[i] == 1.f);
         }
-      // tiles under the changed draws: tiles one of them reaches as an entry (any, before the cut) in either frame
-      std::unordered_set<int> under;
-      for (int t = 0; t < nt; ++t) {
-        for (const auto& e : ex.tiles()[size_t(t)].entries)
-          for (uint32_t d : changed)
-            if (e.draw == d) under.insert(t);
-      }
-      int rekeyed = 0, rekeyed_under = 0, key_changed = 0, flag_changed = 0;
-      for (int t = 0; t < nt; ++t) {
-        const bool kc = key[size_t(t)] != pkey[size_t(t)];
-        const bool fc = flags[size_t(t)] != pflags[size_t(t)];
-        if (kc || fc) {
-          ++rekeyed;
-          rekeyed_under += under.count(t) ? 1 : 0;
+      auto rank = [&](const Tile& t, uint32_t d) -> int {  // the draw's rank from the cut, -1 when not an entry
+        for (size_t j = 0; j < t.ents.size(); ++j)
+          if (t.ents[j].first == d) return int(j);
+        return -1;
+      };
+      int under = 0, moved = 0, rekeyed = 0, rekeyed_moved = 0, rekeyed_other = 0, flag_only = 0, solid_bottom = 0;
+      for (size_t t = 0; t < nt; ++t) {
+        bool u = false, mv = false, sb = false;
+        for (uint32_t d : changed) {
+          const int a = rank(prev[t], d), b = rank(cur[t], d);
+          u |= a >= 0 || b >= 0;
+          const bool a0 = a == 0 && prev[t].ents[0].second, b0 = b == 0 && cur[t].ents[0].second;
+          mv |= (a0 && b > 0) || (b0 && a > 0);
+          sb |= a0 && b0;
         }
-        key_changed += kc, flag_changed += fc;
+        const bool kc = cur[t].key != prev[t].key;
+        under += u, moved += mv, solid_bottom += sb && !mv;
+        rekeyed += kc, rekeyed_moved += kc && mv, rekeyed_other += kc && !mv;
+        flag_only += !kc && cur[t].flags != prev[t].flags;
       }
-      std::printf("{\"frame\": %u, \"draws_changed\": %zu, \"crossings\": %d, \"alpha\": %.3f, \"rekeyed\": %d, "
-                  "\"rekeyed_under\": %d, \"key_changed\": %d, \"flag_changed\": %d, \"tiles_reached\": %zu}\n",
-                  fr, changed.size(), crossing, changed.empty() ? 0.0 : double(alpha[changed[0]]), rekeyed, rekeyed_under,
-                  key_changed, flag_changed, under.size());
+      std::printf("{\"frame\": %u, \"draws_changed\": %zu, \"crossings\": %d, \"alpha\": %.3f, \"tiles_under\": %d, "
+                  "\"cut_moved\": %d, \"solid_at_bottom\": %d, \"rekeyed\": %d, \"rekeyed_cut_moved\": %d, "
+                  "\"rekeyed_other\": %d, \"flag_only\": %d}\n",
+                  fr, changed.size(), crossing, changed.empty() ? 0.0 : double(alpha[changed[0]]), under, moved,
+                  solid_bottom, rekeyed, rekeyed_moved, rekeyed_other, flag_only);
     }
-    pkey = std::move(key), pflags = std::move(flags), palpha = std::move(alpha);
+    std::swap(prev, cur);
+    palpha = std::move(alpha);
   }
   return 0;
 }
