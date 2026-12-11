@@ -118,6 +118,29 @@ The executor computes in IEEE binary32 and binary64 with gradual underflow, as t
   1 and 28 (palladion-cpu); against the model without the rules (`--no-denorm-rules 1`) 4 of 4 and 90 of 96 runs
   differ, so the fixtures reach both rules' paths.
 
+## The mixed row (one render, G2 on the GPU and the executor on the cores)
+
+`tools/mixed.cpp` (`tier0n-mixed`, run by `cpux/mixed.sh`): one device thread; G2 in full in its own instance (no
+reuse, no kept coverage, 3 frames in flight); W CPU workers, each an Executor up to the stored kept form, whose
+records go through G2's `upload_records` into a second instance (keep on, 2 slots) and its composite-only entry.
+The scheduler hands each next frame to a free GPU slot, else to an idle worker. Per mode (gpu, cpu, mixed) a check
+pass reads every frame back against the model, then a rate pass reads nothing back. Before the passes, each kind of
+submission runs alone on the GPU (G2's frame; a CPU frame's upload plus composite) for its cost, and each mixed row
+carries the ceiling fps_cpu + (1 - fps_cpu t_cu) / t_g2. Rows also carry the device thread's busy share, its host
+costs (set_frame, upload_records), the CPU other processes used, and the load.
+
+Findings so far (L4, untimed, results/tier0n-cpux-mixed-l4-1918Z and -1921Z):
+- Every frame checked equals the model, from either side (W-illus-flat and S-60k, 1080p and 4K).
+- G2 at 2 frames in flight leaves the L4's GPU idle: 200 / 86 fps on W-illus-flat 1080p / 4K, against 244 / 124
+  (4.10 / 8.06 ms a frame) at 3. Timestamp spans of overlapping submissions sum to the wall either way, so a busy
+  share from spans is meaningless; costs come from submissions run alone.
+- Against G2 at 3 slots, mixed with G2 at 2 was +7% (1080p) and -10% (4K) on W-illus-flat: a CPU frame still costs
+  the GPU its upload and composite (about 1-2 ms at 1080p) while G2 makes a frame in 4.1.
+- The device thread's host work per frame on S-60k is large: set_frame 3-6 ms (G2's packing), upload_records 3.3-7.5
+  ms (copy and relocation). An entry that lets the executor emit into G2's staging (proposed to the G1 worker)
+  removes the upload's host copy and relocation.
+The retake with G2 at 3 slots and calibrated ceilings waits for the L4.
+
 ## Checks (all untimed)
 
 `tier0n-cpux check FILE --scales 1,2 --threads LIST` (G2's model and the executor, frame hashes compared): 0
@@ -163,6 +186,8 @@ threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at
 - `tier0n-cpux keys FILE.pdl... [--scales] [--every] [--relative 1]`; `tier0n-cpux fade FILE.pdl [--scale]`.
 - `tier0n-cpux-prof`: cycle counters (x86).
 - `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
+- `tier0n-mixed FILE.pdl --backend vulkan|metal [--every N] [--scales] [--loops L] [--modes gpu,cpu,mixed]
+  [--workers W --worker-threads T] [--slots S] [--check 1]`, and `cpux/mixed.sh` around it.
 - `cpux/mini.sh`: the mini row sizing the Mac's mixed mode (C0+ beside the executor to the stored kept form, 1 and
   10 threads, W-math, W-illus-flat, S-60k at 1080p and 4K), one tools/measure call in one timed gate hold, refusing to
   start above a load of 3: `tools/gate hold mac --timed --timeout 20 -- 'spikes/tier0n/cpux/mini.sh
