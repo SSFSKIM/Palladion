@@ -362,6 +362,30 @@ def test_without_passwordless_sudo_the_extra_fails_clearly_and_the_base_install_
     assert b.dest.is_dir() and not b.apt.ran
 
 
+def test_a_machine_without_sudo_at_all_gets_the_same_clear_failure(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys, installed={"clang-20"})
+    real = bootstrap.subprocess.run
+
+    def no_sudo(cmd, **k):
+        if cmd[0] == "sudo":
+            raise FileNotFoundError(2, "No such file or directory", "sudo")
+        return real(cmd, **k)
+
+    monkeypatch.setattr(bootstrap.subprocess, "run", no_sudo)
+    with pytest.raises(SystemExit, match=r"cpu-vulkan.*mesa-vulkan-drivers.*passwordless sudo"):
+        b("--extra", "cpu-vulkan")
+    assert b.dest.is_dir() and not b.apt.ran
+
+
+def test_require_extra_does_not_combine_with_an_install(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys, installed={"mesa-vulkan-drivers"})
+    for other in (["--extra", "cpu-vulkan"], ["--dry-run"]):
+        with pytest.raises(SystemExit) as e:
+            b("--require-extra", "cpu-vulkan", *other)
+        assert e.value.code == 2
+    assert not b.apt.ran and not b.dest.exists()
+
+
 def test_an_extra_already_installed_needs_no_sudo(tmp_path, monkeypatch, capsys):
     b = Bootstrapped(tmp_path, monkeypatch, capsys, installed={"clang-20", "mesa-vulkan-drivers"}, sudo=False)
     rc, out = b("--extra", "cpu-vulkan")

@@ -543,13 +543,19 @@ def ensure_extras(ctx: Ctx, system: dict, extras: dict[str, list[str]], dry: boo
     req = system.get(ctx.platform, {})
     pkgs = [p for ps in extras.values() for p in ps]
     miss = missing_apt(pkgs)
-    if miss and not dry and os.geteuid() != 0 and \
-            subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
+    if miss and not dry and os.geteuid() != 0 and not passwordless_sudo():
         raise SystemExit(f"bootstrap: the extra {', '.join(extras)} needs {', '.join(miss)}, and this machine has "
                          "no passwordless sudo (`sudo -n`), so nothing was installed; have someone with sudo run "
                          f"`sudo apt-get install {' '.join(miss)}`, then run this again")
     ensure_apt(pkgs, req.get("apt_sources", []), dry)
     return [(name, *pv) for name, ps in extras.items() for pv in apt_versions(ps)]
+
+
+def passwordless_sudo() -> bool:
+    try:
+        return subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0
+    except OSError:  # no sudo at all
+        return False
 
 
 def print_extras(found: list[tuple[str, str, str]]) -> None:
@@ -722,6 +728,8 @@ def main() -> int:
     ap.add_argument("--require-extra", action="append", default=[], metavar="NAME",
                     help="install nothing: fail unless every package of extra NAME is installed here now (repeatable)")
     a = ap.parse_args()
+    if a.require_extra and (a.extra or a.dry_run or a.list or a.gc):
+        ap.error("--require-extra only checks this machine; run it on its own")
 
     platform = env_tool("--platform")
     deps_root = Path(os.environ.get("PALLADION_DEPS") or Path.home() / ".local/share/palladion-deps")
