@@ -8,7 +8,9 @@ from .functions import *  # noqa: F401,F403
 from .functions import __all__ as _functions
 from .number_line import *  # noqa: F401,F403
 from .number_line import __all__ as _number_line
+from .plane import *  # noqa: F401,F403
+from .plane import __all__ as _plane
 from .scale import *  # noqa: F401,F403
 from .scale import __all__ as _scale
 
-__all__ = [*_axes, *_functions, *_number_line, *_scale]
+__all__ = [*_axes, *_functions, *_number_line, *_plane, *_scale]

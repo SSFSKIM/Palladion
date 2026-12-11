@@ -118,6 +118,15 @@ def _marked(scene, v) -> bool:
     return _marks(scene).get(id(v)) is v
 
 
+def camera_written(scene) -> bool:
+    """Whether a camera call wrote this scene object's view group: `set_frame` was called,
+    or a change `frame_changes` returned was played (its changes mark what they write when
+    the compile evaluates them, so one never played does not count). A mark an earlier
+    compile of the scene left counts too: marks are never cleared. A read of the frame
+    alone (`frame_of`, `zoom_of`, the frame's sizes) does not count."""
+    return bool(scene.__dict__.get("_view_marks"))
+
+
 _CAMERA = ("translation", "scale")
 # The camera's author surface is `V7`'s (`scene.camera`, a `Camera`; `scene.camera.frame`, a
 # `CameraFrame`, from `palladion.plot.camera.camera_of`): its placements reach `set_frame`, its

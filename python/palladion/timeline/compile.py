@@ -266,6 +266,7 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            self._settle_forms()
             self._check_conditioning()
             self.trackers()
             return
@@ -299,6 +300,7 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._settle_forms()
         self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
@@ -998,6 +1000,21 @@ class Compiler(PresenceMixin):
         for it in self.items:
             if isinstance(it, Animation):
                 getattr(it, name)(self)
+
+    def _settle_forms(self) -> None:
+        """Asks each handle the scene reaches that settles its form once the clips are
+        written (`_settle_form(compiler)`: a NumberPlane picks its lattice or Manim's fixed
+        lines, V7), once per compile, in `reachable` order, before presence reads the
+        authored bases. The contract: `_settle_form` sets only base values of nodes the
+        handle already owns (their visibility, their opacity, which of its existing children
+        draw); it adds no node, writes no clip and changes no membership. It runs inside
+        `wire`'s transaction, so what it sets goes with the compile."""
+        from palladion.mobject.membership import reachable
+
+        for h in reachable(list(self.s._handles) + self.s._timeline_handles()):
+            settle = getattr(h, "_settle_form", None)
+            if settle is not None:
+                settle(self)
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors

@@ -91,6 +91,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
@@ -293,6 +294,8 @@ enum class Geo : std::uint8_t {
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
   Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Curve,     // a ParametricCurve of its parameter alone: its footprint from chords sampled here
+  Lattice,   // a LatticeLines path (C3 V7): its constant read path (level 0's lines) for a box read; a
+             // footprint only where the drawn lines are those (no view group marked, not follows_view)
   Refused,   // geometry this file does not enclose: `refusal` says why
 };
 
@@ -318,7 +321,8 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource: the package's; Sampled: `polyline`'s
   std::span<const double> points;
-  EvaluatedPath polyline;  // Sampled
+  EvaluatedPath polyline;  // Sampled; Lattice: the read path
+  bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
   std::shared_ptr<const Program> curve;  // Curve: x, y of Param 0 over [t_min, t_max]
   double t_min = 0, t_max = 0;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
@@ -631,7 +635,8 @@ struct RangeEvaluator::Impl {
   std::optional<SweptBox> box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors, std::uint32_t stop,
                               ir::Diagnostics& d) const;
   bool has_points(std::uint32_t node) const {
-    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled) && nodes[node].points.size() >= 2;
+    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled || nodes[node].geo == Geo::Lattice) &&
+           nodes[node].points.size() >= 2;
   }
   /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
   void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
@@ -910,9 +915,21 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::Morph:
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a Morph's geometry is the morph stage's output, which runs after layout");
+        case S::PathSource::LatticeLines: {  // its read path (lattice_lines.h), as a PathResource's points
+          std::string why;
+          const LatticeSpec spec = lattice_spec(*path.source_as_LatticeLines(), why);
+          if (!why.empty()) return refused(ir::code("PACKAGE_INVALID"), why);
+          p.polyline = lattice_read_path(spec);
+          p.geo = Geo::Lattice;
+          p.verbs = p.polyline.verbs;
+          p.points = p.polyline.points;
+          p.lattice_moves = spec.follows_view || comp->view_group() != kWorldFrame;
+          return;
+        }
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
+      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -2089,6 +2106,7 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
       return unsupported(d, node, kCurveBox);
     case Geo::Resource:
     case Geo::Sampled:
+    case Geo::Lattice:
       break;
   }
   if (!(trimmed && n.ops)) {
@@ -2636,6 +2654,19 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
   for (std::uint32_t m : sub) {
     const NodeInfo& n = nodes[m];
     if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal), std::nullopt;
+    if (n.geo == Geo::Lattice && n.lattice_moves) {
+      // A member hidden over [a, b) draws nothing there, so it asks no footprint (V8's rule:
+      // visible(), not a syntactic test, so a Visible track at 0 and a hidden ancestor count).
+      const auto shown = visible(m, a, b, d);
+      if (!shown) return std::nullopt;
+      if (!shown->may) continue;
+      return refuse(d, ir::code("LAYOUT_UNSUPPORTED"), m,
+                    n.name + ": a plane's grid is drawn for the camera's view: its finer levels fade in with the "
+                             "magnification, and lines that follow the view go on without end, so no footprint "
+                             "encloses them under every camera; take " +
+                        (m == node ? std::string("it") : name(node)) + " off the avoider's obstacles"),
+             std::nullopt;
+    }
     const bool curve = n.geo == Geo::Curve;
     if (!curve && !has_points(m)) continue;
     if (n.embedding != S::Embedding::Screen)

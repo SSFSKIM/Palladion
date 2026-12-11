@@ -744,6 +744,15 @@ bool Preparer::geometry(std::uint32_t i) {
       if (const auto* props = n.properties())
         for (const S::Property* prop : *props)
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+      if (p.lattice && (declared || warped_.count(i)))  // the read path is not what a frame draws
+        return invalid(name + ": a LatticeLines path takes no trim, dash or warp", std::int32_t(i));
+      if (const S::Morph* m = path.source_as_Morph())
+        for (std::uint32_t end : {m->source(), m->target()})
+          if (const auto* nodes = comp_->nodes(); nodes && end < nodes->size())
+            if (const S::Path2D* e = nodes->Get(end)->kind_as_Path2D();
+                e && e->source_type() == S::PathSource::LatticeLines)
+              return invalid(name + ": a Morph names a LatticeLines path, whose drawn lines are not its points",
+                             std::int32_t(i));
       if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
       return true;
@@ -925,7 +934,23 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       return true;
     }
+    case S::PathSource::LatticeLines: {  // C3 V7 (lattice_lines.h; package.fbs LatticeLines)
+      if (p.embedding != S::Embedding::Screen || p.card >= 0)
+        return invalid(name + ": a LatticeLines path is screen content, not on an in-world card", std::int32_t(i));
+      if (e_.view_group != kWorldFrame && !p.in_view)
+        return invalid(name + ": a LatticeLines path lies under the view group when one is marked", std::int32_t(i));
+      std::string why;
+      auto spec = std::make_shared<const LatticeSpec>(lattice_spec(*path.source_as_LatticeLines(), why));
+      if (!why.empty()) return invalid(name + ": " + why, std::int32_t(i));
+      // Unbounded in x and y with follows_view: such a node is background, which placement
+      // and avoidance treat as such, never as an obstacle.
+      p.local_bounds = lattice_local_bounds(*spec);
+      p.geometry = {NodeGeometry::Kind::Path, {}, std::make_shared<EvaluatedPath>(lattice_read_path(*spec))};
+      p.lattice = std::move(spec);
+      return true;
+    }
     default:
+      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }

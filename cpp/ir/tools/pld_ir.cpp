@@ -43,7 +43,10 @@
 //                                       "complete"}}}}, every number a hex float in a string.
 //                                       A diagnostic of evaluation, for comparing it with a
 //                                       reference: it says nothing about what a frame draws,
-//                                       which only `snapshot` says.
+//                                       which only `snapshot` says. A LatticeLines path's
+//                                       geometry also holds "lattice": true: its points are
+//                                       its read path (level 0's lines), and its frames draw
+//                                       its lines for the view.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
@@ -400,6 +403,9 @@ int evaluate(int argc, char** argv) {
           }
           line += "],\"points\":" + hex_floats(path.points, path.points.size()) +
                   ",\"complete\":" + (path.complete ? "true" : "false");
+          if (const auto* p2 = nodes->Get(flatbuffers::uoffset_t(i))->kind_as_Path2D();
+              p2 && p2->source_type() == palladion::schema::PathSource::LatticeLines)
+            line += ",\"lattice\":true";  // the read path; the snapshot draws the lines for the view
           break;
         }
       }
