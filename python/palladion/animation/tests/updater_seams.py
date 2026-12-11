@@ -3,9 +3,11 @@ failure raised by one of `palladion.animation.updaters`'s seams and by nothing e
 installs a test uses until V3's reads land (branch `c3/v3-suspenders`), each in the shape
 V3's read returns, so that the switch is a deletion.
 
-- `emitting`: the compile's two hooks, `Mobject._plan_updaters(compiler, handles)` before
+- `hooks`: the compile's two hooks, `Mobject._plan_updaters(compiler, handles)` before
   its leaves' clips are written and `Mobject._emit_updaters(compiler, handles)` after,
   each handed the scene's reached handles in update order.
+- `emitting`: `hooks`, and `updaters.on_lists` answered as V3's `Compiler.on_lists(handle)`
+  for a plain timeline (`on_lists_as_v3`), a test's own answers first (`entering`).
 - `classing`: `updaters.suspenders` answered as V3's `Compiler.suspenders(node, prop=None)`:
   each leaf whose suspension holds the node, with the interval it suspends over (a lagged
   group's member answers as its group, with the group's span).
@@ -29,7 +31,7 @@ def pending(seam: str, why: str = ""):
 
 
 @pytest.fixture
-def emitting(monkeypatch):
+def hooks(monkeypatch):
     from palladion.mobject.membership import reachable
     from palladion.timeline import compile as K
 
@@ -42,6 +44,72 @@ def emitting(monkeypatch):
         updaters.emit(self, handles)
 
     monkeypatch.setattr(K.Compiler, "emit_leaves", emit_leaves)
+
+
+def _covers(handles, h) -> bool:
+    return any(h is x or any(h is m for m in x.get_family()) for x in handles)
+
+
+def _plays(item, member: bool = False):
+    """`(play item, whether it is a Succession's member)` in order under `item`: a
+    Sequential's and a Parallel's leaves, a Succession's members, a group as one."""
+    from palladion.timeline.animation import Parallel, Sequential, played
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    x = played(item)
+    if isinstance(x, (Sequential, Parallel)):
+        for k in x.items:
+            yield from _plays(k)
+    elif isinstance(x, Succession):
+        for k in x.animations:
+            yield from _plays(k, True)
+    elif not isinstance(x, updaters._UpdaterItem):
+        yield x, member and not isinstance(x, AnimationGroup)
+
+
+def on_lists_as_v3(compiler, handle):
+    """V3's `Compiler.on_lists` for a plain timeline: on at the scene's start where the
+    scene adds the handle's family before it, else from the first play of an animation
+    on it (Manim adds every animation's object); off at the end of a play that removes it."""
+    got = compiler.__dict__.get("_on_lists_answers", {}).get(id(handle))
+    if got is not None:
+        return got
+    E, S, O = updaters.Edge, updaters.Span, updaters.OnLists
+    root = compiler.root_item
+    spans, on = [], (E(root, "begin") if _covers(compiler.s._handles, handle) else None)
+    for x, member in _plays(root):
+        if on is None and _covers(x.mobjects, handle):
+            on = E(x, "setup" if member else "begin")
+        if on is not None and _covers(x.removes(), handle):
+            spans.append(S(on, E(x, "end")))
+            on = None
+    if on is not None:
+        spans.append(S(on, None))
+    return O(tuple(spans), None)
+
+
+@pytest.fixture
+def emitting(monkeypatch, hooks):
+    from palladion.timeline import compile as K
+
+    if not hasattr(K.Compiler, "on_lists"):
+        monkeypatch.setattr(updaters, "on_lists", on_lists_as_v3)
+
+
+@pytest.fixture
+def entering(monkeypatch, emitting):
+    """A test's own answers of `on_lists`, by handle: `entering[h] = OnLists(...)`."""
+    from palladion.timeline import compile as K
+
+    answers: dict = {}
+    real = K.Compiler.__init__
+
+    def init(self, *a, **kw):
+        real(self, *a, **kw)
+        self.__dict__["_on_lists_answers"] = {id(h): v for h, v in answers.items()}
+
+    monkeypatch.setattr(K.Compiler, "__init__", init)
+    return answers
 
 
 def suspenders_as_v3(compiler, node, prop=None) -> list:

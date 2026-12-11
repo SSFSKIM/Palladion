@@ -14,6 +14,7 @@ V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -29,7 +30,7 @@ from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup, LaggedStart, Succession
 
 from . import golden
-from .updater_seams import classing, emitting, pending, suspending  # noqa: F401  (fixtures)
+from .updater_seams import classing, emitting, entering, hooks, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
 DT = 1 / FPS
@@ -447,6 +448,164 @@ def test_a_number_kept_on_the_object_under_a_copying_play_is_refused_and_the_rem
     scene(d, t, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
 
 
+# -- on Manim's scene lists: where the model puts the object (V3's `on_lists`) ---------------
+
+@pytest.fixture
+def placed(monkeypatch):
+    """`(start, end)` in seconds of every step clip the emit writes."""
+    got = []
+    real = updaters._span
+
+    def span(compiler, clock, a, b, fn):
+        got.append((clock.time(a), clock.time(b)))
+        return real(compiler, clock, a, b, fn)
+
+    monkeypatch.setattr(updaters, "_span", span)
+    return got
+
+
+def _driving(d, e):
+    """An updater on `d` that shifts `e` through a captured name and keeps a number."""
+    state = {"x": 0.0}
+
+    def drive(m, dt):
+        state["x"] += 4.0 * dt
+        e.set_x(state["x"])
+
+    d.add_updater(drive)
+    return state
+
+
+def test_an_updater_set_up_at_the_start_steps_from_when_its_object_first_comes_on(suspending, placed):
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    d.add_updater(mover())
+    _driving(d, e)
+    scene(e, timeline=Sequential(Wait(0.5), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    assert placed and set(placed) == {(1, Fraction(5, 2))}
+
+
+def test_an_updater_set_up_at_the_start_on_an_object_faded_in_later(suspending, pld_ir, tmp_path):
+    d = dot("d")
+    d.add_updater(mover())
+    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(0.5), Wait(0.5), FadeIn(d), Wait(0.5))), tmp_path)
+    assert [x(ev, "d", k) for k in (10, 15, 20)] == pytest.approx([0.0, 2.0, 4.0], abs=1e-9)
+
+
+def test_an_add_updater_before_its_object_comes_on_starts_with_it(suspending, placed):
+    d, f = dot("d"), mover()
+    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    assert placed == [(1, Fraction(5, 2))]
+
+
+def test_an_object_never_on_the_scene_writes_nothing_to_another(emitting, steps):
+    d, e = dot("d"), dot("e")
+    _driving(d, e)
+    scene(e, timeline=Sequential(Wait(1))).to_wire()
+    assert steps == []
+
+
+def test_an_object_faded_out_for_good_stops_its_writes_and_its_state(suspending, placed, steps):
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    _driving(d, e)
+    scene(d, e, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+    assert len(on(steps, e.node)) == 1 and sum(s[1] == "value" for s in steps) == 1
+    assert set(placed) == {(0, Fraction(3, 2))}
+
+
+def test_the_span_ends_at_the_edge_the_model_gives(suspending, entering, placed):
+    """A `Succession`'s remover member takes its object off at the Succession's end, as the
+    model says: the span ends at the edge given, not at the member's end."""
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    _driving(d, e)
+    succ = Succession(FadeOut(d), Wait(0.5))
+    root = Sequential(Wait(0.5), succ, Wait(0.5))
+    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root, "begin"), updaters.Edge(succ, "end")),))
+    scene(d, e, timeline=root).to_wire()
+    assert set(placed) == {(0, 2)}
+
+
+RETURN = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, covers <Dot key='d'> leaving "
+          r"the scene at the end of FadeOut at test_updater_emit\.py:\d+ and coming back at the start of FadeIn at "
+          r"test_updater_emit\.py:\d+: Manim calls the updater move while <Dot key='d'> is on, not while it is off, "
+          r"and again from the return with the state it had when it left\. This build does not carry an updater "
+          r"across a return\. Put AddUpdater\(<Dot key='d'>, move\) after the child of the scene's root Sequential "
+          r"that brings <Dot key='d'> back on, in place of <Dot key='d'>\.add_updater\(move\) at "
+          r"test_updater_emit\.py:\d+\.$")
+
+
+def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending, placed):
+    d, f = dot("d"), mover()
+    d.add_updater(f)
+    with pytest.raises(UpdaterRefused, match=RETURN):
+        scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    d = dot("d")
+    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), AddUpdater(d, f), Wait(0.5))).to_wire()
+    assert placed == [(3, Fraction(7, 2))]
+
+
+STOPPED_FIRST = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, starts in Manim when "
+                 r"<Dot key='d'> first comes on the scene, and the scene-list model stops before that \(the model "
+                 r"does not port Thing at x\.py:1\), so this build cannot place it\. Write AddUpdater\(<Dot key='d'>, "
+                 r"move\) before the child of the scene's root Sequential that brings <Dot key='d'> on, in place of "
+                 r"<Dot key='d'>\.add_updater\(move\) at test_updater_emit\.py:\d+\.$")
+
+
+def test_a_stop_before_the_object_comes_on_is_refused_and_the_remedy_builds(suspending, entering, placed):
+    stop = updaters.OnLists((), SimpleNamespace(fact="the model does not port Thing at x.py:1"))
+    d, f = dot("d"), mover()
+    d.add_updater(f)
+    entering[d] = stop
+    with pytest.raises(UpdaterRefused, match=STOPPED_FIRST):
+        scene(timeline=Sequential(Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    d = dot("d")
+    entering.clear()
+    entering[d] = stop
+    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), FadeIn(d), Wait(0.5))).to_wire()
+    assert placed == [(Fraction(1, 2), 2)]
+
+
+def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, entering, placed):
+    """The named difference past a stop: the model sees no exit after it, so the updater
+    steps to its removal or the scene's end, through a `FadeOut` Manim stops it at."""
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    _driving(d, e)
+    root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
+    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root, "begin"), updaters.STOPPED),),
+                                   SimpleNamespace(fact="the model does not port Thing at x.py:1"))
+    scene(d, e, timeline=root).to_wire()
+    assert set(placed) == {(0, 2)}
+
+
+@pending("on_lists")
+def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
+    d = dot("d")
+    d.add_updater(mover())
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+@pending("on_lists")
+def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
+    """An empty animation group stops the model where Manim raises, and the scene builds;
+    an object first faded in after it, with an updater set up at the start, is refused
+    quoting the stop's own fact: a clause with no remedy of its own."""
+    seen = []
+    real = updaters.on_lists
+
+    def spy(compiler, handle):
+        got = real(compiler, handle)
+        seen.append(got)
+        return got
+
+    monkeypatch.setattr(updaters, "on_lists", spy)
+    d = dot("d")
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused) as e:
+        scene(timeline=Sequential(AnimationGroup(run_time=1), FadeIn(d), Wait(0.5))).to_wire()
+    fact = next(x.stop.fact for x in seen if x.stop is not None)
+    assert f"({fact})" in str(e.value)
+    assert not fact.endswith(".") and "Write" not in fact and "Put" not in fact
+
+
 # -- under an animation on the object ---------------------------------------------------
 
 def _fading(d, f=None):
@@ -540,34 +699,6 @@ def test_a_split_around_two_suspensions_comes_out_in_timeline_order(classing, pl
     assert x(ev, "d", 35) == pytest.approx(6.0, abs=1e-12)
 
 
-def test_a_captured_write_under_fadeout_resumes_off_the_scene(suspending, steps):
-    """The interpolation holds what the updater writes of its object through a captured
-    name, and the clip resumes at FadeOut's end, with the object off the scene, where Manim
-    calls no updater of it."""
-    # head 2 removes this (membership through the lens)
-    d = dot("d")
-    s, _ = _fading(d, lambda m, dt: d.shift(C.RIGHT * 4 * dt))
-    s.to_wire()
-    assert len(on(steps, d.node)) == 2
-
-
-def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp_path):
-    """It lands each frame through the carrier's play, and on through the wait after it
-    with the carrier off the scene, where Manim stops it."""
-    # head 2 removes this (membership through the lens)
-    e, lab, inc = dot("e"), dot("lab", (0.0, 1.0, 0.0)), dot("inc", (0.0, -1.0, 0.0))
-
-    def upd(m, dt):
-        inc.shift(C.RIGHT * 4 * dt)
-
-    e.add_updater(upd)
-    s = scene(e, lab, inc, timeline=Sequential(Wait(0.5), FadeOut(e), Wait(0.5)))
-    ev = golden.Evaluated(pld_ir, s, tmp_path)
-    assert len(on(steps, inc.node)) == 1
-    for k in range(0, 21):
-        assert x(ev, "inc", k) == pytest.approx(0.4 * k, abs=1e-12)
-
-
 def _shifting_a_member():
     a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
     g = VGroup(a, b)
@@ -592,12 +723,12 @@ def test_a_captured_write_of_the_plays_animated_family_holds_through_it(suspendi
 
 
 def _shifting_through_the_argument():
-    """`a`'s updater shifts `b` through its argument (`m.other`): under `FadeOut(a)`,
+    """`a`'s updater shifts `b` through its argument (`m.other`): under `Indicate(a)`,
     Manim's copy of `a` holds a clone of `b`, whose changes the play's end drops."""
     a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
     a.other = b
     a.add_updater(lambda m, dt: m.other.shift(C.RIGHT * 4 * dt))
-    return a, b, scene(a, b, timeline=Sequential(Wait(0.5), FadeOut(a), Wait(0.5)))
+    return a, b, scene(a, b, timeline=Sequential(Wait(0.5), Indicate(a), Wait(0.5)))
 
 
 def test_an_argument_write_outside_the_plays_family_is_split_around_the_play(suspending, steps):
@@ -637,27 +768,8 @@ def test_an_introducer_member_of_a_group_is_live_and_declared(suspending, steps,
         told.clear()
         d = dot("d")
         d.add_updater(mover())
-        scene(timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
+        scene(d, timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
         assert len(on(steps, d.node)) == 2 and told == []
-
-
-def test_an_object_faded_out_and_back_in_steps_while_off_the_scene(suspending, pld_ir, tmp_path):
-    """An accumulating step advances through the frames its object is off the scene, which
-    Manim's does not; an absolute follower's picture on its return is the expression's value
-    there, as Manim's is."""
-    # head 2 removes this (membership through the lens)
-    t = ValueTracker(0.0)
-    t.node.key = "t"
-    t.add_updater(lambda m, dt: m.increment_value(dt))
-    d, f = dot("d"), dot("f", (0.0, 1.0, 0.0))
-    d.add_updater(mover())
-    f.add_updater(lambda m: m.set_x(t.get_value()))
-    s = scene(t, d, f, timeline=Sequential(Wait(0.5), FadeOut(d), FadeOut(f), Wait(0.5), FadeIn(d), FadeIn(f),
-                                           Wait(0.5)))
-    ev = golden.Evaluated(pld_ir, s, tmp_path)
-    assert x(ev, "d", 30) == pytest.approx(12.0, abs=1e-9)  # off the scene over frames 15-30
-    assert x(ev, "f", 40) == pytest.approx(ev.prop("t", "value", 40)[0], abs=1e-12)
-    assert x(ev, "f", 40) == pytest.approx(4.0, abs=1e-9)
 
 
 # -- the three refusals, each with its remedy applied as worded ---------------------------

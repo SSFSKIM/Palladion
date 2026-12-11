@@ -19,7 +19,14 @@ it. Where it is attached on the timeline (C3's ruling):
   the previous one. Suspending and resuming during the scene (`SuspendUpdating`,
   `ResumeUpdating`) are a later head's.
 
-A span runs from the scene's start or an `AddUpdater` to a removal or the scene's end.
+An attachment's window runs from the scene's start or an `AddUpdater` to a removal or the
+scene's end, and is cut to where its object is on Manim's scene lists (Manim calls no
+updater of an object off them), as V3's scene-list model gives it (`on_lists`, every edge
+taken from the read): a window that meets no span the model knows emits and declares
+nothing (an object never on, an attachment wholly while it is off); one that meets one
+steps over the two's intersection; one that covers a return (two spans) is refused. Where
+the model stops before the object first comes on, a call on the handle is refused and an
+`AddUpdater` item is taken where it stands.
 
 **Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
 `Mobject._emit_updaters`, each handed the scene's reached handles in update order).
@@ -93,20 +100,11 @@ animation that plays on it, and the animation's copies may run them):
   first write (an absolute follower attached away from its target). Head 2 removes it
   under `frame_clock="manim"`.
 
-**Named difference until head 2** (membership comes through the lens): an attached updater
-steps on every frame of its span, whether or not its object is in the scene; Manim calls no
-updater of an object outside the scene's list. It shows in two cases:
-
-- the object is introduced, or re-introduced, after frames have passed with the updater
-  attached: an updater set at the top of a scene on an object faded in later, an object
-  brought back after `FadeOut` or `remove`. A step that accumulates (`shift(v*dt)`, a
-  counter) shows it; an absolute follower (`move_to(f(...))`) does not, since its first
-  frame back writes the value Manim's would.
-- a write to another object made while the updater's object is off the scene: any kind of
-  write shows it, since Manim stops the write and this head keeps making it.
-
-Its cost: a clip steps every frame of its span, on or off the scene, so an updater never
-cleared on an object faded out early is baked to the scene's end.
+**Named difference past a model stop.** Where the scene-list model stops while the object
+is on (a span still open at the stop), no exit past it is seen: the updater steps to its
+removal or the scene's end, through a removal Manim would stop it at. An object that left
+before a stop and may come back after it is taken as off from its exit (an object with a
+`dt` updater returning: none in V10's population of Manim scenes).
 
 **Incremental**, per component of a written property: its traced step reads that
 component's previous value other than by passing it through (`_growing`), whatever
@@ -121,7 +119,9 @@ raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node an
 what span, for classing them (`suspenders`); the spans over which Manim's suspension
 holds an object, clustered as the freeze clusters, which a step clip is split around
 (`suspension_spans`); the nodes a suspending item animates (`suspended`, which this base
-already answers); the live rule that drops an animation's own change of a property an
+already answers); where an object is on Manim's scene lists (`on_lists`, V3's read of its
+scene-list model, whose result types `Edge`, `Span`, `OnLists` and `STOPPED` are this
+module's until V3's land); the live rule that drops an animation's own change of a property an
 updater writes through its argument (`live`). An animation beside an updater on another
 object that writes what the updater writes waits for the compile too (`beside`). The
 compile's leaving a stepped property to its clip under a suspension is V3's
@@ -160,7 +160,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside")}
+           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside", "on_lists")}
 
 
 class UpdaterRefused(ValueError):
@@ -213,6 +213,50 @@ def suspended(compiler, item) -> list:
         return list(read(item))
     raise WAITING["suspended"](f"which nodes {_play(item)} at {_where(item.site)} suspends waits for V3's "
                                "Compiler.suspended (AD7)")
+
+
+# The scene-list model's read (V3's, provisional shape): where a handle is on Manim's lists.
+@dataclass(frozen=True)
+class Edge:
+    """A point of the timeline the model names: `item`'s "begin", "setup" (a `Succession`
+    member's set-up, mid-play) or "end"; the root item's begin is the scene's start, before
+    the timeline."""
+
+    item: object
+    at: str
+
+
+STOPPED = type("Stopped", (), {"__repr__": lambda self: "STOPPED"})()  # a span still open where the model stops
+
+
+@dataclass(frozen=True)
+class Span:
+    """One stretch over which the handle is on the scene's lists: from `on` to `off`
+    (None: to the scene's end; `STOPPED`: still open where the model stops)."""
+
+    on: Edge
+    off: object = None
+
+
+@dataclass(frozen=True)
+class OnLists:
+    """Where a handle is on Manim's scene lists (V3's `Compiler.on_lists(handle)`): its
+    known `spans`, in order, and `stop`, the model's stop (with `.fact`, a clause naming
+    the item and its line) or None where the model ran to the scene's end."""
+
+    spans: tuple = ()
+    stop: object = None
+
+
+def on_lists(compiler, handle) -> OnLists:
+    """Where `handle` is on Manim's scene lists, from V3's scene-list model (`OnLists`):
+    `Compiler.on_lists(handle)`, callable from `_plan` on, never raising. Manim calls no
+    updater of an object off its lists."""
+    read = getattr(compiler, "on_lists", None)
+    if read is not None:
+        return read(handle)
+    raise WAITING["on_lists"](f"where {handle!r} is on Manim's scene lists waits for V3's Compiler.on_lists, a "
+                              "read of its scene-list model")
 
 
 def _declare_stepped(compiler, node, prop) -> None:
@@ -306,6 +350,7 @@ class _Event:
     fn: object = None
     index: int | None = None
     site: tuple = ("<unknown>", 0)
+    item: bool = False  # a timeline item's (`AddUpdater`, ...), not a call on the handle
 
 
 def _record(handle, event: _Event) -> None:
@@ -1597,7 +1642,7 @@ def _timed(clock: _Clock, handles) -> dict:
         else:
             y = next((y for y in reversed(kids[:i]) if clock.length(y) != 0), None)
             at = START if y is None else _Pt(y, "end")
-        event = _Event(k.kind, k.update_function, k.index, k.site)
+        event = _Event(k.kind, k.update_function, k.index, k.site, item=True)
         for h in _family(k.mobject, k.recursive) if k.kind == "clear" else [k.mobject]:
             out.setdefault(id(h), []).append((event, at))
     return out
@@ -1610,6 +1655,9 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     if not windows:
         return []
     _refuse_after_replacement(compiler, clock, h, windows)
+    windows = _on_scene(compiler, clock, h, windows)
+    if not windows:
+        return []
     # Every point is the scene's start or end or an edge of a child of the root Sequential
     # (`_placed`), which the tree orders: a point it does not is this module's error.
     pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
@@ -1619,7 +1667,7 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
 
-    runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site in windows]
+    runs = [(key, fn, index(a), index(b), site) for key, fn, a, b, site, _ in windows]
     out: list = []
     for k in range(len(pts) - 1):
         entries = sorted(((key, fn, site) for key, fn, a, b, site in runs if a <= k < b), key=lambda e: e[0])
@@ -1632,17 +1680,78 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     return out
 
 
+def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
+    """Each attachment window cut to where `h` is on Manim's scene lists (`on_lists`): one
+    that meets no known span emits nothing (never on, or attached wholly while off); one
+    that meets one steps over the two's intersection; one that meets two spans covers a
+    return, refused. Where the model stops before `h` first comes on, a call on the handle
+    is refused and an `AddUpdater` item is taken where it stands; a span still open at the
+    stop runs to the window's end, and an object that left before the stop is off from its
+    exit (the named difference past a stop)."""
+    got = on_lists(compiler, h)
+    spans = [(_edge_pt(compiler, x.on), END if x.off is None or x.off is STOPPED else _edge_pt(compiler, x.off), x)
+             for x in got.spans]
+    out = []
+    for key, fn, a, b, site, by_item in windows:
+        met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
+        if len(met) >= 2:
+            _refuse_return(h, fn, site, by_item, met[0][2], met[1][2])
+        if met:
+            on, off, _ = met[0]
+            start = on if clock.le(a, on) else a
+            end = off if clock.le(off, b) else b
+            if not clock.same(start, end):
+                out.append((key, fn, start, end, site, by_item))
+            continue
+        if got.stop is not None and not spans:  # the model stops before `h` first comes on
+            if not by_item:
+                _refuse_stopped(h, fn, site, got.stop)
+            out.append((key, fn, a, b, site, by_item))
+    return out
+
+
+def _edge_pt(compiler, e: Edge) -> _Pt:
+    if e.item is getattr(compiler, "root_item", None):
+        return START if e.at != "end" else END
+    return _Pt(e.item, "end" if e.at == "end" else "start")
+
+
+def _edge_text(e: Edge) -> str:
+    what = {"begin": "the start", "setup": "the set-up", "end": "the end"}[e.at]
+    return f"{what} of {_play(e.item)} at {_where(e.item.site)}"
+
+
+def _refuse_stopped(h, fn, site, stop) -> None:
+    upd, code = _updater_name(fn), _code_name(fn)
+    raise UpdaterRefused(
+        f"{upd}, attached to {h!r} at {_where(site)}, starts in Manim when {h!r} first comes on the scene, and the "
+        f"scene-list model stops before that ({stop.fact}), so this build cannot place it. Write "
+        f"{ITEMS['add']}({h!r}, {code}) before the child of the scene's root Sequential that brings {h!r} on, in "
+        f"place of {h!r}.add_updater({code}) at {_where(site)}.")
+
+
+def _refuse_return(h, fn, site, by_item, first: Span, second: Span) -> None:
+    upd, code = _updater_name(fn), _code_name(fn)
+    written = f"{ITEMS['add']}({h!r}, {code})" if by_item else f"{h!r}.add_updater({code})"
+    raise UpdaterRefused(
+        f"{upd}, attached to {h!r} at {_where(site)}, covers {h!r} leaving the scene at {_edge_text(first.off)} and "
+        f"coming back at {_edge_text(second.on)}: Manim calls {upd} while {h!r} is on, not while it is off, and again "
+        "from the return with the state it had when it left. This build does not carry an updater across a return. "
+        f"Put {ITEMS['add']}({h!r}, {code}) after the child of the scene's root Sequential that brings {h!r} back "
+        f"on, in place of {written} at {_where(site)}.")
+
+
 def _windows(clock: _Clock, timed: list) -> list:
-    """`(key, fn, start, end, site)` for each span over which one of a handle's updaters is
+    """`(key, fn, start, end, site, by an item)` for each span over which one of a handle's updaters is
     attached and not suspended, from its events (`_timed`): Manim's list as the calls and
     the items leave it."""
-    attached: list = []  # [key, fn, opened at or None, site]
+    attached: list = []  # [key, fn, opened at or None, site, by an item]
     out: list = []
     suspended = False
     for e, at in timed:
         def close(entry, at=at):
             if entry[2] is not None and not clock.same(entry[2], at):
-                out.append((entry[0], entry[1], entry[2], at, entry[3]))
+                out.append((entry[0], entry[1], entry[2], at, entry[3], entry[4]))
             entry[2] = None
 
         if e.kind == "add":
@@ -1651,7 +1760,7 @@ def _windows(clock: _Clock, timed: list) -> list:
                                                               len(keys)))
             lo = keys[i - 1] if i > 0 else Fraction(0)
             hi = keys[i] if i < len(keys) else lo + 2
-            attached.insert(i, [(lo + hi) / 2, e.fn, None if suspended else at, e.site])
+            attached.insert(i, [(lo + hi) / 2, e.fn, None if suspended else at, e.site, e.item])
         elif e.kind == "remove":
             for entry in [a for a in attached if a[1] == e.fn]:  # Manim matches by `==`
                 close(entry)
@@ -1670,7 +1779,7 @@ def _windows(clock: _Clock, timed: list) -> list:
                 entry[2] = at
     for entry in attached:
         if entry[2] is not None:
-            out.append((entry[0], entry[1], entry[2], END, entry[3]))
+            out.append((entry[0], entry[1], entry[2], END, entry[3], entry[4]))
     return out
 
 
@@ -1795,7 +1904,7 @@ def _refuse_after_replacement(compiler, clock: _Clock, h, windows: list) -> None
     for it in compiler.items:
         if not isinstance(it, ReplacementTransform) or it.mobject is not h:
             continue
-        for _, fn, start, _, site in windows:
+        for _, fn, start, _, site, _ in windows:
             if clock.le(_Pt(it, "end"), start):
                 _refuse_transform(it, h, _updater_name(fn), site, fn)
 

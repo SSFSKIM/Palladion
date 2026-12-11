@@ -2731,7 +2731,7 @@ ROWS = (
         'classification-vocabulary.txt:27'),
     Row('add_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',
-        "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a frame from the scene's start; during the scene, `AddUpdater(mob, fn)`; a form it does not build it refuses when the scene is compiled, naming the updater",
+        "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a frame from the scene's start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it refuses when the scene is compiled, naming the updater",
         'classification-vocabulary.txt:28'),
     Row('remove_updater', 'methods', 'updaters', 'general', 'expr', 'kept',
         'Mobject', 'call', 'V5',

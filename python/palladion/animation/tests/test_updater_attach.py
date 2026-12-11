@@ -16,7 +16,7 @@ from palladion.compat.idioms import IdiomError
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
-from .updater_seams import emitting  # noqa: F401  (a fixture)
+from .updater_seams import emitting, hooks  # noqa: F401  (a fixture)
 
 NAMES = ("add_updater", "remove_updater", "clear_updaters", "suspend_updating", "resume_updating")
 
