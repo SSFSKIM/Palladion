@@ -142,6 +142,55 @@ def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_
     assert len(pld_ir.entities(15)) == 2  # a, and b fading
 
 
+def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> None:
+    """An author's subclass of an SDK class may override what the model reads by name
+    (a replacement's `_replaced`, `_arriving`, `_families`): only the SDK's own classes are
+    under the model's named mapping. (A class of an author's module, as here.)"""
+
+    class Swap(P.ReplacementTransform):
+        pass
+
+    Swap.__module__ = "an_authors_scene"
+    s = TL.Scene(fps=30)
+    a, t = P.Square(), P.Triangle()
+    s.add(a)
+    s.timeline = TL.Sequential(Swap(a, t))
+    assert (_stop_of(s) or "").startswith("Swap is a class written outside the SDK")
+
+
+def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
+    """A last member shorter than a frame: Manim's loop never reaches it, its set-up comes
+    in the Succession's finish, so Manim draws `a` through the whole play; the arm does not
+    take `a` off from the play's start."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=0.01)))
+    assert _stop_of(s) is None
+    wire = pld_ir.tmp / "m.wire"
+    wire.write_bytes(A.wire(s, A.MODEL))
+    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+
+
+def test_the_owners_table_classifies_introducers_and_removers_as_the_base_did() -> None:
+    """Stage A leaves the default path as the base had it: the owners' table (AD14's
+    replay, on every default compile holding a replacement) reads an item's own
+    `introducer` and `remover`, not the one classification the model's arm reads, so a
+    timeline Animation whose `removes()` names its subject is no remover there. The base
+    built this scene (the reader's case: a replacement into `g` beside a `Hide(g)`)."""
+    from .test_introducers import Hide
+
+    s = TL.Scene(fps=30)
+    p, q, t = P.Square(), P.Circle(), P.Triangle()
+    g = P.VGroup(p, q)
+    s.add(g)
+    s.timeline = TL.Parallel(P.ReplacementTransform(p, t), Hide(g))
+    s.to_wire()
+
+
 def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_source_is_a_stop() -> None:
     """The SDK's `ClockwiseTransform` is a `ReplacementTransform` along an arc (the target
     takes the source's place); Manim's is a `Transform`, which keeps the source wearing the
@@ -232,6 +281,33 @@ def test_a_wait_needs_no_order_against_edits() -> None:
     s.add(b)
     s.timeline = TL.Parallel(TL.Wait(3).at(0.5), TL.Sequential(P.FadeIn(a), P.FadeOut(b)))
     assert _stop_of(s) is None
+
+
+def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground() -> None:
+    """Manim's `Scene.add`, which a Wait's play runs on its empty mobject, takes the
+    foreground families out and appends them again, splitting an entry whose family holds
+    a foreground mobject: with `f` foreground and `g = VGroup(p, f)`, the Wait's add then
+    `remove(g)` leaves `p` drawn, the other order does not (pinned Manim: ['p', 'Mobject',
+    'f'] against ['Mobject', 'f']). Unproven against the FadeOut, it is a stop."""
+    s = TL.Scene(fps=30)
+    p, f = P.Square(), P.Circle()
+    s.add_foreground_mobject(f)
+    g = P.VGroup(p, f)
+    s.add(g)
+    s.timeline = TL.Parallel(TL.Wait(3).at(0.5), P.FadeOut(g))
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops() -> None:
+    """The one-frame case below with the FadeOut inside a Parallel of its own: the outer
+    Parallel's windows put FadeIn(b)'s begin and FadeOut(b)'s end on one frame, though each
+    sits in a timed Parallel of its own."""
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    s.add(b)
+    s.timeline = TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeIn(b, run_time=1)),
+                             TL.Parallel(P.FadeOut(b, run_time=1), TL.Wait(2)))
+    assert (_stop_of(s) or "").startswith("on one frame the model takes a begin before an end")
 
 
 @pytest.mark.parametrize("fade_out_first", [False, True])
