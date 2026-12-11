@@ -55,6 +55,17 @@ class Reader {
     diagnostics_.add(ir::code("SNAPSHOT_INVALID"), std::move(message));
   }
 
+  /// A bool as its stored byte: the accessor reads any non-zero byte as true, which a record
+  /// could not give back, so a byte above 1 is refused (validate_snapshot refuses it too).
+  std::optional<bool> flag(const flatbuffers::Table& t, flatbuffers::voffset_t field, const std::string& path) {
+    const std::uint8_t stored = t.GetField<std::uint8_t>(field, 0);
+    if (stored > 1) {
+      fail(path + ": stored as " + std::to_string(unsigned(stored)) + "; a bool is stored as 0 or 1");
+      return std::nullopt;
+    }
+    return stored == 1;
+  }
+
   std::vector<Mat4> mats(const flatbuffers::Vector<const S::Mat4f*>* v) {
     std::vector<Mat4> out;
     if (v) {
@@ -180,9 +191,13 @@ class Reader {
     const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
     if (!base || !emission) return std::nullopt;
     r.material = {vec(*base), m->metalness(), m->roughness(), vec(*emission)};
-    r.translucent = d.translucent();
+    const auto& table = reinterpret_cast<const flatbuffers::Table&>(d);  // a table's private base
+    const auto translucent = flag(table, S::Tier1Draw::VT_TRANSLUCENT, path + ".translucent");
+    const auto double_sided = flag(table, S::Tier1Draw::VT_DOUBLE_SIDED, path + ".double_sided");
+    if (!translucent || !double_sided) return std::nullopt;
+    r.translucent = *translucent;
     r.domain = d.domain();
-    r.double_sided = d.double_sided();
+    r.double_sided = *double_sided;
     r.entity = d.entity();
     seal(r);
     return r;

@@ -21,7 +21,8 @@ namespace palladion::scene {
 /// (validate_description does). Null, with one SNAPSHOT_INVALID error, when the buffer is not a
 /// FrameSnapshot FlatBuffer or holds no value where a record has no absence to give it (a
 /// required section, struct or union value absent, or a union member a description does not
-/// know), the message starting with the field's path.
+/// know), or a bool stored as a byte other than 0 or 1, which a record could not give back; the
+/// message starts with the field's path.
 std::shared_ptr<const FrameDescription> describe_snapshot(std::span<const std::uint8_t> snapshot,
                                                           ir::Diagnostics& diagnostics);
 

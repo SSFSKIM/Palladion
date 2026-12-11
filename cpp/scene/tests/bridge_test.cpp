@@ -175,5 +175,31 @@ TEST(SceneBridge, RefusesWhatARecordCannotHold) {
   }
 }
 
+// A bool's stored byte above 1 reads as true through FlatBuffers' accessor; a record holding true
+// would give back 1, so the bridge refuses it, as validate_snapshot does, rather than normalise it.
+TEST(SceneBridge, RefusesABoolStoredAsAnythingBut0Or1) {
+  const std::vector<std::uint8_t> bytes = testing::rich_snapshot();
+  std::vector<testing::StoredByte> positions;
+  std::set<std::string> fields;
+  testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
+                        bytes.data(), "snapshot", positions, fields);
+  std::size_t checked = 0;
+  for (const testing::StoredByte& at : positions) {
+    if (at.field != "palladion.schema.Tier1Draw.translucent" && at.field != "palladion.schema.Tier1Draw.double_sided")
+      continue;
+    std::vector<std::uint8_t> changed = bytes;
+    changed[at.offset] = 2;
+    EXPECT_FALSE(ir::validate_snapshot(changed, 2).items().empty()) << at.path;
+    ir::Diagnostics d;
+    EXPECT_EQ(describe_snapshot(changed, d), nullptr) << at.path;
+    ASSERT_EQ(d.items().size(), 1u) << at.path;
+    EXPECT_EQ(d.items()[0].code->code, "SNAPSHOT_INVALID");
+    const std::string field = at.path.substr(std::string("snapshot.").size(), at.path.find("[byte") - 9);
+    EXPECT_EQ(d.items()[0].message, field + ": stored as 2; a bool is stored as 0 or 1");
+    ++checked;
+  }
+  EXPECT_EQ(checked, 4u);  // two Tier-1 draws, two bools each
+}
+
 }  // namespace
 }  // namespace palladion::scene

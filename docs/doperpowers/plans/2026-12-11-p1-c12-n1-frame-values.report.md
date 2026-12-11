@@ -35,14 +35,19 @@ Grounded on `origin/main` at `d64f3a718` (the branch at `161e7554b`, docs only a
 - **The bridge is faithful, not judging.** `describe_snapshot` carries every value as stored (an enum outside its list, a per-step vector of equal entries) and leaves judgment to `validate_description`; it refuses only a buffer that is not a `FrameSnapshot`, a required value a record has no absence for, and a union member a record does not know. That is what lets the field walk flip any bit and still get a description to key.
 - **Physical shape** (the plan leaves it to the executor): an overlay step holds `const Draw2*` into record blocks it holds by `shared_ptr`, so `M2` can point a frame at resident blocks without copying records; a card's content is a shared `CardContent`; the description holds its sections and a `pins` list (`D7`'s pin). The paint kind is `Paint2D`'s union tag less one and `GeometryRef`'s kind is `Geometry2D`'s tag less one, as the table numbers them.
 - **The key-contract library carries the rich snapshot and the schema walk**, so `N3` runs the field walk with its own key, and `N1`'s bridge test reuses them.
-- **`CLAUDE.md`'s layout line** (`D13`, amended at `161e7554b`): not made in this milestone's commit; see the task report.
+- **`CLAUDE.md`'s layout line**: not edited on this branch (settled by the plan's author after `136a8aa90`).
 
 ### For the plan's author (contract reading)
 
-- Plan line 131 (`Draw3`'s leaf): "u8 kind, then the mesh's hash, or the kernel's hash, vec(u32 output), …, f32×4 domain; vec(f32×16 model), …" is built as: a mesh contributes its hash alone; a kernel its hash and then `outputs`, `leaf_count`, `params`, `u_samples`, `v_samples`, `domain`; then the common fields. The other reading (every draw hashing empty kernel fields after a mesh's hash) is equally injective; this one is recommended because the kind byte already separates the two and a mesh then has no fields it cannot hold. The goldens fix it; a ruling the other way changes `draw3-mesh` only.
+- Settled by the plan's author as built (the Contracts row now says so). Plan line 131 (`Draw3`'s leaf): "u8 kind, then the mesh's hash, or the kernel's hash, vec(u32 output), …, f32×4 domain; vec(f32×16 model), …" is built as: a mesh contributes its hash alone; a kernel its hash and then `outputs`, `leaf_count`, `params`, `u_samples`, `v_samples`, `domain`; then the common fields. The other reading (every draw hashing empty kernel fields after a mesh's hash) is equally injective; this one is recommended because the kind byte already separates the two and a mesh then has no fields it cannot hold. The goldens fix it; a ruling the other way changes `draw3-mesh` only.
 - No field of `snapshot.fbs` lacks a record field, and no ordering was left open: the hash orders are the table's (`leaf_count` precedes `params` in the record though its schema id is 6).
 
 ### Not verified
 
 - The macOS build of `cpp/scene/`'s targets: the MacBook's load was about 90 when it would have run, so it was not built there; the gate's `unit` on `mac` builds and runs these tests.
 - Nothing on `mini` or `palladion-l4`; no gate job.
+
+### After review (`doperpowers:review-code`, high)
+
+- Finding fixed: `describe_snapshot` read `Tier1Draw.translucent` and `double_sided` through FlatBuffers' accessors, which take any non-zero byte as true, so a stored 2 came back as 1 and `validate_description` passed a frame `validate_snapshot` refuses. The bridge now reads the stored byte and refuses one above 1 with `SNAPSHOT_INVALID`, naming the field (`tier1.draws[0].translucent: stored as 2; a bool is stored as 0 or 1`). These are the snapshot's only bool fields. Test: `SceneBridge.RefusesABoolStoredAsAnythingBut0Or1` sets each of the four bool bytes of the rich snapshot to 2 and checks that `validate_snapshot` and the bridge both refuse it.
+- Re-run on `palladion-cpu`: `ctest --preset release -R pld_scene` and `ctest --test-dir build/sanitize -R pld_scene`, 2 of 2 passed in each, build without warnings.
