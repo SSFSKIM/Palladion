@@ -642,3 +642,89 @@ those its edges touch (16 + 16 bits), and per touched pixel either a simple pixe
 `b_s` bits (one word) or a complex pixel's 64-sample mask (two words). Plainly packed, a frame is 0.43 / 1.5 MB (W-math
 1080p / 4K), 10.3 / 22.6 MB (W-illus-flat) and 18.9 / 32.3 MB (S-60k), against production's strip buffers of 0.36 /
 1.07, 34 / 68 and 32 MB.
+
+**Kept coverage and the paint-only frame** [untimed, indicative: L4, bb1959ada, 18:24-18:26Z, another lane's process
+present]. The kept-coverage form (`notes/g2.md`, "Kept coverage"; accepted by the design as the join and as lever 2's
+stored form) holds per tile, in paint order from the opaque cut, an entry word per draw, row bits for each edged
+entry, and per pixel its segments meet one word (a simple pixel's coverage at 2^-16 and four `b_s` bits) or two (a
+complex pixel's 64-sample mask); nothing colour-dependent. Its key is 128 bits of order-free sums over tile-local values
+(ranks, rule, backdrop, snapped segment ends; a header with frame size, tolerance and the sample pattern). Records equal
+the model's on every tile in the canonical serialisation; frames composited from frame 0's records with each frame's
+own paints equal the model's render byte for byte (RGBA8 and `b_s`; W-illus-flat-paint, S-60k-paint, W-math-paint,
+1080p and 4K). The composite-only entry refuses unless the current frame's geometry key equals the one stored with the
+records (refused: a swap keeping the draw count, a removed draw); with the guard bypassed, stored draw indices give
+6,444 wrong tiles after a removed draw and 2 after a swap, so the guard carries weight. Kept tiles on frames that are
+not paint-only take paints from the current frame's draw at the same rank. GPU ms of a paint-only frame (composite
+only, `b_s` on), 1080p / 4K: W-math 0.06 / 0.33, W-illus-flat 0.52 / 1.30, W-illus-flat-paint 0.86 / 5.65 (the 4K
+figure under re-measurement), S-60k 0.87 / 1.82: 5-8x below a full G2 frame at 1080p, about half the CPU path's fused
+resolve on the same frames, with no CPU work. Writing records costs the fine pass 12-17% (W-illus-flat 3.19 to 3.63 ms,
+S-60k 7.20 to 8.17 at 1080p), mostly the key pass over every segment.
+
+**The key's coordinates, and the fade test** [untimed; model and CPU executor]. The kept-coverage key takes segment
+ends in absolute frame-grid coordinates. That is right for the design as it stands: a tile is compared only with the
+reference frame's tile at the same position, and per tile the key study finds no case of equal key inputs covering
+differently. A cache matching tiles across positions would need tile-relative ends plus the tile's in-frame extent
+(a segment shared by neighbouring tiles has the same absolute ends in both); that form is noted and not built. On a
+fade that takes one draw's opacity from 1 down to 0.55 and back over 16 frames: a large opaque solid above other
+content re-keys, at each crossing, exactly the tiles where it is the cut (298 at 1080p, 866 at 4K) and nothing else,
+and the frames inside the fade re-key nothing; an edged draw's crossing re-keys nothing (the cut is defined by solids
+only); the bottom solid's crossing re-keys nothing (nothing lies below it to cut) and changes only the record's opaque
+flag, which the composite's validity check against the current paints catches, recomputing the tile once.
+**Composite-only on Metal** [untimed, indicative; mini, bb1959ada]: exact (records from the GPU's own coverage pass
+equal the model's per tile; composited frames equal the model's render byte for byte; the swapped-draw variant
+refused), 1080p / 4K GPU ms: W-illus-flat 5.69 / 13.8, W-illus-flat-paint 10.6 / 27.7, S-60k 9.17 / 18.4, W-math 0.36
+/ 1.34, about 11x the L4; a byte-preserving fix (per-tile entry data staged once in threadgroup memory, entries skipped
+per pixel by their row bits) is under way.
+
+**The CPU executor on W-math, timed** [L4's CPU, 18:33:27-18:34:49Z, one `tools/measure` call, no GPU work in the run,
+load 1.7-2.7; `tier0n-cpux` at ae1384afe, byte check against G2's model passed first;
+`results/tier0n-cpux-wmath-l4-1833Z.jsonl`]. Core-ms a frame at 1 thread / wall ms at 28, every 2nd frame of 60,
+median of 5: 1080p C0+ 1.81 / 0.307, the CPU executor to the join 1.84 / 0.398 (+2% / +30%), with the composite on the
+CPU as well 37.0 / 3.34; 4K C0+ 3.31 / 0.475, executor 2.95 / 0.931 (-11% / +96%), with the composite 143 / 15.1. Level
+at one thread; at 28 threads on this small frame its per-tile list phase (0.16 / 0.56 ms) does not yet scale. The CPU
+composite costs 20-50x the coverage: the join belongs at coverage.
+
+**Reuse by reference** [untimed, indicative: L4, 08f1bfe25, 18:32-18:35Z, no other GPU process, load 3-5 from the
+model's renders on the CPU]. A frame N reuses tiles from a pinned reference R, compared by key at the same position,
+with paints from N's draws at the same rank; every N byte-identical to the model's render at 1080p and 4K, and an
+oracle mode (every served tile's record recomputed) finds 0 differing on all three files at both sizes. Tiles served, %
+of non-empty tiles, 1080p / 4K, with R 1, 4, 8 and 28 frames back: W-illus-flat-move40 95.8 / 97.5, 95.1 / 96.7, 94.5 /
+96.2, 93.7 / 95.5; S-60k-move40 24.9 / 52.4, 14.9 / 39.3, 9.8 / 36.4, 10.7 / 38.2; W-math-move 78-79 / 76-77 at every
+distance (15 the farthest it holds). GPU ms of N with a reference against the same frame in full: W-illus-flat-move40
+2.05-2.14 / 4.36-4.48 against 3.90 / 7.49 (41-47% less; the fine pass 3.20 to 1.22 and 6.09 to 2.8), almost
+independent of distance; S-60k-move40 7.72 (R 1 back) and 8.3-8.6 (4 or more back) against 8.20 at 1080p, where writing
+N's own records costs more than the 10-15% of tiles served saves, and 11.4-13.4 against 15.9 at 4K; W-math-move 0.34 /
+0.66, unchanged (its fine pass is 0.14 ms). Writing N's records only when N will itself be pinned removes the S-60k
+loss. Distance from the reference costs little on the owner's kind of change (a few shapes moving); with 28 frames in
+flight the nearest completed frame still serves 94-96% of W-illus-flat's tiles. The paint-only W-illus-flat-paint 4K
+row re-measured quietly: 2.82 ms (load 3.4-3.5, no other GPU process; the earlier 5.65 was contention), with a
+composite variant that is about 20% slower on the L4 than the plain one, so about 2.3 ms is expected from the plain
+kernel.
+
+**The CPU executor on the mini, timed** [mini (M2 Pro, 10 cores), 18:36:01-18:37:30Z, one `tools/measure` call in one
+timed gate hold, commit 5095b5e05, start load 2.55; arms interleaved frame by frame, median of 5;
+`results/tier0n-cpux-mini-1836Z.jsonl`. These rows predate the foreign-CPU column: the load rule applies at a run's
+start, and each row's one-minute load (rising to 5.5) mostly counts the run's own threads; from the next timed run on,
+every row records the CPU time of processes other than ours]. Core-ms a frame at 1 thread (a frame-per-core render's
+cost) / wall ms at 10 (one frame's latency); "kept" is the executor up to the join with the kept form written:
+
+| workload | C0+ | kept | vs C0+ | of which coverage | kept form |
+|---|---|---|---|---|---|
+| W-math 1080p / 4K | 1.29 / 0.38; 2.12 / 0.66 | 1.52 / 0.50; 2.38 / 0.95 | +18% / +32%; +12% / +44% | 1.24 / 0.28; 1.86 / 0.49 | 0.1 / 0.2 MB |
+| W-illus-flat 1080p / 4K | 101.7 / 15.7; 170.7 / 26.0 | 91.2 / 15.9; 149.8 / 27.4 | -10% / +2%; -12% / +5% | 69.3 / 11.2; 118.1 / 20.7 | 9.1 / 16.9 MB |
+| S-60k 1080p / 4K | 126.8 / 21.2; 223.9 / 35.9 | 171.6 / 28.9; 271.4 / 46.3 | +35% / +36%; +21% / +29% | 138.9 / 21.9; 224.9 / 36.8 | 17.4 / 31.0 MB |
+
+The stored form equals G2's model's on the mini (NEON path). Heavy illustration, the case the Mac's mixed mode turns
+on, is level or better on ARM; S-60k's per-entry setup (110 k entries) and W-math's serial per-tile passes are the
+executor's overheads, being cut.
+
+**The key's quality, as evidence** [untimed; palladion-cpu; every tile of every frame of the nine workload files at
+1080p and 4K, 10.87 M tiles]. Truncated to b bits, the key's collisions between distinct inputs (each with different
+coverage) against the birthday expectation N(N-1)/2^(b+1): over the global pool with absolute ends (1.61 M distinct
+inputs) 294 against 302 at 32 bits, 0 against 1.18 at 40, 0 at 48, 64 and 128; with tile-relative ends and the tile's
+extent (1.69 M) 317 against 332 at 32 bits, 3 against 1.3 at 40 (a 14% Poisson tail), 0 beyond; per tile, the design's
+comparison (1.78 M), 0 at every width. The lanes behave as a random function on this structured content. A false keep
+then has probability 2^-b per changed comparison: over a ten-minute 4K60 video (1.2e9 comparisons) about 0.3 at 32 bits,
+1e-3 at 40 and 7e-11 at 64, so at least 64 bits are stored (128 cost 8 bytes a tile more). Equal key inputs with
+different coverage: 0 per tile in either form; 50,639 across tiles with absolute ends (a segment shared by neighbouring
+tiles has the same ends in both): the absolute key is right for the design's per-position comparison.

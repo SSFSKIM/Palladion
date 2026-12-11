@@ -82,6 +82,7 @@ struct Output {
   //   (a chunk whose rows hold nothing is not written)
   std::vector<uint64_t> ckey;
   std::vector<uint32_t> kc_off, kc;
+  uint64_t gkey = 0;  // with keep: the frame's geometry key (draw count; per draw its shows bit, path, transform, rule)
 };
 
 // The frame's opaque background in [0, 1] (pdl::background), sRGB-encoded.
@@ -96,9 +97,16 @@ class Model {
   void debug_pixel(int x, int y) { dbg_x_ = x, dbg_y_ = y; }
   void keys(bool on) { keys_ = on; }
   void keep(bool on) { keep_ = on; }
-  // The frame's pixels from kept coverage alone (kept: a render's output with keep(true), of a frame with the same
-  // draws and geometry; dl gives the paints): the composite-only entry's function. Writes out.rgba8 and out.bs.
-  static void composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out);
+  // The frame's pixels from kept coverage (kept: a render's output with keep(true); dl gives the paints): the
+  // composite-only entry's function. Writes out.rgba8 and out.bs and returns true; false (nothing written) when
+  // kept's geometry key is not dl's, or a record's draw is not drawn or a solid's opacity is not as recorded. With
+  // `ranks` (this frame's own render with keep, as when its front passes ran) each tile's draws come from it at the
+  // same rank, not from kept's stored indices, and only tiles whose coverage key equals kept's are composited
+  // (the others: `ranks`' pixels); the geometry key is then not required.
+  // (`unguarded`: skip the geometry key, for the test that shows what the guard catches.)
+  static bool composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out,
+                             const Output* ranks = nullptr, bool unguarded = false);
+  static uint64_t geometry_key(const t0::DisplayList& dl);
 
  private:
   t0::ThreadPool& pool_;

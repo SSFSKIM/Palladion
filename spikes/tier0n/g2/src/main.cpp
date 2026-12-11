@@ -97,7 +97,72 @@ struct Args {
   int dbg_x = -1, dbg_y = -1;
   uint32_t knob = 0;
   bool lite = false;
+  bool keep = false;          // the kept-coverage form written (check: compared with the model's; time: its cost)
+  uint32_t keep_mb = 128;
+  int ref = 0;                // compose: the frame whose kept coverage the others are composited from
+  int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
+  int back = 1;               // ref: the reference is the frame this many list positions back
+  bool oracle = false;        // ref: kept tiles are computed anyway and their records compared with the reference's
+  uint32_t compose = 0;       // compose: the loader (plain, lanes, tg)
 };
+
+// One tile's kept record in the canonical form (notes/g2.md "Kept coverage"): header, complex pixels, entry words,
+// then per edged entry its 16 row words and its payloads in row-major order. r: the tile's offset (0: no entries).
+// False when the record cannot be read.
+bool canonical(const std::vector<uint32_t>& kc, uint32_t r, std::vector<uint32_t>& out) {
+  out.clear();
+  if (r == 0) return true;
+  if (r >= kc.size()) return false;
+  const uint32_t h = kc[r], n = h & 0xFFFFu;
+  const bool cxf = (h >> 16) & 1u;
+  out.push_back(h);
+  uint32_t cx[8] = {};
+  if (cxf)
+    for (int k = 0; k < 8; ++k) out.push_back(cx[k] = kc.at(r + 1 + uint32_t(k)));
+  const uint32_t e0 = r + 1 + (cxf ? 8u : 0u);
+  uint32_t ne = 0;
+  for (uint32_t j = 0; j < n; ++j) {
+    out.push_back(kc.at(e0 + j));
+    ne += kc[e0 + j] >> 31;
+  }
+  for (uint32_t e = 0; e < ne; ++e) {
+    uint32_t rows[16] = {};
+    std::vector<uint32_t> pay;
+    for (uint32_t c = 0; c < 8; ++c) {
+      const uint32_t ch = kc.at(e0 + n + 8 * e + c);
+      if (!ch) continue;
+      rows[2 * c] = kc.at(ch), rows[2 * c + 1] = kc.at(ch + 1);
+      const uint32_t met = (rows[2 * c] >> 16) | (rows[2 * c + 1] & 0xFFFF0000u);
+      uint32_t a = ch + 2;
+      for (uint32_t q = 0; q < 32; ++q) {
+        if (!((met >> q) & 1u)) continue;
+        const bool c2 = (cx[c] >> q) & 1u;
+        pay.push_back(kc.at(a++));
+        if (c2) pay.push_back(kc.at(a++));
+      }
+    }
+    out.insert(out.end(), rows, rows + 16);
+    out.insert(out.end(), pay.begin(), pay.end());
+  }
+  return true;
+}
+
+// tiles whose canonical records differ between the GPU's region (kc, kci: 5 words a tile) and the model's output
+uint64_t kept_diff(const std::vector<uint32_t>& kc, const std::vector<uint32_t>& kci, const g2::Output& mo,
+                   uint64_t* no_record) {
+  uint64_t bad = 0;
+  std::vector<uint32_t> a, b;
+  for (size_t t = 0; t < mo.kc_off.size(); ++t) {
+    const uint32_t r = kci.at(5 * t);
+    if (r == 0xFFFFFFFFu) {  // no record (over the budget): not a difference
+      ++*no_record;
+      continue;
+    }
+    const bool ok = canonical(kc, r, a) && canonical(mo.kc, mo.kc_off[t], b) && a == b;
+    bad += ok ? 0 : 1;
+  }
+  return bad;
+}
 
 std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
   tier0n::gpu::Options o;
@@ -137,10 +202,14 @@ int cmd_check(const Args& a) {
   go.debug_y = a.dbg_y;
   go.reuse = a.reuse;
   go.lite = a.lite;
+  go.keep = a.keep;
+  go.keep_mb = a.keep_mb;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
   model.debug_pixel(a.dbg_x, a.dbg_y);
+  model.keep(a.keep);
+  uint64_t kc_bad = 0, kc_tiles = 0, kc_none = 0;
   // --bg-alt: every other frame of the list on another background (the tile key must see the background change)
   const std::array<float, 4> bg0 = pdl::background(file);
   const std::array<float, 4> bg1 = bg0[0] == 0.25f ? std::array<float, 4>{0.75f, 0.5f, 0.25f, 1.f}
@@ -243,7 +312,18 @@ int cmd_check(const Args& a) {
               bs_diff += d;
             }
           }
-          const bool ok = px_diff == 0 && bs_diff == 0;
+          bool ok = px_diff == 0 && bs_diff == 0;
+          if (a.keep) {  // the kept records, tile by tile in the canonical form, against the model's
+            std::vector<uint32_t> kc, kci;
+            gpu.read_kept(fs[i], kc, kci);
+            const uint64_t d = kept_diff(kc, kci, mo, &kc_none);
+            kc_bad += d;
+            kc_tiles += mo.kc_off.size();
+            if (d) {
+              std::printf("%s: %llu tiles' kept records differ from the model's\n", label.c_str(), (unsigned long long)d);
+              ok = false;
+            }
+          }
           same += ok;
           if (!ok) {
             std::printf("%s: %llu pixels differ (max %d codes), b_s on %llu", label.c_str(), (unsigned long long)px_diff,
@@ -268,6 +348,10 @@ int cmd_check(const Args& a) {
       std::fflush(stdout);
     }
   }
+  if (a.keep)
+    std::printf("kept records: %llu of %llu tiles equal to the model's (canonical form; %llu without a record)\n",
+                (unsigned long long)(kc_tiles - kc_bad - kc_none), (unsigned long long)(kc_tiles - kc_none),
+                (unsigned long long)kc_none);
   std::printf("%llu of %llu frames identical (%llu overflow retries, %llu tiles kept in pass 0)\n", (unsigned long long)same,
               (unsigned long long)total, (unsigned long long)retries, (unsigned long long)kept);
   return same == total ? 0 : 1;
@@ -351,6 +435,8 @@ int cmd_time(const Args& a) {
     go.reuse = a.seq;
     go.knob = a.knob;
     go.lite = a.lite;
+    go.keep = a.keep;
+    go.keep_mb = a.keep_mb;
     g2::Gpu gpu(*dev, file.paths, go);
     std::vector<t0::DisplayList> dls;
     if (a.empty) {
@@ -548,9 +634,9 @@ int cmd_time(const Args& a) {
     };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
                 "\"batch\":%d,\"cpu_ms\":{",
-                a.bs ? "-bs" : "", a.seq ? "-seq" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool firstk = true;
     for (auto& [k, v] : cpu_f) {
       std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(v));
@@ -573,6 +659,257 @@ int cmd_time(const Args& a) {
     std::fflush(stdout);
   }
   return 0;
+}
+
+
+// compose FILE --ref R [--frames LIST] [--scales S] [--swap A,B | --drop D] [--sustain N] [--backend B] [--no-bs]
+//         [--workload W] [--commit C] [--token T]
+//   The composite-only entry. Per scale: frame R in full, writing kept coverage (its records against the model's, in
+//   the canonical form); then every listed frame composited from R's records with its own paints, its pixels against
+//   the model's render of it byte for byte, or refused. --swap / --drop alter the odd list positions (two draws
+//   swapped, or one removed): those must be refused. Then one JSON line: the entry's GPU ms on the first listed frame
+//   (submitted --sustain times back to back, median of the second half).
+int cmd_compose(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  const std::string name = a.file.substr(a.file.find_last_of('/') + 1);
+  auto dev = make_device(a.backend);
+  const auto& info = dev->info();
+  const std::string workload = a.workload.empty() ? name : a.workload;
+  const std::array<float, 4> bg = pdl::background(file);
+  t0::ThreadPool pool(a.threads);
+  g2::Model model(pool);
+  model.keep(true);
+  int bad = 0;
+  for (const std::string& ss : split(a.scales)) {
+    const float scale = std::stof(ss);
+    g2::GpuOptions go;
+    go.bs = a.bs;
+    go.capture = true;
+    go.reuse = false;
+    go.keep = true;
+    go.keep_mb = a.keep_mb;
+    go.compose = a.compose;
+    g2::Gpu gpu(*dev, file.paths, go);
+    const t0::DisplayList dr = pdl::frame(file, uint32_t(a.ref), scale);
+    g2::GpuCounts c;
+    const g2::GpuFrame fr = run_once(*dev, gpu, dr, bg, c);
+    g2::Output mo;
+    model.render(dr, bg, mo, nullptr);
+    std::vector<uint32_t> kc, kci;
+    gpu.read_kept(fr, kc, kci);
+    uint64_t none = 0;
+    const uint64_t d = kept_diff(kc, kci, mo, &none);
+    if (d) bad = 1;
+    std::printf("%s s%s ref f%d: kept records of %zu tiles: %llu differ from the model's, %llu without a record (%u "
+                "allocations over the budget); %.2f MB allocated\n",
+                name.c_str(), ss.c_str(), a.ref, mo.kc_off.size(), (unsigned long long)d, (unsigned long long)none,
+                c.kc_fail, double(c.kc_words) * 4e-6);
+    const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
+    uint64_t ident = 0, refused = 0, want = 0, n = 0;
+    std::vector<t0::DisplayList> dls;
+    for (size_t i = 0; i < frames.size(); ++i) {
+      t0::DisplayList dl = pdl::frame(file, frames[i], scale);
+      const bool alter = (i & 1) && (a.swap_a >= 0 || a.drop >= 0);
+      if (alter) {
+        if (a.swap_a >= 0) std::swap(dl.draws.at(size_t(a.swap_a)), dl.draws.at(size_t(a.swap_b)));
+        else dl.draws.erase(dl.draws.begin() + a.drop);
+        ++want;
+      }
+      g2::GpuFrame f = gpu.set_frame(dl, bg);
+      auto* e = dev->begin();
+      gpu.record_compose(e, f);
+      dev->wait(dev->submit(e));
+      g2::GpuCounts cc;
+      gpu.finish(f, cc);
+      ++n;
+      const std::string label = name + " f" + std::to_string(frames[i]) + " s" + ss + (alter ? " (altered)" : "");
+      if (cc.stale) {
+        ++refused;
+        if (!alter) {
+          std::printf("%s: refused\n", label.c_str());
+          bad = 1;
+        }
+        continue;
+      }
+      if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
+      if (alter) {
+        std::printf("%s: not refused\n", label.c_str());
+        bad = 1;
+      }
+      std::vector<uint8_t> rgba;
+      std::vector<uint16_t> bsh;
+      gpu.read(f, rgba, &bsh);
+      g2::Output m;
+      model.render(dl, bg, m, nullptr);
+      uint64_t px_diff = 0, bs_diff = 0;
+      for (size_t p = 0; p < rgba.size() / 4; ++p) {
+        px_diff += std::memcmp(&rgba[4 * p], &m.rgba8[4 * p], 4) != 0;
+        if (a.bs) {
+          bool dd = false;
+          for (int j = 0; j < 4; ++j) dd = dd || bsh[4 * p + j] != jd::to_half(m.bs[4 * p + j]);
+          bs_diff += dd;
+        }
+      }
+      if (px_diff || bs_diff) {
+        std::printf("%s: %llu pixels differ, b_s on %llu\n", label.c_str(), (unsigned long long)px_diff,
+                    (unsigned long long)bs_diff);
+        bad = 1;
+      } else {
+        ++ident;
+      }
+      if (dls.empty()) dls.push_back(dl);
+    }
+    std::printf("%s s%s: %llu of %llu frames composited from f%d's records identical to the model's render; %llu refused "
+                "(%llu altered)\n",
+                name.c_str(), ss.c_str(), (unsigned long long)ident, (unsigned long long)(n - want),
+                a.ref, (unsigned long long)refused, (unsigned long long)want);
+    if (dls.empty()) continue;
+    // the entry's GPU time on the first composited frame, sustained
+    g2::GpuFrame f = gpu.set_frame(dls[0], bg);
+    std::vector<uint64_t> serials;
+    std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
+    for (int r = 0; r < a.sustain; ++r) {
+      auto* e = dev->begin();
+      gpu.record_compose(e, f, &st[size_t(r)]);
+      serials.push_back(dev->submit(e));
+    }
+    dev->wait(serials.back());
+    std::vector<double> ms;
+    for (int r = a.sustain / 2; r < a.sustain; ++r) {
+      auto ns = dev->timestamps(serials[size_t(r)]);
+      const auto& s = st[size_t(r)];
+      ms.push_back((ns[s[1].second] - ns[s[0].second]) * 1e-6);
+    }
+    g2::GpuCounts cc;
+    gpu.finish(f, cc);
+    if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
+    double load[3] = {0, 0, 0};
+    getloadavg(load, 3);
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
+                "\"frame\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
+                "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
+                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : "plain", a.bs ? "-bs" : "", jesc(workload).c_str(),
+                dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
+                median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
+                load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
+    std::fflush(stdout);
+  }
+  return bad;
+}
+
+
+// ref FILE --back K [--frames LIST] [--scales S] [--oracle] [--sustain N] [--no-bs] [--backend B] [--workload W]
+//   Reuse by reference. For each listed frame N at list position i >= K, with R the frame K positions back: R in full
+//   (its records written and pinned), then N with R as its reference: a tile whose coverage key is R's composites R's
+//   record with N's draws by rank. N's pixels against the model's render of N, byte for byte; the tiles R served;
+//   with --oracle those tiles are computed anyway and their records compared with R's (must be 0 different). Then one
+//   JSON line per scale: N's GPU passes for the first pair (sustained, median of the second half) and the tiles kept.
+int cmd_ref(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  const std::string name = a.file.substr(a.file.find_last_of('/') + 1);
+  auto dev = make_device(a.backend);
+  const auto& info = dev->info();
+  const std::string workload = a.workload.empty() ? name : a.workload;
+  const std::array<float, 4> bg = pdl::background(file);
+  t0::ThreadPool pool(a.threads);
+  g2::Model model(pool);
+  int bad = 0;
+  const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
+  const size_t K = size_t(std::max(a.back, 1));
+  for (const std::string& ss : split(a.scales)) {
+    const float scale = std::stof(ss);
+    g2::GpuOptions go;
+    go.bs = a.bs;
+    go.capture = true;
+    go.reuse = false;
+    go.keep = true;
+    go.keep_mb = a.keep_mb;
+    go.oracle = a.oracle;
+    g2::Gpu gpu(*dev, file.paths, go);
+    uint64_t pairs = 0, ident = 0, kref = 0, tiles = 0, oracle_bad = 0;
+    for (size_t i = K; i < frames.size(); ++i) {
+      const t0::DisplayList dr = pdl::frame(file, frames[i - K], scale), dn = pdl::frame(file, frames[i], scale);
+      gpu.clear_reference();
+      g2::GpuCounts cr, cn;
+      const g2::GpuFrame fr = run_once(*dev, gpu, dr, bg, cr);
+      gpu.pin_reference(fr);
+      const g2::GpuFrame fn = run_once(*dev, gpu, dn, bg, cn);
+      ++pairs;
+      kref += cn.kref;
+      oracle_bad += cn.oracle_bad;
+      tiles += uint64_t((dn.width + 15) / 16) * uint64_t((dn.height + 15) / 16);
+      std::vector<uint8_t> rgba;
+      std::vector<uint16_t> bsh;
+      gpu.read(fn, rgba, &bsh);
+      g2::Output m;
+      model.render(dn, bg, m, nullptr);
+      uint64_t px_diff = 0, bs_diff = 0;
+      for (size_t p = 0; p < rgba.size() / 4; ++p) {
+        px_diff += std::memcmp(&rgba[4 * p], &m.rgba8[4 * p], 4) != 0;
+        if (a.bs) {
+          bool dd = false;
+          for (int j = 0; j < 4; ++j) dd = dd || bsh[4 * p + j] != jd::to_half(m.bs[4 * p + j]);
+          bs_diff += dd;
+        }
+      }
+      if (px_diff || bs_diff || cn.oracle_bad) {
+        std::printf("%s f%u (ref f%u) s%s: %llu pixels differ, b_s on %llu, oracle %u\n", name.c_str(), frames[i],
+                    frames[i - K], ss.c_str(), (unsigned long long)px_diff, (unsigned long long)bs_diff, cn.oracle_bad);
+        bad = 1;
+      } else {
+        ++ident;
+      }
+    }
+    std::printf("%s s%s back %zu: %llu of %llu frames identical to the model's render; %llu of %llu tiles composited "
+                "from the reference (%.1f%%)%s\n",
+                name.c_str(), ss.c_str(), K, (unsigned long long)ident, (unsigned long long)pairs,
+                (unsigned long long)kref, (unsigned long long)tiles, tiles ? 100.0 * double(kref) / double(tiles) : 0.0,
+                a.oracle ? (", oracle: " + std::to_string(oracle_bad) + " records differ").c_str() : "");
+    if (pairs == 0 || a.oracle) continue;
+    // the GPU passes of the first pair's N with its reference, sustained
+    const t0::DisplayList dr = pdl::frame(file, frames[0], scale), dn = pdl::frame(file, frames[K], scale);
+    gpu.clear_reference();
+    g2::GpuCounts cr;
+    gpu.pin_reference(run_once(*dev, gpu, dr, bg, cr));
+    g2::GpuCounts c0;
+    run_once(*dev, gpu, dn, bg, c0);
+    g2::GpuFrame f = gpu.set_frame(dn, bg);
+    std::vector<uint64_t> serials;
+    std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
+    for (int r = 0; r < a.sustain; ++r) {
+      auto* e = dev->begin();
+      gpu.record(e, f, &st[size_t(r)]);
+      serials.push_back(dev->submit(e));
+    }
+    dev->wait(serials.back());
+    std::map<std::string, std::vector<double>> g;
+    std::vector<std::string> order;
+    std::vector<double> tot;
+    for (int r = a.sustain / 2; r < a.sustain; ++r) {
+      auto ns = dev->timestamps(serials[size_t(r)]);
+      const auto& s = st[size_t(r)];
+      for (size_t k = 1; k < s.size(); ++k) {
+        g[s[k].first].push_back((ns[s[k].second] - ns[s[k - 1].second]) * 1e-6);
+        if (r == a.sustain / 2) order.push_back(s[k].first);
+      }
+      tot.push_back((ns[s.back().second] - ns[s.front().second]) * 1e-6);
+    }
+    g2::GpuCounts c;
+    if (gpu.finish(f, c)) throw std::runtime_error("g2: overflow after warming");
+    double load[3] = {0, 0, 0};
+    getloadavg(load, 3);
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-ref%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"back\":%zu,"
+                "\"ref\":%u,\"frame\":%u,\"gpu_ms\":{",
+                a.bs ? "-bs" : "", jesc(workload).c_str(), dn.width, dn.height, K, frames[0], frames[K]);
+    for (size_t k = 0; k < order.size(); ++k)
+      std::printf("%s\"%s\":%.4f", k ? "," : "", order[k].c_str(), median(g[order[k]]));
+    std::printf("},\"gpu_total_ms\":%.4f,\"kept_ref\":%u,\"tiles\":%d,\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,"
+                "\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
+                median(tot), c.kref, ((dn.width + 15) / 16) * ((dn.height + 15) / 16), info.backend.c_str(),
+                jesc(info.adapter).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
+    std::fflush(stdout);
+  }
+  return bad;
 }
 
 }  // namespace
@@ -604,6 +941,21 @@ int main(int argc, char** argv) {
       else if (s == "--token") a.token = next();
       else if (s == "--knob") a.knob = uint32_t(std::stoul(next()));
       else if (s == "--fine") a.lite = next() == "lite";
+      else if (s == "--keep") a.keep = true;
+      else if (s == "--back") a.back = std::stoi(next());
+      else if (s == "--oracle") a.oracle = true;
+      else if (s == "--compose") {
+        const std::string v = next();
+        a.compose = v == "lanes" ? 1u : v == "tg" ? 2u : v == "plain" ? 0u : throw std::runtime_error("--compose plain|lanes|tg");
+      }
+      else if (s == "--keep-mb") a.keep_mb = uint32_t(std::stoul(next()));
+      else if (s == "--ref") a.ref = std::stoi(next());
+      else if (s == "--drop") a.drop = std::stoi(next());
+      else if (s == "--swap") {
+        auto v = split(next());
+        a.swap_a = std::stoi(v.at(0));
+        a.swap_b = std::stoi(v.at(1));
+      }
       else if (s == "--debug") {
         auto v = split(next());
         a.dbg_x = std::stoi(v.at(0));
@@ -622,6 +974,8 @@ int main(int argc, char** argv) {
     if (a.cmd == "profile") return cmd_profile(a);
     if (a.cmd == "time") return cmd_time(a);
     if (a.cmd == "render") return cmd_render(a);
+    if (a.cmd == "compose") return cmd_compose(a);
+    if (a.cmd == "ref") return cmd_ref(a);
     throw std::runtime_error("unknown command " + a.cmd);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-g2: %s\n", e.what());

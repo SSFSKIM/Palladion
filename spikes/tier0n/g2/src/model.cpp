@@ -803,6 +803,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
     }
   });
   if (keep_) {  // joined in tile order (the GPU's order is its allocator's; the content is the same)
+    out.gkey = geometry_key(dl);
     out.kc.assign(1, 0);
     out.kc_off.assign(size_t(TX) * size_t(TY), 0);
     for (size_t t = 0; t < recs.size(); ++t) {
@@ -835,29 +836,55 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
   }
 }
 
-void Model::composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out) {
+uint64_t Model::geometry_key(const t0::DisplayList& dl) {
+  uint64_t h = mix64(uint64_t(dl.draws.size()) ^ (uint64_t(dl.width) << 32) ^ (uint64_t(dl.height) << 48));
+  for (const t0::Draw& d : dl.draws) {
+    const bool shows = !(d.color[3] == 0.f || d.path->empty());
+    h = mix64(h ^ uint64_t(reinterpret_cast<uintptr_t>(d.path)) ^ (shows ? 1ull << 63 : 0));
+    const curve::Affine& t = d.transform;
+    for (float m : {t.a, t.b, t.c, t.d, t.e, t.f}) h = mix64(h ^ std::bit_cast<uint32_t>(m));
+    h = mix64(h ^ uint64_t(d.rule == t0::FillRule::EvenOdd));
+  }
+  return h;
+}
+
+bool Model::composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out,
+                           const Output* ranks, bool unguarded) {
   const int W = kept.width, H = kept.height, TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
   if (kept.kc_off.size() != size_t(TX) * size_t(TY)) throw std::invalid_argument("g2: no kept coverage");
+  if (!ranks && !unguarded && kept.gkey != geometry_key(dl)) return false;  // stored indices are this frame's only then
   const t0::SamplePattern& pat = t0::standard_pattern();
   int pos[4];
   for (int j = 0; j < 4; ++j) pos[j] = pat.bits[size_t(j)];
   out.width = W, out.height = H;
   out.rgba8.assign(size_t(W) * size_t(H) * 4, 0);
   out.bs.assign(size_t(W) * size_t(H) * 4, 0.f);
+  if (ranks) out.rgba8 = ranks->rgba8, out.bs = ranks->bs;
   const std::vector<uint32_t>& kc = kept.kc;
   for (int ti = 0; ti < TX * TY; ++ti) {
     const int tx = ti % TX, ty = ti / TX;
     const uint32_t r = kept.kc_off[size_t(ti)];
+    if (ranks && (r == 0 || ranks->kc_off[size_t(ti)] == 0 || ranks->ckey[size_t(ti)] != kept.ckey[size_t(ti)])) continue;
     const uint32_t n = r ? kc[r] & 0xFFFFu : 0u;
     const bool anyc = r && ((kc[r] >> 16) & 1u);
     const uint32_t e0 = r + (anyc ? 9u : 1u);
+    // with ranks: this frame's draws at the same ranks (its own record of the tile)
+    const uint32_t* ewp = n ? &kc[e0] : nullptr;
+    if (ranks) {
+      const uint32_t rr = ranks->kc_off[size_t(ti)];
+      if ((ranks->kc[rr] & 0xFFFFu) != n) throw std::logic_error("g2: equal coverage keys, different entry counts");
+      ewp = &ranks->kc[rr + ((ranks->kc[rr] >> 16 & 1u) ? 9u : 1u)];
+    }
     // the entries' words and chunk tables, and each edged entry's read position in its current chunk
     std::vector<uint32_t> ew(n), tab(n, 0), rd(n, 0);
     std::vector<Paint> pt(n);
     for (uint32_t j = 0, e = 0; j < n; ++j) {
-      ew[j] = kc[e0 + j];
+      ew[j] = (kc[e0 + j] & 0xC0000000u) | (ewp[j] & 0x3FFFFFFFu);
       if (ew[j] >> 31) tab[j] = e0 + n + 8 * e++;
+      if ((ew[j] & 0x3FFFFFFFu) >= dl.draws.size()) return false;
       const t0::Draw& d = dl.draws[ew[j] & 0x3FFFFFFFu];
+      if (d.color[3] == 0.f || d.path->empty()) return false;  // not drawn
+      if (!(ew[j] >> 31) && bool((ew[j] >> 30) & 1u) != (d.color[3] == 1.f)) return false;  // the cut moved
       for (int k = 0; k < 4; ++k) {
         pt[j].color[size_t(k)] = d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)];
         pt[j].fixed[size_t(k)] = t0::to_fixed(pt[j].color[size_t(k)]);
@@ -920,6 +947,7 @@ void Model::composite_kept(const Output& kept, const t0::DisplayList& dl, const 
         for (int j = 0; j < 4; ++j) b[j] = 1.f - t[j];
       }
   }
+  return true;
 }
 
 }  // namespace tier0n::g2

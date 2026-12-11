@@ -54,15 +54,16 @@ double now_ms() {
 
 struct Gpu::Impl {
   struct Slot {
-    gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr;
+    gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr, *kc_rb = nullptr;
     int W = 0, H = 0;
+    uint32_t wbank = 0;  // the kept-coverage bank this frame writes
     uint32_t tiles = 0;
   };
 
   gpu::Device& dev;
   GpuOptions opt;
   const std::vector<curve::Path>* path_list = nullptr;
-  gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine;
+  gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine, *k_compose;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
               *ctr = nullptr;
   std::vector<Slot> slots;
@@ -72,6 +73,7 @@ struct Gpu::Impl {
   bool dirty = true;  // WORK must be zero-filled before the next frame (new layout, or a frame that failed)
   // reuse: OUT and R_KEYS describe the last recorded frame's pixels, of this size and output form
   bool keys_valid = false;
+  uint32_t ref_bank = 3;  // the pinned reference's bank (3: none)
   int last_w = 0, last_h = 0;
   uint64_t out_pixels = 0;
   std::vector<uint32_t> rec;
@@ -85,6 +87,7 @@ struct Gpu::Impl {
     k_scan = dev.kernel(geom, "g2_scan");
     k_place = dev.kernel(geom, "g2_place");
     k_fine = dev.kernel(fine, "g2_fine");
+    k_compose = dev.kernel(fine, o.compose == 1 ? "g2_compose_lanes" : o.compose == 2 ? "g2_compose_tg" : "g2_compose");
     upload_resident(ps);
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max<uint32_t>(opt.slots, 1));
@@ -95,6 +98,9 @@ struct Gpu::Impl {
     cap[R_PT] = 1 << 16;
     cap[R_SEGT] = 1 << 18;
     cap[R_ENT] = 1 << 16;
+    cap[R_KC] = opt.keep ? std::max<uint64_t>(uint64_t(opt.keep_mb) << 18, G2_KC_PARTS * 128) / (2 * G2_KC_PARTS) *
+                               (2 * G2_KC_PARTS)
+                         : 2 * G2_KC_PARTS * 16;
   }
   ~Impl() {
     try {
@@ -104,7 +110,7 @@ struct Gpu::Impl {
     for (auto* b : {paths, verbs, points, work, out, bs, ctr})
       if (b) dev.destroy(b);
     for (Slot& s : slots)
-      for (auto* b : {s.consts, s.draws, s.ctr_rb, s.out_rb})
+      for (auto* b : {s.consts, s.draws, s.ctr_rb, s.out_rb, s.kc_rb})
         if (b) dev.destroy(b);
   }
 
@@ -165,7 +171,7 @@ struct Gpu::Impl {
 
   static constexpr uint64_t stride(int r) {
     return r == R_DRAWX ? G2_DX_WORDS : r == R_PT ? G2_PT_WORDS : r == R_SEGT ? G2_SEG_WORDS : r == R_ENT ? G2_ENT_WORDS
-           : r == R_KEYS ? 4 : 1;
+           : r == R_KEYS ? 4 : r == R_KCI ? 5 : 1;
   }
 
   // capacities for the frame; a growth re-lays WORK out (zero-filled before the next frame)
@@ -181,6 +187,7 @@ struct Gpu::Impl {
     need(R_TCNT, tiles);
     need(R_TOFF, uint64_t(tiles) + 1);
     need(R_KEYS, tiles);
+    need(R_KCI, 2 * uint64_t(tiles));
     if (!work || grow) relayout();
   }
   void relayout() {
@@ -222,9 +229,28 @@ struct Gpu::Impl {
     const curve::Path* base = path_list->data();
     rec.clear();
     uint32_t nd = 0;
-    for (const t0::Draw& d : dl.draws) {
+    std::vector<uint32_t> vis_dl, dl_vis(dl.draws.size(), 0xFFFFFFFFu);
+    // the geometry key (the composite-only entry's guard): draw count, and per draw in order its shows bit, path,
+    // transform and rule (paint is not in it)
+    uint32_t gk[4];
+    for (uint32_t l = 0; l < 4; ++l) gk[l] = hash_step(hash_lane(l, 0xFFFFFFFDu), uint32_t(dl.draws.size()));
+    for (size_t di = 0; di < dl.draws.size(); ++di) {
+      const t0::Draw& d = dl.draws[di];
       const auto& c = d.color;
-      if (c[3] == 0.f || d.path->empty()) continue;
+      const bool shows = !(c[3] == 0.f || d.path->empty());
+      {
+        const ptrdiff_t pi = d.path - base;
+        const float m[6] = {d.transform.a, d.transform.b, d.transform.c, d.transform.d, d.transform.e, d.transform.f};
+        for (uint32_t l = 0; l < 4; ++l) {
+          uint32_t h = hash_step(gk[l], shows ? 1u : 0u);
+          h = hash_step(h, uint32_t(pi));
+          for (float v : m) h = hash_step(h, fbits(v));
+          gk[l] = hash_step(h, d.rule == t0::FillRule::EvenOdd ? 1u : 0u);
+        }
+      }
+      if (!shows) continue;
+      vis_dl.push_back(uint32_t(di));
+      dl_vis[di] = nd;
       const ptrdiff_t pid = d.path - base;
       if (pid < 0 || size_t(pid) >= path_list->size()) throw std::invalid_argument("g2: a draw's path is not resident");
       rec.resize(rec.size() + G2_DRAW_WORDS);
@@ -240,6 +266,8 @@ struct Gpu::Impl {
       ++nd;
     }
     f.draws = nd;
+    rec.insert(rec.end(), vis_dl.begin(), vis_dl.end());  // DRAWS' tail: visible -> display list, and back
+    rec.insert(rec.end(), dl_vis.begin(), dl_vis.end());
     fit(nd, s.tiles);
     if (!s.draws || s.draws->size < std::max<size_t>(rec.size(), 16) * 4) {
       if (s.draws) dev.destroy(s.draws);
@@ -255,8 +283,12 @@ struct Gpu::Impl {
     cw[C_TX] = uint32_t(TX);
     cw[C_TY] = uint32_t(TY);
     cw[C_ND] = nd;
+    cw[C_NDL] = uint32_t(dl.draws.size());
+    for (uint32_t l = 0; l < 4; ++l) cw[C_GKEY + l] = hash_final(gk[l]);
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
-    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u);
+    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u);
+    s.wbank = ref_bank < 2 ? 1u - ref_bank : 0u;
+    cw[C_KBANK] = s.wbank | (ref_bank << 1) | (opt.oracle ? 8u : 0u);
     cw[C_FZERO] = fbits(0.f);
     cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
@@ -285,6 +317,14 @@ struct Gpu::Impl {
       cw[C_SXQ + k] = uint32_t(int32_t(std::floor(double(pat.x[size_t(k)]) * 256.0)));
       cw[C_SYQ + k] = uint32_t(int32_t(std::floor(double(pat.y[size_t(k)]) * 256.0)));
     }
+    for (uint32_t l = 0; l < 4; ++l) {  // the coverage key's header: size, tolerance, pattern (no background, no form)
+      uint32_t h = hash_lane(l, 0xFFFFFFFEu);
+      for (uint32_t w : {uint32_t(W), uint32_t(H), cw[C_TOL]}) h = hash_step(h, w);
+      for (int k = 0; k < 64; ++k) h = hash_step(h, cw[C_SXQ + k]);
+      for (int k = 0; k < 64; ++k) h = hash_step(h, cw[C_SYQ + k]);
+      for (int j = 0; j < 4; ++j) h = hash_step(h, cw[C_POS + j]);
+      cw[C_CHDR + l] = hash_final(h);
+    }
     for (int r = 0; r < R_COUNT; ++r) {
       cw[C_REG + 2 * r] = uint32_t(off[r]);
       cw[C_REG + 2 * r + 1] = uint32_t(cap[r]);
@@ -308,6 +348,11 @@ struct Gpu::Impl {
       if (!s.out_rb || s.out_rb->size < need) {
         if (s.out_rb) dev.destroy(s.out_rb);
         s.out_rb = dev.create(need, gpu::Mem::Readback);
+      }
+      const uint64_t kneed = opt.keep ? (cap[R_KC] + uint64_t(s.tiles) * 5) * 4 : 0;
+      if (opt.keep && (!s.kc_rb || s.kc_rb->size < kneed)) {
+        if (s.kc_rb) dev.destroy(s.kc_rb);
+        s.kc_rb = dev.create(kneed, gpu::Mem::Readback);
       }
     }
     f.upload_bytes = rec.size() * 4 + sizeof cw;
@@ -370,8 +415,45 @@ struct Gpu::Impl {
       const uint64_t px = uint64_t(s.W) * uint64_t(s.H);
       e->copy(out, 0, s.out_rb, 0, px * 4);
       if (opt.bs) e->copy(bs, 0, s.out_rb, px * 4, px * 8);
+      if (opt.keep) {
+        e->copy(work, off[R_KC] * 4, s.kc_rb, 0, cap[R_KC] * 4);
+        e->copy(work, (off[R_KCI] + uint64_t(s.wbank) * (cap[R_KCI] / 2) * 5) * 4, s.kc_rb, cap[R_KC] * 4,
+                uint64_t(s.tiles) * 20);
+      }
     }
     e->barrier();  // a frame recorded after this one rewrites the counters and the outputs these copies read
+  }
+
+  // the composite-only entry: this frame's pixels from the kept coverage R_KC holds (no front passes)
+  void record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
+    if (!opt.keep) throw std::logic_error("g2: the composite-only entry needs GpuOptions::keep");
+    if (dirty) throw std::runtime_error("g2: no kept coverage (the work buffer was re-laid out or a frame failed)");
+    Slot& s = slots[f.slot];
+    dev.bind(G2_B_CONST, s.consts);
+    dev.bind(G2_B_DRAWS, s.draws);
+    dev.bind(G2_B_PATHS, paths);
+    dev.bind(G2_B_VERBS, verbs);
+    dev.bind(G2_B_POINTS, points);
+    dev.bind(G2_B_WORK, work);
+    dev.bind(G2_B_OUT, out);
+    dev.bind(G2_B_BS, bs);
+    dev.bind(G2_B_CTR, ctr);
+    e->rebind();
+    keys_valid = false;  // OUT no longer holds what R_KEYS describes
+    static_cast<uint32_t*>(s.consts->map)[C_KBANK] = (ref_bank < 2 ? ref_bank : 0u) << 1;  // read R, or bank 0
+    e->fill(ctr, 0, CTR_WORDS * 4, 0);
+    e->barrier();
+    if (stamps) stamps->push_back({"begin", e->timestamp()});
+    e->dispatch(k_compose, s.tiles);
+    e->barrier();
+    if (stamps) stamps->push_back({"compose", e->timestamp()});
+    e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);
+    if (opt.capture) {
+      const uint64_t px = uint64_t(s.W) * uint64_t(s.H);
+      e->copy(out, 0, s.out_rb, 0, px * 4);
+      if (opt.bs) e->copy(bs, 0, s.out_rb, px * 4, px * 8);
+    }
+    e->barrier();
   }
 
   bool finish(const GpuFrame& f, GpuCounts& c) {
@@ -387,8 +469,14 @@ struct Gpu::Impl {
     c.max_entries = k[K_STAT + S_MAXENT];
     c.frag_overflows = k[K_STAT + S_OVERFLOWS];
     c.kept_tiles = k[K_STAT + S_KEPT];
+    c.kc_fail = k[K_STAT + S_KCFAIL];
+    c.kref = k[K_STAT + S_KREF];
+    c.oracle_bad = k[K_STAT + S_ORACLE];
+    c.kc_words = 0;
+    for (uint32_t q = 0; q < G2_KC_PARTS; ++q) c.kc_words += k[K_KC + q];
     std::memcpy(c.debug, k + K_DBG, sizeof c.debug);
-    if (c.error != 0) {
+    c.stale = (c.error & E_STALE) != 0;
+    if ((c.error & ~E_STALE) != 0) {
       dirty = true;
       keys_valid = false;  // a frame that failed may have left OUT and the keys apart
     }
@@ -410,6 +498,13 @@ struct Gpu::Impl {
       if (opt.bs) std::memcpy(bsv->data(), static_cast<const uint8_t*>(s.out_rb->map) + px * 4, px * 8);
     }
   }
+  void read_kept(const GpuFrame& f, std::vector<uint32_t>& kc, std::vector<uint32_t>& kci) {
+    const Slot& s = slots[f.slot];
+    if (!s.kc_rb) throw std::logic_error("g2: read_kept() needs GpuOptions::keep and capture");
+    const uint32_t* m = static_cast<const uint32_t*>(s.kc_rb->map);
+    kc.assign(m, m + cap[R_KC]);
+    kci.assign(m + cap[R_KC], m + cap[R_KC] + uint64_t(s.tiles) * 5);
+  }
 };
 
 Gpu::Gpu(gpu::Device& dev, const std::vector<curve::Path>& paths, const GpuOptions& o)
@@ -421,6 +516,14 @@ void Gpu::record(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::
 }
 bool Gpu::finish(const GpuFrame& f, GpuCounts& c) { return impl_->finish(f, c); }
 void Gpu::read(const GpuFrame& f, std::vector<uint8_t>& rgba8, std::vector<uint16_t>* bs) { impl_->read(f, rgba8, bs); }
+void Gpu::pin_reference(const GpuFrame& f) { impl_->ref_bank = impl_->slots[f.slot].wbank; }
+void Gpu::clear_reference() { impl_->ref_bank = 3; }
+void Gpu::record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
+  impl_->record_compose(e, f, stamps);
+}
+void Gpu::read_kept(const GpuFrame& f, std::vector<uint32_t>& kc, std::vector<uint32_t>& kci) {
+  impl_->read_kept(f, kc, kci);
+}
 uint32_t Gpu::slots() const { return uint32_t(impl_->slots.size()); }
 uint64_t Gpu::device_bytes() const {
   uint64_t n = 0;
@@ -437,6 +540,7 @@ std::string Gpu::error_text(uint32_t e) {
   if (e & E_ENTRIES) s += "a tile with more entries than the fine pass holds; ";
   if (e & E_LANES) s += "subgroup lanes are not consecutive threads; ";
   if (e & E_BOUNDS) s += "a count or index beyond its region (a lost barrier?); ";
+  if (e & E_STALE) s += "the composite-only entry refused (kept coverage not of this frame's geometry); ";
   return s;
 }
 

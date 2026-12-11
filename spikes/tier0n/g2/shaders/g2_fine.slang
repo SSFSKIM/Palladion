@@ -72,6 +72,10 @@ groupshared int sKacc[2];                  // the current entry's K less its bac
 groupshared uint sFirst[256];              // per pixel: the first edged entry meeting it (~0: none)
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
 groupshared uint sKeep;
+groupshared uint sKH;     // kept coverage: this tile's record in R_KC (0: none, or its allocation failed)
+groupshared uint sKFail;  // kept coverage: a chunk allocation failed (the tile gets no record)
+groupshared uint sCHash[4];  // kept coverage: the coverage key's lanes
+groupshared uint sRef;       // kept coverage: the reference's record this tile composites (0: none)
 groupshared uint sQN;
 groupshared uint sEdged;  // edged entries from the cut  // phase B's queue of pixels whose samples a subgroup computes (its items alias dead arrays)
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
@@ -424,6 +428,226 @@ int at_corner(Edge e, int64_t Xp0, int64_t Yp0) {
   return (e.dir != 0 && in_rows(e, Yp0) && right_of(e, Xp0, Yp0)) ? e.dir : 0;
 }
 
+// kept coverage: a word of R_KC, and an allocation of `words` in this tile's partition (0: over the budget)
+uint kcw(uint i) { return regOff(R_KC) + i; }
+uint kbank() { return cU(C_KBANK) & 1u; }       // the bank this frame writes
+uint rbank() { return (cU(C_KBANK) >> 1) & 3u; }  // the reference's (3: none)
+uint kc_bank0(uint b) { return b * (regCap(R_KC) / 2u); }  // a bank's first word (its header)
+uint kci_at(uint b, uint t, uint w) { return at(R_KCI, 5u, b * (regCap(R_KCI) / 2u) + t, w); }
+uint kc_alloc(uint t, uint words) {
+  const uint part = t % G2_KC_PARTS, size = regCap(R_KC) / 2u / G2_KC_PARTS, first = part == 0u ? G2_KC_HDR : 1u;
+  uint o;
+  InterlockedAdd(gCtr[K_KC + part], words, o);
+  if (o >= size || words > size - first - o) {
+    InterlockedAdd(gCtr[K_STAT + S_KCFAIL], 1u);
+    return 0u;
+  }
+  return kc_bank0(kbank()) + part * size + first + o;
+}
+// a visible draw's display-list index, and a display-list draw's visible ordinal (~0: not drawn)
+uint dl_of(uint d) { return gDraws[cU(C_ND) * G2_DRAW_WORDS + d]; }
+uint vis_of(uint i) { return gDraws[cU(C_ND) * (G2_DRAW_WORDS + 1u) + i]; }
+
+// ---------------------------------------------------------------- composite from kept coverage
+// The tile's pixels from a record r (its coverage) and this frame's draws: the entry of rank j is sDraw[d0 + j] (the
+// composite-only entry: the record's own draws; the fine pass: this frame's at the same rank). The composite is the
+// fine pass's, in the same order. Three loaders of the per-entry data, byte for byte the same (the kernel shape is
+// per backend): plain (every pixel loads what it needs), lanes (32 entries a batch loaded across a subgroup's lanes,
+// taken by broadcast), tg (32 entries a batch staged in threadgroup memory by the group, two barriers a batch).
+struct KPix {
+  uint4 sc;
+  Frags fr;
+  float4 tr;
+  bool complex;
+  uint q, cx32;
+  [mutating] void init(uint lid, uint cxw) {
+    q = lid & 31u;
+    cx32 = cxw;
+    complex = ((cx32 >> q) & 1u) != 0u;
+    sc = uint4(0u, 0u, 0u, 0u);
+    fr.overflows = 0u;
+    if (complex) fr.reset();
+    tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
+  }
+  // one entry: its paint (flags, fixed colour, alpha) and, for an edged one, this subgroup's chunk and its two rows
+  [mutating] void entry(uint fli, uint4 fx, float alpha, bool edged, uint chi, uint ri0, uint ri1) {
+    const bool opaque = (fli & 2u) != 0u;
+    uint cov = 65536u, bits = 15u;
+    uint2 M = uint2(0xffffffffu, 0xffffffffu);
+    bool mask = false;
+    if (edged) {
+      cov = 0u;
+      bits = 0u;
+      M = uint2(0u, 0u);
+      const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
+      if (((met >> q) & 1u) != 0u) {
+        const uint before = met & ((1u << q) - 1u);
+        const uint a = chi + 2u + countbits(before) + countbits(before & cx32);
+        if (complex) {
+          M = uint2(gWork[kcw(a)], gWork[kcw(a + 1u)]);
+          mask = true;
+          cov = popc2(M) * 1024u;
+          [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const uint s = cU(C_POS + k);
+            bits |= ((((s >> 5) != 0u ? M.y : M.x) >> (s & 31u)) & 1u) << k;
+          }
+        } else {
+          const uint w = gWork[kcw(a)];
+          cov = w & 0x1FFFFu;
+          bits = w >> 17;
+        }
+      } else if (((full >> q) & 1u) != 0u) {
+        cov = 65536u;
+        bits = 15u;
+        M = uint2(0xffffffffu, 0xffffffffu);
+      }
+    }
+    if (complex) {
+      if (mask) fr.apply_mask(M, fx, opaque);
+      else if (cov != 0u) fr.apply_all(fx, opaque);
+    } else if (cov != 0u) {
+      uint4 cc = scale_fixed(fx, cov);
+      sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
+    }
+    const float om = 1.0f - alpha;
+    if ((bits & 1u) != 0u) tr.x = tr.x * om;
+    if ((bits & 2u) != 0u) tr.y = tr.y * om;
+    if ((bits & 4u) != 0u) tr.z = tr.z * om;
+    if ((bits & 8u) != 0u) tr.w = tr.w * om;
+  }
+  void write(bool inframe, uint p) {
+    uint4 c = complex ? fr.mean() : sc;
+    if (!inframe) return;
+    const float k = 1.0f - float(c.w) * 5.9604644775390625e-08f;  // 2^-24
+    uint o = 0u;
+    o |= q8(float(c.x) * 5.9604644775390625e-08f + k * cF(C_BG)) << 0u;
+    o |= q8(float(c.y) * 5.9604644775390625e-08f + k * cF(C_BG + 1u)) << 8u;
+    o |= q8(float(c.z) * 5.9604644775390625e-08f + k * cF(C_BG + 2u)) << 16u;
+    o |= q8(float(c.w) * 5.9604644775390625e-08f + k * cF(C_BG + 3u)) << 24u;
+    gOut[p] = o;
+    if ((cU(C_FLAGS) & F_BS) != 0u) {
+      gBs[2u * p] = to_half(1.0f - tr.x) | (to_half(1.0f - tr.y) << 16);
+      gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
+    }
+  }
+};
+
+void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {  // plain
+  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint er = 0u;
+  for (uint j = 0u; j < n; ++j) {
+    const uint db = sDraw[d0 + j] * G2_DRAW_WORDS;
+    const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
+    uint ch = 0u, r0 = 0u, r1 = 0u;
+    if (ed) {
+      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      er += 1u;
+      if (ch != 0u) {
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
+      }
+    }
+    k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
+            asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
+  }
+  k.write(inframe, p);
+}
+
+void compose_pixels_lanes(uint r, uint d0, uint lid, bool inframe, uint p) {
+  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), q = lid & 31u, sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint erb = 0u;
+  for (uint j0 = 0u; j0 < n; j0 += 32u) {
+    const uint jl = j0 + q;
+    uint ew = 0u, fl = 0u, ch = 0u, r0 = 0u, r1 = 0u, al = 0u;
+    uint4 fxl = uint4(0u, 0u, 0u, 0u);
+    if (jl < n) {
+      ew = gWork[kcw(e0 + jl)];
+      const uint db = sDraw[d0 + jl] * G2_DRAW_WORDS;
+      al = gDraws[db + 10u];
+      fl = gDraws[db + 11u];
+      fxl = uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]);
+    }
+    const bool ed = jl < n && (ew & 0x80000000u) != 0u;
+    const uint eb = WaveActiveBallot(ed).x;
+    if (ed) {
+      ch = gWork[kcw(tab0 + 8u * (erb + countbits(eb & ((1u << q) - 1u))) + sg)];
+      if (ch != 0u) {
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
+      }
+    }
+    erb += countbits(eb);
+    const uint m = min(32u, n - j0);
+    for (uint i = 0u; i < m; ++i)
+      k.entry(WaveReadLaneAt(fl, i), uint4(WaveReadLaneAt(fxl.x, i), WaveReadLaneAt(fxl.y, i), WaveReadLaneAt(fxl.z, i),
+              WaveReadLaneAt(fxl.w, i)), asfloat(WaveReadLaneAt(al, i)), ((eb >> i) & 1u) != 0u,
+              WaveReadLaneAt(ch, i), WaveReadLaneAt(r0, i), WaveReadLaneAt(r1, i));
+  }
+  k.write(inframe, p);
+}
+
+groupshared uint tEw[32], tFl[32], tAl[32], tRk[32], tFx[128], tCh[256], tR[512];
+groupshared uint tTot;
+void compose_pixels_tg(uint r, uint d0, uint lid, bool inframe, uint p) {
+  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint erb = 0u;
+  for (uint j0 = 0u; j0 < n; j0 += 32u) {
+    GroupMemoryBarrierWithGroupSync();  // the previous batch's reads are done
+    if (lid < 32u) {  // the batch's entries: word, paint, edged rank (one subgroup)
+      const uint jl = j0 + lid;
+      uint ew = 0u;
+      if (jl < n) {
+        ew = gWork[kcw(e0 + jl)];
+        const uint db = sDraw[d0 + jl] * G2_DRAW_WORDS;
+        tAl[lid] = gDraws[db + 10u];
+        tFl[lid] = gDraws[db + 11u];
+        [ForceUnroll] for (uint c = 0u; c < 4u; ++c) tFx[4u * lid + c] = gDraws[db + 12u + c];
+      }
+      const bool ed = jl < n && (ew & 0x80000000u) != 0u;
+      const uint eb = WaveActiveBallot(ed).x;
+      tEw[lid] = ew;
+      tRk[lid] = countbits(eb & ((1u << lid) - 1u));
+      if (lid == 0u) tTot = countbits(eb);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    {  // one thread per (entry, subgroup's chunk): the chunk offset and its two rows
+      const uint i = lid >> 3, c = lid & 7u;
+      uint ch = 0u, a0 = 0u, a1 = 0u;
+      if (j0 + i < n && (tEw[i] & 0x80000000u) != 0u) {
+        ch = gWork[kcw(tab0 + 8u * (erb + tRk[i]) + c)];
+        if (ch != 0u) {
+          a0 = gWork[kcw(ch)];
+          a1 = gWork[kcw(ch + 1u)];
+        }
+      }
+      tCh[lid] = ch;
+      tR[2u * lid] = a0;
+      tR[2u * lid + 1u] = a1;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    erb += tTot;
+    const uint m = min(32u, n - j0);
+    for (uint i = 0u; i < m; ++i) {
+      const uint x = 8u * i + sg;
+      k.entry(tFl[i], uint4(tFx[4u * i], tFx[4u * i + 1u], tFx[4u * i + 2u], tFx[4u * i + 3u]), asfloat(tAl[i]),
+              (tEw[i] & 0x80000000u) != 0u, tCh[x], tR[2u * x], tR[2u * x + 1u]);
+    }
+  }
+  k.write(inframe, p);
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
@@ -440,6 +664,15 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     gWork[at(R_TCNT, 1u, t, 0u)] = 0u;
     sCut = 0u;
     sKeep = 0u;
+  }
+  if (lid == 0u && (cU(C_FLAGS) & F_KEEP) != 0u) {
+    gWork[kci_at(kbank(), t, 0u)] = n == 0u ? 0u : 0xFFFFFFFFu;  // no entries; or no record until the end
+    if (t == 0u) {  // the bank's header: the geometry of the frame whose index it holds
+      const uint h0 = kc_bank0(kbank());
+      [ForceUnroll] for (uint k = 0u; k < 4u; ++k) gWork[kcw(h0 + k)] = cU(C_GKEY + k);
+      gWork[kcw(h0 + 4u)] = cU(C_NDL);
+      gWork[kcw(h0 + 5u)] = G2_KC_MAGIC;
+    }
   }
   if (n == 0u) {  // nothing reaches the tile: the background, written at once (its key recorded, with reuse)
     if (lid == 0u && (cU(C_FLAGS) & F_KEYS) != 0u) {
@@ -459,6 +692,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     return;
   }
   if (lid < 4u) sHash[lid] = 0u;
+  if (lid < 4u) sCHash[lid] = 0u;
   if (lid < 64u) {
     sSX[lid] = cI(C_SXQ + lid);
     sSY[lid] = cI(C_SYQ + lid);
@@ -541,14 +775,17 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
     sSegPre[n] = acc;
     sEdged = edged;
+    sKH = 0u;
+    sKFail = 0u;
+    sRef = 0u;
   }
   GroupMemoryBarrierWithGroupSync();
   // the tile key (with reuse): what the tile's pixels are a function of. The header; per entry from the cut, its
   // rank in the tile, paint, rule and opacity flags, backdrop and class; per segment of those entries, its entry's
   // rank and its snapped ends. Order-free sums of 4 x 32-bit mixes; draws below the cut, draw indices and transforms
   // stay out, so a draw that moves without changing what reaches the tile keeps the tile.
-  if ((cU(C_FLAGS) & F_KEYS) != 0u) {
-    uint4 hsum = uint4(0u, 0u, 0u, 0u);
+  if ((cU(C_FLAGS) & (F_KEYS | F_KEEP)) != 0u) {
+    uint4 hsum = uint4(0u, 0u, 0u, 0u), csum = uint4(0u, 0u, 0u, 0u);  // the tile key; the coverage key (no paint)
     const uint cut0 = sCut;
     for (uint s = cut0 + lid; s < n; s += 256u) {
       const uint db = sDraw[s] * G2_DRAW_WORDS;
@@ -558,6 +795,8 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         uint h = hash_lane(l, s - cut0);
         [ForceUnroll] for (uint k = 0u; k < 7u; ++k) h = hash_step(h, w[k]);
         hsum[l] += hash_final(hash_step(h, sCnt[s] > 0u ? 1u : 0u));
+        const uint hc = hash_step(hash_step(hash_lane(l, s - cut0), w[1] & 1u), w[6]);
+        csum[l] += hash_final(hash_step(hc, sCnt[s] > 0u ? 1u : 0u));
       }
     }
     const uint total = sSegPre[n];
@@ -573,17 +812,44 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         uint h = hash_lane(l, (lo - cut0) | 0x80000000u);
         h = hash_step(hash_step(hash_step(hash_step(h, uint(r.x)), uint(r.y)), uint(r.z)), uint(r.w));
         hsum[l] += hash_final(h);
+        csum[l] += hash_final(h);
       }
     }
     hsum = uint4(WaveActiveSum(hsum.x), WaveActiveSum(hsum.y), WaveActiveSum(hsum.z), WaveActiveSum(hsum.w));
+    csum = uint4(WaveActiveSum(csum.x), WaveActiveSum(csum.y), WaveActiveSum(csum.z), WaveActiveSum(csum.w));
     if (WaveIsFirstLane()) {
       InterlockedAdd(sHash[0], hsum.x);
       InterlockedAdd(sHash[1], hsum.y);
       InterlockedAdd(sHash[2], hsum.z);
       InterlockedAdd(sHash[3], hsum.w);
+      InterlockedAdd(sCHash[0], csum.x);
+      InterlockedAdd(sCHash[1], csum.y);
+      InterlockedAdd(sCHash[2], csum.z);
+      InterlockedAdd(sCHash[3], csum.w);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lid == 0u) {  // equal to the key of the pixels OUT holds for this tile: they are this frame's too
+    if (lid == 0u && (cU(C_FLAGS) & F_KEEP) != 0u) {  // the coverage key, beside the record's offset (set at the end)
+      const uint4 ck = uint4(sCHash[0] + cU(C_CHDR), sCHash[1] + cU(C_CHDR + 1u), sCHash[2] + cU(C_CHDR + 2u),
+                             sCHash[3] + cU(C_CHDR + 3u));
+      const uint kb = kci_at(kbank(), t, 0u);
+      gWork[kb + 1u] = ck.x;
+      gWork[kb + 2u] = ck.y;
+      gWork[kb + 3u] = ck.z;
+      gWork[kb + 4u] = ck.w;
+      if (rbank() < 2u) {  // the reference's record for this tile, when its coverage key is this tile's
+        const uint rb = kci_at(rbank(), t, 0u), ro = gWork[rb];
+        const uint4 rk = uint4(gWork[rb + 1u], gWork[rb + 2u], gWork[rb + 3u], gWork[rb + 4u]);
+        if (ro != 0u && ro != 0xFFFFFFFFu && ro < regCap(R_KC) && all(rk == ck)) {
+          sRef = ro;
+          InterlockedAdd(gCtr[K_STAT + S_KREF], 1u);
+        }
+      }
+      // this tile's own record (not when the reference's serves, unless the oracle wants it to compare)
+      if (sRef == 0u || (cU(C_KBANK) & 8u) != 0u)
+        sKH = kc_alloc(t, 1u + (sEdged >= 2u ? 8u : 0u) + (n - sCut) + 8u * sEdged);
+      if (sRef != 0u) gWork[kb] = sRef;  // points at the reference's record
+    }
+    if (lid == 0u && (cU(C_FLAGS) & F_KEYS) != 0u) {  // equal to the key of the pixels OUT holds for this tile: they are this frame's too
       uint4 key = uint4(sHash[0] + cU(C_HDR), sHash[1] + cU(C_HDR + 1u), sHash[2] + cU(C_HDR + 2u),
                         (sHash[3] + cU(C_HDR + 3u)) | 1u);
       uint kb = at(R_KEYS, 4u, t, 0u);
@@ -601,6 +867,10 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
   }
   if (sKeep != 0u) return;
+  if (sRef != 0u && (cU(C_KBANK) & 8u) == 0u) {  // kept from the reference: its coverage, this frame's draws by rank
+    compose_pixels(sRef, sCut, lid, inframe, p);
+    return;
+  }
   PROF(uint pc1 = pclk(); pAcc[0] = pc1 - pc0;)
   const uint cut = sCut;
   const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
@@ -636,6 +906,9 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   if (complex) fr.reset();
   float4 tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
   uint buf = 0u;
+  // kept coverage: this tile's record (uniform), its chunk table, and the edged entries done so far
+  const uint kh = sKH, ktab = kh + 1u + (sEdged >= 2u ? 8u : 0u) + (n - cut);
+  uint ker = 0u;
   for (uint s = cut; s < n && (knob & 8u) == 0u; ++s) {
     const uint d = sDraw[s], db = d * G2_DRAW_WORDS;
     const uint flags = gDraws[db + 11u], rule = flags & 1u;
@@ -824,6 +1097,35 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           bits |= ((((k >> 5) != 0u ? M.y : M.x) >> (k & 31u)) & 1u) << j;
         }
       }
+      if (kh != 0u) {  // kept coverage: this subgroup's two rows of the entry as a chunk, and its offset in the table
+        const bool met = inframe && need, full = inframe && !need && cov != 0u, cxp = inframe && complex;
+        const uint words = met ? (cxp ? 2u : 1u) : 0u;
+        const uint bf = WaveActiveBallot(full).x, bm = WaveActiveBallot(met).x;
+        const uint tot = WaveActiveSum(words), pre = WavePrefixSum(words);
+        uint cb = 0u;
+        if ((bf | bm) != 0u) {
+          if (WaveIsFirstLane()) cb = kc_alloc(t, 2u + tot);
+          cb = WaveReadLaneFirst(cb);
+          if (cb != 0u) {
+            const uint lane = lid & 31u;
+            if (lane == 0u) gWork[kcw(cb)] = (bf & 0xFFFFu) | (bm << 16);
+            if (lane == 1u) gWork[kcw(cb + 1u)] = (bf >> 16) | (bm & 0xFFFF0000u);
+            if (met) {
+              const uint a = cb + 2u + pre;
+              if (cxp) {
+                gWork[kcw(a)] = M.x;
+                gWork[kcw(a + 1u)] = M.y;
+              } else {
+                gWork[kcw(a)] = cov | (bits << 17);
+              }
+            }
+          } else if (WaveIsFirstLane()) {
+            sKFail = 1u;
+          }
+        }
+        if (WaveIsFirstLane()) gWork[kcw(ktab + 8u * ker + (lid >> 5))] = cb;
+        ker += 1u;
+      }
       if (lid == 0u) sQN = 0u;
       // clear the other buffer (last read in the previous entry's phase B, before the barrier above)
       sDelta[buf ^ 1u][lid] = 0;
@@ -863,6 +1165,46 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     if ((bits & 2u) != 0u) tr.y = tr.y * om;
     if ((bits & 4u) != 0u) tr.z = tr.z * om;
     if ((bits & 8u) != 0u) tr.w = tr.w * om;
+  }
+  if (kh != 0u) {  // kept coverage: the record's header, complex pixels and entry words; the index (0 on a failure)
+    const uint ne = n - cut;
+    if (lid == 0u) gWork[kcw(kh)] = ne | (sEdged >= 2u ? 0x10000u : 0u);
+    if (sEdged >= 2u) {
+      const uint bc = WaveActiveBallot(inframe && complex).x;
+      if (WaveIsFirstLane()) gWork[kcw(kh + 1u + (lid >> 5))] = bc;
+    }
+    const uint eb = kh + 1u + (sEdged >= 2u ? 8u : 0u);
+    for (uint j = lid; j < ne; j += 256u) {
+      const uint d = sDraw[cut + j];
+      const bool ed = sCnt[cut + j] > 0u, os = !ed && (gDraws[d * G2_DRAW_WORDS + 11u] & 2u) != 0u;
+      gWork[kcw(eb + j)] = dl_of(d) | (ed ? 0x80000000u : 0u) | (os ? 0x40000000u : 0u);
+    }
+    if (lid == 0u && sRef == 0u) gWork[kci_at(kbank(), t, 0u)] = sKFail != 0u ? 0xFFFFFFFFu : kh;
+    if (sRef != 0u) {  // the oracle: this tile's own record against the reference's, chunk by chunk
+      AllMemoryBarrierWithGroupSync();
+      if (sKFail == 0u) {
+        const uint ro = sRef, rcx = (gWork[kcw(ro)] & 0x10000u) != 0u ? 8u : 0u;
+        bool diff = gWork[kcw(ro)] != gWork[kcw(kh)];
+        for (uint i = lid; i < rcx; i += 256u) diff = diff || gWork[kcw(ro + 1u + i)] != gWork[kcw(kh + 1u + i)];
+        for (uint j = lid; j < ne; j += 256u)
+          diff = diff || (gWork[kcw(ro + 1u + rcx + j)] & 0xC0000000u) != (gWork[kcw(kh + 1u + rcx + j)] & 0xC0000000u);
+        for (uint i = lid; i < 8u * sEdged; i += 256u) {
+          const uint a = gWork[kcw(ro + 1u + rcx + ne + i)], b = gWork[kcw(kh + 1u + rcx + ne + i)];
+          if ((a == 0u) != (b == 0u)) {
+            diff = true;
+          } else if (a != 0u) {
+            const uint r0 = gWork[kcw(a)], r1 = gWork[kcw(a + 1u)];
+            const uint met = (r0 >> 16) | (r1 & 0xFFFF0000u), cx = rcx != 0u ? gWork[kcw(ro + 1u + (i & 7u))] : 0u;
+            const uint len = 2u + countbits(met) + countbits(met & cx);
+            for (uint w = 0u; w < len && w < 66u; ++w) diff = diff || gWork[kcw(a + w)] != gWork[kcw(b + w)];
+          }
+        }
+        const uint nd = WaveActiveCountBits(diff);
+        if (WaveIsFirstLane() && nd != 0u) InterlockedOr(gCtr[K_STAT + S_ORACLE + 1u], 1u << (t & 31u));
+        if (WaveIsFirstLane() && nd != 0u) InterlockedAdd(gCtr[K_STAT + S_ORACLE], 1u);
+      }
+      if (lid == 0u) gWork[kci_at(kbank(), t, 0u)] = sRef;
+    }
   }
   PROF(const uint pc3 = pclk();)
   uint4 c = complex ? fr.mean() : sc;
@@ -904,3 +1246,76 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 #endif
 }
+
+// ---------------------------------------------------------------- the composite-only entry (notes/g2.md "Kept coverage")
+// A tile's pixels from kept coverage and this frame's paints: no flatten, binning or coverage. The records are those
+// R_KC holds (of the frame that wrote them, R); the entry refuses (E_STALE, nothing written) unless R's geometry key
+// and draw count are this frame's, every tile has a record or none is needed, every entry's draw is drawn, and every
+// solid's opacity is as recorded (the cut). The composite is the fine pass's, in the same order.
+groupshared uint cStale;
+
+void compose_tile(uint3 gid, uint lid, uint variant) {
+  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
+  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  const uint px = tx * 16u + (lid & 15u), py = ty * 16u + (lid >> 4);
+  const bool inframe = px < W && py < H;
+  const uint p = py * W + px;
+  const uint rb = rbank() < 2u ? rbank() : 0u, h0 = kc_bank0(rb);  // the reference's bank
+  bool ok = rbank() < 2u && gWork[kcw(h0 + 5u)] == G2_KC_MAGIC && gWork[kcw(h0 + 4u)] == cU(C_NDL);
+  [ForceUnroll] for (uint k = 0u; k < 4u; ++k) ok = ok && gWork[kcw(h0 + k)] == cU(C_GKEY + k);
+  const uint r = gWork[kci_at(rb, t, 0u)];
+  if (!ok || r == 0xFFFFFFFFu || (r != 0u && r >= regCap(R_KC))) {
+    if (lid == 0u) error(E_STALE);
+    return;
+  }
+  if (r == 0u) {  // no entries: the background
+    if (inframe) {
+      gOut[p] = cU(C_BGPIX);
+      if ((cU(C_FLAGS) & F_BS) != 0u) {
+        gBs[2u * p] = 0u;
+        gBs[2u * p + 1u] = 0u;
+      }
+    }
+    return;
+  }
+  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  if (n == 0u || n > uint(FINE_ENT)) {
+    if (lid == 0u) error(E_BOUNDS);
+    return;
+  }
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + n;
+  if (lid == 0u) cStale = 0u;
+  GroupMemoryBarrierWithGroupSync();
+  for (uint j = lid; j < n; j += 256u) {  // this frame's draw for each entry, and the record's validity
+    const uint w = gWork[kcw(e0 + j)], i = w & 0x3FFFFFFFu;
+    const uint v = i < cU(C_NDL) ? vis_of(i) : 0xFFFFFFFFu;
+    const bool ed = (w & 0x80000000u) != 0u;
+    if (v == 0xFFFFFFFFu) {
+      cStale = 1u;
+    } else {
+      const bool op = (gDraws[v * G2_DRAW_WORDS + 11u] & 2u) != 0u;
+      if (!ed && (((w >> 30) & 1u) != 0u) != op) cStale = 1u;
+    }
+    sDraw[j] = v;
+    sCnt[j] = ed ? 1u : 0u;
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (cStale != 0u) {
+    if (lid == 0u) error(E_STALE);
+    return;
+  }
+  if (variant == 1u) compose_pixels_lanes(r, 0u, lid, inframe, p);
+  else if (variant == 2u) compose_pixels_tg(r, 0u, lid, inframe, p);
+  else compose_pixels(r, 0u, lid, inframe, p);
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 0u); }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_lanes(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 1u); }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_tg(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 2u); }

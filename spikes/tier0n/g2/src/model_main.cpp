@@ -195,7 +195,7 @@ int cmd_reuse(const Opts& o) {
   return 0;
 }
 
-// kept FILE SCALE [--frames a,b,..|all]: the kept-coverage form (notes/g2.md "Kept coverage") per frame: its bytes
+// kept FILE SCALE [--frames a,b,..|all] [--back K] [--drop D | --swap A,B]: the kept-coverage form (notes/g2.md "Kept coverage") per frame: its bytes
 // (the index of 20 B a tile: offset and 128-bit coverage key; the records by part), the check that the frame's pixels
 // follow from its records and paints alone, and per consecutive pair the tiles whose coverage key is the previous
 // frame's, with the check that the previous records and this frame's paints give this frame's pixels there
@@ -212,10 +212,20 @@ int cmd_kept(const Opts& o) {
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
   g2::Model m(pool);
   m.keep(true);
-  g2::Output prev;
+  // --back K: the reference is the frame K list positions back (1: the previous one)
+  const size_t back = size_t(std::stoul(get(o, "--back", "1")));
+  std::vector<g2::Output> hist;  // the last K outputs, oldest first
   int bad = 0;
   for (size_t i = 0; i < frames.size(); ++i) {
-    const t0::DisplayList dl = pdl::frame(f, frames[i], scale);
+    t0::DisplayList dl = pdl::frame(f, frames[i], scale);
+    // --drop D / --swap A,B: odd frames lose draw D, or have draws A and B swapped (indices shift; the keys of most
+    // tiles hold)
+    const bool altered = (i & 1) && (o.kv.count("--drop") || o.kv.count("--swap"));
+    if (altered && o.kv.count("--drop")) dl.draws.erase(dl.draws.begin() + std::stol(o.kv.at("--drop")));
+    if (altered && o.kv.count("--swap")) {
+      const auto v = split(o.kv.at("--swap"));
+      std::swap(dl.draws.at(std::stoul(v.at(0))), dl.draws.at(std::stoul(v.at(1))));
+    }
     g2::Output out;
     m.render(dl, pdl::background(f), out, nullptr);
     const int W = out.width, H = out.height, TX = (W + 15) / 16, TY = (H + 15) / 16;
@@ -254,54 +264,59 @@ int cmd_kept(const Opts& o) {
     const uint64_t rec_b = (uint64_t(out.kc.size()) - 1) * 4, idx_b = uint64_t(tw.size()) * 20;
     // the frame from its records and paints alone
     g2::Output re;
-    g2::Model::composite_kept(out, dl, pdl::background(f), re);
-    const bool self = re.rgba8 == out.rgba8 && std::memcmp(re.bs.data(), out.bs.data(), re.bs.size() * 4) == 0;
+    const bool self = g2::Model::composite_kept(out, dl, pdl::background(f), re) && re.rgba8 == out.rgba8 && std::memcmp(re.bs.data(), out.bs.data(), re.bs.size() * 4) == 0;
     if (!self) bad = 1;
-    // against the previous frame: tiles whose coverage key is the previous frame's; there, the previous records with
-    // this frame's paints must give this frame's pixels (when the draws keep their indices, as in paint-only frames)
-    uint64_t same = 0, same_b = 0, carried_ok = 0, carried_bad = 0;
-    if (i > 0 && prev.ckey.size() == out.ckey.size()) {
-      g2::Output pc;
-      g2::Model::composite_kept(prev, dl, pdl::background(f), pc);
-      for (int ty = 0; ty < TY; ++ty)
-        for (int tx = 0; tx < TX; ++tx) {
-          const size_t t = size_t(ty) * size_t(TX) + size_t(tx);
-          if (!out.kc_off[t] || !prev.kc_off[t] || out.ckey[t] != prev.ckey[t]) continue;
-          ++same, same_b += tw[t] * 4;
-          // the same draws in the same ranks (the record's entry words, less the opaque-solid flag)?
-          bool eq_draws = true;
-          {
-            const uint32_t a = out.kc_off[t], b = prev.kc_off[t];
-            const uint32_t n = out.kc[a] & 0xFFFFu;
-            if ((prev.kc[b] & 0xFFFFu) != n) eq_draws = false;
-            const uint32_t ea = a + ((out.kc[a] >> 16 & 1u) ? 9u : 1u), eb = b + ((prev.kc[b] >> 16 & 1u) ? 9u : 1u);
-            for (uint32_t j = 0; eq_draws && j < n; ++j) eq_draws = out.kc[ea + j] == prev.kc[eb + j];
+    // against the previous frame (R): tiles whose coverage key is R's. Two ways to composite them from R's records:
+    // by this frame's draws at the same ranks (its front passes ran) — must give this frame's pixels; and by R's
+    // stored draw indices (the composite-only entry) — must be refused unless the geometry key is R's
+    uint64_t same = 0, same_b = 0, ranks_bad = 0, stored_bad = 0;
+    int stored = -1;  // -1: no pair; 0: refused; 1: composited
+    const bool have = hist.size() == back;
+    const g2::Output& prev = have ? hist.front() : out;
+    if (have && prev.ckey.size() == out.ckey.size()) {
+      for (size_t t = 0; t < out.ckey.size(); ++t)
+        if (out.kc_off[t] && prev.kc_off[t] && out.ckey[t] == prev.ckey[t]) ++same, same_b += tw[t] * 4;
+      auto tiles_differ = [&](const g2::Output& cand, bool only_same) {
+        uint64_t nb = 0;
+        for (int ty = 0; ty < TY; ++ty)
+          for (int tx = 0; tx < TX; ++tx) {
+            const size_t t = size_t(ty) * size_t(TX) + size_t(tx);
+            if (only_same && !(out.kc_off[t] && prev.kc_off[t] && out.ckey[t] == prev.ckey[t])) continue;
+            bool eq = true;
+            for (int y = ty * 16; y < std::min(H, ty * 16 + 16) && eq; ++y)
+              for (int x = tx * 16; x < std::min(W, tx * 16 + 16) && eq; ++x) {
+                const size_t p = size_t(y) * size_t(W) + size_t(x);
+                eq = std::memcmp(&out.rgba8[4 * p], &cand.rgba8[4 * p], 4) == 0 &&
+                     std::memcmp(&out.bs[4 * p], &cand.bs[4 * p], 16) == 0;
+              }
+            nb += eq ? 0 : 1;
           }
-          if (!eq_draws) continue;
-          bool eq = true;
-          for (int y = ty * 16; y < std::min(H, ty * 16 + 16) && eq; ++y)
-            for (int x = tx * 16; x < std::min(W, tx * 16 + 16) && eq; ++x) {
-              const size_t p = size_t(y) * size_t(W) + size_t(x);
-              eq = std::memcmp(&out.rgba8[4 * p], &pc.rgba8[4 * p], 4) == 0 &&
-                   std::memcmp(&out.bs[4 * p], &pc.bs[4 * p], 16) == 0;
-            }
-          if (eq) ++carried_ok;
-          else ++carried_bad;
-        }
-      if (carried_bad) bad = 1;
+        return nb;
+      };
+      g2::Output pr;
+      if (!g2::Model::composite_kept(prev, dl, pdl::background(f), pr, &out)) throw std::logic_error("ranks refused");
+      ranks_bad = tiles_differ(pr, false);
+      g2::Output ps;
+      const bool unguarded = o.flags.count("--unguarded") > 0;  // the test's teeth: what the guard would let through
+      stored = g2::Model::composite_kept(prev, dl, pdl::background(f), ps, nullptr, unguarded) ? 1 : 0;
+      if (stored) stored_bad = tiles_differ(ps, true);
+      if (ranks_bad || (stored_bad && !unguarded)) bad = 1;
     }
     std::printf("{\"file\":\"%s\",\"frame\":%u,\"scale\":%s,\"w\":%d,\"h\":%d,\"tiles\":%zu,\"nonempty\":%llu,"
-                "\"complex_tiles\":%llu,\"entries\":%llu,\"edged\":%llu,\"chunks\":%llu,\"met_simple\":%llu,\"met_complex\":%llu,"
-                "\"record_bytes\":%llu,\"index_bytes\":%llu,\"mean_tile_bytes\":%.1f,\"max_tile_bytes\":%llu,"
-                "\"self\":%s,\"same_ckey\":%llu,\"same_ckey_bytes\":%llu,\"carried_ok\":%llu,\"carried_bad\":%llu}\n",
+                "\"complex_tiles\":%llu,\"entries\":%llu,\"edged\":%llu,\"chunks\":%llu,\"met_simple\":%llu,"
+                "\"met_complex\":%llu,\"record_bytes\":%llu,\"index_bytes\":%llu,\"mean_tile_bytes\":%.1f,"
+                "\"max_tile_bytes\":%llu,\"self\":%s,\"same_ckey\":%llu,\"same_ckey_bytes\":%llu,\"ranks_bad\":%llu,"
+                "\"stored\":%d,\"stored_bad\":%llu,\"altered\":%s}\n",
                 o.pos[0].substr(o.pos[0].find_last_of('/') + 1).c_str(), frames[i], o.pos[1].c_str(), W, H, tw.size(),
                 (unsigned long long)nonempty, (unsigned long long)cx_tiles, (unsigned long long)entries,
                 (unsigned long long)edged, (unsigned long long)chunks, (unsigned long long)pay1, (unsigned long long)pay2,
                 (unsigned long long)rec_b, (unsigned long long)idx_b, nonempty ? double(rec_b) / double(nonempty) : 0.0,
                 (unsigned long long)(maxw * 4), self ? "true" : "false", (unsigned long long)same,
-                (unsigned long long)same_b, (unsigned long long)carried_ok, (unsigned long long)carried_bad);
+                (unsigned long long)same_b, (unsigned long long)ranks_bad, stored, (unsigned long long)stored_bad,
+                altered ? "true" : "false");
     std::fflush(stdout);
-    prev = std::move(out);
+    hist.push_back(std::move(out));
+    if (hist.size() > back) hist.erase(hist.begin());
   }
   return bad;
 }
@@ -428,7 +443,7 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) throw std::runtime_error("usage: tier0n-g2-model render|judge|anchor ...");
     const std::string cmd = argv[1];
-    const Opts o = parse(argc, argv, 2, {"--bleed"});
+    const Opts o = parse(argc, argv, 2, {"--bleed", "--unguarded"});
     if (cmd == "render") return cmd_render(o);
     if (cmd == "reuse") return cmd_reuse(o);
     if (cmd == "kept") return cmd_kept(o);

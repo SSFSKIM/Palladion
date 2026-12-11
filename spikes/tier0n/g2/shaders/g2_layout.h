@@ -38,12 +38,18 @@
 #define C_BGPIX 10    // the background as an output pixel (RGBA8, the judge's q): a tile no draw reaches
 #define F_BS 1u       // write b_s
 #define F_KEYS 2u     // compute and record the tile keys (reuse on)
+#define F_KEEP 4u     // write the kept-coverage form (R_KC records, R_KCI index; notes/g2.md "Kept coverage")
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
 #define C_BANDI 16    // 4 floats: the frame grown by 1 px
 #define C_BG 20       // 4 floats: the background in [0, 1]
 #define C_POS 24      // 4 words: the 3D positions' sample indices, in the device's order
 #define C_DEBUG 28    // debug: pixel index + 1 whose entries P6 writes to K_DBG (0: none)
 #define C_REUSE 29    // 1: a tile whose key equals R_KEYS keeps its pixels (OUT holds the previous frame, same size)
+#define C_KBANK 31    // kept coverage: bits 0: the bank this frame writes; bits 1-2: the reference's bank (3: none; a
+                      // tile whose coverage key equals the reference's composites its record, by this frame's ranks);
+                      // bit 3: the oracle (such tiles are computed anyway and their records compared)
+#define C_NDL 30      // the display list's draws (DRAWS holds, after the C_ND records, each visible draw's display-list
+                      // index, then each display-list draw's visible ordinal or ~0)
 #define C_HDR 160     // 4 words: the frame header's hash (size, background, output form, tolerance, pattern)
 #define C_SXQ 32      // 64 ints: floor(sample x * 256)
 #define C_SYQ 96      // 64 ints
@@ -56,8 +62,18 @@
 #define R_TOFF 5      // per tile + 1: its first entry (P4)
 #define R_KEYS 6      // per tile 4 words: the key of the pixels OUT holds for it (lane 3 bit 0: valid); kept across
                       // frames
-#define R_COUNT 7
-#define C_WORDS (C_REG + 2 * R_COUNT)
+#define R_KC 7        // kept coverage, two banks (halves) of records and chunks (words), each in G2_KC_PARTS partitions, each with its first word
+                      // unused (an offset of 0 means none) and its bump counter in CTR (K_KC); words 0-7 the region's
+                      // header: the writing frame's geometry key (4), its display-list draw count, G2_KC_MAGIC
+#define G2_KC_HDR 8u
+#define G2_KC_MAGIC 0x4B433032u
+#define R_KCI 8       // two banks of per tile 5 words: its record's offset in R_KC (0: no entries, the background; ~0: no
+                      // record), its coverage key (4 lanes); a tile kept from the reference points at the reference's record
+#define R_COUNT 9
+#define G2_KC_PARTS 16u
+#define C_CHDR (C_REG + 2 * R_COUNT)  // 4 words: the coverage key's header (size, tolerance, pattern; no background)
+#define C_GKEY (C_CHDR + 4)          // 4 words: the frame's geometry key (draw count, shows bits, order, paths, transforms)
+#define C_WORDS (C_GKEY + 4)
 
 // CTR words
 #define K_ERROR 0     // bit flags, E_*
@@ -73,11 +89,15 @@
 #define S_MAXENT 2    // most entries in one tile (P6)
 #define S_OVERFLOWS 3 // fragment merges (P6)
 #define S_KEPT 4      // tiles whose pixels were kept (P6)
+#define S_KCFAIL 5    // kept-coverage allocations beyond the budget (P6; their tiles have no record)
+#define S_KREF 6      // tiles composited from the reference's records (P6)
+#define S_ORACLE 7    // with the oracle: such tiles whose own record differs from the reference's (must be 0)
 #define K_ARGS 32     // indirect argument sets, 4 words each
 #define A_P2 0
 #define A_P3 1
 #define A_P5 2
 #define K_DBG 64      // debug: 4 words per sorted entry (draw, kind | complex << 3 | bits << 4, cov, A low)
+#define K_KC 112      // kept coverage: G2_KC_PARTS bump counters (words used in each partition of R_KC)
 #define CTR_WORDS 128
 
 // errors
@@ -87,6 +107,7 @@
 #define E_CLIP 16u
 #define E_ENTRIES 32u // a tile with more entries than the fine stage holds (G2_MAX_ENT)
 #define E_BOUNDS 128u // a count or index read from another pass's output beyond its region (a lost barrier)
+#define E_STALE 256u  // the composite-only entry refused: the records are not of this frame's geometry (or a tile has none)
 #define E_LANES 64u   // a subgroup's lanes are not 32 consecutive threads of the group (the fine pass's prefix and ballots need it)
 
 #define G2_TILE 16
