@@ -53,8 +53,8 @@ shape was.**
 
 | backend | fastest exact Tier 0 found | margin | what limits it | status |
 |---|---|---|---|---|
-| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed (17:39Z). A 6-16% gain since (exact 32-bit products), untimed |
-| Vulkan, frames that reuse | G2's composite-only entry for paint-only frames; tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat 0.49-0.53 / 1.28-1.35 ms with no CPU work, about half the CPU path's fused resolve. A frame in which 40 shapes move costs 41-47% less than a full G2 frame, with the reference up to 28 frames back | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | untimed |
+| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed (17:39Z). A 3-16% gain since (exact 32-bit products), untimed |
+| Vulkan, frames that reuse | G2's composite-only entry for paint-only frames; tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat 0.49-0.53 / 1.28-1.35 ms with no CPU work, about half the CPU path's fused resolve. A frame of the move class (`W-illus-flat-move40`) costs 41-47% less than the same frame in full, with the reference up to 28 frames back | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | untimed |
 | Metal (mini) | Still round one's: **C0+'s CPU strips and `cs8b`**, one compute pass from strips to the final colour. The mixed mode (the CPU executor's coverage, composited on the GPU by G2's entry) is the likely successor; it is not yet faster | Round one's: the resolve 2.8-4.2x production's on heavy frames; the frame about 1.3-1.7x (composed from parts) | G2 is exact on Apple GPUs, but every phase runs 10-20x its L4 time (W-illus-flat 54 ms at 1080p, against a target near 14). Its composite-only entry takes 5.7 / 13.8 ms where `cs8b` resolves the same frame in 3.7 / 9.5 | provisional |
 | CPU, any host | **C0+** for production's function; **the CPU executor** for G2's | The executor against C0+, frame-per-core cost (one thread): W-illus-flat 10-19% less; S-60k 9% less to 36% more; W-math 11% less to 18% more | S-60k's per-entry setup; W-math's serial per-tile phases (both being cut) | mini and L4 rows timed; palladion-cpu rows untimed |
 | lost | H1-vk and H1-mtl (hardware raster, round one); G1 under either rule | | | timed |
@@ -841,7 +841,8 @@ Exact 32 x 32 to 64-bit products ("mul32", 4040b1580) in place of emulated int64
 - W-illus-flat 3.88 / 7.40;
 - S-60k 8.16 / 15.8.
 
-These are 6-16% below the timed figures, unconfirmed by a timed run.
+These are 3-16% below the timed figures (16% on W-math, 6% on W-illus-flat, 3% on S-60k), unconfirmed by a timed
+run.
 
 ### 15.4 On Metal [untimed; mini, shared, through the gate]
 
@@ -1020,6 +1021,12 @@ the plan will pin it, so most frames pay nothing.
 from a pinned reference R, compared by key at the same position, with paints from N's draws at the same rank. Every N
 is byte-identical to the model's render at 1080p and 4K, and an oracle mode that recomputes every served tile's record
 finds 0 differing on all three files at both sizes.
+
+The `-move40` files (`spikes/tier0n/tools/few_move.py`, 40 frames from frame 0) model the owner's kind of change. A
+tenth of the visible groups translate a few pixels a frame (1.4-4.1 px in x and 0.6-1.2 px in y at 1080p), and
+everything else stays still:
+- W-illus-flat-move40: 413 of 10,055 draws move;
+- S-60k-move40: 5,000 of 40,000 visible draws move.
 
 Tiles served (% of non-empty tiles, 1080p / 4K) and GPU ms of N, by distance to R:
 
