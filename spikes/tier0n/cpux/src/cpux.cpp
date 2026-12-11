@@ -97,8 +97,11 @@ enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, 
 const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin",
                                 "bounds", "bin_sort", "geometry_draws", "rec_mask_kernel", "rec_analytic", "mask_pixels"};
 thread_local uint64_t tl_prof[kPSlots];
-thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
-std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
+// entries, -, row edges, touched px, mask records; by why the pixel took a mask: complex, over 64 edges, over
+// kMaxShortcut edges (the rest failed the chain test); complex pixels
+constexpr int kCnt = 9;
+thread_local uint64_t tl_cnt[kCnt];
+std::atomic<uint64_t> g_prof[kPSlots], g_cnt[kCnt];
 #define PT(slot, t) tl_prof[slot] += tick() - (t)
 
 double now_ms() {
@@ -604,7 +607,7 @@ struct Executor::Impl {
 #ifdef CPUX_PROF
     tl_prof[kPGather] = tick() - tt0;
     for (int k = 0; k < kPSlots; ++k) g_prof[k] += tl_prof[k];
-    for (int k = 0; k < 8; ++k) g_cnt[k] += tl_cnt[k];
+    for (int k = 0; k < kCnt; ++k) g_cnt[k] += tl_cnt[k];
 #endif
   }
   void coverage_(int ti, int TX, int W, int H, Scratch& s, TileCoverage& out) {
@@ -745,6 +748,9 @@ struct Executor::Impl {
           once[r] |= ee.touch[r];
         }
       if constexpr (kNoMask) std::memset(twice, 0, sizeof twice);  // no complex pixels: every one composites per draw
+#ifdef CPUX_PROF
+      for (int r = 0; r < 16; ++r) tl_cnt[8] += uint64_t(std::popcount(twice[r]));
+#endif
       std::memcpy(out.complex, twice, sizeof twice);
     }
     // per edged entry: the uniform pixels it covers, and a record per touched pixel
@@ -1018,6 +1024,11 @@ struct Executor::Impl {
       }
       PT(kPMaskPx, tmp0);
       ++tl_cnt[4];
+#ifdef CPUX_PROF
+      if (cx) ++tl_cnt[5];
+      else if (over64) ++tl_cnt[6];
+      else if (nt > kMaxShortcut) ++tl_cnt[7];
+#endif
     }
   }
 
@@ -1142,6 +1153,10 @@ struct Executor::Impl {
       }
       PT(kPMaskPx, tmp0);
       ++tl_cnt[4];
+#ifdef CPUX_PROF
+      if (cx) ++tl_cnt[5];
+      else if (nt > kMaxShortcut) ++tl_cnt[7];
+#endif
     }
   }
 
@@ -1651,8 +1666,9 @@ struct Executor::Impl {
       stage_extra[std::string("Mcyc_") + kPNames[k]] = t * 1e-6;
       stage_extra[std::string("core_ms_") + kPNames[k]] = t / tick_hz() * 1e3;
     }
-    const char* cn[5] = {"n_entries", "n_unused", "n_row_edges", "n_touched", "n_mask_px"};
-    for (int k = 0; k < 5; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
+    const char* cn[kCnt] = {"n_entries", "n_unused", "n_row_edges", "n_touched", "n_mask_px",
+                            "n_mask_complex", "n_mask_over64", "n_mask_long", "n_complex_px"};
+    for (int k = 0; k < kCnt; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
 #endif
     if (out) {
       out->width = W, out->height = H;

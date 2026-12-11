@@ -329,6 +329,40 @@ maximum and leaves F-abut-color 0.7 dB above its floor. nm fails every fixture w
 through every abutting edge (F-abut-white's interior bleed 92 codes on each channel, about 30 dB), the conflation
 artefact; on lone edges (F-coverage) exact area beats the 64 samples.
 
+**Why a pixel takes a mask** (the code: `complex` and `chain` in cpux.cpp). A touched pixel of a draw takes the
+64 lanes in one of four cases, and only the first makes it complex (a fragment record, resolved over the pixel's
+draws):
+1. complex: two or more edged entries (draws whose edges meet the tile) have an edge meeting the closed pixel,
+   whatever the two draws' relation (abutting, overlapping or stacked);
+2. one draw's edges only, but more than 64 of them (the events path);
+3. one draw's edges only, more than kMaxShortcut (8) of them;
+4. one draw's edges only, failing the chain test: not one open chain linked end to start with its joints inside
+   the pixel, or folding back, or monotone in neither x nor y (two pieces of one outline in the pixel, a crossing,
+   a tiny closed loop, a turning curve).
+Otherwise the pixel takes exact area. Counted by reason (`tier0n-cpux-prof`'s n_mask_* counters, MacBook, every
+S-60k frame, every 6th of W-illus-flat; results/tier0n-cpux-q2-reasons-g10):
+
+| workload | mask records / frame | complex | chain test failed | over 8 or over 64 edges | complex pixels; draws each |
+|---|---|---|---|---|---|
+| S-60k 1080p | 1.07 M | 96.7% | 3.3% | 0 | 388 k; 2.7 |
+| S-60k 4K | 1.57 M | 96.9% | 3.1% | 0 | 652 k; 2.3 |
+| W-illus-flat 1080p | 0.64 M | 99.8% | 0.2% | 0 | 145 k; 4.4 |
+| W-illus-flat 4K | 1.14 M | 99.8% | 0.2% | 0 | 277 k; 4.1 |
+
+So the rule is already "masks only where two draws' edges meet", up to the 0.2-3.3% of mask records that hold one
+draw's edges. Giving those exact area instead keeps zero bleed but recovers at most that share of nm's gain, under
+1% of the frame. Every mask count tried keeps zero bleed (s32 and s16: F-abut-white bleed 0), because abutting
+draws split each sample exactly; bleed belongs to compositing complex pixels per draw, which is where nm's whole gain
+lies. What fewer samples cost is coverage accuracy (F-coverage, F-abut-color, F-axis dB), not bleed.
+
+Per variant, x86, 1 thread, heavy frames, against FD15:
+
+| variant | speed-up over 64 | FD15 (judged checks) | bleed |
+|---|---|---|---|
+| s32 | 1.03-1.06x | 32 / 32, F-coverage max 0.120 at its 0.12 cap | 0 |
+| s16 | 1.06-1.10x | 24 / 32: F-coverage max 0.196 | 0 |
+| nm | 1.11-1.21x | 8 / 32: F-abut-white, F-abut-color, F-axis | 92 codes |
+
 **Answer under the stop rule.** No variant reaches 1.3x on the heavy frames at 1 thread on x86 (best: nm on S-60k,
 1.20-1.21x), so each stops here with no tuning. The 64-sample masks cost 15-27% of the executor's frame on x86 by
 the counters, of which removing them outright recovers 10-18%, and the quality that removal costs is the abutting
