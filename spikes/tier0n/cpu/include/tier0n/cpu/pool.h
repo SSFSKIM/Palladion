@@ -8,6 +8,7 @@
 #include <exception>
 #include <mutex>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #if defined(__x86_64__)
@@ -36,8 +37,8 @@ class SpinPool {
       return;
     }
     using Fn = std::remove_reference_t<F>;
-    fn_ = [](void* c, int i, int t) { (*static_cast<Fn*>(c))(i, t); };
-    ctx_ = &f;
+    fn_ = [](void* c, int i, int t) { (*static_cast<std::remove_const_t<Fn>*>(c))(i, t); };
+    ctx_ = const_cast<void*>(static_cast<const void*>(&f));
     start(n, grain);
   }
 
