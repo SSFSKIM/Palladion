@@ -97,7 +97,7 @@ struct Args {
   std::vector<std::string> pos;
   int repeat = 1, batch = 1, threads = 0, sustain = 20, cpu_reps = 5, pipelined = 0;
   uint32_t shuffle = 0;
-  bool bs = true, judge = false, where = false, empty = false;
+  bool bs = true, judge = false, where = false, empty = false, reuse = true, seq = false;
   int dbg_x = -1, dbg_y = -1;
 };
 
@@ -137,6 +137,7 @@ int cmd_check(const Args& a) {
   go.slots = uint32_t(std::max(2 * a.batch, 2));
   go.debug_x = a.dbg_x;
   go.debug_y = a.dbg_y;
+  go.reuse = a.reuse;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
@@ -149,50 +150,62 @@ int cmd_check(const Args& a) {
     size_t si;
   };
   std::vector<Key> keys;
-  for (uint32_t f : frames)
-    for (size_t si = 0; si < st.size(); ++si) keys.push_back({f, si});
+  for (size_t si = 0; si < st.size(); ++si)  // scale-major: consecutive frames share a size, so tiles can be kept
+    for (uint32_t f : frames) keys.push_back({f, si});
   std::map<std::pair<uint32_t, size_t>, std::string> first;  // the first pass's hash
-  uint64_t total = 0, same = 0, retries = 0;
+  uint64_t total = 0, same = 0, retries = 0, kept = 0;
   std::mt19937 rng(a.shuffle);
   for (int pass = 0; pass < a.repeat; ++pass) {
     std::vector<Key> order = keys;
     if (a.shuffle && pass > 0) std::shuffle(order.begin(), order.end(), rng);
-    for (size_t at = 0; at < order.size(); at += size_t(a.batch)) {
-      const size_t n = std::min(order.size() - at, size_t(a.batch));
+    const size_t step = pass == 0 ? 1 : size_t(a.batch);
+    for (size_t at = 0; at < order.size(); at += step) {
+      const size_t n = std::min(order.size() - at, step);
       std::vector<t0::DisplayList> dls;
       for (size_t i = 0; i < n; ++i) dls.push_back(pdl::frame(file, order[at + i].frame, std::stof(st[order[at + i].si])));
-      // a batch: set and record every frame, one submission; on an overflow, the batch again from the start
+      // pass 0: one frame at a time in list order (each after its predecessor: the tile keys see a scene playing),
+      // overflows retried; later passes: B frames a submission in their (shuffled) order, the batch again from the
+      // start after an overflow
       std::vector<g2::GpuFrame> fs;
-      for (int tries = 0;; ++tries) {
-        fs.clear();
-        if (pass == 0 || tries > 0) {  // warm the capacities one frame at a time before batching
+      if (pass == 0) {
+        for (auto& dl : dls) {
+          g2::GpuCounts c;
+          int r = 0;
+          fs.push_back(run_once(*dev, gpu, dl, bg, c, &r));
+          retries += uint64_t(r);
+          kept += c.kept_tiles;
+          if (a.dbg_x >= 0)
+            for (int s = 0; s < 12; ++s)
+              if (c.debug[4 * s + 1])
+                std::fprintf(stderr, "gpu   px (%d,%d) s=%d draw=%u kind=%u complex=%u cov=%u bits=%u A(lo)=%d\n",
+                             a.dbg_x, a.dbg_y, s, c.debug[4 * s], c.debug[4 * s + 1] & 7u, (c.debug[4 * s + 1] >> 3) & 1u,
+                             c.debug[4 * s + 2], c.debug[4 * s + 1] >> 4, int(c.debug[4 * s + 3]));
+          if (n > 1) throw std::logic_error("pass 0 runs one frame at a time");
+        }
+      } else {
+        for (int tries = 0;; ++tries) {
+          fs.clear();
+          auto* e = dev->begin();
           for (auto& dl : dls) {
+            fs.push_back(gpu.set_frame(dl, bg));
+            gpu.record(e, fs.back());
+          }
+          dev->wait(dev->submit(e));
+          bool again = false;
+          for (auto& f : fs) {
+            g2::GpuCounts c;
+            if (gpu.finish(f, c)) again = true;
+            else if (c.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(c.error));
+          }
+          if (!again) break;
+          if (tries > 8) throw std::runtime_error("g2: the batch keeps overflowing");
+          for (auto& dl : dls) {  // grow to every frame's needs before the batch again
             g2::GpuCounts c;
             int r = 0;
             run_once(*dev, gpu, dl, bg, c, &r);
             retries += uint64_t(r);
           }
         }
-        auto* e = dev->begin();
-        for (auto& dl : dls) {
-          fs.push_back(gpu.set_frame(dl, bg));
-          gpu.record(e, fs.back());
-        }
-        dev->wait(dev->submit(e));
-        bool again = false;
-        for (auto& f : fs) {
-          g2::GpuCounts c;
-          if (gpu.finish(f, c)) again = true;
-          else if (c.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(c.error));
-          else if (a.dbg_x >= 0)
-            for (int s = 0; s < 12; ++s)
-              if (c.debug[4 * s + 1])
-                std::fprintf(stderr, "gpu   px (%d,%d) s=%d draw=%u kind=%u complex=%u cov=%u bits=%u A(lo)=%d\n",
-                             a.dbg_x, a.dbg_y, s, c.debug[4 * s], c.debug[4 * s + 1] & 7u, (c.debug[4 * s + 1] >> 3) & 1u,
-                             c.debug[4 * s + 2], c.debug[4 * s + 1] >> 4, int(c.debug[4 * s + 3]));
-        }
-        if (!again) break;
-        if (tries > 8) throw std::runtime_error("g2: the batch keeps overflowing");
       }
       for (size_t i = 0; i < n; ++i) {
         const Key& k = order[at + i];
@@ -251,8 +264,8 @@ int cmd_check(const Args& a) {
       std::fflush(stdout);
     }
   }
-  std::printf("%llu of %llu frames identical (%llu overflow retries)\n", (unsigned long long)same,
-              (unsigned long long)total, (unsigned long long)retries);
+  std::printf("%llu of %llu frames identical (%llu overflow retries, %llu tiles kept in pass 0)\n", (unsigned long long)same,
+              (unsigned long long)total, (unsigned long long)retries, (unsigned long long)kept);
   return same == total ? 0 : 1;
 }
 
@@ -306,6 +319,9 @@ int cmd_time(const Args& a) {
     g2::GpuOptions go;
     go.bs = a.bs;
     go.slots = uint32_t(2 * B);
+    // geometry (default): every timed frame computed in full (reuse off: the sustained loop repeats one frame);
+    // --sequence: the frames in order, each after its predecessor, with the tile keys on (a scene playing)
+    go.reuse = a.seq;
     g2::Gpu gpu(*dev, file.paths, go);
     std::vector<t0::DisplayList> dls;
     if (a.empty) {
@@ -372,6 +388,7 @@ int cmd_time(const Args& a) {
       }
       for (auto& [k, v] : cpu_r) cpu_f[k].push_back(median(v));
       cpu_tot.push_back(median(cpu_tr));
+      if (a.seq) continue;  // the GPU part of a sequence is timed over the whole list below
       // GPU: the frame submitted `sustain` times back to back, B copies a submission
       g2::GpuFrame f = gpu.set_frame(dl, bg);
       std::vector<uint64_t> serials;
@@ -408,6 +425,51 @@ int cmd_time(const Args& a) {
       for (auto& [k, v] : g) gpu_f[k].push_back(median(v));
       gpu_tot.push_back(median(tot));
       gpu_batched.push_back(median(batched));
+    }
+    if (a.seq) {  // the frames in order, `sustain` passes over the list, B frames a submission; the second half
+      std::vector<double> kept;
+      std::map<std::string, std::vector<double>> g;
+      std::vector<double> tot, batched;
+      for (int pass = 0; pass < a.sustain; ++pass) {
+        for (size_t at = 0; at < dls.size(); at += size_t(B)) {
+          const size_t n = std::min(dls.size() - at, size_t(B));
+          std::vector<g2::GpuFrame> fs;
+          std::vector<std::pair<std::string, uint32_t>> st;
+          auto* e = dev->begin();
+          for (size_t i = 0; i < n; ++i) {
+            fs.push_back(gpu.set_frame(dls[at + i], bg));
+            gpu.record(e, fs.back(), &st);
+          }
+          if (pass == 0 && at == 0) {
+            n_dispatch = e->dispatches / uint32_t(n);
+            n_barrier = e->barriers / uint32_t(n);
+          }
+          const uint64_t serial = dev->submit(e);
+          dev->wait(serial);
+          for (auto& f : fs) {
+            g2::GpuCounts c;
+            if (gpu.finish(f, c)) throw std::runtime_error("g2: overflow after warming");
+            if (pass >= a.sustain / 2) kept.push_back(c.kept_tiles);
+          }
+          if (pass < a.sustain / 2) continue;
+          auto ns = dev->timestamps(serial);
+          size_t first = 0;
+          for (size_t i = 0; i <= st.size(); ++i) {
+            if (i < st.size() && (i == 0 || st[i].first != "begin")) continue;
+            for (size_t k = first + 1; k < i; ++k) {
+              g[st[k].first].push_back((ns[st[k].second] - ns[st[k - 1].second]) * 1e-6);
+              if (gpu_order.size() < 6 && first == 0) gpu_order.push_back(st[k].first);
+            }
+            tot.push_back(i - first > 1 ? (ns[st[i - 1].second] - ns[st[first].second]) * 1e-6 : 0.0);
+            first = i;
+          }
+          if (!st.empty()) batched.push_back((ns[st.back().second] - ns[st.front().second]) * 1e-6 / double(n));
+        }
+      }
+      for (auto& [k, v] : g) gpu_f[k].push_back(median(v));
+      gpu_tot.push_back(median(tot));
+      gpu_batched.push_back(median(batched));
+      cnt_f["kept_tiles"].push_back(median(kept));
     }
     // pipelined: frames in order, cycled, batches of B, 2 slots a batch... in flight
     double fps = 0;
@@ -455,9 +517,9 @@ int cmd_time(const Args& a) {
     };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
                 "\"batch\":%d,\"cpu_ms\":{",
-                a.bs ? "-bs" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+                a.bs ? "-bs" : "", a.seq ? "-seq" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool firstk = true;
     for (auto& [k, v] : cpu_f) {
       std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(v));
@@ -515,6 +577,8 @@ int main(int argc, char** argv) {
         a.dbg_y = std::stoi(v.at(1));
       } else if (s == "--no-bs") a.bs = false;
       else if (s == "--judge") a.judge = true;
+      else if (s == "--no-reuse") a.reuse = false;
+      else if (s == "--sequence") a.seq = true;
       else if (s == "--where") a.where = true;
       else if (s == "--empty") a.empty = true;
       else if (s.rfind("--", 0) == 0) throw std::runtime_error("unknown option " + s);

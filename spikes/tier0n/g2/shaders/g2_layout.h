@@ -16,7 +16,8 @@
 #define G2_PATH_WORDS 8   // verb offset, verb count, point offset, point count, local bounds x0 y0 x1 y1 (float)
 #define G2_VERB_WORDS 3   // kind | after a drawing verb << 3 | the path's last verb << 4; its first point (path-local);
                           // its contour's start point (path-local; the last move before it)
-#define G2_DX_WORDS 8     // per draw (DRAWX): tx0, ty0, bw, bh, verb base, path tile base, row base, 0
+#define G2_DX_WORDS 12    // per draw (DRAWX): tx0, ty0, bw, bh, verb base, path tile base, row base, 0, entry hash
+                          // (4 lanes: the draw's index, path, transform, rule and paint)
 #define G2_PT_WORDS 4     // per path tile: segments (P2 counts; P6 zeroes), delta (P2; P3 zeroes) then fill (P5;
                           // P6 zeroes), backdrop (P3), segment base (P3)
 #define G2_SEG_WORDS 4    // per (segment, tile) slot: x0 y0 x1 y1 on the grid (int), contour order
@@ -39,16 +40,20 @@
 #define C_BG 20       // 4 floats: the background in [0, 1]
 #define C_POS 24      // 4 words: the 3D positions' sample indices, in the device's order
 #define C_DEBUG 28    // debug: pixel index + 1 whose entries P6 writes to K_DBG (0: none)
+#define C_REUSE 29    // 1: a tile whose key equals R_KEYS keeps its pixels (OUT holds the previous frame, same size)
+#define C_HDR 160     // 4 words: the frame header's hash (size, background, output form, tolerance, pattern)
 #define C_SXQ 32      // 64 ints: floor(sample x * 256)
 #define C_SYQ 96      // 64 ints
-#define C_REG 160     // per region: word offset into WORK, capacity (in records)
+#define C_REG 164     // per region: word offset into WORK, capacity (in records)
 #define R_DRAWX 0
 #define R_PT 1
 #define R_SEGT 2
 #define R_ENT 3
 #define R_TCNT 4      // per tile: entries (P3 counts; P4 zeroes; P5 fills; P6 zeroes)
 #define R_TOFF 5      // per tile + 1: its first entry (P4)
-#define R_COUNT 6
+#define R_KEYS 6      // per tile 4 words: the key of the pixels OUT holds for it (lane 3 bit 0: valid); kept across
+                      // frames
+#define R_COUNT 7
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -64,6 +69,7 @@
 #define S_COMPLEX 1   // complex pixels (P6)
 #define S_MAXENT 2    // most entries in one tile (P6)
 #define S_OVERFLOWS 3 // fragment merges (P6)
+#define S_KEPT 4      // tiles whose pixels were kept (P6)
 #define K_ARGS 32     // indirect argument sets, 4 words each
 #define A_P2 0
 #define A_P3 1

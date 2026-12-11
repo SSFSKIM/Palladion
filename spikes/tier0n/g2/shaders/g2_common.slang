@@ -85,4 +85,21 @@ bool meets(Edge e, int64_t x0, int64_t x1, int64_t y0, int64_t y1) {
   return lo <= x1 * den && hi >= x0 * den;
 }
 
+// the tile key's mixer (32-bit lanes; the inputs are not adversarial, notes/g2.md): murmur3's steps and finaliser
+uint hash_lane(uint lane, uint x) { return (0x9E3779B9u * (lane + 1u)) ^ (x * 0x85EBCA6Bu); }
+uint hash_step(uint h, uint w) {
+  uint k = w * 0xCC9E2D51u;
+  k = (k << 15) | (k >> 17);
+  h ^= k * 0x1B873593u;
+  h = (h << 13) | (h >> 19);
+  return h * 5u + 0xE6546B64u;
+}
+uint hash_final(uint h) {
+  h ^= h >> 16;
+  h *= 0x85EBCA6Bu;
+  h ^= h >> 13;
+  h *= 0xC2B2AE35u;
+  return h ^ (h >> 16);
+}
+
 bool cover(int64_t w, uint rule) { return rule != 0u ? (w & 1) != 0 : w != 0; }

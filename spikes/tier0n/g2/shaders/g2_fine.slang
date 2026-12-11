@@ -25,6 +25,8 @@ groupshared uint sCnt[G2_MAX_ENT];   // segments (0: solid)
 groupshared uint sBase[G2_MAX_ENT];  // first segment slot
 groupshared int sK[G2_MAX_ENT];      // the backdrop, then K
 groupshared uint sCut;
+groupshared uint sHash[4];
+groupshared uint sKeep;
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
 
 // ---------------------------------------------------------------- fixed point (production's fixed.h)
@@ -329,7 +331,9 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   if (lid == 0u) {
     gWork[at(R_TCNT, 1u, t, 0u)] = 0u;
     sCut = 0u;
+    sKeep = 0u;
   }
+  if (lid < 4u) sHash[lid] = 0u;
   if (lid < 64u) {
     sSX[lid] = cI(C_SXQ + lid);
     sSY[lid] = cI(C_SYQ + lid);
@@ -340,7 +344,10 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       gWork[at(R_PT, G2_PT_WORDS, pt, 0u)] = 0u;
       gWork[at(R_PT, G2_PT_WORDS, pt, 1u)] = 0u;
     }
-    if (lid == 0u) error(E_ENTRIES);
+    if (lid == 0u) {
+      error(E_ENTRIES);
+      gWork[at(R_KEYS, 4u, t, 3u)] = 0u;  // its pixels are not this frame's
+    }
     return;
   }
   for (uint i = lid; i < n; i += 256u) {
@@ -369,7 +376,40 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       InterlockedMax(sCut, s);
     }
   }
+  // the tile key: the header plus every entry's hash (order-free sums); equal to the key of the pixels OUT holds for
+  // this tile, they are this frame's too
+  {
+    uint4 hsum = uint4(0u, 0u, 0u, 0u);
+    for (uint s = lid; s < n; s += 256u) {
+      uint xb = at(R_DRAWX, G2_DX_WORDS, sDraw[s], 8u);
+      hsum += uint4(gWork[xb], gWork[xb + 1u], gWork[xb + 2u], gWork[xb + 3u]);
+    }
+    hsum = uint4(WaveActiveSum(hsum.x), WaveActiveSum(hsum.y), WaveActiveSum(hsum.z), WaveActiveSum(hsum.w));
+    if (WaveIsFirstLane()) {
+      InterlockedAdd(sHash[0], hsum.x);
+      InterlockedAdd(sHash[1], hsum.y);
+      InterlockedAdd(sHash[2], hsum.z);
+      InterlockedAdd(sHash[3], hsum.w);
+    }
+  }
   GroupMemoryBarrierWithGroupSync();
+  if (lid == 0u) {
+    uint4 key = uint4(sHash[0] + cU(C_HDR), sHash[1] + cU(C_HDR + 1u), sHash[2] + cU(C_HDR + 2u),
+                      (sHash[3] + cU(C_HDR + 3u)) | 1u);
+    uint kb = at(R_KEYS, 4u, t, 0u);
+    uint4 old = uint4(gWork[kb], gWork[kb + 1u], gWork[kb + 2u], gWork[kb + 3u]);
+    if (cU(C_REUSE) != 0u && all(old == key)) {
+      sKeep = 1u;
+      InterlockedAdd(gCtr[K_STAT + S_KEPT], 1u);
+    } else {
+      gWork[kb] = key.x;
+      gWork[kb + 1u] = key.y;
+      gWork[kb + 2u] = key.z;
+      gWork[kb + 3u] = key.w;
+    }
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (sKeep != 0u) return;
   const uint cut = sCut;
   const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
   for (uint s = cut + lid; s < n; s += 256u) {  // K: the backdrop less what the in-list segments give at (L, top)

@@ -111,6 +111,12 @@ void g2_prep(uint lid : SV_GroupIndex) {
     gWork[xb + 5u] = base.y;
     gWork[xb + 6u] = base.z;
     gWork[xb + 7u] = 0u;
+    // the entry hash: 4 independent 32-bit lanes over the draw's index and record (path, transform, colour, rule)
+    for (uint l = 0u; l < 4u; ++l) {
+      uint h = hash_lane(l, d);
+      for (uint w = 0u; w < 12u; ++w) h = hash_step(h, gDraws[d * G2_DRAW_WORDS + w]);
+      gWork[xb + 8u + l] = hash_final(h);
+    }
     base += uint3(nv, bw * bh, bh);
   }
   if (lid == 0u) {

@@ -26,6 +26,23 @@ uint32_t fbits(float v) {
   return u;
 }
 
+// g2_common.slang's mixer
+uint32_t hash_lane(uint32_t lane, uint32_t x) { return (0x9E3779B9u * (lane + 1u)) ^ (x * 0x85EBCA6Bu); }
+uint32_t hash_step(uint32_t h, uint32_t w) {
+  uint32_t k = w * 0xCC9E2D51u;
+  k = (k << 15) | (k >> 17);
+  h ^= k * 0x1B873593u;
+  h = (h << 13) | (h >> 19);
+  return h * 5u + 0xE6546B64u;
+}
+uint32_t hash_final(uint32_t h) {
+  h ^= h >> 16;
+  h *= 0x85EBCA6Bu;
+  h ^= h >> 13;
+  h *= 0xC2B2AE35u;
+  return h ^ (h >> 16);
+}
+
 double now_ms() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -50,6 +67,9 @@ struct Gpu::Impl {
   // region capacities (records) and offsets (words); they only grow, and a growth zero-fills WORK in the next frame
   uint64_t cap[R_COUNT] = {}, off[R_COUNT] = {};
   bool dirty = true;  // WORK must be zero-filled before the next frame (new layout, or a frame that failed)
+  // reuse: OUT and R_KEYS describe the last recorded frame's pixels, of this size and output form
+  bool keys_valid = false;
+  int last_w = 0, last_h = 0;
   uint64_t out_pixels = 0;
   std::vector<uint32_t> rec;
 
@@ -140,7 +160,8 @@ struct Gpu::Impl {
   }
 
   static constexpr uint64_t stride(int r) {
-    return r == R_DRAWX ? G2_DX_WORDS : r == R_PT ? G2_PT_WORDS : r == R_SEGT ? G2_SEG_WORDS : r == R_ENT ? G2_ENT_WORDS : 1;
+    return r == R_DRAWX ? G2_DX_WORDS : r == R_PT ? G2_PT_WORDS : r == R_SEGT ? G2_SEG_WORDS : r == R_ENT ? G2_ENT_WORDS
+           : r == R_KEYS ? 4 : 1;
   }
 
   // capacities for the frame; a growth re-lays WORK out (zero-filled before the next frame)
@@ -155,6 +176,7 @@ struct Gpu::Impl {
     need(R_DRAWX, std::max<uint32_t>(nd, 1));
     need(R_TCNT, tiles);
     need(R_TOFF, uint64_t(tiles) + 1);
+    need(R_KEYS, tiles);
     if (!work || grow) relayout();
   }
   void relayout() {
@@ -232,6 +254,14 @@ struct Gpu::Impl {
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = opt.bs ? F_BS : 0u;
     cw[C_FZERO] = fbits(0.f);
+    {  // the frame header's hash: size, background, output form, tolerance (the pattern is fixed)
+      const uint32_t in[8] = {uint32_t(W), uint32_t(H), cw[C_BG], cw[C_BG + 1], cw[C_BG + 2], cw[C_BG + 3], cw[C_FLAGS], cw[C_TOL]};
+      for (uint32_t l = 0; l < 4; ++l) {
+        uint32_t h = hash_lane(l, 0xFFFFFFFFu);
+        for (uint32_t w : in) h = hash_step(h, w);
+        cw[C_HDR + l] = hash_final(h);
+      }
+    }
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
                       ? uint32_t(opt.debug_y) * uint32_t(W) + uint32_t(opt.debug_x) + 1u
                       : 0u;
@@ -262,6 +292,7 @@ struct Gpu::Impl {
         if (bs) dev.destroy(bs);
       }
       out_pixels = px;
+      keys_valid = false;
       out = dev.create(px * 4, gpu::Mem::Device);
       bs = dev.create(opt.bs ? px * 8 : 16, gpu::Mem::Device);
     }
@@ -292,6 +323,12 @@ struct Gpu::Impl {
     auto stamp = [&](const char* name) {
       if (stamps) stamps->push_back({name, e->timestamp()});
     };
+    // reuse needs the previous recorded frame's OUT and keys: same size and form, nothing since that moved them
+    const bool reuse = opt.reuse && keys_valid && !dirty && s.W == last_w && s.H == last_h;
+    static_cast<uint32_t*>(s.consts->map)[C_REUSE] = reuse ? 1u : 0u;
+    keys_valid = true;
+    last_w = s.W;
+    last_h = s.H;
     if (dirty) {  // a new layout, or a failed frame: the regions that must start at zero
       e->fill(work, 0, work->size, 0);
       e->barrier();
@@ -337,8 +374,12 @@ struct Gpu::Impl {
     c.complex = k[K_STAT + S_COMPLEX];
     c.max_entries = k[K_STAT + S_MAXENT];
     c.frag_overflows = k[K_STAT + S_OVERFLOWS];
+    c.kept_tiles = k[K_STAT + S_KEPT];
     std::memcpy(c.debug, k + K_DBG, sizeof c.debug);
-    if (c.error != 0) dirty = true;
+    if (c.error != 0) {
+      dirty = true;
+      keys_valid = false;  // a frame that failed may have left OUT and the keys apart
+    }
     if ((c.error & E_OVERFLOW) == 0) return false;
     for (int r : {R_PT, R_SEGT, R_ENT})
       if (k[K_NEED + r] > cap[r]) cap[r] = uint64_t(k[K_NEED + r]) * 5 / 4 + 1024;
