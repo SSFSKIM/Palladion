@@ -420,10 +420,9 @@ def _run(s, out: Path, name: str, capsys) -> tuple[int, str]:
     return status, captured.out + captured.err
 
 
-# V8's two tests. Its "under a moving camera" is not reachable through the SDK: the view
-# group holds every node of the scene, and the engine refuses an avoider under it
-# (PACKAGE_INVALID: its clearance would be measured through the camera). A plane with no
-# ranges follows the view without a camera move, so its lattice meets the same refusal.
+# V8's tests. A plane with no ranges follows the view without a camera move, so its lattice
+# is refused as an obstacle with no camera call; under a moved camera (#253 places an avoider
+# under the view group) a ranged plane's lattice is refused too.
 def test_a_fixed_plane_among_the_obstacles_avoids_its_fixed_lines(daemon, tmp_path, capsys) -> None:
     """The fixed form, its lattice nodes hidden at base, is an obstacle by its fixed lines:
     the avoider leaves the first candidate (on the grid) for the second (clear of it)."""
@@ -455,6 +454,33 @@ def test_a_lattice_plane_among_the_obstacles_is_refused_and_its_remedy_builds(da
         s.add(p, other)
         _avoiding(s, [p, other] if with_plane else [other])
         s.timeline = TL.Sequential(TL.Wait(0.2))
+        return _run(s, tmp_path / name, name, capsys)
+
+    status, said = build(True, "listed")
+    assert status != runner.EXIT_OK
+    assert "LAYOUT_UNSUPPORTED" in said and "take NumberPlane (node " in said, said
+    assert ") off the avoider's obstacles" in said, said
+    status, said = build(False, "taken_off")
+    assert status == runner.EXIT_OK, said
+
+
+@pytest.mark.parametrize("camera", ["the camera moves", "the frame is set once"])  # CAMERA's, below
+def test_a_plane_among_the_obstacles_under_a_moved_camera_is_refused_and_its_remedy_builds(
+        camera, daemon, tmp_path, capsys) -> None:
+    """A ranged plane, whose lattice follows no view of its own, among an avoider's
+    obstacles in a scene whose camera moves or is set: its lines are drawn for the view, so
+    the footprint is refused, naming the listed plane; taking it off the obstacles, as the
+    remedy says, builds."""
+    from palladion import runner
+
+    def build(with_plane: bool, name: str):
+        p = NumberPlane(x_range=(-5, 5, 1), y_range=(-3, 3, 1))
+        other = PAL.Square().shift(4 * C.LEFT)
+        s = TL.Scene(fps=10)
+        s.add(p, other)
+        _avoiding(s, [p, other] if with_plane else [other])
+        _, play = CAMERA[camera](s)
+        s.timeline = TL.Sequential(TL.Wait(0.1), *([play] if play else []), TL.Wait(0.1))
         return _run(s, tmp_path / name, name, capsys)
 
     status, said = build(True, "listed")
