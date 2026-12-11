@@ -48,12 +48,32 @@ constexpr int64_t kAreaUnit = 65536 / kGrid;
 constexpr float kInvGrid = 1.f / float(kGrid);
 constexpr int64_t kLaneSpan = int64_t(1) << (30 - kGridShift), kLaneDecide = int64_t(1) << 31;
 
-// optional cycle counters per phase (CPUX_PROF): summed over threads, in millions
+// optional counters per phase (CPUX_PROF): summed over threads, in millions of ticks (x86: the TSC; arm64: the
+// virtual counter, 24 MHz on Apple, whose quantisation averages out over many sections) and in core-ms
 #if defined(CPUX_PROF) && defined(__x86_64__)
 #include <x86intrin.h>
 inline uint64_t tick() { return __rdtsc(); }
+#elif defined(CPUX_PROF) && defined(__aarch64__)
+inline uint64_t tick() {
+  uint64_t v;
+  asm volatile("mrs %0, cntvct_el0" : "=r"(v));
+  return v;
+}
 #else
 inline uint64_t tick() { return 0; }
+#endif
+#ifdef CPUX_PROF
+double tick_hz() {  // ticks a second, against the steady clock over 50 ms (once)
+  static const double hz = [] {
+    const auto c0 = std::chrono::steady_clock::now();
+    const uint64_t k0 = tick();
+    while (std::chrono::steady_clock::now() - c0 < std::chrono::milliseconds(50)) {
+    }
+    const uint64_t k1 = tick();
+    return double(k1 - k0) / std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count();
+  }();
+  return hz;
+}
 #endif
 enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPSlots };
 const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin"};
@@ -1442,7 +1462,11 @@ struct Executor::Impl {
     for (const Scratch& sc : scratch) counts.lane_tests += sc.lane_tests, counts.lane_wide += sc.lane_wide;
     const double t3 = now_ms();
 #ifdef CPUX_PROF
-    for (int k = 0; k < kPSlots; ++k) stage_extra[std::string("Mcyc_") + kPNames[k]] = double(g_prof[k].exchange(0)) * 1e-6;
+    for (int k = 0; k < kPSlots; ++k) {
+      const double t = double(g_prof[k].exchange(0));
+      stage_extra[std::string("Mcyc_") + kPNames[k]] = t * 1e-6;
+      stage_extra[std::string("core_ms_") + kPNames[k]] = t / tick_hz() * 1e3;
+    }
     const char* cn[4] = {"n_entries", "n_unused", "n_row_edges", "n_touched"};
     for (int k = 0; k < 4; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
 #endif

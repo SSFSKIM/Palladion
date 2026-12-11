@@ -244,7 +244,10 @@ int cmd_time(const Opts& o) {
         g2::Output mo;
         run("model", [&] { model.render(dl, pdl::background(f), mo); });
         t0::StripBuffer sb;
-        run("c0", [&] { c0.build(dl, t0::Config{}, sb); });
+        run("c0", [&] {
+          c0.build(dl, t0::Config{}, sb);
+          for (auto& [k, v] : c0.stage_ms()) m["c0_" + k].push_back(v);
+        });
         run("cov", [&] {
           ex.render(dl, pdl::background(f), nullptr);
           for (auto& [k, v] : ex.stage_ms()) m["cov_" + k].push_back(v);
