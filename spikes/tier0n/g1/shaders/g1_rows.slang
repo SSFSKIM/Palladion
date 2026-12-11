@@ -191,9 +191,8 @@ void atomic_add_work(uint r, uint i, uint v) {
   }
 }
 
-void mark_tiles(uint it, int R, int j0, int j1) {
-  int thi = int(cU(C_NT4)) - 1;
-  int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
+// tiles [a, b] of row R marked as reached by item it (owner CAS; a second item makes the tile complex)
+void mark_range(uint it, int R, int a, int b) {
   uint base = uint(R) * cU(C_NT4);
   for (int t = a; t <= b; ++t) {
     uint idx = base + uint(t);
@@ -238,18 +237,36 @@ void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float l
 }
 #endif
 
-// the (tile, piece) entries and the delta a piece gives the sweep (production's sweep skips pieces with j0 >= WA)
-void count_for_sweep(uint p, int j0, int j1, int dir) {
-  int WA = int(cU(C_WA));
-  if (j0 >= WA) return;
-  int thi = int(cU(C_NT4)) - 1;
-  int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
-  if (b >= a) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_PT, uint(b - a + 1));
-  if (dir != 0) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_ND, 1u);
-}
+// What a lane's pieces in one strip row give: (tile, piece) entries and deltas for the sweep (production's sweep
+// skips pieces with j0 >= WA), summed so the subgroup adds them to its pair once; and the tile range the lane has
+// marked so far, so a tile its next piece shares is not marked again (marking is idempotent: the same set of marks)
+struct Tally {
+  uint pt, nd;
+  int ma, mb;  // marked [ma, mb]; mb < ma: none
+  [mutating] void init() { pt = 0u; nd = 0u; ma = 0; mb = -1; }
+  [mutating] void piece(uint it, int R, int j0, int j1, int dir) {
+    int thi = int(cU(C_NT4)) - 1;
+    int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
+    if (b >= a) {
+      if (mb < ma || b < ma - 1 || a > mb + 1) {  // apart from the marked range: mark it all, track it instead
+        mark_range(it, R, a, b);
+        ma = a;
+        mb = b;
+      } else {  // touching or overlapping: mark only what extends it
+        if (a < ma) mark_range(it, R, a, ma - 1);
+        if (b > mb) mark_range(it, R, mb + 1, b);
+        ma = min(ma, a);
+        mb = max(mb, b);
+      }
+    }
+    if (j0 >= int(cU(C_WA))) return;
+    if (b >= a) pt += uint(b - a + 1);
+    if (dir != 0) nd += 1u;
+  }
+};
 
 // make_pieces for segment s (g) of item it in strip row R (pair p), its first piece at position pos
-void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
+void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg, inout Tally t) {
   float gx0 = gg.x, gy0 = gg.y, gx1 = gg.z, gy1 = gg.w;
   int y0 = 4 * R;
   int WA = int(cU(C_WA));
@@ -262,8 +279,7 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
 #else
     write_piece(pos, uint(r) | (1u << 2), s, j0, j1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 #endif
-    mark_tiles(it, R, j0, j1);
-    count_for_sweep(p, j0, j1, 0);
+    t.piece(it, R, j0, j1, 0);
     return;
   }
   bool down = gy1 > gy0;
@@ -294,8 +310,7 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     uint k0 = uint(first64(la)), k1 = uint(first64(lb)), k40 = uint(first4(la)), k41 = uint(first4(lb));
     uint flags = uint(r) | (uint(dir + 1) << 2) | (k40 << 5) | (k41 << 8) | (k0 << 16) | (k1 << 24);
     write_piece(pos, flags, s, j0, j1, la, lb, pxa, pxb, e);
-    mark_tiles(it, R, j0, j1);
-    count_for_sweep(p, j0, j1, dir);
+    t.piece(it, R, j0, j1, dir);
     pos += 1u;
   }
 #else
@@ -320,8 +335,7 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     uint k0 = uint(first64(la)), k1 = uint(first64(lb)), k40 = uint(first4(la)), k41 = uint(first4(lb));
     uint flags = uint(r) | (uint(dir + 1) << 2) | ((near ? 1u : 0u) << 4) | (k40 << 5) | (k41 << 8) | (k0 << 16) | (k1 << 24);
     write_piece(pos, flags, s, j0, j1, la, lb, pxa, pxb, x0, dslope, float(dslope));
-    mark_tiles(it, R, j0, j1);
-    count_for_sweep(p, j0, j1, dir);
+    t.piece(it, R, j0, j1, dir);
     pos += 1u;
   }
 #endif
@@ -340,10 +354,17 @@ void bk_pieces(uint3 tid : SV_DispatchThreadID) {
   bool c = x.has && x.a <= R && R <= x.b;
   uint n = c ? piece_count(x.g, R) : 0u;
   uint before = WavePrefixSum(n);
+  uint p = x.pb + uint(R - x.r0);  // the block's lanes share the item, so the pair
+  Tally t;
+  t.init();
   if (c) {
-    uint p = x.pb + uint(R - x.r0);
     uint pos = wget(R_BCNT, 2u * p + 1u) + wget(R_BROW, 2u * r + 1u) + before;
-    make_pieces(x.it, x.s, R, p, pos, x.g);
+    make_pieces(x.it, x.s, R, p, pos, x.g, t);
+  }
+  uint pt = WaveActiveSum(t.pt), nd = WaveActiveSum(t.nd);
+  if (l == 0u) {
+    if (pt != 0u) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_PT, pt);
+    if (nd != 0u) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_ND, nd);
   }
 }
 
