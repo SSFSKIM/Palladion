@@ -48,14 +48,12 @@ are exact.
 | **Production:** VideoToolbox HEVC, `Quality` 0.8, 1 session | 52.3 fps | 1.00 | 100.0 / 50.0 / 63.5 | 60.0 / 3.7 | the one video engine (2 sessions: 51.4) |
 | VideoToolbox HEVC + `PrioritizeEncodingSpeedOverQuality` | **102.1 fps** | **1.95** | 100.0 / 48.1 / 55.3 (−1.9 dB at 13% fewer bytes) ¹ | 58.9 / 3.2 | the same engine, fast mode |
 | ProRes 422 HQ (Proxy, LT and 422 run at the same rate) | **430 fps** | **8.2** | — / 57.5† / 1,838 | 81.4† / 202 | the ProRes engine; it runs beside HEVC |
-| SVT-AV1 preset 10, CRF 25, on the 10 cores | 68–149 fps ² | 1.3–2.9 | 98.4 / 46.0 / 14.9 | 59.3 / 0.7 | the CPU; it does not slow VideoToolbox |
+| SVT-AV1 preset 10, CRF 25, on the 10 cores | 70–145 fps | 1.3–2.8 | 98.4 / 46.0 / 14.9 | 59.3 / 0.7 | the CPU; it does not slow VideoToolbox |
 | Production + repeats inserted (owner's content ×1.67) | ≈ 87 fps | 1.67 | as production | as production | the engine, on distinct pictures only |
 | Speed priority + repeats inserted (owner ×1.67; `foundation_seams` ×4.94) | **≈ 170 fps (owner) / ≈ 504** | 3.3 / 9.6 | as speed priority | as speed priority | then the renderer (2D renders at about 545 fps at 4K on the mini) |
 
 ¹ Quality was encoded with speed priority and real time together. Real time adds nothing at 4K (100.8 fps against
 102.1).
-² This row is understated by the extra colour conversion in the timed run. The mini's retime is pending, and the L4's
-retime moved the same encoder by 0–15%.
 
 **mini, 1080p**
 
@@ -64,8 +62,8 @@ retime moved the same encoder by 0–15%.
 | **Production:** VideoToolbox HEVC, `Quality` 0.8 | 197.7 fps | 1.00 | 48.0 / 30.4 | 60.9 / 1.8 |
 | + speed priority | **368.6 fps** | 1.86 | 45.7 / 26.1 (with real time) | 55.9 / 1.4 |
 | ProRes 422 HQ | 403.5 fps | 2.04 | 54.0 / 461 | 79.2 / 79 |
-| SVT-AV1 preset 10, CRF 25 (10 cores) | 287–545 fps ² | 1.5–2.8 | 42.1 / 7.1 (libvmaf; VMAF 94.3) | 53.3 / 0.3 |
-| x264 veryfast, CRF 16 (10 cores) | 378–756 fps ² | 1.9–3.8 | 44.0 / 9.4 (libvmaf; VMAF 95.3) | 54.8 / 0.3 |
+| SVT-AV1 preset 10, CRF 25 (10 cores) | 286–544 fps | 1.4–2.8 | 42.1 / 7.1 (libvmaf; VMAF 94.3) | 53.3 / 0.3 |
+| x264 veryfast, CRF 20 (10 cores; quality shown at CRF 16) | 371–735 fps | 1.9–3.7 | 44.0 / 9.4 (libvmaf; VMAF 95.3) | 54.8 / 0.3 |
 
 **L4, 4K** (the 4K60 master)
 
@@ -109,7 +107,7 @@ What the verdict rests on:
      against 197.7 and 52.3. That is the largest single lever on an Apple encoder, and it was never tried before.
    - The ProRes engine is a separate block. ProRes 422 (Proxy, LT, 422 and HQ alike) encodes 430 fps at 4K, at the
      same time as HEVC (52.3 + 431.4 fps measured together).
-   - The CPU has room too. SVT-AV1 at preset 10 on the 10 cores encodes 68–149 fps at 4K, and x264 veryfast 93–181.
+   - The CPU has room too. SVT-AV1 at preset 10 on the 10 cores encodes 70–145 fps at 4K, and x264 veryfast 91–176.
      Running beside VideoToolbox, SVT-AV1 leaves it unslowed (270.1 fps alone against 274.7 with it).
 2. **On the L4, NVENC at preset P1 is not the bound for 3D.** It becomes the bound for 2D at 4K as soon as frames are
    produced in parallel.
@@ -191,24 +189,23 @@ VideoToolbox runs at production's settings: Main profile, no frame reordering, a
   matters little for a 4K master.
 - Process CPU is 0.32–0.47 ms a frame for VideoToolbox, plus 0.5–1.0 ms in its encoder service.
 
-**Software encoders on the mini's 10 cores, timed.** Rate in fps; each row runs at least 2 s. 
-
-**These software rates are understated.** The timed runs fed ffmpeg raw frames with no colour tags while the output was
-tagged BT.709, so ffmpeg 9 inserted a colour conversion before each encoder (the trap K7 recorded). An untimed check on
-palladion-cpu at 4K measured the cost: x264 veryfast 113 → 171 fps, SVT-AV1 preset 10 111 → 151 fps. `host.sh` now tags
-the input. A re-timed row is requested in section 8.
-
+**Software encoders on the mini's 10 cores, timed, retimed 15:04–15:10Z with colour-tagged input.** One
+`tools/measure` inside `tools/gate hold mac --timed`, start load below 3. The load each row records rises to 11–20
+from the encoders themselves. Each row runs at least 2 s.
 
 | Encoder | math 1080p | illus 1080p | 3d 1080p | math 4K | illus 4K | 3d 4K |
 |---|---|---|---|---|---|---|
-| x264 veryfast, CRF 20 | 755.8 | 377.5 | 535.1 | 181.0 | 93.0 | 129.4 |
-| x265 veryfast, CRF 22 | 176.9 | 110.3 | 153.6 | 47.7 | 30.2 | 42.0 |
-| x265 medium, CRF 22 | 131.0 | 72.5 | 104.9 | 27.3 | 14.3 | 21.9 |
-| SVT-AV1 preset 10, CRF 32 | 544.7 | 286.8 | 455.0 | 149.3 | 68.0 | 116.9 |
-| SVT-AV1 preset 8, CRF 32 | 328.1 | 150.0 | 254.4 | 97.6 | 43.9 | 73.6 |
+| x264 veryfast, CRF 20 | 734.6 | 371.4 | 472.7 | 176.4 | 90.9 | 126.0 |
+| x265 veryfast, CRF 22 | 179.3 | 109.5 | 153.2 | 48.1 | 30.1 | 42.4 |
+| x265 medium, CRF 22 | 132.0 | 70.3 | 104.0 | 27.8 | 14.2 | 20.4 |
+| SVT-AV1 preset 10, CRF 32 | 544.5 | 285.8 | 448.5 | 144.7 | 69.6 | 104.6 |
+| SVT-AV1 preset 8, CRF 32 | 326.7 | 147.1 | 253.7 | 94.7 | 43.6 | 72.8 |
 
-Beside VideoToolbox, SVT-AV1 preset 10 at 1080p ran at 527.7 fps (544.7 alone). VideoToolbox HEVC with speed and real
-time ran at 274.7 fps with it and 270.1 without.
+The first timed pass (13:46Z) fed untagged input, so ffmpeg inserted a colour conversion before each encoder. Its
+rates agree with these within ±10%, so that conversion did not bound the software encoders on either machine.
+
+Beside VideoToolbox, SVT-AV1 preset 10 at 1080p ran at 534.6 fps (544.5 alone). VideoToolbox HEVC with speed and real
+time ran at 274.3 fps with it and 269.0 without (retime; the first pass gave 527.7, 274.7 and 270.1).
 
 ### 2.2 L4, timed, 13:45–14:06Z on 2026-12-11
 
@@ -441,8 +438,8 @@ Reading 3.4:
     PSNR (QP 26: 47.0 dB at 22.8 Mb/s). VideoToolbox needs more still.
   - SVT-AV1 preset 6 at CRF 25 gives 47.5 dB at 12.2 Mb/s.
   - The cost is rate: x265 medium encodes 14–33 fps at 4K, against NVENC's 502.
-- **SVT-AV1 preset 10**, the only software setting that approaches hardware rates (68–155 fps at 4K, timed and
-  understated), gives 46.0 dB at 14.9 Mb/s on `illus` 4K. That is about 3 dB below NVENC P1 at QP 22, at a third of the
+- **SVT-AV1 preset 10**, the only software setting that approaches hardware rates (70–153 fps at 4K across both
+  machines, timed), gives 46.0 dB at 14.9 Mb/s on `illus` 4K. That is about 3 dB below NVENC P1 at QP 22, at a third of the
   bytes.
 - **On maths every encoder is transparent at 4K**, at 0.2–1.1 Mb/s.
 
@@ -453,7 +450,7 @@ Reading 3.4:
 | **Several sessions at once**, chunks joined by stream copy | **No gain.** One video engine: 2 sessions 191.6 / 51.4 fps against 197.7 / 52.3; HEVC and H.264 together share it. `RecommendedParallelizationLimit` is 1. | **×1.96 at 1080p** (P1: 1,965 against 1,004). **×1.98 at 4K for P4** (224 against 113). **None at 4K P1**, where one session already uses both engines. Two sessions saturate the two engines; four add nothing (S3: 1,621 at N = 4). |
 | **Split-frame encoding** | Not offered by VideoToolbox. | Automatic at 4K at P1, where it doubles one session (259 off, 502 auto). Not automatic at P4 (113). At 1080p forcing it gives 1,732, below two sessions' 1,965. Quality: see section 3 (`hevc-p1-s1split2`). Use chunks on two sessions instead; keep splitting for a single 4K session at P1. |
 | **Intra-only or mezzanine codec** | **ProRes 422 on the ProRes engine: 430 fps at 4K, every profile**, at the same time as HEVC. It works as a master (YouTube lists ProRes as a supported upload format) or as an intermediate. Its cost is bytes: 78–202 Mb/s on maths and more on illustration (section 3). An hour of 4K60 in 422 HQ is about 90 GB on maths. | No hardware intra codec. NVENC's lossless mode works for HEVC and H.264 (AV1 refuses it). Its rate is in S3's range and was not retimed here. |
-| **Software encoders on free cores** | **Real.** SVT-AV1 preset 10 runs 68–149 fps at 4K, above VideoToolbox HEVC's 52 (or its 102 with speed priority), and does not slow VideoToolbox. Its stream is AV1 and cannot join HEVC chunks by stream copy, so it is a separate master codec, not a second engine for the same file. x265 veryfast runs 30–48 fps at 4K. HEVC chunks from x265 and from VideoToolbox would join only as separate coded video sequences, each with its own parameter sets; that join was not tested. | Free only where 2D's CPU strip building leaves cores. With the full 28 vCPUs: x264 veryfast 94–144 and SVT-AV1 preset 10 74–155 fps at 4K, below one NVENC P1 session. |
+| **Software encoders on free cores** | **Real.** SVT-AV1 preset 10 runs 70–145 fps at 4K, above VideoToolbox HEVC's 52, and does not slow VideoToolbox. Against speed priority's 102 it is faster on maths (145) and 3D (105) and slower on illustration (70), at about 2 dB lower PSNR and a quarter of the bytes. Its stream is AV1 and cannot join HEVC chunks by stream copy, so it is a separate master codec, not a second engine for the same file. x265 veryfast runs 30–48 fps at 4K. HEVC chunks from x265 and from VideoToolbox would join only as separate coded video sequences, each with its own parameter sets; that join was not tested. | Free only where 2D's CPU strip building leaves cores. With the full 28 vCPUs: x264 veryfast 95–165 and SVT-AV1 preset 10 72–153 fps at 4K, below one NVENC P1 session. |
 | **Not encoding frames that did not change** | **Yes, and it multiplies everything above.** The encoder's cost is content-blind, so every avoided frame is a full encode saved. | Same. |
 
 ## 5. Not encoding frames that did not change
@@ -621,11 +618,10 @@ These are binding facts from the probes; the reasoning follows each one.
 
 ## 8. Provisional, and why
 
-- **Software encoder rates (timed, understated).** The timed software rows include a colour conversion that a
-  correctly tagged input avoids, worth about ×1.35–1.5 at 4K for the fast presets (section 2.1).
-  **One more timed slot would settle it:** `window/host.sh sw` with the fix, mini 10 min and L4 8 min. It decides
-  whether SVT-AV1 on the mini's cores outruns VideoToolbox HEVC with speed priority at 4K (102 fps). Today the two are
-  close: 68–149 fps understated against 102.
+- **Software encoder rates (settled).** The first timed pass fed ffmpeg untagged input, which inserted a colour
+  conversion. The retimes on both machines, with tagged input, agree with it within ±10–15%, so the conversion was not
+  the bound. The untimed palladion-cpu check that suggested ×1.35–1.5 was distorted by the quality sweep running
+  beside it.
 - **VMAF method.** The first VMAF pass fed the encoded file and the raw source into one ffmpeg graph. For some files
   ffmpeg's timestamp handling paired neighbouring frames, and for others it undid a colour conversion. Every figure
   here comes from the second method: decode to raw first, then compare raw with raw by frame index
