@@ -1656,8 +1656,9 @@ def MorphEnd(builder):
 # with a Close, or its first point (x0, y0) and last point (x1, y1), in the path's
 # local units as the source gives them (before any transform), satisfy
 # |x0 - x1| <= 1e-6 + 1e-5 |x1| and |y0 - y1| <= 1e-6 + 1e-5 |y1| (Manim's
-# consider_points_equals_2d with its default tolerance, as the SDK decided before it
-# stopped writing Close), compared in binary64 on the source's own values. The decision
+# consider_points_equals_2d with its default tolerance, the test the SDK applied to
+# constant paths before it stopped writing Close), compared in binary64 on the
+# source's own values. The decision
 # reads the path's points at each instant and never the node's transform. It decides
 # only where the dashes join: no Close is written for it, so it never closes a stroke,
 # which closes a subpath by its own test on scene units (C1 K5.c).
