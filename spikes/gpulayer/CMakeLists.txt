@@ -5,11 +5,11 @@ find_package(Vulkan REQUIRED)
 find_package(blake3 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
-# Shaders: pgl_shader(<target> <module.slang> [NAME n] [DEFS A=1 ...] [SPIRV_EXTRA ...]) appends the generated source
+# Shaders: pgl_shader(<target> <module.slang> [NAME n] [NO_CONTRACT] [DEFS A=1 ...] [SPIRV_EXTRA ...]) appends the generated source
 # defining palladion::gpu::shaders::<n>_spirv() and <n>_msl() to <target>.
 set(PGL_SHADERC "${CMAKE_CURRENT_SOURCE_DIR}/tools/pgl_shaderc.py")
 function(pgl_shader target src)
-  cmake_parse_arguments(A "" "NAME" "DEFS;SPIRV_EXTRA;INCLUDES;DEPENDS" ${ARGN})
+  cmake_parse_arguments(A "NO_CONTRACT" "NAME" "DEFS;SPIRV_EXTRA;INCLUDES;DEPENDS" ${ARGN})
   get_filename_component(abs "${src}" ABSOLUTE)
   get_filename_component(stem "${src}" NAME_WE)
   if(NOT A_NAME)
@@ -24,6 +24,9 @@ function(pgl_shader target src)
   foreach(e IN LISTS A_SPIRV_EXTRA)
     list(APPEND extra "--spirv-extra=${e}")
   endforeach()
+  if(A_NO_CONTRACT)
+    list(APPEND extra --no-contract)
+  endif()
   file(GLOB _incs "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
   set(incs "")
   foreach(i IN LISTS A_INCLUDES)
