@@ -404,34 +404,55 @@ TEST(Submit, WaitThrowsOnAFailedSubmission) {
 }
 
 // The CPU reads a Readback slot in the hook of its last writer's segment: a later graph that carries it and writes it is
-// submitted only after that hook has returned.
+// submitted only after that hook has returned. Submitted early, from inside that very hook, or once settled() says so.
 TEST(Submit, AWriteOfACarriedReadbackSlotWaitsForItsLastWritersHook) {
-    for (bool early : {true, false}) {
+    enum When { Early, InHook, AfterHook };
+    for (When when : {Early, InHook, AfterHook}) {
         Fixture f;
         auto frame = f.admit(8 * KiB, 0, 4 * KiB);
         Builder a;
         const uint32_t rb = a.readback(256, 9);
         a.slot(rb).kept = true;
         a.compute({{rb, W, kStageCompute}});
-        auto r1 = f.record(frame, a.build());
-        std::string seen;
-        r1->onSegment([&](SegmentEvent&) { seen.assign(reinterpret_cast<const char*>(r1->readback(rb).data()), 4); });
-        ASSERT_NE(f.submitAll(r1), 0u);
-        f.t->bytes(*r1, rb)[0] = std::byte{'o'};
+        GraphLabels la;
+        la.slots = {"counts"};
+        auto r1 = f.d().record(frame, a.build(), {}, la);
+        ASSERT_TRUE(Fixture::recordAll(*r1, a.build()));
         Builder b;
         const uint32_t c = b.readback(256, 9);
         b.slot(c).carried = true;
         b.compute({{c, W, kStageCompute}});
-        auto r2 = f.record(frame, b.build());
-        if (early) {
-            EXPECT_EQ(f.submit(r2, 0), 0u);
-            EXPECT_EQ(r2->state(), RecordingState::Refused);
-            EXPECT_NE(r2->refusal().find("before the hook"), std::string::npos) << r2->refusal();
-        } else {
-            f.t->completeAll();
-            EXPECT_EQ(seen[0], 'o');
+        GraphLabels lb;
+        lb.slots = {"counts"};
+        auto r2 = f.d().record(frame, b.build(), {}, lb);
+        ASSERT_TRUE(Fixture::recordAll(*r2, b.build()));
+        std::string seen;
+        Serial inHook = 1;
+        bool settledInHook = true;
+        r1->onSegment([&](SegmentEvent&) {
+            seen.assign(reinterpret_cast<const char*>(r1->readback(rb).data()), 4);
+            settledInHook = r1->settled(0);
+            if (when == InHook) inHook = f.submit(r2, 0);
+        });
+        ASSERT_NE(f.submitAll(r1), 0u);
+        EXPECT_FALSE(r1->settled(0));
+        f.t->bytes(*r1, rb)[0] = std::byte{'o'};
+        if (when == Early) EXPECT_EQ(f.submit(r2, 0), 0u);
+        f.t->completeAll();
+        EXPECT_EQ(seen[0], 'o');
+        EXPECT_FALSE(settledInHook) << "a segment is settled when its hook returns";
+        EXPECT_TRUE(r1->settled(0));
+        if (when == InHook) EXPECT_EQ(inHook, 0u);
+        if (when == AfterHook) {
             EXPECT_NE(f.submit(r2, 0), 0u) << r2->refusal();
+            continue;
         }
+        EXPECT_EQ(r2->state(), RecordingState::Refused);
+        // The refusal names the slot, the refused segment and the earlier writer's segment.
+        const std::string why = r2->refusal();
+        EXPECT_NE(why.find("'counts'"), std::string::npos) << why;
+        EXPECT_NE(why.find("segment 0 of recording " + std::to_string(r2->id())), std::string::npos) << why;
+        EXPECT_NE(why.find("segment 0 of recording " + std::to_string(r1->id())), std::string::npos) << why;
     }
 }
 
@@ -800,23 +821,38 @@ TEST(Budget, NeedOfIsEnoughForTheGraphWhateverItsSlotSizes) {
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
 }
 
-// The device refusing a frame's memory part-way: what was allocated is freed once, and the result is a wait.
-TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndIsAWait) {
+// The device refusing a frame's memory part-way: what was allocated is freed once. A wait while frame memory under the
+// budget may come back (whenRoom then calls); never when the budget holds none.
+TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhatCanComeBack) {
     Fixture f;
-    const uint64_t before = f.t->liveAllocations();
-    f.t->refuseAllocationsAfter(1);
     Reservation r;
     r.scratch = 4 * KiB, r.readback = 4 * KiB;
+    const uint64_t before = f.t->liveAllocations();
+    f.t->refuseAllocationsAfter(1);
     {
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_FALSE(a.never) << "the device's memory may come back";
-        EXPECT_NE(a.what.find("refused"), std::string::npos) << a.what;
+        EXPECT_TRUE(a.never) << "nothing under the budget can come back";
+        EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     }
     EXPECT_EQ(f.t->liveAllocations(), before);
     EXPECT_EQ(f.t->badFrees(), 0u);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    // With a frame held, a wait, woken when that frame's memory returns.
     f.t->refuseAllocationsAfter(~uint64_t(0));
+    auto held = f.admit(4 * KiB);
+    f.t->refuseAllocationsAfter(0);
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_FALSE(a.never);
+    EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+    bool room = false;
+    f.d().frameBudget().whenRoom([&] { room = true; });
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    held->release();
+    held.reset();
+    f.d().finished();  // a device call: deferred callbacks run
+    EXPECT_TRUE(room);
     EXPECT_TRUE(f.d().admit(f.d().frameBudget(), r).frame);
 }
 
@@ -1357,6 +1393,24 @@ TEST(Release, AProductItsOwnerDroppedReturnsAtItsLastRecordingsCompletion) {
     f.t->completeAll();
     EXPECT_EQ(r->state(), RecordingState::Done);
     EXPECT_EQ(f.d().derivedBudget().used(), 0u) << "the recording, still held, holds it no more";
+    EXPECT_TRUE(f.t->bytes(*r, 0).empty()) << "and hands back no view of the memory it released";
+}
+
+// The same for a surface: once the recording is done, its slot gives no view of the plane.
+TEST(Release, ADoneRecordingGivesNoViewOfASurfaceItBound) {
+    Fixture f;
+    auto surfaces = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    auto frame = f.admit(8 * KiB, 0, 0, 0, surfaces);
+    Builder b;
+    const uint32_t sf = b.surface();
+    b.compute({{sf, W, kStageCompute}});
+    b.handOff({sf});
+    auto r = f.record(frame, b.build(), Bindings{{{nullptr, 0, surfaces[0], 0}}});
+    EXPECT_FALSE(f.t->bytes(*r, sf).empty());
+    ASSERT_NE(f.submitAll(r), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(r->state(), RecordingState::Done);
+    EXPECT_TRUE(f.t->bytes(*r, sf).empty());
 }
 
 TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {

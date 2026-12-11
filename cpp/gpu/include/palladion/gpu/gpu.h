@@ -352,8 +352,9 @@ public:
 };
 
 struct Admission {
-    // Null: wait (Budget::whenRoom; `what` names the device's refusal when the budget had room but the device did
-    // not), or never (`never`, with `what`).
+    // Null: wait (Budget::whenRoom), or never (`never`, with `what`). A wait with a non-empty `what` is the device
+    // refusing memory the budget had room for: `what` names the refusal, and whenRoom calls back when memory under the
+    // budget comes back. When the budget holds none, nothing could, and the answer is never with that `what`.
     std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;
@@ -561,6 +562,11 @@ class Recording {
 public:
     virtual ~Recording() = default;
     virtual RecordingState state() const = 0;
+    // Unique among the device's recordings; refusals name recordings by it.
+    virtual uint64_t id() const = 0;
+    // Whether submitted segment `segment` is settled: completed, and its onSegment hook returned (false inside it).
+    // A graph that writes a carried Readback slot is submitted once the segment holding the slot's last write is.
+    virtual bool settled(uint32_t segment) const = 0;
     // Refused: the rule broken, or the slot's or range's label and the budget that refused it.
     virtual std::string refusal() const = 0;
     virtual uint32_t lists() const = 0;
@@ -569,7 +575,10 @@ public:
     // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
     // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
     virtual Pin pin(const std::shared_ptr<ResidentRange>&) = 0;
-    // Called at the completion of each submitted segment, in segment order, on the completion thread.
+    // Called at the completion of each submitted segment, in segment order, on the completion thread. The segment is
+    // settled when it returns, not before: a graph that carries a Readback slot this segment last wrote, and writes it,
+    // is not submitted from inside the hook (nor by a thread the hook hands it to before returning) but after the hook
+    // has returned: from a later event (the next segment's hook, onDone of the last one), or once settled() says so.
     virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
     // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
     // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
@@ -626,8 +635,10 @@ public:
     // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero, with the
     // offending recording Refused and an error counted against it, when a segment cannot be submitted (out of order,
     // already submitted, of a recording no longer recording, reading a product or carried slot whose last writing
-    // segment has not been submitted, or writing a carried Readback slot before the hook of the segment holding its
-    // last earlier write has returned: the CPU reads that slot there, between graphs).
+    // segment has not been submitted, or writing a carried Readback slot before the onSegment hook of the segment
+    // holding its last earlier write has returned: the CPU reads that slot there, between graphs. That refusal names
+    // the slot, the refused segment and the earlier writer's segment; Recording::settled says when it would pass, and
+    // a submit from inside that hook is refused).
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have

@@ -74,6 +74,7 @@ enum class Verdict : uint8_t { Pending, Good, Bad };
 // finisher, a reader's writers) does not keep the recording, its frame and its products alive: those hold the
 // recording's objects in turn, and a cycle would leak them all.
 struct SegLedger {
+    uint64_t recording = 0;  // the recording's id
     std::vector<Serial> serial;
     std::vector<Verdict> verdict;
 };
@@ -414,6 +415,8 @@ class RecordingImpl final : public Recording, public std::enable_shared_from_thi
 public:
     ~RecordingImpl() override;
     RecordingState state() const override;
+    uint64_t id() const override { return id_; }
+    bool settled(uint32_t segment) const override;
     std::string refusal() const override;
     uint32_t lists() const override { return uint32_t(lists_.size()); }
     uint32_t segments() const override { return uint32_t(segs.size()); }
@@ -441,7 +444,7 @@ public:
     }
 
     DeviceImpl* dev = nullptr;
-    uint64_t id = 0;
+    uint64_t id_ = 0;
     std::shared_ptr<FrameImpl> frame;
     bool counted = false;  // counted among the frame's live recordings
     std::shared_ptr<const PassGraph> graph;
@@ -797,7 +800,7 @@ std::vector<std::shared_ptr<RecordingImpl>> FrameImpl::liveOfFrame() {
     std::vector<std::shared_ptr<RecordingImpl>> out;
     for (auto& [id, w] : dev_->live_)
         if (auto r = w.lock(); r && r->frame.get() == this && r->live()) out.push_back(r);
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->id < b->id; });
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->id_ < b->id_; });
     return out;
 }
 
@@ -1039,6 +1042,11 @@ bool SurfaceImpl::released() {
 
 // ---- Recordings -----------------------------------------------------------------------------------------------------
 
+bool RecordingImpl::settled(uint32_t segment) const {
+    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    return segment < ledger->verdict.size() && ledger->verdict[segment] != Verdict::Pending;
+}
+
 RecordingState RecordingImpl::state() const {
     std::lock_guard<std::recursive_mutex> l(dev->m_);
     return state_;
@@ -1098,6 +1106,7 @@ void RecordingImpl::maybeDone(Deferred& d) {
             sb.surface->state_ = SurfaceState::Held, sb.surface->finisher = {};
         // Its products and surfaces too: a product its owner dropped returns to its budget now, not when this
         // recording's last handle goes.
+        if (sb.product || sb.surface) sb.cpu = nullptr, sb.buffer = sb.address = sb.memId = sb.offset = 0;  // no view
         sb.product.reset();
         sb.surface.reset();
     }
@@ -1119,7 +1128,7 @@ void RecordingImpl::maybeDone(Deferred& d) {
         --frame->liveRecordings;
         frame->maybeFinish(d);
     }
-    dev->live_.erase(id);
+    dev->live_.erase(id_);
     if (doneHook) {
         auto fn = std::move(doneHook);
         d.push_back([fn, c] { fn(c); });
@@ -1330,7 +1339,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                 ok = true;
                 enc.list = this, enc.pass = pass;
                 enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
-                tlRecording = r.id;
+                tlRecording = r.id_;
             }
         }
     }
@@ -1460,8 +1469,10 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             // Freed here, and only here: the frame never became one, and its destructor finds no arena.
             for (Arena& x : f->arenas) freeAlloc(x.alloc);
             f->arenas.clear();
-            // A wait, not never: the device's memory comes back as other frames finish.
+            // A wait when memory under this budget may come back (whenRoom is called as it does); never when the
+            // budget holds none, since nothing of the layer's could then wake the waiter.
             out.what = std::string("the device refused ") + std::to_string(parts[k]) + " bytes of " + memKindName(kinds[k]);
+            out.never = b->used() == 0;
             return out;
         }
         a.free[0] = parts[k];
@@ -1487,14 +1498,14 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     {
         std::lock_guard<std::recursive_mutex> l(m_);
         r->dev = this;
-        r->id = ++recordingIds_;
+        r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
         r->graph = std::make_shared<const PassGraph>(graph);
         r->labels = labels;
         r->derived = Memo::process().get(graph, api_);
         const PassGraph& g = *r->graph;
         const Derivation& dv = *r->derived;
-        live_[r->id] = r;
+        live_[r->id_] = r;
         auto refuse = [&](std::string why) {
             r->countError(why);
             r->state_ = RecordingState::Refused;
@@ -1507,6 +1518,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
             refuse("the frame is released");
         } else {
             r->segs.resize(g.segments.size());
+            r->ledger->recording = r->id_;
             r->ledger->serial.assign(g.segments.size(), 0);
             r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
             r->timestamps.assign(g.passes.size(), 0);
@@ -1769,7 +1781,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                 }
             }
         }
-        if (!r->live() && r->state_ != RecordingState::Done) live_.erase(r->id);
+        if (!r->live() && r->state_ != RecordingState::Done) live_.erase(r->id_);
     }
     runAll(d);
     return r;
@@ -1869,8 +1881,11 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && sb.block &&
                     sb.block->kind == MemKind::Readback && sb.carriedFrom && sb.carriedFrom.verdict() == Verdict::Pending &&
                     writesIn(g, s, ref.segment))
-                    why = "segment " + std::to_string(ref.segment) + " writes carried Readback slot " + r->slotName(s) +
-                          " before the hook of its last writer's segment has returned";
+                    why = "segment " + std::to_string(ref.segment) + " of recording " + std::to_string(r->id_) +
+                          " writes carried Readback slot " + r->slotName(s) + " before the onSegment hook of segment " +
+                          std::to_string(sb.carriedFrom.seg) + " of recording " +
+                          std::to_string(sb.carriedFrom.ledger->recording) +
+                          " (its last earlier write) has returned";
             }
             if (!why.empty()) {
                 r->refuse("submit: " + why, d);
@@ -1898,7 +1913,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 r->ledger->serial[seg] = serial;
                 st.uploads = r->uploadingPins;
                 SegmentRec sr;
-                sr.recording = r->id, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
+                sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
                 for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
                 for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
