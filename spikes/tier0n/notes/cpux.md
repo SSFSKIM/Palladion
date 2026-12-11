@@ -153,11 +153,11 @@ costs (set_frame, upload_records), the CPU other processes used, and the load.
 
 Findings so far (L4, untimed, results/tier0n-cpux-mixed-l4-1918Z and -1921Z):
 - Every frame checked equals the model, from either side (W-illus-flat and S-60k, 1080p and 4K).
-- G2 at 2 frames in flight leaves the L4's GPU idle: 200 / 86 fps on W-illus-flat 1080p / 4K, against 244 / 124
-  (4.10 / 8.06 ms a frame) at 3. Timestamp spans of overlapping submissions sum to the wall either way, so a busy
-  share from spans is meaningless; costs come from submissions run alone.
-- Against G2 at 3 slots, mixed with G2 at 2 was +7% (1080p) and -10% (4K) on W-illus-flat: a CPU frame still costs
-  the GPU its upload and composite (about 1-2 ms at 1080p) while G2 makes a frame in 4.1.
+- G2 alone ran at 200 / 86 fps on W-illus-flat 1080p / 4K in these rows, against 244 / 124 (4.10 / 8.06 ms) in a
+  probe. This was first read as the slot count (2 here, 3 in the probe); it was capture: every row with capture on
+  (these, and the void 3-slot file) gives 200.5 fps at 1080p at 2 and 3 slots alike, and the probe ran without it
+  (--check 0 then turned capture off). Timestamp spans of overlapping submissions sum to the wall either way, so a
+  busy share from spans is meaningless; costs come from submissions run alone.
 - The device thread's host work per frame on S-60k is large: set_frame 3-6 ms (G2's packing), upload_records 3.3-7.5
   ms (copy and relocation). An entry that lets the executor emit into G2's staging (proposed to the G1 worker)
   removes the upload's host copy and relocation.
