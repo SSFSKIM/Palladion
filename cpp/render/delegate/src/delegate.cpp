@@ -12,6 +12,7 @@
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/frame/view_transform.h"
 #include "palladion/render/tier1/tier1.h"
+#include "palladion/rhi/spike_ko.h"
 
 namespace palladion::render::delegate {
 
@@ -189,6 +190,8 @@ frame::Ticket RenderDelegate::submit(std::span<const std::uint8_t> snapshot, con
 
 frame::FrameOutput RenderDelegate::finish(frame::Ticket ticket) { return renderer_->finish(ticket); }
 
+frame::Ticket RenderDelegate::replay() { return renderer_->replay(); }
+
 frame::CpuFrame RenderDelegate::read(const frame::FrameOutput& output) { return renderer_->read(output); }
 
 // ------------------------------------------------------------------ render_frames
@@ -261,9 +264,11 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     r.rendered = p.source == FrameSource::Rendered;
     r.repeats = p.repeats;
     switch (p.source) {
-      case FrameSource::Rendered:
+      case FrameSource::Rendered: {
         --in_flight;
+        spike::StageTimer finishing(spike::kFinish);
         last.output = delegate.finish(*p.ticket);
+      }
         last.have_cpu = false;
         ++stats.rendered;
         break;
@@ -286,7 +291,10 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       r.fetch_ = fetch;
     }
     ++stats.frames;
-    deliver(r);
+    {
+      spike::StageTimer delivering(spike::kDeliver);
+      deliver(r);
+    }
     if (p.source == FrameSource::Rendered && writer && writer->accepting()) {
       if (o.may_store && !o.may_store(p.frame))
         writer->end_before(p.frame);  // nothing from this frame on is published
@@ -315,14 +323,29 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   // Frame key -> its first frame here, kept only when a frame may repeat a non-adjacent one.
   const bool may_repeat = o.reuse && o.repeat && !o.entity;
   std::map<ir::Hash, std::int64_t> first_of;
+  // Spike B's replay knock-out (palladion/rhi/spike_ko.h): once the job's first frame is rendered,
+  // every later frame records that frame's GPU work again (RenderDelegate::replay), with no
+  // evaluation, key, cache lookup or reuse; each is delivered as a rendered frame with its keys.
+  std::optional<std::pair<ir::Hash, ir::Hash>> replayed;
   try {
     for (std::int64_t f : frames) {
+      if (replayed) {
+        while (in_flight >= delegate.slots()) deliver_front();
+        const frame::Ticket t = delegate.replay();
+        ++in_flight;
+        pending.push_back({f, replayed->first, replayed->second, FrameSource::Rendered, t, {}, std::nullopt, -1});
+        continue;
+      }
       ir::Diagnostics d;
+      spike::StageTimer evaluating(spike::kEval);
       std::optional<std::vector<std::uint8_t>> snap = package.snapshot(f, steps, d);
+      evaluating.stop();
       if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
+      spike::StageTimer keying(spike::kKey);
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
       const ir::Hash rkey = ir::render_key(*key, delegate.preset().key, o.epoch);
+      keying.stop();
       bool repeat = false;
       if (o.reuse && have_previous && *key == previous && !previous_repeat &&
           (!o.entity || *snap == previous_snapshot)) {
@@ -332,7 +355,10 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
         repeat = true;
       } else {
         std::optional<FrameCache::Entry> hit;
-        if (read_cache) hit = o.cache->load(rkey, width, height);
+        if (read_cache) {
+          spike::StageTimer looking(spike::kCache);
+          hit = o.cache->load(rkey, width, height);
+        }
         if (hit) {
           while (held >= kHeld && !pending.empty()) deliver_front();
           pending.push_back({f, *key, rkey, FrameSource::Cached, std::nullopt, std::move(hit->rgba8), hit->digest, -1});
@@ -342,6 +368,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
           const frame::Ticket t = delegate.submit(*snap, resources, o.entity);
           ++in_flight;
           pending.push_back({f, *key, rkey, FrameSource::Rendered, t, {}, std::nullopt, -1});
+          if (spike::replay()) replayed.emplace(*key, rkey);
         }
         if (may_repeat) first_of.emplace(*key, f);
       }

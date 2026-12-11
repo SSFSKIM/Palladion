@@ -42,6 +42,7 @@
 #include "palladion/daemon/core/build_id.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/server.h"
+#include "palladion/rhi/spike_ko.h"
 
 namespace {
 
@@ -235,6 +236,10 @@ int main(int argc, char** argv) {
     std::printf("%s\n", build_id.c_str());
     return 0;
   }
+
+  // Spike B (branch spike/gpu-layer-ko only): the knock-out is read once, as the daemon starts.
+  std::fprintf(stderr, "palladiond[%d]: spike knock-out %s, stage clocks %s\n", static_cast<int>(::getpid()),
+               palladion::spike::ko_name(), palladion::spike::stages_on() ? "on" : "off");
 
   if (delay_listen > 0) {
     std::fprintf(stderr, "palladiond[%d]: waiting %ld s before it listens (--test-delay-listen)\n",

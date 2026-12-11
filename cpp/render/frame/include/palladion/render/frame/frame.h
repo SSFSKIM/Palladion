@@ -268,6 +268,10 @@ class FrameRenderer {
   FrameRenderer& operator=(const FrameRenderer&) = delete;
 
   Ticket submit(const FrameInput&);
+  // Spike B's replay knock-out (palladion/rhi/spike_ko.h; branch spike/gpu-layer-ko only): the last
+  // frame submit recorded, recorded and submitted again into the next slot with no CPU frame work.
+  // Only while PALLADION_SPIKE_KO=replay, after a submit; finished like any ticket.
+  Ticket replay();
   FrameOutput finish(Ticket);
   FrameOutput render(const FrameInput& in) { return finish(submit(in)); }
 

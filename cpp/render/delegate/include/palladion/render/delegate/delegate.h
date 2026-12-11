@@ -125,6 +125,8 @@ class RenderDelegate {
   frame::Ticket submit(std::span<const std::uint8_t> snapshot, const frame::ResourceFn& resources,
                        bool entity = false);
   frame::FrameOutput finish(frame::Ticket ticket);
+  // Spike B's replay knock-out (frame::FrameRenderer::replay).
+  frame::Ticket replay();
   frame::CpuFrame read(const frame::FrameOutput& output);
 
  private:

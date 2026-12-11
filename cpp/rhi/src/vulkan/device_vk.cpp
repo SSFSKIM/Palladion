@@ -23,6 +23,7 @@
 //    waits on it.
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
+#include "palladion/rhi/spike_ko.h"
 #include "palladion/rhi/vulkan/native.h"
 #include "palladion/rhi/vulkan/sync_trace.h"
 
@@ -3036,11 +3037,13 @@ void VkRPass::setScissor(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
 }
 void VkRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) {
     if (!enc->rules.draw(enc->errors(), false)) return;
+    if (spike::skip_dispatch()) return;  // spike B's knock-out (spike_ko.h)
     vkCmdDraw(enc->cmd, vertexCount, instanceCount, firstVertex, firstInstance);
 }
 void VkRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t baseVertex,
                           uint32_t firstInstance) {
     if (!enc->rules.draw(enc->errors(), true)) return;
+    if (spike::skip_dispatch()) return;  // spike B's knock-out (spike_ko.h)
     vkCmdDrawIndexed(enc->cmd, indexCount, instanceCount, firstIndex, baseVertex, firstInstance);
 }
 void VkRPass::end() {
@@ -3071,6 +3074,7 @@ void VkCPass::setBindGroup(uint32_t index, BindGroup* g) {
 }
 void VkCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     if (!enc->rules.dispatch(enc->errors())) return;
+    if (spike::skip_dispatch()) return;  // spike B's knock-out (spike_ko.h)
     vkCmdDispatch(enc->cmd, x, y, z);
 }
 void VkCPass::end() {

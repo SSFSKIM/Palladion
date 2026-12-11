@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "mux.h"
 #include "palladion/media/sink.h"
+#include "palladion/rhi/spike_ko.h"
 
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
@@ -97,7 +98,8 @@ public:
             fail("the encoder session has no pixel-buffer pool");
             return;
         }
-        mux_ = startMp4Muxer(o.ffmpeg, f, o.output, &error_);
+        // Spike B's null sink (palladion/rhi/spike_ko.h): no encoder output, so no muxer.
+        if (!spike::null_sink()) mux_ = startMp4Muxer(o.ffmpeg, f, o.output, &error_);
     }
 
     ~VtSink() override {
@@ -397,6 +399,16 @@ private:
     }
 
     void deliver(CVPixelBufferRef pb, uint64_t frame) {
+        if (spike::null_sink()) {
+            // Spike B's null sink: the written surface goes back to the pool, not to the encoder, and
+            // counts as returned.
+            CVPixelBufferRelease(pb);
+            std::lock_guard lock(m_);
+            ++delivered_;
+            ++stats_.frames;
+            cv_.notify_all();
+            return;
+        }
         const OSStatus s = VTCompressionSessionEncodeFrame(session_, pb, pts(frame),
                                                            CMTimeMake(o_.format.rate.den, int32_t(o_.format.rate.num)),
                                                            nullptr, reinterpret_cast<void*>(uintptr_t(frame)), nullptr);

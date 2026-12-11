@@ -42,6 +42,7 @@
 
 #include "internal.h"
 #include "palladion/rhi/metal/native.h"
+#include "palladion/rhi/spike_ko.h"
 #include "palladion/shaders/pld_tier1_shaders.h"
 
 namespace palladion::render::tier1::detail {
@@ -503,20 +504,23 @@ class MtlTilePass final : public TilePass {
       [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
       [re setFrontFacingWinding:MTLWindingCounterClockwise];
       [re setScissorRect:(MTLScissorRect){0, b.y0, width_, b.y1 - b.y0}];
+      // Spike B's knock-out (palladion/rhi/spike_ko.h): the pass is begun and ended, its state set,
+      // and no draw or tile dispatch reaches the command stream.
+      const bool ko = spike::skip_dispatch();
       [re setRenderPipelineState:opaque_[b.light_form]];
       [re setDepthStencilState:ds_opaque_];
-      draw(re, p, step, p.opaque);
+      draw(re, p, step, p.opaque, ko);
       [re setRenderPipelineState:build_[b.light_form]];
       [re setDepthStencilState:ds_build_];
-      draw(re, p, step, p.translucent);
+      draw(re, p, step, p.translucent, ko);
       if (!p.cards.empty()) {
         [re setRenderPipelineState:card_];
         [re setCullMode:MTLCullModeNone];
         for (const Prepared::Card& c : p.cards)
-          [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:NSUInteger(c.first_glyph) * 6 vertexCount:NSUInteger(c.glyphs) * 6];
+          if (!ko) [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:NSUInteger(c.first_glyph) * 6 vertexCount:NSUInteger(c.glyphs) * 6];
       }
       [re setRenderPipelineState:kernel_];
-      [re dispatchThreadsPerTile:MTLSizeMake(tile_w_, kTileHeight, 1)];
+      if (!ko) [re dispatchThreadsPerTile:MTLSizeMake(tile_w_, kTileHeight, 1)];
       [re endEncoding];
     }
     np->end();
@@ -529,7 +533,8 @@ class MtlTilePass final : public TilePass {
 
   // The draws of `list` at `step`, as detail::draw_list draws them through the interface: the cull
   // mode of the draw's winding, one instance with the draw's index as its first.
-  void draw(id<MTL4RenderCommandEncoder> re, const Prepared& p, uint32_t step, const std::vector<uint32_t>& list) {
+  void draw(id<MTL4RenderCommandEncoder> re, const Prepared& p, uint32_t step, const std::vector<uint32_t>& list,
+            bool ko = false) {
     for (uint32_t i : list) {
       const DrawGeometry& g = p.geom(step, i);
       if (!g.index_count) continue;
@@ -537,6 +542,7 @@ class MtlTilePass final : public TilePass {
       [re setCullMode:c == CullMode::None ? MTLCullModeNone : c == CullMode::Front ? MTLCullModeFront : MTLCullModeBack];
       [table_ setAddress:metal::buffer(g.vertices).gpuAddress + g.vertex_offset atIndex:metal::vertexBufferSlot(0)];
       id<MTLBuffer> ib = metal::buffer(g.indices);
+      if (ko) continue;
       [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                      indexCount:g.index_count
                       indexType:MTLIndexTypeUInt32

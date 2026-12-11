@@ -1,5 +1,8 @@
 #include "palladion/render/tier0/thread_pool.h"
 
+// Spike B's stage clocks (header-only; this library does not link the RHI).
+#include "../../../rhi/include/palladion/rhi/spike_ko.h"
+
 namespace palladion::render::tier0 {
 
 ThreadPool::ThreadPool(int threads) {
@@ -41,13 +44,19 @@ void ThreadPool::run_items(int id) {
 void ThreadPool::loop(int id) {
   int seen = 0;
   for (;;) {
+    // Spike B: a worker's CPU from before its wait (blocked time costs none) to its check-out; its
+    // wall time from its wake.
+    const bool timed = spike::stages_on();
+    const std::uint64_t c0 = timed ? spike::thread_cpu_ns() : 0;
     {
       std::unique_lock<std::mutex> l(m_);
       cv_.wait(l, [&] { return generation_ != seen; });
       seen = generation_;
       if (stop_) return;
     }
+    const std::uint64_t w0 = timed ? spike::wall_ns() : 0;
     run_items(id);
+    if (timed) spike::stages().add(spike::kPool, spike::thread_cpu_ns() - c0, spike::wall_ns() - w0);
     std::lock_guard<std::mutex> l(m_);
     if (--active_ == 0) done_cv_.notify_all();
   }

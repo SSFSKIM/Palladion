@@ -27,7 +27,10 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "palladion/rhi/spike_ko.h"
 #include "encode_seam.h"
+
+#include <sys/resource.h>
 #include "frame_files.h"
 #include "png.h"
 
@@ -710,6 +713,41 @@ fs::path temporary_beside(const fs::path& out) {
   std::_Exit(EXIT_FAILURE);
 }
 
+// Spike B's knock-out runs (palladion/rhi/spike_ko.h): the process's CPU over the frame loop, and
+// one JSON line per encode job appended to $PALLADION_SPIKE_STATS.
+struct SpikeUsage {
+  double user = 0, sys = 0, child_user = 0, child_sys = 0;
+  static double secs(const timeval& t) { return double(t.tv_sec) + double(t.tv_usec) * 1e-6; }
+  static SpikeUsage now() {
+    rusage self{}, children{};
+    getrusage(RUSAGE_SELF, &self);
+    getrusage(RUSAGE_CHILDREN, &children);
+    return {secs(self.ru_utime), secs(self.ru_stime), secs(children.ru_utime), secs(children.ru_stime)};
+  }
+};
+
+void spike_stats_line(const std::string& fields) {
+  const char* path = std::getenv("PALLADION_SPIKE_STATS");
+  if (!path || !*path) return;
+  if (FILE* f = std::fopen(path, "a")) {
+    std::fprintf(f, "{%s}\n", fields.c_str());
+    std::fclose(f);
+  }
+}
+
+std::string spike_stage_fields() {
+  std::string o = "\"stage\": {";
+  spike::Stages& st = spike::stages();
+  for (int i = 0; i < spike::kStageCount; ++i) {
+    char b[160];
+    std::snprintf(b, sizeof b, "%s\"%s\": {\"cpu_ms\": %.3f, \"wall_ms\": %.3f, \"n\": %llu}", i ? ", " : "",
+                  spike::stage_name(spike::Stage(i)), double(st.cpu[i].load()) * 1e-6, double(st.wall[i].load()) * 1e-6,
+                  (unsigned long long)st.count[i].load());
+    o += b;
+  }
+  return o + "}";
+}
+
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
@@ -804,6 +842,9 @@ JobReply encode_job(const JobRequest& q) {
   dl::RenderOptions opts = render_options(g, errors, epoch, cache);
   opts.cache_write = r.cache_write();  // reads whenever the cache is on; writes only on request
   std::uint64_t readbacks = 0;
+  spike::stages().reset();
+  const SpikeUsage usage0 = SpikeUsage::now();
+  const auto loop_start = std::chrono::steady_clock::now();
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       rhi::Texture* target = f.output ? f.output->target : nullptr;
@@ -866,7 +907,11 @@ JobReply encode_job(const JobRequest& q) {
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
+  spike::StageTimer sink_finishing(spike::kSinkFinish);
   bool finished = sink->finish();
+  sink_finishing.stop();
+  const double loop_s = seconds_since(loop_start);
+  const SpikeUsage usage1 = SpikeUsage::now();
   const media::SinkStats ss = sink->stats();
   std::string sink_error = sink->error();
   sink.reset();
@@ -885,6 +930,25 @@ JobReply encode_job(const JobRequest& q) {
   }
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
+  {
+    char b[1024];
+    std::snprintf(b, sizeof b,
+                  "\"ko\": \"%s\", \"stages_on\": %s, \"sink\": \"%s\", \"device\": \"%s\", \"width\": %u, "
+                  "\"height\": %u, \"frames\": %llu, \"rendered\": %llu, \"reused\": %llu, \"cached\": %llu, "
+                  "\"first_frame\": %lld, \"loop_s\": %.6f, \"job_s\": %.6f, \"cpu_user_s\": %.6f, "
+                  "\"cpu_sys_s\": %.6f, \"children_cpu_s\": %.6f, \"sink_frames\": %llu, \"bitstream_bytes\": %llu, "
+                  "\"backend_errors\": %u, ",
+                  spike::ko_name(), spike::stages_on() ? "true" : "false", sink_kind.c_str(), device_name(*g.device).c_str(),
+                  format.width, format.height, (unsigned long long)stats.frames, (unsigned long long)stats.rendered,
+                  (unsigned long long)stats.reused, (unsigned long long)stats.cached,
+                  (long long)(frames.empty() ? -1 : frames.front()), loop_s, seconds_since(job_start),
+                  usage1.user - usage0.user, usage1.sys - usage0.sys,
+                  (usage1.child_user - usage0.child_user) + (usage1.child_sys - usage0.child_sys),
+                  (unsigned long long)ss.frames, (unsigned long long)ss.bitstreamBytes, backend_errors(g) - errors);
+    spike_stats_line(b + spike_stage_fields());
+  }
+  // The null sink (spike B) writes no stream: an empty file stands for it.
+  if (spike::null_sink() && sink_kind == "hardware" && !fs::exists(tmp)) std::ofstream(tmp).close();
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
   // new sidecar is written last, so a sidecar never describes another stream.
   const fs::path sidecar(out.string() + ".json");

@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "mux.h"
 #include "palladion/media/sink.h"
+#include "palladion/rhi/spike_ko.h"
 
 #include <ffnvcodec/dynlink_loader.h>
 
@@ -28,7 +29,8 @@ public:
             return;
         }
         if (!open()) return;
-        mux_ = startMp4Muxer(o.ffmpeg, o.format, o.output, &error_);
+        // Spike B's null sink (palladion/rhi/spike_ko.h): no encoder output, so no muxer.
+        if (!spike::null_sink()) mux_ = startMp4Muxer(o.ffmpeg, o.format, o.output, &error_);
     }
     ~NvencSink() override {
         if (!finished_) finish();
@@ -82,6 +84,12 @@ public:
                 deferred_ = f;
                 break;
             default:
+                // Spike B's null sink: NVENC gets nothing; the buffer is taken back when its slot comes
+                // round (settled on the conversion's submission, as today), and the frame counts as returned.
+                if (spike::null_sink()) {
+                    ++stats_.frames;
+                    break;
+                }
                 // CUDA waits on the exported timeline for this serial before NVENC reads: no CPU waits.
                 encode(f, true);
         }
@@ -96,7 +104,7 @@ public:
             Slot& s = slots_[(next_ + i) % slots_.size()];
             if (s.encoding) receive(s);
         }
-        if (enc_) {
+        if (enc_ && !spike::null_sink()) {
             push();
             NV_ENC_PIC_PARAMS eos{NV_ENC_PIC_PARAMS_VER};
             eos.encodePicFlags = NV_ENC_PIC_FLAG_EOS;

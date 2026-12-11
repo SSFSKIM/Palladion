@@ -21,6 +21,7 @@
 #include "palladion/render/tier0/thread_pool.h"
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/shader.h"
+#include "palladion/rhi/spike_ko.h"
 #include "palladion/shaders/pld_frame_shaders.h"
 
 namespace palladion::render::frame {
@@ -259,7 +260,8 @@ struct FrameRenderer::Impl {
     Buffer* entity = nullptr;
     Buffer* uniforms = nullptr;
     std::vector<BindGroup*> groups;
-    tier1::PreparedPtr prepared;  // pins the frame's meshes until finish
+    // Pins the frame's meshes until finish. Shared (spike B): a replayed frame's slots share its source's.
+    std::shared_ptr<tier1::Prepared> prepared;
     CaptureFn capture;            // kept until finish
     tier0::GpuOutput y5;
     bool entity_requested = false;
@@ -273,6 +275,15 @@ struct FrameRenderer::Impl {
   };
   std::vector<Slot> slot;
   uint32_t next_slot = 0;  // the slot FrameSlots::acquire hands out next (its rotation, frames.h)
+  // Spike B's replay knock-out (palladion/rhi/spike_ko.h): what the last submit's recording used,
+  // which FrameRenderer::replay records again (with `strips`, which only submit rewrites).
+  struct ReplaySource {
+    bool valid = false;
+    std::shared_ptr<tier1::Prepared> prepared;
+    FrameStats stats;
+    std::array<float, 3> background{};
+    uint32_t view_id = 0;
+  } replay_src;
   uint64_t frames = 0;
 
   static uint32_t slots_of(const ResolvedPreset& p, const FrameOptions& o) {
@@ -587,6 +598,63 @@ struct FrameRenderer::Impl {
     }
     if (s.stats.tier1) s.stats.bands = tier1->bands();
   }
+
+  // The frame takes its slot (once the frame that last held it has completed, so Tier 0 may upload
+  // into its buffers), is recorded and submitted (FrameRenderer::submit's second half, and replay's).
+  // From here any exception, a device failure or a capture that throws, consumes the slot, with the
+  // frame's encoder submitted.
+  Ticket record_submit(uint32_t index, std::vector<const tier0::StripBuffer*> strip_ptrs,
+                       std::shared_ptr<tier1::Prepared> prepared, bool entity, CaptureFn capture,
+                       const std::array<float, 3>& background, uint32_t view_id, FrameStats stats,
+                       std::chrono::steady_clock::time_point started) {
+    Slot& s = slot[index];
+    {
+      spike::StageTimer acquire(spike::kAcquire);
+      if (frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
+    }
+    next_slot = (index + 1) % uint32_t(slot.size());
+    spike::StageTimer recording(spike::kRecord);
+    CommandEncoder* enc = dev.beginCommands();
+    s.stamps.clear();
+    try {
+      if (profiled()) s.stamps.first = stamp(*enc, s.stamps);
+      if (prepared) prepass(*enc, s, *prepared, stats);
+      const size_t tier0_bracket = open(*enc, s.stamps, Pass::Tier0);
+      const tier0::GpuOutput y5 = overlay.record(*enc, index, strip_ptrs, entity);
+      close(*enc, s.stamps, tier0_bracket);
+      for (BindGroup* g : s.groups) dev.destroy(g);
+      s.groups.clear();
+      if (entity && !s.entity) s.entity = buffer(uint64_t(width) * height * 4, kBufStorage | kBufCopySrc, "frame.entity");
+      s.entity_requested = entity;
+      s.prepared = std::move(prepared);
+      s.capture = std::move(capture);
+      s.background = background;
+      s.view_id = view_id;
+      s.y5 = y5;
+      stats.overlay_steps = y5.steps;
+      s.stats = stats;
+      write_uniforms(s);
+      record_frame(*enc, index, s);
+    } catch (...) {
+      // What was recorded may have written the slot's target: its serial is the slot's last (read's window).
+      s.serial = dev.submit(enc);
+      frame_slots.release(index, s.serial);
+      s.prepared.reset();
+      s.capture = nullptr;
+      throw;
+    }
+    if (profiled()) s.stamps.last = stamp(*enc, s.stamps);
+    recording.stop();
+    {
+      spike::StageTimer submitting(spike::kSubmit);
+      s.serial = dev.submit(enc);
+    }
+    s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
+    frame_slots.release(index, s.serial);
+    s.finished = false;
+    s.frame = ++frames;
+    return {index, s.frame};
+  }
 };
 
 FrameRenderer::FrameRenderer(Device& device, const ResolvedPreset& preset, FrameOptions options)
@@ -605,7 +673,9 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   const uint32_t index = I.next_slot;
   Impl::Slot& s = I.slot[index];
   if (!s.finished) throw std::logic_error("FrameRenderer::submit: the frame on this slot was not finished");
+  spike::StageTimer validating(spike::kValidate);
   ir::Diagnostics invalid = ir::validate_snapshot(in.snapshot, I.steps);
+  validating.stop();
   if (invalid.has_errors()) throw Refused(std::move(invalid));
   const S::FrameSnapshot& snap = *flatbuffers::GetRoot<S::FrameSnapshot>(in.snapshot.data());
 
@@ -616,6 +686,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   if (const ViewTransformEntry* v = find_view_transform(I.settings.view_transform)) view_id = v->shader_id;
   tier1::PreparedPtr prepared;
   if (stats.tier1) {
+    spike::StageTimer preparing(spike::kTier1Prepare);
     if (I.variant != tier1::kAbufPxCs && I.variant != tier1::kTile)
       refuse(ir::code("FRAME_VARIANT_UNAVAILABLE"), "tier1.transparency resolved to '" + I.variant + "'; this build implements abuf_px_cs and tile");
     if (tier1::Tier1Pass::reads_view_transform(snap) && view_id == 0)
@@ -637,6 +708,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     return in.resources(k);
   };
   try {
+    spike::StageTimer listing(spike::kTier0Lists);
     tier0::overlay_lists(snap, int(I.width), int(I.height), paths, tier0::kFlattenTolerance, I.lists);
   } catch (const std::invalid_argument& e) {
     refuse(ir::code("FRAME_OVERLAY_INVALID"), e.what());
@@ -646,6 +718,7 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   cfg.mode = tier0_mode(I.settings.tier0_mode);
   std::vector<const tier0::StripBuffer*> strip_ptrs;
   try {
+    spike::StageTimer building(spike::kTier0Strips);
     for (size_t k = 0; k < I.lists.steps.size(); ++k) {
       I.builder.build(I.lists.steps[k], cfg, I.strips[k]);
       strip_ptrs.push_back(&I.strips[k]);
@@ -659,52 +732,35 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
   // Every limit is checked before anything is recorded (the pre-pass's jobs in prepare, above), so a
   // refused frame records nothing and leaves the slot, its Y5 included, as the last frame left it.
   try {
+    spike::StageTimer checking(spike::kTier0Check);
     I.overlay.check(strip_ptrs, in.entity);
   } catch (const tier0::Y5TooLarge& e) {
     refuse(ir::code("FRAME_OVERLAY_TOO_LARGE"), e.what());
   }
 
-  // The frame takes its slot (once the frame that last held it has completed, so Tier 0 may upload
-  // into its buffers). From here any exception, a device failure or a capture that throws, consumes
-  // the slot, with the frame's encoder submitted.
-  if (I.frame_slots.acquire() != index) throw std::logic_error("FrameRenderer: the slot rotation went out of step");
-  I.next_slot = (index + 1) % uint32_t(I.slot.size());
-  CommandEncoder* enc = I.dev.beginCommands();
-  s.stamps.clear();
-  try {
-    if (I.profiled()) s.stamps.first = I.stamp(*enc, s.stamps);
-    if (prepared) I.prepass(*enc, s, *prepared, stats);
-    const size_t tier0_bracket = I.open(*enc, s.stamps, Pass::Tier0);
-    const tier0::GpuOutput y5 = I.overlay.record(*enc, index, strip_ptrs, in.entity);
-    I.close(*enc, s.stamps, tier0_bracket);
-    for (BindGroup* g : s.groups) I.dev.destroy(g);
-    s.groups.clear();
-    if (in.entity && !s.entity) s.entity = I.buffer(uint64_t(I.width) * I.height * 4, kBufStorage | kBufCopySrc, "frame.entity");
-    s.entity_requested = in.entity;
-    s.prepared = std::move(prepared);
-    s.capture = in.capture;
-    s.background = tier1::Tier1Pass::background_linear(*snap.view());
-    s.view_id = view_id;
-    s.y5 = y5;
-    stats.overlay_steps = y5.steps;
-    s.stats = stats;
-    I.write_uniforms(s);
-    I.record_frame(*enc, index, s);
-  } catch (...) {
-    // What was recorded may have written the slot's target: its serial is the slot's last (read's window).
-    s.serial = I.dev.submit(enc);
-    I.frame_slots.release(index, s.serial);
-    s.prepared.reset();
-    s.capture = nullptr;
-    throw;
-  }
-  if (I.profiled()) s.stamps.last = I.stamp(*enc, s.stamps);
-  s.serial = I.dev.submit(enc);
-  s.stats.cpu_submit_ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count());
-  I.frame_slots.release(index, s.serial);
-  s.finished = false;
-  s.frame = ++I.frames;
-  return {index, s.frame};
+  std::shared_ptr<tier1::Prepared> shared = std::move(prepared);
+  const std::array<float, 3> background = tier1::Tier1Pass::background_linear(*snap.view());
+  const Ticket t = I.record_submit(index, std::move(strip_ptrs), shared, in.entity, in.capture, background, view_id,
+                                   stats, started);
+  if (spike::replay()) I.replay_src = {true, shared, I.slot[index].stats, background, view_id};
+  return t;
+}
+
+// Spike B's replay knock-out: the last submitted frame's recording, again, with no CPU frame work
+// (no validation, Tier-1 preparation, overlay lists or strip build): the same strips and Tier-1
+// records uploaded into the next slot, the same pre-pass, Tier 0 pass, 3D steps and composites.
+Ticket FrameRenderer::replay() {
+  Impl& I = *impl_;
+  const auto started = std::chrono::steady_clock::now();
+  if (!I.replay_src.valid) throw std::logic_error("FrameRenderer::replay: no frame was submitted to replay");
+  const uint32_t index = I.next_slot;
+  if (!I.slot[index].finished) throw std::logic_error("FrameRenderer::replay: the frame on this slot was not finished");
+  std::vector<const tier0::StripBuffer*> strip_ptrs;
+  for (const tier0::StripBuffer& b : I.strips) strip_ptrs.push_back(&b);
+  FrameStats stats = I.replay_src.stats;
+  stats.prepass_tape = stats.prepass_kernel = 0;
+  return I.record_submit(index, std::move(strip_ptrs), I.replay_src.prepared, false, nullptr, I.replay_src.background,
+                         I.replay_src.view_id, stats, started);
 }
 
 FrameOutput FrameRenderer::finish(Ticket t) {

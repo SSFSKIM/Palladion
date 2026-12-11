@@ -59,6 +59,7 @@
 #include <mach/mach_time.h>
 
 #include "../common.h"
+#include "palladion/rhi/spike_ko.h"
 #include "palladion/rhi/metal/native.h"
 #include "test_hooks.h"
 
@@ -2455,6 +2456,7 @@ void MtlRPass::draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t first
     Pool pool;
     if (!enc->rules.draw(enc->errors(), false)) return;
     if (!vertexCount || !instanceCount) return;  // nothing to draw: Vulkan records a no-op, Metal refuses the call
+    if (spike::skip_dispatch()) return;           // spike B's knock-out (spike_ko.h)
     [re drawPrimitives:MTLPrimitiveTypeTriangle
            vertexStart:firstVertex
            vertexCount:vertexCount
@@ -2466,6 +2468,7 @@ void MtlRPass::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t
     Pool pool;
     if (!enc->rules.draw(enc->errors(), true)) return;
     if (!indexCount || !instanceCount) return;  // as draw
+    if (spike::skip_dispatch()) return;         // spike B's knock-out (spike_ko.h)
     const uint64_t stride = indexType == MTLIndexTypeUInt16 ? 2 : 4;
     [re drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                    indexCount:indexCount
@@ -2507,6 +2510,7 @@ void MtlCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     Pool pool;
     if (!enc->rules.dispatch(enc->errors())) return;
     if (!x || !y || !z) return;  // nothing to run: Vulkan records a no-op, Metal refuses the call
+    if (spike::skip_dispatch()) return;  // spike B's knock-out (spike_ko.h)
     [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:pipe->threads];
 }
 void MtlCPass::end() {
