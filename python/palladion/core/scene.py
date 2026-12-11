@@ -962,6 +962,16 @@ class _Emitter:
         for n, _ in order:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
+        # Step clips (C3 AD13), in the order written: a given order is its own rank; a clip
+        # without one ranks after every clip written before it (and before a larger given
+        # order), alone. The ranks numbered densely, equal ones kept equal.
+        keys, top = {}, None
+        for c in sorted((c for clips in tracks.values() for c in clips if c.kind == "step"), key=lambda c: c.seq):
+            key = (c.order, 0, 0) if c.order is not None else ((top[0] if top else 0), 1, c.seq)
+            keys[id(c)] = key
+            top = key if top is None or key > top else top
+        ranks = {k: i for i, k in enumerate(sorted(set(keys.values())))}
+        self.step_order = {i: ranks[k] for i, k in keys.items()}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
         pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
 
@@ -1122,6 +1132,12 @@ class _Emitter:
                 fb.ProgressClipStart(b)
                 fb.ProgressClipAddValue(b, ref)
                 ct, co = fb.ClipContent.ProgressClip, fb.ProgressClipEnd(b)
+            elif c.kind == "step":
+                ref = self.expr_ref(c.expr)
+                fb.StepClipStart(b)
+                fb.StepClipAddStep(b, ref)
+                fb.StepClipAddOrder(b, self.step_order[id(c)])
+                ct, co = fb.ClipContent.StepClip, fb.StepClipEnd(b)
             elif c.kind == "warp":
                 ref = self.expr_ref(c.expr)
                 fb.WarpClipStart(b)

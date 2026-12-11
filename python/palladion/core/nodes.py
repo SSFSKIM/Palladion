@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import itertools
 import math
 import operator
 import re
@@ -25,7 +26,7 @@ import numpy as np
 
 from palladion.core.properties import UNSET
 from palladion.core.timing import site_of
-from palladion.expr import Expr, call_site, lift, read, trace
+from palladion.expr import Expr, call_site, lift, param, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
@@ -191,11 +192,28 @@ def _takes_one_more(fn: Callable, n: int) -> bool:
     return not binds(n) and binds(n + 1)
 
 
+@dataclass(frozen=True)
+class StepState:
+    """What a step function reads (C3 AD13; `Node.step`): `value` the property at the
+    previous frame, always indexable (`Components`, one component included: `s.value[0]`),
+    `dt` the frame period in seconds,
+    `elapsed` the seconds since the clip's start at the frame being stepped, and
+    `progress` the clip's linear progress there. Expressions, traced."""
+
+    value: object
+    dt: Expr
+    elapsed: Expr
+    progress: Expr
+
+
+_STEP_WRITES = itertools.count()  # the order step clips are written in (Clip.seq)
+
+
 @dataclass(eq=False)
 class Clip:
     prop: Prop
     interval: object  # timing.Interval
-    kind: str  # "tween" | "expr" | "spring" | "progress" | "warp"
+    kind: str  # "tween" | "expr" | "spring" | "progress" | "warp" | "step"
     start: object = None
     end: object = None
     rate: Expr | None = None
@@ -205,6 +223,8 @@ class Clip:
     additive: bool = False
     release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
+    order: int | None = None  # step: as given to Node.step (None: a new order, after every one written before)
+    seq: int = 0  # step: when it was written
 
 
 def _copied_value(v):
@@ -511,6 +531,58 @@ class Node:
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
         clip = Clip(p, during, "progress", expr=out, release=bool(release), site=site_of(site))
+        self._clips.append(clip)
+        return clip
+
+    # -- a recurrence, iterated once per frame and baked (C3 AD13) -------------------
+    def step(self, prop: str, fn, *, during, order: int | None = None, release: bool = False, site=None) -> Clip:
+        """Steps `prop` once per frame over `during` by `fn(s)`, which returns the
+        property's components from a `StepState`: `s.value` the value at the previous
+        frame (the current value on the absolute layer at the clip's start), `s.dt` the
+        frame period in seconds, `s.elapsed` the seconds since the clip's start and
+        `s.progress` the clip's progress, both at the frame being stepped. The build
+        iterates it and bakes one sample per frame; playback is that sample at a frame,
+        held for the whole frame on a discrete property (visible, choice), and between
+        frames on any other mixed as a tween mixes (a rotation by the shorter arc). Reads in it (`node.read(...)`) are the scene's; marked
+        captured, taken at the clip's start. No runtime input may reach it.
+
+        `fn` may be a sequence of such functions: they run in order on one state (each
+        one's `s.value` the one before's result) and trace to one step, which is how two
+        updaters of one property compose. Two step clips of one property over the same
+        interval are refused here; pass their functions as one sequence.
+
+        `order` ranks step clips that advance at the same frame, lower first; clips of
+        equal order are simultaneous (each reads the others at the previous frame). With
+        none given, the clip takes a new order of its own, after that of every step clip of
+        the scene written before it and before any larger order given, so step clips run in
+        the order they were written and never tie by accident. The package numbers the
+        orders densely per scene. Traced, never stored."""
+        # TODO(C3 AD13): an explicit form for two step clips of one updater, which share an
+        # order on purpose; its design is not fixed yet.
+        p = self._prop(prop)
+        what = f"{type(self).__name__}.{prop}"
+        if p.components == 0:
+            raise ValueError(f"{what} has no components to step")
+        fns = tuple(fn) if isinstance(fn, (list, tuple)) else (fn,)
+        if not fns or not all(callable(f) for f in fns):
+            raise TypeError(f"{what}: step() takes a function of a StepState, or a sequence of them")
+        if order is not None and (isinstance(order, bool) or not isinstance(order, (int, np.integer))):
+            raise TypeError(f"{what}: order is an int or None, not {type(order).__name__}")
+        for c in self._clips:
+            if c.kind == "step" and c.prop is p and c.interval is during:
+                raise ValueError(f"{what} is already stepped over this interval: pass both functions as one "
+                                 "sequence, step(prop, [f, g], during=...), which runs them in order on one state")
+        n = p.components
+        value = tuple(param(1 + j) for j in range(n))
+        progress, elapsed, dt = param(0), param(n + 1), param(n + 2)
+        for f in fns:
+            out = f(StepState(Components(value), dt, elapsed, progress))
+            out = tuple(lift(o) for o in out) if isinstance(out, (tuple, list, np.ndarray)) else (lift(out),)
+            if len(out) != n:
+                raise ValueError(f"{prop}: expected {n} component(s), got {len(out)}")
+            value = out
+        clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site),
+                    order=None if order is None else int(order), seq=next(_STEP_WRITES))
         self._clips.append(clip)
         return clip
 
