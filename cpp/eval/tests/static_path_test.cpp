@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "../src/scene_impl.h"
 #include "palladion/ir/hash.h"
@@ -121,6 +122,8 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   s.tween(fading, P::Opacity, span(8, 12), constant({1}), constant({0.25}));
   const auto raised = s.path(still, unit_square());
   s.tween(raised, P::ZIndex, span(15, 0), constant({0}), constant({3}));  // a step
+  const auto ranked = s.path(still, unit_square());
+  s.tween(ranked, P::PaintRank, span(18, 0), constant({0}), constant({2}));  // a step
   const auto hidden = s.path(still, unit_square());
   s.tween(hidden, P::Visible, span(20, 0), constant({1}), constant({0}));
   const auto sprung = s.path(still, unit_square());
@@ -131,6 +134,62 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   auto built = build(s);
   ASSERT_TRUE(built);
   same_as_reference("moving-ancestors", *built);
+}
+
+TEST(StaticPath, APaintRankChangesOnlyTheFramesItChangesWithin) {
+  // Siblings whose only change is their PaintRank: `stepped` steps from 0 to 2 at frame 10,
+  // `tweened` goes from 0 to 3 over frames 20 to 24, past `still`'s rank of 1 inside a frame.
+  // A step lands on its frame's opening, so it holds through that frame's shutter as through
+  // every other frame's: no frame reruns it, and frame 10 paints the new order at each of its
+  // steps. The tween's rank changes within frames 20 to 23, which rerun it; frames 19 and 24,
+  // on either side, hold. Every frame is the reference's, byte for byte.
+  Package s;
+  Spans span{s, {}};
+  const auto stepped = s.path(0, unit_square());
+  s.tween(stepped, P::PaintRank, span(10, 0), constant({0}), constant({2}));
+  const auto still = s.path(0, unit_square());
+  s.base(still, P::PaintRank, constant({1}));
+  const auto tweened = s.path(0, unit_square());
+  s.tween(tweened, P::PaintRank, span(20, 4), constant({0}), constant({3}));
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("paint-rank", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const auto step_of = [&](std::uint32_t n) {
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == n && impl.order[k].kind == EvalStep::Kind::Property &&
+          impl.order[k].property == P::PaintRank)
+        return k;
+    ADD_FAILURE() << "no PaintRank step for node " << n;
+    return std::uint32_t(-1);
+  };
+  const std::uint32_t step = step_of(stepped), tween = step_of(tweened);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const auto times = e->step_times(f, 8);
+    const auto rerun = impl.varying_steps(times.front(), times.back());
+    EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), step)) << "frame " << f;
+    EXPECT_EQ(bool(std::count(rerun.begin(), rerun.end(), tween)), f >= 20 && f < 24) << "frame " << f;
+  }
+  // Frame 9 paints `stepped` first, frame 10 last, at every step of its shutter.
+  const auto order = [&](std::int64_t f, std::uint32_t k) {
+    const auto bytes = snapshot_of(*e, f, 8);
+    const auto* steps = root(bytes).overlay()->steps();
+    const auto* draws = steps->Get(std::min<std::uint32_t>(k, steps->size() - 1))->draws();
+    std::vector<std::uint32_t> out;
+    for (const auto* d : *draws) out.push_back(d->entity());
+    return out;
+  };
+  for (std::uint32_t k = 0; k < 8; ++k) {
+    EXPECT_EQ(order(9, k).front(), stepped + 1) << k;
+    EXPECT_EQ(order(10, k).back(), stepped + 1) << k;
+  }
+  // Inside frame 21 the tween's rank passes 1: its first step paints `tweened` before
+  // `still`, its last after.
+  EXPECT_EQ(order(21, 0), (std::vector<std::uint32_t>{tweened + 1, still + 1, stepped + 1}));
+  EXPECT_EQ(order(21, 7), (std::vector<std::uint32_t>{still + 1, tweened + 1, stepped + 1}));
 }
 
 TEST(StaticPath, AnAncestorsVaryingStrokeScaleMovesAStillStroke) {

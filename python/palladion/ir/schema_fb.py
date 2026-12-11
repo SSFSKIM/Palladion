@@ -139,6 +139,7 @@ class PropertyId(object):
     MorphProgress = 28
     Geometry = 29
     Choice = 30
+    PaintRank = 31
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
