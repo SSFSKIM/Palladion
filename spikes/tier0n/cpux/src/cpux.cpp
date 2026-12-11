@@ -255,26 +255,35 @@ struct DrawW {
   int tx0 = 0, tx1 = -1, ty0 = 0, ty1 = -1, bw = 0;
   std::vector<curve::Segment> raw;
   std::vector<Seg> segs;
-  std::vector<uint32_t> cnt, first, inc;  // per path tile: in-list count and first; the incidences' segments
+  std::vector<uint32_t> cnt, first;  // per path tile: in-list count and first incidence
+  std::vector<Seg> pseg;              // the incidences' segments, by path tile (copies: a tile's are contiguous)
   std::vector<int32_t> backdrop;          // per path tile, after the prefix
   std::vector<std::pair<uint32_t, uint32_t>> pairs;
   struct Ent {
-    uint32_t col, pt, cnt;  // tile column, path tile, in-list segments (0: solid)
+    uint32_t col, pt, cnt, first;  // tile column, path tile, in-list segments (0: solid), the first in pseg
+    int32_t bd;                    // the backdrop at the tile's corner
   };
   std::vector<Ent> ents;           // its path tiles that make tile entries (edged, or solid where its winding covers)
   std::vector<uint32_t> ent_row;   // per tile row of its box: the first of them
 };
-struct Entry {
-  uint32_t draw, pt;
-  bool edged;
+struct Entry {  // a tile entry with what its coverage reads, so a tile's work touches no per-draw state
+  uint32_t draw, cnt;
+  const Seg* seg;  // its in-list segments
+  int32_t K0;      // the backdrop at the tile's corner
+  uint8_t rule;
+  bool opaque, edged;
+};
+struct DrawRule {
+  int rule;
 };
 
 // a tile's edged entry being computed
 struct EE {
   uint32_t draw, slot;  // slot: its index in the tile's entries
+  int rule;
   int64_t K;
   uint32_t e0, e1, v0, v1;  // its edges and corr vertices in the scratch
-  uint32_t rowoff[17];      // its row edges per pixel row
+  uint32_t rowoff[16], rowend[16];  // its row edges per pixel row: [rowoff, rowend) in the scratch
   uint16_t touch[16];
 };
 struct CV {  // a corr vertex: left of the tile, below its top
@@ -436,11 +445,11 @@ struct Executor::Impl {
     // incidences by path tile, each tile's in segment order (a stable counting sort of the pairs)
     w.first.assign(npt + 1, 0);
     for (size_t pt = 0; pt < npt; ++pt) w.first[pt + 1] = w.first[pt] + w.cnt[pt];
-    w.inc.resize(w.pairs.size());
+    w.pseg.resize(w.pairs.size());
     {
       std::vector<uint32_t>& at = w.cnt;  // reused as cursors, then restored
       for (size_t pt = 0; pt < npt; ++pt) at[pt] = w.first[pt];
-      for (const auto& [pt, si] : w.pairs) w.inc[at[pt]++] = si;
+      for (const auto& [pt, si] : w.pairs) w.pseg[at[pt]++] = w.segs[si];
       for (size_t pt = 0; pt < npt; ++pt) at[pt] -= w.first[pt];
     }
     // the path tiles that make entries, row by row
@@ -449,7 +458,8 @@ struct Executor::Impl {
     for (int r = 0; r < bh; ++r) {
       for (int cc = 0; cc < bw; ++cc) {
         const uint32_t pt = uint32_t(r * bw + cc);
-        if (w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule)) w.ents.push_back({uint32_t(w.tx0 + cc), pt, w.cnt[pt]});
+        if (w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule))
+          w.ents.push_back({uint32_t(w.tx0 + cc), pt, w.cnt[pt], w.first[pt], w.backdrop[pt]});
       }
       w.ent_row[size_t(r) + 1] = uint32_t(w.ents.size());
     }
@@ -480,7 +490,7 @@ struct Executor::Impl {
     std::memset(out.complex, 0, sizeof out.complex);
     size_t cut = 0;
     for (size_t i = n; i-- > 0;)
-      if (!all[i].edged && draws[all[i].draw].opaque) {
+      if (!all[i].edged && all[i].opaque) {
         cut = i;
         break;
       }
@@ -497,17 +507,18 @@ struct Executor::Impl {
       TileCoverage::Entry oe{};
       oe.draw = all[i].draw;
       oe.solid = !all[i].edged;
+      oe.opaque = all[i].opaque;
       out.entries.push_back(oe);
       if (!all[i].edged) continue;
-      const DrawW& w = draws[all[i].draw];
       EE ee{};
       ee.draw = all[i].draw;
+      ee.rule = all[i].rule;
       ee.slot = uint32_t(out.entries.size() - 1);
       ee.e0 = uint32_t(s.edges.size());
       ee.v0 = uint32_t(s.cv.size());
-      int64_t K = w.backdrop[all[i].pt];
-      for (uint32_t k = w.first[all[i].pt]; k < w.first[all[i].pt + 1]; ++k) {
-        const Edge e = edge_of(w.segs[w.inc[k]]);
+      int64_t K = all[i].K0;
+      for (uint32_t k = 0; k < all[i].cnt; ++k) {
+        const Edge e = edge_of(all[i].seg[k]);
         if (in_rows(e, top) && right_of(e, L, top)) K -= e.dir;
         if (e.sx < L && e.sy > top) s.cv.push_back({e.sy, -1});
         if (e.ex < L && e.ey > top) s.cv.push_back({e.ey, +1});
@@ -517,9 +528,20 @@ struct Executor::Impl {
       ee.e1 = uint32_t(s.edges.size());
       ee.v1 = uint32_t(s.cv.size());
       uint64_t tr = tick();
-      // row edges, then bucketed by row (stable)
-      s.re2.clear();
-      int rowcnt[16] = {};
+      // row edges, placed by row directly: per row a capacity from the edges' row spans, then the edges in order
+      uint32_t cap[16] = {};
+      for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
+        const Edge& e = s.edges[ei];
+        const int rlo = int(std::max<int64_t>(cdiv(e.yt - top, kGrid) - 1, 0));
+        const int rhi = int(std::min<int64_t>(fdiv(e.yt + e.dy - top, kGrid), 15));
+        for (int r = rlo; r <= rhi; ++r) ++cap[r];
+      }
+      {
+        uint32_t a = uint32_t(s.re.size());
+        for (int r = 0; r < 16; ++r) ee.rowoff[r] = ee.rowend[r] = a, a += cap[r];
+        s.re.resize(a);
+      }
+      size_t nre = 0;
       for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
         const Edge& e = s.edges[ei];
         const int64_t ymin = e.yt, ymax = e.yt + e.dy;
@@ -533,7 +555,7 @@ struct Executor::Impl {
           if (!x_in_band(e, Yp0, Yp1, xr)) continue;
           const int64_t D = int64_t(kGrid) * xr.den;
           const int64_t lo = xr.lo - L * xr.den, hi = xr.hi - L * xr.den;
-          RE re;
+          RE& re = s.re[ee.rowend[r]++];
           re.e = ei;
           re.clo = int16_t(std::clamp<int64_t>(-fdivr(-lo, D, inv) - 1, -1, 16));
           re.chi = int16_t(std::clamp<int64_t>(fdivr(hi, D, inv), -1, 16));
@@ -549,21 +571,12 @@ struct Executor::Impl {
               re.cc = int8_t(std::clamp<int64_t>(fdivr(P, Dq, inv) + 1, 0, 16));
             }
           }
-          s.re2.push_back(re);
-          ++rowcnt[r];
+          ++nre;
         }
-      }
-      ee.rowoff[0] = uint32_t(s.re.size());
-      for (int r = 0; r < 16; ++r) ee.rowoff[r + 1] = ee.rowoff[r] + uint32_t(rowcnt[r]);
-      s.re.resize(ee.rowoff[16]);
-      {
-        uint32_t at[16];
-        for (int r = 0; r < 16; ++r) at[r] = ee.rowoff[r];
-        for (const RE& re : s.re2) s.re[at[re.row]++] = re;
       }
       for (int r = 0; r < 16; ++r) {
         uint32_t t = 0;
-        for (uint32_t k = ee.rowoff[r]; k < ee.rowoff[r + 1]; ++k) {
+        for (uint32_t k = ee.rowoff[r]; k < ee.rowend[r]; ++k) {
           const RE& re = s.re[k];
           const int a = std::max<int>(re.clo, 0), b = std::min<int>(re.chi, 15);
           if (a <= b) t |= ((1u << (b - a + 1)) - 1) << a;
@@ -571,7 +584,7 @@ struct Executor::Impl {
         ee.touch[r] = uint16_t(r < hrows ? (t & colmask) : 0);
       }
       PT(kPRowEdges, tr);
-      tl_cnt[2] += s.re2.size();
+      tl_cnt[2] += nre;
       s.ee.push_back(ee);
     }
     // complex pixels: two or more edged entries touch them
@@ -586,39 +599,49 @@ struct Executor::Impl {
     }
     // per edged entry: the uniform pixels it covers, and a record per touched pixel
     for (EE& ee : s.ee) {
-      const DrawW& w = draws[ee.draw];
+      const DrawRule w{ee.rule};
       TileCoverage::Entry& oe = out.entries[ee.slot];
       oe.rec = uint32_t(out.records.size());
       std::memcpy(oe.touched, ee.touch, sizeof ee.touch);
+      // the winding at each row's centre line left of the tile: K and the corr vertices at or above it, by prefix
+      int64_t base_r[17];
+      {
+        int32_t dk[17] = {};
+        for (uint32_t v = ee.v0; v < ee.v1; ++v)
+          dk[std::clamp<int64_t>(cdiv(s.cv[v].y - top - 128, kGrid), 0, 16)] += s.cv[v].sign;
+        int64_t a = ee.K;
+        for (int r = 0; r < 17; ++r) a += dk[r], base_r[r] = a;
+      }
       for (int r = 0; r < 16; ++r) {
         oe.covered[r] = 0;
         if (r >= hrows) continue;
         const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
         const RE* rb = s.re.data() + ee.rowoff[r];
-        const RE* rendp = s.re.data() + ee.rowoff[r + 1];
+        const RE* rendp = s.re.data() + ee.rowend[r];
         const uint64_t tc0 = tick();
-        // centre windings
+        // centre windings: constant between the columns where an edge crosses the centre line
         const uint16_t untouched = uint16_t(~ee.touch[r] & colmask);
         if (untouched) {
-          int64_t base = ee.K;
-          const int64_t Yc = Yp0 + 128;
-          for (uint32_t v = ee.v0; v < ee.v1; ++v)
-            if (s.cv[v].y <= Yc) base += s.cv[v].sign;
-          bool any = false;
-          int32_t delta[18] = {};
+          int32_t delta[18];
+          uint32_t dm = 0;
           for (const RE* p = rb; p < rendp; ++p)
-            if (p->cc <= 16) delta[p->cc] += s.edges[p->e].dir, any = true;
-          if (!any) {  // no edge crosses the row's centre line: one winding along it
-            oe.covered[r] = cover(base, w.rule) ? untouched : 0;
-          } else {
-            int64_t wv = base;
-            uint16_t covered = 0;
-            for (int c = 0; c < kTile; ++c) {
-              wv += delta[c];
-              covered |= uint16_t(uint32_t(cover(wv, w.rule)) << c);
+            if (p->cc <= 16) {
+              const int c = p->cc;
+              if (!((dm >> c) & 1)) delta[c] = 0, dm |= 1u << c;
+              delta[c] += s.edges[p->e].dir;
             }
-            oe.covered[r] = uint16_t(covered & untouched);
+          int64_t wv = base_r[r];
+          uint32_t covered = 0;
+          int c0 = 0;
+          while (true) {
+            const int c1 = dm ? std::countr_zero(dm) : 16;
+            if (c1 > c0 && cover(wv, w.rule)) covered |= ((1u << std::min(c1, 16)) - 1) & ~((1u << c0) - 1);
+            if (!dm || c1 >= 16) break;
+            wv += delta[c1];
+            dm &= dm - 1;
+            c0 = c1;
           }
+          oe.covered[r] = uint16_t(covered & untouched);
         }
         PT(kPCentre, tc0);
         const uint64_t tr0 = tick();
@@ -687,7 +710,7 @@ struct Executor::Impl {
   // The side test f = (X - xt) dy - (Y - yt) dx splits as F (per edge and pixel, int64) + G_k (per sample:
   // sx_k dy - sy_k dx, |G_k| < 2^30 when |dx|, |dy| < 2^21), so a sample's test is an int32 comparison unless |F|
   // decides it alone.
-  void row_records(const EE& ee, const DrawW& w, int r, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
+  void row_records(const EE& ee, const DrawRule& w, int r, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
                    const RE* rend, uint16_t cxrow, Scratch& s, std::vector<uint32_t>& rec) const {
     const uint16_t T = ee.touch[r];
     const int lastc = 31 - std::countl_zero(uint32_t(T));
@@ -838,7 +861,7 @@ struct Executor::Impl {
 
   // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
   // pixel: tested; right of it: nothing).
-  void row_direct(const EE& ee, const DrawW& w, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
+  void row_direct(const EE& ee, const DrawRule& w, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
                   const RE* rb, const RE* rend, Scratch& s, std::vector<uint32_t>& rec, const int32_t* w4,
                   int64_t Abase) const {
     alignas(64) int32_t acc[64];
@@ -973,7 +996,7 @@ struct Executor::Impl {
     const size_t n = (tx + 1 < TX_ ? tile_first[size_t(ti) + 1] : band_total[size_t(ty)]) - tile_first[size_t(ti)];
     size_t cut = 0;
     for (size_t i = n; i-- > 0;)
-      if (!all[i].edged && draws[all[i].draw].opaque) {
+      if (!all[i].edged && all[i].opaque) {
         cut = i;
         break;
       }
@@ -1030,7 +1053,7 @@ struct Executor::Impl {
         if (ne >= 2)
           for (int q = 0; q < 8; ++q) r0[w++] = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
         for (const auto& e : tc.entries)
-          r0[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u);
+          r0[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && e.opaque ? 1u << 30 : 0u);
         uint32_t* tab = r0 + w;
         w += 8 * ne;
         size_t ei = 0;
@@ -1072,7 +1095,7 @@ struct Executor::Impl {
     if (flag)
       for (int k = 0; k < 8; ++k) out.push_back(uint32_t(tc.complex[2 * k]) | (uint32_t(tc.complex[2 * k + 1]) << 16));
     for (const auto& e : tc.entries)
-      out.push_back(e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u));
+      out.push_back(e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && e.opaque ? 1u << 30 : 0u));
     for (const auto& e : tc.entries) {
       if (e.solid) continue;
       size_t words = 0;
@@ -1103,13 +1126,12 @@ struct Executor::Impl {
       k[l] = hash_final(h);
     }
     for (size_t i = 0; i < n; ++i) {
-      const DrawW& w = draws[ent[i].draw];
-      const uint32_t bd = uint32_t(w.backdrop[ent[i].pt]);
+      const uint32_t bd = uint32_t(ent[i].K0);
       for (uint32_t l = 0; l < 4; ++l)
-        k[l] += hash_final(hash_step(hash_step(hash_step(hash_lane(l, uint32_t(i)), uint32_t(w.rule)), bd), ent[i].edged ? 1u : 0u));
+        k[l] += hash_final(hash_step(hash_step(hash_step(hash_lane(l, uint32_t(i)), uint32_t(ent[i].rule)), bd), ent[i].edged ? 1u : 0u));
       if (!ent[i].edged) continue;
-      for (uint32_t q = w.first[ent[i].pt]; q < w.first[ent[i].pt + 1]; ++q) {
-        const Seg& g = w.segs[w.inc[q]];
+      for (uint32_t q = 0; q < ent[i].cnt; ++q) {
+        const Seg& g = ent[i].seg[q];
         const uint32_t v[4] = {uint32_t(int32_t(g.x0 - L)), uint32_t(int32_t(g.y0 - T)), uint32_t(int32_t(g.x1 - L)),
                                uint32_t(int32_t(g.y1 - T))};
         for (uint32_t l = 0; l < 4; ++l) {
@@ -1135,16 +1157,15 @@ struct Executor::Impl {
       out.insert(out.end(), {uint32_t(std::min(kTile, W_ - (ti % TX_) * kTile)), uint32_t(std::min(kTile, H_ - (ti / TX_) * kTile))});
     std::vector<std::array<uint32_t, 4>> sg;
     for (size_t i = 0; i < n; ++i) {
-      const DrawW& w = draws[ent[i].draw];
       sg.clear();
       if (ent[i].edged)
-        for (uint32_t q = w.first[ent[i].pt]; q < w.first[ent[i].pt + 1]; ++q) {
-          const Seg& g = w.segs[w.inc[q]];
+        for (uint32_t q = 0; q < ent[i].cnt; ++q) {
+          const Seg& g = ent[i].seg[q];
           sg.push_back({uint32_t(int32_t(g.x0 - L)), uint32_t(int32_t(g.y0 - T)), uint32_t(int32_t(g.x1 - L)),
                         uint32_t(int32_t(g.y1 - T))});
         }
       std::sort(sg.begin(), sg.end());
-      out.insert(out.end(), {uint32_t(i), uint32_t(w.rule), uint32_t(w.backdrop[ent[i].pt]), ent[i].edged ? 1u : 0u,
+      out.insert(out.end(), {uint32_t(i), uint32_t(ent[i].rule), uint32_t(ent[i].K0), ent[i].edged ? 1u : 0u,
                              uint32_t(sg.size())});
       for (const auto& s4 : sg) out.insert(out.end(), s4.begin(), s4.end());
     }
@@ -1304,7 +1325,7 @@ struct Executor::Impl {
       }
       std::vector<Entry>& be = band_ents[size_t(r)];
       be.resize(a + 1);
-      be[a] = {0, 0, false};
+      be[a] = Entry{};
       std::vector<uint32_t>& at = band_at[size_t(r)];
       at.assign(first, first + TX);
       uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
@@ -1313,7 +1334,7 @@ struct Executor::Impl {
         const DrawW& w = draws[di];
         for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) {
           const DrawW::Ent& en = w.ents[q];
-          be[at[en.col]++] = {di, en.pt, en.cnt > 0};
+          be[at[en.col]++] = {di, en.cnt, w.pseg.data() + en.first, en.bd, uint8_t(w.rule), w.opaque, en.cnt > 0};
           cost[en.col] += 4 + en.cnt;
         }
       }

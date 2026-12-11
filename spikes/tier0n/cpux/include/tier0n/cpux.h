@@ -33,7 +33,7 @@ using Background = std::array<float, 4>;
 struct TileCoverage {
   struct Entry {
     uint32_t draw;
-    bool solid;
+    bool solid, opaque;  // opaque: the paint's (the record's opaque-solid flag; not coverage)
     uint16_t covered[16], touched[16];
     uint32_t rec;  // first record word
   };
