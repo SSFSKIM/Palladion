@@ -453,7 +453,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
               sinks->named(k) + ": its layout lengths read " + c->clause +
                   ", so the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
                   "height, its item's basis, width and height, and its layout poses' rate and sets " +
-                  (sinks->under(k) ? "read nothing outside the camera's view group"
+                  (sinks->under(k) ? "read only nodes strictly below the camera's view group, not the group itself"
                                    : "read neither the camera's view group nor a node that holds it"));
           const S::Node& node = *pkg.composition()->nodes()->Get(k);
           x.node_id = node.id();
