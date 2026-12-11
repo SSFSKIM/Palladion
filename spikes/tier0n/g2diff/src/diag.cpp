@@ -525,7 +525,7 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
   const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
   Grid grid;
   {
-    const float lim = float((int64_t(1) << 16) - 1);
+    const float lim = float((int64_t(1) << (24 - grid_bits_)) - 1);  // model.h kGridLimit - 1 (776cc5e76)
     const float b = std::min(1024.f, lim - float(std::max(WA, HA)));
     if (!(b >= 4.f)) throw std::invalid_argument("g2: frame too large for the grid");
     grid.o = curve::Bounds{-b, -b, float(WA) + b, float(HA) + b};
