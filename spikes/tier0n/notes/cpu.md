@@ -131,10 +131,14 @@ black), so every variant here, which runs that shader unchanged, writes every pi
 
 ## Open
 
-- The timed batch (`timed.sh <data> <out.jsonl> <commit>`) waits for the lead's window. On the L4 it runs: production
-  as built (pld-tier0-gpu replay, all threads), per-stage CPU of both builders (1, 8 and all threads at 1080p, all
-  threads at 4K), the upload variants once, and the three frame classes (production's builder and C0+'s, resident
-  hashes; C0+'s rehashing paths). On the mini the same without S-60k and without the upload variants (no Metal
-  upload tool: the Apple delivery is the reading above). Binaries are built on palladion-cpu (copied to the L4) and
-  on the mini from the commit given.
+- The timed batch (`timed.sh <data> <out.jsonl> <commit>`, ready at 64995511e) waits for the lead's window. On the
+  L4 (about 6 minutes; untimed dry runs 404 s at load 9-13, upload section re-timed alone after trimming): production
+  as built (pld-tier0-gpu replay, all threads, five workload sizes); per-stage CPU of both builders (1, 8 and all
+  threads at 1080p, all threads at 4K); the upload variants once with C0+'s builder (W-math and W-illus-flat, 1080p
+  and 4K); the three frame classes (production's builder and C0+'s with resident hashes, C0+'s rehashing paths). On
+  the mini (about 70 s) sections 1, 2 and 4 on W-math and W-illus-flat at 1080p and 4K (no Metal upload tool: the
+  Apple delivery is the reading above). Binaries: built on palladion-cpu and copied to the L4; built on the mini.
+- The upload tool spends about 20 s of setup per variant at 4K outside its timed regions (not yet traced; the
+  buffers are sized from the largest frame, and the CPU mirror is computed once per run); it lengthens the batch,
+  not its figures.
 - Not built: (e) the resolve that keeps 64-px tiles on the wire and splits them on the GPU; per-row reuse.
