@@ -67,6 +67,10 @@ class Resolver {
   /// RUNTIME_INPUT_IN_BAKED_SINK for each resolved clip of `kind` whose start value
   /// depends on a runtime input (`facts_`'s binding times), naming the clip as `name`.
   void baked_starts(std::span<const Predecessor> resolved, S::ClipContent kind, const std::string& name);
+  /// BAKE_INPUT_UNAVAILABLE for each resolved Spring that starts from a StepClip's end,
+  /// directly or through clips that start from the current value (C3 AD13): springs are
+  /// baked before step clips.
+  void springs_from_steps(std::span<const Predecessor> resolved);
   /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
   std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
   void held_ambiguity(std::uint32_t t);
@@ -542,6 +546,28 @@ void Resolver::baked_starts(std::span<const Predecessor> resolved, S::ClipConten
   }
 }
 
+void Resolver::springs_from_steps(std::span<const Predecessor> resolved) {
+  for (const Predecessor& p : resolved) {
+    if (clip(p.track, p.clip).content_type() != S::ClipContent::Spring) continue;
+    std::vector<std::uint32_t> through;
+    std::int32_t at = p.predecessor;
+    while (at >= 0 && clip(p.track, std::uint32_t(at)).content_type() != S::ClipContent::StepClip &&
+           reads_current(clip(p.track, std::uint32_t(at)))) {
+      through.push_back(std::uint32_t(at));
+      const auto it = resolved_.find({p.track, std::uint32_t(at)});
+      at = it == resolved_.end() ? -1 : it->second;
+    }
+    if (at < 0 || clip(p.track, std::uint32_t(at)).content_type() != S::ClipContent::StepClip) continue;
+    std::string via;
+    for (std::uint32_t c : through) via += (via.empty() ? ", through " : " and ") + where(p.track, c);
+    add(ir::code("BAKE_INPUT_UNAVAILABLE"), p.track, p.clip,
+        subject(p.track) + ": " + where(p.track, p.clip) + ", a Spring, starts from the end of " +
+            where(p.track, std::uint32_t(at)) + ", a StepClip" + via +
+            "; springs are baked before step clips. Set the property between them, or write the motion after "
+            "the step clip as a step clip.");
+  }
+}
+
 std::optional<std::vector<Predecessor>> Resolver::run() {
   // The shape stage 2 checked (check_tracks): rechecked so a direct call is safe; it
   // adds nothing for a package that passed.
@@ -576,6 +602,7 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   graph_ = from_schema(comp_.expr());
   facts_ = validate(graph_, pkg_.runtime_inputs() ? pkg_.runtime_inputs()->size() : 0, error);
   baked_starts(out, S::ClipContent::Spring, "spring");
+  springs_from_steps(out);
   if (d_.items().size() != before) return std::nullopt;
   // A step clip's start is baked too (C3 AD13), and the value it starts from may read the
   // scene: its binding times are taken through reads.
