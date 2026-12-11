@@ -211,16 +211,20 @@ KEPT = {
     ("scenes", "LinearTransformationScene: body", None): ("V7", "the plane node's set-up"),
     ("methods", "updaters", "add_updater"): (
         "V5", "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a "
-              "frame from `at` (the scene's start by default); a form it does not build it refuses when the scene is "
-              "compiled, naming the updater"),
+              "frame from the scene's start; during the scene, `AddUpdater(mob, fn)`; a form it does not build it "
+              "refuses when the scene is compiled, naming the updater"),
     ("methods", "updaters", "remove_updater"): (
-        "V5", "the updater's step clips end at `at` (the scene's start by default): V5's emitter"),
+        "V5", "the updater's step clips end at the scene's start; during the scene, `RemoveUpdater(mob, fn)`: "
+              "V5's emitter"),
     ("methods", "updaters", "clear_updaters"): (
-        "V5", "the step clips of the handle's updaters, and with `recursive` its members', end at `at`: V5's emitter"),
+        "V5", "the step clips of the handle's updaters, and with `recursive` its members', end at the scene's start; "
+              "during the scene, `ClearUpdaters(mob)`: V5's emitter"),
     ("methods", "updaters", "suspend_updating"): (
-        "V5", "the handle's updaters take no step from `at` until `resume_updating`: V5's emitter"),
+        "V5", "the handle's updaters take no step from the scene's start, unless `resume_updating` follows it: V5's "
+              "emitter"),
     ("methods", "updaters", "resume_updating"): (
-        "V5", "the handle's updaters step again from `at`: V5's emitter"),
+        "V5", "the handle's updaters step again from the scene's start, run once now with a zero step: V5's "
+              "emitter"),
 }
 
 # -- forms ---------------------------------------------------------------------------------
