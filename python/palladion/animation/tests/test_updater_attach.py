@@ -1,8 +1,10 @@
-"""Manim's updater names on the handle (C3 V5, the updater emitter's attach surface):
-`add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating` and
-`resume_updating` are the handle's own methods, with Manim's signatures and a timeline
-point `at=`; what they record is read by the emitter at the compile (`updaters.emit`).
-The other updater names (`update`, `get_updaters`, ...) still raise their idiom."""
+"""Manim's updater names on the handle and on the timeline (C3 V5, the updater emitter's
+attach surface): `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating` and
+`resume_updating` are the handle's own methods, with Manim's signatures, edits of the
+object at the scene's start; `AddUpdater`, `RemoveUpdater` and `ClearUpdaters` are the
+timeline's items for the same during the scene. What they record is read by the emitter
+at the compile. The other updater names (`update`, `get_updaters`, ...) still raise their
+idiom."""
 
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ from palladion.compat.idioms import IdiomError
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
 
-from .updater_seams import emitting, pending  # noqa: F401  (a fixture)
+from .updater_seams import emitting  # noqa: F401  (a fixture)
 
 NAMES = ("add_updater", "remove_updater", "clear_updaters", "suspend_updating", "resume_updating")
 
@@ -43,21 +45,13 @@ def test_the_other_updater_names_still_raise_their_idiom(name) -> None:
         getattr(Dot(), name)
 
 
-def test_until_the_compile_calls_the_emitter_add_updater_waits_for_it() -> None:
-    """Without the compile's call (`Compiler.EMITS_UPDATERS`), an updater would be dropped
-    at the build without a word: `add_updater` raises the seam's exception instead."""
-    with pytest.raises(updaters.WAITING["emit"]):
-        Dot().add_updater(_shift)
+@pytest.mark.xfail(strict=True, raises=AttributeError,
+                   reason="waits for V3's hooks Mobject._plan_updaters and Mobject._emit_updaters, through which the "
+                          "compile calls updaters.plan and updaters.emit (branch c3/v3-suspenders)")
+def test_the_compile_calls_the_emitter_through_the_handles_hooks() -> None:
+    from palladion.mobject.handle import Mobject
 
-
-@pending("emit", "the compile calls updaters.emit after its leaves' clips are written")
-def test_an_updater_builds_through_the_compile_as_it_stands() -> None:
-    d = Dot()
-    d.add_updater(_shift)
-    scene = Scene(fps=10)
-    scene.add(d)
-    scene.timeline = Sequential(Wait(1))
-    scene.to_wire()
+    assert Mobject._plan_updaters and Mobject._emit_updaters
 
 
 def test_call_updater_runs_it_now_as_a_base_edit(emitting) -> None:
@@ -77,13 +71,34 @@ def test_resume_updating_runs_the_attached_updaters_once_with_a_zero_step(emitti
     assert d.get_center()[0] == 3.0
 
 
-def test_at_is_an_items_start_or_end(emitting) -> None:
-    w = Wait(1)
-    Dot().add_updater(_shift, at=w.end)
-    with pytest.raises(TypeError, match="start or .end"):
-        Dot().add_updater(_shift, at=1.0)
-    with pytest.raises(TypeError, match="start or .end"):
-        Dot().remove_updater(_shift, at="later")
+def test_the_handles_calls_take_no_point_of_the_timeline() -> None:
+    for name in NAMES:
+        with pytest.raises(TypeError):
+            getattr(Dot(), name)(*((_shift,) if "updater" in name and "clear" not in name else ()), at=None)
+
+
+@pytest.mark.parametrize("kind", sorted(updaters.ITEMS))
+def test_the_items_are_named_in_one_place_and_exported(kind) -> None:
+    import palladion
+
+    name = updaters.ITEMS[kind]
+    cls = getattr(palladion, name)
+    assert cls is getattr(updaters, name) and cls.__name__ == name and cls.kind == kind
+    assert set(updaters.LATER_ITEMS.values()) == {"SuspendUpdating", "ResumeUpdating"}
+    assert not any(hasattr(palladion, n) for n in updaters.LATER_ITEMS.values())
+
+
+def test_the_items_take_manims_arguments_with_its_defaults() -> None:
+    from palladion import AddUpdater, ClearUpdaters, RemoveUpdater
+
+    d = Dot()
+    a = AddUpdater(d, _shift)
+    assert (a.mobject, a.update_function, a.index, a.run_time) == (d, _shift, None, 0.0)
+    assert AddUpdater(d, _shift, 0).index == 0
+    assert RemoveUpdater(d, _shift).update_function is _shift
+    assert ClearUpdaters(d).recursive is True and ClearUpdaters(d, False).recursive is False
+    with pytest.raises(TypeError, match="AddUpdater takes a function"):
+        AddUpdater(d, 3)
 
 
 def test_a_copy_keeps_the_updaters(emitting) -> None:

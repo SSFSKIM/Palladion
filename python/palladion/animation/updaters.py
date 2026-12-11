@@ -1,12 +1,34 @@
 """Manim's updaters as step clips (C3 AD7, AD13; V5's updater emitter, head 1: the default
 frame clock).
 
-A Manim updater, `fn(m)` or `fn(m, dt)`, attached to a handle with `add_updater`, becomes
-V1's step clips (`Node.step`) on the properties it writes: the build iterates each once a
-frame and bakes it. Manim's names on the handle (`Mobject.add_updater`, `remove_updater`,
-`clear_updaters`, `suspend_updating`, `resume_updating`) record what is attached and when
-(`at=`, a timeline point: an item's `.start` or `.end`; by default the scene's start), and
-the compile hands the record to `emit` once every animation's clips are written.
+A Manim updater, `fn(m)` or `fn(m, dt)`, attached to a handle, becomes V1's step clips
+(`Node.step`) on the properties it writes: the build iterates each once a frame and bakes
+it. Where it is attached on the timeline (C3's ruling):
+
+- **On the handle, the scene's start.** Manim's names on the handle (`add_updater`,
+  `remove_updater`, `clear_updaters`, `suspend_updating`, `resume_updating`) are edits of
+  the object before time runs, wherever the script writes them, applied in the script's
+  order: Manim's list as it stands before the first play. A removal there undoes only an
+  attachment made there.
+- **During the scene, a timeline item.** `AddUpdater(mob, fn, index=None,
+  call_updater=False)`, `RemoveUpdater(mob, fn)` and `ClearUpdaters(mob, recursive=True)`
+  (`ITEMS`: Manim's method in capitals, the handle first, then Manim's own arguments) are
+  leaves of length 0 that write no clip, put nothing on or off the screen and suspend
+  nothing. They stand only between children of the scene's root `Sequential`. An
+  `AddUpdater` starts its span at the next child of positive length, a removal ends it at
+  the previous one. Suspending and resuming during the scene (`SuspendUpdating`,
+  `ResumeUpdating`) are a later head's.
+
+A span runs from the scene's start or an `AddUpdater` to a removal or the scene's end.
+
+**Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
+`Mobject._emit_updaters`, each handed the scene's reached handles in update order).
+`plan`, after the items' `_plan` and before the animations' clips, traces each handle's
+updaters, classes each write and declares to the compile what it steps (`stepped`) and
+what a live play leaves to the updater (`live`). `emit`, once the animations' clips are
+written, splits each step clip around the spans the compile's freeze holds
+(`freeze_spans`), checks it against the animations that write the same property
+(`compiler.writers`) and writes it.
 
 **What an updater writes.** The updater runs once, at the compile, on views of the
 handles it reaches (`mobject.animate`'s views, read live): its first parameter is a view
@@ -42,14 +64,25 @@ animation that plays on it, and the animation's copies may run them):
   trace that differs between the argument as the object and as a copy (an identity test,
   a handle from the argument kept for a later frame); an animation that writes a
   property the step advances from its own old value (Manim adds the two). And under any
-  animation: an updater on the source of a `Transform` across its play.
+  animation: an updater on a morph's source across its play, or on a
+  `ReplacementTransform`'s source after it.
+- `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
+  between two plays, which this head does not write. On the handle it is a base edit.
 
-**Named differences** (stated where an author meets them): a captured read of the
-animated object, and a follower whose source a later animation of the same play moves,
-are read at the frame here, a frame behind in Manim; an object whose updater runs before
-the stepped one draws the stepped value at its own frame (AD13); Manim's zero step on
-the first frame of every play and wait is `frame_clock="manim"`'s, which this head does
-not build.
+**Named differences** (stated where an author meets them):
+
+- A captured read of the animated object, and a follower whose source a later animation
+  of the same play moves, are read at the frame here, a frame behind in Manim; an object
+  whose updater runs before the stepped one draws the stepped value at its own frame
+  (AD13).
+- Manim calls every updater once with a zero step on the first frame of each play, and
+  once more at each later boundary between plays. A step that ignores `dt` (a counter)
+  shows it: here it reads one fewer from each play's first frame, and one more fewer from
+  each later boundary. Head 2 restores those calls under `frame_clock="manim"`.
+- An updater's first write shows one frame after its attachment; Manim shows it on the
+  attachment's frame. It is seen where the value in force differs from the function's
+  first write (an absolute follower attached away from its target). Head 2 removes it
+  under `frame_clock="manim"`.
 
 **Named difference until head 2** (membership comes through the lens): an attached updater
 steps on every frame of its span, whether or not its object is in the scene; Manim calls no
@@ -66,14 +99,21 @@ updater of an object outside the scene's list. It shows in two cases:
 Its cost: a clip steps every frame of its span, on or off the scene, so an updater never
 cleared on an object faded out early is baked to the scene's end.
 
+**Limits.** The refusal of an animation beside a step that advances from its own old
+value counts a rotation or a scale about the object's own centre as such a step, though
+Manim's sum is then exact. A read the tracer does not rebind (a path through a library's
+own objects) is taken as a constant, its value at the compile.
+
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
-what span (`suspenders`), the live rule that drops an animation's own change of a
-property an updater writes through its argument (`live`), the compile's hold of a
-followed property under a suspension where a live play's step clip runs through it
-(`follows`), and the compile's call into this module (`emit`). An animation beside an
+what span, for classing them (`suspenders`); the spans the compile's freeze holds of a
+stepped property, which a step clip is split around (`freeze_spans`); the live rule that
+drops an animation's own change of a property an updater writes through its argument
+(`live`); the compile leaving alone a property it would hold under a suspension where a
+step clip runs through it (`follows`, V3's `Compiler.stepped`). An animation beside an
 updater on another object that writes what the updater writes waits for the compile too
-(`beside`).
+(`beside`). The compile's two hooks are V3's too: until they land, nothing calls `plan`
+and `emit`.
 """
 
 from __future__ import annotations
@@ -83,12 +123,15 @@ import inspect
 import itertools
 import sys
 import types
+import weakref
 from dataclasses import dataclass, field
 from fractions import Fraction
 
 import numpy as np
 
 from palladion.expr import Expr, call_site
+
+from ._base import ManimAnimation
 
 # -- what V3 has not built: one seam each ------------------------------------------------
 
@@ -101,20 +144,12 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("emit", "suspenders", "live", "beside", "follows")}
+           for name in ("suspenders", "freeze_spans", "live", "beside", "follows")}
 
 
 class UpdaterRefused(ValueError):
     """An updater the emitter refuses: the message states the facts and ends with the one
     thing to do."""
-
-
-def emits(compiler_class=None) -> bool:
-    """Whether the compile calls `emit` (V3's `Compiler.EMITS_UPDATERS`, set where its
-    `compile` calls `updaters.emit(self)` after its leaves' clips are written)."""
-    if compiler_class is None:
-        from palladion.timeline.compile import Compiler as compiler_class
-    return bool(getattr(compiler_class, "EMITS_UPDATERS", False))
 
 
 def suspenders(compiler, node, prop=None) -> list:
@@ -134,12 +169,56 @@ def suspenders(compiler, node, prop=None) -> list:
                                 "Compiler.suspenders (AD7)")
 
 
+def freeze_spans(compiler, node, prop) -> list:
+    """`(items, interval)` for each span over which the compile's freeze holds, or would
+    hold, `node`'s `prop` (`items` a tuple of the items held together): V3's
+    `Compiler.freeze_spans(node, prop)`, the gaps a step clip of a property declared
+    `stepped` is split around (clusters, leaves with no frames and unordered leaves as the
+    freeze itself treats them). Asked in the emit phase only, and only of a write that
+    some suspension splits (this module's docstring); answered here only where nothing
+    names the node."""
+    read = getattr(compiler, "freeze_spans", None)
+    if read is not None:
+        return list(read(node, prop))
+    if not _named_by_any(compiler, node):
+        return []
+    raise WAITING["freeze_spans"](f"the spans over which the compile holds {_node_name(node)}'s {prop}, which its "
+                                  "step clip is split around, wait for V3's Compiler.freeze_spans (AD7)")
+
+
+def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
+    """Tells the compile that `node`'s `prop` is stepped, so that its freeze leaves it to the
+    step clip (V3's `Compiler.stepped`, asked before the freeze plans). Without that read, a
+    followed property that a suspension in `across` holds while the clip runs through it
+    would be held and stepped at once."""
+    read = getattr(compiler, "stepped", None)
+    if read is not None:
+        read(node, prop)
+        return
+    if across and _follows(node, prop):
+        it = across[0]
+        raise WAITING["follows"](
+            f"{_node_name(node)}'s {prop} follows an expression and {upd} steps it while {_play(it)} at "
+            f"{_where(it.site)} suspends it: the compile's hold of a followed property under a suspension (AD7) "
+            "overlaps the step clip; leaving a stepped property alone there waits for V3's Compiler.stepped")
+
+
+def _declare_live(compiler, item, node, prop) -> None:
+    """Tells the compile that the updater writes `node`'s `prop` through its argument while
+    live copies of `item` play: its own change there does not show (V3's proposed
+    `Compiler.live(node, prop, item)`). Without that read the clash shows only once the
+    animations' clips are written (`_live_rule`)."""
+    read = getattr(compiler, "live", None)
+    if read is not None:
+        read(node, prop, item)
+
+
 def _live_rule(compiler, item, node, prop, updater) -> None:
     """The live rule (AD7): under live copies, an animation's own change of a property an
     updater writes through its argument does not show (Manim's copies follow the updater),
     so the compile writes no clip of the animation's there. V3's, not built: the compile
     writes the animation's clip, which would overlap the step clip."""
-    raise WAITING["live"](f"{type(item).__name__} writes {_node_name(node)}'s {prop}, which {updater} sets each "
+    raise WAITING["live"](f"{_play(item)} writes {_node_name(node)}'s {prop}, which {updater} sets each "
                           "frame: dropping the animation's own change there waits for V3's live rule (AD7)")
 
 
@@ -154,7 +233,7 @@ def _named_by_any(compiler, node) -> bool:
         chain.add(id(n))
         n = n.parent
     for it in compiler.items:
-        if not isinstance(it, Animation):
+        if not isinstance(it, Animation) or isinstance(it, _UpdaterItem):  # an item of ours suspends nothing
             continue
         try:
             nodes = list(it.subjects())
@@ -185,17 +264,7 @@ class _Event:
     kind: str  # "add" | "remove" | "clear" | "suspend" | "resume"
     fn: object = None
     index: int | None = None
-    at: object = None  # a TimePoint, or None: the scene's start
     site: tuple = ("<unknown>", 0)
-
-
-def _point(at, what: str):
-    from palladion.timeline.animation import TimePoint
-
-    if at is None or isinstance(at, TimePoint):
-        return at
-    raise TypeError(f"{what}(at=...) takes an item's .start or .end, or None for the scene's start, not "
-                    f"{type(at).__name__}")
 
 
 def _record(handle, event: _Event) -> None:
@@ -219,66 +288,67 @@ def _call_now(handle, fn) -> None:
         fn(handle)
 
 
-def add_updater(handle, update_function, index=None, call_updater=False, *, at=None):
-    """Manim's `Mobject.add_updater`: `update_function(m)` or `update_function(m, dt)` runs
-    on `handle` every frame from `at` (the scene's start by default) until it is removed,
-    as step clips (this module's docstring). `index` places it among the handle's updaters
-    (Manim's list order, the order they run in); `call_updater` runs it once now, with a
-    zero step, as a base edit (at a point of the timeline it takes no step there: the
-    zero step at a boundary is `frame_clock="manim"`'s). Returns `handle`."""
-    if not emits():
-        raise WAITING["emit"]("an updater builds once V3's compile calls the updater emitter "
-                              "(`updaters.emit`) after its animations' clips are written")
-    if not callable(update_function):
-        raise TypeError(f"add_updater takes a function of the mobject (and of dt), not "
-                        f"{type(update_function).__name__}")
+def _checked(fn, index, what: str):
+    if not callable(fn):
+        raise TypeError(f"{what} takes a function of the mobject (and of dt), not {type(fn).__name__}")
     if index is not None and (isinstance(index, bool) or not isinstance(index, (int, np.integer))):
-        raise TypeError(f"add_updater(index=...) is a list index or None, not {index!r}")
-    at = _point(at, "add_updater")
-    _record(handle, _Event("add", update_function, None if index is None else int(index), at, call_site()))
-    if call_updater and at is None:
+        raise TypeError(f"{what}(index=...) is a list index or None, not {index!r}")
+    return None if index is None else int(index)
+
+
+def add_updater(handle, update_function, index=None, call_updater=False):
+    """Manim's `Mobject.add_updater` on the handle: an edit of the object before time runs,
+    wherever the script writes it, so `update_function(m)` or `update_function(m, dt)` runs
+    on `handle` every frame from the scene's start until a removal, as step clips (this
+    module's docstring; during the scene, `AddUpdater`). `index` places it among the
+    handle's updaters (Manim's list order, the order they run in); `call_updater` runs it
+    once now, with a zero step, as a base edit. Returns `handle`."""
+    index = _checked(update_function, index, "add_updater")
+    _record(handle, _Event("add", update_function, index, call_site()))
+    if call_updater:
         _call_now(handle, update_function)
     return handle
 
 
-def remove_updater(handle, update_function, *, at=None):
-    """Manim's `Mobject.remove_updater`: every attachment of `update_function` to `handle`
-    stops at `at` (the scene's start by default). Returns `handle`."""
-    _record(handle, _Event("remove", update_function, None, _point(at, "remove_updater"), call_site()))
+def remove_updater(handle, update_function):
+    """Manim's `Mobject.remove_updater` on the handle: undoes the attachments of
+    `update_function` made on the handle before it in the script (one made during the
+    scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
+    _record(handle, _Event("remove", update_function, None, call_site()))
     return handle
 
 
-def clear_updaters(handle, recursive=True, *, at=None):
-    """Manim's `Mobject.clear_updaters`: every updater of `handle`, and with `recursive`
-    of its members' (as they stand now), stops at `at`. Returns `handle`."""
-    at, site = _point(at, "clear_updaters"), call_site()
+def clear_updaters(handle, recursive=True):
+    """Manim's `Mobject.clear_updaters` on the handle: every updater attached on `handle`
+    before it in the script, and with `recursive` on its members (as they stand now), is
+    taken off. Returns `handle`."""
+    site = call_site()
     for h in _family(handle, recursive):
-        _record(h, _Event("clear", None, None, at, site))
+        _record(h, _Event("clear", None, None, site))
     return handle
 
 
-def suspend_updating(handle, recursive=True, *, at=None):
-    """Manim's `Mobject.suspend_updating`: `handle`'s updaters (with `recursive`, its
-    members' too) do not run from `at` until `resume_updating`. Returns `handle`."""
-    at, site = _point(at, "suspend_updating"), call_site()
+def suspend_updating(handle, recursive=True):
+    """Manim's `Mobject.suspend_updating` on the handle: `handle`'s updaters (with
+    `recursive`, its members' too) do not run from the scene's start, unless a
+    `resume_updating` follows it in the script. Returns `handle`."""
+    site = call_site()
     for h in _family(handle, recursive):
-        _record(h, _Event("suspend", None, None, at, site))
+        _record(h, _Event("suspend", None, None, site))
     return handle
 
 
-def resume_updating(handle, recursive=True, *, at=None):
-    """Manim's `Mobject.resume_updating`: `handle`'s updaters (with `recursive`, its
-    members' too) run again from `at`. At the scene's start Manim's `update(dt=0)` runs
-    them once now, as a base edit; at a point of the timeline that zero step is
-    `frame_clock="manim"`'s. Returns `handle`."""
-    at, site = _point(at, "resume_updating"), call_site()
+def resume_updating(handle, recursive=True):
+    """Manim's `Mobject.resume_updating` on the handle: `handle`'s updaters (with
+    `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
+    now, as a base edit. Returns `handle`."""
+    site = call_site()
     family = _family(handle, recursive)
     for h in family:
-        _record(h, _Event("resume", None, None, at, site))
-    if at is None:
-        for h in family:
-            for fn in _attached_now(h):
-                _call_now(h, fn)
+        _record(h, _Event("resume", None, None, site))
+    for h in family:
+        for fn in _attached_now(h):
+            _call_now(h, fn)
     return handle
 
 
@@ -287,13 +357,10 @@ def _family(handle, recursive: bool) -> list:
 
 
 def _attached_now(handle) -> list:
-    """The updaters the record leaves attached and running at the scene's start, in order
-    (Manim's `updaters` after the script's calls before the timeline), or none while
-    suspended there."""
+    """The updaters the handle's calls leave attached and running at the scene's start, in
+    order (Manim's `updaters` before the first play), or none while suspended there."""
     fns, suspended = [], False
     for e in handle.__dict__.get(_LOG, ()):
-        if e.at is not None:
-            continue
         if e.kind == "add":
             if e.index is None:
                 fns.append(e.fn)
@@ -306,6 +373,92 @@ def _attached_now(handle) -> list:
         else:
             suspended = e.kind == "suspend"
     return [] if suspended else fns
+
+
+# -- the timeline's items: attachment and removal during the scene -----------------------
+
+# C3's names for the items: Manim's method in capitals, the handle first, then Manim's own
+# arguments with its defaults. Every message and export reads them here, so a rename is
+# one edit. The later head's two are named, not built.
+ITEMS = {"add": "AddUpdater", "remove": "RemoveUpdater", "clear": "ClearUpdaters"}
+LATER_ITEMS = {"suspend": "SuspendUpdating", "resume": "ResumeUpdating"}
+
+
+def _code_name(fn) -> str:
+    """The updater as the author's code names it, where it has a name."""
+    name = getattr(fn, "__name__", None)
+    return name if isinstance(name, str) and name.isidentifier() else _updater_name(fn)
+
+
+class _UpdaterItem(ManimAnimation):
+    """An attachment or removal during the scene (`ITEMS`): a leaf of length 0 that writes
+    no clip, puts nothing on or off the screen and suspends nothing, standing between two
+    children of the scene's root `Sequential`. The emitter reads it (`_timed`)."""
+
+    kind = ""
+
+    def __init__(self, mobject, update_function=None, index=None, recursive=True):
+        super().__init__(mobject, run_time=0.0, suspend_mobject_updating=False)
+        self.update_function, self.index, self.recursive = update_function, index, recursive
+
+    def changes(self) -> list:
+        return []
+
+    def removes(self):
+        return ()
+
+    def _text(self) -> str:
+        """The item as the author writes it."""
+        args = [repr(self.mobject)] + ([_code_name(self.update_function)] if self.update_function else [])
+        return f"{type(self).__name__}({', '.join(args)})"
+
+
+class _AddUpdater(_UpdaterItem):
+    """Manim's `add_updater` during the scene: `update_function` runs on `mobject` every
+    frame from the next child of positive length of the scene's root `Sequential` until a
+    removal (`RemoveUpdater`, `ClearUpdaters`) or the scene's end. Manim's call at the
+    attachment (`call_updater=True`) falls between two plays, which this head does not
+    write: refused."""
+
+    kind = "add"
+
+    def __init__(self, mobject, update_function, index=None, call_updater=False):
+        index = _checked(update_function, index, ITEMS["add"])
+        super().__init__(mobject, update_function, index=index)
+        if call_updater:
+            raise UpdaterRefused(
+                f"{self._text()[:-1]}, call_updater=True) at {_where(self.site)}: Manim calls "
+                f"{_updater_name(update_function)} once when it is attached, which this build does not write "
+                f"between two plays yet. Write {self._text()} without call_updater=True.")
+
+
+class _RemoveUpdater(_UpdaterItem):
+    """Manim's `remove_updater` during the scene: every attachment of `update_function` to
+    `mobject` ends at the end of the previous child of positive length of the scene's
+    root `Sequential`."""
+
+    kind = "remove"
+
+    def __init__(self, mobject, update_function):
+        _checked(update_function, None, ITEMS["remove"])
+        super().__init__(mobject, update_function)
+
+
+class _ClearUpdaters(_UpdaterItem):
+    """Manim's `clear_updaters` during the scene: every updater of `mobject`, and with
+    `recursive` of its members' (as they stand at the compile), ends at the end of the
+    previous child of positive length of the scene's root `Sequential`."""
+
+    kind = "clear"
+
+    def __init__(self, mobject, recursive=True):
+        super().__init__(mobject, recursive=bool(recursive))
+
+
+for _cls in (_AddUpdater, _RemoveUpdater, _ClearUpdaters):
+    _cls.__name__ = _cls.__qualname__ = ITEMS[_cls.kind]
+    globals()[_cls.__name__] = _cls
+del _cls
 
 
 # -- the tracer ---------------------------------------------------------------------------
@@ -321,10 +474,7 @@ def _author(fn) -> bool:
     """A function of the author's (traced through: its captured names are rebound), not of
     Python, numpy or palladion."""
     code = getattr(fn, "__code__", None)
-    if code is None:
-        return False
-    f = code.co_filename
-    return not (_internal(f) or "site-packages" in f or f.startswith(sys.base_prefix) or f.startswith("<frozen"))
+    return code is not None and _author_file(code.co_filename)
 
 
 class _Chain:
@@ -505,14 +655,53 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     capture = _Capture(cap_family, {k: v[0] for k, v in inject.items()})
     before = _snapshot(handle)
     arg = arg_family.view(handle)
-    for fn in fns:
-        g = capture.value(fn, getattr(fn, "__name__", "the updater"))
-        if _takes_dt(fn):
-            g(arg, dt)
-        else:
-            g(arg)
+    try:
+        for fn in fns:
+            g = capture.value(fn, getattr(fn, "__name__", "the updater"))
+            if _takes_dt(fn):
+                g(arg, dt)
+            else:
+                g(arg)
+    except Exception as e:
+        _as_written(e, fns, (arg_family, cap_family))
+        raise
     _refuse_reached(handle, before, fns[0])
     return arg_family, cap_family, capture, split
+
+
+def _as_written(e: Exception, fns, families) -> None:
+    """A view's refusal names what the author wrote: the views are `.animate`'s, whose
+    messages speak of a chain; met in an updater, the message names the updater, the call
+    and its line, and speaks of the updater (rewritten in place, its type kept)."""
+    import re
+    import traceback
+
+    text = e.args[0] if e.args and isinstance(e.args[0], str) else None
+    if text is None or ".animate" not in text:
+        return
+    new = re.sub(r"`\.animate\.(\w+)`", r"`\1`", text)
+    new = new.replace("under `.animate`", "in an updater").replace("in one `.animate` chain", "in one call")
+    new = new.replace("the `.animate` chain", "the updater's call").replace("`.animate`", "an updater")
+    new = new.replace("in the same chain", "in the same call").replace("in one chain", "in one call")
+    upd = _updater_name(fns[0])
+    frame = next((f for f in reversed(traceback.extract_tb(e.__traceback__)) if _author_file(f.filename)), None)
+    if frame is not None and not isinstance(e, _diagnostic_error()):
+        site = (frame.filename, frame.lineno)
+        name = next((n for fam in {id(f): f for f in families}.values() for _, n, line in fam.log if line == site),
+                    None)
+        what = f"calls {name} at {_where(site)}" if name else f"at {_where(site)}"
+        new = f"{upd} {what}: {new}"
+    e.args = (new, *e.args[1:])
+
+
+def _author_file(f: str) -> bool:
+    return not (_internal(f) or "site-packages" in f or f.startswith(sys.base_prefix) or f.startswith("<frozen"))
+
+
+def _diagnostic_error():
+    from palladion.ir.diagnostics import DiagnosticError
+
+    return DiagnosticError
 
 
 def _traced(arg_family, cap_family, capture, split) -> Trace:
@@ -1026,31 +1215,92 @@ class _Piece:
     fns: list  # the updaters traced together (for messages)
 
 
-def emit(compiler) -> None:
-    """Writes the scene's updaters as step clips (this module's docstring). V3's compile
-    calls it once every animation's clips are written (`Compiler.EMITS_UPDATERS`)."""
-    from palladion.core import Updater
+@dataclass
+class _Planned:
+    """One write of one span's segment, as the plan leaves it for `emit`."""
+
+    write: Write
+    h: object  # the handle whose updaters wrote it
+    start: _Pt
+    end: _Pt
+    rank: int
+    fns: list
+    splits: list  # (item, interval): the suspensions the clip is split around
+    live: list  # (item, interval): the live plays on `h` over the segment
+    mine: bool  # whether it writes `h`'s family, whose properties the compile's freeze holds
+
+
+@dataclass
+class _Plan:
+    clock: _Clock
+    planned: list
+
+
+# The plan of each compile, from `plan` to `emit` (the compile's two hooks).
+_PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def plan(compiler, handles) -> None:
+    """The plan phase, which the compile asks through `Mobject._plan_updaters(compiler,
+    handles)` after its items' `_plan` and before it writes the animations' clips:
+    traces each handle's updaters over each span, classes each write by the animations
+    on its object, refuses what this head does not build, and declares to the compile
+    what is stepped (`stepped`) and what a live play leaves to the updater (`live`).
+    `handles` are the scene's reached handles, in Manim's update order."""
     from palladion.core import timing as T
 
-    handles = [h for h in _scene_handles(compiler) if h.__dict__.get(_LOG)]
-    if not handles:
+    _PLANS.pop(compiler, None)
+    items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
+    if not items and not any(h.__dict__.get(_LOG) for h in handles):
         return
     clock = _Clock(compiler)
+    for it in items:
+        _placed(clock, it)
+    timed = _timed(clock, handles)
     dt = compiler.core.frame / T.FLICKS_PER_SECOND
-    pieces: dict = {}  # (id(node), prop) -> [_Piece]
-    ranks = {}
+    out = _Plan(clock, [])
+    ranks: dict = {}
     state = _State(compiler)
+    tops = _tops(compiler, handles)
     for h in handles:
-        for seg_start, seg_end, entries in _segments(compiler, clock, h):
+        events = timed.get(id(h))
+        if not events:
+            continue
+        for seg_start, seg_end, entries in _segments(compiler, clock, h, events):
             ranks.setdefault(id(h), len(ranks))
-            _emit_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, pieces, state)
-    updaters = {r: Updater(key=(float(r),)) for r in ranks.values()}
+            _plan_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, state, tops,
+                          out.planned)
+    _PLANS[compiler] = out
+
+
+def emit(compiler, handles) -> None:
+    """The emit phase, which the compile asks through `Mobject._emit_updaters(compiler,
+    handles)` once the animations' clips are written: splits each planned write around
+    the spans the compile's freeze holds of its property (`freeze_spans`), checks each
+    piece against the animations that write the same property (`compiler.writers`), and
+    writes the step clips, one `Updater` per handle in update order."""
+    from palladion.core import Updater
+
+    planned = _PLANS.pop(compiler, None)
+    if planned is None:
+        return
+    clock = planned.clock
+    pieces: dict = {}  # (id(node), prop) -> [_Piece]
+    for pw in planned.planned:
+        w = pw.write
+        gaps = _gaps(compiler, clock, pw)
+        upd = _updater_name(pw.fns[0])
+        for a, b in _between(clock, pw.start, pw.end, gaps):
+            _check_writers(compiler, clock, pw.h, w, a, b, gaps, pw.live, upd)
+            pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns))
+    updaters = {}
     for (_, prop), ps in pieces.items():
         for group in _composed(clock, ps):
             first = group[0]
             node = first.write.node
+            u = updaters.setdefault(first.rank, Updater(key=(float(first.rank),)))
             iv = _span(compiler, clock, first.start, first.end, first.fns[0])
-            node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=updaters[first.rank],
+            node.step(prop, [w.step for w in (p.write for p in group)], during=iv, updater=u,
                       site=_site_of(first.fns[0]))
 
 
@@ -1070,28 +1320,64 @@ def _span(compiler, clock: _Clock, a: _Pt, b: _Pt, fn):
     return iv
 
 
-def _scene_handles(compiler) -> list:
-    """The scene's handles in Manim's update order: the objects added before the timeline
-    in the order added, then those the timeline names, each family top down (what
-    `Compiler._settle_forms` walks)."""
-    from palladion.mobject.membership import reachable
+def _placed(clock: _Clock, it) -> None:
+    """An updater item stands only as a child of the scene's root `Sequential`."""
+    from palladion.timeline.animation import Sequential
 
-    s = compiler.s
-    return reachable(list(s._handles) + s._timeline_handles())
+    root, p = clock.root, clock.parent.get(id(it))
+    if it._at is not None or it._until is not None:
+        fact = f"is placed with .{'at' if it._at is not None else 'until'}"
+    elif it is root:
+        fact = "is the scene's whole timeline"
+    elif p is not root:
+        fact = f"stands inside {type(p).__name__} at {_where(p.site)}"
+    elif not isinstance(root, Sequential):
+        fact = f"stands inside {type(root).__name__} at {_where(root.site)}, the scene's root"
+    else:
+        return
+    raise UpdaterRefused(f"{it._text()} at {_where(it.site)} {fact}. Put {it._text()} between two children of the "
+                         "scene's root Sequential.")
 
 
-def _segments(compiler, clock: _Clock, h) -> list:
+def _timed(clock: _Clock, handles) -> dict:
+    """`id(handle)` -> `(event, point)` for every attachment, removal and suspension of the
+    handle's updaters, in order: its own calls at the scene's start, in the script's order,
+    then the timeline's items in the root `Sequential`'s order, an `AddUpdater` at the
+    start of the next child of positive length, a removal at the end of the previous one."""
+    from palladion.timeline.animation import Sequential
+
+    out: dict = {}
+    for h in handles:
+        for e in h.__dict__.get(_LOG, ()):
+            out.setdefault(id(h), []).append((e, START))
+    kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else []
+    for i, k in enumerate(kids):
+        if not isinstance(k, _UpdaterItem):
+            continue
+        if k.kind == "add":
+            y = next((y for y in kids[i + 1:] if clock.length(y) != 0), None)
+            at = END if y is None else _Pt(y, "start")
+        else:
+            y = next((y for y in reversed(kids[:i]) if clock.length(y) != 0), None)
+            at = START if y is None else _Pt(y, "end")
+        event = _Event(k.kind, k.update_function, k.index, k.site)
+        for h in _family(k.mobject, k.recursive) if k.kind == "clear" else [k.mobject]:
+            out.setdefault(id(h), []).append((event, at))
+    return out
+
+
+def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     """`(start, end, entries)`: the spans over which one set of `h`'s updaters runs, in
-    order, each set in Manim's list order (`entries`: `(key, fn, the add's site)`)."""
-    windows = _windows(clock, h)
+    order, each set in Manim's list order (`entries`: `(key, fn, the attachment's site)`)."""
+    windows = _windows(clock, timed)
     if not windows:
         return []
-    _refuse_after_morph(compiler, clock, h, windows)
+    _refuse_after_replacement(compiler, clock, h, windows)
     fn0 = windows[0][1]
     pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
                       lambda p: f"{_updater_name(fn0)} on {h!r} starts or stops at {p!r}, which the timeline does "
-                                "not order against its other points. Anchor each call to the start of an item of "
-                                "one Sequential.")
+                                f"not order against its other points. Put each {ITEMS['add']} and "
+                                f"{ITEMS['remove']} of it between two children of the scene's root Sequential.")
 
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
@@ -1109,23 +1395,14 @@ def _segments(compiler, clock: _Clock, h) -> list:
     return out
 
 
-def _windows(clock: _Clock, h) -> list:
-    """`(key, fn, start, end, site)` for each span over which one of `h`'s updaters is attached
-    and not suspended, from its record (Manim's list as the script's calls leave it)."""
-    from fractions import Fraction
-
-    attached: list = []  # [key, fn, opened at or None]
+def _windows(clock: _Clock, timed: list) -> list:
+    """`(key, fn, start, end, site)` for each span over which one of a handle's updaters is
+    attached and not suspended, from its events (`_timed`): Manim's list as the calls and
+    the items leave it."""
+    attached: list = []  # [key, fn, opened at or None, site]
     out: list = []
     suspended = False
-    last = START
-    for e in h.__dict__.get(_LOG, ()):
-        at = START if e.at is None else _Pt(e.at.item, e.at.which)
-        if not clock.le(last, at):
-            raise UpdaterRefused(f"{h!r}'s updater calls are out of the timeline's order: the call at "
-                                 f"{_where(e.site)} is at {at!r}, which the timeline does not place after the call "
-                                 f"before it at {last!r}. Write the calls in the order of their points.")
-        last = at
-
+    for e, at in timed:
         def close(entry, at=at):
             if entry[2] is not None and not clock.same(entry[2], at):
                 out.append((entry[0], entry[1], entry[2], at, entry[3]))
@@ -1160,16 +1437,17 @@ def _windows(clock: _Clock, h) -> list:
     return out
 
 
-def _emit_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float,
-                  pieces: dict, state) -> None:
-    """Traces `h`'s updaters in force over [s0, s1) and plans their step clips there,
-    split around what suspends `h` (this module's docstring)."""
+def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float, state,
+                  tops: set, out: list) -> None:
+    """Traces `h`'s updaters in force over [s0, s1), classes each write by the animations
+    that suspend `h` there (this module's docstring), declares it to the compile and adds
+    it to `out`."""
     fns = [fn for _, fn, _ in entries]
     upd = _updater_name(fns[0])
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
         if _is_transform(it):
-            _refuse_transform(it, h, upd, entries[0][2])
+            _refuse_transform(it, h, upd, entries[0][2], fns[0])
     live = [(it, iv) for it, iv in sus if _kind(it) == "live"]
     frozen = [(it, iv) for it, iv in sus if _kind(it) == "frozen"]
     plain = trace(fns, h, dt=dt, state=state)
@@ -1182,69 +1460,80 @@ def _emit_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             raise UpdaterRefused(
                 f"{upd} writes {_node_name(node)}'s {prop} through its first parameter (at "
                 f"{_lines(arg_lines)}) and through a captured name (at {_lines(cap_lines)}) in one call, while "
-                f"{type(under).__name__} at {_where(under.site)} plays on {h!r}: Manim's copies take the first "
+                f"{_play(under)} at {_where(under.site)} plays on {h!r}: Manim's copies take the first "
                 f"write and the object the second. Write {prop} through the updater's first parameter in every "
                 "write.")
         parted = _parted(plain, t)
         if parted is not None:
             raise UpdaterRefused(
                 f"{upd} does not do the same when its first parameter is {h!r} and when it is a copy of it, as it "
-                f"is for each copy {type(under).__name__} at {_where(under.site)} makes while it plays on {h!r}: "
+                f"is for each copy {_play(under)} at {_where(under.site)} makes while it plays on {h!r}: "
                 f"the two traces part at {parted}. Write the updater so that it does the same whether its first "
                 f"parameter is {h!r} or a copy of it.")
     family = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
-    tops = _tops(compiler)
-    for key, w in t.writes.items():
+    for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
-        gaps = list(frozen)
-        if w.path == "captured" and id(w.node) in family:
-            gaps += live
-        across = [it for it, iv in sus if not any(it is g for g, _ in gaps)]
-        if across and id(w.node) in family and _follows(w.node, w.prop):
-            it = across[0]
-            raise WAITING["follows"](
-                f"{_node_name(w.node)}'s {w.prop} follows an expression and {upd} steps it while "
-                f"{type(it).__name__} at {_where(it.site)} suspends it: the compile's hold of a followed property "
-                "under a suspension (AD7) overlaps the step clip; leaving a stepped property alone there waits "
-                "for V3")
-        for a, b in _between(clock, s0, s1, gaps, upd, h):
-            _check_writers(compiler, clock, h, w, a, b, gaps, live, upd)
-            pieces.setdefault(key, []).append(_Piece(w, a, b, rank, fns))
+        mine = id(w.node) in family
+        splits = list(frozen) + (live if w.path == "captured" and mine else [])
+        across = [it for it, _ in sus if not any(it is g for g, _ in splits)] if mine else []
+        _declare_stepped(compiler, w.node, w.prop, across, upd)
+        if mine and w.path == "argument":
+            for it, _ in live:
+                _declare_live(compiler, it, w.node, w.prop)
+        out.append(_Planned(w, h, s0, s1, rank, fns, splits, live, mine))
 
 
-def _refuse_transform(it, h, upd: str, site) -> None:
-    """An updater on a morph's source across its play (AD15): the object becomes the
-    morph's result, which no step clip may write (the engine refuses a step clip on a
-    Morph, with no author's line)."""
+def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
+    """The spans `pw`'s clip is split around, as `(start, end, items)`. A write of the
+    suspended object's family: the spans of the compile's freeze over the suspensions that
+    split it (`_Planned.splits`), as the freeze holds them (`freeze_spans`: a tuple of
+    items held together and its interval). Any other write (another object's, a value kept
+    in Python) the freeze does not hold: it stops while the updater does, over the frozen
+    plays on the object as `suspenders` gives them."""
+    if not pw.splits:
+        return []
+    w = pw.write
+    if not pw.mine:
+        return sorted(((_Pt(g, "start", giv), _Pt(g, "end", giv), (g,)) for g, giv in pw.splits),
+                      key=functools.cmp_to_key(lambda p, q: -1 if clock.le(p[1], q[0]) else 1))
+    out = []
+    for items, iv in freeze_spans(compiler, w.node, w.prop):
+        a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
+        if any(not (clock.le(_Pt(g, "end", giv), a) or clock.le(b, _Pt(g, "start", giv))) for g, giv in pw.splits):
+            out.append((a, b, items))
+    return out
+
+
+def _last(clock: _Clock, items):
+    """Of items held together from one instant, the one whose end the tree proves last
+    (the hold runs to the latest end), else the last named."""
+    return next((x for x in items if all(clock.le(_Pt(y, "end"), _Pt(x, "end")) for y in items)), items[-1])
+
+
+def _refuse_transform(it, h, upd: str, site, fn) -> None:
+    """An updater on a morph's source across its play, or on a `ReplacementTransform`'s
+    source after it (AD15): the object becomes the morph's result, which no step clip may
+    write (the engine refuses a step clip on a Morph, with no author's line)."""
     target = getattr(it, "target_mobject", None)
     cls = type(it).__name__
-    facts = (f"{upd}, attached to {h!r} at {_where(site)}, steps {h!r}, which {cls}({h!r}, {target!r}) at "
-             f"{_where(it.site)} morphs into its result: the emitter steps no morph's result.")
-    if cls in _KEEPS_SUBJECT:
-        remedy = f"Write ReplacementTransform({h!r}, {target!r}) and attach {upd} to {target!r} after it."
-    else:
-        remedy = f"Attach {upd} to {target!r} after {cls}."
-    raise UpdaterRefused(f"{facts} {remedy}")
+    raise UpdaterRefused(
+        f"{upd}, attached to {h!r} at {_where(site)}, steps {h!r}, which {cls}({h!r}, {target!r}) at "
+        f"{_where(it.site)} morphs into its result: the emitter steps no morph's result. Put "
+        f"{ITEMS['add']}({target!r}, {_code_name(fn)}) after the {cls} at {_where(it.site)}.")
 
 
-# Morphs whose subject a morph's result draws after the play (the cut's `Transform`, and
-# `MoveToTarget`): an updater attached to the subject after the play would step the result.
-_KEEPS_SUBJECT = ("Transform", "MoveToTarget")
-
-
-def _refuse_after_morph(compiler, clock: _Clock, h, windows: list) -> None:
-    """An updater attached to the subject of a non-replacing morph after its play: the
-    subject is drawn by the morph's result from there, which no step clip may write. Told
-    by the tree: the updater's span starts at or after the morph's end (`clock.le`)."""
-    from palladion.timeline.animation import Animation
+def _refuse_after_replacement(compiler, clock: _Clock, h, windows: list) -> None:
+    """An updater attached to a `ReplacementTransform`'s source after its play. Told by the
+    tree: the updater's span starts at or after the play's end (`clock.le`)."""
+    from palladion.morph import ReplacementTransform
 
     for it in compiler.items:
-        if not isinstance(it, Animation) or type(it).__name__ not in _KEEPS_SUBJECT or it.mobject is not h:
+        if not isinstance(it, ReplacementTransform) or it.mobject is not h:
             continue
         for _, fn, start, _, site in windows:
             if clock.le(_Pt(it, "end"), start):
-                _refuse_transform(it, h, _updater_name(fn), site)
+                _refuse_transform(it, h, _updater_name(fn), site, fn)
 
 
 class _State:
@@ -1287,33 +1576,19 @@ def _is_transform(item) -> bool:
     return isinstance(item, Morphing) or type(item).__name__.endswith("Transform")
 
 
-def _between(clock: _Clock, s0: _Pt, s1: _Pt, gaps: list, upd: str, h) -> list:
-    """[s0, s1) less each gap's span, as `(start, end)` pieces of positive length the tree
-    can see (a piece whose ends it proves one instant is left out)."""
-    spans = []
-    for it, iv in gaps:
-        a, b = _Pt(it, "start", iv), _Pt(it, "end", iv)
-        if not (clock.le(s0, a) and clock.le(b, s1)):
-            raise UpdaterRefused(
-                f"{upd} on {h!r} is attached or removed at a point the timeline does not place outside "
-                f"{type(it).__name__} at {_where(it.site)}, which suspends {h!r}. Attach {upd} at the start of "
-                f"{type(it).__name__}.")
-        spans.append((a, b))
-    ordered: list = []
-    for a, b in spans:
-        k = 0
-        while k < len(ordered) and clock.le(ordered[k][1], a):
-            k += 1
-        if k < len(ordered) and not clock.le(b, ordered[k][0]):
-            raise UpdaterRefused(
-                f"{h!r} is suspended by two animations the timeline does not order, at {a!r} and "
-                f"{ordered[k][0]!r}, while {upd} is attached to it. Write the two in a Sequential.")
-        ordered.insert(k, (a, b))
+def _between(clock: _Clock, s0: _Pt, s1: _Pt, gaps: list) -> list:
+    """[s0, s1) less each gap (`_gaps`), as `(start, end)` pieces of positive length the
+    tree can see (a piece whose ends it proves one instant is left out). The gaps are the
+    freeze's, in order and apart as it holds them."""
     out, at = [], s0
-    for a, b in ordered:
-        if not clock.same(at, a):
+    for a, b, _ in gaps:
+        if clock.le(b, at) or clock.le(s1, a):
+            continue
+        if not clock.le(a, at):
             out.append((at, a))
         at = b
+        if clock.le(s1, at):
+            return out
     if not clock.same(at, s1):
         out.append((at, s1))
     return out
@@ -1323,20 +1598,20 @@ def _check_writers(compiler, clock: _Clock, h, w: Write, a: _Pt, b: _Pt, gaps: l
     """An animation that writes what a piece steps, beside it: Manim adds an increment to
     it, and an absolute write of an updater overrides it."""
     for other in compiler.writers(w.node, w.prop):
-        if any(other is it or clock.within(other, it) for it, _ in gaps):
+        if any(other is it or clock.within(other, it) for *_, items in gaps for it in items):
             continue
         if clock.le(_Pt(other, "end"), a) or clock.le(b, _Pt(other, "start")):
             continue
         if live:
             if w.incremental:
                 raise UpdaterRefused(
-                    f"{type(other).__name__} at {_where(other.site)} writes {w.handle!r}'s {w.prop}, which {upd} "
-                    f"advances from its own old value each frame while {type(other).__name__} plays: Manim adds "
-                    f"the two. Play {type(other).__name__} on {w.handle!r} before {upd} is attached.")
+                    f"{_play(other)} at {_where(other.site)} writes {w.handle!r}'s {w.prop}, which {upd} "
+                    f"advances from its own old value each frame while {_play(other)} plays: Manim adds "
+                    f"the two. Play {_play(other)} on {w.handle!r} before {upd} is attached.")
             _live_rule(compiler, other, w.node, w.prop, upd)
         raise WAITING["beside"](
-            f"{type(other).__name__} at {_where(other.site)} writes {_node_name(w.node)}'s {w.prop}, which {upd} "
-            f"also writes while {type(other).__name__} plays, and no animation suspends {h!r} there: which of the "
+            f"{_play(other)} at {_where(other.site)} writes {_node_name(w.node)}'s {w.prop}, which {upd} "
+            f"also writes while {_play(other)} plays, and no animation suspends {h!r} there: which of the "
             "two the frame shows waits for V3's compile to order an updater beside an animation (AD7)")
 
 
@@ -1432,19 +1707,27 @@ def _top(n):
     return id(n)
 
 
-def _tops(compiler) -> set:
+def _tops(compiler, handles) -> set:
     """The trees whose nodes the compile may write: the scene's and those of the handles
     its timeline names (`Compiler.outside`)."""
     out = {id(compiler.core.root)}
-    for x in _scene_handles(compiler):
+    for x in handles:
         if getattr(x, "node", None) is not None:
             out.add(_top(x.node))
     return out
+
+
+def _play(item) -> str:
+    """An animation as the author wrote it: its class, or a `.animate` chain as written."""
+    if type(item).__name__ == "AnimationBuilder":
+        return f"{item.mobject!r}.animate" + "".join(f".{n}(...)" for n, _, _ in item._calls)
+    return type(item).__name__
 
 
 def _lines(lines: list) -> str:
     return ", ".join(dict.fromkeys(_where(x) for x in lines)) or "an unknown line"
 
 
-__all__ = ["WAITING", "Trace", "UpdaterRefused", "WaitsForV3", "Write", "add_updater", "clear_updaters", "emit",
-           "emits", "remove_updater", "resume_updating", "suspend_updating", "suspenders", "trace"]
+__all__ = ["ITEMS", "LATER_ITEMS", "WAITING", "Trace", "UpdaterRefused", "WaitsForV3", "Write", "add_updater",
+           "clear_updaters", "emit", "freeze_spans", "plan", "remove_updater", "resume_updating", "suspend_updating",
+           "suspenders", "trace", *ITEMS.values()]

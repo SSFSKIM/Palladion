@@ -16,16 +16,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from palladion import Dot, FadeIn, FadeOut, Indicate, ReplacementTransform, Square, ValueTracker
+from palladion import (Add, AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
+                       ReplacementTransform, Square, ValueTracker, VGroup)
 from palladion.animation import updaters
 from palladion.animation.updaters import UpdaterRefused
 from palladion.core import nodes as N
 from palladion.theme import constants as C
-from palladion.timeline import Scene, Sequential, Wait
-from palladion.timeline.composition import AnimationGroup, LaggedStart
+from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion.timeline.composition import AnimationGroup, LaggedStart, Succession
 
 from . import golden
-from .updater_seams import emitting, pending, suspending  # noqa: F401  (fixtures)
+from .updater_seams import classing, emitting, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
 DT = 1 / FPS
@@ -135,28 +136,105 @@ def test_writers_of_one_property_not_one_after_the_other_are_refused(emitting):
         scene(a, b, lab, timeline=Sequential(Wait(1))).to_wire()
 
 
-def test_attach_and_remove_at_points_of_the_timeline(emitting, steps, pld_ir, tmp_path):
+def test_attach_and_remove_during_the_scene_are_items_of_the_timeline(emitting, steps, pld_ir, tmp_path):
     d = dot("d")
-    w1, w2, w3 = Wait(0.5), Wait(0.5), Wait(0.5)
     f = mover()
-    d.add_updater(f, at=w1.end)
-    d.remove_updater(f, at=w2.end)
-    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(w1, w2, w3)), tmp_path)
+    s = scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5), RemoveUpdater(d, f), Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, d.node)) == 1
     assert [x(ev, "d", k) for k in (0, 5)] == [0.0, 0.0]
     assert x(ev, "d", 10) == pytest.approx(2.0, abs=1e-12) and x(ev, "d", 15) == pytest.approx(2.0, abs=1e-12)
 
 
-def test_suspend_and_resume_at_points_of_the_timeline(emitting, steps, pld_ir, tmp_path):
+def test_an_items_point_skips_the_children_of_no_length_beside_it(emitting, steps, pld_ir, tmp_path):
+    """An `AddUpdater` starts at the next child of positive length and a removal ends at
+    the previous one, past an `Add` (of length 0) between them."""
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    f = mover()
+    s = scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Add(e), Wait(0.5), Add(e), ClearUpdaters(d),
+                                     Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert len(on(steps, d.node)) == 1
+    assert x(ev, "d", 5) == 0.0 and x(ev, "d", 15) == pytest.approx(2.0, abs=1e-12)
+
+
+def test_a_removal_on_the_handle_undoes_only_an_attachment_on_the_handle(emitting, steps, pld_ir, tmp_path):
+    """A call on the handle is an edit at the scene's start, wherever the script writes it:
+    here after the timeline that attaches the same updater during the scene."""
     d = dot("d")
-    w1, w2, w3 = Wait(0.5), Wait(0.5), Wait(0.5)
+    f = mover()
+    s = scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5)))
+    d.remove_updater(f)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "d", 5) == 0.0 and x(ev, "d", 10) == pytest.approx(2.0, abs=1e-12)
+
+
+def test_clear_updaters_during_the_scene_reaches_the_members(emitting, steps, pld_ir, tmp_path):
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    a.add_updater(mover())
+    b.add_updater(mover())
+    s = scene(VGroup(a, b), timeline=Sequential(Wait(0.5), ClearUpdaters(VGroup(a, b)), Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "a", 10) == pytest.approx(2.0, abs=1e-12) and x(ev, "b", 10) == pytest.approx(2.0, abs=1e-12)
+
+
+def test_suspend_and_resume_on_the_handle_are_at_the_scenes_start(emitting, steps):
+    d, e = dot("d"), dot("e")
     d.add_updater(mover())
-    d.suspend_updating(at=w1.end)
-    d.resume_updating(at=w2.end)
-    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(w1, w2, w3)), tmp_path)
-    assert len(on(steps, d.node)) == 2
-    assert x(ev, "d", 5) == pytest.approx(2.0) and x(ev, "d", 10) == pytest.approx(2.0)
-    assert x(ev, "d", 15) == pytest.approx(4.0, abs=1e-12)
+    d.suspend_updating()
+    e.add_updater(mover())
+    e.suspend_updating()
+    e.resume_updating()
+    scene(d, e, timeline=Sequential(Wait(0.5))).to_wire()
+    assert on(steps, d.node) == [] and len(on(steps, e.node)) == 1
+
+
+@pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
+def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitting, where):
+    d = dot("d")
+    item = AddUpdater(d, mover())
+    inner = {"Parallel": lambda: Parallel(Wait(0.5), item), "Succession": lambda: Succession(Indicate(d), item),
+             "LaggedStart": lambda: LaggedStart(Indicate(d), item), ".at": lambda: item.at(0.5)}[where]()
+    with pytest.raises(UpdaterRefused, match=rf"^AddUpdater\(.*, move\) at .*(inside {where}|placed with \.at)"
+                                             rf".*\. Put AddUpdater\(.*, move\) between two children of the "
+                                             rf"scene's root Sequential\.$"):
+        scene(d, timeline=Sequential(Wait(0.5), inner, Wait(0.5))).to_wire()
+    d = dot("d")
+    scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, mover()), Wait(0.5))).to_wire()
+
+
+def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_remedy_builds(emitting, steps):
+    d = dot("d")
+    f = mover()
+    with pytest.raises(UpdaterRefused, match=r"^AddUpdater\(.*, move, call_updater=True\) at "
+                                             r"test_updater_emit\.py:\d+: Manim calls the updater move once when it "
+                                             r"is attached, which this build does not write between two plays yet\. "
+                                             r"Write AddUpdater\(.*, move\) without call_updater=True\.$"):
+        AddUpdater(d, f, call_updater=True)
+    scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5))).to_wire()
+    assert len(on(steps, d.node)) == 1
+
+
+def test_a_first_write_shows_one_frame_after_the_attachment(emitting, pld_ir, tmp_path):
+    """A named difference of the default clock: Manim draws an absolute follower's first
+    write on its attachment's frame; here it shows at the next."""
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(3.0))
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(0.5))), tmp_path)
+    assert x(ev, "d", 0) == 0.0 and x(ev, "d", 1) == pytest.approx(3.0)
+
+
+def test_a_views_refusal_names_the_updaters_call(emitting):
+    sq = Square(0.5)
+
+    def tilt(m, dt):
+        m.rotate(dt, axis=C.UP)
+
+    sq.add_updater(tilt)
+    with pytest.raises(NotImplementedError) as e:
+        scene(sq, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(e.value).startswith("the updater tilt calls rotate at test_updater_emit.py:")
+    assert ".animate" not in str(e.value)
 
 
 def test_an_object_never_on_the_scene_is_not_updated(emitting, steps):
@@ -229,6 +307,20 @@ def test_a_group_member_through_the_seam(emitting):
     d = dot("d")
     d.add_updater(mover())
     scene(d, timeline=Sequential(AnimationGroup(Indicate(d)))).to_wire()
+
+
+@pending("freeze_spans")
+def test_a_group_members_split_through_the_seam(classing):
+    d = dot("d")
+    d.add_updater(mover())
+    scene(d, timeline=Sequential(Wait(0.5), LaggedStart(Indicate(d), lag_ratio=0.5), Wait(0.5))).to_wire()
+
+
+@pending("freeze_spans")
+def test_a_captured_writes_split_through_the_seam(classing):
+    d = dot("d")
+    d.add_updater(lambda m, dt: d.shift(C.RIGHT * 4 * dt))
+    scene(d, timeline=Sequential(Wait(0.5), Indicate(d), Wait(0.5))).to_wire()
 
 
 def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, steps, pld_ir, tmp_path):
@@ -328,39 +420,30 @@ def test_an_animation_of_the_stepped_property_is_refused_and_the_remedy_builds(s
     with pytest.raises(UpdaterRefused, match=r"Play .* on .* before the updater move is attached\.$"):
         scene(d, timeline=Sequential(a, Wait(0.5))).to_wire()
     d = dot("d")
-    a = d.animate.shift(C.RIGHT)
-    d.add_updater(f, at=a.end)
-    scene(d, timeline=Sequential(a, Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(d.animate.shift(C.RIGHT), AddUpdater(d, f), Wait(0.5))).to_wire()
 
 
-def test_an_updater_on_a_morphs_source_across_its_play_is_refused_and_the_remedy_builds(suspending):
+REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, steps .*, which "
+            r"ReplacementTransform\(.*\) at test_updater_emit\.py:\d+ morphs into its result: the emitter steps no "
+            r"morph's result\. Put AddUpdater\(.*, move\) after the ReplacementTransform at "
+            r"test_updater_emit\.py:\d+\.$")
+
+
+def test_an_updater_on_a_replaced_source_across_its_play_is_refused_and_the_remedy_builds(suspending):
     d, sq = dot("d"), Square(0.5)
-    f = mover()
-    d.add_updater(f)
-    with pytest.raises(UpdaterRefused, match=r"Attach the updater move to .* after ReplacementTransform\.$"):
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused, match=REPLACED):
         scene(d, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
     d, sq = dot("d"), Square(0.5)
-    rt = ReplacementTransform(d, sq)
-    sq.add_updater(f, at=rt.end)
-    scene(d, timeline=Sequential(rt, Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
 
 
-def test_a_plain_transforms_subject_is_refused_across_and_after_its_play(suspending):
-    """A non-replacing `Transform` (the cut's; here a stand-in by name) leaves its subject
-    drawn by the morph's result after the play: an updater on it is refused across the
-    play and when attached after it, with the remedy the cut's other source refusals use."""
-    transform = type("Transform", (ReplacementTransform,), {})
-    remedy = r"Write ReplacementTransform\(.*\) and attach the updater move to .* after it\.$"
-    for after in (False, True):
-        d, sq = dot("d"), Square(0.5)
-        t = transform(d, sq)
-        d.add_updater(mover(), at=t.end if after else None)
-        with pytest.raises(UpdaterRefused, match=remedy):
-            scene(d, timeline=Sequential(t, Wait(0.5))).to_wire()
+def test_an_updater_on_a_replaced_source_after_its_play_is_refused_and_the_remedy_builds(suspending):
     d, sq = dot("d"), Square(0.5)
-    rt = ReplacementTransform(d, sq)
-    sq.add_updater(mover(), at=rt.end)
-    scene(d, timeline=Sequential(rt, Wait(0.5))).to_wire()
+    with pytest.raises(UpdaterRefused, match=REPLACED):
+        scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
+    d, sq = dot("d"), Square(0.5)
+    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
 
 
 @pending("live", "the animation's own change of what the updater sets through its argument does not show (AD7)")
