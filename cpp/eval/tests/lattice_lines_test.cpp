@@ -704,6 +704,62 @@ TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsRe
   EXPECT_DOUBLE_EQ(sc.nodes[reader].world[13] / 3, 4);          // max y
 }
 
+/// The refusal of `s`: the build's diagnostics where the build refuses it (a morph is baked
+/// there), else the evaluator's, as messages() gives them.
+std::string refusal_of(Package& s) {
+  ir::Diagnostics d;
+  auto built = ir::build_package(s.wire(), d);
+  if (!built) return messages(d);
+  auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  if (!c) return messages(d);
+  EXPECT_FALSE(SceneEvaluator::create(*c, d));
+  return messages(d);
+}
+
+TEST(LatticeSnapshot, ATrimDashOrWarpOnALatticeIsRefused) {
+  // The read path is not what a frame draws, so nothing that reads its points along may apply.
+  Package s;
+  const auto l = LatticeScene::lattice_node(s, 0, 0.04, 1);
+  s.base(l, P::TrimEnd, constant({0.5}));
+  const std::string m = refusal_of(s);
+  EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
+  EXPECT_NE(m.find("a LatticeLines path takes no trim, dash or warp"), std::string::npos) << m;
+}
+
+TEST(LatticeSnapshot, AMorphNamingALatticeIsRefused) {
+  for (const bool as_source : {true, false}) {
+    Package s;
+    const auto l = LatticeScene::lattice_node(s, 0, 0.04, 1);
+    const auto sq = s.path(0, unit_square());
+    const auto iv = s.frames(10);
+    s.t().root = iv;
+    S::MorphT mt;
+    mt.source = as_source ? l : sq;
+    mt.target = as_source ? sq : l;
+    mt.interval = iv;
+    S::Path2DT p;
+    p.source.Set(std::move(mt));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    s.add(std::move(k), 0, "Morph");
+    const std::string m = refusal_of(s);
+    EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
+    EXPECT_NE(m.find("a Morph names a LatticeLines path, whose drawn lines are not its points"), std::string::npos)
+        << as_source << m;
+  }
+}
+
+TEST(LatticeSnapshot, ALatticeOutsideAMarkedViewGroupIsRefused) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.path(view, unit_square());
+  LatticeScene::lattice_node(s, 0, 0.04, 1);  // beside the view group, not under it
+  const std::string m = refusal_of(s);
+  EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
+  EXPECT_NE(m.find("a LatticeLines path lies under the view group when one is marked"), std::string::npos) << m;
+}
+
 TEST(LatticeSnapshot, OnACardItIsRefused) {
   Package s;
   s.camera();
