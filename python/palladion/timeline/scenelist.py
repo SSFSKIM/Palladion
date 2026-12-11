@@ -2253,10 +2253,9 @@ def _between(item) -> bool:
         item._at is None and item._until is None
 
 
-def _scene_remove(item) -> bool:
-    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.remove` between plays
-    (`SceneRemove`): V5's `Remove` itself (`palladion.animation.remove`, absent before it
-    lands), with no stand-in."""
+def _is_remove(item) -> bool:
+    """Whether the SDK's `item` is V5's `Remove` itself (`palladion.animation.remove`,
+    absent before it lands), with no stand-in."""
     from .animation import played
 
     if type(item).__name__ != "Remove":
@@ -2268,8 +2267,15 @@ def _scene_remove(item) -> bool:
     return type(item) is SdkRemove and played(item) is item
 
 
+def _scene_remove(item, root: bool) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential` (the scene's root one when
+    `root`), is `Scene.remove` between plays (`SceneRemove`): V5's `Remove`, with no
+    anchor, as a child of the root `Sequential`."""
+    return root and _is_remove(item) and item._at is None and item._until is None
+
+
 def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None,
-                  scene_adds: bool = False):
+                  scene_adds: bool = False, _root: bool = True):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
@@ -2278,8 +2284,9 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     `animation_of`'s. `scene_adds` (the model's verdicts, `listpresence`): an `Add` of no
     length standing alone as a child of a `Sequential` is Manim's `Scene.add` between plays
     (`SceneAdd`, a play of its own); an `Add` with a run time, or beside other animations
-    in a play, is Manim's `Add` animation (`Add`) either way; V5's `Remove` there is Manim's
-    `Scene.remove` between plays (`SceneRemove`). Off (the owners' table on the default
+    in a play, is Manim's `Add` animation (`Add`) either way; V5's `Remove` as a child of
+    the root `Sequential`, with no anchor, is Manim's `Scene.remove` between plays
+    (`SceneRemove`); anywhere else the verdicts stop at it (`listpresence._verdicts`). Off (the owners' table on the default
     path, as the base had it), every `Add` is Manim's `Add`, and a `Remove` is played as
     `animation_of` gives it."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
@@ -2294,7 +2301,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         kids = [Play(SceneAdd(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
                 if scene_adds and _between(c) else
                 Play(SceneRemove(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
-                if scene_adds and _scene_remove(c) else from_timeline(c, frame, path, _targets, classify, scene_adds)
+                if scene_adds and _scene_remove(c, _root) else
+                from_timeline(c, frame, path, _targets, classify, scene_adds, False)
                 for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
@@ -2312,7 +2320,7 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame, path, _targets, classify, scene_adds)
+                kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False)
                 if kid is not None:
                     out.append(kid)
         kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)

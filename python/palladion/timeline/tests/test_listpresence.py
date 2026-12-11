@@ -178,24 +178,14 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     SDK script plays that exact class, played as the row's model class, and whose
     compile's model leaves Manim's lists and members after every play
     (`test_owners._compiled_as_in_manim`). A row of several model classes (one per form)
-    needs a case for each: the model class an item is played as is `animation_of`'s, or the
-    one the model's verdicts play it as in its place in the tree (`from_timeline`'s, with
-    `scene_adds`: `SL.SceneAdd`, `SL.SceneRemove`). V5's `Remove` is a row only where it
+    needs a case for each: the model class an item is played as is the one the model's
+    verdicts' plays give it in its place in the tree (`from_timeline`'s, with `scene_adds`:
+    `SL.SceneAdd`, `SL.SceneRemove` there), and no other. V5's `Remove` is a row only where it
     imports: here it, or the tests' stand-in in its place (`remove_standin`)."""
     from palladion.timeline import scenelist as SL
-    from palladion.timeline.animation import played
 
     from . import test_owners as TO
     from .test_scenelist import RECORD
-
-    def items(root) -> list:
-        out, stack = [], [root]
-        while stack:
-            it = played(stack.pop())
-            out.append(it)
-            stack.extend(getattr(it, "items", ()))
-            stack.extend(getattr(it, "animations", ()))
-        return out
 
     left = {(cls, model) for cls, row in LP.table().items() for model in (row if isinstance(row, tuple) else (row,))}
     records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
@@ -212,10 +202,10 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
 
             try:
                 s = runpy.run_path(str(path))["s"]
-                played_as = {(type(it), type(SL.animation_of(it))) for it in items(s.timeline)}
                 plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True)
             except Exception:  # noqa: BLE001 - a script the SDK does not write is no case
                 continue
+            played_as = set()  # each form of a row by the verdicts' plays alone, as the case plays it
             stack = [plays] if plays is not None else []
             while stack:
                 node = stack.pop()
@@ -446,6 +436,29 @@ def test_a_remove_between_plays_is_scene_remove(monkeypatch, remove_class) -> No
     assert on_g.stop is None and [sp.off for sp in on_g.spans] == [Edge(rm, rm, "begin")]
     assert [sp.off for sp in on_a.spans] == [Edge(rm, rm, "begin")]
     assert [sp.off for sp in on_b.spans] == [None]
+
+
+def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) -> None:
+    """The model takes V5's `Remove` as `Scene.remove` between plays only as an unanchored
+    child of the root `Sequential` (its recorded cases' place), on its own condition, not
+    on the SDK's placement refusal: anchored, nested in a `Sequential`, or in a `Parallel`,
+    the verdicts stop at it."""
+    want = "a Remove placed with `.at` or `.until`, or not a child of the scene's root Sequential"
+
+    def scene(build):
+        s = TL.Scene(fps=30)
+        a, b = P.Square(), P.Circle()
+        s.add(a, b)
+        first = P.Indicate(b)
+        rm = remove_class(a)
+        s.timeline = build(first, rm, P.Indicate(b))
+        return s
+
+    for build in (lambda f, rm, last: TL.Sequential(f, rm.at(f.end), last),
+                  lambda f, rm, last: TL.Sequential(f, TL.Sequential(rm, last)),
+                  lambda f, rm, last: TL.Sequential(f, TL.Parallel(rm, last))):
+        assert (_stop_of(scene(build)) or "").startswith(want)
+    assert _stop_of(scene(lambda f, rm, last: TL.Sequential(f, rm, last))) is None
 
 
 def test_a_remove_of_nothing_changes_nothing_and_one_without_its_subjects_is_a_stop(remove_class) -> None:

@@ -232,6 +232,14 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
     out.initial = _drawn(sl, root_node) if arm else []
     plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True)  # a lone Add of no length: `self.add`
+    between = {id(a.item) for p in (_plays(plays) if plays is not None else ())
+               for a in p.animations if type(a) is SL.SceneRemove}
+    for item in compiler.items:  # a Remove the model takes as `Scene.remove` only where no recorded case is missing
+        if SL._is_remove(item) and id(item) not in between:
+            out.stop = ("a Remove placed with `.at` or `.until`, or not a child of the scene's root Sequential, "
+                        "is no `Scene.remove` between plays")
+            out.fact = f"a Remove not between two plays of the root Sequential, at {_at(item)}"
+            return out
     if plays is None:
         _name(out, out.initial)
         return out

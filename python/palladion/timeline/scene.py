@@ -232,11 +232,13 @@ class Scene:
 
     def bring_to_back(self, *mobjects) -> Scene:
         """Puts `mobjects`, in their order, at the bottom of the paint order: Manim's
-        `remove` (out of the foreground too) and then a prepend."""
+        `remove` (out of the foreground too) and then a prepend. Its remove is by identity
+        at the top level, as `remove`'s: a collection not on the lists that holds listed
+        objects takes none of them off."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.bring_to_back")
-        gone = _families(mobjects)
+        gone = {id(m) for m in mobjects}  # by identity, as Manim's `remove`
         manim = self._manim.copy()
         manim.bring_to_back(*mobjects)
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",

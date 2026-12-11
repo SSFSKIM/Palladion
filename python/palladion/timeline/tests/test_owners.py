@@ -2008,18 +2008,38 @@ def test_an_edit_of_manims_members_the_model_cannot_follow_is_refused():
         s.to_wire()
 
 
-def test_p1_3_an_owner_is_judged_against_the_sdks_members():
-    """Manim's search puts `p` into `h` before the timeline where the SDK's does not (the
-    SDK's `h` holds `[x, y]`); the replacements `p -> u -> p` leave Manim's `h` as it was
-    before the timeline, `[p, y]`, which is not the SDK's: the fade of `h` is refused."""
+def test_p1_3_a_bring_to_back_of_a_group_off_the_lists_leaves_h_listed_as_manims():
+    """`bring_to_back(VGroup(y))` removes by identity, as Manim's: the new group is on no
+    list, so `h` stays listed, and the replace before the timeline finds `x` in `h` in the
+    SDK's search as in Manim's (`h` holds `[p, y]`, the record's). The replacements
+    `p -> u -> p` leave Manim's `h` as it was, which is the SDK's: the fade of `h` builds.
+    (Before `bring_to_back` removed by identity, it dissolved `h` in the SDK's lists, the
+    SDK's search missed `x`, and the fade of `h` was refused.)"""
     x, y, p, u = Square(), Circle(), Triangle(), Star()
     h = VGroup(x, y)
     s = TL.Scene(fps=30)
     s.add(h)
     s.bring_to_back(VGroup(y))
     s.replace(x, p)
+    names = {id(x): "x", id(y): "y", id(p): "p", id(u): "u", id(h): "h"}
+    assert [names.get(id(m)) for m in h.submobjects] == R3["p1_3"]["before"] == R3["p1_3"]["h"]
+    assert [id(m) for m in s._handles] == [id(m) for m in s._manim.mobjects]
     s.timeline = Sequential(ReplacementTransform(p, u), ReplacementTransform(u, p), FadeOut(h))
-    assert _named(refused(s), p=p, y=y) == R3["p1_3"]["h"]
+    s.to_wire()
+
+
+def test_bring_to_back_of_a_group_off_the_lists_takes_none_of_its_members_off():
+    """Manim's `bring_to_back` is its `remove` (by identity) then a prepend: with `r, p, q`
+    listed, `bring_to_back(VGroup(p))` lists `[h, r, p, q]` and paints `r, p, q`, `p` at its
+    last entry (the pinned Manim's, run by hand under the recorders' rule). The SDK's list
+    and its root's paint order are those."""
+    r, p, q = Square(key="r"), Circle(key="p"), Triangle(key="q")
+    s = TL.Scene(fps=30)
+    s.add(r, p, q)
+    h = VGroup(p)
+    s.bring_to_back(h)
+    assert [id(m) for m in s._handles] == [id(m) for m in s._manim.mobjects] == [id(h), id(r), id(p), id(q)]
+    assert [c.key for c in s.core.root.children] == ["r", "p", "q"]
 
 
 def test_p1_4_a_descendant_of_the_replaced_source_brought_back_refuses_the_covered_fade():
