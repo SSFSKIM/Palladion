@@ -501,8 +501,18 @@ def _unported(u: SL.Unported) -> ModelStopped:
 
     if u.kind == "unwrite":
         how, *what = d["edit"]
-        doing = f"replaces {_desc(what[0])} with {_desc(what[1])}" if how == "replace" else \
-            f"takes {_desc(what[0])} apart"
+
+        def where(owner, list_name) -> str:
+            if owner is not None:
+                return f"the members of {_desc(owner)}"
+            return "the scene's foreground list" if list_name == "foreground_mobjects" else "the scene's list"
+
+        if how == "remove":  # a replace takes its target out of a list it visits, before it finds the source
+            doing = f"takes {_desc(what[0])} out of {where(*what[1:])}"
+        elif how == "write":
+            doing = f"writes {_desc(what[1])} in place of {_desc(what[0])} in {where(*what[2:])}"
+        else:
+            doing = f"takes {_desc(what[0])} apart"
         fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
                 f"to its finish; between the two {who(d['by'])} {doing}, {no}")
     elif u.kind == "padding":
@@ -512,7 +522,7 @@ def _unported(u: SL.Unported) -> ModelStopped:
                  "match": f"sorts the parts of {owner}'s family into groups"}[d["how"]]
         fact = (f"{it} plays from {_desc(d['source'])} to {_desc(d['target'])}, and Manim's alignment in that play can "
                 f"change the members of {owner}'s family, {no}; {who(d['by'])}"
-                f"{', in a later play,' if d['later'] else ''} {doing}")
+                f"{', in another play,' if d['other_play'] else ''} {doing}")
     elif u.kind == "self_containing":
         owner = _desc(d["owner"])
         fact = (f"{it} writes {_desc(d['target'])} in place of {_desc(d['source'])} in the members of {owner}, and "

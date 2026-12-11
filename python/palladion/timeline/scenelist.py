@@ -313,7 +313,7 @@ class SceneList:
         got = getattr(self, "_pads", {}).get(id(owner))
         if got is not None:
             raise Unported("padding", got["item"], **{k: v for k, v in got.items() if k != "item"}, owner=owner,
-                           by=by, how=how, later=got["play"] is not getattr(self, "_play", None))
+                           by=by, how=how, other_play=got["play"] is not getattr(self, "_play", None))
 
     def _matched_edit(self, source, by) -> None:
         """`Unported` where Manim's matching of shapes reads the parts of `source`'s family and
@@ -362,7 +362,6 @@ class SceneList:
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         removed: list = []
-        edit = ("replace", old_mobject, new_mobject)
 
         def replace_in_list(lst, owner, list_name) -> bool:
             if isinstance(owner, Made) and owner.opaque and id(new_mobject) in self.family(owner):
@@ -374,7 +373,7 @@ class SceneList:
             if any(x is new_mobject for x in lst):
                 if old_mobject is new_mobject:
                     return True  # Manim warns and stops: "replace ... with itself"
-                self._reversed_edit(getattr(by, "item", None), edit)
+                self._reversed_edit(getattr(by, "item", None), ("remove", new_mobject, owner, list_name))
                 if owner is not None:
                     self._padded_edit(owner, getattr(by, "item", None), "write")
                 lst = self._editable(owner) if owner is not None else lst
@@ -389,7 +388,8 @@ class SceneList:
                                      target=new_mobject)
                         e.construct = by
                         raise e
-                    self._reversed_edit(getattr(by, "item", None), edit)
+                    self._reversed_edit(getattr(by, "item", None),
+                                        ("write", old_mobject, new_mobject, owner, list_name))
                     if owner is not None:
                         self._padded_edit(owner, getattr(by, "item", None), "write")
                     lst = self._editable(owner) if owner is not None else lst
@@ -1388,11 +1388,14 @@ def _guard(play: Play, scene: SceneList) -> None:
     `ReplacementTransform`, `TransformFromCopy`, `FadeTransformPieces` or `FadeTransform`)
     may change (`_pads`). Any list edit through one from then on raises `Unported`
     (`SceneList._padded_edit`); every other read of it is the model's, as the copies are
-    faded and never named. The model does not order the begins inside a play: the exact
-    record (`_aligned`) is kept for an alignment no other animation of its play meets (no
+    faded and never named. The model does not order the begins inside a play, nor what
+    another play open beside it does: the exact record (`_aligned`) is kept for an alignment
+    whose play has no `Par` above it in the timeline's tree (`scene._open`: no other play is
+    open between its begin and its clean-up; a `Seq`'s children do not overlap, and a group
+    is one play) and that no other animation of its play meets (no
     family of what it plays holds an object of either side's family; a kind that never
-    changes a member list does not count, `_never_edits`), and for one that is met the held
-    side's family is recorded, with no pairing (`_holds`; `FadeTransform`'s clean-up
+    changes a member list does not count, `_never_edits`); for any other the held side's
+    family is recorded, with no pairing (`_holds`; `FadeTransform`'s clean-up
     restores its source, which aligns it with its state at the play's start). A
     `TransformMatchingShapes` stops at its `_bind` where its source's family holds a
     recorded object, and its own `Transform` of the groups of its source's parts records
@@ -1417,7 +1420,7 @@ def _guard(play: Play, scene: SceneList) -> None:
         sides = scene.family(held) | scene.family(other)
         met = any(id(b) not in up and not _never_edits(b) and
                   any(sides & scene.family(h) for h in b._handles() if h is not None) for b in anims)
-        if met or not _EXACT_ALIGNMENT:
+        if met or not _EXACT_ALIGNMENT or id(play) in getattr(scene, "_open", ()):
             sides_ = [held] if _EXACT_ALIGNMENT and type(a) in _holds() else [held, other]
             marks = [(x, {"fact": "unknown"}) for f in sides_ for x in scene.get_family(f)]
         else:
@@ -1535,6 +1538,7 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
     # (a replay) see what earlier ones marked
     scene._pads, scene._reversed = getattr(scene, "_pads", {}), getattr(scene, "_reversed", {})
+    scene._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
     if not order.events:
         return []
     check = check_order and order.concurrent
@@ -1559,6 +1563,15 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     if check:
         _check_order(order, scene, per_event, entries, foreground, name, present)
     return results
+
+
+def _under_par(node, under: bool = False) -> set:
+    """The ids of the plays of the tree `node` that have a `Par` above them."""
+    if isinstance(node, Play):
+        return {id(node)} if under else set()
+    if isinstance(node, (Seq, Par)):
+        return set().union(*(_under_par(c, under or isinstance(node, Par)) for c in node.children))
+    return set()
 
 
 def _play_of(order: _Order, construct):

@@ -2178,7 +2178,15 @@ def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
         s.to_wire()
 
 
-@pytest.mark.parametrize("name", ["gen0183", "own0311", "gen0362"])
+# Scenes an alignment under a Parallel stops (`scenelist._guard`: a play with a `Par` above it records at
+# family level): the price C3 rules on, not a named limit. Each built at 1e3c4e22 and matched the pinned
+# Manim's lists there (gen0183 up to Manim's raise, where the model raises too).
+PARALLEL_PRICE = {"gen0183", "gen0286", "gen0478"}
+_UNDER_PARALLEL = pytest.mark.xfail(strict=True, raises=O.ModelStopped, reason=(
+    "padding guard: an alignment under a Parallel records at family level (PARALLEL_PRICE)"))
+
+
+@pytest.mark.parametrize("name", [pytest.param("gen0183", marks=_UNDER_PARALLEL), "own0311", "gen0362"])
 def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
     """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
     each with its defaults, inside a Parallel as recorded: the windows order them (the
@@ -3433,7 +3441,11 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
           f"{refused_fades} refused; {len(blocked)} remedied scenes met another refusal of the SDK")
     assert judged >= 500 and refused_fades >= 25
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
+        if name in PARALLEL_PRICE:
+            assert getattr(e, "guard", None) == "padding" and _MET in str(e), f"{name}: {e!r}"
+            continue
         assert name in BLOCKED and BLOCKED[name] in str(e), f"{name}: the remedied scene does not build: {e!r}"
+    assert PARALLEL_PRICE <= set(blocked), f"no longer stopped: {PARALLEL_PRICE - set(blocked)}"
     assert set(BLOCKED) <= set(blocked), f"no longer blocked: {set(BLOCKED) - set(blocked)}"
 
 
