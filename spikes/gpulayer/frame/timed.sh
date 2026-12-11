@@ -38,7 +38,7 @@ for s in ${scales//,/ }; do
   # Packs that fit: at 4K a slot holds Y5 (133 MB) and the frame, so the multi-worker rows pack fewer frames.
   if [ "$s" = 1 ]; then P=8; else P=2; fi
   today=(--path layer --threads 1 --pack 1 --serialize --wait frame --upload copy --binding groups --target texture)
-  allon=(--path layer --threads 0 --pool 1 --pack "$P" --wait none --upload direct --binding root --target buffer-readback)
+  allon=(--path layer --threads 0 --pool 1 --pack "$P" --depth 1 --wait none --upload direct --binding root --target buffer-readback)
   if has A; then
     row "s$s.1.prod" "${C[@]}" --path prod --depth 3 --pool 0
     if [ "$dry" = 0 ]; then
