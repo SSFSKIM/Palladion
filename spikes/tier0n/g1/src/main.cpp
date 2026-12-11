@@ -149,7 +149,7 @@ std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend, con
                                                  const tier0n::gpu::Options& o) {
   if (backend == "vulkan") return tier0n::gpu::vulkan(o);
   if (backend == "metal") {
-#if defined(TIER0N_HAVE_METAL)
+#if defined(__APPLE__)
     if (rule != "fxp") throw std::runtime_error("--backend metal needs --rule fxp (Metal has no binary64)");
     return tier0n::gpu::metal(o);
 #else
