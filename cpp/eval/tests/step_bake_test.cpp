@@ -1027,7 +1027,7 @@ TEST(StepBake, ProgressIsOneAtTheLastSampleOnly) {
 }
 
 // Manim 0.20.1's run of one dt updater across play 0.5 s, wait 0.5 s, play 0.5 s at 30 fps
-// (~/.local/share/palladion-c3/v1/frameclock/runs/clock.py, its output clock.out): the
+// (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/clock.py, its output clock.out): the
 // accumulated dt at each frame written, as printed there (rounded to 12 decimals). A child's
 // first frame steps by 0, every later frame by 1/30, so frame k of child i holds (k - i)/30.
 TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
