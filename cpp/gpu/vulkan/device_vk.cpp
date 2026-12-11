@@ -1,0 +1,1757 @@
+// The Vulkan backend of the GPU layer (gpu.h): Vulkan 1.3 or later with the vulkan_core feature list below, on the L4,
+// on KosmicKrisp (the Vulkan-on-Metal pre-flight) and on a CPU driver. Written from vulkan_core.h of the locked Vulkan
+// SDK (1.4.363, VK_HEADER_VERSION 363); each API fact this file rests on is cited at its use.
+//
+// How the layer's nouns meet Vulkan:
+//  * Memory. Every allocation is one VkBuffer over one VkDeviceMemory, created with VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS
+//    _BIT and memory allocated with VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT (VkMemoryAllocateFlagsInfo), so its address is
+//    vkGetBufferDeviceAddress (VkBufferDeviceAddressInfo) and an allocation's (buffer, offset) gives address + offset.
+//    Memory type by kind: frame scratch, resident ranges and products prefer device-local memory the host can map (the
+//    L4's resizable BAR covers its whole device memory; unified drivers map all of it), stream memory the same, readback
+//    memory host-visible, host-coherent and preferably cached (HOST_COHERENT: no flush or invalidate; the checker's V7
+//    takes it as given), staging host-visible and coherent. Freed allocations are kept by kind and size and given to the
+//    next request of the same (a frame's memory recycled, which the battery's recycled-memory case needs to meet).
+//  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
+//    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
+//    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
+//    (vkBindImageMemory at an offset; size and alignment from vkGetDeviceImageMemoryRequirements, core in 1.3 through
+//    maintenance4). A texture's handle (the DescriptorHandle<T> value) is its slot in the global table: set 0, binding
+//    0 samplers, binding 2 one VK_EXT_mutable_descriptor_type binding of {sampled image, storage image} (where Slang
+//    2026.23.1 puts its DescriptorHandle heaps, tools/shaders' gpu mode), update-after-bind, partially bound, updatable
+//    while unused and pending. A texture has a sampled slot and, when it is storage, a storage slot. Slot 0 is never
+//    written: a handle of 0 is none.
+//  * Binding. One pipeline layout for every pipeline: the table's set and one push-constant range of 128 bytes for every
+//    stage (gpu.h, kPushBytes: Vulkan's guaranteed maxPushConstantsSize).
+//  * Recording. A list is one primary command buffer from a command pool of its own (pools are externally synchronised;
+//    a list is recorded by one thread), recycled after its submission completed. A dependency is one vkCmdPipelineBarrier2
+//    with one VkMemoryBarrier2, recorded before the pass it guards and outside any render pass instance. A render pass is
+//    one dynamic rendering instance (vkCmdBeginRendering) over the whole of its targets' level and layer, its area a
+//    scissor (a target Write clears or discards the whole level and layer: NX4). The viewport has a negative height, so
+//    that clip space has y up as on Metal and pixel rows match.
+//  * Submission. One vkQueueSubmit2 a submission, under the core's lock: the head (image layouts, then the upload batch),
+//    then per segment its lists and its end (the host dependency for its Readback slots), and a signal of the
+//    completion timeline semaphore with the serial. A completion thread waits on the timeline and reports each serial in
+//    order; a lost device fails every outstanding submission (core Vulkan has no narrower report).
+//  * Validation (DeviceOptions::validation): VK_LAYER_KHRONOS_validation with synchronisation validation and its
+//    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
+//    against what is in scope (Core::raise).
+#include "../src/backends.h"
+#include "../src/watchdog.h"
+
+#include <vulkan/vulkan.h>
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace palladion::gpu::detail {
+namespace {
+
+constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The vulkan_core feature list (NX8, residue 13). `core`: in the class, so required to open and enabled on every device
+// of it; the rest are read into the capability manifest only.
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct Feats {
+    VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mut{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT};
+    VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR uni{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR};
+    void chain(bool mutExt, bool uniExt) {
+        f2.pNext = &f11;
+        f11.pNext = &f12;
+        f12.pNext = &f13;
+        void** tail = &f13.pNext;
+        if (mutExt) *tail = &mut, tail = &mut.pNext;
+        if (uniExt) *tail = &uni, tail = &uni.pNext;
+        *tail = nullptr;
+    }
+};
+
+struct Feature {
+    const char* name;
+    VkBool32* (*at)(Feats&);
+    bool core;
+};
+#define PLD_F(part, field, core) {#field, [](Feats& f) -> VkBool32* { return &f.part.field; }, core}
+#define PLD_F0(field, core) {#field, [](Feats& f) -> VkBool32* { return &f.f2.features.field; }, core}
+const Feature kFeatures[] = {
+    // What the layer itself needs: pointers, the table, timelines, synchronization2 and dynamic rendering.
+    PLD_F(f12, bufferDeviceAddress, true),
+    PLD_F(f12, timelineSemaphore, true),
+    PLD_F(f13, synchronization2, true),
+    PLD_F(f13, dynamicRendering, true),
+    PLD_F(f13, maintenance4, true),
+    PLD_F(f12, descriptorIndexing, true),
+    PLD_F(f12, runtimeDescriptorArray, true),
+    PLD_F(f12, descriptorBindingPartiallyBound, true),
+    PLD_F(f12, descriptorBindingSampledImageUpdateAfterBind, true),
+    PLD_F(f12, descriptorBindingStorageImageUpdateAfterBind, true),
+    PLD_F(f12, descriptorBindingUpdateUnusedWhilePending, true),
+    PLD_F(f12, shaderSampledImageArrayNonUniformIndexing, true),
+    PLD_F(f12, shaderStorageImageArrayNonUniformIndexing, true),
+    PLD_F(f12, scalarBlockLayout, true),
+    PLD_F0(shaderStorageImageReadWithoutFormat, true),
+    PLD_F0(shaderStorageImageWriteWithoutFormat, true),
+    PLD_F0(shaderInt64, true),
+    PLD_F0(fragmentStoresAndAtomics, true),
+    PLD_F(mut, mutableDescriptorType, true),
+    // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
+    PLD_F0(vertexPipelineStoresAndAtomics, false),
+    PLD_F0(independentBlend, false),
+    PLD_F0(sampleRateShading, false),
+    PLD_F0(multiDrawIndirect, false),
+    PLD_F0(drawIndirectFirstInstance, false),
+    PLD_F0(shaderInt16, false),
+    PLD_F0(shaderFloat64, false),
+    PLD_F0(imageCubeArray, false),
+    PLD_F0(depthClamp, false),
+    PLD_F0(samplerAnisotropy, false),
+    PLD_F(f11, shaderDrawParameters, false),
+    PLD_F(f11, storageBuffer16BitAccess, false),
+    PLD_F(f12, storageBuffer8BitAccess, false),
+    PLD_F(f12, shaderInt8, false),
+    PLD_F(f12, shaderFloat16, false),
+    PLD_F(f12, vulkanMemoryModel, false),
+    PLD_F(f12, vulkanMemoryModelDeviceScope, false),
+    PLD_F(f12, drawIndirectCount, false),
+    PLD_F(f12, hostQueryReset, false),
+    PLD_F(f12, shaderOutputLayer, false),
+    PLD_F(f12, samplerFilterMinmax, false),
+    PLD_F(f13, subgroupSizeControl, false),
+    PLD_F(f13, computeFullSubgroups, false),
+    PLD_F(f13, shaderDemoteToHelperInvocation, false),
+    PLD_F(f13, shaderIntegerDotProduct, false),
+};
+#undef PLD_F
+#undef PLD_F0
+
+VkFormat toVk(Format f) {
+    switch (f) {
+        case Format::R8Unorm: return VK_FORMAT_R8_UNORM;
+        case Format::RG8Unorm: return VK_FORMAT_R8G8_UNORM;
+        case Format::RGBA8Unorm: return VK_FORMAT_R8G8B8A8_UNORM;
+        case Format::BGRA8Unorm: return VK_FORMAT_B8G8R8A8_UNORM;
+        case Format::R16Unorm: return VK_FORMAT_R16_UNORM;
+        case Format::RG16Unorm: return VK_FORMAT_R16G16_UNORM;
+        case Format::R16Float: return VK_FORMAT_R16_SFLOAT;
+        case Format::RG16Float: return VK_FORMAT_R16G16_SFLOAT;
+        case Format::RGBA16Float: return VK_FORMAT_R16G16B16A16_SFLOAT;
+        case Format::R32Uint: return VK_FORMAT_R32_UINT;
+        case Format::R32Float: return VK_FORMAT_R32_SFLOAT;
+        case Format::RG32Float: return VK_FORMAT_R32G32_SFLOAT;
+        case Format::RGBA32Float: return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case Format::Depth32Float: return VK_FORMAT_D32_SFLOAT;
+        case Format::Undefined: break;
+    }
+    return VK_FORMAT_UNDEFINED;
+}
+bool isDepth(Format f) { return f == Format::Depth32Float; }
+bool isUint(Format f) { return f == Format::R32Uint; }
+
+VkImageUsageFlags imageUsage(const TextureDesc& d) {
+    VkImageUsageFlags u = 0;
+    if (d.usage & kTexSampled) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (d.usage & kTexStorage) u |= VK_IMAGE_USAGE_STORAGE_BIT;
+    if (d.usage & kTexColorTarget) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (d.usage & kTexDepthTarget) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (d.usage & kTexCopySrc) u |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (d.usage & kTexCopyDst) u |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    // A transient texture lives within one pass; on vulkan_core it is ordinary memory (NX4's table of cases), and the
+    // poison mode may clear it, which needs no transfer usage (a load-op clear).
+    return u ? u : VK_IMAGE_USAGE_SAMPLED_BIT;
+}
+
+VkImageCreateInfo imageInfo(const TextureDesc& d) {
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = toVk(d.format);
+    ci.extent = {std::max(1u, d.width), std::max(1u, d.height), 1};
+    ci.mipLevels = std::max(1u, d.levels);
+    ci.arrayLayers = std::max(1u, d.layers);
+    ci.samples = VkSampleCountFlagBits(std::max(1u, d.samples));
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = imageUsage(d);
+    ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    return ci;
+}
+
+VkImageAspectFlags aspectOf(Format f) { return isDepth(f) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT; }
+
+// The layer's stages and access types (derive.h) as synchronization2's (vulkan_core.h: VkPipelineStageFlagBits2,
+// VkAccessFlagBits2). A copy runs at COPY and a fill (vkCmdFillBuffer) at CLEAR, so the layer's copy stage is both;
+// indirect arguments are DRAW_INDIRECT with INDIRECT_COMMAND_READ; a shader read names sampled and storage reads.
+VkPipelineStageFlags2 vkStages(uint32_t s) {
+    VkPipelineStageFlags2 v = 0;
+    if (s & kStageCompute) v |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    if (s & kStageVertex) v |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    if (s & kStageFragment) v |= VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    if (s & kStageColorTarget) v |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (s & kStageDepthTarget) v |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+    if (s & kStageCopy) v |= VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT;
+    if (s & kStageIndirect) v |= VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+    if (s & kStageHost) v |= VK_PIPELINE_STAGE_2_HOST_BIT;
+    return v;
+}
+VkAccessFlags2 vkAccess(uint32_t a) {
+    VkAccessFlags2 v = 0;
+    if (a & kAccShaderRead) v |= VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    if (a & kAccShaderWrite) v |= VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    if (a & kAccColorRead) v |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+    if (a & kAccColorWrite) v |= VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    if (a & kAccDepthRead) v |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+    if (a & kAccDepthWrite) v |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    if (a & kAccCopyRead) v |= VK_ACCESS_2_TRANSFER_READ_BIT;
+    if (a & kAccCopyWrite) v |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (a & kAccIndirectRead) v |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+    if (a & kAccHostRead) v |= VK_ACCESS_2_HOST_READ_BIT;
+    return v;
+}
+// Every access a stage mask can make, so that no access bit names a stage the mask lacks (VUID-VkMemoryBarrier2-*).
+VkAccessFlags2 accessesOf(uint32_t stages, VkAccessFlags2 want) {
+    VkAccessFlags2 ok = 0;
+    if (stages & (kStageCompute | kStageVertex | kStageFragment))
+        ok |= VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    if (stages & kStageColorTarget) ok |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    if (stages & kStageDepthTarget)
+        ok |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    if (stages & kStageCopy) ok |= VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (stages & kStageIndirect) ok |= VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+    if (stages & kStageHost) ok |= VK_ACCESS_2_HOST_READ_BIT;
+    return want & ok;
+}
+
+// A poison clear (DeviceOptions::poison): the 32-bit pattern as the attachment's clear value.
+VkClearValue poisonClear(Format f, uint32_t pattern) {
+    VkClearValue c{};
+    if (isDepth(f)) {
+        // A depth in [0, 1] that differs between two patterns.
+        c.depthStencil.depth = float(pattern & 0xFFFFu) / 65535.0f;
+        return c;
+    }
+    if (isUint(f)) {
+        for (auto& x : c.color.uint32) x = pattern;
+        return c;
+    }
+    if (f == Format::R32Float || f == Format::RG32Float || f == Format::RGBA32Float) {
+        float v;
+        std::memcpy(&v, &pattern, 4);
+        if (v != v) v = 0.5f;  // not a NaN, which a clear may canonicalise
+        for (auto& x : c.color.float32) x = v;
+        return c;
+    }
+    for (int i = 0; i < 4; ++i) c.color.float32[i] = float((pattern >> (8 * i)) & 0xFFu) / 255.0f;
+    return c;
+}
+
+std::string jsonEscape(const std::string& s) {
+    std::string o;
+    for (char ch : s) {
+        if (ch == '"' || ch == '\\') o += '\\', o += ch;
+        else if (uint8_t(ch) < 0x20) o += ' ';
+        else o += ch;
+    }
+    return o;
+}
+
+// The drivers stay loaded between devices (cpp/rhi's driver pin, carried): an instance made once and never destroyed,
+// so that a device's destruction never unloads a driver another device of the process may open next.
+void pinDrivers(VkInstanceCreateFlags flags, const std::vector<const char*>& exts) {
+    static std::mutex m;
+    static VkInstance pin = VK_NULL_HANDLE;
+    std::lock_guard<std::mutex> lock(m);
+    if (pin) return;
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "palladion";
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ici.flags = flags;
+    ici.pApplicationInfo = &app;
+    ici.enabledExtensionCount = uint32_t(exts.size());
+    ici.ppEnabledExtensionNames = exts.data();
+    if (vkCreateInstance(&ici, nullptr, &pin) != VK_SUCCESS) pin = VK_NULL_HANDLE;
+}
+
+class VkBackend;
+
+struct VkBuf {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    void* map = nullptr;
+    uint64_t size = 0, address = 0;
+    MemKind kind = MemKind::Scratch;
+    bool images = false;  // an arena of MemKind::Textures: memory only
+};
+
+struct VkTex {
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory own = VK_NULL_HANDLE;  // a texture of its own memory
+    VkImageView view = VK_NULL_HANDLE;    // every level and layer
+    std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
+    uint32_t sampledSlot = 0, storageSlot = 0;
+    TextureDesc desc;
+};
+
+class VkPipe final : public Pipeline {
+public:
+    VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev)
+        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev) {}
+    ~VkPipe() override { vkDestroyPipeline(dev_, pipe, nullptr); }
+    const std::string& label() const override { return label_; }
+    const ShaderModule& module() const override { return *module_; }
+    std::shared_ptr<const ShaderModule> module_;
+    std::string label_;
+    VkPipeline pipe;
+    bool compute;
+    VkDevice dev_;
+};
+
+// A command pool with one primary command buffer and a small timestamp pool: a list's, or a submission's glue.
+struct CmdSet {
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    VkQueryPool queries = VK_NULL_HANDLE;
+};
+
+class VkList final : public NativeList {
+public:
+    VkList(VkBackend& b, const ListContext& ctx);
+    ~VkList() override;
+    void open(const PassOpen&) override;
+    void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
+    void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
+    void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void* native() override { return nativeOpen ? reinterpret_cast<void*>(set.cb) : nullptr; }
+    void close() override;
+    void end() override;
+
+    void barriers(std::span<const Command>);
+    void bind(VkPipe&, const void* push, uint32_t bytes);
+
+    VkBackend& b;
+    CmdSet set;
+    bool rendering = false, nativeOpen = false, ended = false;
+    bool tableBound[2] = {false, false};
+    VkPipeline bound = VK_NULL_HANDLE;
+    std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, query)
+    uint32_t queries = 0;
+};
+
+class VkBackend final : public BackendImpl {
+public:
+    ~VkBackend() override;
+    bool init(const DeviceOptions&, std::string* error);
+
+    DeviceFacts facts() const override { return facts_; }
+    bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
+    bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
+    void free(const Allocation&) override;
+    TextureFootprint footprint(const TextureDesc&) override;
+    uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    void unplaceTexture(uint64_t) override;
+    TableIndex tableEntry(const Allocation&) override;
+    void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
+    std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
+    void submit(const std::shared_ptr<const SubmissionRec>&) override;
+    void drain(Serial) override;
+    std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
+    std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
+    uint64_t textureHandle(uint64_t texture, bool storage) override;
+    uint64_t timestamp(Serial, uint32_t pass) override;
+    void shutdown() override;
+    bool armNext(Hook h) override {
+        std::lock_guard<std::mutex> l(m);
+        if (h == Hook::FailSubmission) armFail = true;
+        else if (h == Hook::LoseCompletionSignal) armLose = true;
+        else return false;
+        return true;
+    }
+    uint64_t fullBarriers() const override { return full.load(); }
+    uint64_t bufferAddress(uint64_t buffer) override {
+        VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        ai.buffer = reinterpret_cast<VkBuffer>(buffer);
+        return buffer ? vkGetBufferDeviceAddress(dev, &ai) : 0;
+    }
+    std::string manifest() const override { return manifest_; }
+    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    const void* nativeHandles() const override { return &handles_; }
+
+    // Shared with the lists.
+    VkTex* tex(uint64_t id) {
+        std::lock_guard<std::mutex> l(m);
+        auto it = textures.find(id);
+        return it == textures.end() ? nullptr : it->second.get();
+    }
+    VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
+    CmdSet takeSet();
+    void giveSet(CmdSet);
+    void recordBarrier(VkCommandBuffer, const Dep&);
+    // A validation message. One raised while the device opens, before the core exists, is counted against the first
+    // submission.
+    void message(const char* text) {
+        if (core) return core->raise(text);
+        std::lock_guard<std::mutex> l(m);
+        early.push_back(text);
+    }
+    std::vector<std::string> early;
+
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    VkDevice dev = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
+    uint32_t family = 0;
+    VkPhysicalDeviceProperties props{};
+    VkPhysicalDeviceMemoryProperties memProps{};
+    VkDescriptorSetLayout tableLayout = VK_NULL_HANDLE;
+    VkDescriptorPool tablePool = VK_NULL_HANDLE;
+    VkDescriptorSet tableSet = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipelineCache cache = VK_NULL_HANDLE;
+    VkSemaphore timeline = VK_NULL_HANDLE;
+    std::string cachePath;
+    std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
+    double tsPeriod = 1.0;
+    bool validation = false;
+
+private:
+    uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
+    bool makeBuffer(MemKind, uint64_t bytes, VkBuf& out);
+    void destroyBuffer(VkBuf&);
+    uint32_t takeSlot();
+    void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
+    bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
+    void destroyTexture(VkTex&);
+    void complete();  // the completion thread
+    void watch();     // the watchdog thread
+
+    DeviceFacts facts_;
+    std::string manifest_;
+    VulkanHandles handles_;
+    mutable std::mutex m;
+    uint64_t nextId = 0;
+    std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
+    std::multimap<std::pair<int, uint64_t>, VkBuf> spare;  // freed, by (kind, size): recycled
+    uint64_t spareBytes = 0;
+    std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id
+    // Images created since the last submission, with their aspect: moved to GENERAL at its head.
+    std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
+    uint32_t slotCap = 0, nextSlot = 1;
+    std::vector<uint32_t> freeSlots;
+    uint32_t imageTypeBits = ~0u;
+    std::vector<CmdSet> freeSets;
+    struct Flight {
+        Serial serial = 0;
+        std::shared_ptr<const SubmissionRec> rec;
+        std::vector<CmdSet> glue;
+        bool fail = false, lose = false;
+    };
+    std::deque<Flight> flights;
+    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    bool armFail = false, armLose = false;
+    Serial lastSubmitted = 0;
+    std::atomic<Serial> doneSerial{0};
+    std::condition_variable cv;
+    bool stopping = false;
+    std::thread completer, watchdog;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Validation messages
+// ---------------------------------------------------------------------------------------------------------------------
+
+VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
+                                         const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
+    if (!(sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) || !data || !data->pMessage) return VK_FALSE;
+    std::string text = "vulkan validation: ";
+    text += data->pMessage;
+    static_cast<VkBackend*>(user)->message(text.c_str());
+    return VK_FALSE;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Opening
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    uint32_t n = 0;
+    vkEnumerateInstanceLayerProperties(&n, nullptr);
+    std::vector<VkLayerProperties> layers(n);
+    vkEnumerateInstanceLayerProperties(&n, layers.data());
+    bool haveValidation = false;
+    for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
+    if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
+    validation = opt.validation;
+    vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> iexts(n);
+    vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
+    auto hasInstanceExt = [&](const char* e) {
+        for (auto& x : iexts)
+            if (std::strcmp(x.extensionName, e) == 0) return true;
+        return false;
+    };
+    std::vector<const char*> ilayers, iext, portability;
+    if (validation) {
+        ilayers.push_back("VK_LAYER_KHRONOS_validation");
+        iext.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);  // the layer's own: carries its settings (below)
+    }
+    const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    VkInstanceCreateFlags iflags = 0;
+    if (hasInstanceExt(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+        iext.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        portability.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        iflags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+    }
+    pinDrivers(iflags, portability);
+    VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.pApplicationName = "palladion";
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkValidationFeatureEnableEXT enables[] = {VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
+    VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+    vf.enabledValidationFeatureCount = 1;
+    vf.pEnabledValidationFeatures = enables;
+    // Synchronisation validation sees a shader's access through a classic descriptor only with its shader-access
+    // heuristic on (C1's ruling: on wherever synchronisation validation is), and its per-id message limit is off, so a
+    // run whose later reports were dropped cannot look clean.
+    const VkBool32 on = VK_TRUE, off = VK_FALSE;
+    const VkLayerSettingEXT settings[] = {
+        {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off}};
+    VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+    ls.settingCount = 2;
+    ls.pSettings = settings;
+    VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
+    mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
+    mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+    mi.pfnUserCallback = onMessage;
+    mi.pUserData = this;
+    if (validation) {
+        vf.pNext = &ls;
+        ls.pNext = debugUtils ? &mi : nullptr;
+    }
+    VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ici.flags = iflags;
+    ici.pApplicationInfo = &app;
+    ici.enabledLayerCount = uint32_t(ilayers.size());
+    ici.ppEnabledLayerNames = ilayers.data();
+    ici.enabledExtensionCount = uint32_t(iext.size());
+    ici.ppEnabledExtensionNames = iext.data();
+    ici.pNext = validation ? static_cast<void*>(&vf) : (debugUtils ? static_cast<void*>(&mi) : nullptr);
+    if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) return fail("no Vulkan instance");
+    if (debugUtils) {
+        auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
+        if (create) create(instance, &mi, nullptr, &messenger);
+    }
+
+    // The device: the adapter named, or the best of Vulkan 1.3 or later (a discrete GPU first). A CPU device is taken
+    // only by name (residue 15: the layer never falls to one).
+    vkEnumeratePhysicalDevices(instance, &n, nullptr);
+    std::vector<VkPhysicalDevice> devices(n);
+    vkEnumeratePhysicalDevices(instance, &n, devices.data());
+    int best = -1, bestScore = -1;
+    for (uint32_t i = 0; i < n; ++i) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(devices[i], &p);
+        int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
+                    : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2
+                    : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0
+                                                                  : 1;
+        if (p.apiVersion < VK_API_VERSION_1_3) score = -1;
+        if (!opt.adapter.empty()) score = std::strstr(p.deviceName, opt.adapter.c_str()) ? 1 : -1;
+        else if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) score = -1;
+        if (score > bestScore) bestScore = score, best = int(i);
+    }
+    if (best < 0)
+        return fail(opt.adapter.empty() ? "no Vulkan 1.3 GPU" : "no Vulkan 1.3 device named '" + opt.adapter + "'");
+    phys = devices[size_t(best)];
+
+    vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> dexts(n);
+    vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, dexts.data());
+    auto hasExt = [&](const char* e) {
+        for (auto& x : dexts)
+            if (std::strcmp(x.extensionName, e) == 0) return true;
+        return false;
+    };
+    const bool mutableExt = hasExt(VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME);
+    const bool unifiedExt = hasExt(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    const bool budgetExt = hasExt(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    const bool portabilitySubset = hasExt("VK_KHR_portability_subset");
+
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceVulkan11Properties p11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES};
+    VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
+    VkPhysicalDeviceVulkan13Properties p13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    props2.pNext = &driver;
+    driver.pNext = &p11;
+    p11.pNext = &p12;
+    p12.pNext = &p13;
+    vkGetPhysicalDeviceProperties2(phys, &props2);
+    props = props2.properties;
+    vkGetPhysicalDeviceMemoryProperties(phys, &memProps);
+
+    Feats have;
+    have.chain(mutableExt, unifiedExt);
+    vkGetPhysicalDeviceFeatures2(phys, &have.f2);
+    Feats want;
+    want.chain(mutableExt, unifiedExt && have.uni.unifiedImageLayouts);
+    std::string missing;
+    bool all = true;
+    for (const Feature& f : kFeatures) {
+        const bool present = (std::strcmp(f.name, "mutableDescriptorType") != 0 || mutableExt) && *f.at(have) == VK_TRUE;
+        if (f.core && !present) missing += std::string(missing.empty() ? "" : ", ") + f.name, all = false;
+        if (f.core) *f.at(want) = VK_TRUE;
+    }
+    if (unifiedExt && have.uni.unifiedImageLayouts) want.uni.unifiedImageLayouts = VK_TRUE;
+
+    // The queue: one family with graphics and compute (one queue in M2; the transfer queue is M4's).
+    vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> qf(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(phys, &n, qf.data());
+    family = n;
+    bool transferFamily = false;
+    for (uint32_t i = 0; i < n; ++i) {
+        if (family == n && (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) family = i;
+        if ((qf[i].queueFlags & VK_QUEUE_TRANSFER_BIT) && !(qf[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)))
+            transferFamily = true;
+    }
+    if (family == n) return fail(std::string("no graphics and compute queue on ") + props.deviceName);
+
+    // The facts (NX8), and the manifest.
+    DeviceFacts& F = facts_;
+    F.backend = Backend::Vulkan;
+    F.adapter = props.deviceName;
+    F.driver = std::string(driver.driverName) + " " + driver.driverInfo;
+    F.apiVersion = props.apiVersion;
+    F.vendorId = props.vendorID;
+    F.appleGpu = props.vendorID == kAppleVendorId;
+    F.requiredFeatures = all && mutableExt;
+    F.executor = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? Executor::Cpu
+                 : driver.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP ? Executor::Translated
+                                                                    : Executor::Hardware;
+    uint64_t localHeap = 0, mappedLocal = 0;
+    bool allLocal = true;
+    for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h) {
+        if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            localHeap = std::max<uint64_t>(localHeap, memProps.memoryHeaps[h].size);
+        else
+            allLocal = false;
+    }
+    for (uint32_t t = 0; t < memProps.memoryTypeCount; ++t) {
+        const auto fl = memProps.memoryTypes[t].propertyFlags;
+        if ((fl & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (fl & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+            mappedLocal = std::max<uint64_t>(mappedLocal, memProps.memoryHeaps[memProps.memoryTypes[t].heapIndex].size);
+    }
+    F.unifiedMemory = allLocal || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
+                      props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+    F.deviceLocalMapped = mappedLocal >= localHeap && localHeap > 0;
+    F.deviceLocalMappedBytes = mappedLocal;
+    F.transferQueue = transferFamily;
+    F.subgroupSize = p11.subgroupSize;
+    F.sampleCounts = 0;
+    for (uint32_t b = 0; b < 7; ++b)
+        if (props.limits.framebufferColorSampleCounts & (1u << b)) F.sampleCounts |= 1u << b;
+    F.encoderInterop = props.vendorID == 0x10DE && hasExt(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) ? kInteropNvenc : 0;
+    // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
+    F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
+    tsPeriod = props.limits.timestampPeriod;
+    F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
+    F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
+    for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
+    F.limits.timestampsPerSubmission = F.timestamps ? kQueriesPerList : 0;
+    F.limits.timestampsInFlight = F.timestamps ? 1024 : 0;
+    F.limits.memoryBudget = localHeap;
+    if (budgetExt) {
+        // VK_EXT_memory_budget: the device-local heap's budget, what the process may use of it now.
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT bp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 mp2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        mp2.pNext = &bp;
+        vkGetPhysicalDeviceMemoryProperties2(phys, &mp2);
+        uint64_t b = 0;
+        for (uint32_t h = 0; h < memProps.memoryHeapCount; ++h)
+            if (memProps.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) b = std::max<uint64_t>(b, bp.heapBudget[h]);
+        if (b) F.limits.memoryBudget = b;
+    }
+    {
+        std::ostringstream o;
+        o << "{\"backend\":\"vulkan\",\"adapter\":\"" << jsonEscape(F.adapter) << "\",\"driver\":\""
+          << jsonEscape(F.driver) << "\",\"api\":\"" << VK_API_VERSION_MAJOR(props.apiVersion) << "."
+          << VK_API_VERSION_MINOR(props.apiVersion) << "." << VK_API_VERSION_PATCH(props.apiVersion)
+          << "\",\"vendor\":" << props.vendorID << ",\"executor\":\""
+          << (F.executor == Executor::Cpu ? "cpu" : F.executor == Executor::Translated ? "translated" : "hardware")
+          << "\",\"features\":{";
+        bool first = true;
+        for (const Feature& f : kFeatures) {
+            const bool present = (std::strcmp(f.name, "mutableDescriptorType") != 0 || mutableExt) && *f.at(have) == VK_TRUE;
+            o << (first ? "" : ",") << "\"" << f.name << "\":" << (present ? "true" : "false");
+            first = false;
+        }
+        o << "},\"vulkan_core\":[";
+        first = true;
+        for (const Feature& f : kFeatures)
+            if (f.core) o << (first ? "" : ",") << "\"" << f.name << "\"", first = false;
+        o << "],\"extensions\":{";
+        const char* exts[] = {VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME,
+                              VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME,
+                              VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
+                              "VK_EXT_descriptor_heap", "VK_KHR_portability_subset"};
+        first = true;
+        for (const char* e : exts) o << (first ? "" : ",") << "\"" << e << "\":" << (hasExt(e) ? "true" : "false"), first = false;
+        o << "},\"limits\":{\"maxPushConstantsSize\":" << props.limits.maxPushConstantsSize
+          << ",\"subgroupSize\":" << p11.subgroupSize << ",\"maxMemoryAllocationSize\":" << p11.maxMemoryAllocationSize
+          << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"timestampPeriod\":" << props.limits.timestampPeriod
+          << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
+          << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
+          << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
+          << "\",\"missing\":\"" << missing << "\"}";
+        manifest_ = o.str();
+    }
+    if (!F.requiredFeatures)
+        return fail(std::string(props.deviceName) + " lacks vulkan_core feature(s): " +
+                    (missing.empty() ? std::string("mutableDescriptorType (VK_EXT_mutable_descriptor_type)") : missing));
+
+    std::vector<const char*> dext = {VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME};
+    if (portabilitySubset) dext.push_back("VK_KHR_portability_subset");
+    if (budgetExt) dext.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (want.uni.unifiedImageLayouts) dext.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = family;
+    qci.queueCount = 1;
+    qci.pQueuePriorities = &priority;
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.pNext = &want.f2;
+    dci.queueCreateInfoCount = 1;
+    dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = uint32_t(dext.size());
+    dci.ppEnabledExtensionNames = dext.data();
+    if (const VkResult r = vkCreateDevice(phys, &dci, nullptr, &dev); r != VK_SUCCESS)
+        return fail("vkCreateDevice failed (" + std::to_string(int(r)) + ")");
+    vkGetDeviceQueue(dev, family, 0, &queue);
+    handles_ = {instance, phys, dev, family};
+
+    // The global table (set 0: samplers at binding 0, the mutable image binding at 2).
+    slotCap = std::min<uint32_t>({65536u, p12.maxDescriptorSetUpdateAfterBindSampledImages,
+                                  p12.maxDescriptorSetUpdateAfterBindStorageImages,
+                                  p12.maxPerStageDescriptorUpdateAfterBindSampledImages,
+                                  p12.maxPerStageDescriptorUpdateAfterBindStorageImages,
+                                  p12.maxPerStageUpdateAfterBindResources / 2});
+    uint32_t samplerCap = std::min<uint32_t>({256u, p12.maxDescriptorSetUpdateAfterBindSamplers,
+                                              p12.maxPerStageDescriptorUpdateAfterBindSamplers});
+    static const VkDescriptorType kMutableTypes[] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    const VkMutableDescriptorTypeListEXT lists[2] = {{0, nullptr}, {2, kMutableTypes}};
+    VkMutableDescriptorTypeCreateInfoEXT mutInfo{VK_STRUCTURE_TYPE_MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT};
+    mutInfo.mutableDescriptorTypeListCount = 2;
+    mutInfo.pMutableDescriptorTypeLists = lists;
+    const VkDescriptorBindingFlags bflag = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
+                                           VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                           VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT;
+    const VkDescriptorBindingFlags flags[2] = {bflag, bflag};
+    VkDescriptorSetLayoutBindingFlagsCreateInfo bf{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
+    bf.pNext = &mutInfo;
+    bf.bindingCount = 2;
+    bf.pBindingFlags = flags;
+    VkDescriptorSetLayoutBinding b[2] = {};
+    b[0].binding = 0;
+    b[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    b[0].stageFlags = VK_SHADER_STAGE_ALL;
+    b[1].binding = 2;
+    b[1].descriptorType = VK_DESCRIPTOR_TYPE_MUTABLE_EXT;
+    b[1].stageFlags = VK_SHADER_STAGE_ALL;
+    VkDescriptorSetLayoutCreateInfo lci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    lci.pNext = &bf;
+    lci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    lci.bindingCount = 2;
+    lci.pBindings = b;
+    for (;;) {
+        b[0].descriptorCount = samplerCap;
+        b[1].descriptorCount = slotCap;
+        VkDescriptorSetLayoutSupport support{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_SUPPORT};
+        vkGetDescriptorSetLayoutSupport(dev, &lci, &support);
+        if (support.supported) break;
+        if (slotCap <= 1024) return fail(std::string(props.deviceName) + " refuses the global table");
+        slotCap /= 2;
+    }
+    if (vkCreateDescriptorSetLayout(dev, &lci, nullptr, &tableLayout) != VK_SUCCESS) return fail("no table layout");
+    const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_SAMPLER, samplerCap}, {VK_DESCRIPTOR_TYPE_MUTABLE_EXT, slotCap}};
+    VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpi.pNext = &mutInfo;  // pool size i takes list i: none for the samplers, {sampled, storage} for the images
+    dpi.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+    dpi.maxSets = 1;
+    dpi.poolSizeCount = 2;
+    dpi.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(dev, &dpi, nullptr, &tablePool) != VK_SUCCESS) return fail("no table pool");
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    ai.descriptorPool = tablePool;
+    ai.descriptorSetCount = 1;
+    ai.pSetLayouts = &tableLayout;
+    if (vkAllocateDescriptorSets(dev, &ai, &tableSet) != VK_SUCCESS) return fail("no table set");
+    const VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, kPushBytes};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &tableLayout;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &range;
+    if (vkCreatePipelineLayout(dev, &pli, nullptr, &layout) != VK_SUCCESS) return fail("no pipeline layout");
+
+    // The memory types an optimal image of the layer's formats may take (a frame's texture arena is one of them).
+    for (Format f : {Format::R8Unorm, Format::RG8Unorm, Format::RGBA8Unorm, Format::RGBA16Float, Format::R32Uint,
+                     Format::R32Float, Format::RGBA32Float, Format::Depth32Float}) {
+        TextureDesc d;
+        d.format = f, d.width = d.height = 64;
+        d.usage = isDepth(f) ? kTexDepthTarget | kTexSampled | kTexCopySrc
+                             : kTexSampled | kTexColorTarget | kTexCopySrc | kTexCopyDst |
+                                   (f == Format::R8Unorm || f == Format::RG8Unorm ? 0 : kTexStorage);
+        const VkImageCreateInfo ci = imageInfo(d);
+        VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
+        q.pCreateInfo = &ci;
+        VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+        vkGetDeviceImageMemoryRequirements(dev, &q, &r);
+        imageTypeBits &= r.memoryRequirements.memoryTypeBits;
+    }
+    if (!imageTypeBits) return fail("no memory type holds every texture format");
+
+    // The completion timeline (VkSemaphoreTypeCreateInfo, VK_SEMAPHORE_TYPE_TIMELINE).
+    VkSemaphoreTypeCreateInfo st{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    st.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    sci.pNext = &st;
+    if (vkCreateSemaphore(dev, &sci, nullptr, &timeline) != VK_SUCCESS) return fail("no timeline semaphore");
+
+    // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
+    VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    std::vector<char> blob;
+    if (!opt.pipelineCache.empty()) {
+        char uuid[33];
+        for (int i = 0; i < 16; ++i) std::snprintf(uuid + 2 * i, 3, "%02x", props.pipelineCacheUUID[i]);
+        cachePath = opt.pipelineCache + "/vulkan-" + std::to_string(props.vendorID) + "-" +
+                    std::to_string(props.deviceID) + "-" + uuid + ".bin";
+        std::ifstream in(cachePath, std::ios::binary);
+        blob.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        pci.initialDataSize = blob.size();
+        pci.pInitialData = blob.empty() ? nullptr : blob.data();
+    }
+    if (vkCreatePipelineCache(dev, &pci, nullptr, &cache) != VK_SUCCESS) {
+        pci.initialDataSize = 0, pci.pInitialData = nullptr;  // a stale or foreign file: start empty
+        vkCreatePipelineCache(dev, &pci, nullptr, &cache);
+    }
+
+    completer = std::thread([this] { complete(); });
+    watchdog = std::thread([this] { watch(); });
+    return true;
+}
+
+VkBackend::~VkBackend() {
+    shutdown();
+    if (!dev) {
+        if (messenger) {
+            auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+                vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
+            if (destroy) destroy(instance, messenger, nullptr);
+        }
+        if (instance) vkDestroyInstance(instance, nullptr);
+        return;
+    }
+    vkDeviceWaitIdle(dev);
+    if (cache && !cachePath.empty()) {
+        size_t size = 0;
+        vkGetPipelineCacheData(dev, cache, &size, nullptr);
+        std::vector<char> data(size);
+        if (size && vkGetPipelineCacheData(dev, cache, &size, data.data()) == VK_SUCCESS) {
+            // Written beside, then moved over the old file: a reader never sees half of one.
+            const std::string tmp = cachePath + ".tmp" + std::to_string(uint64_t(this));
+            std::ofstream(tmp, std::ios::binary).write(data.data(), std::streamsize(size));
+            if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
+        }
+    }
+    for (CmdSet& s : freeSets) {
+        if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
+        vkDestroyCommandPool(dev, s.pool, nullptr);
+    }
+    for (auto& [id, t] : textures) destroyTexture(*t);
+    for (auto& [id, b] : buffers) destroyBuffer(b);
+    for (auto& [k, b] : spare) destroyBuffer(b);
+    vkDestroyPipelineCache(dev, cache, nullptr);
+    vkDestroySemaphore(dev, timeline, nullptr);
+    vkDestroyPipelineLayout(dev, layout, nullptr);
+    vkDestroyDescriptorPool(dev, tablePool, nullptr);
+    vkDestroyDescriptorSetLayout(dev, tableLayout, nullptr);
+    vkDestroyDevice(dev, nullptr);
+    if (messenger) {
+        auto destroy = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
+            vkGetInstanceProcAddr(instance, "vkDestroyDebugUtilsMessengerEXT"));
+        if (destroy) destroy(instance, messenger, nullptr);
+    }
+    vkDestroyInstance(instance, nullptr);
+}
+
+void VkBackend::shutdown() {
+    {
+        std::unique_lock<std::mutex> l(m);
+        if (stopping) return;
+        // Every submission made finishes and is reported before the core's state goes.
+        cv.wait(l, [&] { return flights.empty(); });
+        stopping = true;
+    }
+    cv.notify_all();
+    if (completer.joinable()) completer.join();
+    if (watchdog.joinable()) watchdog.join();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memory
+// ---------------------------------------------------------------------------------------------------------------------
+
+uint32_t VkBackend::memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const {
+    for (VkMemoryPropertyFlags want : prefs)
+        for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i)
+            if ((bits & (1u << i)) && (memProps.memoryTypes[i].propertyFlags & want) == want) return i;
+    return ~0u;
+}
+
+bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
+    const uint64_t size = std::max<uint64_t>(bytes, 256);
+    out.kind = kind, out.size = size;
+    constexpr VkMemoryPropertyFlags L = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, V = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                    C = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, H = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    VkMemoryRequirements req;
+    if (kind == MemKind::Textures) {
+        out.images = true;
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = size;
+        mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
+        if (mai.memoryTypeIndex == ~0u) return false;
+        return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
+    }
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = size;
+    bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
+    vkGetBufferMemoryRequirements(dev, out.buffer, &req);
+    uint32_t type = ~0u;
+    switch (kind) {
+        case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
+        case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
+        case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
+        default: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+    }
+    if (type == ~0u) {
+        vkDestroyBuffer(dev, out.buffer, nullptr);
+        out.buffer = VK_NULL_HANDLE;
+        return false;
+    }
+    VkMemoryAllocateFlagsInfo fi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+    fi.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    mai.pNext = &fi;
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = type;
+    if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
+        vkDestroyBuffer(dev, out.buffer, nullptr);
+        out.buffer = VK_NULL_HANDLE;
+        return false;
+    }
+    vkBindBufferMemory(dev, out.buffer, out.memory, 0);
+    if (memProps.memoryTypes[type].propertyFlags & V) vkMapMemory(dev, out.memory, 0, VK_WHOLE_SIZE, 0, &out.map);
+    VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    ai.buffer = out.buffer;
+    out.address = vkGetBufferDeviceAddress(dev, &ai);
+    return true;
+}
+
+void VkBackend::destroyBuffer(VkBuf& b) {
+    if (b.map) vkUnmapMemory(dev, b.memory);
+    if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
+    if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
+    b = {};
+}
+
+bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
+    std::lock_guard<std::mutex> l(m);
+    VkBuf b;
+    const uint64_t size = std::max<uint64_t>(bytes, 256);
+    auto it = spare.find({int(kind), size});
+    if (it != spare.end()) {
+        b = it->second;
+        spareBytes -= size;
+        spare.erase(it);
+    } else if (!makeBuffer(kind, bytes, b)) {
+        return false;
+    }
+    out.id = ++nextId;
+    out.buffer = reinterpret_cast<uint64_t>(b.buffer);
+    out.address = b.address;
+    out.cpu = static_cast<std::byte*>(b.map);
+    out.bytes = bytes;
+    buffers[out.id] = b;
+    return true;
+}
+
+void VkBackend::free(const Allocation& a) {
+    std::lock_guard<std::mutex> l(m);
+    if (a.texture) {
+        auto t = textures.find(a.texture);
+        if (t != textures.end()) {
+            destroyTexture(*t->second);
+            textures.erase(t);
+        }
+        return;
+    }
+    auto it = buffers.find(a.id);
+    if (it == buffers.end()) return;
+    VkBuf b = it->second;
+    buffers.erase(it);
+    // Kept for the next request of its kind and size, up to a bound (the frame pool's own bound is M3's).
+    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
+    if (spareBytes + b.size <= kSpareBound) {
+        spareBytes += b.size;
+        spare.emplace(std::make_pair(int(b.kind), b.size), b);
+    } else {
+        destroyBuffer(b);
+    }
+}
+
+uint32_t VkBackend::takeSlot() {
+    if (!freeSlots.empty()) {
+        const uint32_t s = freeSlots.back();
+        freeSlots.pop_back();
+        return s;
+    }
+    return nextSlot < slotCap ? nextSlot++ : 0;
+}
+
+void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view) {
+    VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = tableSet;
+    w.dstBinding = 2;
+    w.dstArrayElement = slot;
+    w.descriptorCount = 1;
+    w.descriptorType = type;
+    w.pImageInfo = &ii;
+    vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
+}
+
+// Under `m`.
+bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
+    t.desc = d;
+    VkImageCreateInfo ci = imageInfo(d);
+    if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
+    if (mem) {
+        vkBindImageMemory(dev, t.image, mem, offset);
+    } else {
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(dev, t.image, &req);
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
+        if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
+            vkDestroyImage(dev, t.image, nullptr);
+            t.image = VK_NULL_HANDLE;
+            return false;
+        }
+        vkBindImageMemory(dev, t.image, t.own, 0);
+    }
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = t.image;
+    vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = ci.format;
+    vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
+    vkCreateImageView(dev, &vi, nullptr, &t.view);
+    if (d.usage & kTexSampled) {
+        t.sampledSlot = takeSlot();
+        if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+    }
+    if (d.usage & kTexStorage) {
+        t.storageSlot = takeSlot();
+        if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
+    }
+    pendingInit.push_back({t.image, aspectOf(d.format)});
+    return true;
+}
+
+// Under `m`. Only once nothing in flight uses it (the core's rule for freeing memory).
+void VkBackend::destroyTexture(VkTex& t) {
+    for (auto& [k, v] : t.attachViews) vkDestroyImageView(dev, v, nullptr);
+    if (t.view) vkDestroyImageView(dev, t.view, nullptr);
+    if (t.sampledSlot) freeSlots.push_back(t.sampledSlot);
+    if (t.storageSlot) freeSlots.push_back(t.storageSlot);
+    std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+    if (t.image) vkDestroyImage(dev, t.image, nullptr);
+    if (t.own) vkFreeMemory(dev, t.own, nullptr);
+    t = {};
+}
+
+TextureFootprint VkBackend::footprint(const TextureDesc& d) {
+    const VkImageCreateInfo ci = imageInfo(d);
+    VkDeviceImageMemoryRequirements q{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
+    q.pCreateInfo = &ci;
+    VkMemoryRequirements2 r{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+    vkGetDeviceImageMemoryRequirements(dev, &q, &r);
+    return {r.memoryRequirements.size, r.memoryRequirements.alignment};
+}
+
+uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+    std::lock_guard<std::mutex> l(m);
+    auto t = std::make_unique<VkTex>();
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    if (arena.id) {
+        auto it = buffers.find(arena.id);
+        if (it == buffers.end() || !it->second.images) return 0;
+        mem = it->second.memory;
+    }
+    if (!makeTexture(d, mem, offset, *t)) return 0;
+    const uint64_t id = ++nextId;
+    textures[id] = std::move(t);
+    return id;
+}
+
+void VkBackend::unplaceTexture(uint64_t id) {
+    std::lock_guard<std::mutex> l(m);
+    auto it = textures.find(id);
+    if (it == textures.end()) return;
+    destroyTexture(*it->second);
+    textures.erase(it);
+}
+
+bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
+    std::lock_guard<std::mutex> l(m);
+    auto t = std::make_unique<VkTex>();
+    if (!makeTexture(d, VK_NULL_HANDLE, 0, *t)) return false;
+    out.id = ++nextId;
+    out.texture = out.id;
+    out.buffer = reinterpret_cast<uint64_t>(t->image);
+    out.bytes = textureBytes(d);
+    textures[out.id] = std::move(t);
+    return true;
+}
+
+TableIndex VkBackend::tableEntry(const Allocation& a) {
+    // On Vulkan a table index is the descriptor index of the texture's sampled slot.
+    VkTex* t = tex(a.texture);
+    return t && t->sampledSlot ? t->sampledSlot : kNoTableIndex;
+}
+
+uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
+    // DescriptorHandle<T> is a uint2 whose .x indexes the heap (Slang 2026.23.1's SPIR-V).
+    VkTex* t = tex(texture);
+    if (!t) return 0;
+    return storage ? (t->storageSlot ? t->storageSlot : t->sampledSlot) : (t->sampledSlot ? t->sampledSlot : t->storageSlot);
+}
+
+VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
+    std::lock_guard<std::mutex> l(m);
+    auto& v = t.attachViews[{level, layer}];
+    if (!v) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = t.image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = toVk(t.desc.format);
+        vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
+        vkCreateImageView(dev, &vi, nullptr, &v);
+    }
+    return v;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pipelines
+// ---------------------------------------------------------------------------------------------------------------------
+
+VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
+    VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    ci.codeSize = m.spirv.size();
+    ci.pCode = reinterpret_cast<const uint32_t*>(m.spirv.data());
+    VkShaderModule s = VK_NULL_HANDLE;
+    if (m.spirv.empty() || vkCreateShaderModule(dev, &ci, nullptr, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    return s;
+}
+
+std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
+    const ShaderModule& m = *d.module;
+    if (std::none_of(m.entries.begin(), m.entries.end(),
+                     [&](const ShaderEntry& e) { return e.name == d.entry && e.stage == EntryStage::Compute; })) {
+        error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no compute entry '" + d.entry + "'";
+        return nullptr;
+    }
+    VkShaderModule sm = shaderModule(dev, m);
+    if (!sm) {
+        error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
+        return nullptr;
+    }
+    VkPipelineCreationFeedback fb{};
+    VkPipelineCreationFeedbackCreateInfo fci{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+    fci.pPipelineCreationFeedback = &fb;
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.pNext = &fci;
+    ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = sm;
+    ci.stage.pName = d.entry.c_str();
+    ci.layout = layout;
+    VkPipeline p = VK_NULL_HANDLE;
+    const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    vkDestroyShaderModule(dev, sm, nullptr);
+    if (r != VK_SUCCESS) {
+        error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
+        return nullptr;
+    }
+    if (!cachePath.empty())
+        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev);
+}
+
+std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d, std::string& error) {
+    const ShaderModule& m = *d.module;
+    auto has = [&](const std::string& n, EntryStage s) {
+        return std::any_of(m.entries.begin(), m.entries.end(), [&](const ShaderEntry& e) { return e.name == n && e.stage == s; });
+    };
+    if (!has(d.vertex, EntryStage::Vertex) || (!d.fragment.empty() && !has(d.fragment, EntryStage::Fragment))) {
+        error = "render pipeline '" + d.label + "': module '" + m.id + "' lacks its entry points";
+        return nullptr;
+    }
+    VkShaderModule sm = shaderModule(dev, m);
+    if (!sm) {
+        error = "render pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
+        return nullptr;
+    }
+    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                                 {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = sm;
+    stages[0].pName = d.vertex.c_str();
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = sm;
+    stages[1].pName = d.fragment.c_str();
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VkSampleCountFlagBits(std::max(1u, d.samples));
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    static const VkCompareOp cmp[] = {VK_COMPARE_OP_ALWAYS, VK_COMPARE_OP_LESS, VK_COMPARE_OP_LESS_OR_EQUAL,
+                                      VK_COMPARE_OP_GREATER, VK_COMPARE_OP_GREATER_OR_EQUAL, VK_COMPARE_OP_EQUAL};
+    ds.depthTestEnable = d.depth != Format::Undefined;
+    ds.depthWriteEnable = d.depthWrite;
+    ds.depthCompareOp = cmp[size_t(d.depthCompare)];
+    static const VkBlendFactor bfac[] = {VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_SRC_ALPHA,
+                                         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
+    std::vector<VkPipelineColorBlendAttachmentState> blends;
+    std::vector<VkFormat> formats;
+    for (const ColorTargetDesc& c : d.colors) {
+        VkPipelineColorBlendAttachmentState b{};
+        b.blendEnable = c.blend;
+        b.srcColorBlendFactor = b.srcAlphaBlendFactor = bfac[size_t(c.src)];
+        b.dstColorBlendFactor = b.dstAlphaBlendFactor = bfac[size_t(c.dst)];
+        b.colorBlendOp = b.alphaBlendOp = VK_BLEND_OP_ADD;
+        b.colorWriteMask = c.writeMask;
+        blends.push_back(b);
+        formats.push_back(toVk(c.format));
+    }
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = uint32_t(blends.size());
+    cb.pAttachments = blends.data();
+    const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dy.dynamicStateCount = 2;
+    dy.pDynamicStates = dyn;
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = uint32_t(formats.size());
+    ri.pColorAttachmentFormats = formats.data();
+    ri.depthAttachmentFormat = toVk(d.depth);
+    VkPipelineCreationFeedback fb{};
+    VkPipelineCreationFeedbackCreateInfo fci{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
+    fci.pPipelineCreationFeedback = &fb;
+    fci.pNext = &ri;
+    VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    ci.pNext = &fci;
+    ci.stageCount = d.fragment.empty() ? 1 : 2;
+    ci.pStages = stages;
+    ci.pVertexInputState = &vin;
+    ci.pInputAssemblyState = &ia;
+    ci.pViewportState = &vp;
+    ci.pRasterizationState = &rs;
+    ci.pMultisampleState = &ms;
+    ci.pDepthStencilState = &ds;
+    ci.pColorBlendState = &cb;
+    ci.pDynamicState = &dy;
+    ci.layout = layout;
+    VkPipeline p = VK_NULL_HANDLE;
+    const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    vkDestroyShaderModule(dev, sm, nullptr);
+    if (r != VK_SUCCESS) {
+        error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";
+        return nullptr;
+    }
+    if (!cachePath.empty())
+        ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
+    return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------------------------------------------------
+
+CmdSet VkBackend::takeSet() {
+    CmdSet s;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (!freeSets.empty()) {
+            s = freeSets.back();
+            freeSets.pop_back();
+        }
+    }
+    if (!s.pool) {
+        VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        pci.queueFamilyIndex = family;
+        vkCreateCommandPool(dev, &pci, nullptr, &s.pool);
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.commandPool = s.pool;
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        vkAllocateCommandBuffers(dev, &ai, &s.cb);
+    } else {
+        vkResetCommandPool(dev, s.pool, 0);
+    }
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(s.cb, &bi);
+    return s;
+}
+
+void VkBackend::giveSet(CmdSet s) {
+    if (!s.pool) return;
+    std::lock_guard<std::mutex> l(m);
+    freeSets.push_back(s);
+}
+
+void VkBackend::recordBarrier(VkCommandBuffer cb, const Dep& d) {
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    if (d == kFullDep) {
+        mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        full.fetch_add(1);
+    } else {
+        mb.srcStageMask = vkStages(d.srcStages);
+        mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
+        mb.dstStageMask = vkStages(d.dstStages);
+        mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
+        if (d.srcStages == kStagesAll && (d.dstStages & kStagesAll) == kStagesAll) full.fetch_add(1);
+        if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
+    }
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cb, &di);
+}
+
+VkList::VkList(VkBackend& backend, const ListContext&) : b(backend) { set = b.takeSet(); }
+
+VkList::~VkList() {
+    if (!ended) {
+        if (rendering) vkCmdEndRendering(set.cb);
+        vkEndCommandBuffer(set.cb);
+    }
+    b.giveSet(set);
+}
+
+void VkList::barriers(std::span<const Command> cmds) {
+    for (const Command& c : cmds)
+        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier.dep);
+}
+
+void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
+    const VkPipelineBindPoint bp = p.compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
+    if (!tableBound[p.compute ? 0 : 1]) {
+        vkCmdBindDescriptorSets(set.cb, bp, b.layout, 0, 1, &b.tableSet, 0, nullptr);
+        tableBound[p.compute ? 0 : 1] = true;
+    }
+    if (bound != p.pipe) {
+        vkCmdBindPipeline(set.cb, bp, p.pipe);
+        bound = p.pipe;
+    }
+    if (bytes) vkCmdPushConstants(set.cb, b.layout, VK_SHADER_STAGE_ALL, 0, bytes, push);
+}
+
+void VkList::open(const PassOpen& po) {
+    barriers(po.lowered);
+    VkCommandBuffer cb = set.cb;
+    switch (po.kind) {
+        case PassKind::Compute: break;
+        case PassKind::Native: nativeOpen = true; break;
+        case PassKind::Render: {
+            std::vector<VkRenderingAttachmentInfo> colors;
+            VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            bool hasDepth = false;
+            uint32_t w = 0, h = 0;
+            for (const AttachmentView& a : po.attachments) {
+                VkTex* t = b.tex(a.slot.texture);
+                if (!t) continue;
+                VkRenderingAttachmentInfo ai{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+                ai.imageView = b.attachView(*t, a.att.level, a.att.layer);
+                ai.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+                else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                else ai.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                ai.storeOp = a.att.store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                if (a.poisonClear) {
+                    ai.clearValue = poisonClear(t->desc.format, a.poisonPattern);
+                } else if (a.depth) {
+                    ai.clearValue.depthStencil.depth = a.att.clearDepth;
+                } else if (isUint(t->desc.format)) {
+                    for (int i = 0; i < 4; ++i) ai.clearValue.color.uint32[i] = uint32_t(a.att.clear[i]);
+                } else {
+                    for (int i = 0; i < 4; ++i) ai.clearValue.color.float32[i] = a.att.clear[i];
+                }
+                w = std::max(1u, t->desc.width >> a.att.level), h = std::max(1u, t->desc.height >> a.att.level);
+                if (a.depth) depth = ai, hasDepth = true;
+                else colors.push_back(ai);
+            }
+            // The whole level and layer: its load and store act on all of it (NX4); the area is a scissor.
+            VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            ri.renderArea = {{0, 0}, {w, h}};
+            ri.layerCount = 1;
+            ri.colorAttachmentCount = uint32_t(colors.size());
+            ri.pColorAttachments = colors.data();
+            ri.pDepthAttachment = hasDepth ? &depth : nullptr;
+            vkCmdBeginRendering(cb, &ri);
+            rendering = true;
+            const VkViewport vp{0, float(h), float(w), -float(h), 0.0f, 1.0f};  // clip-space y up, as on Metal
+            vkCmdSetViewport(cb, 0, 1, &vp);
+            VkRect2D sc{{0, 0}, {w, h}};
+            if (po.area.width) sc = {{int32_t(po.area.x), int32_t(po.area.y)}, {po.area.width, po.area.height}};
+            vkCmdSetScissor(cb, 0, 1, &sc);
+            bound = VK_NULL_HANDLE;
+            break;
+        }
+        case PassKind::Copy: {
+            const SlotView &s = po.src, &d = po.dst;
+            if (!s.isTexture() && !d.isTexture()) {
+                const VkBufferCopy r{s.offset + po.srcOffset, d.offset + po.dstOffset, po.size};
+                vkCmdCopyBuffer(cb, reinterpret_cast<VkBuffer>(s.buffer), reinterpret_cast<VkBuffer>(d.buffer), 1, &r);
+            } else {
+                const SlotView& tv = s.isTexture() ? s : d;
+                const SlotView& bv = s.isTexture() ? d : s;
+                VkTex* t = b.tex(tv.texture);
+                if (!t) break;
+                TextureDesc one = t->desc;
+                one.width = one.height = 1, one.levels = one.layers = one.samples = 1;
+                const uint64_t texel = textureBytes(one);
+                VkBufferImageCopy r{};
+                r.bufferOffset = bv.offset + (s.isTexture() ? po.dstOffset : po.srcOffset);
+                r.bufferRowLength = uint32_t(po.bytesPerRow / texel);
+                r.imageSubresource = {aspectOf(t->desc.format), po.level, 0, 1};
+                r.imageExtent = {std::max(1u, t->desc.width >> po.level), std::max(1u, t->desc.height >> po.level), 1};
+                if (s.isTexture())
+                    vkCmdCopyImageToBuffer(cb, t->image, VK_IMAGE_LAYOUT_GENERAL, reinterpret_cast<VkBuffer>(bv.buffer), 1, &r);
+                else
+                    vkCmdCopyBufferToImage(cb, reinterpret_cast<VkBuffer>(bv.buffer), t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            }
+            break;
+        }
+        case PassKind::Fill:
+            vkCmdFillBuffer(cb, reinterpret_cast<VkBuffer>(po.dst.buffer), po.dst.offset + po.dstOffset, po.size, po.value);
+            break;
+        case PassKind::HandOff: break;  // encoder surfaces are M5's: the timeline already orders an outside reader
+        case PassKind::Timestamp: {
+            if (!b.facts().timestamps || queries >= kQueriesPerList) break;
+            if (!set.queries) {
+                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                qi.queryCount = kQueriesPerList;
+                vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
+            }
+            if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
+            // A timestamp at ALL_COMMANDS is written once every command before it has completed (vkCmdWriteTimestamp2).
+            vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
+            timestamps.push_back({po.pass, queries++});
+            break;
+        }
+    }
+}
+
+void VkList::dispatch(Pipeline& p, const void* push, uint32_t bytes, uint32_t x, uint32_t y, uint32_t z) {
+    bind(static_cast<VkPipe&>(p), push, bytes);
+    vkCmdDispatch(set.cb, x, y, z);
+}
+void VkList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    bind(static_cast<VkPipe&>(p), push, bytes);
+    vkCmdDispatchIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset);
+}
+void VkList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
+    bind(static_cast<VkPipe&>(p), push, bytes);
+    vkCmdDraw(set.cb, vertices, instances, 0, 0);
+}
+void VkList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    bind(static_cast<VkPipe&>(p), push, bytes);
+    vkCmdDrawIndirect(set.cb, reinterpret_cast<VkBuffer>(a.buffer), a.offset + offset, 1, 16);
+}
+
+void VkList::close() {
+    if (rendering) vkCmdEndRendering(set.cb);
+    rendering = nativeOpen = false;
+    bound = VK_NULL_HANDLE;
+    tableBound[0] = tableBound[1] = false;  // a native pass may have bound its own sets
+}
+
+void VkList::end() {
+    if (rendering) close();
+    vkEndCommandBuffer(set.cb);
+    ended = true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Submission and completion
+// ---------------------------------------------------------------------------------------------------------------------
+
+void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
+    std::vector<std::string> before;
+    {
+        std::lock_guard<std::mutex> l(m);
+        before.swap(early);
+    }
+    for (const std::string& e : before) core->raise(e);
+    Flight f;
+    f.serial = rec->serial;
+    f.rec = rec;
+    std::vector<VkCommandBufferSubmitInfo> cbs;
+    auto add = [&](VkCommandBuffer cb) {
+        VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+        ci.commandBuffer = cb;
+        cbs.push_back(ci);
+    };
+    // The head: new images to GENERAL, then the upload batch and its dependency.
+    std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
+    {
+        std::lock_guard<std::mutex> l(m);
+        init.swap(pendingInit);
+    }
+    if (!init.empty() || !rec->head.empty()) {
+        CmdSet g = takeSet();
+        if (!init.empty()) {
+            std::vector<VkImageMemoryBarrier2> ib;
+            for (auto [img, aspect] : init) {
+                VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+                x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                x.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                x.image = img;
+                x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                ib.push_back(x);
+            }
+            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            di.imageMemoryBarrierCount = uint32_t(ib.size());
+            di.pImageMemoryBarriers = ib.data();
+            vkCmdPipelineBarrier2(g.cb, &di);
+        }
+        for (const Command& c : rec->head) {
+            if (c.kind == Command::Barrier) {
+                recordBarrier(g.cb, c.barrier.dep);
+            } else if (c.kind == Command::Upload) {
+                const UploadRec& u = rec->uploads[c.pass];
+                VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
+                if (u.texture) {
+                    VkTex* t = tex(u.target.texture);
+                    if (!t) continue;
+                    VkBufferImageCopy r{};
+                    r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
+                    r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
+                    vkCmdCopyBufferToImage(g.cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+                } else {
+                    const VkBufferCopy r{0, u.offset, u.bytes};
+                    vkCmdCopyBuffer(g.cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
+                }
+            }
+        }
+        vkEndCommandBuffer(g.cb);
+        add(g.cb);
+        f.glue.push_back(g);
+    }
+    for (const SegmentRec& s : rec->segments) {
+        for (const auto& n : s.native)
+            if (n) add(static_cast<VkList&>(*n).set.cb);
+        if (!s.end.empty()) {
+            CmdSet g = takeSet();
+            for (const Command& c : s.end)
+                if (c.kind == Command::Barrier) recordBarrier(g.cb, c.barrier.dep);
+            vkEndCommandBuffer(g.cb);
+            add(g.cb);
+            f.glue.push_back(g);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        f.fail = std::exchange(armFail, false);
+        f.lose = std::exchange(armLose, false);
+    }
+    VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    sig.semaphore = timeline;
+    sig.value = rec->serial;
+    sig.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.commandBufferInfoCount = uint32_t(cbs.size());
+    si.pCommandBufferInfos = cbs.data();
+    si.signalSemaphoreInfoCount = f.lose ? 0 : 1;  // testing: a lost completion signal (the watchdog's case)
+    si.pSignalSemaphoreInfos = &sig;
+    const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    if (r != VK_SUCCESS) {
+        core->raise("vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")");
+        if (r == VK_ERROR_DEVICE_LOST) f.fail = true;
+        if (!f.lose) {
+            // Nothing will signal it: the CPU does, so the completion thread reports it (failed).
+            VkSemaphoreSignalInfo ss{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+            ss.semaphore = timeline;
+            ss.value = rec->serial;
+            f.fail = true;
+            if (r != VK_ERROR_DEVICE_LOST) vkSignalSemaphore(dev, &ss);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        lastSubmitted = rec->serial;
+        flights.push_back(std::move(f));
+    }
+    cv.notify_all();
+}
+
+void VkBackend::drain(Serial serial) {
+    std::unique_lock<std::mutex> l(m);
+    cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
+}
+
+uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
+    std::lock_guard<std::mutex> l(m);
+    auto it = stampsDone.find({serial, pass});
+    return it == stampsDone.end() ? 0 : it->second;
+}
+
+void VkBackend::complete() {
+    for (;;) {
+        Flight* f = nullptr;
+        {
+            std::unique_lock<std::mutex> l(m);
+            cv.wait(l, [&] { return stopping || !flights.empty(); });
+            if (flights.empty()) return;
+            f = &flights.front();
+        }
+        const Serial serial = f->serial;
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1;
+        wi.pSemaphores = &timeline;
+        wi.pValues = &serial;
+        VkResult r;
+        do {
+            r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
+        } while (r == VK_TIMEOUT);
+        if (r == VK_ERROR_DEVICE_LOST) {
+            core->backendLost("the Vulkan device was lost (VK_ERROR_DEVICE_LOST)");
+            std::unique_lock<std::mutex> l(m);
+            // Every outstanding submission failed; the core has them all. Nothing more completes.
+            doneSerial = lastSubmitted;
+            for (Flight& x : flights)
+                for (CmdSet& g : x.glue) freeSets.push_back(g);
+            flights.clear();
+            cv.notify_all();
+            continue;
+        }
+        // Its timestamps (ns), read before the core reads them at delivery.
+        std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
+        if (facts_.timestamps)
+            for (const SegmentRec& s : f->rec->segments)
+                for (const auto& n : s.native) {
+                    if (!n) continue;
+                    auto& vl = static_cast<VkList&>(*n);
+                    for (auto [pass, q] : vl.timestamps) {
+                        uint64_t v = 0;
+                        if (vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
+                                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                            stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
+                    }
+                }
+        const bool failed = f->fail;
+        {
+            std::lock_guard<std::mutex> l(m);
+            for (auto& x : stamps) stampsDone.insert(x);
+            while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
+        }
+        uint64_t start = 0, end = 0;
+        for (auto& [k, v] : stamps) {
+            if (!start || v < start) start = v;
+            end = std::max(end, v);
+        }
+        core->backendFinished(serial, failed, failed ? "the device failed the submission (testing::failSubmission)" : "",
+                              start, end);
+        std::vector<CmdSet> glue;
+        std::shared_ptr<const SubmissionRec> keep;
+        {
+            std::lock_guard<std::mutex> l(m);
+            glue = std::move(flights.front().glue);
+            keep = std::move(flights.front().rec);
+            flights.pop_front();
+            doneSerial = serial;
+        }
+        for (CmdSet& g : glue) giveSet(g);
+        keep.reset();
+        cv.notify_all();
+    }
+}
+
+void VkBackend::watch() {
+    StallClock stall;
+    std::unique_lock<std::mutex> l(m);
+    while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
+        const Serial done = doneSerial.load(), sub = lastSubmitted;
+        if (stall.observe(done, done < sub, StallClock::Clock::now()))
+            stallAbort("[gpu][vulkan] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
+                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
+                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
+                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+    }
+}
+
+}  // namespace
+
+std::unique_ptr<BackendImpl> makeVulkanBackend(const DeviceOptions& opt, std::string* error) {
+    auto b = std::make_unique<VkBackend>();
+    if (!b->init(opt, error)) return nullptr;
+    return b;
+}
+
+}  // namespace palladion::gpu::detail

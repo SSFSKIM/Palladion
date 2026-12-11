@@ -1616,6 +1616,7 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
 }
 
 DeviceImpl::~DeviceImpl() {
+    backend_->shutdown();
     for (auto& [serial, a] : uploadsInFlight_)
         for (Upload& u : a) freeAlloc(u.staging);
     for (Upload& u : queuedUploads_) freeAlloc(u.staging);
@@ -2591,15 +2592,19 @@ void DeviceImpl::raise(const std::string& what) {
 
 }  // namespace
 
+std::string mutationRefusal(const DeviceOptions& options) {
+    if (options.mutation == Mutation::None) return {};
+    const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
+    if (v && std::string(v) == "1") return {};
+    return std::string("a device with the mutation '") + mutationName(options.mutation) +
+           "' is made only under PALLADION_GPU_MUTATIONS=1 (the battery's script)";
+}
+
 std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const DeviceOptions& options, std::string* error,
                                    std::optional<DeviceClass> forced) {
-    if (options.mutation != Mutation::None) {
-        const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
-        if (!v || std::string(v) != "1") {
-            if (error) *error = std::string("a device with the mutation '") + mutationName(options.mutation) +
-                                "' is made only under PALLADION_GPU_MUTATIONS=1 (the battery's script)";
-            return nullptr;
-        }
+    if (std::string why = mutationRefusal(options); !why.empty()) {
+        if (error) *error = why;
+        return nullptr;
     }
     DeviceFacts facts = backend->facts();
     const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
@@ -2611,5 +2616,6 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
 }
 
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
+BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 
 }  // namespace palladion::gpu::detail

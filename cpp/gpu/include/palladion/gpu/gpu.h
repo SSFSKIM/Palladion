@@ -114,6 +114,13 @@ struct DeviceOptions {
     BudgetLimits budgets;
     std::string pipelineCache;  // a directory for the pipeline cache by content hash; empty: none
     std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
+    // Which API: none given, Metal on macOS and Vulkan elsewhere (Vulkan on macOS is the KosmicKrisp pre-flight).
+    std::optional<Backend> backend;
+    // The backend's validation. Vulkan: the Khronos layer with synchronisation validation and its shader-access
+    // heuristic, each error counted (Completion::errors, errorCount). Metal reads its debug layer and shader validation
+    // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
+    // opens only with both on.
+    bool validation = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -175,6 +175,25 @@ public:
     virtual void releaseTableEntry(TableIndex) {}
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
+    // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
+    // into the core again.
+    virtual void shutdown() {}
+
+    // For the battery (palladion/gpu/testkit.h), not for rendering.
+    enum class Hook : uint8_t {
+        FailSubmission,        // the next submission is reported failed by the device (its verdict, counted)
+        LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
+        DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
+    };
+    virtual bool armNext(Hook) { return false; }
+    virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)
+    virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
+    virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
+    struct CacheStats {
+        uint64_t hits = 0, misses = 0;
+    };
+    virtual CacheStats cacheStats() const { return {}; }
+    virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
@@ -191,6 +210,10 @@ public:
 private:
     TableIndex tableNext_ = 0;
 };
+
+// Why a device with these options is not made before any backend opens (a mutation outside the battery's script), or
+// empty.
+std::string mutationRefusal(const DeviceOptions&);
 
 // The device made over a backend (the trace device's and, from M2, Metal's and Vulkan's), of the class its facts
 // report, or of `forced` (the trace device, whose test gives the class). Null, with `error`, for no class.
@@ -222,5 +245,7 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
+// The device's backend, for the battery's hooks.
+BackendImpl& backendOf(Device&);
 
 }  // namespace palladion::gpu::detail
