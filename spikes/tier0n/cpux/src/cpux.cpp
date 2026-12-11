@@ -346,6 +346,7 @@ struct Scratch {
   std::vector<EE> ee;
   std::vector<double> dummy;
   uint64_t lane_tests = 0, lane_wide = 0;  // this render's (Counts)
+  uint64_t mask_calls = 0, mask_edges = 0, mask_vecs = 0;
 };
 
 }  // namespace
@@ -892,6 +893,13 @@ struct Executor::Impl {
       } else {
         for (int k = 0; k < nt; ++k) test(*touching[k]);
       }
+#ifdef CPUX_PROF
+      {  // what the mask call works on: edges, and the 4-lane vectors their ranges cover
+        uint32_t dv = 0;
+        for (int q = 0; q < nle; ++q) dv |= ((2u << (le[q].kb >> 2)) - 1) & ~((1u << (le[q].ka >> 2)) - 1);
+        ++s.mask_calls, s.mask_edges += uint64_t(nle), s.mask_vecs += uint64_t(std::popcount(dv));
+      }
+#endif
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
       if (cx) {
         rec.push_back(uint32_t(M));
@@ -983,6 +991,13 @@ struct Executor::Impl {
         const bool all = F >= kLaneDecide;
         le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p->ka, p->kb, all ? 1 : 0};
       }
+#ifdef CPUX_PROF
+      {  // what the mask call works on: edges, and the 4-lane vectors their ranges cover
+        uint32_t dv = 0;
+        for (int q = 0; q < nle; ++q) dv |= ((2u << (le[q].kb >> 2)) - 1) & ~((1u << (le[q].ka >> 2)) - 1);
+        ++s.mask_calls, s.mask_edges += uint64_t(nle), s.mask_vecs += uint64_t(std::popcount(dv));
+      }
+#endif
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
       if (cx) {
         rec.push_back(uint32_t(M));
@@ -1453,13 +1468,16 @@ struct Executor::Impl {
       }
     busy_prev.resize(busy);
     for (size_t k = 0; k < busy; ++k) busy_prev[k] = uint32_t(order[k].second);
-    for (Scratch& sc : scratch) sc.lane_tests = sc.lane_wide = 0;
+    for (Scratch& sc : scratch) sc.lane_tests = sc.lane_wide = sc.mask_calls = sc.mask_edges = sc.mask_vecs = 0;
     pool.run(int(busy), [&](int k, int tid) {
       const int ti = order[size_t(k)].second;
       coverage(ti, TX, W, H, scratch[size_t(tid)], tiles[size_t(ti)]);
     });
     counts.lane_tests = counts.lane_wide = 0;
-    for (const Scratch& sc : scratch) counts.lane_tests += sc.lane_tests, counts.lane_wide += sc.lane_wide;
+    counts.mask_calls = counts.mask_edges = counts.mask_vecs = 0;
+    for (const Scratch& sc : scratch)
+      counts.lane_tests += sc.lane_tests, counts.lane_wide += sc.lane_wide, counts.mask_calls += sc.mask_calls,
+          counts.mask_edges += sc.mask_edges, counts.mask_vecs += sc.mask_vecs;
     const double t3 = now_ms();
 #ifdef CPUX_PROF
     for (int k = 0; k < kPSlots; ++k) {

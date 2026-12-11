@@ -62,6 +62,7 @@ struct Counts {  // per frame, for the notes
   // the mask pixels' side tests (an edge meeting a pixel, its samples tested), and those whose edge is too long for
   // the int32 lanes at this grid (dx or dy at 2^(30 - F) grid units or more: tested lane by lane in int64)
   uint64_t lane_tests = 0, lane_wide = 0;
+  uint64_t mask_calls = 0, mask_edges = 0, mask_vecs = 0;  // mask calls; their edges; the 4-lane vectors those cover
   uint64_t touched = 0, complex_px = 0, analytic = 0, masked = 0, record_words = 0;
 };
 

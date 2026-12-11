@@ -270,6 +270,12 @@ int cmd_time(const Opts& o) {
           ex.render(dl, pdl::background(f), nullptr);
           ex.emit(kept);
           for (auto& [k, v] : ex.stage_ms()) m["kept_" + k].push_back(v);
+          const cpux::Counts& cn = ex.counts();
+          m["mask_calls"].push_back(double(cn.mask_calls));
+          if (cn.mask_calls) {
+            m["mask_edges_avg"].push_back(double(cn.mask_edges) / double(cn.mask_calls));
+            m["mask_vecs_avg"].push_back(double(cn.mask_vecs) / double(cn.mask_calls));
+          }
         });
         if (arms.count("kept")) m["kept_MB"].push_back(double(kept.used) * 4e-6);
         run("kept8", [&] {
