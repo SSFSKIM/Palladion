@@ -429,6 +429,46 @@ def test_a_glyph_of_a_typeset_target_moved_while_the_play_runs_is_refused_and_be
         _scene(b[0].animate.shift(RIGHT), Transform(a, b), adds=[a]).to_wire()
 
 
+RAW = (r"a clip written on .* directly \(translation, at .*\), which no animation of the timeline records, so the "
+       r"timeline cannot order it against the play, changes its target .*\. Write that change as an animation the "
+       r"Sequential plays before the Transform\.$")
+
+
+def test_a_clip_written_on_the_target_directly_is_refused_and_as_an_animation_before_it_builds(built) -> None:
+    """The compile orders what an item writes; a clip the author wrote on the target's
+    node directly (the core's own tween) is in no item's record, so it may run while the
+    play does, and it is refused."""
+    from palladion import RIGHT, Circle, Square
+    from palladion.morph import Transform
+
+    a, b = Square(), Circle()
+    scene = _scene(Transform(a, b), adds=[a])
+    b.node.tween("translation", to=(1.0, 0.0, 0.0), during=scene.core.beat(1.0))
+    with pytest.raises(NotImplementedError, match=RAW):
+        scene.to_wire()
+    a, b = Square(), Circle()
+    built(b.animate.shift(RIGHT), Transform(a, b), adds=[a])
+
+
+def test_a_clip_written_on_a_result_directly_is_refused_and_animating_a_replacements_target_builds(built) -> None:
+    from palladion import RIGHT, Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.morph import Transform
+
+    for target in (Triangle, lambda: VGroup(Triangle(), Circle())):
+        a = Square()
+        t = Transform(a, target())
+        scene = _scene(t, adds=[a])
+        scene.to_wire()  # the results' nodes are made at the hand-over, and kept
+        t._nodes[-1].tween("translation", to=(1.0, 0.0, 0.0), during=scene.core.beat(1.0))
+        with pytest.raises(NotImplementedError, match=r"a clip written on .* directly \(translation\), which no "
+                                                      r"animation of the timeline records, changes a result of it, "
+                                                      r"which the morph writes\. Write ReplacementTransform\(a, b\) "
+                                                      r"and animate b, its target\.$"):
+            scene.to_wire()
+    a, b = Square(), Triangle()
+    built(ReplacementTransform(a, b), b.animate.shift(RIGHT), adds=[a])
+
+
 def test_a_target_that_follows_something_is_refused_and_placed_once_builds(built) -> None:
     from palladion import UP, Circle, Dot, Square
     from palladion.morph import Transform
@@ -614,3 +654,26 @@ def test_a_padded_target_member_whose_geometry_an_animation_changed_is_refused_a
             _scene(before(b), Transform(a, b), adds=[a]).to_wire()
         a, b = VGroup(Square(), Circle(), Triangle()), VGroup(Square(), Square(0.5), Square(0.3))
         built(before(b), Transform(a, b), adds=[a])
+
+
+@pytest.mark.parametrize("edit", ["trim_end", "dash"])
+def test_a_padded_target_member_with_authored_geometry_is_refused_and_as_many_members_build(edit, built) -> None:
+    """Manim's padding copy is a copy of the target member as it stands (half a circle,
+    where its trim ends at one half); the faded copy here carries the member's outline,
+    which does not hold the trim or the dash, so that padding is refused."""
+    from palladion import Circle, Square, Triangle, VGroup
+    from palladion.core.nodes import Dash
+    from palladion.morph import Transform
+
+    def edited(b):
+        if edit == "trim_end":
+            b.node.trim_end = 0.5
+        else:
+            b.node.dash = Dash(count=10)
+        return b
+
+    a, b = VGroup(Square(), Triangle()), edited(Circle())
+    with pytest.raises(NotImplementedError, match=r"its authored " + edit + " " + PADDED[len("faded copy .*"):]):
+        _scene(Transform(a, b), adds=[a]).to_wire()
+    a, b = VGroup(Square(), Triangle()), VGroup(edited(Circle()), Square(0.5))
+    built(Transform(a, b), adds=[a])
