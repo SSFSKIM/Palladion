@@ -3349,6 +3349,48 @@ TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
 
 // ------------------------------------------------------------------ presence
 
+TEST(RangeEvaluator, APaintRankIsEnclosedConstantAndTracked) {
+  // PaintRank (the SDK's place among siblings of equal z_index) is a scalar like ZIndex:
+  // a constant rank, a rank that steps at frame 10 and tweens over frames 20 to 30, and
+  // reads of the tracked one, live and captured at a clip's start, are enclosed at every
+  // range and instant the differential check asks, and over a range the enclosure holds the
+  // evaluator's values.
+  Package s;
+  const auto fixed = s.path(0, unit_square());
+  s.base(fixed, P::PaintRank, constant({3}));
+  const auto ranked = s.path(0, unit_square());
+  const auto step = s.elastic(0), tw = s.frames(10), pc = s.frames(10);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10), s.par({tw, pc}), s.frames(5)});
+  s.tween(ranked, P::PaintRank, step, constant({2}), constant({2}));
+  s.tween(ranked, P::PaintRank, tw, constant({2}), constant({-4}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation,
+         expr({read(s, ranked, C::Property, 0, P::PaintRank).id, read(s, fixed, C::Property, 0, P::PaintRank).id,
+               s.b.constant(0).id}));
+  const auto capturer = s.path(0, unit_square());
+  progress(s, capturer, P::Translation, pc,
+           {captured(s, ranked, C::Property, 0, P::PaintRank) + s.b.param(0), s.b.constant(0), s.b.constant(0)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("a paint rank, constant and tracked, and reads of it", tally, {0, fixed, ranked, reader, capturer});
+  ir::Diagnostics d;
+  const std::int64_t f = s.frame;
+  const auto c = t.r->property(fixed, P::PaintRank, 0, 0, 40 * f, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_TRUE(c->is_point());
+  EXPECT_EQ(c->lo, 3);
+  for (auto [t0, t1] : {std::pair{0 * f, 10 * f}, std::pair{10 * f, 20 * f}, std::pair{5 * f, 25 * f}}) {
+    const auto v = t.r->property(ranked, P::PaintRank, 0, t0, t1, d);
+    ASSERT_TRUE(v) << messages(d);
+    for (std::int64_t at = t0; at < t1; at += f / 4) EXPECT_TRUE(v->contains(t.e->evaluate(at).nodes[ranked][P::PaintRank][0])) << at;
+  }
+  const auto held = t.r->property(ranked, P::PaintRank, 0, 10 * f, 20 * f, d);
+  ASSERT_TRUE(held) << messages(d);
+  EXPECT_TRUE(held->is_point());
+  EXPECT_EQ(held->lo, 2);
+}
+
 TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
   Package s;
   const auto g = s.group();
