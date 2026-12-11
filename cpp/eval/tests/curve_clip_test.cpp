@@ -2442,6 +2442,7 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
   std::size_t unheld = 0, cuts = 0;  // cuts whose written p - q0 float32 does not hold, of all cuts
   std::size_t unheld_held_input = 0;  // of those, cuts whose input coordinates float32 holds
   std::size_t at_cap = 0;             // cuts whose split reached the depth or the piece cap
+  std::array<std::size_t, 6> unheld_by_kind{};
   std::vector<std::string> unheld_cases;
   for (int c = 0; c < 20000 && failures < 20; ++c) {
     // The world: identity, a zoom, turned and sheared, singular, or with an extreme coefficient.
@@ -2526,6 +2527,7 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
           // Counted apart (and failed at the end), so the sweep's other properties are still checked.
           unheld_here = true;
           ++unheld;
+          ++unheld_by_kind[std::size_t(kind)];
           if (reach * 1.5 < double(std::numeric_limits<float>::max())) ++unheld_held_input;
           if (unheld_cases.size() < 6)
             unheld_cases.push_back("case " + std::to_string(c) + (what == ViewCut::Fill ? " fill" : " stroke") + ", kind " +
@@ -2631,6 +2633,8 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
   std::printf("ViewCut sweep: %zu of %zu cuts write a point p - q0 float32 does not hold (%zu with input coordinates "
               "float32 holds); %zu cuts reached the split's depth or piece cap\n",
               unheld, cuts, unheld_held_input, at_cap);
+  std::printf("  unheld by world kind (identity, zoom, turned, singular, a zero scale, extreme): %zu %zu %zu %zu %zu %zu\n",
+              unheld_by_kind[0], unheld_by_kind[1], unheld_by_kind[2], unheld_by_kind[3], unheld_by_kind[4], unheld_by_kind[5]);
   for (const std::string& u : unheld_cases) std::printf("  %s\n", u.c_str());
   EXPECT_EQ(unheld, 0u) << "every point written, p - q0, is finite in float32";
 }
