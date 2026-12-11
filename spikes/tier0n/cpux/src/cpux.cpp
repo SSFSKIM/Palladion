@@ -1,6 +1,12 @@
 // cpux: G2's function on CPU cores, fast (cpux.h). Every rule is G2's model's (g2/src/model.cpp), restated per tile
 // row and per pixel row instead of per pixel; every float operation is the model's, in its order.
-#include "tier0n/cpux.h"
+#ifndef CPUX_NS
+#define CPUX_NS cpux
+#endif
+#ifndef CPUX_GRID_SHIFT
+#define CPUX_GRID_SHIFT 8
+#endif
+#include "tier0n/cpux_api.inc"
 
 #include "lanes.h"
 
@@ -20,13 +26,22 @@
 #include "tier0n/cpu/pool.h"
 #include "tier0n/judge.h"
 
-namespace tier0n::cpux {
+namespace tier0n::CPUX_NS {
 namespace {
 
 namespace curve = palladion::curve;
 namespace judge = tier0n::judge;
 
-constexpr int kTile = 16, kGrid = 256, kTileGrid = kTile * kGrid, kFragments = 6, kMaxShortcut = 8;
+// The snap grid, 2^-F px (F = CPUX_GRID_SHIFT). A pixel's area is 2^16 at every F: a grid unit of height across a
+// whole pixel is 2^16 / 2^F. The int32 lanes take an edge whose dx and dy are below 2^(30 - F) grid units (each
+// product of a sample offset, below 2^F, and dy or dx below 2^30, so G_k below 2^31); a side test F decides alone
+// at or beyond 2^31.
+constexpr int kGridShift = CPUX_GRID_SHIFT;
+constexpr int kTile = 16, kGrid = 1 << kGridShift, kTileGrid = kTile * kGrid, kFragments = 6, kMaxShortcut = 8;
+constexpr int kHalf = kGrid / 2;
+constexpr int64_t kAreaUnit = 65536 / kGrid;
+constexpr float kInvGrid = 1.f / float(kGrid);
+constexpr int64_t kLaneSpan = int64_t(1) << (30 - kGridShift), kLaneDecide = int64_t(1) << 31;
 
 // optional cycle counters per phase (CPUX_PROF): summed over threads, in millions
 #if defined(CPUX_PROF) && defined(__x86_64__)
@@ -305,6 +320,7 @@ struct Scratch {
   std::vector<RE> re, re2;
   std::vector<EE> ee;
   std::vector<double> dummy;
+  uint64_t lane_tests = 0, lane_wide = 0;  // this render's (Counts)
 };
 
 }  // namespace
@@ -331,7 +347,7 @@ struct Executor::Impl {
   Counts counts;
   int32_t sxq[64], syq[64];
   int pos[4];
-  int8_t lane_ge[258];  // the first lane whose sample row offset is >= v, for v in [0, 256]
+  int8_t lane_ge[kGrid + 2];  // the first lane whose sample row offset is >= v, for v in [0, kGrid + 1]
   const Lanes* lk = nullptr;
 
   explicit Impl(int threads) : pool(threads) {
@@ -344,7 +360,7 @@ struct Executor::Impl {
     }
     for (int j = 0; j < 4; ++j) pos[j] = pat.bits[size_t(j)];
     lk = &lanes(sxq, syq);
-    for (int v = 0; v <= 257; ++v) {
+    for (int v = 0; v <= kGrid + 1; ++v) {
       int k = 0;
       while (k < 64 && syq[k] < v) ++k;
       lane_ge[v] = int8_t(k);
@@ -565,11 +581,11 @@ struct Executor::Impl {
           re.ka = 0, re.kb = -1, re.cc = 17;
           if (e.dir != 0) {
             const int64_t a = e.yt - Yp0, b = e.yt + e.dy - Yp0;
-            re.ka = lane_ge[std::clamp<int64_t>(a, 0, 257)];
-            re.kb = int8_t(lane_ge[std::clamp<int64_t>(b, 0, 257)] - 1);
-            const int64_t Y = Yp0 + 128;
+            re.ka = lane_ge[std::clamp<int64_t>(a, 0, kGrid + 1)];
+            re.kb = int8_t(lane_ge[std::clamp<int64_t>(b, 0, kGrid + 1)] - 1);
+            const int64_t Y = Yp0 + kHalf;
             if (in_rows(e, Y)) {
-              const int64_t P = (Y - e.yt) * e.dx - (L + 128 - e.xt) * e.dy;
+              const int64_t P = (Y - e.yt) * e.dx - (L + kHalf - e.xt) * e.dy;
               re.cc = int8_t(std::clamp<int64_t>(fdivr(P, Dq, inv) + 1, 0, 16));
             }
           }
@@ -610,7 +626,7 @@ struct Executor::Impl {
       {
         int32_t dk[17] = {};
         for (uint32_t v = ee.v0; v < ee.v1; ++v)
-          dk[std::clamp<int64_t>(cdiv(s.cv[v].y - top - 128, kGrid), 0, 16)] += s.cv[v].sign;
+          dk[std::clamp<int64_t>(cdiv(s.cv[v].y - top - kHalf, kGrid), 0, 16)] += s.cv[v].sign;
         int64_t a = ee.K;
         for (int r = 0; r < 17; ++r) a += dk[r], base_r[r] = a;
       }
@@ -722,7 +738,7 @@ struct Executor::Impl {
     for (int j = 0; j < 4; ++j) w4[j] = int32_t(ee.K);
     for (uint32_t q = ee.v0; q < ee.v1; ++q) {
       const CV& v = s.cv[q];
-      Abase += v.sign * std::clamp<int64_t>(Yp1 - v.y, 0, kGrid) * kGrid;
+      Abase += v.sign * std::clamp<int64_t>(Yp1 - v.y, 0, kGrid) * kAreaUnit;
       for (int j = 0; j < 4; ++j)
         if (v.y <= Yp0 + syq[pos[j]]) w4[j] += v.sign;
     }
@@ -747,7 +763,7 @@ struct Executor::Impl {
     auto make_acc = [&] {
       int32_t d[65] = {};
       d[0] = int32_t(ee.K);
-      for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, 257)]] += s.cv[v].sign;
+      for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)]] += s.cv[v].sign;
       int32_t a = 0;
       for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
       // the events of the columns already passed
@@ -778,7 +794,7 @@ struct Executor::Impl {
         const RE& p = *static_cast<const RE*>(ev[k]);
         const Edge& e = s.edges[p.e];
         const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
-        if (ya < yb) Aleft += e.dir * (yb - ya) * kGrid;
+        if (ya < yb) Aleft += e.dir * (yb - ya) * kAreaUnit;
         for (int j = 0; j < 4; ++j)
           if (pos[j] >= p.ka && pos[j] <= p.kb) w4[j] += e.dir;
         if (have_acc) lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
@@ -832,15 +848,16 @@ struct Executor::Impl {
         const Edge& e = s.edges[p.e];
         if (e.dir == 0 || p.ka > p.kb) return;
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-        const bool small = e.dy < (1 << 21) && e.dx < (1 << 21) && e.dx > -(1 << 21);
-        if (small && F <= -(int64_t(1) << 30)) return;  // every sample left of it
+        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        ++s.lane_tests, s.lane_wide += small ? 0 : 1;
+        if (small && F <= -kLaneDecide) return;  // every sample left of it
         if (!small || nle == 96) {                        // the int64 test, lane by lane
           if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
           for (int k = p.ka; k <= p.kb; ++k)
             if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
           return;
         }
-        const bool all = F >= (int64_t(1) << 30);
+        const bool all = F >= kLaneDecide;
         le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p.ka, p.kb, all ? 1 : 0};
       };
       if (over64) {
@@ -892,7 +909,7 @@ struct Executor::Impl {
           if (e.dir == 0 || c < p->clo) continue;
           if (c > p->chi) {
             const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
-            if (ya < yb) A += e.dir * (yb - ya) * kGrid;
+            if (ya < yb) A += e.dir * (yb - ya) * kAreaUnit;
             for (int j = 0; j < 4; ++j)
               if (pos[j] >= p->ka && pos[j] <= p->kb) wj[j] += e.dir;
             continue;
@@ -910,7 +927,7 @@ struct Executor::Impl {
       if (!have_acc) {
         int32_t d[65] = {};
         d[0] = int32_t(ee.K);
-        for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, 257)]] += s.cv[v].sign;
+        for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)]] += s.cv[v].sign;
         int32_t a = 0;
         for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
         have_acc = true;
@@ -928,15 +945,16 @@ struct Executor::Impl {
           continue;
         }
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
-        const bool small = e.dy < (1 << 21) && e.dx < (1 << 21) && e.dx > -(1 << 21);
-        if (small && F <= -(int64_t(1) << 30)) continue;
+        const bool small = e.dy < kLaneSpan && e.dx < kLaneSpan && e.dx > -kLaneSpan;
+        ++s.lane_tests, s.lane_wide += small ? 0 : 1;
+        if (small && F <= -kLaneDecide) continue;
         if (!small) {
           if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
           for (int k = p->ka; k <= p->kb; ++k)
             if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
           continue;
         }
-        const bool all = F >= (int64_t(1) << 30);
+        const bool all = F >= kLaneDecide;
         le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p->ka, p->kb, all ? 1 : 0};
       }
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
@@ -957,7 +975,7 @@ struct Executor::Impl {
     if (ya >= yb) return 0;
     const int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
     const int64_t lo = std::min(na, nb), hi = std::max(na, nb);
-    if (hi <= Xp0 * e.dy) return (yb - ya) * kGrid;
+    if (hi <= Xp0 * e.dy) return (yb - ya) * kAreaUnit;
     if (lo >= Xp1 * e.dy) return 0;
     const float sl = float(e.dx) / float(e.dy);
     float xa, xb;
@@ -970,8 +988,8 @@ struct Executor::Impl {
       xa = x1 - float(e.yt + e.dy - ya) * sl;
       xb = x1 - float(e.yt + e.dy - yb) * sl;
     }
-    const float h = float(yb - ya) * 0x1p-8f;
-    const float v = h * area_right(xa * 0x1p-8f, xb * 0x1p-8f, 0.f);
+    const float h = float(yb - ya) * kInvGrid;
+    const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
     return int64_t(std::floor(v * 65536.f + 0.5f));
   }
 
@@ -1409,10 +1427,13 @@ struct Executor::Impl {
       }
     busy_prev.resize(busy);
     for (size_t k = 0; k < busy; ++k) busy_prev[k] = uint32_t(order[k].second);
+    for (Scratch& sc : scratch) sc.lane_tests = sc.lane_wide = 0;
     pool.run(int(busy), [&](int k, int tid) {
       const int ti = order[size_t(k)].second;
       coverage(ti, TX, W, H, scratch[size_t(tid)], tiles[size_t(ti)]);
     });
+    counts.lane_tests = counts.lane_wide = 0;
+    for (const Scratch& sc : scratch) counts.lane_tests += sc.lane_tests, counts.lane_wide += sc.lane_wide;
     const double t3 = now_ms();
 #ifdef CPUX_PROF
     for (int k = 0; k < kPSlots; ++k) stage_extra[std::string("Mcyc_") + kPNames[k]] = double(g_prof[k].exchange(0)) * 1e-6;
@@ -1475,4 +1496,4 @@ int Executor::fp_mode(int* threads_read) {
 const std::map<std::string, double>& Executor::stage_ms() const { return impl_->stage; }
 const Counts& Executor::counts() const { return impl_->counts; }
 
-}  // namespace tier0n::cpux
+}  // namespace tier0n::CPUX_NS

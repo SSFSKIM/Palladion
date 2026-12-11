@@ -28,6 +28,8 @@
 #include "palladion/render/tier0/thread_pool.h"
 #include "tier0n/cpu/fast.h"
 #include "tier0n/cpux.h"
+#include "tier0n/cpux10.h"
+#include "tier0n/cpux8.h"
 #include "tier0n/judge.h"
 #include "tier0n/cpu/reuse.h"
 #include <unordered_map>
@@ -211,10 +213,18 @@ int cmd_time(const Opts& o) {
     cpu::FastBuilder c0(threads);
     cpux::Executor ex(threads);
     cpux::Kept kept;
+    // the grids' comparison: the executor at 2^-8 and at 2^-10 px (their own builds), to the stored kept form
+    std::unique_ptr<tier0n::cpux8::Executor> ex8;
+    std::unique_ptr<tier0n::cpux10::Executor> ex10;
+    tier0n::cpux8::Kept kept8;
+    tier0n::cpux10::Kept kept10;
+    if (arms.count("kept8")) ex8 = std::make_unique<tier0n::cpux8::Executor>(threads);
+    if (arms.count("kept10")) ex10 = std::make_unique<tier0n::cpux10::Executor>(threads);
     for (const std::string& ss : scales) {
       const float scale = std::stof(ss);
       std::map<std::string, std::vector<double>> m;
       const std::string load0 = load();
+      double lane8[2] = {0, 0}, lane10[2] = {0, 0};  // side tests in mask pixels, and those on the int64 path
       CpuSpan span;
       span.start();
       int W = 0, H = 0;
@@ -259,9 +269,21 @@ int cmd_time(const Opts& o) {
           for (auto& [k, v] : ex.stage_ms()) m["kept_" + k].push_back(v);
         });
         if (arms.count("kept")) m["kept_MB"].push_back(double(kept.used) * 4e-6);
+        run("kept8", [&] {
+          ex8->render(dl, pdl::background(f), nullptr);
+          ex8->emit(kept8);
+        });
+        run("kept10", [&] {
+          ex10->render(dl, pdl::background(f), nullptr);
+          ex10->emit(kept10);
+        });
+        if (ex8) lane8[0] += double(ex8->counts().lane_tests), lane8[1] += double(ex8->counts().lane_wide);
+        if (ex10) lane10[0] += double(ex10->counts().lane_tests), lane10[1] += double(ex10->counts().lane_wide);
         cpux::Frame out;
         run("full", [&] { ex.render(dl, pdl::background(f), &out); });
       }
+      if (lane8[0] > 0) m["lane_wide_pct_8"] = {100.0 * lane8[1] / lane8[0]}, m["lane_tests_per_frame_8"] = {lane8[0] / double(frames.size())};
+      if (lane10[0] > 0) m["lane_wide_pct_10"] = {100.0 * lane10[1] / lane10[0]}, m["lane_tests_per_frame_10"] = {lane10[0] / double(frames.size())};
       std::string ms;
       for (auto& [k, v] : m) {
         char b[96];

@@ -8,7 +8,7 @@
 #include <arm_neon.h>
 #endif
 
-namespace tier0n::cpux {
+namespace tier0n::CPUX_NS {
 namespace {
 
 alignas(64) int32_t g_sx[64], g_sy[64];
@@ -151,4 +151,4 @@ const Lanes& lanes(const int32_t* sx, const int32_t* sy) {
   return plain;
 }
 
-}  // namespace tier0n::cpux
+}  // namespace tier0n::CPUX_NS

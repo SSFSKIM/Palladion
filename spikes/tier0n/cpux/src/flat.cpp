@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 
-namespace tier0n::cpux::fl {
+namespace tier0n::CPUX_NS::fl {
 using namespace palladion::curve;
 
 double steps(const Point* q, int npts, float tolerance) {
@@ -192,4 +192,4 @@ void flatten(const Path& path, const Affine& m0, float tolerance, std::vector<Se
   }
 }
 
-}  // namespace tier0n::cpux::fl
+}  // namespace tier0n::CPUX_NS::fl
