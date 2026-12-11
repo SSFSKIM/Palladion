@@ -24,7 +24,8 @@ Execution plan for two heads of `V3` (the timeline half). Part 1's head also car
 7. **Part 1 refuses one set of cases (the guard, section 4).** These are items that end before their root child where what is drawn before the child's end would differ from Manim's. Part 1 builds every other short item. Part 2 removes the guard.
 8. **The cut:**
    - **Part 1, beside the lens:** the option, F2, F3 with the declaration pass and `frames`, `static(wait)` from attachment spans, F1, the guard, and `V1`'s fixtures.
-   - **Part 2, after the lens:** F4 (freeze and suspension span to the child's end), presence's clean-up at the child's end, the scene-list model's one play per root child, and scene-list membership in `static`.
+   - **Part 2, after the lens:** F4 (freeze and suspension span to the child's end), presence's clean-up at the child's end, and the scene-list model's one play per root child.
+   - **In neither part:** membership in the scene's list for `static`. The declared spans carry it (`V5`'s emitter head 1, `V3`'s `Compiler.on_lists`), with no lens (Q7).
 
 ## 1. Goal, and what must be true first
 
@@ -63,7 +64,7 @@ The engine's own meaning stays true time (the owner's ruling, 2026-12-08; compos
   - **Length.** A child of positive length takes N_i whole frames. A child of zero length takes no frame, is not a boundary, and gets no count.
   - *Reason:* a translation's frame indices are then Manim's, so a registered frame (registration ledger `:61`) is the same frame in both. Manim raises on a play of zero run time, and `add` makes no boundary (`instant.out:9-12`).
 - **B3. Declarations exist before intervals; what a span means; `frames`.**
-  - **What a span is.** A `declare_steps(node, span)` span runs from the timeline position the attach surface records for the attachment, to the one it records for the removal, or to the scene's end. An endpoint at a child of zero length moves to the next or the previous child of positive length (Q4). Suspension inside a span, by an animation or by `suspend_updating()`, neither ends nor splits it. Only an updater with a parameter named `dt` declares a span.
+  - **What a span is.** A `declare_steps(node, span)` span runs while the holder is in the scene's family: the interval of `Compiler.on_lists(handle)` that the author's attachment window meets, cut to that window. The window runs between the timeline positions the attach surface records for the attachment and for the removal, or the scene's end; a window that meets no interval declares nothing, and one that meets two is refused (the holder returns). An endpoint at a child of zero length moves to the next or the previous child of positive length (Q4). Suspension inside a span, by an animation or by `suspend_updating()`, neither ends nor splits it. Only an updater with a parameter named `dt` declares a span.
   - **Where an attachment sits on the timeline** (C3's ruling on `V5`'s fork; names as in `docs/doperpowers/plans/2026-12-05-p1-c3-v5-animations.md`):
     - A handle call (`mob.add_updater(fn)` and the other four) is the state at the scene's start, as every handle method is.
     - An attachment or removal during the scene is a zero-length timeline item in `V5`'s `animation/`, named mechanically from Manim's method: `AddUpdater(mob, fn)`, `RemoveUpdater(mob, fn)`, `ClearUpdaters(mob)`, and later `SuspendUpdating` and `ResumeUpdating`.
@@ -72,6 +73,8 @@ The engine's own meaning stays true time (the owner's ruling, 2026-12-08; compos
   - **When.** All declarations exist before the compile makes its first interval.
   - **Counts.** `compiler.frames(child) -> int` answers N_i for every root child of positive length, from `_plan` on.
   - **Static.** `static(wait)` returns the wait's `frozen_frame` where that is not None (Manim's argument with Manim's meaning, `animation.py:620`; `clock.out:165`), and otherwise is true iff no declared span covers the wait. `frames(child)` follows from it.
+    - Its inputs are the time-based updaters' declared spans, scene-level updaters and `frozen_frame`. It needs nothing from the lens: membership in the scene's family is in the spans (Q7).
+    - `always_redraw` never bears on `static`. Its updater has no `dt` (Manim's `animation/updaters/mobject_update_utils.py:105`, `mob.add_updater(lambda _: mob.become(func()))`), so it bears only on B7's freeze kinds.
   - *Reason:* a wait's length depends on the declarations and is fixed when `beat` makes its interval (`compile.py:361-374`, `beat`, called from `item(root)` at `:290` in `compile`), so `_hooks("_plan")` (`:302`, `compile`) is too late. Manim's static test reads the updater list, which suspension leaves intact (`scene.py:407-434`, `mobject.py:966-982`; `clock.out:159`). It counts only `dt`-named updaters (`clock.out:161`). V3's Q2 answer and V3's and V5's Q3 answers agree. The mechanism (a pass modelled on `_settle_forms`) is advisory.
 - **B4. F1's alpha, the end value, and a `Succession`.**
   - **The clip.** A play's own leaf's clip, and a lagged group's member's, spans its root child. On the child's frames its rate function is evaluated at `alpha = where(eq(p, 1), 1, p · N_i·T / R_leaf)`, unclamped. p is the clip's progress over the child; N_i·T is the child's length in seconds, not the play's authored R.
@@ -126,7 +129,6 @@ The engine's own meaning stays true time (the owner's ruling, 2026-12-08; compos
 Where this plan strains them:
 - **(d).** Part 2's one play per root child changes `from_timeline` (`scenelist.py:2184-2205`), which today splits a `Parallel`'s leaves of different lengths into plays of their own. Under the option the model's clean-up must follow F4, and stage A's presence (`listpresence.py`) with it. The case goes to V3 before any hunk.
 - **(e), the declaration pass.** It walks the reachable handles before `item(root)`, with no item in context. Under the lens's contract 7, every such family read goes through `authoring(handle, use)`, whose list of uses is closed at five. The pass is a sixth use: `declare`, the frame clock's step declarations, before intervals. Whichever of the lens head and part 1 lands second adds it to the lens's list and to its lasting check's allow-list.
-- **(e), membership.** Scene-list membership in `static` is a presence read through the lens's `at(item, h)`, so it is part 2.
 
 ## 4. The guard (part 1)
 
@@ -206,8 +208,10 @@ Then the one thing to do: "Give `<animation>` its play's run time, `run_time=<R>
 | F4: freeze and suspension to the child's end, for the frozen kind (B7) and for a play's own leaves and lagged members, not a `Succession`'s members that are not last (`released`, `freeze_unwritten`, the suspension span; `Compiler.suspenders` on `c3/v3-suspenders` documents the animation's own interval under exact) | 2 | `V3` |
 | Presence's clean-up at the child's end (`_walk_presence`'s `cleanup`) | 2 | `V3` |
 | The scene-list model: one play per root child under the option, with stage A's presence (constraint (d): the case to V3 before any hunk) | 2 | `V3` |
-| Scene-list membership in `static` (through `at(item, h)`) | 2 | `V3`; `V5` reads it |
+| Membership in the scene's list for `static`: carried by the declared spans (`V5`'s emitter, `V3`'s `on_lists`; Q7) | neither | `V5`'s emitter head 1; `V3`'s read |
 | The guard removed | 2 | `V3` |
+
+*V3's fact, for G3 and presence:* a `Succession`'s remover member leaves at the `Succession`'s clean-up, the play's end, not at the hand-off.
 
 ## 7. Manim behaviours relied on
 
@@ -267,13 +271,14 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
   - a test of form (3): frame f0 shows the unstepped value, and from frame f0 + 1 on the values equal Manim's.
 - **Review.** `doperpowers:review-code` at `high` over the head, limited to its paths.
 
-**After part 1, with `V5`'s emitter:** the pictures of `FractionalPlayAndWaits` and `TimeStepAcrossPlays` under the option (goldens recorded by `V10`, on trunk).
+**After part 1, with `V5`'s emitter:**
+- the pictures of `FractionalPlayAndWaits` and `TimeStepAcrossPlays` under the option (goldens recorded by `V10`, on trunk);
+- with `V3`'s `on_lists`: a wait whose only time-based updater sits on an object off the scene's list (`clock.py`'s `dt-off-scene` and `dt-faded-out`) is static, at a length that is not whole frames.
 
 **Part 2:**
 - `kinds.py`'s scene: the frozen kind (`cap`, `redraw`) holds to the play's end and jumps on the next frame, under `Indicate`, `Rotate` and `.animate.set_opacity` (`V10` records it).
 - The scenes G1–G3 refused build, and match Manim's frames: `V10`'s suspension goldens under the option, as `V5`'s plan `:120` names them.
 - A `ReplacementTransform` and a visible remover shorter than their play keep Manim's paint order and presence to the play's end. `V10` adds these cases.
-- A wait whose only time-based updater sits on an object off the scene's list (`clock.py`'s `dt-off-scene` and `dt-faded-out`) is static, at a length that is not whole frames.
 - The guard's tests are removed, and the scenes they refused are added to the compared set.
 
 ## 9. Files and whose they are
@@ -292,6 +297,7 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
 | The attach surface's records and `_declare_steps` on the handle; the emitter's forms (`python/palladion/animation/`, one module, `V5`'s plan `:121`) | `V5` (handle methods by `V5`'s leave on `V3`'s handle) | `V5`'s emitter heads |
 | `cpp/eval/tests/step_bake_test.cpp` (the three fixtures of section 5, at 1e96da8b, efda982d and 10ace8af; the first-child fixtures of section 8), on #284 | `V1` | 1 |
 | `compile.py`: `stepped(node, prop)`, read by `freeze_unwritten`; `suspension_spans(node, prop=None)` (the suspension's clustered spans for a node, made by the freeze's own clustering: what `V5` splits around) and `live` | `V3`, on branch `c3/v3-suspenders` (one more commit, with its own read) | prerequisite of form (2), not part 1 |
+| `Compiler.on_lists(handle)`: the intervals over which Manim's lists hold the handle in its family, each end a point (root child, item, edge) from the scene-list model's own lists, with where the model stops | `V3` | the read `V5`'s emitter head 1 declares spans from (Q7) |
 | `python/palladion/timeline/lens.py`: the `authoring(handle, use)` use list, and its lasting check's allow-list, gain the sixth use, `declare` | `V3` | whichever of the lens head and part 1 lands second |
 | `tests/parity`: the two new goldens, the suspension goldens under the option | `V10` | 1, 2 |
 | `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/` (the runs) | C3 design session | this plan's commit |
@@ -304,11 +310,14 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
 
 **A live-kind follower written as an expression follow (standing, both clocks; the composite's Deferred question on a native follower under an animation, not this plan's).** An object that follows an expression is frozen here while an animation plays on it: for the leaf under the default clock, and to the play's end under the option (F4). Manim's follows at every frame when its updater writes its argument (`kinds.out:1`, `:4`, `:7`). A translation writes such an updater as `V5`'s step clip, which is live (B7). Only a follower written natively as an expression follow meets this.
 
+**Membership past a stop of the scene-list model (standing until the model's table covers the stop; Q7).** `static` reads membership from the declared spans, which `on_lists` bounds. Where the model stops, its knowledge ends:
+- **A handle not yet on the lists at the stop** is a refusal, not a difference. `V5`'s emitter refuses it, with the `AddUpdater` remedy.
+- **A span still open at the stop** runs to a removal item or the scene's end. Past the stop no exit is seen. An object that left the scene there still makes a wait non-static here, while Manim's wait is static (`clock.out:158`, `:164`). The wait is one frame longer where its length is not whole frames (0.52 s: 16 against 15, `clock.out:177-178`), and a stateful updater without `dt` steps through it.
+- Today a mid-timeline `Add` item stops the model, and the SDK has no `Remove` item. Both are rows of a later head of `V3`'s, so on translated scenes many spans will be open at a stop until those rows land.
+
+`static`'s other inputs have no case in the owner's set: no script sets `always_update_mobjects`, and no Scene-level updater is attached. Nothing is named for them.
+
 **Of part 1, removed by part 2:**
-- **Scene-list membership is not read in `static`.** A time-based updater attached to an object never added, or faded out, makes a wait non-static here, while Manim's wait is static (`clock.out:158`, `:164`).
-  - The wait is one frame longer where its length is not whole frames (0.52 s: 16 against 15, `clock.out:177-178`).
-  - A stateful updater without `dt` steps through it.
-  - `V10` is counting this in the owner's set, per wait: Manim's verdict, whether an attached time-based updater is off the scene's list, and whether the wait's two counts differ. If it is more than rare, C3 brings the order back.
 - **The guard's refusals** are refusals, not differences.
 
 **Updaters' first calls at t = 0 (standing; in `V5`'s words):** at t = 0 every updater's first call is folded into its own v[0], so a read of another stepped value at frame 0 sees that value after its first call, even where Manim's update order calls the reader first. That is AD13's "drawn a frame behind" difference at frame 0, and only there.
@@ -346,6 +355,8 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
 >
 > (V5's "head 1" and "head 2" are V5's emitter heads, not this plan's parts.)
 
+> *Their membership sentences (membership through the lens's `at(item, h)`, after the lens) are superseded by C3's ruling under Q7: the declared spans carry it, from `on_lists`.*
+
 **Q4 (V3).** Should the hook skip zero-length root children? *C3's steer:* a root child of zero length is no Manim play and no boundary.
 > **V3** (citing 796e15bd): "Yes, the hook skips them. A root child of zero length (a translated mid-scene `self.add`, an `Add`) has no frames and is not a Manim play or a play boundary: no step is taken there, no count is given (`frames` answers only for positive length), and a span that starts or ends at it starts or ends at the next or previous child of positive length. Manim raises on a play of zero run time, and the engine refuses a zero-length step clip, so nothing is lost by skipping."
 
@@ -358,7 +369,34 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
 
 **Q6 (C3), ruled.** Part 1 refuses, narrowly (section 4).
 
-**Q7 (V10), open.** How common is an attached time-based updater off the scene's list at a wait, and a wait that is not whole frames, in the owner's set? It decides whether membership moves into part 1 (section 10).
+**Q7 (V10), answered: common.** Membership in the scene's list is not rare: `static` must carry it before any frame-exact claim under `frame_clock="manim"` on translated scenes. It is carried by the declared spans, with no lens (the ruling below).
+
+V10's count, over the owner's set: 48,809 lone waits in 4,505 scenes, with Manim's own verdict taken under the skipping play. The 407 scenes whose play counts differ are left out.
+- Manim calls 38,893 of these waits static and 9,916 non-static. 198 waits pass `frozen_frame` themselves at run time.
+- 1,792 waits are a literal on their call line. The other 47,017 are computed from the renderer's clock.
+- At 975 waits, a holder of a `dt` updater is off the scene's family. 320 of those are non-static for another reason. That leaves **655 waits in 246 scenes (121 files, 84 videos) that are static in Manim only because the holder is off the list.** Part 1's `static`, which ignores membership, calls them non-static.
+- Of the 655, the static and non-static frame counts differ at 605 at 30 fps (229 scenes, all with computed lengths) and at 639 at 15 fps. So in about a quarter of the videos, some scene has a wait whose frame count part 1 would put off by one under the option.
+- No wait is non-static only because of a suspended time-based updater, and no `dt` updater's holder ever returns to the scene.
+- Over all waits, the two counts differ at 44,284 at 30 fps, since a computed length is almost never a whole number of frames. That figure is approximate for computed waits.
+
+Where the 655 sit (V10's split, from the existing records, matched by count within a scene, none over-matched). The second figure in each line is how many of the 605 have differing frame counts at 30 fps:
+- after the holder left for good: 352 waits in 124 scenes (337);
+- before its first entry: 225 waits in 136 scenes (190);
+- never on the scene: 59 waits in 5 scenes (59). This is the remainder, so it also takes a holder whose updater set changed while it was off;
+- mixed, left for good and never on: 18 waits in 2 scenes (18);
+- mixed, before entry and left for good: 1 wait (1).
+
+`static`'s other inputs have no case in the owner's set: no script sets `always_update_mobjects`, and no Scene-level updater is attached (0 of 257 `self.add_updater` sites; all are inside Mobject subclasses).
+
+**What removes the difference (C3's ruling).** The declared spans carry membership, with no lens.
+- **The read.** `V3`'s read is `Compiler.on_lists(handle)`: the intervals over which Manim's lists hold the handle in its family. Each end is a point (root child, item, edge), taken from the scene-list model's own lists. It is exact on the same terms as the model, which is checked against the pinned release at every play's start and end.
+- **The span.** `V5`'s emitter declares as its span the interval the author's attachment window meets, cut to that window (none: nothing declared; two: refused by name). So for a time-based updater, membership lives in `V5`'s emitter head 1 and `V3`'s read, in neither part. All 655 close where the model reaches the holder's entry and exit.
+- **The caveat: the model's knowledge ends where it stops, and the read says where.**
+  - A handle not yet on the lists when the model stops: the emitter refuses it, with the `AddUpdater` remedy.
+  - A span still open at the stop: not refused. It runs to a removal item or the scene's end, as today. Past a stop no exit is seen, and that is what remains of the named difference.
+  - A holder that left before a stop and might return after it: the first span is taken. Returns of a `dt` holder are 0 in the population.
+  - Today a mid-timeline `Add` item stops the model, and the SDK has no `Remove` item at all. Both are rows of a later head of `V3`'s, so on translated scenes many spans will be open at a stop until those rows land.
+- **So:** where the model stops first, the before-entry case is refused with a remedy, and the after-leaving case stays a named difference (section 10) until the model's table covers the stop.
 
 **Q8 (C3), answered: yes.** The engine's bake of the form equals Manim's recorded doubles bit for bit at all 18,026 frames of `drift_hex.out`, for each dt and the accumulated sum (`StepBake.ManimFrameClockBitIdenticalOverALongRun`, 10ace8af; play/wait/play bit-equal at 45 of 45, efda982d). It fires a whole-second timer on Manim's frame at all 600 seconds. C3 takes the form, and the named difference is deleted. It is `V5`'s form under the option, built from existing operations, not a mechanism.
 
