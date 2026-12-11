@@ -31,8 +31,9 @@ table MeshData {
 
 /// A stateful domain's bake (FD6): samples every `step` Flicks of domain-local time
 /// from 0, values and derivatives (per second) for cubic Hermite interpolation: a
-/// Spring's. Empty derivatives mean a StepClip's samples, one per frame, read as
-/// StepClip says (package.fbs).
+/// Spring's. The clip it bakes decides how it is read: a StepClip's (package.fbs) has
+/// one sample per frame and no derivatives, read as StepClip says; the loader checks
+/// the derivatives against the clip's kind.
 table BakedTrackData {
   step:long (id: 0);
   dims:uint (id: 1);

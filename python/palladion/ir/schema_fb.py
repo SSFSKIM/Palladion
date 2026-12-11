@@ -4649,14 +4649,18 @@ def WarpClipEnd(builder):
 # clip's start. Every other read is taken at the frame being stepped, in the state a
 # frame shows (the last step, at the clip's end, in the left limit of that instant),
 # when every step clip advancing at that frame that its value is computed from stands
-# earlier than this one; otherwise at the previous frame, as that frame shows it. A
-# step clip stands earlier by (`order`, track, clip). Baked.tracks names its samples
-# (a BakedTrackData every frame, without derivatives). Evaluation reads only the
-# samples: at a time t, with i = floor((t - start) / frame) in integer Flicks, sample i
-# for a discrete property (Visible, Choice); for any other, sample i when t is a
-# frame's start and otherwise the point between samples i and i+1, as ExprOp Sampled
-# interpolates a segment. After the clip the property holds sample N. Absolute only;
-# a zero-length StepClip is refused. `step` is baked: no runtime input may reach it.
+# earlier than this one; otherwise at the previous frame, as that frame shows it. C
+# stands earlier than C' iff order(C) < order(C'). Clips of equal order are
+# simultaneous: each reads the others, and anything computed from them, at the previous
+# frame. Baked.tracks names its samples (a BakedTrackData every frame, without
+# derivatives: the clip's kind decides how a bake is read). Evaluation reads only the
+# samples: at a time t, with i = floor((t - start) / frame) and r = t - start - i *
+# frame in integer Flicks, sample i, copied, for a discrete property (Visible, Choice);
+# for any other, sample i, copied, when r is 0, and otherwise samples i and i+1 mixed
+# as a Tween mixes its ends at progress r / frame (per component; a Rotation by the
+# shorter arc). At the clip's end and after it the property holds sample N, copied.
+# Absolute only; a zero-length StepClip is refused. `step` is baked: no runtime input
+# may reach it.
 class StepClip(object):
     __slots__ = ['_tab']
 
@@ -5982,8 +5986,8 @@ def ResolvedFromEnd(builder):
 
 
 # A stateful domain's bake: a BakedTrackData resource sampled by domain-local time,
-# for a Spring (values and derivatives) or a StepClip (one sample per frame, no
-# derivatives).
+# for a Spring or a StepClip. The clip's kind decides how it is read: a Spring's has
+# values and derivatives, a StepClip's one sample per frame and no derivatives.
 class BakedTrack(object):
     __slots__ = ['_tab']
 
@@ -7433,8 +7437,9 @@ def MeshDataEnd(builder):
 
 # A stateful domain's bake (FD6): samples every `step` Flicks of domain-local time
 # from 0, values and derivatives (per second) for cubic Hermite interpolation: a
-# Spring's. Empty derivatives mean a StepClip's samples, one per frame, read as
-# StepClip says (package.fbs).
+# Spring's. The clip it bakes decides how it is read: a StepClip's (package.fbs) has
+# one sample per frame and no derivatives, read as StepClip says; the loader checks
+# the derivatives against the clip's kind.
 class BakedTrackData(object):
     __slots__ = ['_tab']
 

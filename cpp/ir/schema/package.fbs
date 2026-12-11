@@ -660,16 +660,20 @@ table WarpClip {
 /// clip's start. Every other read is taken at the frame being stepped, in the state a
 /// frame shows (the last step, at the clip's end, in the left limit of that instant),
 /// when every step clip advancing at that frame that its value is computed from stands
-/// earlier than this one; otherwise at the previous frame, as that frame shows it. A
-/// step clip stands earlier by (`order`, track, clip). Baked.tracks names its samples
-/// (a BakedTrackData every frame, without derivatives). Evaluation reads only the
-/// samples: at a time t, with i = floor((t - start) / frame) in integer Flicks, sample i
-/// for a discrete property (Visible, Choice); for any other, sample i when t is a
-/// frame's start and otherwise the point between samples i and i+1, as ExprOp Sampled
-/// interpolates a segment. After the clip the property holds sample N. Absolute only;
-/// a zero-length StepClip is refused. `step` is baked: no runtime input may reach it.
-// Provisional (C3 V1, until the outside reads of the step-clip paper rule): the read
-// rule, from "Every other read" to "by (`order`, track, clip)", and `order`'s shape.
+/// earlier than this one; otherwise at the previous frame, as that frame shows it. C
+/// stands earlier than C' iff order(C) < order(C'). Clips of equal order are
+/// simultaneous: each reads the others, and anything computed from them, at the previous
+/// frame. Baked.tracks names its samples (a BakedTrackData every frame, without
+/// derivatives: the clip's kind decides how a bake is read). Evaluation reads only the
+/// samples: at a time t, with i = floor((t - start) / frame) and r = t - start - i *
+/// frame in integer Flicks, sample i, copied, for a discrete property (Visible, Choice);
+/// for any other, sample i, copied, when r is 0, and otherwise samples i and i+1 mixed
+/// as a Tween mixes its ends at progress r / frame (per component; a Rotation by the
+/// shorter arc). At the clip's end and after it the property holds sample N, copied.
+/// Absolute only; a zero-length StepClip is refused. `step` is baked: no runtime input
+/// may reach it.
+// Provisional (C3 V1, until the outside reads of the step-clip paper rule on Q1): the
+// read rule, from "Every other read" to "as that frame shows it".
 table StepClip {
   step:ExprRef (id: 0, baked_sink);
   order:uint (id: 1);
@@ -868,8 +872,8 @@ table ResolvedFrom {
 }
 
 /// A stateful domain's bake: a BakedTrackData resource sampled by domain-local time,
-/// for a Spring (values and derivatives) or a StepClip (one sample per frame, no
-/// derivatives).
+/// for a Spring or a StepClip. The clip's kind decides how it is read: a Spring's has
+/// values and derivatives, a StepClip's one sample per frame and no derivatives.
 table BakedTrack {
   track:uint (id: 0);
   clip:uint (id: 1);
