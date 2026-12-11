@@ -621,6 +621,11 @@ t1 core-ms a frame on one thread, full wall ms at the host's count]
 | MacBook CPU, 38-44 | W-math 1080p | 1 / 10 | 1.48 / 0.53 | 1.65 / 0.70 | +11% / +32% | 15.7 / 5.4 | 34.8 / 11.7 |
 | | W-math 4K | 1 / 10 | 2.70 / 1.38 | 2.85 / 1.64 | +6% / +19% | 65.3 / 20.2 | 199 / 30.1 |
 
+The S-60k rows ran 18:04:37-18:05:04Z, beside another lane's build on palladion-cpu from 18:04:51Z: disturbed, to be
+retaken; the W-illus-flat rows finished before it. The W-math rows ran on the MacBook's CPU at 10 threads under load
+38-44, outside the rule for that machine (at most 4 threads, nothing timed above load 30): to be retaken on the L4's
+CPU.
+
 So a CPU executor of G2's function costs about what C0+ costs: 13-19% less on W-illus-flat, within 4-16% on S-60k, and
 within 6-11% on W-math at one thread (its 10-thread rows are sub-millisecond on a heavily loaded host; a clean row is
 pending). What is dear on a core, measured: FXP's snap pass is about 4% of the frame up to the join; int64 side tests
