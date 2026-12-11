@@ -115,11 +115,18 @@
 // evaluation pass (A, B, F), the fix-up pass (fallback normals and the index stream, and the
 // seam's decision, S) and the flags pass (kFlagNormalUndetermined, and the seam's copy: a
 // closed range's positions, above). No dispatch reads a word another thread of it writes
-// (the decision's workgroups combine their bits in group memory). Within the fix-up pass the
-// decision reads the P words of A and F and writes S, the main dispatch writes the N words of
-// A and I; within the flags pass the copy reads S and the first column's (row's) P words and
-// writes the last column's (row's), the main dispatch reads F and the N words of A and writes
-// F: neither of a pass's two dispatches writes a word the other reads or writes.
+// (the decision's workgroups combine their bits in group memory). A seam dispatch shares its
+// pass with the pass's main dispatch, with no barrier between them, so their word sets per
+// step are disjoint. Fix-up pass: the main dispatch reads F, the P words of A of each sample
+// whose normal falls back and of its eight neighbours, and the N words of sample 0 and of
+// each such sample, and writes those N words and I; the decision reads the P words and F of
+// the first two and last two columns and rows and writes S. Flags pass: the main dispatch
+// reads F and the N words of A and writes F; the copy reads S and the P words of the first
+// column and row and writes those of the last column and row. Neither of a pass's two
+// dispatches writes a word the other reads or writes. Where the seam's dispatches are
+// recorded, the two passes name `out` in ComputePassDesc::raceFreeBuffers: Vulkan's
+// synchronisation validation, which tracks a buffer whole, reports on them there, and the
+// RHI counts those reports instead of failing; these sets are the proof that they are safe.
 // Where the fallback is undetermined too (no usable
 // neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
 // kFlagNormalUndetermined is set as well. Flags are diagnostics: a draw needs none.
