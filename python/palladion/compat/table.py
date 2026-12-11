@@ -3966,3 +3966,6 @@ ROWS = (
         'AD3: `get_value()` returns the expression `tracker.value`, so what is built from it follows the tracker; using it as a number raises, naming that form',
         'owners.py'),
 )
+
+
+SAVE_STATE_FRAME = '`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.'
