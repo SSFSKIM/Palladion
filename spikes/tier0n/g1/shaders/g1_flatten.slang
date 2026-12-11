@@ -283,6 +283,7 @@ void fl_points(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fl_count(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   if (tid.x >= gCtr[K_NVERBS]) return;
   Verb vb;
   vb.load(tid.x);
@@ -313,6 +314,7 @@ void fl_count(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fl_kept(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   if (tid.x >= gCtr[K_NVERBS]) return;
   Verb vb;
   vb.load(tid.x);
@@ -328,6 +330,7 @@ uint kept_of(uint g) { return (g + 1u < gCtr[K_NVERBS] ? wget(R_VK, g + 1u) : gC
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fl_begins(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint g = tid.x;
   if (g >= gCtr[K_NVERBS]) return;
   uint it = item_of_verb(g);
@@ -347,6 +350,7 @@ bool records(uint g) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fl_records(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint g = tid.x;
   if (g >= gCtr[K_NVERBS]) return;
   wput(R_VR, g, records(g) ? 1u : 0u);
@@ -356,6 +360,7 @@ void fl_records(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fl_emit(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   if (tid.x >= gCtr[K_NVERBS]) return;
   Verb vb;
   vb.load(tid.x);

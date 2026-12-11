@@ -32,6 +32,9 @@ void overflow(uint slot, uint needed) {
   InterlockedMax(gCtr[K_OVER + slot], needed);
 }
 void error(uint e) { InterlockedOr(gCtr[K_ERROR], e); }
+// A stage after an overflow computes nothing (the frame runs again, grown), so it cannot loop on data the overflow
+// left stale. Uniform within a subgroup; used only where a subgroup is the whole group or nothing synchronises.
+bool overflowed() { return WaveReadLaneFirst((gCtr[K_ERROR] & E_OVERFLOW) != 0u ? 1u : 0u) != 0u; }
 
 // region word i (capacity-checked: a write beyond records the need, a read beyond returns 0)
 uint wget(uint r, uint i) { return i < regCap(r) ? gWork[regOff(r) + i] : 0u; }

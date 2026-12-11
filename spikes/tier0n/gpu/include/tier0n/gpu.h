@@ -50,6 +50,7 @@ struct Info {
 
 class Encoder {
  public:
+  uint32_t dispatches = 0, barriers = 0;  // recorded since begin() (instrumentation)
   virtual ~Encoder() = default;
   virtual void dispatch(Kernel* k, uint32_t x, uint32_t y = 1, uint32_t z = 1, const void* push = nullptr,
                         uint32_t push_bytes = 0) = 0;

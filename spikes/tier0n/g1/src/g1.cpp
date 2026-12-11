@@ -784,6 +784,10 @@ struct Builder::Impl {
     c.scratch = k[K_NDATA_UB];
     c.data_ub = k[K_NDATA_UB + 1];
     c.span_ub = k[K_NDATA_UB + 2];
+  c.verbs = k[K_NVERBS];
+  c.segs = k[K_NKEPT];
+  c.tiles = k[K_NTILES];
+  c.blocks = k[K_NBLOCKS];
     if (f.cls != Class::Geometry) return false;
     if (!(c.error & E_OVERFLOW)) {
       if (c.error) {

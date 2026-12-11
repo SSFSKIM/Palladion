@@ -203,10 +203,21 @@ struct PairInfo {
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
   uint p = gid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   PairInfo pi;
   pi.load(p);
+  // hard bounds: the sweep's 16-bit piece index, and the scratch its sizes were given (pair_sizes)
+  if (pi.pn > 65536u) {
+    error(16u);
+    return;
+  }
+  uint need = (pi.tlist - pi.dbase) + 2u * min(pi.npt, cU(C_NT4));
+  if (pi.npt > regCap(R_SCRATCH) || pi.nd > regCap(R_SCRATCH) || pi.scr + need > regCap(R_SCRATCH)) {
+    overflow(R_SCRATCH, pi.scr + need);
+    return;
+  }
   int WA = int(cU(C_WA)), thi = int(cU(C_NT4)) - 1;
   uint lane = lid;
   uint ndp = pow2up(pi.nd), ntp = pow2up(pi.npt);
@@ -326,12 +337,14 @@ uint pair_of_tile(uint g) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void sw_tile(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint g = tid.x / 32u, lane = tid.x % 32u;
   if (g >= gCtr[K_NTILES]) return;
   uint p = pair_of_tile(g);
   PairInfo pi;
   pi.load(p);
-  uint k = g - wget(R_TCNT, p), nt = wget(R_PAIRS, pi.q + 13u);
+  uint k = g - wget(R_TCNT, p), nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4));
+  if (k >= nt || pi.npt > regCap(R_SCRATCH)) return;
   uint tile = wget(R_SCRATCH, pi.tlist + 2u * k), ti = wget(R_SCRATCH, pi.tlist + 2u * k + 1u);
   uint te = k + 1u < nt ? wget(R_SCRATCH, pi.tlist + 2u * k + 3u) : pi.npt;
   int cur = k == 0u ? 0 : int(wget(R_SCRATCH, pi.tlist + 2u * k - 2u)) * 4 + 4;
@@ -529,13 +542,14 @@ struct Spans {
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void sw_spans(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
   uint p = gid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   PairInfo pi;
   pi.load(p);
   uint lane = lid;
   int WA = int(cU(C_WA));
-  uint nt = wget(R_PAIRS, pi.q + 13u), tb = wget(R_TCNT, p);
+  uint nt = min(wget(R_PAIRS, pi.q + 13u), cU(C_NT4)), tb = wget(R_TCNT, p);
   Spans sp;
   sp.lane = lane;
   sp.nsp = 0u;

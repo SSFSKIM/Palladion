@@ -5,12 +5,15 @@
 # Holds the measurement lock for the whole batch (one tools/measure call); every line carries the uptime token (the
 # kernel's boot id) and the commit. Prints BRIEF-COMMON's JSON lines (tier0n-g1 time, src/main.cpp): CPU stages
 # (pack, key, upload, record, submit, finish), upload bytes, GPU stages at a sustained clock (each frame submitted 20
-# times back to back, median of the second half), the pipelined rate (2 x batch slots in flight), device memory.
+# times back to back, median of the second half; at batch 8 each submission holds 8 copies, so the per-pass split
+# shows frames back to back in one command buffer), the pipelined rate (2 x batch slots in flight), device memory,
+# dispatches and barriers per frame, the frame's counts and the bytes each pass writes.
 # Matrix (variant g1-fp64-<class>):
 #   geometry changed (the workloads as captured, every frame built in full): W-math 1080p and 4K (every 2nd frame),
 #     W-illus-flat 1080p and 4K (every 6th), S-60k 1080p (all); resident at batch 1 and 8, per-frame at batch 1;
 #   paint only and nothing changed: W-math-paint and W-illus-flat-paint 1080p and 4K, resident, batch 1 and 8;
 #     geometry on the same files (every 4th frame), batch 1, for the three classes on the same frames.
+#   the fixed per-frame floor: an empty frame (no draws) at 1080p and 4K, batch 1 and 8.
 # G1_BIN overrides the binary (a dry run of a copy).
 set -euo pipefail
 data="${1:?usage: timed.sh <data dir> <out.jsonl>}"
@@ -27,6 +30,8 @@ run() {  # workload scales frames regime class batch
     --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" | tee -a "$out"
 }
 for b in 1 8; do
+  "$bin" time "$data/W-math.pdl" --workload W-math-empty --scales 1,2 --frames 0 --empty --class geometry --batch $b \
+    --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" | tee -a "$out"
   run W-math 1,2 every:2 resident geometry $b
   run W-illus-flat 1,2 every:6 resident geometry $b
   run S-60k 1 all resident geometry $b

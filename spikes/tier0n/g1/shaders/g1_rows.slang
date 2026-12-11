@@ -52,6 +52,7 @@ uint piece_count(float4 g, int R) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_items(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint it = tid.x;
   if (it >= gCtr[K_NITEMS]) return;
   uint ib = it * G1_ITEM_WORDS;
@@ -60,7 +61,8 @@ void bk_items(uint3 tid : SV_DispatchThreadID) {
   wput(R_IB, it, r1 >= r0 ? (nseg + 31u) / 32u : 0u);
   if (r1 < r0) return;
   uint pb = wget(R_PCNT, it);  // the item's first pair
-  for (int R = r0; R <= r1; ++R) {
+  r1 = min(r1, int(cU(C_NROWS)) - 1);  // hard bounds (fl_finish clamps them already)
+  for (int R = max(r0, 0); R <= r1; ++R) {
     uint q = (pb + uint(R - r0)) * G1_PAIR_WORDS;
     wput(R_PAIRS, q + P_ITEM, it);
     wput(R_PAIRS, q + P_ROW, uint(R));
@@ -108,6 +110,7 @@ Lane lane_of(uint j, uint l) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_span(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NBLOCKS]) return;
   Lane x = lane_of(j, l);
@@ -123,10 +126,11 @@ void bk_span(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_count(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NBLOCKS]) return;
   Lane x = lane_of(j, l);
-  int mn = int(wget(R_BSPAN, 2u * j)), mx = int(wget(R_BSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
   uint base = wget(R_BSZ, j);
   for (int R = mn; R <= mx; ++R) {
     bool c = x.has && x.a <= R && R <= x.b;
@@ -144,15 +148,16 @@ void bk_count(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_pairs(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint p = tid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   uint q = p * G1_PAIR_WORDS;
   uint it = wget(R_PAIRS, q + P_ITEM);
   int R = int(wget(R_PAIRS, q + P_ROW));
-  uint j0 = wget(R_IB, it), j1 = it + 1u < gCtr[K_NITEMS] ? wget(R_IB, it + 1u) : gCtr[K_NBLOCKS];
+  uint j0 = wget(R_IB, it), j1 = min(it + 1u < gCtr[K_NITEMS] ? wget(R_IB, it + 1u) : gCtr[K_NBLOCKS], gCtr[K_NBLOCKS]);
   uint eo = 0u, po = 0u;
   for (uint j = j0; j < j1; ++j) {
-    int mn = int(wget(R_BSPAN, 2u * j)), mx = int(wget(R_BSPAN, 2u * j + 1u));
+    int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
     if (R < mn || R > mx) continue;
     uint o = 2u * (wget(R_BSZ, j) + uint(R - mn));
     uint e = wget(R_BROW, o), n = wget(R_BROW, o + 1u);
@@ -275,10 +280,11 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_pieces(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NBLOCKS]) return;
   Lane x = lane_of(j, l);
-  int mn = int(wget(R_BSPAN, 2u * j)), mx = int(wget(R_BSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
   uint base = wget(R_BSZ, j);
   for (int R = mn; R <= mx; ++R) {
     bool c = x.has && x.a <= R && R <= x.b;
@@ -299,6 +305,7 @@ uint pow2ceil(uint n) { return n <= 1u ? n : 1u << (firstbithigh(n - 1u) + 1u); 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void pair_sizes(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint p = tid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   uint q = p * G1_PAIR_WORDS;

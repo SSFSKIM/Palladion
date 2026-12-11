@@ -55,6 +55,7 @@ ItemLane item_lane(uint j, uint l) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rw_span(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NIBLK]) return;
   ItemLane x = item_lane(j, l);
@@ -70,10 +71,11 @@ void rw_span(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rw_count(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NIBLK]) return;
   ItemLane x = item_lane(j, l);
-  int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_RBSPAN, 2u * j)), 0), mx = min(int(wget(R_RBSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
   uint base = wget(R_RBSZ, j);
   for (int R = mn; R <= mx; ++R) {
     uint c = WaveActiveCountBits(x.has && x.r0 <= R && R <= x.r1);
@@ -84,11 +86,12 @@ void rw_count(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rw_rows(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   int R = int(tid.x);
   if (uint(R) >= cU(C_NROWS)) return;
   uint nb = gCtr[K_NIBLK], run = 0u;
   for (uint j = 0u; j < nb; ++j) {
-    int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+    int mn = max(int(wget(R_RBSPAN, 2u * j)), 0), mx = min(int(wget(R_RBSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
     if (R < mn || R > mx) continue;
     uint o = wget(R_RBSZ, j) + uint(R - mn);
     uint c = wget(R_RBROW, o);
@@ -101,10 +104,11 @@ void rw_rows(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rw_write(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NIBLK]) return;
   ItemLane x = item_lane(j, l);
-  int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_RBSPAN, 2u * j)), 0), mx = min(int(wget(R_RBSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
   uint base = wget(R_RBSZ, j);
   for (int R = mn; R <= mx; ++R) {
     bool c = x.has && x.r0 <= R && R <= x.r1;
@@ -122,6 +126,7 @@ uint row_end(uint R) { return R + 1u < cU(C_NROWS) ? wget(R_ROWCNT, R + 1u) : gC
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void rowdata(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint e = tid.x;
   if (e >= gCtr[K_NPAIRS]) return;
   uint p = wget(R_ROWPAIRS, e);
@@ -132,10 +137,11 @@ void rowdata(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(32, 1, 1)]
 void data_copy(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
   uint e = gid.x;
   if (e >= gCtr[K_NPAIRS]) return;
   uint p = wget(R_ROWPAIRS, e);
-  uint n = wget(R_PAIRS, p * G1_PAIR_WORDS + P_DATAN), dst = wget(R_ROWDATA, e), src = wget(R_PSIZE, 3u * p + 1u);
+  uint n = min(wget(R_PAIRS, p * G1_PAIR_WORDS + P_DATAN), 32u * cU(C_NT4)), dst = wget(R_ROWDATA, e), src = wget(R_PSIZE, 3u * p + 1u);
   if (lid == 0u) wput(R_PAIRS, p * G1_PAIR_WORDS + P_FINAL, dst);
   uint cap = gConst[C_OCAP + 0u];
   for (uint i = lid; i < n; i += 32u) {
@@ -200,10 +206,11 @@ uint pair_commands(PairLane x, int wt, bool write, uint c) {
   int wx0 = wt * ww, wx1 = wx0 + ww;
   uint ccap = gConst[C_OCAP + 1u];
   uint k = 0u;
-  for (uint i = first_span_after(x.sb, x.ns, wx0); i < x.ns; ++i) {
+  uint ns = min(x.ns, 2u * cU(C_NT4) + 2u);  // a pair's span bound (pair_sizes)
+  for (uint i = first_span_after(x.sb, ns, wx0); i < ns; ++i) {
     uint o = (x.sb + i) * 4u;
     int sx0 = int(wget(R_SPANS, o)), sx1 = int(wget(R_SPANS, o + 1u));
-    if (sx0 >= wx1) break;
+    if (sx0 >= wx1 || sx1 <= sx0) break;  // spans are ascending and non-empty (the second guards stale data)
     int cx0 = max(max(sx0, 0), wx0), cx1 = min(min(sx1, WA), wx1);
     if (cx0 >= cx1) continue;
     if (write) {
@@ -226,6 +233,7 @@ uint pair_commands(PairLane x, int wt, bool write, uint c) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void as_span(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NABLK]) return;
   PairLane x = pair_lane(j, l);
@@ -243,11 +251,12 @@ void as_span(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void as_count(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NABLK]) return;
   PairLane x = pair_lane(j, l);
   uint ntw = cU(C_NTW);
-  int mn = int(wget(R_ABSPAN, 2u * j)), mx = int(wget(R_ABSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_ABSPAN, 2u * j)), 0), mx = min(int(wget(R_ABSPAN, 2u * j + 1u)), int(ntw * cU(C_NROWS)) - 1);
   uint base = wget(R_ABSZ, j);
   for (int T = mn; T <= mx; ++T) {
     int wt = T - int(x.R * ntw);
@@ -259,10 +268,11 @@ void as_count(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void as_tiles(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint T = tid.x, ntw = cU(C_NTW);
   if (T >= ntw * cU(C_NROWS)) return;
   uint R = T / ntw;
-  uint e0 = row_first(R), e1 = row_end(R);
+  uint e1 = min(row_end(R), gCtr[K_NPAIRS]), e0 = min(row_first(R), e1);
   uint run = 0u;
   if (e0 < e1)
     for (uint j = e0 / 32u; j <= (e1 - 1u) / 32u; ++j) {
@@ -280,11 +290,12 @@ void as_tiles(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void as_write(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint j = tid.x / 32u, l = tid.x % 32u;
   if (j >= gCtr[K_NABLK]) return;
   PairLane x = pair_lane(j, l);
   uint ntw = cU(C_NTW);
-  int mn = int(wget(R_ABSPAN, 2u * j)), mx = int(wget(R_ABSPAN, 2u * j + 1u));
+  int mn = max(int(wget(R_ABSPAN, 2u * j)), 0), mx = min(int(wget(R_ABSPAN, 2u * j + 1u)), int(ntw * cU(C_NROWS)) - 1);
   uint base = wget(R_ABSZ, j);
   for (int T = mn; T <= mx; ++T) {
     int wt = T - int(x.R * ntw);
@@ -297,6 +308,7 @@ void as_write(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void as_finish(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint T = tid.x, ntw = cU(C_NTW), ww = cU(C_WW), nt4 = cU(C_NT4);
   if (T >= ntw * cU(C_NROWS)) return;
   uint R = T / ntw, wt = T % ntw;
