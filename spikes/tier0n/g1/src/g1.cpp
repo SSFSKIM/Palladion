@@ -545,7 +545,12 @@ struct Builder::Impl {
     }
     last_rec = rec;
 
-    // uploads: draws and constants always (a None frame records nothing, but its slot stays consistent)
+    // uploads: a None frame runs no kernel, so uploads nothing; a Paint frame uploads the draw records (a
+    // paint-only record of colour and entity would be 5 of their 16 words) and the constants
+    if (f.cls == Class::None) {
+      f.upload_ms = lap();
+      return f;
+    }
     ensure_host(s.draws, std::max<uint64_t>(rec.size(), 16) * 4, gpu::Mem::Upload);
     std::memcpy(s.draws->map, rec.data(), rec.size() * 4);
     write_consts(s, cfg.tolerance);
