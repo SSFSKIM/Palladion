@@ -120,6 +120,44 @@ CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::ve
   return d;
 }
 
+std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& cand_in) {
+  constexpr int beyond = 8, isolation = 1;  // xbackend-3d's clause, word for word
+  WithAlpha ra(ref_in), ca(cand_in);
+  const ImageU8 &ref = *ra.img, &cand = *ca.img;
+  same_shape(ref, cand);
+  const int c = ref.channels;
+  if (c > 4) throw std::runtime_error("pixels_beyond: at most four channels");
+  auto diff = [&](int x, int y) {
+    const uint8_t *a = ref.at(x, y), *b = cand.at(x, y);
+    int m = 0;
+    for (int k = 0; k < c; ++k) m = std::max(m, std::abs(int(a[k]) - int(b[k])));
+    return m;
+  };
+  std::vector<IsolatedPixel> out;
+  for (int y = 0; y < ref.height; ++y)
+    for (int x = 0; x < ref.width; ++x) {
+      const int code = diff(x, y);
+      if (code <= beyond) continue;
+      IsolatedPixel p;
+      p.x = x;
+      p.y = y;
+      p.code = code;
+      p.isolated = true;
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+          const int nx = x + dx, ny = y + dy;
+          if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= ref.width || ny >= ref.height) continue;
+          if (diff(nx, ny) > isolation) p.isolated = false;
+        }
+      for (int k = 0; k < c; ++k) {
+        p.ref[size_t(k)] = ref.at(x, y)[k];
+        p.cand[size_t(k)] = cand.at(x, y)[k];
+      }
+      out.push_back(p);
+    }
+  return out;
+}
+
 ImageU8 diff_heatmap(const ImageU8& ref_in, const ImageU8& cand_in) {
   WithAlpha ra(ref_in), ca(cand_in);
   const ImageU8 &ref = *ra.img, &cand = *ca.img;
@@ -443,14 +481,22 @@ void psnr_at_least(const CodeDiff& d, double bar, Verdict& out) {
 }  // namespace
 
 bool apply_image_profile(const std::string& p, const CodeDiff& d, const std::optional<Bleed>& b,
-                         const std::optional<EntityDiff>& e, Verdict& out) {
+                         const std::optional<EntityDiff>& e, Verdict& out, const std::vector<IsolatedPixel>* beyond8) {
   if (p == "within-1") {
     out.checks.push_back({"max_abs_code <= 1", d.max_abs_code <= 1, std::to_string(d.max_abs_code)});
   } else if (p == "xbackend-3d") {
     size_t px = size_t(d.width) * size_t(d.height);
     double frac = px ? double(d.over(1)) / double(px) : 0.0;
     out.checks.push_back({"fraction of pixels beyond 1 code <= 0.0001", frac <= 1e-4, fmt("%.6g", frac)});
-    out.checks.push_back({"max_abs_code <= 8", d.max_abs_code <= 8, std::to_string(d.max_abs_code)});
+    if (beyond8) {
+      if (beyond8->size() != d.over(8)) throw std::runtime_error("the pixels beyond 8 codes are not of this comparison's images");
+      const size_t clustered = size_t(std::count_if(beyond8->begin(), beyond8->end(), [](const IsolatedPixel& p) { return !p.isolated; }));
+      out.checks.push_back({"none beyond 8 codes except an isolated pixel", clustered == 0,
+                            std::to_string(d.max_abs_code) + " max; " + std::to_string(beyond8->size() - clustered) +
+                                " isolated, " + std::to_string(clustered) + " not"});
+    } else {
+      out.checks.push_back({"max_abs_code <= 8", d.max_abs_code <= 8, std::to_string(d.max_abs_code)});
+    }
     if (!e) throw std::runtime_error("profile xbackend-3d needs the entity measure (--entity)");
     if (e->pixels != px) throw std::runtime_error("the entity buffers are not the colour frame's size");
     out.checks.push_back({"entity fraction differing <= 0.00001", e->fraction() <= 1e-5, fmt("%.6g", e->fraction())});

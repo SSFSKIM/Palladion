@@ -12,9 +12,12 @@
 # `palladion` binary with no Python on its path and no cache (raw frames bit-identical, every
 # frame rendered); and once more with the cache on, rendering nothing (cached against
 # --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. On
-# the mini (Metal) alone it also renders four frames a scene (from 34 probes), which with its
-# package are what `examples-xbackend` renders again on the L4; the L4 (Vulkan) makes none. The fixture binds its narration at build, so the
-# job carries its blob.
+# the `mac` host alone (PALLADION_GATE_HOST; the kept render must be Metal's) it also renders
+# every frame of each scene once more with entity ids and
+# carries them compressed (xbackend/frames.json and frames.bin: each buffer a delta from the one
+# before it of its kind, then zlib; the render manifest's per-frame `tier1` gives each frame's
+# class), which with its package are what `examples-xbackend` renders again on the L4; the L4
+# (Vulkan) makes none. The fixture binds its narration at build, so the job carries its blob.
 name = "replay"
 hosts = ["mac", "l4"]
 needs = ["build"]
@@ -24,18 +27,24 @@ groups = ["premerge"]
 timeout = 40
 
 [[job]]
-# K9's member of xbackend (FD15): the frames `replay` left on the mini (Metal) against the same
-# frames of the same package rendered here on the L4 (Vulkan), every pixel within one code for a
-# 2D-only frame and `xbackend-3d` for a frame with Tier-1 content
-# (examples/tools/examples_xbackend.py). One package on both sides (root I3: the package crosses
-# hosts), so the verdict is about the backends and not the builders' maths libraries. Rendering
-# reads no blob, so the job carries none. Which scenes: every line of examples/SUPPORTED (a scene
-# with no artifacts fails). Which frames: four, chosen from the kept render's frame count and the
-# class (2D-only or Tier-1) of 32 probe frames so that each class present is compared; both hosts
-# derive the same four by rule, and the reference must be Metal, the candidate Vulkan
-# (replay_check.xbackend_choice). Bound: an entity buffer is 4 bytes a pixel, uncompressed, and
-# the frames are 640x360 (0.9 MB); four at 4K (33 MB each) would pass the replay job's 64 MiB
-# artifact cap, so a supported scene at more than about 1920x1080 needs another carrier first.
+# K9's member of xbackend (FD15): every frame `replay` left on the mini (Metal) against the same
+# frame of the same package rendered here on the L4 (Vulkan), every pixel within one code for a
+# 2D-only frame and `xbackend-3d` for a frame with Tier-1 content, each frame's class from the
+# render manifest's `tier1` on both hosts (a frame classed differently fails; a manifest without
+# the field is refused, never guessed at) (examples/tools/examples_xbackend.py). One package on
+# both sides (root I3: the package crosses hosts), so the verdict is about the backends and not
+# the builders' maths libraries. Rendering reads no blob, so the job carries none. Which scenes:
+# every line of examples/SUPPORTED (a scene with no artifacts fails). Which frames: every frame
+# of the kept render, matched by id, its decoded bytes checked against the SHA-256 recorded on
+# the mini. `xbackend-3d` excepts an isolated pixel from "none beyond 8 codes" (no in-image
+# neighbour differs by more than 1 code; pld-compare names each one). The report lists every failing frame with pld-compare's three figures (pixels beyond
+# one code, the largest code difference, entity ids differing) and each scene's carried bytes; a
+# scene whose carrier is missing or incomplete fails. Bound: the gate's 64 MiB artifact cap holds
+# per node, and replay's node carries the set beside its own artifacts (about 20 MB), failing by
+# name at the cap with each scene's carried bytes; at 640x360 the four scenes' 3089 frames take
+# about 25 MB (18 MB of it expr_surface's colour, whose every frame changes). A scene set beyond
+# about 40 MB carried needs the carrier in a job of its own on `mac` (`replay_check.py
+# --xbackend-only`, up to about 60 MiB a node), or one such job per group of scenes.
 # In `premerge` again since K6.g: foundation_seams' frame 1695 had failed all three xbackend-3d
 # checks (6.81e-4 of pixels beyond one code, largest difference 143 codes, 2.56e-4 of entity ids
 # differing) because a tilted card's layers took their depths from their own quads, which the two
@@ -46,6 +55,7 @@ hosts = ["cross"]
 consumes = [{ job = "replay", hosts = ["mac"] }]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
 groups = ["xbackend", "premerge"]
+timeout = 20
 
 [[job]]
 # FD15's decode-and-compare on scenes (G4), K9's entry of encode-check: every scene of
