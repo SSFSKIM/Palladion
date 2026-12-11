@@ -17,16 +17,105 @@ Everything here computes production's function: every check compares against pro
 | `CMakeLists.txt` | targets above; `tier0n-cpu-bench-prof` is the fast builder with cycle counters in the rows phase |
 
 Run (from a worktree, inside tools/env): `build/release/bin/tier0n-cpu-bench <pdl> --scales 1,2 --threads 1,8,0 --check`;
-`tier0n-cpu-frames classes <pdl> <pdl-paint> [--production] [--content]`; `tier0n-cpu-frames identity <pdl>`.
+`tier0n-cpu-frames classes <pdl> <pdl-paint> [--production] [--content]` (with the same file twice and `--trace`:
+the sequence, frame by frame); `tier0n-cpu-frames identity <pdl> [--scale S] [--threads LIST]`;
+`tier0n-cpu-upload <pdl> [--scale S] [--variants ...] [--builder fast|prod]` (Linux). The timed batch is
+`spikes/tier0n/cpu/timed.sh <data dir> <out.jsonl>` (one tools/measure call; see its header).
 
-## Checks (all untimed)
+## Checks (all untimed; command and result)
 
-(filled in below as they run)
+Equality with production (`tier0n::compare` + `same_content`, every frame the run builds):
+- `tier0n-cpu-bench <pdl> --check --builders prod,fast`, hybrid64, wide 64: W-math 1080p/4K at 1, 8, 28 threads
+  (L4) and 1, 10 (Mac); W-illus-flat and S-60k 1080p/4K at 1, 8, 28 (palladion-cpu); F-abut-white, F-abut-color,
+  F-coverage, F-axis (Mac): all equal. F-mask is refused by both builders (a layer with a clip: not Tier 0's).
+- Modes and widths, W-math 1080p and 4K, 1 and 28 threads (L4): analytic and mask64 at wide 8 and 64, hybrid64 at
+  wide 8: all equal.
+- Run-to-run identity, `tier0n-cpu-frames identity W-math.pdl --scale 1|2 --threads 1,8,28 --frames 16` (L4): 144
+  runs each (in order, shuffled, in order again, at each thread count; the strip buffer reused across frames as a
+  renderer does): 0 mismatches against production's strips and the CPU mirror's overlay.
+- Across hosts: the same command on the Mac (NEON) and the L4 (AVX2) gives the same whole-sequence hashes of
+  production's strips and the mirror's overlay over those 16 frames, at 1080p and at 4K.
+- Upload variants (`tier0n-cpu-upload`, L4, W-math 1080p and 4K): the first frame resolved by production's
+  resolve SPIR-V from each delivery (staging with either builder, host, rebar, transfer) equals the CPU mirror
+  within FD15.
 
-## Production's profile (palladion-cpu, Zen 5, 16 cores / 32 threads, untimed)
+Coverage reuse (`ReusingBuilder`):
+- Zero-opacity fixtures, `classes X-paint-zero.pdl X-paint-zero.pdl --trace [--production] --threads T`: W-math
+  (L4; 1, 8, 28 threads; both builders) rebuilds at frames 0, 4 (889 commands) and 5 (1352), paints only at 1-3 and
+  6-7; W-illus-flat (palladion-cpu, 28 threads) rebuilds at 0, 4 and 5, paints only elsewhere. Every frame's
+  strips and mirror overlay equal a fresh production build's.
+- Three classes, `classes X.pdl X-paint.pdl [--production] [--content] --threads 28`: W-math (L4), W-illus-flat
+  and S-60k (palladion-cpu): every frame of every class equal to a fresh production build.
 
-(filled in below)
+## The key: what it holds, and why that is all coverage depends on
+
+Frame fields: output width and height, Tier 0 mode, wide-tile width, flattening tolerance bits, the sample pattern,
+the draw count. Per draw, in order: a "shows" bit by production's own expression (path present and non-empty, and
+the folded colour's alpha not zero: a dropped draw contributes only the bit, so paint indices, sequential over the
+draws that show, are fixed by the bits); for a draw that shows, its path hash, device transform bits and fill rule.
+The opaque flag (alpha reaching or leaving 1) is the paint's, so it is a paint-only change. The PDL replay has
+strokes expanded into fill paths, so stroke width, join, cap, miter and the scene map sit inside the path hash
+here; on the snapshot path the key holds the local path, the stroke style and the scene map instead. One step per
+frame in this harness; a multi-step frame keys each step's structure. Path hashes are resident (hashed once per
+scene's path list) or, with `--content`, rehashed from the bytes every frame; both are measured.
+
+## Coverage kept across frames as a shared derived product (design 4.6)
+
+- One named producer: the builder that wrote the entry (production's StripBuilder or C0+'s), under the key above.
+- Immutable once written: a paint-only frame does not touch the coverage; it produces a new paints table (48 B a
+  draw) beside it. A geometry frame produces a new entry. This harness keeps one entry and rebuilds it in place,
+  which is safe only because production's GpuResolve copies the strips into its own staging when it records: the
+  GPU never reads the CPU entry. A renderer that hands the GPU the entry itself (strips written into mapped
+  memory: host, rebar) keeps the entry in a frame slot and frees the slot only after the submission serial of the
+  last frame that read it has completed, as production's frame slots already do; a paint-only frame then writes
+  its paints table into its own slot and points at the shared coverage.
+- Producer before consumers: an entry exists before any resolve records against it.
+- A producer fault (a refused draw, a build exception) invalidates the entry: the key is dropped before a rebuild
+  starts, so a build that throws leaves nothing a later frame could match.
+- Consumers' bits are identical whether reused or rebuilt: checked above on every frame of the classes and fixture
+  runs, strips and overlay.
+
+## Where the CPU time goes (untimed)
+
+Production's builder, palladion-cpu (Zen 5, 16 cores / 32 threads; shared): W-illus-flat 1080p takes 144 ms on one
+thread, almost all of it in the row pass (pieces 42, sort 22, tiles 58, emit 3), 11.5 ms on 28 threads plus 2.9 ms
+of GpuResolve's packing; S-60k 1080p 182 ms on one thread (serial prepare 4.3 ms), 18.4 ms on 28. W-math is small
+(about 5,000 segments a frame): on the L4, 2.4 ms on one thread and 1.2 ms on 28 at 1080p.
+C0+'s builder on 28 threads: W-illus-flat 1080p 7.9 ms including the write into the final layout (production 12.4
++ 2.9), 4K 12.7 (19.2 + 5.8); S-60k 1080p 13.7 (22.3 + 3.0); W-math 0.66 ms at 1080p and 0.7 at 4K (production 1.2
+and 1.4). On one thread the gain is only about a quarter: the row pass (mask coverage and piece making) is the
+floor of this algorithm on the CPU; what the restructuring removed is serial work, allocation, false sharing and
+the second copy.
+
+## Upload (L4, untimed)
+
+Memory types: device-local (23 GB heap), host-visible coherent system memory (cached and uncached), and
+device-local host-visible over the whole 23 GB heap (resizable BAR exposed). With production's resolve shader
+unchanged, all four deliveries are correct. W-math is too small for the delivery to matter (0.36 MB a frame at
+1080p, 1.07 MB at 4K); at 4K the resolve itself is about half a millisecond on the L4, dominated by writing the
+16-byte-a-pixel overlay. Resolving from host memory over PCIe makes the resolve slower than from device memory.
+
+Apple (by reading production's Metal backend, not measured): every RHI buffer is MTLStorageModeShared; writeBuffer
+memcpys straight into the buffer when nothing is in flight, and otherwise stages and adds a GPU blit. With frames
+in flight (the pipelined case) production therefore pays the packing copy, a staging copy and a blit; a builder
+writing its final layout into a per-slot shared buffer pays none of them.
+
+## Resident regime: what per-frame CPU work remains
+
+With the cache, a frame whose geometry is unchanged costs the key (per draw: the shows bit, and a resident hash
+lookup) and the paints recompute; nothing is rebuilt and only the paints table (48 B a draw) is uploaded, or
+nothing at all when the paints are equal. Measured untimed at 28 threads: about 0.1-1 ms a frame for all three
+workloads, against 1-22 ms for a rebuild. What could still be reused exactly and is not: rows whose items are
+unchanged on a geometry frame (a per-row key over the row's items and their paint indices would keep those rows'
+commands and data); not built.
+
+## Resolves that write the final output
+
+Production's resolve writes every pixel of every wide tile each frame (a tile without commands stores transparent
+black), so every variant here, which runs that shader unchanged, writes every pixel every frame.
 
 ## Open
 
-(filled in below)
+- The timed batch (`timed.sh`) waits for the lead's window; the mini runs its sections 1, 2 and 4 (no Metal upload
+  tool: the Apple delivery is the reading above).
+- Not built: (e) the resolve that keeps 64-px tiles on the wire and splits them on the GPU; per-row reuse.

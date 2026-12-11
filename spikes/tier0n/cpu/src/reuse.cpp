@@ -194,6 +194,7 @@ const StripBuffer& ReusingBuilder::build(const DisplayList& list, const Config& 
     if (cls) *cls = same ? kNothing : kPaint;
     return cache_;
   }
+  have_ = false;  // a build that throws leaves no entry behind: the next frame rebuilds
   if (production_) prod_.build(list, config, cache_);
   else fast_.build(list, config, cache_);
   build_ms = now_ms() - t1;
