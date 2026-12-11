@@ -41,6 +41,7 @@ from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _finish_of
+from . import owners
 from .presence import PresenceMixin, _Event, _name
 
 INT64_MAX = T.INT64_MAX
@@ -149,6 +150,10 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
+        # Per timeline item, which owners Manim's clean-up has written into by its start and
+        # what each holds then (`owners.py`): the timeline as authored, played once through
+        # Manim's scene lists. Its one consumer is `owners.refuse`, at the start of `compile`.
+        self.owners = owners.table(self)
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
@@ -270,6 +275,7 @@ class Compiler(PresenceMixin):
             self._check_conditioning()
             self.trackers()
             return
+        owners.refuse(self)  # the one place the compile reads the owners' table
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
