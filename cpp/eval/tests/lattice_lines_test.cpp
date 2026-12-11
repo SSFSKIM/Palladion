@@ -1601,6 +1601,7 @@ struct Result {
   double cont = 0, thresh = 0, w_curve = 0;  // criterion 4
   std::size_t cont_pairs = 0, cont_fail = 0, thresh_lines = 0, thresh_fail = 0, paint_fail = 0;
   std::size_t e24_cross = 0, e24_missing = 0;
+  std::size_t nonexistent_frames = 0;  // instants at which a line that does not exist is drawn
   std::vector<std::string> notes;
   void note(const std::string& s) {
     if (notes.size() < 6) notes.push_back(s);
@@ -1738,6 +1739,7 @@ void check_frame(const Made& m, const Frame& fr, const Ctx& x, Result& r, Weight
     }
   }
   std::map<Key, int> seen;  // key -> 1 main, 2 finer, bits
+  const std::size_t nonexistent_before = r.nonexistent;
   for (const Got& g : grid) {
     if (g.f < 0) continue;
     const Draw& d = *g.d;
@@ -1794,6 +1796,7 @@ void check_frame(const Made& m, const Frame& fr, const Ctx& x, Result& r, Weight
       extent(lg, g.ends[i][0], g.ends[i][1], r, where);
     }
   }
+  if (r.nonexistent != nonexistent_before) ++r.nonexistent_frames;
   // Nothing missing: every existing line of each draw's level whose exact image crosses F.
   for (int f = 0; f < 2; ++f) {
     for (const bool finer : {false, true}) {
@@ -2019,23 +2022,32 @@ void print(const Result& r) {
 }
 
 /// Registered checks that fail as worded against the built code, each reported to V7 with its case and
-/// figures (2026-12-10): printed as failing beside the registered threshold and not asserted, so the
-/// rest stays bound; nothing is loosened. Bind each again when its cause is fixed.
+/// figures (2026-12-10): printed as failing beside the registered threshold and not asserted at it, so
+/// the rest stays bound; nothing is loosened. Each instead asserts a regression ceiling of its own (C3,
+/// 2026-12-10), from what the current code measures; a ceiling is not the registered threshold. Bind
+/// each at its threshold again when its cause is fixed.
 /// - "I P2 about its box centre" / "2 not existing": the generator draws x = 5.2 (q = 37/10) at the
 ///   finer levels; the SDK's domain_max 3.7 is the double 3.70000000000000018, which the generator's
-///   exact "strictly inside" takes as above 37/10.
+///   exact "strictly inside" takes as above 37/10. Ceiling: at most the 340 instants seen.
 /// - "C P4" / "1": 7 endpoints 1.0e-6 to 1.14e-6 unit off, the float32 transform of a turned and
-///   sheared plane.
+///   sheared plane. Ceiling: 1.2e-6 unit.
 /// - "P2 about c7" / "9 bound": a traced plot is up to 0.0615 px off its grid line at z |c| = 3,850
-///   (today's writer for evaluated paths).
+///   (today's writer for evaluated paths). Its ceiling is kPlotCeiling's, at every instant of every
+///   criterion-9 run.
 const std::set<std::pair<std::string, std::string>> kKnownFailing{
     {"I P2 about its box centre", "2 not existing"}, {"C P4", "1"}, {"P2 about c7", "9 bound"}};
 bool known(const std::string& name, const std::string& check, bool passes, const std::string& figure) {
   if (!kKnownFailing.count({name, check})) return false;
-  std::printf("M3 %s %s, criterion %s: %s (known failing, reported to V7; not asserted)\n", passes ? "NOW PASSES" : "FAILS",
-              name.c_str(), check.c_str(), figure.c_str());
+  std::printf("M3 %s %s, criterion %s: %s (known failing, reported to V7; its regression ceiling is asserted instead)\n",
+              passes ? "NOW PASSES" : "FAILS", name.c_str(), check.c_str(), figure.c_str());
   return true;
 }
+constexpr double kCeilingC = 1.2e-6;              // "C P4" / "1", unit
+constexpr std::size_t kCeilingIInstants = 340;    // "I P2 about its box centre" / "2 not existing"
+/// "P2 about c7" / "9 bound": px at an outline instant, derived from the measured worst slope (1.9e-5 z |c|,
+/// P2 about c7; C1's envelope of 1.6e-5 z |c| is exceeded by about 20%) with a margin of 10%, and a floor
+/// for the outline's own resolution (1.2e-4 px measured near z |c| = 0).
+double plot_ceiling(double zc) { return 1.1 * 1.9e-5 * zc + 2.5e-4; }
 
 TEST(M3Registered, Criteria1To4AlongEveryCameraRun) {
   ASSERT_FALSE(ladder().empty()) << "no LADDER in " << PALLADION_PLANE_PY;
@@ -2054,10 +2066,20 @@ TEST(M3Registered, Criteria1To4AlongEveryCameraRun) {
     all.cont = std::max(all.cont, r.cont);
     all.thresh = std::max(all.thresh, r.thresh);
     all.w_curve = std::max(all.w_curve, r.w_curve);
-    if (r.bind1 && !known(r.name, "1", r.pos_over == 0, fmt("worst %.3g unit, %zu endpoints over 1e-6", r.pos, r.pos_over)))
+    if (r.bind1 && !known(r.name, "1", r.pos_over == 0,
+                          fmt("worst %.3g unit against the registered 1e-6, %zu endpoints over; ceiling %.3g", r.pos, r.pos_over,
+                              kCeilingC))) {
       EXPECT_EQ(r.pos_over, 0u) << r.name << ": criterion 1, worst " << r.pos;
-    if (!known(r.name, "2 not existing", r.nonexistent == 0, fmt("%zu lines drawn that do not exist", r.nonexistent)))
+    } else if (r.bind1) {
+      EXPECT_LE(r.pos, kCeilingC) << r.name << ": criterion 1's regression ceiling (not the registered 1e-6)";
+    }
+    if (!known(r.name, "2 not existing", r.nonexistent == 0,
+               fmt("%zu lines that do not exist drawn at %zu instants, against none registered; ceiling %zu instants",
+                   r.nonexistent, r.nonexistent_frames, kCeilingIInstants))) {
       EXPECT_EQ(r.nonexistent, 0u) << r.name << ": criterion 2, lines drawn that do not exist";
+    } else {
+      EXPECT_LE(r.nonexistent_frames, kCeilingIInstants) << r.name << ": criterion 2's regression ceiling (not the registered none)";
+    }
     EXPECT_EQ(r.missing + r.doubled + r.both + r.misplaced + r.beyond + r.unidentified + r.over_cap + r.bad_draw, 0u)
         << r.name << ": criterion 2";
     EXPECT_EQ(r.extent_fail, 0u) << r.name << ": criterion 3";
@@ -2255,8 +2277,8 @@ TEST(M3Registered, Criterion6AtOneXTheMainDrawsAreManims) {
     }
     const Match gs = match(snap, golden(p.golden->lines), 1e-3, clip);
     std::printf("M3 criterion 6, %s at 1x: %zu draws, %zu finer; %zu golden lines, worst %.3g unit off, %zu unmatched, %zu drawn "
-                "beyond them (%zu on F's edge), Manim's order %s; x axis %.3g (%zu unmatched), y axis %.3g (%zu unmatched); through "
-                "the float32 snapshot: worst %.3g unit (reported)\n",
+                "beyond them (%zu on F's edge), Manim's order %s; x axis %.3g (%zu unmatched), y axis %.3g (%zu unmatched) (the "
+                "generator's float64 draws, bound at 1e-9); the float32 snapshot, as worded: worst %.3g unit (reported)\n",
                 name, draws, finer, p.golden->lines.size(), double(g.worst), g.unmatched_golden, g.extra, g.extra_edge,
                 g.order ? "kept" : "not kept", double(ax.worst), ax.unmatched_golden, double(ay.worst), ay.unmatched_golden,
                 double(gs.worst));
@@ -2487,7 +2509,20 @@ struct PlotOut {
   double bound = 0, bound_zc = 0, reported = 0, max_zc = 0, worst_zc = 0, statics = 0, mirror_bound = 0, mirror_reported = 0;
   std::int64_t bound_at = -1;
   std::array<double, 5> by_band{};  // the worst over z|c| in (0, 1000], ..., (3000, 4000], beyond
+  // Against plot_ceiling at every outline instant: the largest excess over it and where; and the worst
+  // slope e / (z |c|) where z |c| >= 100 (below, the outline's resolution dominates).
+  double excess = -1e300, excess_e = 0, excess_zc = 0, slope = 0, slope_zc = 0;
 };
+
+/// Criterion 9's mirror measurement at 1000x is sampled every 50th instant in the suite. The registration
+/// asks for every instant (C3, 2026-12-10); that run took 65 s for this test alone on an idle palladion-cpu
+/// (the suite about 72 s), past the minute C3 allows the suite, so it runs outside the suite with
+/// M3_MIRROR_EVERY=1: worst 0.0016 px bound (1000x about c0), and reported 0.0698 px about c7 and 15.37 px
+/// about c1000 (2026-12-10).
+std::int64_t mirror_every() {
+  const char* v = std::getenv("M3_MIRROR_EVERY");
+  return v && std::atoll(v) > 0 ? std::atoll(v) : 50;
+}
 
 PlotOut plot_run(const std::string& name, const Camera& cam) {
   PlotOut o;
@@ -2559,6 +2594,8 @@ PlotOut plot_run(const std::string& name, const Camera& cam) {
         ++o.off_line;
         continue;
       }
+      if (const double over = double(e) - plot_ceiling(zc); over > o.excess) o.excess = over, o.excess_e = double(e), o.excess_zc = zc;
+      if (zc >= 100 && double(e) / zc > o.slope) o.slope = double(e) / zc, o.slope_zc = zc;
       double& band = o.by_band[std::size_t(std::min(4.0, std::floor(zc / 1000)))];
       band = std::max(band, double(e));
       if (zc <= 4000) {
@@ -2576,7 +2613,7 @@ PlotOut plot_run(const std::string& name, const Camera& cam) {
         o.statics = std::max(o.statics, double(std::fabs(got - grid)));
       }
     }
-    if (cam.kind == Kind::P1 && cam.z == 1000 && i % 50 == 0) {  // from the mirror, each drawn alone
+    if (cam.kind == Kind::P1 && cam.z == 1000 && i % mirror_every() == 0) {  // from the mirror, each drawn alone
       ++o.mirror_instants;
       const auto grid = render(only(fr.bytes, {m.ent_grid})), ph = render(only(fr.bytes, {m.ent_h})),
                  pv = render(only(fr.bytes, {m.ent_v}));
@@ -2614,7 +2651,13 @@ TEST(M3Registered, Criterion9APlotOnAGridLine) {
                 o.by_band[0], o.by_band[1], o.by_band[2], o.by_band[3], o.by_band[4], o.statics, o.static_n, o.mirror_instants, o.mirror_bound,
                 o.mirror_reported, o.off_line);
     EXPECT_GT(o.instants, 0u) << o.name;
-    if (!known(o.name, "9 bound", o.bound <= 0.05, fmt("%.4f px at z|c| %.4g, against 0.05", o.bound, o.bound_zc)))
+    std::printf("M3 criterion 9, %-18s worst slope %.3g z|c| px (at z|c| %.4g; C1's envelope 1.6e-5, the ceiling's 1.9e-5); against "
+                "the regression ceiling 1.1 x 1.9e-5 z|c| + 2.5e-4 px: largest excess %.3g px (%.4f px at z|c| %.4g)\n",
+                o.name.c_str(), o.slope, o.slope_zc, o.excess, o.excess_e, o.excess_zc);
+    EXPECT_LE(o.excess, 0) << o.name << ": criterion 9's regression ceiling (not the registered 0.05 px)";
+    if (!known(o.name, "9 bound", o.bound <= 0.05,
+               fmt("%.4f px at z|c| %.4g, against the registered 0.05; ceiling 1.1 x 1.9e-5 z|c| + 2.5e-4 px at every instant",
+                   o.bound, o.bound_zc)))
       EXPECT_LE(o.bound, 0.05) << o.name;
     EXPECT_LE(o.mirror_bound, 0.05) << o.name;
     EXPECT_EQ(o.off_line, 0u) << o.name;
