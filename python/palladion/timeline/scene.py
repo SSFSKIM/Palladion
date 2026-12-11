@@ -41,6 +41,9 @@ from .animation import Item
 _made: list = []
 
 
+_PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+
+
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
@@ -48,11 +51,18 @@ def scenes() -> list:
 
 class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None):
+                 key: str | None = None, plane_lines: str = "lattice"):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
-        another one is refused, naming how to set it on the theme."""
+        another one is refused, naming how to set it on the theme. `plane_lines` is how
+        the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
+        "lattice", lines generated for the camera's view where a plane can be, or "manim",
+        Manim's fixed lines for every plane."""
+        if plane_lines not in _PLANE_LINES:
+            raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
+                             f"{', '.join(repr(v) for v in _PLANE_LINES)}")
+        self.plane_lines = plane_lines
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
