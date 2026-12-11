@@ -5,12 +5,12 @@ no more and its updaters are called no more; an object neither on the lists nor 
 entry of them is left as it is. Here it is a leaf of length 0 that takes its subjects off
 at its instant (`removes`), puts nothing on, suspends nothing and writes no clip. It stands
 only between two children of the scene's root `Sequential`, where the instant between two
-plays is. The camera's frame is passed over, as `Scene.remove` passes it. `scene.remove` on
+plays is. The camera's frame is passed over: Manim's frame draws nothing. `scene.remove` on
 the scene itself edits its state at the start, wherever the call is written.
 
 Named differences: `Remove()` with no subjects raises `TypeError`, where Manim's
 `scene.remove()` with none is a no-op; a subject not on the lists, itself or inside a
-listed entry, is taken off with its members (`Remove`).
+listed entry, goes off with its members (`Remove`).
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ class Remove(ManimAnimation):
     between two plays.
 
     Named difference: a subject that is not on the scene's lists, itself or inside a listed
-    entry, is taken off with its members where Manim's `self.remove` does nothing (a
-    `VGroup(f)` made of an `f` added alone); until presence reads the lists."""
+    entry, goes off with its members where Manim's `self.remove` does nothing, until
+    presence reads the lists."""
 
     def __init__(self, *mobjects, key: str | None = None):
         from palladion.plot.camera import CameraFrame

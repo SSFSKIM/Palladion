@@ -96,9 +96,9 @@ def test_a_call_that_names_nothing_is_refused_and_the_remedy_builds(cls):
     _scene(*([m] if cls is Remove else []), timeline=Sequential(Wait(0.5), cls(m), Wait(0.5))).to_wire()
 
 
-def test_the_camera_frame_is_passed_over_as_scene_remove_passes_it():
-    """`Scene.remove`'s rule: Manim's frame draws nothing, so a `Remove` of it takes
-    nothing off; of it alone, the item does nothing."""
+def test_the_camera_frame_is_passed_over():
+    """Manim's frame draws nothing, so a `Remove` of it takes nothing off; of it alone, the
+    item does nothing."""
     s, d = Scene(fps=10), _keyed("d")
     frame = s.camera.frame
     alone = Remove(frame)
@@ -138,12 +138,16 @@ def test_removing_an_object_not_on_changes_nothing(emitting):
     assert _drawn([a], Remove(e, key="r"), "a", "e") == {"a": [True] * 10, "e": [False] * 10}
 
 
-def test_named_difference_a_group_not_on_the_lists_is_taken_off_with_its_members():
-    """Manim 0.20.1, through a real `Scene`: with `f` added alone, `self.remove(VGroup(f))`
-    leaves `[f]` (the group is neither on the lists nor inside an entry of them). Here the
-    group is taken off with its family, `f` with it, until presence reads the lists."""
+def test_named_difference_a_group_not_on_the_lists_goes_off_with_its_members():
+    """Manim 0.20.1, through a real `Scene`, removes a subject only where it is on the
+    lists, itself or inside a listed entry (`restructure_mobjects` without families): with
+    `f` added alone, `self.remove(VGroup(f))` leaves `[f]`, `f` drawn; with `g = VGroup(a,
+    b)` added, `self.remove(VGroup(a))` leaves `[g]`, `a` drawn. Here the wrapper goes off
+    with its members, until presence reads the lists."""
     f = _keyed("f")
     assert _drawn([f], Remove(VGroup(f), key="r"), "f") == {"f": UP_TO_THE_REMOVE}
+    a, b = _keyed("a"), _keyed("b")
+    assert _drawn([VGroup(a, b)], Remove(VGroup(a), key="r"), "a", "b") == {"a": UP_TO_THE_REMOVE, "b": [True] * 10}
 
 
 REFUSED = (r"^Remove\(<Dot>\) at test_remove\.py:\d+ stands inside Parallel at test_remove\.py:\d+\. Put "
