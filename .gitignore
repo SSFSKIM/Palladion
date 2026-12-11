@@ -24,3 +24,4 @@ __pycache__/
 # Manim writes its renders to ./media/ when run from the checkout: they may hold the owner's
 # material, so they never reach a commit (anchored: cpp/media/ is the engine's media library)
 /media/
+/fv-out/
