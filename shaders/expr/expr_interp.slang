@@ -428,18 +428,21 @@ void exprFlags(uint3 gid : SV_DispatchThreadID) {
         flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
 
+    // The seam's copy. The step's seam word is the same for every thread, so a step where nothing closes leaves here
+    // with no arithmetic on its index.
     uint sw = gExpr.job[kJobOutS];
-    if (sw == kNoRegion || (flags & kFlagPosition) != 0u) return;
-    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
-    uint xm = i % gu;
-    if (xm + 1u != gu && i + gu < count) return;  // neither the last column nor the last row (count = gridU gridV)
-    uint x = xm, y = i / gu;
+    if (sw == kNoRegion) return;
     uint sb = gExpr.outw[sw + step];
+    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
     bool cu = gu >= 3u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
     bool cv = gv >= 3u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
-    uint sx = (cu && x + 1u == gu) ? 0u : x, sy = (cv && y + 1u == gv) ? 0u : y;
-    if (sx == x && sy == y) return;
-    uint a = gExpr.job[kJobOutA] + step * count * 6u, src = a + 6u * (sy * gu + sx);
+    if (!(cu || cv) || (flags & kFlagPosition) != 0u) return;
+    bool lastRow = cv && i + gu >= count;  // y = gridV - 1 (count = gridU gridV)
+    bool lastCol = cu && i % gu == gu - 1u;
+    if (!lastRow && !lastCol) return;
+    // The source: (0, y) for a last column, (x, 0) for a last row, (0, 0) for the corner when both close; the corner
+    // takes (0, gridV - 1) when u alone closes and (gridU - 1, 0) when v alone does (abi.h).
+    uint src = gExpr.job[kJobOutA] + step * count * 6u + 6u * ((lastRow && lastCol) ? 0u : lastCol ? i + 1u - gu : i + gu - count);
     gExpr.outw[o + 0u] = gExpr.outw[src + 0u];
     gExpr.outw[o + 1u] = gExpr.outw[src + 1u];
     gExpr.outw[o + 2u] = gExpr.outw[src + 2u];
