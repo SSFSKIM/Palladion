@@ -1,0 +1,203 @@
+#include "palladion/graph/preset.h"
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+
+namespace palladion::graph {
+
+namespace {
+
+constexpr gpu::DeviceClass kClasses[] = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
+
+std::optional<ResolvedPreset> fail(std::string* error, std::string m) {
+  if (error) *error = std::move(m);
+  return std::nullopt;
+}
+
+std::string class_name(std::uint16_t c) { return gpu::className(gpu::DeviceClass(c)); }
+
+}  // namespace
+
+std::vector<std::string> builtin_preset_names() { return {"preview", "master-1080p", "master-4k", "shared"}; }
+
+std::optional<schema::PresetT> builtin_preset(std::string_view name, const Registry& registry) {
+  struct Builtin {
+    std::string_view name;
+    std::uint32_t width, height;
+    schema::ExprEvaluator evaluator;
+  };
+  static constexpr Builtin kBuiltins[] = {
+      {"preview", 1920, 1080, schema::ExprEvaluator::Tape},
+      {"master-1080p", 1920, 1080, schema::ExprEvaluator::Kernel},
+      {"master-4k", 3840, 2160, schema::ExprEvaluator::Kernel},
+      {"shared", 1920, 1080, schema::ExprEvaluator::Tape},
+  };
+  for (const Builtin& b : kBuiltins) {
+    if (b.name != name) continue;
+    schema::PresetT p;
+    p.name = name;
+    p.settings = std::make_unique<schema::PresetSettingsT>();
+    p.settings->output_width = b.width;
+    p.settings->output_height = b.height;
+    p.settings->samples_3d = 4;
+    p.settings->shutter_steps = 1;
+    p.settings->view_transform = "AgX";
+    p.settings->output_transform = "sRGB";
+    p.settings->expr_evaluator = b.evaluator;
+    p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;
+    if (name == "shared") {
+      // One group per kind with a member on every class: the first whose members need nothing, else the first. A
+      // device that cannot run it fails to resolve rather than switching to another group.
+      for (const std::string& kind : registry.implemented_kinds()) {
+        std::vector<std::string> groups;  // in registration order
+        for (const Implementation& i : registry.implementations())
+          if (i.kind == kind && std::find(groups.begin(), groups.end(), i.group_id()) == groups.end())
+            groups.push_back(i.group_id());
+        const std::string* pick = nullptr;
+        bool pick_needs = true;
+        for (const std::string& g : groups) {
+          bool every = true, needs = false;
+          for (gpu::DeviceClass c : kClasses) {
+            bool on = false;
+            for (const Implementation* m : registry.members(kind, g)) on |= m->runs_on(c);
+            every &= on;
+          }
+          for (const Implementation* m : registry.members(kind, g)) needs |= !m->needs.empty();
+          if (every && (!pick || (pick_needs && !needs))) {
+            pick = &g;
+            pick_needs = needs;
+          }
+        }
+        if (!pick) continue;
+        for (gpu::DeviceClass c : kClasses) {
+          auto line = std::make_unique<schema::ClassPreferenceT>();
+          line->node = kind;
+          line->device_class = std::uint16_t(c);
+          line->implementations = {*pick};
+          p.class_preferences.push_back(std::move(line));
+        }
+      }
+    } else {
+      for (const schema::ClassPreferenceT& line : registry.preferences())
+        p.class_preferences.push_back(std::make_unique<schema::ClassPreferenceT>(line));
+    }
+    p.tuning = std::make_unique<schema::TuningT>();
+    p.tuning->frames_in_flight = 3;
+    p.tuning->copy_queue = true;
+    p.tuning->worker_threads = 0;
+    return p;
+  }
+  return std::nullopt;
+}
+
+std::string_view ResolvedPreset::group(std::string_view kind) const {
+  for (const auto& v : table.implementations)
+    if (v->node == kind) return v->group;
+  return {};
+}
+
+std::optional<std::uint64_t> ResolvedPreset::tuning(std::string_view name) const {
+  if (table.tuning)
+    for (const auto& e : table.tuning->entries)
+      if (e->name == name) return e->value;
+  return std::nullopt;
+}
+
+std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
+                                             gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
+                                             std::string* error) {
+  const std::string name = "preset '" + preset.name + "'";
+  const std::uint16_t cls = std::uint16_t(device_class);
+  const std::string on = gpu::className(device_class);
+  if (!preset.settings) return fail(error, name + " has no settings");
+
+  // Every line names what the registry holds, once per (kind, class).
+  std::map<std::string, const schema::ClassPreferenceT*> lines;  // this class's, by kind
+  std::set<std::pair<std::string, std::uint16_t>> seen;
+  for (const auto& line : preset.class_preferences) {
+    if (!seen.insert({line->node, line->device_class}).second)
+      return fail(error, name + ": kind '" + line->node + "' has two lines for " + class_name(line->device_class));
+    if (!registry.kind(line->node)) return fail(error, name + ": a line for kind '" + line->node + "', which is not registered");
+    for (const std::string& g : line->implementations)
+      if (registry.members(line->node, g).empty())
+        return fail(error, name + ": kind '" + line->node + "' has no implementation group '" + g + "'");
+    if (line->device_class == cls) lines[line->node] = line.get();
+  }
+
+  ResolvedPreset out;
+  out.table.name = preset.name;
+  out.table.settings = std::make_unique<schema::PresetSettingsT>(*preset.settings);
+  out.table.device_class = cls;
+  for (const std::string& kind : registry.implemented_kinds()) {  // sorted
+    bool implemented = false;
+    for (const Implementation& i : registry.implementations()) implemented |= i.kind == kind && i.runs_on(device_class);
+    if (!implemented) continue;
+    auto it = lines.find(kind);
+    if (it == lines.end()) return fail(error, name + " has no " + on + " line for kind '" + kind + "'");
+    // The first group with a member on the class ("first within the class's guarantees"); its needs are then checked,
+    // and a later entry is never taken.
+    const std::string* chosen = nullptr;
+    std::vector<const Implementation*> on_class;
+    for (const std::string& g : it->second->implementations) {
+      on_class.clear();
+      for (const Implementation* m : registry.members(kind, g))
+        if (m->runs_on(device_class)) on_class.push_back(m);
+      if (!on_class.empty()) {
+        chosen = &g;
+        break;
+      }
+    }
+    if (!chosen) return fail(error, name + ": no group of the " + on + " line of kind '" + kind + "' runs on " + on);
+    std::vector<std::string> runnable;
+    std::string unmet;
+    for (const Implementation* m : on_class) {
+      std::string missing;
+      for (const Need& n : m->needs)
+        if (!n.holds(facts)) missing += (missing.empty() ? "" : ", ") + n.name;
+      if (missing.empty())
+        runnable.push_back(m->id);
+      else
+        unmet += (unmet.empty() ? "" : "; ") + ("'" + m->id + "' needs " + missing);
+    }
+    if (runnable.empty())
+      return fail(error, name + ": kind '" + kind + "', group '" + *chosen + "' on " + on +
+                             ": no member's needs hold on this device (" + unmet + ")");
+    auto v = std::make_unique<schema::ResolvedImplementationT>();
+    v->node = kind;
+    v->group = *chosen;
+    out.table.implementations.push_back(std::move(v));
+    out.runnable.emplace_back(kind, std::move(runnable));
+  }
+
+  // Tuning: the three fields of the present path as given; every registered field the preset's value, else the
+  // default the device's facts give; a name with no registered sweep is refused.
+  out.table.tuning = std::make_unique<schema::TuningT>();
+  std::map<std::string, std::uint64_t> given;
+  if (preset.tuning) {
+    out.table.tuning->frames_in_flight = preset.tuning->frames_in_flight;
+    out.table.tuning->copy_queue = preset.tuning->copy_queue;
+    out.table.tuning->worker_threads = preset.tuning->worker_threads;
+    for (const auto& e : preset.tuning->entries) {
+      if (!registry.tuning(e->name))
+        return fail(error, name + ": tuning '" + e->name + "' is no field the registry holds a sweep for");
+      if (!given.emplace(e->name, e->value).second) return fail(error, name + ": tuning '" + e->name + "' is given twice");
+    }
+  }
+  for (const TuningField* f : registry.tuning_fields()) {  // sorted by name
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = f->name;
+    auto it = given.find(f->name);
+    e->value = it != given.end() ? it->second : f->default_value(facts);
+    out.table.tuning->entries.push_back(std::move(e));
+  }
+
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::ClassPreset::Pack(fbb, &out.table));
+  out.buffer.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  out.key = ir::canonical_hash(*flatbuffers::GetRoot<schema::ClassPreset>(out.buffer.data()));
+  return out;
+}
+
+}  // namespace palladion::graph
