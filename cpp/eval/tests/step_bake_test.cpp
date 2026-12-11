@@ -35,6 +35,8 @@ using P = S::PropertyId;
 /// A scene of step clips: spans placed by their first frame, trackers and reads.
 struct Steps {
   Package s;
+  Steps() = default;
+  explicit Steps(std::int64_t fps) : s(fps) {}
   std::vector<std::uint32_t> roots;
   std::optional<HandEquation> glyphs;  // typeset by hand when set
 
@@ -987,6 +989,90 @@ TEST(StepBake, TheRangeEvaluatorRefusesAStepClipsHeldEnd) {
                       x.message.find("the end value of") != std::string::npos &&
                       x.message.find("is a StepClip, whose values are its bake") != std::string::npos);
   EXPECT_TRUE(named) << messages(q);
+}
+
+// ------------------------------------------------------------------ the Manim frame clock
+
+// Scene(frame_clock="manim") translates a Manim updater's dt as one step clip per root child,
+// the clips consecutive: dt = where(progress == 1, 0, frame period), value <- value + dt. Its
+// zero step on each child's first frame holds only if a clip's progress is exactly 1 at its
+// last sample and below 1 at every sample before, whatever its length in frames.
+TEST(StepBake, ProgressIsOneAtTheLastSampleOnly) {
+  const std::vector<std::int64_t> lengths = {1,   2,   3,    23,   24,   31,   32,   47,     122,
+                                             123, 245, 246, 1799, 1800, 1801, 9973, 108000, 108001};
+  for (const std::int64_t fps : {30, 60, 24}) {
+    SCOPED_TRACE(std::to_string(fps) + " fps");
+    Steps f(fps);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> clips;  // (tracker, clip)
+    std::int64_t total = 0;
+    for (std::size_t n = 0; n < lengths.size(); ++n) {
+      const std::int64_t from = std::int64_t(n * 7 % 13);  // start frames other than 0 too
+      const auto x = f.tracker();
+      clips.emplace_back(x, f.value_step(x, f.span(from, lengths[n]), f.p(0), 0));  // records progress
+      total = std::max(total, from + lengths[n]);
+    }
+    f.finish(total);
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    for (std::size_t n = 0; n < lengths.size(); ++n) {
+      const std::int64_t N = lengths[n];
+      SCOPED_TRACE(std::to_string(N) + " frames");
+      const std::vector<double> v = samples_of(*b, f.track(clips[n].first, P::Value), clips[n].second);
+      ASSERT_EQ(v.size(), std::size_t(N + 1) * 2);
+      for (std::int64_t j = 1; j < N; ++j)
+        ASSERT_LT(v[std::size_t(j) * 2], 1.0) << "progress at sample " << j << " of " << N;
+      EXPECT_TRUE(same_bits(v[std::size_t(N) * 2], 1.0)) << "progress at the last sample is " << v[std::size_t(N) * 2];
+    }
+  }
+}
+
+// Manim 0.20.1's run of one dt updater across play 0.5 s, wait 0.5 s, play 0.5 s at 30 fps
+// (~/.local/share/palladion-c3/v1/frameclock/runs/clock.py, its output clock.out): the
+// accumulated dt at each frame written, as printed there (rounded to 12 decimals). A child's
+// first frame steps by 0, every later frame by 1/30, so frame k of child i holds (k - i)/30.
+TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
+  static constexpr double manim[45] = {
+      0.0,      0.033333333333, 0.066666666667, 0.1, 0.133333333333, 0.166666666667, 0.2, 0.233333333333,
+      0.266666666667, 0.3, 0.333333333333, 0.366666666667, 0.4, 0.433333333333, 0.466666666667,
+      0.466666666667, 0.5, 0.533333333333, 0.566666666667, 0.6, 0.633333333333, 0.666666666667, 0.7,
+      0.733333333333, 0.766666666667, 0.8, 0.833333333333, 0.866666666667, 0.9, 0.933333333333,
+      0.933333333333, 0.966666666667, 1.0, 1.033333333333, 1.066666666667, 1.1, 1.133333333333,
+      1.166666666667, 1.2, 1.233333333333, 1.266666666667, 1.3, 1.333333333333, 1.366666666667, 1.4};
+  // The engine adds the frame period, the double nearest 1/30; Manim adds t - last_t over
+  // np.arange's times (Scene.update_to_time), which differ from it in the last bits. A rerun of
+  // the same scene printing every double found the two sums bit-identical at 23 of the 45 frames
+  // and at most 1.2e-15 apart elsewhere, so the printed rounding (5e-13) bounds the comparison.
+  constexpr double tolerance = 6e-13;
+  Steps f(30);
+  const auto x = f.tracker();
+  const std::uint32_t children[3] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "wait 0.5 s"),
+                                     f.s.frames(15, "play 0.5 s")};
+  f.s.t().root = f.s.seq({children[0], children[1], children[2]});
+  const E dt = select(eq(f.p(0), f.c(1)), f.c(0), f.p(4));
+  std::uint32_t clips[3];
+  for (int i = 0; i < 3; ++i) clips[i] = f.value_step(x, children[i], f.p(1) + dt, 0);
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::uint32_t t = f.track(x, P::Value);
+  const double period = FrameGrid::seconds(e->grid().frame_start(1));
+  double sum = 0, worst = 0;  // the engine's arithmetic: k - i additions of the period
+  for (std::int64_t k = 0; k < 45; ++k) {
+    const std::int64_t i = k / 15, j = k - 15 * i;  // child i, its sample j
+    SCOPED_TRACE("frame " + std::to_string(k) + ", child " + std::to_string(i));
+    if (j > 0) sum += period;
+    const std::vector<double> v = samples_of(*b, t, clips[i]);
+    ASSERT_EQ(v.size(), 16u * 2);
+    const double baked = v[std::size_t(j) * 2];
+    EXPECT_TRUE(same_bits(baked, sum)) << baked << " vs " << sum;
+    const double shown = e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0];
+    EXPECT_TRUE(same_bits(shown, baked)) << "evaluated " << shown << ", baked " << baked;
+    EXPECT_NEAR(baked, manim[k], tolerance);
+    EXPECT_NEAR(baked, double(k - i) / 30, tolerance);
+    worst = std::max(worst, std::abs(baked - manim[k]));
+  }
+  std::printf("manim frame clock: max |engine - printed Manim| over 45 frames %.3g\n", worst);
 }
 
 // ------------------------------------------------------------------ property 6's fixture
