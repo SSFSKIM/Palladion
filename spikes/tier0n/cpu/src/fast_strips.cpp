@@ -833,9 +833,12 @@ struct FastBuilder::Impl {
       const RowOut& r = rows[size_t(R)];
       if (!r.cmds.empty()) std::memcpy(cmds + r.cmd_base, r.cmds.data(), r.cmds.size() * 4);
       if (!r.data.empty()) std::memcpy(data + r.data_base, r.data.data(), r.data.size() * 4);
-      uint32_t* trow = tiles + uint64_t(R) * tx * kTileWords;
-      std::memset(trow, 0, size_t(tx) * kTileWords * 4);
-      uint32_t ci = r.complex_wt_base, si = uint32_t(uint64_t(R) * tx) - r.complex_wt_base;
+      // differs: the tile row and the row's simple and complex lists are made in cached memory and copied out
+      // whole, so a target in write-combined memory (mapped GPU memory) sees only sequential full-line writes
+      thread_local std::vector<uint32_t> trow, sl, cl;
+      trow.assign(size_t(tx) * kTileWords, 0);
+      sl.clear();
+      cl.clear();
       size_t e = 0;
       for (uint32_t w = 0; w < tx; ++w) {
         const uint32_t tile = uint32_t(R) * tx + w;
@@ -848,9 +851,12 @@ struct FastBuilder::Impl {
           trow[kTileWords * w + 3] = en.complex;
           cx = en.complex;
         }
-        if (cx) cplx[ci++] = tile;
-        else simple[si++] = tile;
+        if (cx) cl.push_back(tile);
+        else sl.push_back(tile);
       }
+      std::memcpy(tiles + uint64_t(R) * tx * kTileWords, trow.data(), trow.size() * 4);
+      if (!cl.empty()) std::memcpy(cplx + r.complex_wt_base, cl.data(), cl.size() * 4);
+      if (!sl.empty()) std::memcpy(simple + (uint64_t(R) * tx - r.complex_wt_base), sl.data(), sl.size() * 4);
     });
     if (sink) {
       o.tiles.clear();
