@@ -11,6 +11,7 @@
 //       threads): medians over the frames, and the executor's stages.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -28,6 +29,9 @@
 #include "tier0n/cpu/fast.h"
 #include "tier0n/cpux.h"
 #include "tier0n/judge.h"
+#include "tier0n/cpu/reuse.h"
+#include <unordered_map>
+#include <unordered_set>
 
 namespace pdl = palladion::perf::pdl;
 namespace t0 = palladion::render::tier0;
@@ -213,6 +217,238 @@ int cmd_time(const Opts& o) {
   return 0;
 }
 
+
+// The model's kept record (g2 Output::kc at kc_off[t]) in the canonical serialisation (cpux.h).
+void model_canonical(const g2::Output& o, size_t t, std::vector<uint32_t>& out) {
+  out.clear();
+  const uint32_t off = o.kc_off[t];
+  if (!off) return;
+  const uint32_t* r = o.kc.data() + off;
+  const uint32_t n = r[0] & 0xFFFFu;
+  const bool flag = (r[0] >> 16) & 1u;
+  out.push_back(r[0]);
+  size_t at = 1;
+  if (flag) {
+    for (int k = 0; k < 8; ++k) out.push_back(r[at + size_t(k)]);
+    at += 8;
+  }
+  const size_t e0 = at;
+  size_t ne = 0;
+  for (uint32_t j = 0; j < n; ++j) {
+    out.push_back(r[e0 + j]);
+    ne += r[e0 + j] >> 31;
+  }
+  const uint32_t* tab = r + e0 + n;
+  const uint32_t* cx = flag ? r + 1 : nullptr;
+  for (size_t e = 0; e < ne; ++e) {
+    std::vector<uint32_t> pay;
+    for (int ch = 0; ch < 8; ++ch) {
+      const uint32_t co = tab[8 * e + size_t(ch)];
+      if (!co) {
+        out.push_back(0), out.push_back(0);
+        continue;
+      }
+      const uint32_t* q = o.kc.data() + co;
+      out.push_back(q[0]), out.push_back(q[1]);
+      size_t k = 2;
+      for (int h = 0; h < 2; ++h) {
+        const uint32_t met = q[h] >> 16;
+        const uint32_t cxr = cx ? (cx[ch] >> (16 * h)) & 0xFFFFu : 0u;
+        for (int x = 0; x < 16; ++x) {
+          if (!((met >> x) & 1)) continue;
+          const int words = ((cxr >> x) & 1) ? 2 : 1;
+          for (int w = 0; w < words; ++w) pay.push_back(q[k++]);
+        }
+      }
+    }
+    out.insert(out.end(), pay.begin(), pay.end());
+  }
+}
+
+// Kept coverage: the executor's canonical records against the model's, tile by tile.
+int cmd_kept(const Opts& o) {
+  const std::string path = o.pos.at(0);
+  const pdl::File f = pdl::read(path);
+  const auto frames = frames_of(o, f);
+  const auto scales = split(get(o, "--scales", "1"));
+  std::vector<int> threads;
+  for (auto& s : split(get(o, "--threads", "0"))) threads.push_back(std::stoi(s));
+  t0::ThreadPool mpool(0);
+  g2::Model model(mpool);
+  model.keep(true);
+  std::vector<std::unique_ptr<cpux::Executor>> ex;
+  for (int t : threads) ex.push_back(std::make_unique<cpux::Executor>(t));
+  uint64_t tiles = 0, records = 0, bad = 0, words = 0;
+  std::vector<uint32_t> a, b;
+  for (const std::string& ss : scales)
+    for (uint32_t fr : frames) {
+      const t0::DisplayList dl = pdl::frame(f, fr, std::stof(ss));
+      g2::Output ref;
+      model.render(dl, pdl::background(f), ref);
+      for (auto& e : ex) {
+        e->render(dl, pdl::background(f), nullptr);
+        for (size_t t = 0; t < ref.kc_off.size(); ++t) {
+          model_canonical(ref, t, a);
+          e->canonical(int(t), b);
+          ++tiles;
+          records += a.empty() ? 0 : 1;
+          words += a.size();
+          if (a != b) {
+            if (bad < 5)
+              std::printf("{\"mismatch\": \"%s f%u s%s\", \"tile\": %zu, \"model_words\": %zu, \"cpux_words\": %zu}\n",
+                          name_of(path).c_str(), fr, ss.c_str(), t, a.size(), b.size());
+            ++bad;
+          }
+        }
+      }
+    }
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"kept\", \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"tiles\": %llu, "
+              "\"records\": %llu, \"words\": %llu, \"mismatches\": %llu}\n",
+              name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), (unsigned long long)tiles,
+              (unsigned long long)records, (unsigned long long)words, (unsigned long long)bad);
+  return bad ? 1 : 0;
+}
+
+// The coverage key's collisions. Over every tile of every frame of the files at each scale: per distinct key input
+// (its canonical words, hashed to 128 bits by an unrelated hash) the key, and per distinct canonical coverage (the
+// record less draw indices and opaque flags) its hash. Truncated to 32, 40, 64 bits and whole: the colliding pairs
+// of distinct inputs, against the birthday expectation; and those among them whose coverage differs.
+struct K128Hash {
+  size_t operator()(const cpu::Key128& k) const { return size_t(k.a ^ (k.b * 0x9E3779B97F4A7C15ull)); }
+};
+int cmd_keys(const Opts& o) {
+  const auto scales = split(get(o, "--scales", "1,2"));
+  const uint32_t every = uint32_t(std::stoul(get(o, "--every", "1")));
+  const bool relative = get(o, "--relative", "0") == "1";
+  cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
+  struct Rec {
+    std::array<uint32_t, 4> key;
+    cpu::Key128 cov;
+  };
+  std::unordered_map<cpu::Key128, Rec, K128Hash> inputs;  // distinct key input -> its key and coverage
+  uint64_t tiles = 0, cov_conflicts = 0;
+  std::vector<uint32_t> in, rec;
+  for (const std::string& path : o.pos) {
+    const pdl::File f = pdl::read(path);
+    for (const std::string& ss : scales)
+      for (uint32_t fr = 0; fr < f.frame_count; fr += every) {
+        const t0::DisplayList dl = pdl::frame(f, fr, std::stof(ss));
+        ex.render(dl, pdl::background(f), nullptr);
+        const int nt = int(ex.tiles().size());
+        for (int t = 0; t < nt; ++t) {
+          ++tiles;
+          ex.key_input(t, relative, in);
+          const cpu::Key128 ih = cpu::hash_bytes(in.data(), in.size() * 4, 0x6b657973);
+          ex.canonical(t, rec);
+          if (!rec.empty()) {  // the coverage alone: draw indices and opaque flags out
+            const uint32_t n = rec[0] & 0xFFFFu;
+            const size_t e0 = ((rec[0] >> 16) & 1u) ? 9 : 1;
+            for (size_t j = e0; j < e0 + n; ++j) rec[j] &= 0x80000000u;
+          }
+          const cpu::Key128 ch = cpu::hash_bytes(rec.data(), rec.size() * 4, 0x636f76);
+          auto [it, fresh] = inputs.try_emplace(ih, Rec{ex.coverage_key(t, relative), ch});
+          if (!fresh && !(it->second.cov == ch)) ++cov_conflicts;  // equal inputs, different coverage: the key misses
+        }
+      }
+    std::fprintf(stderr, "keys: %s done, %zu distinct inputs so far\n", name_of(path).c_str(), inputs.size());
+  }
+  const double N = double(inputs.size());
+  std::string lines;
+  for (int bits : {32, 40, 48, 64, 128}) {
+    std::unordered_map<uint64_t, std::vector<cpu::Key128>> by;  // truncated key -> the coverages of its inputs
+    std::unordered_map<cpu::Key128, std::vector<cpu::Key128>, K128Hash> by128;
+    for (const auto& [ih, r] : inputs) {
+      if (bits == 128) {
+        by128[cpu::Key128{uint64_t(r.key[0]) | (uint64_t(r.key[1]) << 32), uint64_t(r.key[2]) | (uint64_t(r.key[3]) << 32)}].push_back(r.cov);
+        continue;
+      }
+      const uint64_t k64 = uint64_t(r.key[0]) | (uint64_t(r.key[1]) << 32);
+      by[bits == 64 ? k64 : (k64 & ((uint64_t(1) << bits) - 1))].push_back(r.cov);
+    }
+    uint64_t pairs = 0, harmful = 0;
+    auto count = [&](const std::vector<cpu::Key128>& v) {
+      for (size_t i = 0; i < v.size(); ++i)
+        for (size_t j = i + 1; j < v.size(); ++j) {
+          ++pairs;
+          if (!(v[i] == v[j])) ++harmful;
+        }
+    };
+    for (auto& [k, v] : by) count(v);
+    for (auto& [k, v] : by128) count(v);
+    const double expect = N * (N - 1) / 2 / std::pow(2.0, bits);
+    char b[200];
+    std::snprintf(b, sizeof b, "%s{\"bits\": %d, \"pairs\": %llu, \"birthday\": %.3g, \"coverage_differs\": %llu}",
+                  lines.empty() ? "" : ", ", bits, (unsigned long long)pairs, expect, (unsigned long long)harmful);
+    lines += b;
+  }
+  std::printf("{\"ws\": \"cpux\", \"tool\": \"keys\", \"relative\": %s, \"tiles\": %llu, \"distinct_inputs\": %.0f, "
+              "\"equal_input_other_coverage\": %llu, \"truncations\": [%s]}\n",
+              relative ? "true" : "false", (unsigned long long)tiles, N, (unsigned long long)cov_conflicts, lines.c_str());
+  return 0;
+}
+
+// A fade: the draws whose alpha changes between consecutive frames, and per frame the tiles that must be computed
+// again (coverage key changed, or an entry's opaque-solid flag changed), against the tiles those draws reach.
+int cmd_fade(const Opts& o) {
+  const std::string path = o.pos.at(0);
+  const pdl::File f = pdl::read(path);
+  const float scale = std::stof(get(o, "--scale", "1"));
+  cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
+  std::vector<std::array<uint32_t, 4>> pkey;
+  std::vector<std::vector<uint32_t>> pflags;
+  std::vector<float> palpha;
+  std::vector<uint32_t> rec;
+  for (uint32_t fr = 0; fr < f.frame_count; ++fr) {
+    const t0::DisplayList dl = pdl::frame(f, fr, scale);
+    ex.render(dl, pdl::background(f), nullptr);
+    const int nt = int(ex.tiles().size());
+    std::vector<std::array<uint32_t, 4>> key(static_cast<size_t>(nt));
+    std::vector<std::vector<uint32_t>> flags(static_cast<size_t>(nt));
+    for (int t = 0; t < nt; ++t) {
+      key[size_t(t)] = ex.coverage_key(t);
+      ex.canonical(t, rec);
+      if (!rec.empty()) {
+        const uint32_t n = rec[0] & 0xFFFFu;
+        const size_t e0 = ((rec[0] >> 16) & 1u) ? 9 : 1;
+        for (size_t j = e0; j < e0 + n; ++j) flags[size_t(t)].push_back(rec[j] & 0x40000000u);
+      }
+    }
+    std::vector<float> alpha(dl.draws.size());
+    for (size_t i = 0; i < dl.draws.size(); ++i) alpha[i] = dl.draws[i].color[3];
+    if (fr > 0) {
+      std::vector<uint32_t> changed;
+      int crossing = 0;
+      for (size_t i = 0; i < alpha.size() && i < palpha.size(); ++i)
+        if (alpha[i] != palpha[i]) {
+          changed.push_back(uint32_t(i));
+          crossing += (alpha[i] == 1.f) != (palpha[i] == 1.f);
+        }
+      // tiles under the changed draws: tiles one of them reaches as an entry (any, before the cut) in either frame
+      std::unordered_set<int> under;
+      for (int t = 0; t < nt; ++t) {
+        for (const auto& e : ex.tiles()[size_t(t)].entries)
+          for (uint32_t d : changed)
+            if (e.draw == d) under.insert(t);
+      }
+      int rekeyed = 0, rekeyed_under = 0, key_changed = 0, flag_changed = 0;
+      for (int t = 0; t < nt; ++t) {
+        const bool kc = key[size_t(t)] != pkey[size_t(t)];
+        const bool fc = flags[size_t(t)] != pflags[size_t(t)];
+        if (kc || fc) {
+          ++rekeyed;
+          rekeyed_under += under.count(t) ? 1 : 0;
+        }
+        key_changed += kc, flag_changed += fc;
+      }
+      std::printf("{\"frame\": %u, \"draws_changed\": %zu, \"crossings\": %d, \"alpha\": %.3f, \"rekeyed\": %d, "
+                  "\"rekeyed_under\": %d, \"key_changed\": %d, \"flag_changed\": %d, \"tiles_reached\": %zu}\n",
+                  fr, changed.size(), crossing, changed.empty() ? 0.0 : double(alpha[changed[0]]), rekeyed, rekeyed_under,
+                  key_changed, flag_changed, under.size());
+    }
+    pkey = std::move(key), pflags = std::move(flags), palpha = std::move(alpha);
+  }
+  return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -222,11 +458,14 @@ int main(int argc, char** argv) {
       const Opts o = parse(argc, argv);
       if (cmd == "check") return cmd_check(o);
       if (cmd == "time") return cmd_time(o);
+      if (cmd == "kept") return cmd_kept(o);
+      if (cmd == "keys") return cmd_keys(o);
+      if (cmd == "fade") return cmd_fade(o);
     }
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-cpux: %s\n", e.what());
     return 2;
   }
-  std::fprintf(stderr, "usage: tier0n-cpux check|time FILE.pdl [options]\n");
+  std::fprintf(stderr, "usage: tier0n-cpux check|time|kept|fade FILE.pdl [options], or keys FILE.pdl... [options]\n");
   return 2;
 }

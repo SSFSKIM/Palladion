@@ -310,6 +310,8 @@ struct Executor::Impl {
   std::vector<TileCoverage> tiles;
   std::vector<std::pair<uint64_t, int>> order;
   std::map<std::string, double> stage, stage_extra;
+  float tol_ = 0.05f;
+  int W_ = 0, H_ = 0, TX_ = 0, TY_ = 0;
   Counts counts;
   int32_t sxq[64], syq[64];
   int pos[4];
@@ -942,6 +944,125 @@ struct Executor::Impl {
     return int64_t(std::floor(v * 65536.f + 0.5f));
   }
 
+  // ---- the kept form and the coverage key (post-render, from the retained lists)
+  static uint32_t hash_lane(uint32_t lane, uint32_t x) { return (0x9E3779B9u * (lane + 1u)) ^ (x * 0x85EBCA6Bu); }
+  static uint32_t hash_step(uint32_t h, uint32_t w) {
+    uint32_t k = w * 0xCC9E2D51u;
+    k = (k << 15) | (k >> 17);
+    h ^= k * 0x1B873593u;
+    h = (h << 13) | (h >> 19);
+    return h * 5u + 0xE6546B64u;
+  }
+  static uint32_t hash_final(uint32_t h) {
+    h ^= h >> 16;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    return h ^ (h >> 16);
+  }
+  // the tile's entries from the cut
+  std::pair<const Entry*, size_t> cut_entries(int ti) const {
+    const int tx = ti % TX_, ty = ti / TX_;
+    const Entry* all = band_ents[size_t(ty)].data() + tile_first[size_t(ti)];
+    const size_t n = (tx + 1 < TX_ ? tile_first[size_t(ti) + 1] : band_total[size_t(ty)]) - tile_first[size_t(ti)];
+    size_t cut = 0;
+    for (size_t i = n; i-- > 0;)
+      if (!all[i].edged && draws[all[i].draw].opaque) {
+        cut = i;
+        break;
+      }
+    return {all + cut, n - cut};
+  }
+  void canonical(int ti, std::vector<uint32_t>& out) const {
+    out.clear();
+    const TileCoverage& tc = tiles[size_t(ti)];
+    const size_t n = tc.entries.size();
+    if (n == 0) return;
+    size_t ne = 0;
+    for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
+    const bool flag = ne >= 2;
+    out.push_back(uint32_t(n) | (flag ? 1u << 16 : 0u));
+    if (flag)
+      for (int k = 0; k < 8; ++k) out.push_back(uint32_t(tc.complex[2 * k]) | (uint32_t(tc.complex[2 * k + 1]) << 16));
+    for (const auto& e : tc.entries)
+      out.push_back(e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u));
+    for (const auto& e : tc.entries) {
+      if (e.solid) continue;
+      size_t words = 0;
+      for (int y = 0; y < 16; ++y) {
+        out.push_back(uint32_t(e.covered[y]) | (uint32_t(e.touched[y]) << 16));
+        words += size_t(std::popcount(uint32_t(e.touched[y] & ~tc.complex[y]))) +
+                 2 * size_t(std::popcount(uint32_t(e.touched[y] & tc.complex[y])));
+      }
+      out.insert(out.end(), tc.records.begin() + e.rec, tc.records.begin() + e.rec + long(words));
+    }
+  }
+  std::array<uint32_t, 4> coverage_key(int ti, bool relative) const {
+    const auto [ent, n] = cut_entries(ti);
+    const int64_t L = relative ? int64_t(ti % TX_) * kTileGrid : 0, T = relative ? int64_t(ti / TX_) * kTileGrid : 0;
+    uint32_t tol;
+    std::memcpy(&tol, &tol_, 4);
+    std::array<uint32_t, 4> k{};
+    for (uint32_t l = 0; l < 4; ++l) {
+      uint32_t h = hash_lane(l, 0xFFFFFFFEu);
+      h = hash_step(hash_step(hash_step(h, uint32_t(W_)), uint32_t(H_)), tol);
+      for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(sxq[q]));
+      for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(syq[q]));
+      for (int q = 0; q < 4; ++q) h = hash_step(h, uint32_t(pos[q]));
+      if (relative) {  // the tile's extent in the frame (what "outside the frame" makes zero)
+        h = hash_step(h, uint32_t(std::min(kTile, W_ - (ti % TX_) * kTile)));
+        h = hash_step(h, uint32_t(std::min(kTile, H_ - (ti / TX_) * kTile)));
+      }
+      k[l] = hash_final(h);
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const DrawW& w = draws[ent[i].draw];
+      const uint32_t bd = uint32_t(w.backdrop[ent[i].pt]);
+      for (uint32_t l = 0; l < 4; ++l)
+        k[l] += hash_final(hash_step(hash_step(hash_step(hash_lane(l, uint32_t(i)), uint32_t(w.rule)), bd), ent[i].edged ? 1u : 0u));
+      if (!ent[i].edged) continue;
+      for (uint32_t q = w.first[ent[i].pt]; q < w.first[ent[i].pt + 1]; ++q) {
+        const Seg& g = w.segs[w.inc[q]];
+        const uint32_t v[4] = {uint32_t(int32_t(g.x0 - L)), uint32_t(int32_t(g.y0 - T)), uint32_t(int32_t(g.x1 - L)),
+                               uint32_t(int32_t(g.y1 - T))};
+        for (uint32_t l = 0; l < 4; ++l) {
+          uint32_t h = hash_lane(l, uint32_t(i) | 0x80000000u);
+          for (uint32_t x : v) h = hash_step(h, x);
+          k[l] += hash_final(h);
+        }
+      }
+    }
+    return k;
+  }
+  void key_input(int ti, bool relative, std::vector<uint32_t>& out) const {
+    out.clear();
+    const auto [ent, n] = cut_entries(ti);
+    const int64_t L = relative ? int64_t(ti % TX_) * kTileGrid : 0, T = relative ? int64_t(ti / TX_) * kTileGrid : 0;
+    uint32_t tol;
+    std::memcpy(&tol, &tol_, 4);
+    out.insert(out.end(), {uint32_t(W_), uint32_t(H_), tol});
+    for (int q = 0; q < 64; ++q) out.push_back(uint32_t(sxq[q]));
+    for (int q = 0; q < 64; ++q) out.push_back(uint32_t(syq[q]));
+    for (int q = 0; q < 4; ++q) out.push_back(uint32_t(pos[q]));
+    if (relative)
+      out.insert(out.end(), {uint32_t(std::min(kTile, W_ - (ti % TX_) * kTile)), uint32_t(std::min(kTile, H_ - (ti / TX_) * kTile))});
+    std::vector<std::array<uint32_t, 4>> sg;
+    for (size_t i = 0; i < n; ++i) {
+      const DrawW& w = draws[ent[i].draw];
+      sg.clear();
+      if (ent[i].edged)
+        for (uint32_t q = w.first[ent[i].pt]; q < w.first[ent[i].pt + 1]; ++q) {
+          const Seg& g = w.segs[w.inc[q]];
+          sg.push_back({uint32_t(int32_t(g.x0 - L)), uint32_t(int32_t(g.y0 - T)), uint32_t(int32_t(g.x1 - L)),
+                        uint32_t(int32_t(g.y1 - T))});
+        }
+      std::sort(sg.begin(), sg.end());
+      out.insert(out.end(), {uint32_t(i), uint32_t(w.rule), uint32_t(w.backdrop[ent[i].pt]), ent[i].edged ? 1u : 0u,
+                             uint32_t(sg.size())});
+      for (const auto& s4 : sg) out.insert(out.end(), s4.begin(), s4.end());
+    }
+  }
+
   // ---- composite one tile from its coverage (G2's model's arithmetic)
   void composite(int ti, int TX, int W, int H, const Background& bg, const TileCoverage& tc, Frame& out) {
     const int tx = ti % TX, ty = ti / TX;
@@ -1009,6 +1130,7 @@ struct Executor::Impl {
     if (W <= 0 || H <= 0) throw std::invalid_argument("cpux: empty frame");
     const double t0 = now_ms();
     const int TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
+    tol_ = tolerance, W_ = W, H_ = H, TX_ = TX, TY_ = TY;
     const int WA = (W + 63) / 64 * 64, HA = (H + 3) / 4 * 4;
     const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
     Grid grid;
@@ -1158,6 +1280,10 @@ void Executor::render(const t0::DisplayList& dl, const Background& bg, Frame* ou
   impl_->render(dl, bg, out, tolerance);
 }
 const std::vector<TileCoverage>& Executor::tiles() const { return impl_->tiles; }
+int Executor::tiles_x() const { return impl_->TX_; }
+void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->canonical(tile, out); }
+std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
+void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
 const std::map<std::string, double>& Executor::stage_ms() const { return impl_->stage; }
 const Counts& Executor::counts() const { return impl_->counts; }
 

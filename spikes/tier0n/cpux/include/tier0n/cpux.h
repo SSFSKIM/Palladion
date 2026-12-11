@@ -62,6 +62,21 @@ class Executor {
   // into the final frame as G2's model does it.
   void render(const t0::DisplayList& dl, const Background& bg, Frame* out, float tolerance = 0.05f);
   const std::vector<TileCoverage>& tiles() const;
+  int tiles_x() const;
+  // One tile's record in the canonical serialisation (notes/g2.md, "Kept coverage"; the G1 worker's form): empty when
+  // no entry reaches the tile. Words: n | (1 << 16 when two or more edged); then, with that flag, 8 words of complex
+  // pixels (word k bit b: pixel 32 k + b, pixel 16 y + x); n entry words in paint order from the cut (draw | 1 << 31
+  // edged | 1 << 30 a solid with an opaque paint); per edged entry 16 row words (bits 0-15 covered and met by no
+  // segment, 16-31 met), then its payloads row-major (simple: cov | b_s bits << 17; complex: the mask, low first).
+  void canonical(int tile, std::vector<uint32_t>& out) const;
+  // The tile's coverage key as the kernel builds it (four murmur3 lanes, order-free sums; the G1 worker's statement):
+  // a header term over (W, H, tolerance bits, the pattern's 64 sx, 64 sy and 4 positions); per entry from the cut, seeded by its rank, the steps (rule, backdrop
+  // at the tile's corner before the in-list segments are subtracted, edged); per in-list segment of an edged entry,
+  // seeded by rank | 1 << 31, the steps (x0, y0, x1, y1) on the grid, absolute (relative: minus the tile's corner).
+  std::array<uint32_t, 4> coverage_key(int tile, bool relative = false) const;
+  // The key's input in canonical order (for distinctness): the header words, then per entry (rank, rule, backdrop,
+  // edged, segment count) and its segments sorted; with relative, the tile's in-frame width and height as well.
+  void key_input(int tile, bool relative, std::vector<uint32_t>& out) const;
   // wall ms of the last render's phases: geometry, lists, coverage, composite
   const std::map<std::string, double>& stage_ms() const;
   const Counts& counts() const;
