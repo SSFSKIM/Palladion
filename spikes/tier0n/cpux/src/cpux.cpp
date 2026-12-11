@@ -363,10 +363,11 @@ struct Executor::Impl {
     w.rule = d.rule == t0::FillRule::EvenOdd ? 1 : 0;
     {
       float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
-      for (const auto& p : d.path->points()) {
+      for (const auto& p0 : d.path->points()) {  // G2's rule 1: denormal inputs flushed as read
+        const curve::Point p = fl::flushed(p0);
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
-      const curve::Affine& m = d.transform;
+      const curve::Affine m = fl::flushed(d.transform);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
       for (int k = 0; k < 4; ++k) {

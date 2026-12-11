@@ -158,6 +158,7 @@ int cmd_check(const Opts& o) {
   for (auto& s : split(get(o, "--threads", "0"))) threads.push_back(std::stoi(s));
   t0::ThreadPool mpool(0);
   g2::Model model(mpool);
+  if (get(o, "--no-denorm-rules", "0") == "1") model.denorm_rules(false);  // the reach check: the model without G2's rules
   std::vector<std::unique_ptr<cpux::Executor>> ex;
   for (int t : threads) ex.push_back(std::make_unique<cpux::Executor>(t));
   int bad = 0, runs = 0;

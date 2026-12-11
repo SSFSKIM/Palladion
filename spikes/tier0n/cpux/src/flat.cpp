@@ -1,5 +1,7 @@
 #include "flat.h"
 
+#include "denorm.h"  // G2's two denormal rules (spikes/tier0n/g2/src/denorm.h)
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -102,6 +104,9 @@ void flatten_curve(const Point* cp, int npts, float tolerance, const Bounds* vie
   bool rev = false;
   for (int i = 0; i < npts; ++i) {
     Point f = cp[i], r = cp[npts - 1 - i];
+    // G2's rule 2: the direction compares coordinates below 2^-100 px in magnitude as 0
+    f = {tier0n::g2::tiny_to_zero(f.x), tier0n::g2::tiny_to_zero(f.y)};
+    r = {tier0n::g2::tiny_to_zero(r.x), tier0n::g2::tiny_to_zero(r.y)};
     if (less(r, f)) {
       rev = true;
       break;
@@ -118,8 +123,17 @@ void flatten_curve(const Point* cp, int npts, float tolerance, const Bounds* vie
 
 }  // namespace detail
 
-void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Segment>& out, const FlattenOptions& opt,
+Affine flushed(const Affine& m) {  // G2's rule 1: denormal inputs read as a zero of the same sign
+  Affine o = m;
+  o.a = tier0n::g2::flush_denormal(m.a), o.b = tier0n::g2::flush_denormal(m.b), o.c = tier0n::g2::flush_denormal(m.c);
+  o.d = tier0n::g2::flush_denormal(m.d), o.e = tier0n::g2::flush_denormal(m.e), o.f = tier0n::g2::flush_denormal(m.f);
+  return o;
+}
+Point flushed(Point p) { return {tier0n::g2::flush_denormal(p.x), tier0n::g2::flush_denormal(p.y)}; }
+
+void flatten(const Path& path, const Affine& m0, float tolerance, std::vector<Segment>& out, const FlattenOptions& opt,
              std::vector<Point>& buf) {
+  const Affine m = flushed(m0);
   const Point* pts = path.points().data();
   Point start, cur;
   bool open = false, counted = false;
@@ -140,11 +154,11 @@ void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Seg
     switch (v) {
       case Verb::Move:
         if (open) line(start);
-        begin(m.apply(*pts++));
+        begin(m.apply(flushed(*pts++)));
         bb.add(start.x, start.y);
         break;
       case Verb::Line: {
-        Point p = m.apply(*pts++);
+        Point p = m.apply(flushed(*pts++));
         bb.add(p.x, p.y);
         line(p);
         open = true;
@@ -156,7 +170,7 @@ void flatten(const Path& path, const Affine& m, float tolerance, std::vector<Seg
         Point cp[4];
         cp[0] = cur;
         for (int k = 1; k < np; ++k) {
-          cp[k] = m.apply(*pts++);
+          cp[k] = m.apply(flushed(*pts++));
           bb.add(cp[k].x, cp[k].y);
         }
         detail::flatten_curve(cp, np, tolerance, opt.view, buf);
