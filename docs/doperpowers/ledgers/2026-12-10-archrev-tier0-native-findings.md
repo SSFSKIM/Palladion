@@ -1609,3 +1609,85 @@ So G2 can carry the compositor without giving up a property. The work is:
 - The executor's S-60k cost on ARM is being worked: the gap is in geometry, emit, lists and the NEON masks.
 - The function's distance from production is measured on the model, which every executor equals. The whole-frame
   comparison with the exact image covers nine frames, not every frame judged.
+
+## 21. Hand-off to N5: where the function and its checks live
+
+N5 builds the ruled function on the new foundation. Everything below is on local spike branches in this repository's
+checkout on the design session's machine: never pushed, kept until N5 has ported what it needs, then deleted. Paths are
+under `spikes/tier0n/`; each line names the last commit that touched the file.
+
+**The function's definition** (branch `spike/tier0-native-g2`, tip cf1268cb7):
+- `g2/src/model.{h,cpp}` (776cc5e76). The function on the CPU, and the oracle every executor is checked against. It
+  holds:
+  - the grid (`kGridBits` = 10, and `kGrid`, `kTileGrid`, `kAreaUnit`, `kInvGrid`, `kGridLimit` derived from it);
+  - the kept-coverage form (`Model::keep`, `Output::kc`, `kc_off`, `ckey`);
+  - the coverage key, seeded by the grid;
+  - `composite_kept` and `geometry_key`.
+- `g2/src/denorm.h` (36e72daec). The two float-boundary rules.
+- `g2/shaders/g2_layout.h` (776cc5e76). The kernels' grid constant (`G2_GRID_BITS`, asserted equal to `kGridBits`) and
+  the stored form's layout.
+- The canonical serialisation of kept coverage is stated in `notes/g2.md`. Its code is `canonical()` and `kept_diff()`
+  in `g2/src/main.cpp` (8c768d488).
+- The FXP oracle's grid parameter (`fxp_bits`) is in `common/include/tier0n/judge.h` and `common/src/judge.cpp`
+  (776cc5e76).
+
+**The GPU executor** (same branch):
+- `g2/src/g2.{h,cpp}` (f23536dff). `tier0n::g2::Gpu`, with:
+  - resident paths, `set_frame`, `record`;
+  - `record_compose`, `upload_records`, `map_records` / `upload_mapped` (the grid checked on upload);
+  - `pin_reference`, `read_kept`.
+
+  The geometry key is computed only when coverage is kept.
+- Shaders (776cc5e76):
+  - `g2_common.slang`: the edge rule, `mul32`, `floor_tiles`, the key mixer;
+  - `g2_geom.slang`: passes P1-P5;
+  - `g2_fine.slang`: P6 with the kept-coverage write, the composite-only entries, and the split composite
+    (`g2_compose_s` for simple pixels, `g2_compose_c32` for one subgroup per tile over its complex pixels).
+
+  `g2/CMakeLists.txt` builds SPIR-V and MSL.
+- `g2/probes/compose-knobs.patch` holds the Metal composite probes, kept out of the kernels.
+
+**The CPU executor** (branch `spike/tier0-native-cpux`, tip 48055ca1c; it merges the G2 branch for the model):
+- `cpux/src/cpux.cpp` (734123074). Geometry, tile lists, coverage, the kept form.
+- `cpux/src/lanes.{h,cpp}` (86c915b09). The 64-sample int32 lanes in AVX2 and NEON; the NEON mask is the leaner form.
+- `cpux/src/flat.{h,cpp}` (c5e93560b). The executor's own flatten, carrying the two float-boundary rules. C0+'s copy is
+  untouched.
+- `cpux/include/tier0n/cpux{,8,10}.h`. The executor takes its grid from `kGridBits`; the 2^-8 build is kept for
+  comparison.
+- `cpux/tools/mixed.cpp` (9e6c6a800). The mixed-row driver: check passes, calibrated ceilings, rate passes.
+
+**Byte checks worth porting:**
+- `g2/checks.sh` (36e72daec). The GPU against the model byte for byte (RGBA8 and `b_s`), in quick and full forms. It
+  covers:
+  - the fixtures, Z-*, both denormal files, S-60k, W-math, W-illus-flat, the `-paint` and `-move` files;
+  - repeats, shuffles and batches.
+- `g2/baseline/grid10.txt` (72b2f51fc). The model's 192 frame hashes at 2^-10.
+- `g2/tools/gen_denorm.py` (36e72daec). The float boundary's directed file (cases A-D) and fuzz arm.
+- `cpux/tools/gen_lanes.py` (5cb38bfd7). Edges at the executor's 32-bit lane bound. `tier0n-cpux lanecheck` compares
+  the lanes against int64 with no model.
+- The guard tests (`g2/src/main.cpp`). Altered frames must be refused, and the model side shows what the guard
+  catches:
+  - `compose --swap A,B` and `--drop D`;
+  - `mixed --ref R` on a `-move` file;
+  - `tier0n-g2-model kept --drop/--swap --unguarded`.
+- `tier0n-g2 ref FILE --back K --oracle`. Every tile served from a reference is recomputed and must equal it.
+  `check --keep` compares records in canonical form.
+- `tier0n-cpux check` and `kept`. The executor against the model, frame hashes and the stored form.
+- `tier0n-g2-model` (`g2/src/model_main.cpp`). `render` (the FD15 shim's command form), `judge` (the distribution
+  against both oracles, bleed, identity hashes) and `anchor` (Z-*).
+- The judge: `common/` (`tier0n-judge`, the FD15 shim, `judge_bin.sh`); `notes/judge.md`.
+- The distance study: `g2diff/` (branch `spike/tier0-native-diff`, 7b26daad8). `tier0n-g2-diff attr`, `pixel`,
+  `truth` and `view`, the per-cause chain checked against the model and against production's mirror.
+
+**Timed tools:** `g2/timed.sh` (8c768d488) and `g2/timed_l4.sh` (a0197929e); `cpux/mini.sh`, `cpux/mixed-timed.sh`
+and `cpux/phases.sh`. Every row carries the foreign-CPU column.
+
+**Notes, in reading order for a composite author.** In `notes/g2.md`:
+- "The function";
+- "Kept coverage", all of it: the record, bytes, the canonical serialisation, where a kept tile's paints come from,
+  reuse by reference, the coverage key, groups, paint-only frames;
+- "Denormals on Metal";
+- "Findings" and "Results".
+
+Then `notes/cpux.md`: how it computes the function, the kept form, the floating-point mode, the grid, the mixed row.
+"The freedoms", "The passes" and "The 3D output form" in `g2.md` are background.
