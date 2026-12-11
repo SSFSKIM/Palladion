@@ -32,7 +32,9 @@
 //                                        into the step's draw stream (the index stream)
 //   S = job[kJobOutS] + s:              the step's seam word (kSeam* bits), after I; it takes
 //                                        space only where there are cells, and
-//                                        job[kJobOutS] = kNoRegion where nothing is welded
+//                                        job[kJobOutS] = kNoRegion where nothing is welded;
+//                                        it is the pre-pass's own word: no reader of the
+//                                        streams reads it
 // Collapsed leaves (kJobLeafStride 0) are one step; otherwise there is one set per step,
 // in step order.
 //
@@ -106,8 +108,9 @@
 // in for a missing neighbour), negated when u1 < u0. Three passes write the streams: the
 // evaluation pass (A, B, F, and S's zero), the fix-up pass (fallback normals, the index
 // stream, S's bits) and the flags pass (kFlagNormalUndetermined, and a closed range's
-// positions, above). No pass reads a word another thread of it writes (the fix-up pass's
-// atomic ORs into S are writes only).
+// positions, above). No pass reads a word another thread of it writes, with one
+// exception: the fix-up pass's threads raise bits in S with atomic ORs. Each discards the
+// value its OR returns, and the word they leave is the same in whatever order they run.
 // Where the fallback is undetermined too (no usable
 // neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
 // kFlagNormalUndetermined is set as well. Flags are diagnostics: a draw needs none.

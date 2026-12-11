@@ -319,9 +319,10 @@ uint seamPair(uint a, uint f, uint gu, uint gv, bool alongU, uint k) {
     return (near.x && near.y && near.z) ? bits : bits | openBit;
 }
 
-// Pass 2: the fallback normals and the index stream. It reads the flag words and positions the evaluation pass
-// wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this pass reads,
-// so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
+// Pass 2: the fallback normals, the index stream and the seam word's bits. It reads the flag words and positions the
+// evaluation pass wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this
+// pass reads, and raises bits in the seam word with atomic ORs whose returned values it discards (abi.h's one
+// exception: the word they leave does not depend on their order), so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
 // performs the write it declares whenever it runs (the Metal backend's derived synchronisation needs that).
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -376,8 +377,8 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     }
 
     // The seam's decision (abi.h): the thread of each pair's last sample, (gridU - 1, y) along u and (x, gridV - 1) along
-    // v, raises its pair's bits in the step's seam word. Positions and flags are read only, and no thread of this pass
-    // reads the seam word.
+    // v, raises its pair's bits in the step's seam word. Positions and flags are read only, and the OR's returned value
+    // is discarded.
     uint sw = gExpr.job[kJobOutS];
     if (sw != kNoRegion && grid && surface && gv > 1u) {
         uint bits = 0u;
