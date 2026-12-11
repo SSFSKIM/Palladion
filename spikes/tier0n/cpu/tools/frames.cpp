@@ -1,0 +1,207 @@
+// tier0n-cpu-frames (C0+): frame classes and run-to-run identity.
+//
+//   tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [--scale S] [--threads T] [--content] [--repeat R]
+//     Three frame classes through the reusing builder, each frame timed on the CPU:
+//       nothing   PAINT.pdl's frame 0 repeated (one frame repeated),
+//       paint     PAINT.pdl's frames in order (one frame's geometry and visible set, opacities varying),
+//       geometry  GEOMETRY.pdl's frames in order (the workload as captured).
+//     Per class: the median key, paints and build ms, the bytes a frame uploads (strip words + paints,
+//     paints only, or nothing), and that every reused frame's strips equal a fresh build's (production's).
+//     --content hashes every path's bytes every frame (the per-frame display-list regime) instead of once.
+//   tier0n-cpu-frames identity FILE.pdl [--scale S] [--threads LIST] [--frames N]
+//     The fast builder's strips and the CPU mirror's overlay, hashed per frame, over: frames in order at
+//     each thread count, the same frames shuffled, and a repeat; every hash must agree, and agree with
+//     production's builder.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "palladion/perf/pdl.h"
+#include "tier0n/compare.h"
+#include "tier0n/cpu/fast.h"
+#include "tier0n/cpu/reuse.h"
+
+using namespace palladion;
+using namespace palladion::render::tier0;
+using namespace tier0n::cpu;
+
+namespace {
+double now_ms() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+double median(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+}
+std::vector<std::string> split(const std::string& s) {
+  std::vector<std::string> v;
+  std::stringstream ss(s);
+  for (std::string t; std::getline(ss, t, ',');)
+    if (!t.empty()) v.push_back(t);
+  return v;
+}
+uint64_t words_bytes(const StripBuffer& b) {
+  return 4 * uint64_t(b.tiles.size() + b.commands.size() + b.data.size() + b.simple.size() + b.complex.size());
+}
+// Byte-level hash of everything the strip buffer carries (not layout independent: same_content's bytes).
+Key128 strip_hash(const StripBuffer& b) {
+  std::vector<Key128> parts;
+  for (const std::vector<uint32_t>* v : {&b.tiles, &b.commands, &b.data, &b.simple, &b.complex})
+    parts.push_back(hash_bytes(v->data(), v->size() * 4));
+  parts.push_back(hash_bytes(b.paints.data(), b.paints.size() * sizeof(Paint)));
+  return hash_bytes(parts.data(), parts.size() * sizeof(Key128), uint64_t(b.width) * 65537 + uint64_t(b.height));
+}
+Key128 overlay_hash(const Overlay& o) {
+  Key128 parts[3] = {hash_bytes(o.rgba.data(), o.rgba.size() * 4), hash_bytes(o.alpha_at.data(), o.alpha_at.size() * 4),
+                     hash_bytes(o.entity.data(), o.entity.size() * 4)};
+  return hash_bytes(parts, sizeof parts);
+}
+std::string hex(Key128 k) {
+  char b[40];
+  std::snprintf(b, sizeof b, "%016llx%016llx", (unsigned long long)k.a, (unsigned long long)k.b);
+  return b;
+}
+
+int cmd_classes(int argc, char** argv) {
+  std::string gfile = argv[2], pfile = argv[3];
+  float scale = 1;
+  int threads = 0, repeat = 16;
+  bool content = false;
+  for (int i = 4; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--scale") scale = std::stof(argv[++i]);
+    else if (a == "--threads") threads = std::stoi(argv[++i]);
+    else if (a == "--content") content = true;
+    else if (a == "--repeat") repeat = std::stoi(argv[++i]);
+    else throw std::runtime_error("unknown option " + a);
+  }
+  perf::pdl::File G = perf::pdl::read(gfile), Pf = perf::pdl::read(pfile);
+  ReusingBuilder rb(threads);
+  ThreadPool prod_pool(threads);
+  StripBuilder prod(prod_pool);
+  int failures = 0;
+  auto run = [&](const char* cls, const perf::pdl::File& f, std::vector<uint32_t> frames) {
+    std::map<std::string, std::vector<double>> m;
+    std::map<int, int> got;
+    StripBuffer out, ref;
+    // the class's first frame primes the cache (a geometry build), as a scene's first frame does
+    std::vector<double> total;
+    bool first = true;
+    for (uint32_t fr : frames) {
+      DisplayList dl = perf::pdl::frame(f, fr, scale);
+      Config cfg{};
+      double t0 = now_ms();
+      ReusingBuilder::Class c = rb.build(dl, cfg, out, content);
+      double t = now_ms() - t0;
+      if (first) {
+        first = false;
+        continue;
+      }
+      ++got[c];
+      total.push_back(t);
+      m["key"].push_back(rb.key_ms);
+      m["paints"].push_back(rb.paints_ms);
+      m["build"].push_back(rb.build_ms);
+      m["upload_bytes"].push_back(c == ReusingBuilder::kGeometry ? double(words_bytes(out) + out.paints.size() * sizeof(Paint))
+                                  : c == ReusingBuilder::kPaint  ? double(out.paints.size() * sizeof(Paint))
+                                                                 : 0.0);
+      prod.build(dl, cfg, ref);
+      std::string d = tier0n::compare(ref, out);
+      if (!d.empty() || !ref.same_content(out)) {
+        std::fprintf(stderr, "%s frame %u: reused strips differ from a fresh build: %s\n", cls, fr, d.c_str());
+        ++failures;
+      }
+    }
+    std::printf("{\"ws\": \"cpu\", \"tool\": \"classes\", \"class\": \"%s\", \"workload\": \"%s\", \"scale\": %g, "
+                "\"threads\": %d, \"content_hash\": %s, \"frames\": %zu, \"classified\": {\"nothing\": %d, \"paint\": %d, "
+                "\"geometry\": %d}, \"cpu_ms\": {\"total\": %.4f, \"key\": %.4f, \"paints\": %.4f, \"build\": %.4f}, "
+                "\"upload_bytes\": %.0f, \"equal_to_fresh_build\": %s}\n",
+                cls, cls[0] == 'g' ? gfile.substr(gfile.find_last_of('/') + 1).c_str() : pfile.substr(pfile.find_last_of('/') + 1).c_str(),
+                double(scale), rb.fast().threads(), content ? "true" : "false", total.size(), got[0], got[1], got[2],
+                median(total), median(m["key"]), median(m["paints"]), median(m["build"]), median(m["upload_bytes"]),
+                failures ? "false" : "true");
+    std::fflush(stdout);
+  };
+  std::vector<uint32_t> rep(size_t(repeat) + 1, 0), pf, gf;
+  for (uint32_t i = 0; i < Pf.frame_count; ++i) pf.push_back(i);
+  for (uint32_t i = 0; i < G.frame_count; ++i) gf.push_back(i);
+  run("nothing", Pf, rep);
+  run("paint", Pf, pf);
+  run("geometry", G, gf);
+  return failures ? 1 : 0;
+}
+
+int cmd_identity(int argc, char** argv) {
+  std::string file = argv[2], threads_s = "1,8,0";
+  float scale = 1;
+  uint32_t nframes = 12;
+  for (int i = 3; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--scale") scale = std::stof(argv[++i]);
+    else if (a == "--threads") threads_s = argv[++i];
+    else if (a == "--frames") nframes = uint32_t(std::stoul(argv[++i]));
+    else throw std::runtime_error("unknown option " + a);
+  }
+  perf::pdl::File f = perf::pdl::read(file);
+  std::vector<uint32_t> frames;
+  for (uint32_t i = 0; i < f.frame_count && frames.size() < nframes; i += std::max(1u, f.frame_count / nframes)) frames.push_back(i);
+  // the reference: production's builder and mirror at the hardware's thread count, frames in order
+  std::map<uint32_t, std::pair<Key128, Key128>> ref;
+  {
+    ThreadPool pool(0);
+    StripBuilder b(pool);
+    for (uint32_t fr : frames) {
+      StripBuffer sb;
+      b.build(perf::pdl::frame(f, fr, scale), Config{}, sb);
+      Overlay o;
+      resolve(sb, pool, o);
+      ref[fr] = {strip_hash(sb), overlay_hash(o)};
+    }
+  }
+  int runs = 0, mismatches = 0;
+  std::mt19937 rng(20261210);
+  for (auto& ts : split(threads_s)) {
+    FastBuilder fb(std::stoi(ts));
+    ThreadPool pool(std::stoi(ts));
+    for (int pass = 0; pass < 3; ++pass) {  // in order, shuffled, in order again (a repeat)
+      std::vector<uint32_t> order = frames;
+      if (pass == 1) std::shuffle(order.begin(), order.end(), rng);
+      StripBuffer sb;  // reused across frames, as a renderer does
+      for (uint32_t fr : order) {
+        fb.build(perf::pdl::frame(f, fr, scale), Config{}, sb);
+        Overlay o;
+        resolve(sb, pool, o);
+        ++runs;
+        if (!(strip_hash(sb) == ref[fr].first) || !(overlay_hash(o) == ref[fr].second)) {
+          ++mismatches;
+          std::fprintf(stderr, "frame %u threads %s pass %d differs\n", fr, ts.c_str(), pass);
+        }
+      }
+    }
+  }
+  std::printf("{\"ws\": \"cpu\", \"tool\": \"identity\", \"workload\": \"%s\", \"scale\": %g, \"frames\": %zu, "
+              "\"threads\": \"%s\", \"runs\": %d, \"mismatches\": %d, \"first_strip_hash\": \"%s\"}\n",
+              file.substr(file.find_last_of('/') + 1).c_str(), double(scale), frames.size(), threads_s.c_str(), runs,
+              mismatches, hex(ref[frames[0]].first).c_str());
+  return mismatches ? 1 : 0;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    if (argc >= 4 && std::string(argv[1]) == "classes") return cmd_classes(argc, argv);
+    if (argc >= 3 && std::string(argv[1]) == "identity") return cmd_identity(argc, argv);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "tier0n-cpu-frames: %s\n", e.what());
+    return 2;
+  }
+  std::fprintf(stderr, "usage: tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [...] | identity FILE.pdl [...]\n");
+  return 2;
+}

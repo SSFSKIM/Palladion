@@ -65,6 +65,7 @@ int floor_clamped(float v, int lo, int hi) {
 
 struct Item {
   const Draw* draw = nullptr;
+  bool visible = false;
   uint32_t paint = 0;
   int rule = 0;
   curve::Bounds bb;
@@ -641,41 +642,59 @@ struct FastBuilder::Impl {
   }
 
   // ------------------------------------------------ the frame
+  // differs: production validates and compacts the draws in one serial loop, building a string per draw.
+  // Here chunks of draws are validated in parallel (a string only for the draw that throws), each chunk
+  // counting its visible draws; a prefix over the chunks gives every visible draw its paint index, which the
+  // items phase uses. Items stay indexed by draw. (With invalid input, which draw's error is reported may
+  // differ from production's first-in-order; valid input is unaffected.)
+  static constexpr int kChunk = 64;
+  std::vector<uint32_t> chunk_base;
   void prepare(const DisplayList& list, StripBuffer& o) {
     if (list.width <= 0 || list.height <= 0 || list.width > (1 << 16) || list.height > (1 << 16))
       throw std::invalid_argument("display list size out of range");
-    n_items = 0;
-    o.paints.clear();
-    o.paints.reserve(list.draws.size());
-    for (size_t i = 0; i < list.draws.size(); ++i) {
-      const Draw& d = list.draws[i];
-      const auto& c = d.color;
-      // differs: production builds this string for every draw; here only for the draw that throws
-      auto at = [&] { return "draw " + std::to_string(i); };
-      if (!d.path) throw std::invalid_argument(at() + " has no path");
-      const curve::Affine& m = d.transform;
-      if (!std::isfinite(m.a) || !std::isfinite(m.b) || !std::isfinite(m.c) || !std::isfinite(m.d) ||
-          !std::isfinite(m.e) || !std::isfinite(m.f))
-        throw std::invalid_argument(at() + " has a non-finite transform");
-      if (!(c[3] >= 0 && c[3] <= 1) || !(c[0] >= 0 && c[0] <= c[3]) || !(c[1] >= 0 && c[1] <= c[3]) ||
-          !(c[2] >= 0 && c[2] <= c[3]))
-        throw std::invalid_argument(at() + " has a colour that is not premultiplied in [0, 1]");
-      if (d.rule != FillRule::NonZero && d.rule != FillRule::EvenOdd) throw std::invalid_argument(at() + " has an unknown fill rule");
-      if (c[3] == 0 || d.path->empty()) continue;
-      if (o.paints.size() >= kMaxPaints)
-        throw std::length_error("more than 65536 visible draws in one frame (the strip format's paint index)");
-      Paint p;
-      p.flags = c[3] == 1.f ? kPaintOpaque : 0;
-      p.entity = d.entity;
-      for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
-      for (int k = 0; k < 4; ++k) p.fixed[k] = to_fixed(p.color[k]);
-      if (n_items >= items.size()) items.emplace_back();
-      Item& it = items[n_items++];
-      it.draw = &d;
-      it.paint = uint32_t(o.paints.size());
-      it.rule = d.rule == FillRule::EvenOdd ? 1 : 0;
-      o.paints.push_back(p);
-    }
+    const size_t nd = list.draws.size();
+    if (items.size() < nd) items.resize(nd);
+    n_items = nd;
+    const int nchunks = int((nd + kChunk - 1) / kChunk);
+    chunk_base.assign(size_t(nchunks) + 1, 0);
+    pool.run(nchunks, [&](int ch, int) {
+      const size_t b = size_t(ch) * kChunk, e = std::min(nd, b + kChunk);
+      uint32_t visible = 0;
+      for (size_t i = b; i < e; ++i) {
+        const Draw& d = list.draws[i];
+        const auto& c = d.color;
+        auto at = [&] { return "draw " + std::to_string(i); };
+        if (!d.path) throw std::invalid_argument(at() + " has no path");
+        const curve::Affine& m = d.transform;
+        if (!std::isfinite(m.a) || !std::isfinite(m.b) || !std::isfinite(m.c) || !std::isfinite(m.d) ||
+            !std::isfinite(m.e) || !std::isfinite(m.f))
+          throw std::invalid_argument(at() + " has a non-finite transform");
+        if (!(c[3] >= 0 && c[3] <= 1) || !(c[0] >= 0 && c[0] <= c[3]) || !(c[1] >= 0 && c[1] <= c[3]) ||
+            !(c[2] >= 0 && c[2] <= c[3]))
+          throw std::invalid_argument(at() + " has a colour that is not premultiplied in [0, 1]");
+        if (d.rule != FillRule::NonZero && d.rule != FillRule::EvenOdd) throw std::invalid_argument(at() + " has an unknown fill rule");
+        Item& it = items[i];
+        it.draw = &d;
+        it.visible = !(c[3] == 0 || d.path->empty());
+        it.row1 = -1;
+        visible += it.visible;
+      }
+      chunk_base[size_t(ch) + 1] = visible;
+    }, 4);
+    for (int ch = 0; ch < nchunks; ++ch) chunk_base[size_t(ch) + 1] += chunk_base[size_t(ch)];
+    const uint32_t total = chunk_base[size_t(nchunks)];
+    if (total > kMaxPaints) throw std::length_error("more than 65536 visible draws in one frame (the strip format's paint index)");
+    o.paints.resize(total);
+  }
+
+  // The paint of a visible draw (production's prepare, per draw).
+  static void make_paint(const Draw& d, Paint& p) {
+    const auto& c = d.color;
+    p = Paint{};
+    p.flags = c[3] == 1.f ? kPaintOpaque : 0;
+    p.entity = d.entity;
+    for (int k = 0; k < 4; ++k) p.color[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
+    for (int k = 0; k < 4; ++k) p.fixed[k] = to_fixed(p.color[k]);
   }
 
   void build(const DisplayList& list, const Config& c, StripBuffer& o, UploadSink* sink) {
@@ -708,8 +727,18 @@ struct FastBuilder::Impl {
 
     // items: flatten + bucket, fused, dynamic over items
     const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
-    pool.run(int(n_items), [&](int i, int tid) { item_work(items[size_t(i)], scratch[size_t(tid)], view); },
-             n_items > 4096 ? 16 : 1);
+    pool.run(int(chunk_base.size()) - 1, [&](int ch, int tid) {
+      const size_t b = size_t(ch) * kChunk, e = std::min(n_items, b + kChunk);
+      uint32_t paint = chunk_base[size_t(ch)];
+      for (size_t i = b; i < e; ++i) {
+        Item& it = items[i];
+        if (!it.visible) continue;
+        it.paint = paint++;
+        it.rule = it.draw->rule == FillRule::EvenOdd ? 1 : 0;
+        make_paint(*it.draw, o.paints[it.paint]);
+        item_work(it, scratch[size_t(tid)], view);
+      }
+    });
     double t2 = now_ms();
 
     // per-row item lists in paint order, built in parallel by row ranges (each range scans the items'
@@ -832,7 +861,8 @@ struct FastBuilder::Impl {
     }
     st.commands = cb / 2;
     st.complex_tiles = cw;
-    for (size_t i = 0; i < n_items; ++i) st.segments += items[i].segs.size();
+    for (size_t i = 0; i < n_items; ++i)
+      if (items[i].visible) st.segments += items[i].segs.size();
     double t5 = now_ms();
     st.flatten_ms = t2 - t0;
     st.rows_ms = t4 - t2;
