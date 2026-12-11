@@ -1,6 +1,7 @@
 // C0+'s strip builder (fast.h): production's strips.cpp (cpp/render/tier0/src/strips.cpp) restructured;
 // every piece of arithmetic below is production's, in production's order. Comments mark what differs.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include "flat.h"
 #include "tier0n/cpu/fast.h"
 #include "tier0n/cpu/pool.h"
+#include "tier0n/cpu/reuse.h"
 
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -70,6 +72,7 @@ struct Item {
   int rule = 0;
   curve::Bounds bb;
   int row0 = 0, row1 = -1;
+  int span1 = -1;  // row1 as item_work left it (prepare resets row1 every build; a kept item restores it)
   std::vector<curve::Segment> segs;
   std::vector<uint32_t> contours;
   std::vector<uint32_t> bucket_off, bucket;
@@ -213,6 +216,13 @@ struct FastBuilder::Impl {
   std::vector<Scratch> scratch;
   std::map<std::string, double> stage;
   UploadLayout lay;
+  // per-row reuse: valid only under `hdr` and only after a build that completed with draw keys
+  Key128 hdr;
+  bool hdr_ok = false, rows_ok = false;
+  std::vector<Key128> item_key, row_key, row_key_new;
+  std::vector<uint8_t> item_ok;
+  std::vector<int> rebuild;
+  RowReuseStats rstats;
 
   explicit Impl(int threads) : pool(threads) { scratch.resize(size_t(pool.size())); }
 
@@ -697,7 +707,7 @@ struct FastBuilder::Impl {
     for (int k = 0; k < 4; ++k) p.fixed[k] = to_fixed(p.color[k]);
   }
 
-  void build(const DisplayList& list, const Config& c, StripBuffer& o, UploadSink* sink) {
+  void build(const DisplayList& list, const Config& c, StripBuffer& o, UploadSink* sink, const Key128* draw_keys) {
     if (c.wide_w != 8 && c.wide_w != 16 && c.wide_w != 32 && c.wide_w != 64)
       throw std::invalid_argument("wide-tile width must be 8, 16, 32 or 64");
     if (c.mode != Mode::Hybrid64 && c.mode != Mode::Analytic && c.mode != Mode::Mask64)
@@ -725,6 +735,35 @@ struct FastBuilder::Impl {
     o.positions = sp.positions;
     double t1 = now_ms();
 
+    // per-row reuse: the frame header, and what the last build left that this one may keep
+    Key128 h_now;
+    {
+      std::vector<uint64_t> hw = {uint64_t(uint32_t(W)) | (uint64_t(uint32_t(H)) << 32),
+                                  uint64_t(c.mode) | (uint64_t(uint32_t(ww)) << 8)};
+      uint32_t tol;
+      std::memcpy(&tol, &c.tolerance, 4);
+      hw.push_back(tol);
+      for (size_t k = 0; k < sp.x.size(); ++k) {
+        uint32_t a, b;
+        std::memcpy(&a, &sp.x[k], 4);
+        std::memcpy(&b, &sp.y[k], 4);
+        hw.push_back(uint64_t(a) | (uint64_t(b) << 32));
+      }
+      for (int b : sp.bits) hw.push_back(uint64_t(uint32_t(b)));
+      h_now = hash_bytes(hw.data(), hw.size() * 8, 0x726f7773);
+    }
+    const bool same_hdr = draw_keys && hdr_ok && h_now == hdr;
+    const bool reuse_rows = same_hdr && rows_ok;
+    rows_ok = false;
+    if (!same_hdr) item_ok.assign(item_ok.size(), 0);
+    if (draw_keys && item_key.size() < n_items) {
+      item_key.resize(n_items);
+      item_ok.resize(n_items, 0);
+    }
+    hdr = h_now;
+    hdr_ok = draw_keys != nullptr;
+    std::atomic<size_t> flattened{0};
+
     // items: flatten + bucket, fused, dynamic over items
     const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
     pool.run(int(chunk_base.size()) - 1, [&](int ch, int tid) {
@@ -736,9 +775,23 @@ struct FastBuilder::Impl {
         it.paint = paint++;
         it.rule = it.draw->rule == FillRule::EvenOdd ? 1 : 0;
         make_paint(*it.draw, o.paints[it.paint]);
-        item_work(it, scratch[size_t(tid)], view);
+        if (draw_keys) {
+          if (item_ok[i] && item_key[i] == draw_keys[i]) {  // its segments are this geometry's
+            it.row1 = it.span1;
+            continue;
+          }
+          item_ok[i] = 0;
+          item_work(it, scratch[size_t(tid)], view);
+          it.span1 = it.row1;
+          item_key[i] = draw_keys[i];
+          item_ok[i] = 1;
+          flattened.fetch_add(1, std::memory_order_relaxed);
+        } else {
+          item_work(it, scratch[size_t(tid)], view);
+        }
       }
     });
+    if (!draw_keys) item_ok.assign(item_ok.size(), 0);
     double t2 = now_ms();
 
     // per-row item lists in paint order, built in parallel by row ranges (each range scans the items'
@@ -767,9 +820,31 @@ struct FastBuilder::Impl {
     std::sort(row_order.begin(), row_order.end(), [](auto& a, auto& b) { return a.first > b.first; });
     double t3 = now_ms();
 
+    // per-row keys: the header, then each listed item's geometry key and paint index, in list order
+    rebuild.clear();
+    if (draw_keys) {
+      row_key_new.resize(size_t(nrows));
+      pool.run(nrows, [&](int R, int) {
+        thread_local std::vector<uint64_t> w;
+        w.clear();
+        w.push_back(h_now.a);
+        w.push_back(h_now.b);
+        for (int i : row_items[size_t(R)]) {
+          w.push_back(draw_keys[i].a);
+          w.push_back(draw_keys[i].b);
+          w.push_back(items[size_t(i)].paint);
+        }
+        row_key_new[size_t(R)] = hash_bytes(w.data(), w.size() * 8, 0x726f77);
+      }, 8);
+      const bool can = reuse_rows && rows.size() == size_t(nrows) && row_key.size() == size_t(nrows);
+      for (auto& [cost, R] : row_order)
+        if (!can || !(row_key[size_t(R)] == row_key_new[size_t(R)])) rebuild.push_back(R);
+    } else {
+      for (auto& [cost, R] : row_order) rebuild.push_back(R);
+    }
     rows.resize(size_t(nrows));
-    pool.run(nrows, [&](int k, int tid) {
-      const int R = row_order[size_t(k)].second;
+    pool.run(int(rebuild.size()), [&](int k, int tid) {
+      const int R = rebuild[size_t(k)];
       process_row(R, scratch[size_t(tid)], rows[size_t(R)]);
     });
     double t4 = now_ms();
@@ -865,6 +940,18 @@ struct FastBuilder::Impl {
       o.simple.clear();
       o.complex.clear();
     }
+    rstats = RowReuseStats{};
+    rstats.rows = nrows;
+    rstats.rows_rebuilt = int(rebuild.size());
+    rstats.items = n_items;
+    rstats.items_flattened = draw_keys ? flattened.load() : n_items;
+    for (int R : rebuild)
+      rstats.rebuilt_bytes += (rows[size_t(R)].cmds.size() + rows[size_t(R)].data.size()) * 4 + uint64_t(tx) * kTileWords * 4;
+    rstats.rebuilt_bytes += o.paints.size() * sizeof(Paint);
+    if (draw_keys) {
+      row_key.swap(row_key_new);
+      rows_ok = true;
+    }
     st.commands = cb / 2;
     st.complex_tiles = cw;
     for (size_t i = 0; i < n_items; ++i)
@@ -894,11 +981,13 @@ struct FastBuilder::Impl {
 FastBuilder::FastBuilder(int threads) : impl_(new Impl(threads)) {}
 FastBuilder::~FastBuilder() = default;
 int FastBuilder::threads() const { return impl_->pool.size(); }
-void FastBuilder::build(const DisplayList& list, const Config& config, StripBuffer& out, UploadSink* sink) {
-  impl_->build(list, config, out, sink);
+void FastBuilder::build(const DisplayList& list, const Config& config, StripBuffer& out, UploadSink* sink,
+                        const Key128* draw_keys) {
+  impl_->build(list, config, out, sink, draw_keys);
 }
 const std::map<std::string, double>& FastBuilder::stage_ms() const { return impl_->stage; }
 const UploadLayout& FastBuilder::layout() const { return impl_->lay; }
+const RowReuseStats& FastBuilder::row_stats() const { return impl_->rstats; }
 void FastBuilder::parallel(int n, const std::function<void(int, int)>& f) { impl_->pool.run(n, f); }
 
 }  // namespace tier0n::cpu

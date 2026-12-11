@@ -1,6 +1,6 @@
 // tier0n-cpu-frames (C0+): frame classes and run-to-run identity.
 //
-//   tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [--scale S] [--threads T] [--content] [--repeat R]
+//   tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [--scale S] [--threads T] [--content] [--repeat R] [--rows]
 //     Three frame classes through the reusing builder, each frame timed on the CPU:
 //       nothing   PAINT.pdl's frame 0 repeated (one frame repeated),
 //       paint     PAINT.pdl's frames in order (one frame's geometry and visible set, opacities varying),
@@ -8,9 +8,11 @@
 //     Per class: the median key, paints and build ms, the bytes a frame uploads (strip words + paints,
 //     paints only, or nothing), and that every reused frame's strips equal a fresh build's (production's).
 //     --content hashes every path's bytes every frame (the per-frame display-list regime) instead of once.
+//     --rows: a geometry frame keeps every row and item whose key is unchanged (C0+'s builder; per-frame medians
+//     of rows rebuilt, items flattened, and the bytes the rebuilt rows and the paints hold).
 //     With GEOMETRY.pdl == PAINT.pdl: that file's frames in order (a "sequence"), with --trace naming each
 //     frame's class and comparing its strips and the mirror's overlay with a fresh production build.
-//   tier0n-cpu-frames identity FILE.pdl [--scale S] [--threads LIST] [--frames N]
+//   tier0n-cpu-frames identity FILE.pdl [--scale S] [--threads LIST] [--frames N] [--rows]
 //     The fast builder's strips and the CPU mirror's overlay, hashed per frame, over: frames in order at
 //     each thread count, the same frames shuffled, and a repeat; every hash must agree, and agree with
 //     production's builder.
@@ -40,6 +42,16 @@ using namespace tier0n::cpu;
 namespace {
 double now_ms() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+std::string list(const std::vector<double>& v, const char* fmt) {
+  std::string s;
+  char b[32];
+  for (size_t i = 0; i < v.size(); ++i) {
+    std::snprintf(b, sizeof b, fmt, v[i]);
+    if (i) s += ", ";
+    s += b;
+  }
+  return s;
 }
 double median(std::vector<double> v) {
   if (v.empty()) return 0;
@@ -79,7 +91,7 @@ int cmd_classes(int argc, char** argv) {
   std::string gfile = argv[2], pfile = argv[3];
   float scale = 1;
   int threads = 0, repeat = 16;
-  bool content = false, production = false, trace = false;
+  bool content = false, production = false, trace = false, rows = false;
   for (int i = 4; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "--production") production = true;
@@ -87,11 +99,13 @@ int cmd_classes(int argc, char** argv) {
     else if (a == "--scale") scale = std::stof(argv[++i]);
     else if (a == "--threads") threads = std::stoi(argv[++i]);
     else if (a == "--content") content = true;
+    else if (a == "--rows") rows = true;
     else if (a == "--repeat") repeat = std::stoi(argv[++i]);
     else throw std::runtime_error("unknown option " + a);
   }
   perf::pdl::File G = perf::pdl::read(gfile), Pf = perf::pdl::read(pfile);
   ReusingBuilder rb(threads, production);
+  rb.set_rows(rows);
   ThreadPool prod_pool(threads);
   StripBuilder prod(prod_pool);
   int failures = 0;
@@ -120,6 +134,13 @@ int cmd_classes(int argc, char** argv) {
           m["key"].push_back(rb.key_ms);
           m["paints"].push_back(rb.paints_ms);
           m["build"].push_back(rb.build_ms);
+          const RowReuseStats& rs = rb.row_stats();
+          const bool rebuilt = c == ReusingBuilder::kGeometry && !production;
+          m["rows_rebuilt"].push_back(rebuilt ? double(rs.rows_rebuilt) : 0.0);
+          m["rows"].push_back(double(rs.rows));
+          m["items_flattened"].push_back(rebuilt ? double(rs.items_flattened) : 0.0);
+          m["rebuilt_bytes"].push_back(c == ReusingBuilder::kGeometry ? (production || !rows ? -1.0 : double(rs.rebuilt_bytes))
+                                       : c == ReusingBuilder::kPaint ? double(out.paints.size() * sizeof(Paint)) : 0.0);
           m["upload_bytes"].push_back(c == ReusingBuilder::kGeometry ? double(words_bytes(out) + out.paints.size() * sizeof(Paint))
                                       : c == ReusingBuilder::kPaint  ? double(out.paints.size() * sizeof(Paint))
                                                                      : 0.0);
@@ -138,8 +159,9 @@ int cmd_classes(int argc, char** argv) {
           resolve(out, prod_pool, o2);
           std::string od = tier0n::compare(o1, o2);
           if (!od.empty()) ++failures;
-          std::fprintf(stderr, "%s frame %u: %s, %zu commands, overlay %s\n", cls, fr,
+          std::fprintf(stderr, "%s frame %u: %s (rows %d of %d), %zu commands, overlay %s\n", cls, fr,
                        c == ReusingBuilder::kGeometry ? "rebuilt" : c == ReusingBuilder::kPaint ? "paints only" : "nothing",
+                       c == ReusingBuilder::kGeometry && !production ? rb.row_stats().rows_rebuilt : 0, rb.row_stats().rows,
                        ref.commands.size() / 2, od.empty() ? "equal to a fresh build's" : od.c_str());
         }
       }
@@ -147,10 +169,13 @@ int cmd_classes(int argc, char** argv) {
     std::printf("{\"ws\": \"cpu\", \"tool\": \"classes\", \"class\": \"%s\", \"workload\": \"%s\", \"scale\": %g, "
                 "\"builder\": \"%s\", \"threads\": %d, \"content_hash\": %s, \"frames\": %zu, \"classified\": {\"nothing\": %d, \"paint\": %d, "
                 "\"geometry\": %d}, \"cpu_ms\": {\"total\": %.4f, \"key\": %.4f, \"paints\": %.4f, \"build\": %.4f}, "
-                "\"upload_bytes\": %.0f, \"equal_to_fresh_build\": %s}\n",
+                "\"upload_bytes\": %.0f, \"row_reuse\": %s, \"rows\": %.0f, \"rows_rebuilt\": %.1f, \"items_flattened\": %.1f, "
+                "\"rebuilt_bytes\": %.0f, \"per_frame\": {\"total_ms\": [%s], \"rows_rebuilt\": [%s]}, \"equal_to_fresh_build\": %s}\n",
                 cls, cls[0] == 'g' ? gfile.substr(gfile.find_last_of('/') + 1).c_str() : pfile.substr(pfile.find_last_of('/') + 1).c_str(),
                 double(scale), production ? "production" : "fast", rb.threads(), content ? "true" : "false", total.size(), got[0], got[1], got[2],
                 median(total), median(m["key"]), median(m["paints"]), median(m["build"]), median(m["upload_bytes"]),
+                rows ? "true" : "false", median(m["rows"]), median(m["rows_rebuilt"]), median(m["items_flattened"]),
+                median(m["rebuilt_bytes"]), list(total, "%.3f").c_str(), list(m["rows_rebuilt"], "%.0f").c_str(),
                 failures ? "false" : "true");
     std::fflush(stdout);
   };
@@ -171,11 +196,13 @@ int cmd_identity(int argc, char** argv) {
   std::string file = argv[2], threads_s = "1,8,0";
   float scale = 1;
   uint32_t nframes = 12;
+  bool rows = false;
   for (int i = 3; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "--scale") scale = std::stof(argv[++i]);
     else if (a == "--threads") threads_s = argv[++i];
     else if (a == "--frames") nframes = uint32_t(std::stoul(argv[++i]));
+    else if (a == "--rows") rows = true;
     else throw std::runtime_error("unknown option " + a);
   }
   perf::pdl::File f = perf::pdl::read(file);
@@ -198,13 +225,18 @@ int cmd_identity(int argc, char** argv) {
   std::mt19937 rng(20261210);
   for (auto& ts : split(threads_s)) {
     FastBuilder fb(std::stoi(ts));
+    ReusingBuilder rb(std::stoi(ts), false);  // --rows: through the row cache (shuffled order: any key change)
+    rb.set_rows(true);
+    rb.paths().bind(f.paths);
     ThreadPool pool(std::stoi(ts));
     for (int pass = 0; pass < 3; ++pass) {  // in order, shuffled, in order again (a repeat)
       std::vector<uint32_t> order = frames;
       if (pass == 1) std::shuffle(order.begin(), order.end(), rng);
-      StripBuffer sb;  // reused across frames, as a renderer does
+      StripBuffer own;  // reused across frames, as a renderer does
       for (uint32_t fr : order) {
-        fb.build(perf::pdl::frame(f, fr, scale), Config{}, sb);
+        ReusingBuilder::Class cls;
+        const StripBuffer& sb = rows ? rb.build(perf::pdl::frame(f, fr, scale), Config{}, &cls)
+                                     : (fb.build(perf::pdl::frame(f, fr, scale), Config{}, own), own);
         Overlay o;
         resolve(sb, pool, o);
         ++runs;

@@ -53,6 +53,9 @@ class ReusingBuilder {
   explicit ReusingBuilder(int threads = 0, bool production = false);
   int threads() const { return production_ ? pool_.size() : fast_.threads(); }
   PathHashes& paths() { return paths_; }
+  // Per-row reuse inside a rebuild (C0+'s builder only): rows and items whose keys are unchanged are kept.
+  void set_rows(bool on) { rows_ = on && !production_; }
+  const RowReuseStats& row_stats() const { return fast_.row_stats(); }
   // The frame's strips: the cached buffer when the key equals the last frame's (its paints replaced when
   // they differ), else a fresh build. The buffer is the builder's, valid until the next call. `content`:
   // hash every path's bytes this frame (the per-frame display-list regime) instead of the resident hashes.
@@ -70,7 +73,8 @@ class ReusingBuilder {
   bool have_ = false;
   Key128 key_;
   t0::StripBuffer cache_;
-  std::vector<Key128> chunk_keys_;
+  std::vector<Key128> chunk_keys_, draw_keys_;
+  bool rows_ = false;
   std::vector<uint32_t> chunk_visible_;
   std::vector<t0::Paint> paints_tmp_;
 };

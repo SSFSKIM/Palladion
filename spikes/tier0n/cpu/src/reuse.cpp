@@ -110,6 +110,7 @@ inline bool shows(const Draw& d) { return d.path && d.color[3] != 0 && !d.path->
 Key128 ReusingBuilder::key(const DisplayList& list, const Config& c, bool content) {
   const size_t nd = list.draws.size(), nch = (nd + kKeyChunk - 1) / kKeyChunk;
   chunk_keys_.resize(nch);
+  if (rows_) draw_keys_.resize(nd);
   parallel(int(nch), [&](int ch, int) {
     Hasher h(3 + uint64_t(ch));
     const size_t b = size_t(ch) * kKeyChunk, e = std::min(nd, b + kKeyChunk);
@@ -129,6 +130,16 @@ Key128 ReusingBuilder::key(const DisplayList& list, const Config& c, bool conten
       h.word(uint64_t(m[2]) | (uint64_t(m[3]) << 32));
       h.word(uint64_t(m[4]) | (uint64_t(m[5]) << 32));
       h.word(uint64_t(d.rule));
+      if (rows_) {  // the draw's own geometry key, for per-row reuse
+        Hasher g(11);
+        g.word(pk.a);
+        g.word(pk.b);
+        g.word(uint64_t(m[0]) | (uint64_t(m[1]) << 32));
+        g.word(uint64_t(m[2]) | (uint64_t(m[3]) << 32));
+        g.word(uint64_t(m[4]) | (uint64_t(m[5]) << 32));
+        g.word(uint64_t(d.rule));
+        draw_keys_[i] = g.done();
+      }
     }
     chunk_keys_[size_t(ch)] = h.done();
   });
@@ -196,7 +207,7 @@ const StripBuffer& ReusingBuilder::build(const DisplayList& list, const Config& 
   }
   have_ = false;  // a build that throws leaves no entry behind: the next frame rebuilds
   if (production_) prod_.build(list, config, cache_);
-  else fast_.build(list, config, cache_);
+  else fast_.build(list, config, cache_, nullptr, rows_ ? draw_keys_.data() : nullptr);
   build_ms = now_ms() - t1;
   key_ = k;
   have_ = true;
