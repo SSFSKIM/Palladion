@@ -41,7 +41,7 @@ rules, replaces today's 2D coverage function. Identity with production's bytes i
 kept: one machine from run to run, and between executors. The visual rules are kept. What this report still carries
 after the ruling is evidence for the work that builds it (N5), not for a decision:
 - the timed L4 rows at 2^-10;
-- the executor's cost on ARM (S-60k: geometry, emit, lists and the NEON masks);
+- the executor's cost on ARM (S-60k: geometry, emit and lists, after the coverage gap was closed);
 - the form for frames with 3D (section 19, designed and not built).
 
 **The owner's question: no. The arithmetic identity needs was not what made the GPU builder slow; copying the CPU's
@@ -64,7 +64,7 @@ shape was.**
 |---|---|---|---|---|
 | Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-3.6 CPU core-ms a frame (S-60k's 3.3-3.6 includes a geometry key computed on every frame; with it computed only for reuse, 2.2 / 2.6, untimed) | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), at 2^-10, 1080p / 4K: W-illus-flat **1.7x / 1.6x** (3.87 / 7.51 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.11 against 10); W-math **1.1x / 2.1x** (0.334 / 0.677 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 4.2x / 3.5x, 3.9x, 2.1x / 1.5x | The fine pass is 81-92% of a heavy frame (W-illus-flat 3.16 / 6.10 ms, S-60k 7.11), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.087 / 0.264 ms) | timed at 2^-10 (21:05Z); first timed at 2^-8 (17:39Z) |
 | Vulkan, frames that reuse | G2's composite-only entry for paint-only frames (split form); tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat-paint 0.78 / 1.71 ms (split) with no CPU work, 0.5-0.7x the CPU path's fused resolve (1.1 / 3.4 ms). A frame of the move class (`W-illus-flat-move40`) costs 44% / 38% less than the same frame in full with the reference one frame back, and served tiles fall only from 95.8 / 97.5% one back to 93.7 / 95.5% 28 back (untimed) | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | timed at 2^-10 (21:05Z); distances untimed |
-| Metal (mini) | **The CPU executor, then G2's split composite on the GPU**, with no mixing. Byte-identical to the L4's frames | A whole render, W-illus-flat 1080p / 4K: 58-62 / 34-37 fps, against production as built at 46 / 22 (1.3x / 1.5-1.7x; indicative, untimed against timed). Level with round one's C0+ and `cs8b` (63 / 37) | The executor's ARM cost on S-60k: 21-28% under round one as a whole render, 10-24% dearer than C0+ per core, being worked. G2 in full on Metal is 3.4-6.9x slower than this path, and mixing the two halves it | untimed; the executor's rows timed |
+| Metal (mini) | **The CPU executor, then G2's split composite on the GPU**, with no mixing. Byte-identical to the L4's frames | A whole render, W-illus-flat 1080p / 4K: 58-62 / 34-37 fps, against production as built at 46 / 22 (1.3x / 1.5-1.7x; indicative, untimed against timed). Level with round one's C0+ and `cs8b` (63 / 37) | The executor's ARM cost on S-60k: 21-28% under round one as a whole render, 16% / 3% dearer than C0+ per core after the ARM work (section 16; 24% / 10% before), untimed. G2 in full on Metal is 3.4-6.9x slower than this path, and mixing the two halves it | untimed; the executor's rows timed |
 | CPU, any host | **C0+** for production's function; **the CPU executor** for G2's | The executor against C0+, frame-per-core cost (one thread), timed on the mini at 2^-10: W-illus-flat 9-14% less; W-math 1-19% more; S-60k 10-24% more. On palladion-cpu (x86) after the overhead fix: 0.69-1.05x on all three | S-60k on ARM, as above | timed on the mini and the L4 (W-math); palladion-cpu untimed |
 | lost | H1-vk and H1-mtl (hardware raster, round one); G1 under either rule; mixing executors on the Mac | | | timed (H1, G1); untimed (mixing) |
 
@@ -132,7 +132,8 @@ Production defects found, all of performance:
 - G2's figures and the L4 mixed rows are timed at 2^-10 (section 15.1, section 18). The reuse, composite-only and
   mixed figures quoted from development runs, and every round-two Metal figure, are untimed, from shared hosts.
 - The Mac's whole-render rows are untimed and compared with production's timed ones.
-- The executor's S-60k cost on ARM is being worked.
+- The executor's S-60k cost on ARM was worked to its stopping point (section 16, untimed): 16% / 3% over C0+ per
+  core at 1080p / 4K.
 - The float boundary rests on an argument, plus tests that pass on every executor, Metal included, where the rules
   are shown to matter.
 - From round one: the mini's CPU rows (both takes loaded), the composed frames, the wide-tile cache (designed only),
@@ -1242,19 +1243,45 @@ elsewhere (the grid study's 7-8% was at 512 px, without that bit). A directed fi
 (`F-lanes`, both sides of the bound) equals the model, and every frame rendered with the lanes equals the same frame
 with every side test in int64. So the grid costs the executor nothing measurable.
 
-**S-60k on ARM, by phase** [untimed; mini through the gate; 89d53173c]. At 1 thread, S-60k 1080p, the executor
-costs 157 ms against C0+'s 127.5. By phase, the executor's excess over C0+'s nearest stage:
-- geometry against items: +10.7 ms;
-- emit against write: +7.6 ms;
-- coverage against rows: +5.9 ms;
-- lists: +4.2 ms.
+**S-60k on ARM, worked to its stopping point** [untimed; mini through the gate, load 5-12; each change A/B'd against a
+runtime switch in one gate hold and byte-checked against the model on palladion-cpu and on the mini; branch
+`spike/tier0-native-cpux` at b083dec1b, rows in its `results/tier0n-cpux-mini-ab-g10.jsonl` and
+`tier0n-cpux-mini-final-g10.jsonl`]. The work started from the timed 2018Z row: on S-60k, the executor to the kept
+form cost 24% / 26% (1080p, 1 / 10 threads) and 10% / 21% (4K) more than C0+. Each change, by its effect on S-60k:
 
-The same fixed costs appear on x86 in the same proportions. There the coverage phase runs 18% under C0+'s row pass
-and pays for them, while on ARM it only matches it. The difference is the 64-sample masks: NEON has 4 lanes where
-AVX2 has 8, so the same kernel takes twice the instructions, and in the mini's profile the mask kernel is 18% of the
-render. A leaner NEON mask (range masks only on the end vectors, one narrowing movemask), byte-checked against the
-model, takes 3% off (S-60k kept against C0+ 1.225 to 1.186 at 1080p). The kept-form writer, then geometry and lists,
-are being worked.
+| change | effect on S-60k (mini) |
+|---|---|
+| a leaner NEON mask: range masks only on the end vectors, multiply-subtract, one narrowing movemask | kept -3.2% / -2.7% (1080p / 4K, 1 thread), -1.3% to -2.2% at 10 |
+| the kept-form writer: chunk sizes computed once, short copies inlined | emit 8.6 to 7.2 ms (1080p), 16.5 to 13.8 (4K), about -1% |
+| geometry: one-column and one-tile draws without divisions or sort | none measurable |
+| the lanes' starting windings by fill and range adds; a pixel's edges from column bitmasks | kept/C0+ 1.189 to 1.139 (1080p, 1 thread), 1.072 to 1.053 (4K) |
+| the list phase from a dense per-draw header | lists 4.8 to 3.7 ms, kept -1% |
+| row edges: each edge's row span kept from the count, touched columns gathered while placing | kept -2.5% to -2.7% at 1 thread |
+| wholly-left edges into the lanes once per row (reverted) | none |
+| geometry's temporaries per thread (reverted) | -0.3% at 1 thread, +0.4% at 10 |
+
+Two successive changes each under 2% ended the work, by the design session's rule. The closing row, executor (kept)
+against C0+, 1 / 10 threads:
+
+| workload | 1080p | 4K |
+|---|---|---|
+| S-60k | 1.162 / 1.196 | 1.030 / 1.135 |
+| W-illus-flat | 0.842 / 0.979 | 0.801 / 0.980 |
+| W-math (0.4-2 ms a frame) | 1.12 / 1.10 | 0.99 / 0.97 |
+
+So on the Mac the executor is now 16% / 3% dearer than C0+ per core on S-60k, against 24% / 10% before. It is 16-20%
+cheaper on illustration, and within about 10% on W-math. Where S-60k's remaining cost sits, executor against C0+ at
+1080p and 1 thread:
+- **geometry**: 24.4 ms against C0+'s items at 13.9. That is G2's per-draw rules: the flushed bounds pass (about 4),
+  the snap (about 4), and binning with the incidence sort (about 8).
+- **the kept form's emit**: 7.2 ms against C0+'s write at 1.0, for 17 MB a frame.
+- **lists**: 3.7 ms against 0.7.
+- **coverage**: now even, 111.0 ms against C0+'s rows at 110.4; at 4K the executor is ahead, 183 against 202.
+
+At 10 threads geometry is most of what remains (5.4 against 2.4 ms). Its per-draw core time grows 1.85x at 10 threads
+against 1.23x at 6, which points at the four efficiency cores and memory traffic, where C0+'s items scale 6x;
+per-thread temporaries did not change it. These are levers for N5: a geometry pass shaped for ARM's mixed cores, and
+an emit that writes the kept form in place rather than copying it.
 
 So a CPU executor of G2's function costs about what C0+ costs, per core, timed on the mini at 2^-10: W-illus-flat 9-14%
 less, W-math 1-19% more, S-60k 10-24% more, the last being ARM's mask cost above. On x86 after the fix it is level or
@@ -1606,7 +1633,8 @@ So G2 can carry the compositor without giving up a property. The work is:
   L4's CPU (W-math). Untimed, from shared hosts: the development figures quoted beside them and every round-two
   Metal figure, the Mac's whole-render rows included.
 - The CPU executor's palladion-cpu rows ran under foreign load.
-- The executor's S-60k cost on ARM is being worked: the gap is in geometry, emit, lists and the NEON masks.
+- The executor's S-60k cost on ARM was worked to its stopping point (section 16): 16% / 3% over C0+ per core at
+  1080p / 4K, in geometry, emit and lists.
 - The function's distance from production is measured on the model, which every executor equals. The whole-frame
   comparison with the exact image covers nine frames, not every frame judged.
 
