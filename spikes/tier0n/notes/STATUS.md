@@ -14,6 +14,7 @@ margin over production, and what limits it? Findings report (when written):
 | G1 | GPU compute strips (production's function, bit-identical), resident regime, batches | `spike/tier0-native-g1`, `.claude/worktrees/spike-tier0n-g1` | started |
 | H1 | hardware raster into per-pixel coverage state (Vulkan interlock; Metal ROG) | `spike/tier0-native-h1`, `.claude/worktrees/spike-tier0n-h1` | started |
 | PA | prior art (Vello sparse strips GPU, Li et al., Rive) | notes only | started |
+| FX | two-class abutting fixture (resident paths vs CPU polylines) | this branch, `common/src/abut_classes.cpp` | done: notes/lead.md |
 
 ## Workloads (outside the repository: `~/.local/share/tier0n/data/`)
 
