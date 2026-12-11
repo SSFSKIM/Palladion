@@ -186,15 +186,28 @@ def test_the_carrier_at_the_cap_fails_and_names_a_group_for_a_second_job(monkeyp
     for scene, n in made.items():
         assert f"{scene}: carried {n} bytes" in text
     assert "the node holds" in text and "FAIL: over the cap" in text
-    # b stays; a and c move, and fit together in the second job (the trailing scenes b and c would not).
-    assert "second carrier job" in text and "for the scenes a c," in text and "more than one job" not in text
+    # The fewest scenes that leave both jobs within the cap: b moves alone (the trailing b and c would not fit).
+    assert "second carrier job" in text and "for the scenes b," in text and "three or more" not in text
 
 
-def test_the_remedy_says_when_one_more_job_is_not_enough(monkeypatch, tmp_path, capsys):
-    _sized(monkeypatch, {"a": 9000, "b": 9000, "c": 9000})
+def test_the_remedy_finds_a_split_a_largest_first_order_misses(monkeypatch):
+    monkeypatch.setattr(RC, "ARTIFACT_CAP", 11)
+    rows = [{"scene": s, "node_bytes": n} for s, n in zip("abcdef", (5, 5, 4, 3, 3, 2))]
+    group, why = RC.second_group(rows, 0)
+    assert why == "" and sum(r["node_bytes"] for r in rows if r["scene"] in group) <= 11
+    assert sum(r["node_bytes"] for r in rows if r["scene"] not in group) <= 11
+
+
+@pytest.mark.parametrize("made,said", [
+    ({"a": 9000, "b": 9000, "c": 9000}, "three or more"),  # any two of them are over the cap
+    ({"a": 3000, "b": 20000, "c": 4000}, "for the scenes b,"),  # b alone is over it: no job holds b
+])
+def test_the_remedy_says_when_two_jobs_are_not_enough(monkeypatch, tmp_path, capsys, made, said):
+    _sized(monkeypatch, made)
     monkeypatch.setattr(RC, "ARTIFACT_CAP", 16000)
     assert _carrier(monkeypatch, tmp_path, ["a", "b", "c"]) == 1
-    assert "more than one job" in capsys.readouterr().out
+    text = capsys.readouterr().out
+    assert said in text and ("alone is over the cap" in text) == ("b," in said)
 
 
 def test_a_scene_without_a_kept_run_fails_by_name(monkeypatch, tmp_path, capsys):

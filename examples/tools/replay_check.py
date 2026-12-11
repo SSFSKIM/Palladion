@@ -63,6 +63,7 @@ import sys
 import tempfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -470,20 +471,31 @@ def artifact_bytes(out: Path) -> int:
 CARRIED_RUN = ("scene.pldn", "frames.json", "report.json")  # of the kept run, beside the set: what the cross side reads
 
 
-def second_group(results: list[dict], fixed: int) -> tuple[list[str], bool]:
-    """The scenes a second carrier job would take, in list order, and whether that job's share is itself within
-    ARTIFACT_CAP: the remedy the carrier names at the cap. Largest scene first, each stays in this job while it fits
-    beside `fixed` (the node's own bytes) and moves otherwise, so a split into two jobs is found when one exists for
-    that order."""
-    here = there = fixed
-    moved: set[str] = set()
+def second_group(results: list[dict], fixed: int) -> tuple[list[str], str]:
+    """The remedy the carrier names at the cap: the fewest scenes (in list order) a second carrier job would take so
+    that both nodes, each with `fixed` bytes of its own beside its scenes', are within ARTIFACT_CAP, and "". Where no
+    two jobs can hold the set, the reason instead: the scenes that no job can hold, or that two jobs are not enough."""
+    alone = [r["scene"] for r in results if fixed + r["node_bytes"] > ARTIFACT_CAP]
+    if alone:
+        return alone, "each of those scenes alone is over the cap, so no carrier job can hold it"
+    sizes = [r["node_bytes"] for r in results]
+    total = sum(sizes)
+    if len(results) <= 16:  # every split, fewest moved first
+        for k in range(1, len(results) + 1):
+            for moved in combinations(range(len(results)), k):
+                there = sum(sizes[i] for i in moved)
+                if fixed + there <= ARTIFACT_CAP and fixed + total - there <= ARTIFACT_CAP:
+                    return [results[i]["scene"] for i in moved], ""
+        return [], "no split of these scenes into two jobs is within the cap, so they need three or more"
+    here, moved_set = fixed, set()  # too many to search: largest first, each kept while it fits
     for r in sorted(results, key=lambda r: -r["node_bytes"]):
         if here + r["node_bytes"] <= ARTIFACT_CAP:
             here += r["node_bytes"]
         else:
-            there += r["node_bytes"]
-            moved.add(r["scene"])
-    return [r["scene"] for r in results if r["scene"] in moved], there <= ARTIFACT_CAP
+            moved_set.add(r["scene"])
+    group = [r["scene"] for r in results if r["scene"] in moved_set]
+    there = fixed + sum(r["node_bytes"] for r in results if r["scene"] in moved_set)
+    return group, "" if there <= ARTIFACT_CAP else "that group is over the cap too, so split it again"
 
 
 def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
@@ -535,11 +547,11 @@ def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
           f"({size / ARTIFACT_CAP:.0%})")
     over = size > ARTIFACT_CAP
     if over:
-        group, fits = second_group(results, fixed)
+        group, why = second_group(results, fixed)
         print(f"xbackend-carrier: FAIL: over the cap of {cap} MiB a node, so the gate would copy none of it back. "
-              f"Remedy: a second carrier job on `mac` (ci/jobs.d/k9.toml) running `--xbackend-only` for the scenes "
-              f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)"
-              + ("" if fits else "; those scenes alone are over the cap too, so they need more than one job"))
+              + (f"Remedy: a second carrier job on `mac` (ci/jobs.d/k9.toml) running `--xbackend-only` for the scenes "
+                 f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)"
+                 + (f"; {why}" if why else "") if group else f"Remedy: more carrier jobs (issue #251): {why}"))
     return 0 if all(not r["failures"] for r in results) and not over else 1
 
 
