@@ -259,4 +259,29 @@ Counts over the owner's reference set, measured to size rulings and ports. Nothi
   - The rows without dt are upper bounds: the instrument does not tell a counter from an absolute follower (`always_redraw`, `next_to`), whose first frame back writes Manim's value.
   - An object that holds an updater but is never on the scene is not recorded.
 
+### `.animate` leaves that share a target (skipping play)
+
+- **Record.** `leaves.jsonl`, 23,608 lines, `a9324ed261808405e13e48370993fa222442764934dcf05255553ff0547a24bc`, written by `leaves.py` through `drive.py`'s `leaves` mode. The summary is `leaves_summary.out`. `leaves.py` and `leaves_summary.py` are committed as they ran.
+- **Population.** As in the list pass: 1,021 units in 333 videos, 4,983 scenes, 4 import failures, 163 scenes raised, 23 units exiting with status 1. The same 407 scenes are left out; they hold 1,672 plays with a `.animate` leaf. Counted: 4,576 scenes and 128,752 plays, of which 14,910 hold a `.animate` leaf.
+- **The shared target.** Each `.animate` builder replaces its mobject's one `target` when it is written, and `MoveToTarget` captures it only when the builder is built. So two builders on one object, built together (in one `play` or one group constructor), hold the later one's target.
+- **Figures.** Plays with two or more `.animate` leaves on one mobject: 11 plays in 10 scenes, 9 files, 8 videos.
+  - 8 plays share one target object, in 7 scenes (6 counting the `repair/` copy once), 6 files and 5 videos. 7 stand at the play's top level and 1 inside a `Succession`.
+  - 6 of the 8 have different builder calls, and Manim keeps only the later builder's call:
+    - osc-fr `scenes.py:763` `S10_FR2_SeriesIdea` (19 objects) and `:946` `S12_FR2_Parallel` (37), set_stroke then set_fill, so the stroke change is lost;
+    - ranal-u1c01-counting-infinity `scenes.py:1262` and `repair/scenes.py:1269` `S12_Payoff` (10 each), the same pattern;
+    - geminival-u1c01-moles-mass-spectra `scenes.py:716` `S06_MassSpectrometer`: 32 dots, each with two `set_opacity` builders of different values inside a `Succession`;
+    - amc10-u4c02-step-by-step `scenes.py:127` `S02_Journey`: one edge given set_color twice, where the later call is the scene's intent.
+  - 2 have identical calls, in amc10-u5c07-whole-numbers `scenes.py:1297` `S16_SequenceSearch` (set_color twice with one colour). Identical calls lose nothing only for absolute verbs: with an incremental verb (`shift`, `scale`, `rotate`, ...) the shared target applies the step once. None of the identical pairs here uses one.
+  - 3 plays hold separate targets, because each builder was built before the next was written:
+    - regress-g2-w5-eval929-7r0hu2 `S05_Training.py:212`;
+    - linalg-u2c05-graphs `scenes.py:285` `S03_Potentials`;
+    - c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd `S07_Inventory.py:124`.
+  - The left-out scenes hold 6 more plays with a shared target.
+- **The wider case.** Members after the first of a `Succession` or a lagged group that are `.animate` leaves, of any object: 149 plays in 91 scenes, 67 files and 47 videos; 1,315 leaves, 102 in a `Succession` and 1,213 in a lagged group. Such a member's target is a snapshot of its object when its builder was written. The pass did not record whether anything moved the object before the member began.
+- **What Palladion gives** (`V3`'s runs on trunk at 77085238, the engine's values read with `pld-ir evaluate`), and `C3`'s ruling of 2026-12-11. A chain is a change read when its animation starts, not a target copy (`AD5`; `python/palladion/mobject/animate.py` lists the named differences).
+  - Two chains of one play that set different properties both apply. `Parallel(a.animate.shift(RIGHT), a.animate.set_color(RED))` ends at (1, 0) and red in either order; `set_stroke(opacity=0.3)` beside `set_fill(opacity=0.5)` ends with both. So the four set_stroke then set_fill plays (osc-fr, ranal) dim the stroke, where Manim does not.
+  - Chains one after the other each start from the one before. Two `set_opacity` chains go to the first value and then to the second: the geminival play ends as Manim's does, by another path.
+  - Two chains that set the same property over the same frames are refused at build by the engine's `PROPERTY_CONFLICT`, identical calls included: the amc10-u4c02 play and the two amc10-u5c07 plays, as written. Manim plays the later value.
+  - Ruled: the shared target is not reproduced and gets no refusal of the SDK's own. It is a named difference of `.animate`.
+
 **Not measured.** Whether the padding copies a split puts on the list draw anything (the points inside their families). The 407 left-out scenes' list edits, waits and off-scene cases, which would need the full loop.
