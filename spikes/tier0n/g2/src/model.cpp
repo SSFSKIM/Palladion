@@ -462,6 +462,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
         ed.edges.push_back(e);
       }
       ed.K = K;
+      ts.max_cnt = std::max<uint64_t>(ts.max_cnt, ed.edges.size());
     }
     // the corner corrections: an edge's contour start or end left of the tile, strictly inside the band, steps the
     // winding along the tile's left side for the rows at or below it (start -1, end +1)
@@ -634,6 +635,12 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
             } else {
               ++ts.masked;
               kind = 4;
+              {
+                uint64_t nt = 0;
+                for (const Edge& e : ed.edges) nt += meets(e, Xp0, Xp1, Yp0, Yp1);
+                ts.mask_touch += nt, ts.mask_cnt += ed.edges.size();
+                if (nt > uint64_t(kMaxShortcut)) ++ts.many, ts.many_touch += nt, ts.many_cnt += ed.edges.size();
+              }
               mask = true;
               M = 0;
               for (int k = 0; k < 64; ++k)
@@ -674,6 +681,8 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       s.complex_px += t.complex_px, s.analytic += t.analytic, s.masked += t.masked, s.uniform += t.uniform;
       s.solid_px += t.solid_px, s.edge_evals += t.edge_evals, s.frag_overflows += t.frag_overflows;
       s.max_entries = std::max(s.max_entries, t.max_entries);
+      s.mask_touch += t.mask_touch, s.mask_cnt += t.mask_cnt, s.many += t.many, s.many_touch += t.many_touch;
+      s.many_cnt += t.many_cnt, s.max_cnt = std::max(s.max_cnt, t.max_cnt);
     }
     *st = s;
   }

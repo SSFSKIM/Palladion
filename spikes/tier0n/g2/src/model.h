@@ -48,6 +48,10 @@ struct Stats {
   uint64_t edge_evals = 0;          // (edge, draw, pixel) evaluations
   uint64_t max_entries = 0;         // the most entries in a tile (after the cut)
   uint64_t frag_overflows = 0;
+  // the fine stage's cost shape: masked (draw, pixel) pairs by the segments meeting the pixel
+  uint64_t mask_touch = 0, mask_cnt = 0;          // sums over masked pairs: segments meeting the pixel, in the tile
+  uint64_t many = 0, many_touch = 0, many_cnt = 0;  // masked pairs with more than 8 meeting the pixel, and their sums
+  uint64_t max_cnt = 0;                           // the most segments of one draw in one tile
   uint64_t open_vertices = 0;       // contour vertices inside the frame left unmatched (the corrections need 0)
 };
 

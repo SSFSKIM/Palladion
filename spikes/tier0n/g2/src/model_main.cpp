@@ -90,12 +90,13 @@ std::vector<uint32_t> frames_of(const Opts& o, const pdl::File& f) {
 }
 
 std::string stats_json(const g2::Stats& s) {
-  char b[1024];
+  char b[2048];
   std::snprintf(b, sizeof b,
                 "{\"draws\":%llu,\"visible\":%llu,\"segments\":%llu,\"incidences\":%llu,\"crossings\":%llu,"
                 "\"path_tiles\":%llu,\"edged\":%llu,\"solid\":%llu,\"entries\":%llu,\"culled\":%llu,\"tiles\":%llu,"
                 "\"empty_tiles\":%llu,\"max_entries\":%llu,\"complex_px\":%llu,\"analytic\":%llu,\"masked\":%llu,"
-                "\"uniform\":%llu,\"solid_px\":%llu,\"edge_evals\":%llu,\"frag_overflows\":%llu,\"open_vertices\":%llu}",
+                "\"uniform\":%llu,\"solid_px\":%llu,\"edge_evals\":%llu,\"frag_overflows\":%llu,\"open_vertices\":%llu,"
+                "\"mask_touch\":%llu,\"mask_cnt\":%llu,\"many\":%llu,\"many_touch\":%llu,\"many_cnt\":%llu,\"max_cnt\":%llu}",
                 (unsigned long long)s.draws, (unsigned long long)s.visible, (unsigned long long)s.segments,
                 (unsigned long long)s.incidences, (unsigned long long)s.crossings, (unsigned long long)s.path_tiles,
                 (unsigned long long)s.edged, (unsigned long long)s.solid, (unsigned long long)s.entries,
@@ -103,7 +104,9 @@ std::string stats_json(const g2::Stats& s) {
                 (unsigned long long)s.max_entries, (unsigned long long)s.complex_px, (unsigned long long)s.analytic,
                 (unsigned long long)s.masked, (unsigned long long)s.uniform, (unsigned long long)s.solid_px,
                 (unsigned long long)s.edge_evals, (unsigned long long)s.frag_overflows,
-                (unsigned long long)s.open_vertices);
+                (unsigned long long)s.open_vertices, (unsigned long long)s.mask_touch, (unsigned long long)s.mask_cnt,
+                (unsigned long long)s.many, (unsigned long long)s.many_touch, (unsigned long long)s.many_cnt,
+                (unsigned long long)s.max_cnt);
   return b;
 }
 

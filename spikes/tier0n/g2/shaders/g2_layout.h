@@ -34,6 +34,7 @@
 #define C_TOL 7       // flattening tolerance (float bits)
 #define C_FLAGS 8
 #define C_FZERO 9     // 0.0f (an operand the shader compiler cannot fold)
+#define C_BGPIX 10    // the background as an output pixel (RGBA8, the judge's q): a tile no draw reaches
 #define F_BS 1u       // write b_s
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
 #define C_BANDI 16    // 4 floats: the frame grown by 1 px
@@ -86,4 +87,4 @@
 
 #define G2_TILE 16
 #define G2_GRID 256
-#define G2_MAX_ENT 1024
+#define G2_MAX_ENT 512

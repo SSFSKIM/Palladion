@@ -10,6 +10,7 @@
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/tier0/strips.h"
+#include "tier0n/judge.h"
 
 tier0n::gpu::Module tier0n_mod_g2_geom();
 tier0n::gpu::Module tier0n_mod_g2_fine();
@@ -254,14 +255,6 @@ struct Gpu::Impl {
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = opt.bs ? F_BS : 0u;
     cw[C_FZERO] = fbits(0.f);
-    {  // the frame header's hash: size, background, output form, tolerance (the pattern is fixed)
-      const uint32_t in[8] = {uint32_t(W), uint32_t(H), cw[C_BG], cw[C_BG + 1], cw[C_BG + 2], cw[C_BG + 3], cw[C_FLAGS], cw[C_TOL]};
-      for (uint32_t l = 0; l < 4; ++l) {
-        uint32_t h = hash_lane(l, 0xFFFFFFFFu);
-        for (uint32_t w : in) h = hash_step(h, w);
-        cw[C_HDR + l] = hash_final(h);
-      }
-    }
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
                       ? uint32_t(opt.debug_y) * uint32_t(W) + uint32_t(opt.debug_x) + 1u
                       : 0u;
@@ -271,6 +264,16 @@ struct Gpu::Impl {
       cw[C_BANDO + k] = fbits(bo[k]);
       cw[C_BANDI + k] = fbits(bi[k]);
       cw[C_BG + k] = fbits(bg[size_t(k)]);
+    }
+    cw[C_BGPIX] = uint32_t(judge::q(bg[0])) | uint32_t(judge::q(bg[1])) << 8 | uint32_t(judge::q(bg[2])) << 16 |
+                  uint32_t(judge::q(bg[3])) << 24;
+    {  // the frame header's hash: size, background, output form, tolerance (the pattern is fixed)
+      const uint32_t in[8] = {uint32_t(W), uint32_t(H), cw[C_BG], cw[C_BG + 1], cw[C_BG + 2], cw[C_BG + 3], cw[C_FLAGS], cw[C_TOL]};
+      for (uint32_t l = 0; l < 4; ++l) {
+        uint32_t h = hash_lane(l, 0xFFFFFFFFu);
+        for (uint32_t w : in) h = hash_step(h, w);
+        cw[C_HDR + l] = hash_final(h);
+      }
     }
     const t0::SamplePattern& pat = t0::standard_pattern();
     for (int j = 0; j < 4; ++j) cw[C_POS + j] = uint32_t(pat.bits[size_t(j)]);
