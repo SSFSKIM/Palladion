@@ -4643,24 +4643,27 @@ def WarpClipEnd(builder):
 # and bakes: sample 0, at the clip's solved start, is the property's current value on
 # the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
 # `step` (n outputs) with Param 0 the clip's linear progress there (j / N for a clip of
-# N frames), Params 1..n sample j - 1, Param n+1 the time since the clip's start as
-# ProgressClip's Param n+1, and Param n+2 the frame period in seconds (a frame's
-# Flicks, one division by 705,600,000). Read leaves marked captured are taken at the
-# clip's start. Every other read is taken at the frame being stepped, in the state a
-# frame shows (the last step, at the clip's end, in the left limit of that instant),
-# when every step clip advancing at that frame that its value is computed from stands
-# earlier than this one; otherwise at the previous frame, as that frame shows it. C
+# N frames: exactly 1 at sample N, below 1 before it), Params 1..n sample j - 1, Param
+# n+1 the time since the clip's start as ProgressClip's Param n+1, and Param n+2 the
+# frame period in seconds (a frame's Flicks, one division by 705,600,000). Read leaves
+# marked captured are taken at the clip's start. Every other read is taken at the frame
+# being stepped, in the state a frame shows (the last step, at the clip's end, in the
+# left limit of that instant), when every step clip advancing at that frame that its
+# value can depend on stands earlier than this one; otherwise at the previous frame,
+# as that frame shows it. "Can depend on" is by reach: over every branch of an
+# expression and by the spans of the clips in force, never by values, so the engine
+# can check it at load, and a player can reproduce it without evaluating anything. C
 # stands earlier than C' iff order(C) < order(C'). Clips of equal order are
-# simultaneous: each reads the others, and anything computed from them, at the previous
-# frame. Baked.tracks names its samples (a BakedTrackData every frame, without
-# derivatives: the clip's kind decides how a bake is read). Evaluation reads only the
-# samples: at a time t, with i = floor((t - start) / frame) and r = t - start - i *
-# frame in integer Flicks, sample i, copied, for a discrete property (Visible, Choice);
-# for any other, sample i, copied, when r is 0, and otherwise samples i and i+1 mixed
-# as a Tween mixes its ends at progress r / frame (per component; a Rotation by the
-# shorter arc). At the clip's end and after it the property holds sample N, copied.
-# Absolute only; a zero-length StepClip is refused. `step` is baked: no runtime input
-# may reach it.
+# simultaneous: each reads the others, and anything that can depend on them, at the
+# previous frame. Baked.tracks names its samples v[0..N] (a BakedTrackData every
+# frame). The clip's kind decides the interpolation, and a step clip's bake carries no
+# derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
+# start) / frame) in integer Flicks, v[i], copied, for a discrete property (Visible,
+# Choice) and for any property when t is a frame's start; otherwise v[i] and v[i+1]
+# mixed at u = (t - frame i's start) / frame as a Tween mixes the property (Rotation
+# along the shorter arc). At the clip's length the value is v[N], copied, and the
+# property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
+# baked: no runtime input may reach it.
 class StepClip(object):
     __slots__ = ['_tab']
 
