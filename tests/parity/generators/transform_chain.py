@@ -163,10 +163,11 @@ case("9. Transform(a, VGroup(t1, t2, t3)), then Write(a): every frame of the Wri
      [["t1x"], {"steps": [["new", "w", "Write", "$a"]], "play": ["w"]}], ("a", "tgt"),
      lambda r: ok(first=ends_as(r, 0, "a", "tgt"), written=ends_as(r, 1, "a", "tgt")), read_off=True)
 
-# 10. the loop idiom (`for c in targets: self.play(Transform(a, c))`, through a helper): its plays
-case("10. the loop idiom over three targets, written through a helper function: the same three plays",
-     BASE3 + [T("t1", "a", "b"), T("t2", "a", "c"), T("t3", "a", "e")], [["t1"], ["t2"], ["t3"]], ("a",),
-     lambda r: True)
+# 10. the loop idiom (`for c in targets: self.play(Transform(a, c))`): a loop and a helper have no program form,
+# and what the release plays is its three plays, recorded here as such
+case("10. the loop idiom over three targets: the loop's three plays, Transform(a, b), (a, c), (a, e)",
+     BASE3 + [T("t1", "a", "b"), T("t2", "a", "c"), T("t3", "a", "e")], [["t1"], ["t2"], ["t3"]], ("a", "b", "c", "e"),
+     lambda r: ok(first=ends_as(r, 0, "a", "b"), second=ends_as(r, 1, "a", "c"), third=ends_as(r, 2, "a", "e")))
 
 # 11. a speed change, and a Succession beside a longer member
 case("11a. ChangeSpeed(Transform(a, b), {0: 1}, rate_func=there_and_back), then Transform(a, c)",

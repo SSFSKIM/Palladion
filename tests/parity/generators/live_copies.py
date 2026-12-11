@@ -21,9 +21,11 @@ The phase is where the release made the call, read from the call's stack: `frame
 (`Scene.update_to_time`), `resume` (`Mobject.resume_updating`), `finish`
 (`Animation.finish`, outside a resume), `after_loop` (`Scene.play_internal`'s
 `update_mobjects(0)`), `wait_entry` (`Scene.compile_animation_data`'s `update_mobjects(0)`
-before a wait), else `other:<function>`. The role is the call's object: `self` (`sq`), or
-the attribute of an animation leaf of the play that holds it (`starting_mobject`,
-`target_mobject`, `target_copy`, `mobject`), else `other:<class>`.
+before a wait), else `other:<function>`. The role is, for a call an animation leaf makes on one of its
+copies (its `update_mobjects`, read off the stack), the attribute of that leaf that holds the
+object, with the index path inside it where it is a family member (`starting_mobject`,
+`target_copy`, `outline`, `starting_mobject[0]`); for any other call, `self` when the object
+is `sq` and `scene:<class>` otherwise.
 
 The golden is `goldens/live_copies.json`: `_golden.write`'s document, whose `cases` are the
 rows' records (V5's JSONL lines, one per case). Each record holds `row`, `release`, `fps`,
@@ -56,6 +58,29 @@ ROLES = ("starting_mobject", "target_mobject", "target_copy", "mobject")
 INTRODUCERS = ("FadeIn", "Create", "Write", "GrowFromCenter", "GrowFromEdge", "GrowFromPoint", "GrowArrow")
 
 
+def path_in(root, m, prefix=""):
+    """The index path of `m` in `root`'s submobject tree (`[0]`, `[1][0]`), or None."""
+    if root is m:
+        return prefix
+    for i, sub in enumerate(getattr(root, "submobjects", [])):
+        p = path_in(sub, m, f"{prefix}[{i}]")
+        if p is not None:
+            return p
+    return None
+
+
+def holder(a, m) -> str | None:
+    """The attribute of animation `a` that holds `m`, the standard roles first."""
+    names = [r for r in ROLES if r in vars(a)] + sorted(k for k in vars(a) if k not in ROLES)
+    for k in names:
+        v = vars(a).get(k)
+        if isinstance(v, manim.Mobject):
+            p = path_in(v, m)
+            if p is not None:
+                return k + p
+    return None
+
+
 class Log:
     def __init__(self):
         self.calls, self.scene, self.sq, self.frame, self.play, self.multi = [], None, None, -1, 0, False
@@ -72,15 +97,32 @@ class Log:
             f = f.f_back
         return "other:" + sys._getframe(3).f_code.co_name
 
-    def role(self, m) -> str:
-        if m is self.sq:
-            return "self"
-        for a, _ in _leaves((self.scene.animations or []) if self.scene else []):
-            for r in ROLES:
-                if getattr(a, r, None) is m:
-                    return r
-        return f"other:{type(m).__name__}"
+    def caller(self):
+        """The animation leaf whose `update_mobjects` made the call, or None (the scene's own
+        update, a resume, a wait's entry)."""
+        f = sys._getframe(3)
+        while f is not None:
+            if f.f_code.co_name == "update_mobjects":
+                a = f.f_locals.get("self")
+                if isinstance(a, manim.Animation) and not isinstance(a, manim.AnimationGroup):
+                    return a
+            if f.f_code.co_name in ("construct", "render"):
+                return None
+            f = f.f_back
+        return None
 
+    def role(self, m) -> str:
+        """For a call an animation makes on one of its copies, the attribute of that animation that
+        holds the object, with the index path inside it where the object is a family member
+        (`outline`, `starting_mobject[0]`); for any other call, `self` (the square) or
+        `scene:<class>`."""
+        a = self.caller()
+        if a is not None:
+            held = holder(a, m)
+            if held:
+                return held
+            return f"animation:{type(m).__name__}"
+        return "self" if m is self.sq else f"scene:{type(m).__name__}"
     def note(self, name, m, dt):
         self.calls.append({"updater": name, "phase": self.phase(), "frame": self.frame, "role": self.role(m),
                            "dt": float(dt), **({"play": self.play} if self.multi else {})})
@@ -190,9 +232,11 @@ def run_row(row: dict) -> dict:
                 sq2 = manim.Square(side_length=0.5).shift(LEFT_ARROW)
                 sq2.add_updater(fx["C1"])
                 self.add(sq2)
-                plays.append(([manim.FadeOut(sq), manim.FadeOut(sq2)], None))
+                plays.append(([manim.FadeOut(sq), manim.FadeOut(sq2)],
+                              "a second carrier, sq2, a Square carrying only the fixture's C1 function object"))
             elif variant in ("static_wait", "nonstatic_wait"):
-                plays.append(([manim.Wait(1)], None))
+                plays.append(([manim.Wait(1)], "sq carries only A2, and the tracker, other and lab are left out (the "
+                              "five-updater fixture would make the wait non-static)" if variant == "static_wait" else None))
             elif variant == "boundary":
                 a, ch = animation(cls, sq)
                 plays.append(([a], ch))
@@ -278,6 +322,19 @@ def c1_per_frame(rec) -> list:
 CHECKS = {"Create": 1, "animate.shift": 3, "FadeOut": 3, "Indicate": 3, "FadeIn": 2}
 
 
+def anim_roles(rec, frame=5) -> list:
+    """The roles of the closure-state updater C1's calls made by an animation in one frame."""
+    return sorted(c["role"] for c in rec["calls"] if c["updater"] == "C1" and c["phase"] == "frame"
+                  and c["frame"] == frame and c["role"] != "self" and not c["role"].startswith("scene:"))
+
+
+# stated before the table was regenerated with roles by holder (the review of 2026-12-11)
+ROLE_CHECKS = {"Write": lambda r: len(anim_roles(r)) == 2,
+               "FadeTransform": lambda r: len(anim_roles(r)) == 2,
+               "TransformFromCopy": lambda r: "target_mobject" in anim_roles(r)
+               and any(c["role"] == "self" for c in r["calls"] if c["updater"] == "C1" and c["frame"] == 5)}
+
+
 def check(records) -> None:
     for rec in records:
         row = rec["row"]
@@ -286,6 +343,12 @@ def check(records) -> None:
             want = CHECKS[row["class"]]
             if any(k != want for k in n[1:]):
                 sys.exit(f"{row}: C1 ran {n} times a frame, not {want}")
+        if row["placement"] == "top" and row["variant"] == "default" and row["class"] in ROLE_CHECKS:
+            if not ROLE_CHECKS[row["class"]](rec):
+                sys.exit(f"{row}: the animation's C1 calls at frame 5 have roles {anim_roles(rec)}")
+        bad = [c["role"] for c in rec["calls"] if c["role"].startswith("animation:")]
+        if bad:
+            sys.exit(f"{row}: an animation's call on an object it does not hold: {bad[:3]}")
 
 
 if __name__ == "__main__":

@@ -34,3 +34,19 @@ def test_a_state_function_runs_once_per_live_copy_at_top_level(cls, want):
         if c["updater"] == "C1" and c["phase"] == "frame":
             per[c["frame"]] += 1
     assert per[1:] == [want] * (rec["frames"] - 1)
+
+
+def _anim_roles(cls: str, frame: int = 5) -> list:
+    (rec,) = [r for r in LIVE_COPIES["cases"] if r["row"] == {"class": cls, "placement": "top", "variant": "default"}]
+    return sorted(c["role"] for c in rec["calls"] if c["updater"] == "C1" and c["phase"] == "frame"
+                  and c["frame"] == frame and c["role"] != "self" and not c["role"].startswith("scene:"))
+
+
+def test_roles_name_the_copy_that_holds_the_call():
+    """An animation's call is labelled by the attribute that holds its copy, never as the scene's
+    (`self`): Write's two copies, FadeTransform's two family members, and TransformFromCopy's
+    target, which is the square itself."""
+    assert _anim_roles("Write") == ["outline", "starting_mobject"]
+    assert _anim_roles("FadeTransform") == ["ending_mobject[0]", "starting_mobject[0]"]
+    assert "target_mobject" in _anim_roles("TransformFromCopy")
+    assert not any(c["role"].startswith("animation:") for r in LIVE_COPIES["cases"] for c in r["calls"])

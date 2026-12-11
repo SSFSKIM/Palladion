@@ -25018,35 +25018,35 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25123,35 +25123,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25228,35 +25228,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25333,35 +25333,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25438,35 +25438,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25543,35 +25543,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25648,35 +25648,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25753,35 +25753,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25858,35 +25858,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -25963,35 +25963,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26266,35 +26266,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26371,35 +26371,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26476,35 +26476,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26581,35 +26581,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26686,35 +26686,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26791,35 +26791,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -26896,35 +26896,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27001,35 +27001,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27106,35 +27106,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27409,35 +27409,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27514,35 +27514,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27619,35 +27619,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27724,35 +27724,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27829,35 +27829,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -27934,35 +27934,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28039,35 +28039,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28144,35 +28144,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28249,35 +28249,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28517,35 +28517,35 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28622,35 +28622,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28727,35 +28727,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28832,35 +28832,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -28937,35 +28937,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -29042,35 +29042,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "self",
+     "role": "target_mobject",
      "updater": "C3"
     },
     {
@@ -29450,700 +29450,700 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
@@ -30954,420 +30954,420 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject[0]",
      "updater": "C3"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "ending_mobject[0]",
      "updater": "C3"
     },
     {
@@ -34452,35 +34452,35 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34522,35 +34522,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34592,35 +34592,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34662,35 +34662,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34732,35 +34732,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34802,35 +34802,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34872,35 +34872,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -34942,35 +34942,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35012,35 +35012,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35082,35 +35082,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35350,35 +35350,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35420,35 +35420,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35490,35 +35490,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35560,35 +35560,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35630,35 +35630,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35700,35 +35700,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35770,35 +35770,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35840,35 +35840,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -35910,35 +35910,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36178,35 +36178,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36248,35 +36248,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36318,35 +36318,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36388,35 +36388,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36458,35 +36458,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36528,35 +36528,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36598,35 +36598,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36668,35 +36668,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -36738,35 +36738,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37006,35 +37006,35 @@
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 0,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37076,35 +37076,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37146,105 +37146,105 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
-     "updater": "C3"
-    },
-    {
-     "dt": 0.10000000000000003,
-     "frame": 3,
-     "phase": "frame",
-     "role": "starting_mobject",
-     "updater": "A1"
-    },
-    {
-     "dt": 0.0,
-     "frame": 3,
-     "phase": "frame",
-     "role": "starting_mobject",
-     "updater": "A2"
-    },
-    {
-     "dt": 0.10000000000000003,
-     "frame": 3,
-     "phase": "frame",
-     "role": "starting_mobject",
-     "updater": "C1"
-    },
-    {
-     "dt": 0.10000000000000003,
-     "frame": 3,
-     "phase": "frame",
-     "role": "starting_mobject",
-     "updater": "C2"
-    },
-    {
-     "dt": 0.10000000000000003,
-     "frame": 3,
-     "phase": "frame",
-     "role": "starting_mobject",
+     "role": "outline",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "starting_mobject",
+     "updater": "C3"
+    },
+    {
+     "dt": 0.10000000000000003,
+     "frame": 3,
+     "phase": "frame",
+     "role": "outline",
+     "updater": "A1"
+    },
+    {
+     "dt": 0.0,
+     "frame": 3,
+     "phase": "frame",
+     "role": "outline",
+     "updater": "A2"
+    },
+    {
+     "dt": 0.10000000000000003,
+     "frame": 3,
+     "phase": "frame",
+     "role": "outline",
+     "updater": "C1"
+    },
+    {
+     "dt": 0.10000000000000003,
+     "frame": 3,
+     "phase": "frame",
+     "role": "outline",
+     "updater": "C2"
+    },
+    {
+     "dt": 0.10000000000000003,
+     "frame": 3,
+     "phase": "frame",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37286,35 +37286,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37356,35 +37356,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37799,35 +37799,35 @@
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 1,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37869,35 +37869,35 @@
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.1,
      "frame": 2,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -37939,35 +37939,35 @@
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000003,
      "frame": 3,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38009,35 +38009,35 @@
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 4,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38079,35 +38079,35 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38149,35 +38149,35 @@
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38219,35 +38219,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38289,35 +38289,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -38359,35 +38359,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "other:Square",
+     "role": "outline",
      "updater": "C3"
     },
     {
@@ -55997,35 +55997,35 @@
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -56861,35 +56861,35 @@
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -57725,35 +57725,35 @@
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -58309,35 +58309,35 @@
      "dt": 0.0,
      "frame": 5,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -58379,105 +58379,105 @@
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 5,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 5,
      "phase": "frame",
-     "role": "mobject",
-     "updater": "C3"
-    },
-    {
-     "dt": 0.10000000000000009,
-     "frame": 6,
-     "phase": "frame",
-     "role": "self",
-     "updater": "A1"
-    },
-    {
-     "dt": 0.0,
-     "frame": 6,
-     "phase": "frame",
-     "role": "self",
-     "updater": "A2"
-    },
-    {
-     "dt": 0.10000000000000009,
-     "frame": 6,
-     "phase": "frame",
-     "role": "self",
-     "updater": "C1"
-    },
-    {
-     "dt": 0.10000000000000009,
-     "frame": 6,
-     "phase": "frame",
-     "role": "self",
-     "updater": "C2"
-    },
-    {
-     "dt": 0.10000000000000009,
-     "frame": 6,
-     "phase": "frame",
-     "role": "self",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "mobject",
+     "role": "self",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 6,
      "phase": "frame",
-     "role": "mobject",
+     "role": "self",
      "updater": "A2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "mobject",
+     "role": "self",
      "updater": "C1"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "mobject",
+     "role": "self",
      "updater": "C2"
     },
     {
      "dt": 0.10000000000000009,
      "frame": 6,
      "phase": "frame",
-     "role": "mobject",
+     "role": "self",
+     "updater": "C3"
+    },
+    {
+     "dt": 0.10000000000000009,
+     "frame": 6,
+     "phase": "frame",
+     "role": "scene:Square",
+     "updater": "A1"
+    },
+    {
+     "dt": 0.0,
+     "frame": 6,
+     "phase": "frame",
+     "role": "scene:Square",
+     "updater": "A2"
+    },
+    {
+     "dt": 0.10000000000000009,
+     "frame": 6,
+     "phase": "frame",
+     "role": "scene:Square",
+     "updater": "C1"
+    },
+    {
+     "dt": 0.10000000000000009,
+     "frame": 6,
+     "phase": "frame",
+     "role": "scene:Square",
+     "updater": "C2"
+    },
+    {
+     "dt": 0.10000000000000009,
+     "frame": 6,
+     "phase": "frame",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -58519,35 +58519,35 @@
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 7,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 7,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -58589,35 +58589,35 @@
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 8,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 8,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -58659,35 +58659,35 @@
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A1"
     },
     {
      "dt": 0.0,
      "frame": 9,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "A2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C2"
     },
     {
      "dt": 0.09999999999999998,
      "frame": 9,
      "phase": "frame",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C3"
     },
     {
@@ -69043,10 +69043,11 @@
      "dt": 0.0,
      "frame": 9,
      "phase": "resume",
-     "role": "mobject",
+     "role": "scene:Square",
      "updater": "C1"
     }
    ],
+   "changed": "a second carrier, sq2, a Square carrying only the fixture's C1 function object",
    "drawn": {
     "lab_x": [
      0.0,
@@ -69174,6 +69175,7 @@
     "t": 0.0
    },
    "calls": [],
+   "changed": "sq carries only A2, and the tracker, other and lab are left out (the five-updater fixture would make the wait non-static)",
    "drawn": {
     "lab_x": [],
     "other_y": [],

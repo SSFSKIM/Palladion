@@ -18,7 +18,8 @@ A case holds:
   `{"steps": [...], "play": [...]}`, whose steps continue the program just before that play
   (an animation built from the state the plays before it left, as a script builds it);
 - `watch`: the names recorded, `members`: how many family members with points each has at
-  the first read (`family_members_with_points()`, in order);
+  the first read of the first play (`family_members_with_points()`, in order), and per play
+  the same at that play's first read (a family a play changes is counted again for the next);
 - per play, `frames` (the frames `Scene.play_internal` steps), `run_time`, and per watched
   member at each frame plus one read after `play` returns (the play's finish, clean-up and
   the resume of updaters): `points`, one array of (frames + 1) x n x 3 when n does not
@@ -174,8 +175,8 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
                                for (a, where), carries in zip(cur["leaves"], cur["carries"], strict=True)]
                 cur["frames"] = len(cur["points"]) - 1
                 cur["run_time"] = float(self.duration)
+                cur["members"] = cur["counts"][0]  # at the play's first read
                 result["plays"].append(cur)
-            result["members"] = [len(members_of(m)) for m in watched]
 
         def begin_animations(self):
             self._cur["leaves"] = _leaves(self.animations)
@@ -235,8 +236,9 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
         return f64(np.array(per_frame))
 
     return {"name": name, "line": line, "steps": steps, "add": list(add), "plays": plays, "watch": list(watch),
-            "fps": fps, "members": result["members"],
-            "runs": [{"frames": p["frames"], "run_time": p["run_time"], "points": stored(p["points"]),
+            "fps": fps, "members": result["plays"][0]["members"],
+            "runs": [{"frames": p["frames"], "run_time": p["run_time"], "members": p["members"],
+                      "points": stored(p["points"]),
                       "style": styled(p["style"]), "present": p["present"], "calls": p["calls"],
                       "live": p["live"]} for p in result["plays"]]}
 

@@ -33,8 +33,8 @@ def test_case_decodes_and_its_live_copies_are_the_ruling(case):
     assert GOLDEN["manim"] == "0.20.1"
     assert case["line"].startswith(("AD7", "AD13"))
     assert len(case["runs"]) == len(case["plays"])
-    units = sum(case["members"])
     for run, names in zip(case["runs"], case["plays"], strict=True):
+        units = sum(run["members"])
         rows = run["frames"] + 1
         assert run["frames"] == round(run["run_time"] * case["fps"])
         assert len(run["points"]) == units
