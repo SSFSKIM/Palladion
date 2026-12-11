@@ -365,7 +365,23 @@ class PresenceMixin:
                 continue
             iv = self.intervals[id(sdk_item)]
             if phase == "play":
-                o0, k = min(first[id(i)] for i in play_items if id(i) in first)
+                # Manim's play adds before any of its animations starts: a play inside a Parallel
+                # starts with every branch of it, so its adds come before all their entries
+                starts = []
+                for i in play_items:
+                    x = i
+                    while True:
+                        pl = self.places.get(id(x))
+                        par = pl.parent if pl is not None else None
+                        if isinstance(par, Parallel) and par._at is None and x._at is None and id(par) in first:
+                            x = par
+                        elif isinstance(par, Sequential) and pl.index == 0 and id(par) in first:
+                            x = par
+                        else:
+                            break
+                    if id(x) in first:
+                        starts.append(first[id(x)])
+                o0, k = min(starts)
                 seq = len(pre.setdefault(k, []))
                 order = o0 - 0.5 + seq * 1e-4
                 pre[k].append((sdk_item, iv, order, handles))
