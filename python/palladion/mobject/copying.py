@@ -81,6 +81,11 @@ def copy_handle(handle, memo: dict):
             pairs = [(_copy_value(n, memo), _copy_value(h, memo)) for n, h in v.values()]
             new.__dict__[name] = {id(n): (n, h) for n, h in pairs}
             continue
+        if name in ("_made_at", "_site"):  # the line that made a handle with no node: the copy's own
+            from palladion.expr import call_site
+
+            new.__dict__[name] = call_site()
+            continue
         if name != "_parents":
             new.__dict__[name] = _copy_value(v, memo)
     from .typeset import Typeset
