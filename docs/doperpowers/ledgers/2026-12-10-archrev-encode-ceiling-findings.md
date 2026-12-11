@@ -249,6 +249,9 @@ same uptime token, start load 0.15; the load each row records rises to about 9 f
 | SVT-AV1 preset 10, CRF 32 | 735.5 | 445.1 | 588.6 | 153.2 | 72.2 | 85.5 |
 | SVT-AV1 preset 8, CRF 32 | 440.6 | 280.2 | 375.7 | 93.4 | 54.2 | 65.0 |
 
+Provenance: the last row (SVT-AV1 preset 8, `3d` 4K) ended and `host.sh` logged `done` at 15:00:19Z, and the hold
+was released at 15:00:23Z. Every row therefore ended before the next lane's work started on the L4 at 15:00:36Z.
+
 Against the first timed pass, which had the extra colour conversion, the L4's rates moved by 0–15% (x264 veryfast
 on maths at 4K: 143.6 → 165.0 fps; SVT-AV1 preset 10: 154.7 → 153.2). The untimed check on palladion-cpu overstated
 the conversion's cost, because it ran beside the quality sweep.
