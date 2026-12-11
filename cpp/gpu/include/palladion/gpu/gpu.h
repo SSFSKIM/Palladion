@@ -630,6 +630,9 @@ public:
 
     // Admission (above). Never blocks.
     virtual Admission admit(Budget&, const Reservation&) = 0;
+    // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
+    // no device, counts as the texture's bytes).
+    virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
     // or a Recording already Refused with the rule broken (a counted error, delivered by its onDone).

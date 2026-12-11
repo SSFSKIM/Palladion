@@ -187,6 +187,8 @@ struct Block {
     std::byte* cpu = nullptr;
     int holders = 0;
     uint32_t key = 0;     // a stream region's key
+    uint64_t texture = 0;  // a texture slot's object (BackendImpl::placeTexture), released with the block
+    TextureDesc desc;
 };
 
 struct Kept {
@@ -225,6 +227,7 @@ public:
     Allocation alloc;
     uint64_t charged = 0;
     TableIndex index_ = kNoTableIndex;
+    TextureDesc desc_;  // a texture's
     bool retired = false;
     bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
@@ -313,7 +316,7 @@ public:
     std::vector<std::shared_ptr<RecordingImpl>> liveOfFrame();
     // Every live recording of the frame whose Stream slot of `key` waits for a region is Refused at once.
     void refuseStreams(uint32_t key, const std::string& why, Deferred& d);
-    Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why);
+    Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align = kAlign);
     void hold(Block* b) { ++b->holders; }
     void unhold(Block* b);
     void maybeFinish(Deferred& d);  // released and no recording live: everything returns to the budget
@@ -348,6 +351,7 @@ struct SlotBind {
     uint32_t plane = 0;
     uint64_t memId = 0, buffer = 0, address = 0, offset = 0;
     std::byte* cpu = nullptr;
+    uint64_t texture = 0;  // a texture slot's object
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
     uint64_t productGeneration = 0;
@@ -374,10 +378,11 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
-    void* native() override { return nullptr; }
+    void* native() override;
     void end() override;
 
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
+    SlotView view(uint32_t use) const;  // under the lock
 
     ListImpl* list = nullptr;
     uint32_t pass = 0;
@@ -397,8 +402,9 @@ public:
     bool end() override;
 
     // Opens `pass` if it is the list's next and of `kind` and `check` (under the lock) passes; else refuses (a counted
-    // error, the recording Refused).
-    bool open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check = {});
+    // error, the recording Refused). Then the backend records it: `fill` completes what it is given (under the lock).
+    bool open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check = {},
+              const std::function<void(PassOpen&)>& fill = {});
 
     RecordingImpl* rec = nullptr;
     uint32_t index = 0;
@@ -406,6 +412,7 @@ public:
     bool ended = false;
     std::vector<Command> commands;
     PassImpl enc;
+    std::shared_ptr<NativeList> nat;  // the backend's recording of it (null on the trace device), until submitted
 };
 
 class SegmentEventImpl final : public SegmentEvent {
@@ -489,6 +496,7 @@ public:
 struct SubmissionState {
     std::shared_ptr<SubmissionRec> rec;
     bool finished = false, failed = false;
+    uint64_t gpuStartNs = 0, gpuEndNs = 0;
     uint32_t errors = 0;
     std::string what;
     struct Seg {
@@ -516,6 +524,7 @@ public:
     Budget& frameBudget() override { return *frame_; }
     Budget& surfaceBudget() override { return *surface_; }
     Admission admit(Budget&, const Reservation&) override;
+    Reservation need(const PassGraph&) override;
     std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                       const GraphLabels&) override;
     Serial submit(std::span<const SegmentRef>) override;
@@ -532,7 +541,7 @@ public:
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
 
-    void backendFinished(Serial, bool failed, const std::string& what) override;
+    void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs) override;
     void backendLost(const std::string& what) override;
     void raise(const std::string& what) override;
     std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label) override;
@@ -553,6 +562,14 @@ public:
         out.kind = k;
         return true;
     }
+    // A byte allocation, or a texture of its own memory.
+    bool allocOf(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
+        if (kind == SlotKind::Bytes) return alloc(k, bytes, out);
+        if (!backend_->allocateTexture(k, t, out)) return false;
+        out.kind = k;
+        return true;
+    }
+    void unplace(uint64_t texture) { backend_->unplaceTexture(texture); }
     uint64_t nextMemId() { return ++memIds_; }
     void countAgainst(SubmissionState& s, const std::string& what, bool count = true) {
         if (count) ++errors_;
@@ -635,8 +652,9 @@ uint64_t FrameImpl::used() const {
     return used_;
 }
 
-Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why) {
+Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uint64_t align) {
     const uint64_t size = alignUp(bytes);
+    align = std::max<uint64_t>(align, kAlign);
     if (used_ + size > reserved_) {
         why = "the frame has " + std::to_string(reserved_ - used_) + " bytes free and needs " + std::to_string(size) +
               " (grow it: Frame::grow)";
@@ -649,10 +667,15 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why) {
         for (size_t a = 0; a < arenas.size() && b->arena < 0; ++a) {
             if (arenas[a].alloc.kind != kind) continue;
             for (auto it = arenas[a].free.begin(); it != arenas[a].free.end(); ++it) {
-                if (it->second < size) continue;
-                b->arena = int(a), b->offset = it->first;
-                const uint64_t rest = it->second - size, at = it->first + size;
+                // The first free range that holds the block at an offset aligned as the backend places it (a
+                // texture's alignment); what lies before that offset stays free.
+                const uint64_t start = it->first, len = it->second;
+                const uint64_t at0 = (start + align - 1) / align * align;
+                if (at0 + size > start + len) continue;
+                b->arena = int(a), b->offset = at0;
+                const uint64_t rest = start + len - (at0 + size), at = at0 + size;
                 arenas[a].free.erase(it);
+                if (at0 > start) arenas[a].free[start] = at0 - start;
                 if (rest) arenas[a].free[at] = rest;
                 break;
             }
@@ -676,6 +699,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why) {
 
 void FrameImpl::unhold(Block* b) {
     if (--b->holders > 0) return;
+    if (b->texture) dev_->unplace(b->texture);
     if (b->arena >= 0) {
         Arena& a = arenas[size_t(b->arena)];
         auto it = a.free.emplace(b->offset, b->charged).first;
@@ -893,6 +917,7 @@ RangeImpl::~RangeImpl() {
     Deferred d;
     {
         std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        if (index_ != kNoTableIndex) dev_->backend_->releaseTableEntry(index_);
         dev_->freeAlloc(alloc);
         budget_->credit(charged, d);
     }
@@ -992,7 +1017,7 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
         const uint64_t old = alignUp(comps_[i].bytes), now = alignUp(bytes);
         if (now > old && !budget_->fits(now - old)) return false;
         Allocation a;
-        if (!dev_->alloc(MemKind::Product, bytes, a)) return false;
+        if (!dev_->allocOf(MemKind::Product, comps_[i].kind, bytes, comps_[i].texture, a)) return false;
         dev_->freeAlloc(allocs[i]);
         if (now > old) budget_->charge(now - old), charged += now - old;
         if (old > now) budget_->credit(old - now, d), charged -= old - now;
@@ -1167,7 +1192,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
             p.location = {r->alloc.buffer, 0};
             if (r->texture_) {
                 p.index = r->index_;
-                p.handle = dev->backend_->textureHandle(r->alloc, 0, false);
+                p.handle = dev->backend_->textureHandle(r->alloc.texture, false);
             }
         }
     }
@@ -1261,9 +1286,28 @@ uint64_t PassImpl::handle(uint32_t use) const {
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind != SlotKind::Texture) return 0;
     const SlotBind& sb = r.slots[u.slot];
-    Allocation a;
-    a.id = sb.memId, a.buffer = sb.buffer, a.address = sb.address;
-    return r.dev->backend_->textureHandle(a, sb.offset, u.access != Access::Read);
+    return sb.texture ? r.dev->backend_->textureHandle(sb.texture, u.access != Access::Read) : 0;
+}
+
+SlotView PassImpl::view(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    const PassDecl& pd = r.graph->passes[pass];
+    SlotView v;
+    if (use >= pd.useCount) return v;
+    const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+    const SlotDecl& sd = r.graph->slots[slot];
+    const SlotBind& sb = r.slots[slot];
+    if (sd.kind == SlotKind::Texture) {
+        v.texture = sb.texture;
+        v.desc = sd.texture;
+    } else {
+        v.buffer = sb.buffer, v.offset = sb.offset, v.address = sb.address, v.bytes = sd.bytes;
+    }
+    return v;
+}
+
+void* PassImpl::native() {
+    return open && list->nat ? list->nat->native() : nullptr;
 }
 
 Location PassImpl::location(uint32_t use) const {
@@ -1298,28 +1342,62 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     return ok;
 }
 
-void PassImpl::dispatch(Pipeline* p, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) {
-    check(p, pushBytes, -1, "dispatch");
+// The work of an open pass is recorded by the backend outside the device's lock: one list is used by one thread at a
+// time, and its native recording is that list's alone.
+void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
+    if (!check(p, pushBytes, -1, "dispatch") || !list->nat) return;
+    if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
-void PassImpl::dispatchIndirect(Pipeline* p, const void*, uint32_t pushBytes, uint32_t use, uint64_t) {
-    check(p, pushBytes, int(use), "dispatchIndirect");
+void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
+    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !list->nat) return;
+    SlotView v;
+    {
+        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        v = view(use);
+    }
+    list->nat->dispatchIndirect(*p, push, pushBytes, v, offset);
 }
-void PassImpl::draw(Pipeline* p, const void*, uint32_t pushBytes, uint32_t, uint32_t) { check(p, pushBytes, -1, "draw"); }
-void PassImpl::drawIndirect(Pipeline* p, const void*, uint32_t pushBytes, uint32_t use, uint64_t) {
-    check(p, pushBytes, int(use), "drawIndirect");
+void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
+    if (!check(p, pushBytes, -1, "draw") || !list->nat) return;
+    if (vertices && instances) list->nat->draw(*p, push, pushBytes, vertices, instances);
+}
+void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
+    if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
+    SlotView v;
+    {
+        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        v = view(use);
+    }
+    list->nat->drawIndirect(*p, push, pushBytes, v, offset);
 }
 
 void PassImpl::end() {
-    std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
-    open = false;
+    {
+        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        if (!open) return;
+        open = false;
+    }
+    if (list->nat) list->nat->close();
 }
 
 // ---- Lists ----------------------------------------------------------------------------------------------------------
 
-bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check) {
+bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check,
+                    const std::function<void(PassOpen&)>& fill) {
     RecordingImpl& r = *rec;
     Deferred d;
     bool ok = false;
+    PassOpen po;
+    // The list's native recording, made on this thread at its first pass (outside the lock: a backend's command buffer).
+    if (!nat && !ended) {
+        std::shared_ptr<const PassGraph> g;
+        uint64_t id = 0;
+        {
+            std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+            if (r.live()) g = r.graph, id = r.id_;
+        }
+        if (g) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({id, index, g}));
+    }
     {
         std::lock_guard<std::recursive_mutex> l(r.dev->m_);
         const PassGraph& g = *r.graph;
@@ -1344,22 +1422,37 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                                        ", whose region was never handed out",
                                    d);
             if (r.live()) {
+                const size_t from = commands.size();
                 lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
                 ++next;
                 ok = true;
                 enc.list = this, enc.pass = pass;
                 enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
                 tlRecording = r.id_;
+                if (nat) {
+                    po.kind = kind, po.pass = pass;
+                    po.lowered = std::span<const Command>(commands.data() + from, commands.size() - from);
+                    if (kind == PassKind::Native) {
+                        uint32_t st = 0;
+                        for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) st |= g.uses[i].stages;
+                        po.nativeEncoder = st & (kStageVertex | kStageFragment | kStageColorTarget | kStageDepthTarget |
+                                                 kStageTile)
+                                               ? Encoder::Render
+                                               : Encoder::Compute;
+                    }
+                    if (fill) fill(po);
+                }
             }
         }
     }
     runAll(d);
+    if (ok && nat) nat->open(po);
     return ok;
 }
 
 PassEncoder* ListImpl::compute(uint32_t pass) { return open(pass, PassKind::Compute, "compute") ? &enc : nullptr; }
 
-PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, RenderArea) {
+PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, RenderArea area) {
     std::vector<Attachment> a(atts.begin(), atts.end());
     const bool ok = open(pass, PassKind::Render, "render", [&]() -> std::string {
         const PassGraph& g = *rec->graph;
@@ -1378,20 +1471,98 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
         for (uint32_t i = 0; i < pd.useCount; ++i)
             if ((g.uses[pd.firstUse + i].stages & (kStageColorTarget | kStageDepthTarget)) && !seen[i])
                 return "use " + std::to_string(i) + " is at a target stage and has no attachment";
+        for (const Attachment& x : a) {
+            const SlotDecl& sd = g.slots[g.uses[pd.firstUse + x.use].slot];
+            if (sd.kind != SlotKind::Texture) return "an attachment names a byte slot";
+            if (x.level >= std::max(1u, sd.texture.levels) || x.layer >= std::max(1u, sd.texture.layers))
+                return "an attachment's level or layer is outside its texture";
+        }
+        if (area.width) {
+            for (const Attachment& x : a) {
+                const TextureDesc& t = g.slots[g.uses[pd.firstUse + x.use].slot].texture;
+                const uint64_t w = std::max<uint64_t>(1, t.width >> x.level), h = std::max<uint64_t>(1, t.height >> x.level);
+                if (uint64_t(area.x) + area.width > w || uint64_t(area.y) + area.height > h)
+                    return "the render area is outside an attachment";
+            }
+        }
         return {};
+    }, [&](PassOpen& po) {
+        const PassGraph& g = *rec->graph;
+        const PassDecl& pd = g.passes[pass];
+        po.area = area;
+        for (const Attachment& x : a) {
+            const UseDecl& u = g.uses[pd.firstUse + x.use];
+            AttachmentView v;
+            v.slot = enc.view(x.use);
+            v.att = x;
+            v.depth = (u.stages & kStageDepthTarget) != 0;
+            v.poisonClear = rec->dev->opts_.poison && u.access == Access::Write && x.discard;
+            v.poisonPattern = rec->dev->opts_.poisonPattern;
+            po.attachments.push_back(v);
+        }
     });
     return ok ? &enc : nullptr;
 }
 
 PassEncoder* ListImpl::native(uint32_t pass) { return open(pass, PassKind::Native, "native") ? &enc : nullptr; }
 
-bool ListImpl::copy(uint32_t pass, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t) {
-    return open(pass, PassKind::Copy, "copy");
+namespace {
+uint64_t texelBytes(Format f) {
+    TextureDesc t;
+    t.format = f, t.width = t.height = 1;
+    return textureBytes(t);
+}
+}  // namespace
+
+bool ListImpl::copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level,
+                    uint32_t bytesPerRow) {
+    int src = -1, dst = -1;
+    return open(pass, PassKind::Copy, "copy", [&]() -> std::string {
+        const PassGraph& g = *rec->graph;
+        const PassDecl& pd = g.passes[pass];
+        for (uint32_t i = 0; i < pd.useCount; ++i) (g.uses[pd.firstUse + i].access == Access::Read ? src : dst) = int(i);
+        if (pd.useCount != 2 || src < 0 || dst < 0) return "a copy has one Read use (its source) and one writing use";
+        const SlotDecl& s = g.slots[g.uses[pd.firstUse + uint32_t(src)].slot];
+        const SlotDecl& t = g.slots[g.uses[pd.firstUse + uint32_t(dst)].slot];
+        if (s.kind == SlotKind::Texture && t.kind == SlotKind::Texture) return "a copy between two textures";
+        if (s.kind == SlotKind::Bytes && t.kind == SlotKind::Bytes) {
+            if (!size || size % 4 || srcOffset % 4 || dstOffset % 4) return "a copy's offsets and size are multiples of 4";
+            if (srcOffset + size > s.bytes || dstOffset + size > t.bytes) return "a copy reaches past its slots";
+            return {};
+        }
+        const SlotDecl& tex = s.kind == SlotKind::Texture ? s : t;
+        const SlotDecl& buf = s.kind == SlotKind::Texture ? t : s;
+        const uint64_t off = s.kind == SlotKind::Texture ? dstOffset : srcOffset;
+        if (level >= std::max(1u, tex.texture.levels)) return "a copy's level is outside its texture";
+        const uint64_t w = std::max<uint64_t>(1, tex.texture.width >> level), h = std::max<uint64_t>(1, tex.texture.height >> level);
+        const uint64_t row = bytesPerRow ? bytesPerRow : w * texelBytes(tex.texture.format);
+        if (row < w * texelBytes(tex.texture.format) || row % 4 || off % 4) return "a copy's rows are too short or unaligned";
+        if (tex.texture.samples > 1 || tex.texture.layers > 1) return "a copy of a multisampled or layered texture";
+        if (off + row * h * std::max(1u, tex.texture.layers) > buf.bytes) return "a copy reaches past its byte slot";
+        return {};
+    }, [&](PassOpen& po) {
+        po.src = enc.view(uint32_t(src)), po.dst = enc.view(uint32_t(dst));
+        po.srcOffset = srcOffset, po.dstOffset = dstOffset, po.size = size, po.level = level;
+        const SlotView& tex = po.src.isTexture() ? po.src : po.dst;
+        po.bytesPerRow = bytesPerRow;
+        if (tex.isTexture() && !bytesPerRow)
+            po.bytesPerRow = uint32_t(std::max<uint64_t>(1, tex.desc.width >> level) * texelBytes(tex.desc.format));
+    });
 }
 
-bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t) {
+bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) {
     return open(pass, PassKind::Fill, "fill", [&]() -> std::string {
-        return offset % 4 || size % 4 ? "a fill's offset and size are multiples of 4" : std::string();
+        if (offset % 4 || size % 4) return "a fill's offset and size are multiples of 4";
+        const PassGraph& g = *rec->graph;
+        const PassDecl& pd = g.passes[pass];
+        if (pd.useCount != 1) return "a fill has one use";
+        const SlotDecl& sd = g.slots[g.uses[pd.firstUse].slot];
+        if (sd.kind != SlotKind::Bytes) return "a fill writes a byte slot";
+        if (!size || offset + size > sd.bytes) return "a fill reaches past its slot";
+        return {};
+    }, [&](PassOpen& po) {
+        po.dst = enc.view(0);
+        po.dstOffset = offset, po.size = size, po.value = value;
     });
 }
 
@@ -1410,13 +1581,23 @@ bool ListImpl::end() {
         } else if (next != r.graph->lists[index].passCount) {
             r.refuse("end: list " + std::to_string(index) + " has passes not recorded", d);
         } else {
-            ended = true;
             ok = true;
-            ++r.segs[r.derived->segmentOfList[index]].listsEnded;
+            tlRecording = r.id_;  // what ending the native list raises is the recording's
         }
-        tlRecording = 0;
     }
     runAll(d);
+    if (ok) {
+        if (!nat) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({r.id_, index, r.graph}));  // a list of no pass
+        if (nat) nat->end();
+        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        if (r.live() && !ended) {
+            ended = true;
+            ++r.segs[r.derived->segmentOfList[index]].listsEnded;
+        } else {
+            ok = false;
+        }
+    }
+    tlRecording = 0;
     return ok;
 }
 
@@ -1443,6 +1624,19 @@ DeviceImpl::~DeviceImpl() {
 Serial DeviceImpl::finished() const {
     std::lock_guard<std::recursive_mutex> l(m_);
     return delivered_;
+}
+
+Reservation DeviceImpl::need(const PassGraph& g) {
+    Reservation r = needOf(g, class_);
+    r.textures = 0;
+    for (const SlotDecl& sd : g.slots) {
+        if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture) continue;
+        if ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile) continue;
+        const TextureFootprint fp = backend_->footprint(sd.texture);
+        // Placed at its alignment: at most align - 1 bytes before it stay free in the arena.
+        r.textures += alignUp(fp.bytes) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+    }
+    return r;
 }
 
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
@@ -1653,26 +1847,37 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                     } else if (sd.carried) {
                         sb.block = fr.kept[sd.key].block;
                     } else {
-                        const uint64_t bytes = sd.kind == SlotKind::Bytes
-                                                   ? sd.bytes
-                                                   : ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile
-                                                          ? 0
-                                                          : textureBytes(sd.texture));
+                        // A texture takes the footprint the backend places it at (a transient one on apple_tile none).
+                        const bool memoryless = sd.kind == SlotKind::Texture && (sd.texture.usage & kTexTransient) &&
+                                                class_ == DeviceClass::AppleTile;
+                        TextureFootprint fp{sd.bytes, kAlign};
+                        if (sd.kind == SlotKind::Texture) fp = memoryless ? TextureFootprint{0, 1} : backend_->footprint(sd.texture);
                         const MemKind kind = sd.kind == SlotKind::Texture  ? MemKind::Textures
                                              : sd.memory == Memory::Readback ? MemKind::Readback
                                                                              : MemKind::Scratch;
                         std::string w;
-                        sb.block = fr.allocBlock(kind, bytes, w);
+                        sb.block = fr.allocBlock(kind, fp.bytes, w, fp.align);
                         if (!sb.block) {
                             why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
                             break;
                         }
                         taken.push_back(sb.block);
+                        if (sd.kind == SlotKind::Texture) {
+                            Allocation arena;
+                            if (sb.block->arena >= 0) arena = fr.arenas[size_t(sb.block->arena)].alloc;
+                            sb.block->desc = sd.texture;
+                            sb.block->texture = backend_->placeTexture(arena, sb.block->offset, sd.texture);
+                            if (!sb.block->texture) {
+                                why = "slot " + r->slotName(s) + ": the device refused its texture (budget '" +
+                                      fr.budget_->name() + "')";
+                                break;
+                            }
+                        }
                     }
                     if (sb.block) {
                         fr.hold(sb.block);
                         sb.memId = sb.block->memId, sb.buffer = sb.block->buffer, sb.address = sb.block->address;
-                        sb.cpu = sb.block->cpu, sb.offset = sb.block->offset;
+                        sb.cpu = sb.block->cpu, sb.offset = sb.block->offset, sb.texture = sb.block->texture;
                     }
                 }
                 if (!why.empty()) {
@@ -1703,6 +1908,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                             sb.product = p, sb.component = b.component;
                             sb.memId = p->memIds[b.component], sb.buffer = p->allocs[b.component].buffer;
                             sb.address = p->allocs[b.component].address, sb.cpu = p->allocs[b.component].cpu;
+                            sb.texture = p->allocs[b.component].texture;
                             Seed& seed = r->seeds[s];
                             seed.product = true;
                             if (sd.produced) {
@@ -1739,6 +1945,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                             sb.surface = sf, sb.plane = b.plane;
                             sb.memId = sf->memIds[b.plane], sb.buffer = sf->allocs[b.plane].buffer;
                             sb.address = sf->allocs[b.plane].address, sb.cpu = sf->allocs[b.plane].cpu;
+                            sb.texture = sf->allocs[b.plane].texture;
                             sf->state_ = SurfaceState::Bound;
                             sf->finisher = {r->ledger, -1};
                             sf->finishSerial = 0;
@@ -1825,7 +2032,11 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
         c.kind = Command::Upload;
         c.pass = uint32_t(rec.uploads.size());
         rec.head.push_back(c);
-        rec.uploads.push_back({u.range->alloc.id, 0, u.range->bytes_, u.range->label_});
+        UploadRec up;
+        up.range = u.range->alloc.id, up.offset = 0, up.bytes = u.range->bytes_, up.label = u.range->label_;
+        up.staging = u.staging, up.target = u.range->alloc;
+        up.texture = u.range->texture_, up.desc = u.range->desc_;
+        rec.uploads.push_back(std::move(up));
         s.uploads.push_back(u.range);
         inFlight.push_back(u);
     }
@@ -1926,8 +2137,10 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 sr.recording = r->id_, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
                 for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
                 for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
-                for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
+                for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li) {
                     sr.lists.push_back(r->lists_[li]->commands);
+                    sr.native.push_back(std::move(r->lists_[li]->nat));
+                }
                 lowerSegmentEnd(sr.end, *r->derived, seg, opts_.sync);
                 for (uint32_t sl = 0; sl < g.slots.size(); ++sl) {
                     const SlotFacts& f = r->derived->slots[sl];
@@ -2099,6 +2312,7 @@ void DeviceImpl::pump() {
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
+        if (worst == Outcome::Completed && facts_.timestamps) c.gpuStartNs = s.gpuStartNs, c.gpuEndNs = s.gpuEndNs;
         for (const auto& sg : s.segs) {  // and its recordings' errors, which it delivered
             const SegState& st = sg.rec->segs[sg.seg];
             c.errors += st.errors;
@@ -2180,10 +2394,24 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 }
 
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
-    auto r = std::static_pointer_cast<RangeImpl>(allocate(budget, textureBytes(t), std::move(label)));
     std::lock_guard<std::recursive_mutex> l(m_);
-    r->texture_ = true;
-    if (r->state_ != RangeState::Refused) r->index_ = tableNext_++;
+    BudgetImpl* b = ours(budget);
+    const uint64_t bytes = textureBytes(t);
+    auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), true);
+    r->desc_ = t;
+    const uint64_t size = alignUp(bytes);
+    if (!b->fits(size)) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
+                      std::to_string(size) + " asked)";
+    } else if (!allocOf(MemKind::Resident, SlotKind::Texture, bytes, t, r->alloc)) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by the device";
+    } else {
+        b->charge(size);
+        r->charged = size;
+        r->index_ = backend_->tableEntry(r->alloc);
+    }
     return r;
 }
 
@@ -2231,7 +2459,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     for (size_t i = 0; i < p->comps_.size(); ++i) {
         const ComponentDesc& c = p->comps_[i];
         Allocation a;
-        if (!alloc(MemKind::Product, c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture), a)) {
+        if (!allocOf(MemKind::Product, c.kind, c.bytes, c.texture, a)) {
             for (const Allocation& x : p->allocs) freeAlloc(x);
             p->allocs.clear();
             p->state_ = ProductState::Refused;
@@ -2254,7 +2482,7 @@ std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, 
     if (!surface_->fits(total)) return nullptr;
     for (const PlaneDesc& p : sf->planes_) {
         Allocation a;
-        if (!alloc(MemKind::Surface, p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture), a)) {
+        if (!allocOf(MemKind::Surface, p.kind, p.bytes, p.texture, a)) {
             for (const Allocation& x : sf->allocs) freeAlloc(x);
             return nullptr;
         }
@@ -2308,12 +2536,14 @@ std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
     return {sb.cpu, bytes};
 }
 
-void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what) {
+void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what, uint64_t gpuStartNs,
+                                 uint64_t gpuEndNs) {
     {
         std::lock_guard<std::recursive_mutex> l(m_);
         auto it = subs_.find(serial);
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
+        it->second->gpuStartNs = gpuStartNs, it->second->gpuEndNs = gpuEndNs;
         if (failed) {
             it->second->failed = true;
             countAgainst(*it->second, what);

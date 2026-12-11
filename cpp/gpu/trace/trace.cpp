@@ -150,8 +150,13 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
-    uint64_t textureHandle(const detail::Allocation& a, uint64_t offset, bool storage) override {
-        return (a.id << 32) | (offset & 0x7FFFFFFFu) | (storage ? 0x80000000u : 0);
+    bool allocateTexture(detail::MemKind kind, const TextureDesc& d, detail::Allocation& out) override {
+        if (!allocate(kind, textureBytes(d), out)) return false;
+        out.texture = (out.id << 32) | 1;
+        return true;
+    }
+    uint64_t textureHandle(uint64_t texture, bool storage) override {
+        return texture | (storage ? uint64_t(1) << 63 : 0);
     }
     uint64_t timestamp(Serial serial, uint32_t pass) override { return (serial << 20) + pass + 1; }
 };
