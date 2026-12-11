@@ -3,9 +3,11 @@
 // description is the oracle's bytes at 1 and 8 shutter steps. A worker's bytes at 715 and 7,143
 // copies are reported (the same bytes at both sizes is D6's property, which waits on the plan's
 // entry 15: until then a worker copies the whole scene per shutter step). The packages for
-// `pld-scene` are written by DISABLED_WriteSparsePackages.
+// `pld-scene` are written by DISABLED_WriteSparsePackages, with a pan and a zoom of the whole tiling
+// beside them.
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 #include "corpus.h"
 #include "glyph_tiling.h"
@@ -15,11 +17,20 @@ namespace {
 
 constexpr std::int64_t kFrames = 24;
 
-/// `count` copies of the tiling's equation in glyph form, the first glyph of the first moving over
-/// every frame; its node in `moving`.
-std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& moving) {
+/// What moves over the run: the first glyph of the first copy (the sparse fixture); a group holding
+/// every copy, translated (a pan); or that group marked as the view group, scaled (a zoom). The
+/// last two are measurements of what byte parity with the snapshot costs (every record carries its
+/// world, so a moving ancestor rewrites every record under it), not D9 fixtures.
+enum class Motion { Glyph, Pan, Zoom };
+
+/// `count` copies of the tiling's equation in glyph form, `motion` moving over every frame; the
+/// first copy's first glyph in `moving`.
+std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& moving, Motion motion = Motion::Glyph) {
   Package s;
+  const std::uint32_t all = motion == Motion::Glyph ? 0 : s.group();
   const auto eqs = tile(s, ts, count, true);
+  if (all)
+    for (std::uint32_t e : eqs) s.pkg->composition->nodes[e]->parent = std::int32_t(all);
   moving = 0;
   const auto& nodes = s.pkg->composition->nodes;
   for (std::uint32_t i = 0; i < nodes.size() && !moving; ++i)
@@ -27,7 +38,14 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
   EXPECT_NE(moving, 0u);
   const auto run = s.frames(kFrames);
   s.t().root = run;
-  s.tween(moving, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
+  if (motion == Motion::Glyph) {
+    s.tween(moving, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
+  } else if (motion == Motion::Pan) {
+    s.tween(all, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
+  } else {
+    s.pkg->composition->view_group = all;
+    s.tween(all, P::Scale, run, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+  }
   ir::Diagnostics d;
   auto b = build_typeset(s, eqs, ts, d);
   EXPECT_TRUE(b) << messages(d);
@@ -74,16 +92,19 @@ TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const char* dir = std::getenv("PLD_SPARSE_WRITE");
   ASSERT_TRUE(dir) << "PLD_SPARSE_WRITE names the directory the packages are written to";
   const Typeset ts(kTilingTex);
-  for (int count : {715, 7143}) {
-    std::uint32_t moving = 0;
-    const auto b = sparse(count, ts, moving);
-    ASSERT_TRUE(b);
-    const std::string path = std::string(dir) + "/glyph_tiling_sparse_" + std::to_string(count) + ".pldn";
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    ASSERT_TRUE(f) << path;
-    ASSERT_EQ(std::fwrite(b->file.data(), 1, b->file.size(), f), b->file.size());
-    std::fclose(f);
-    std::printf("%s: %zu bytes, the moving glyph node %u\n", path.c_str(), b->file.size(), moving);
+  const std::pair<Motion, const char*> motions[] = {{Motion::Glyph, "sparse"}, {Motion::Pan, "pan"}, {Motion::Zoom, "zoom"}};
+  for (const auto& [motion, name] : motions) {
+    for (int count : {715, 7143}) {
+      std::uint32_t moving = 0;
+      const auto b = sparse(count, ts, moving, motion);
+      ASSERT_TRUE(b);
+      const std::string path = std::string(dir) + "/glyph_tiling_" + name + "_" + std::to_string(count) + ".pldn";
+      std::FILE* f = std::fopen(path.c_str(), "wb");
+      ASSERT_TRUE(f) << path;
+      ASSERT_EQ(std::fwrite(b->file.data(), 1, b->file.size(), f), b->file.size());
+      std::fclose(f);
+      std::printf("%s: %zu bytes, the moving glyph node %u\n", path.c_str(), b->file.size(), moving);
+    }
   }
 }
 
