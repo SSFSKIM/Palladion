@@ -586,6 +586,7 @@ CPU-bound.
 | L4 | G2 (kernels equal to 504eb0a34's; binary sha256 `af423914326f5c45…`) | 977eec4fc | 17:39-17:41Z, same call; under 2.2; no other GPU process | `results/tier0n-g2-timed-l4-1739Z.jsonl` |
 | L4 | the CPU executor on W-math (no GPU work) | ae1384afe | 18:33:27-18:34:49Z; 1.7-2.7 | `results/tier0n-cpux-wmath-l4-1833Z.jsonl` |
 | mini | the CPU executor and C0+ (no GPU work) | 5095b5e05 | 18:36:01-18:37:30Z; 2.55 at start, rising to 5.5 under its own threads | `results/tier0n-cpux-mini-1836Z.jsonl` |
+| mini | the CPU executor at 2^-10 and C0+ (no GPU work), after the overhead fix | 28608e518 | 20:18:42-20:21:46Z; 2.16 at start; foreign CPU 0.5-1.2 cores | `results/tier0n-cpux-mini-g10-2018Z.jsonl` |
 
 From 18:40Z on, every timed row also records the CPU time of processes other than ours (the foreign-CPU column); the
 rows above predate it.
@@ -1069,8 +1070,21 @@ Kept / C0+, arms interleaved:
 | W-illus-flat 1080p / 4K | 0.79 / 0.69 | 0.91 / 0.90 |
 | S-60k 1080p / 4K | 0.95 / 0.81 | 1.08 / 1.35 |
 
-The 28-thread column means little at that foreign load. On the mini, a timed retake with the foreign-CPU column is
-requested, pending a timed slot.
+The 28-thread column means little at that foreign load.
+
+**Timed on the mini at 2^-10, after the fix** (28608e518; gate hold 20261211-201842, 20:18:42-20:21:46Z, start load
+2.16, foreign CPU 0.5-1.2 cores on every row; `results/tier0n-cpux-mini-g10-2018Z.jsonl`). The same method as above:
+core-ms at 1 thread / wall ms at 10.
+
+| workload | C0+ | kept | vs C0+ | of which coverage |
+|---|---|---|---|---|
+| W-math 1080p / 4K | 1.19 / 0.39; 2.14 / 0.62 | 1.42 / 0.44; 2.16 / 0.63 | +19% / +12%; +1% / +3% | 1.15 / 0.24; 1.77 / 0.38 |
+| W-illus-flat 1080p / 4K | 101.8 / 15.8; 171.3 / 26.7 | 92.7 / 16.8; 147.9 / 28.0 | -9% / +7%; -14% / +5% | 67.8 / 11.6; 112.4 / 20.8 |
+| S-60k 1080p / 4K | 127.1 / 21.9; 224.6 / 35.6 | 157.0 / 27.6; 245.9 / 43.1 | +24% / +26%; +10% / +21% | 119.0 / 19.6; 194.1 / 32.7 |
+
+The kept form equals the model's on the mini (untimed check after the timed rows, 0 mismatches). On ARM the fix took
+W-math 4K from +12% / +44% to +1% / +3%. It took about a third of S-60k's overhead, against nearly all of it on x86.
+The grid change itself costs nothing measurable (section 14).
 
 So a CPU executor of G2's function costs about what C0+ costs: less on illustration, and level to 5% more at one thread
 elsewhere. Its multi-thread scaling on small frames and on S-60k at 4K is still behind C0+'s.
