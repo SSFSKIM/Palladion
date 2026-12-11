@@ -698,7 +698,7 @@ Each child's `C1` milestones are named in its Edges line, as `P1-D2` asks. Those
   - **One 2D function:** one 2D function serves 2D-only frames, the per-sample path composited with 3D (`Y5`) and render-to-texture, so a scene does not change 2D function on the frame where 3D appears.
   - **Instances of other children's properties:** `N3`'s property holds on this instance: the fused 2D output equals the unfused chain bit for bit on each device. `N6`'s property holds on this instance: a pointwise package kernel's specialised form, evaluated inside the fused output, gives the same bits as its separate form.
   - **Identities as ruled:** identity between the CPU and GPU executors and between Metal and Vulkan is shown by byte comparison of each tile's canonical record and of the output. Identity with the present path's 2D bytes is not claimed: that comparison runs under the tolerance registered in section 13, and `G7`'s clips are compared as `NA1` says.
-  - **Entity buffer:** the fused output still yields the entity buffer on request, equal to the present path's.
+  - **Entity buffer:** the fused output still yields the entity buffer on request, identical between the executors and the backends. Against the present path's it is equal wherever the two functions agree on which draw shows; the pixels where it differs are counted and reported, and they lie among the pixels the registered tolerance already covers.
   - **Kept coverage:** reuse never changes bytes: a frame composited from kept records equals the frame rendered directly; a standing mode recomputes every kept tile and compares; the reference is any completed frame the plan names, never "the previous frame".
   - **Groups:** what a clip and an isolated group cost, and what it costs to keep a group's edge free of conflation where it abuts a draw outside the group, are stated before `C2` builds on it.
   - Section 5's 2D rows are retaken; `S1`'s 4K `W-illus` margins, which `C2` was to repeat "on production Tier 0" (spec 293), are repeated on this function when `C2`'s layers and filters exist.
@@ -799,7 +799,7 @@ N4 frame production ────────────────────
 
 ## 19. Deferred / Out of Scope
 
-**Deferred (may return):** the wide-tile cache beyond what `N5` needs; descriptor heaps; frames per submission as a tuned per-device setting; the product disk cache beyond frames; everything of 4.13 beyond its rules; the speed-ceiling machine's rows (`C11`'s).
+**Deferred (may return):** coverage reuse beyond what `N5` needs (its form is the kept per-tile record; production's wide-tile cache is not carried); descriptor heaps; frames per submission as a tuned per-device setting; the product disk cache beyond frames; everything of 4.13 beyond its rules; the speed-ceiling machine's rows (`C11`'s).
 
 **Explicitly out of scope:** anything above the package, with one exception, `N6`, which adds a resource kind, a builder step and SDK extension points through their owners; DirectX and Windows; the web player (Phase 5 writes its own passes from the package and the shader mathematics); the master's encoder settings (`B18`).
 
