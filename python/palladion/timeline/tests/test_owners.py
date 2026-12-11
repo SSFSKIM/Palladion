@@ -2660,13 +2660,13 @@ def _compiled_as_in_manim(case, tmp_path, fps: int = 30) -> int:
                 continue
             at, kind = label_of(anim.item), type(anim).__name__
             made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart", "Succession") else \
-                anim.mobject if kind in ("FadeTransform", "Wait", "ShowSubmobjectsOneByOne") or (
+                anim.mobject if kind in ("FadeTransform", "FadeTransformPieces", "Wait", "ShowSubmobjectsOneByOne") or (
                     isinstance(spec[at].get("m"), list)) else None  # a fade of several: the SDK's group of them
             if made is not None:
                 names[id(made)], objs[at] = at, made
                 if kind != "Wait":
                     recorded.append(at)
-            if kind == "FadeTransform":
+            if kind in ("FadeTransform", "FadeTransformPieces"):
                 names[id(made.members[1])] = at + "'"
     manim = s._manim
     sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=O._members_now)

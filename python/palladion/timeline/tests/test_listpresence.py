@@ -144,18 +144,96 @@ def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_
 
 def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> None:
     """An author's subclass of an SDK class may override what the model reads by name
-    (a replacement's `_replaced`, `_arriving`, `_families`): only the SDK's own classes are
-    under the model's named mapping. (A class of an author's module, as here.)"""
+    (a replacement's `_replaced`, `_arriving`, `_families`): it is no row of the table."""
 
     class Swap(P.ReplacementTransform):
         pass
 
-    Swap.__module__ = "an_authors_scene"
     s = TL.Scene(fps=30)
     a, t = P.Square(), P.Triangle()
     s.add(a)
     s.timeline = TL.Sequential(Swap(a, t))
-    assert (_stop_of(s) or "").startswith("Swap is a class written outside the SDK")
+    assert (_stop_of(s) or "").startswith("Swap is not a class the model plays")
+
+
+def test_an_sdk_class_no_recorded_case_plays_is_a_stop() -> None:
+    """`Create` is the SDK's, and no recorded case plays it: a reading of its begin and
+    clean-up is no way onto the table."""
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(P.Create(P.Square()))
+    assert (_stop_of(s) or "").startswith("Create is not a class the model plays")
+
+
+def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
+    """The recorded cases play `Write` reversed only (Manim's `ReversedWrite`); a `Write`
+    the model would play as its base Animation is a play no recorded case covers."""
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(P.Write(P.Square()))
+    assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
+
+
+def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path) -> None:
+    """The table's admission: for each row, a recorded case of the differential against
+    the pinned release (the scene-list, owners, lagged, padding and ported records) whose
+    SDK script plays that exact class, played as the row's model class, and whose
+    compile's model leaves Manim's lists and members after every play
+    (`test_owners._compiled_as_in_manim`)."""
+    from palladion.timeline import scenelist as SL
+    from palladion.timeline.animation import played
+
+    from . import test_owners as TO
+    from .test_scenelist import RECORD
+
+    def items(root) -> list:
+        out, stack = [], [root]
+        while stack:
+            it = played(stack.pop())
+            out.append(it)
+            stack.extend(getattr(it, "items", ()))
+            stack.extend(getattr(it, "animations", ()))
+        return out
+
+    table = LP.table()
+    left = dict(table)
+    records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
+               (TO.PORTED["cases"], 60)]
+    for cases, fps in records:
+        for case in cases:
+            if not left:
+                break
+            if not TO._writable(case):
+                continue
+            path = tmp_path / f"{case['name']}.py"
+            path.write_text(TO.Script(case, fps).source()[0])
+            import runpy
+
+            try:
+                its = items(runpy.run_path(str(path))["s"].timeline)
+            except Exception:  # noqa: BLE001 - a script the SDK does not write is no case
+                continue
+            rows = {cls for cls in left for it in its
+                    if type(it) is cls and type(SL.animation_of(it)) is left[cls]}
+            if not rows:
+                continue
+            try:
+                TO._compiled_as_in_manim(case, tmp_path, fps)
+            except Exception:  # noqa: BLE001 - lists not Manim's, or not one play per Manim play
+                continue
+            for cls in rows:
+                del left[cls]
+    assert left == {}, f"rows no recorded case plays with Manim's lists: {sorted(c.__name__ for c in left)}"
+
+
+def test_a_succession_holding_a_succession_is_a_stop() -> None:
+    """The reader's case: the outer Succession's second member is a Succession whose own
+    later member replaces `a`; Manim draws `a` until that member's set-up at frame 60. The
+    arm's exact port of nested set-ups waits for a recorded case: a stop."""
+    s = TL.Scene(fps=30)
+    a, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
+    s.add(a, b, c)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
+        P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
+    assert (_stop_of(s) or "").startswith("a Succession holds a Succession")
 
 
 def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
@@ -224,21 +302,17 @@ def _stop_of(scene) -> str | None:
     return got["v"].stop
 
 
-class _Own(TL.Animation):
-    """An animation written outside the SDK that declares what it brings on."""
-
-    def introduces(self):
-        return self.mobjects
+def _own_introduces(self):
+    return self.mobjects
 
 
 def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
-    """A class of the SDK's modules whose declaration was written outside them (the class
-    itself written outside is the stop below)."""
-    monkeypatch.setattr(_Own, "__module__", "palladion.timeline.animation")
+    """A class on the table whose declaration was written outside the SDK."""
+    monkeypatch.setattr(P.FadeIn, "introduces", _own_introduces)
     s = TL.Scene(fps=30)
     a = P.Square()
-    s.timeline = TL.Sequential(_Own(a, run_time=1))
-    assert _stop_of(s) == "_Own declares its own introduces"
+    s.timeline = TL.Sequential(P.FadeIn(a, run_time=1))
+    assert _stop_of(s) == "FadeIn declares its own introduces"
 
 
 def test_a_layout_call_is_a_stop() -> None:

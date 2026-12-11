@@ -31,3 +31,19 @@ def test_every_case_compiles_on_the_default_path_as_at_the_base(monkeypatch) -> 
         got = {n: coarse(o) for n, o in got.items()}
     moved = {n: (want["outcomes"][n], o) for n, o in got.items() if o != want["outcomes"][n]}
     assert moved == {}, f"{len(moved)} cases moved from the base ({want['base']}): {moved}"
+
+
+def test_a_refusal_is_recorded_by_its_code_and_its_message() -> None:
+    """Two refusals of one class with different messages are different outcomes."""
+    a = B.outcome("one", {"source": "raise NotImplementedError('the first reason')\n", "leaves": []})
+    b = B.outcome("two", {"source": "raise NotImplementedError('another reason')\n", "leaves": []})
+    assert a.startswith("refused:NotImplementedError:") and b.startswith("refused:NotImplementedError:") and a != b
+
+
+def test_an_import_error_fails_the_run_and_is_never_an_outcome() -> None:
+    """An SDK that does not import (the base's not on the path) is no refusal of every row."""
+    import pytest
+
+    with pytest.raises(ImportError):
+        B.outcome("x", {"source": "import palladion_no_such_module\n", "leaves": []})
+
