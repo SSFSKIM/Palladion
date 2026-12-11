@@ -1,0 +1,208 @@
+{
+ "corpus": {
+  "cases": 773,
+  "compiled": 429,
+  "decided": 384,
+  "stops": {
+   "two edits with no proven order": 18,
+   "the model stops": 27
+  },
+  "differing_boundaries": 517,
+  "record_agrees_with": {
+   "model": 517
+  },
+  "classes": {
+   "order: held once [record agrees with: model]": 179,
+   "Manim draws: another entry [record agrees with: model]": 142,
+   "Manim draws: own entry [record agrees with: model]": 103,
+   "order: held several [record agrees with: model]": 63,
+   "Manim draws: foreground [record agrees with: model]": 37,
+   "SDK draws [record agrees with: model]": 1
+  }
+ },
+ "suite": {
+  "compiles": 8322,
+  "native_shapes": {
+   "none": 8256,
+   "anchored": 51,
+   "anchored+cue+narration": 13,
+   "anchored+narration": 2
+  },
+  "stops": {
+   "decided": 7499,
+   "the model stops (Manim raises, or a play it does not port)": 364,
+   "order not proven": 229,
+   "unported: makes a layout call": 115,
+   "unported: declares its own": 104,
+   "unported: replaces its source where Manim's keeps it": 7,
+   "unported: introduces what is not its subject": 1,
+   "unported: takes off other than": 1,
+   "frame-loop limit": 1,
+   "one frame: a set-up before a clean-up": 1
+  }
+ },
+ "suite_native_shaped": {
+  "compiles": 63,
+  "stops": {
+   "decided": 31,
+   "unported: declares its own": 20,
+   "order not proven": 10,
+   "unported: makes a layout call": 2
+  },
+  "note": "narration, anchors or cues; the tests written for the stops left out"
+ },
+ "supported_examples": {
+  "order not proven": 2,
+  "decided": 2
+ },
+ "natives": {
+  "compiles": 776,
+  "stops": {
+   "order not proven": 776
+  }
+ },
+ "engine_reading": {
+  "pairs": 6334,
+  "not_built": 1201,
+  "boundaries": {
+   "corpus tests | not built": [
+    878,
+    0
+   ],
+   "corpus tests | order: neither": [
+    77,
+    73
+   ],
+   "corpus tests | order: unnamed": [
+    6139,
+    1814
+   ],
+   "corpus tests | order: verdict as today's": [
+    50,
+    50
+   ],
+   "corpus tests | order: verdict differs from today's": [
+    727,
+    462
+   ],
+   "corpus tests | presence: neither": [
+    143,
+    131
+   ],
+   "corpus tests | presence: unnamed": [
+    8485,
+    2286
+   ],
+   "corpus tests | presence: verdict as today's": [
+    198,
+    178
+   ],
+   "corpus tests | presence: verdict differs from today's": [
+    827,
+    525
+   ],
+   "hand-written | not built": [
+    323,
+    0
+   ],
+   "hand-written | order: neither": [
+    4,
+    2
+   ],
+   "hand-written | order: unnamed": [
+    56,
+    24
+   ],
+   "hand-written | order: verdict as today's": [
+    8,
+    8
+   ],
+   "hand-written | order: verdict differs from today's": [
+    66,
+    22
+   ],
+   "hand-written | presence: neither": [
+    1,
+    1
+   ],
+   "hand-written | presence: unnamed": [
+    23,
+    15
+   ],
+   "hand-written | presence: verdict as today's": [
+    3,
+    3
+   ],
+   "hand-written | presence: verdict differs from today's": [
+    6,
+    4
+   ]
+  },
+  "neither_by_reading": {
+   "corpus tests | a frame another step shares, drawn as that step's verdict": 220,
+   "hand-written | the verdict in list order, the draw sorted by authored z_index": 3,
+   "hand-written | the verdict names a node that draws nothing": 1,
+   "hand-written | a frame another step shares, drawn as that step's verdict": 1
+  },
+  "hand_written_verdict_differs": {
+   "entry": {
+    "boundaries": 40,
+    "tests": [
+     "test_a_clock_counts_its_whole_frames",
+     "test_a_clocked_clip_beside_writers_the_tree_orders_is_written",
+     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
+     "test_a_member_under_an_owner_moves_by_the_shared_displacement_in_the_scene",
+     "test_a_nested_group_that_writes_its_own_clips_writes_them",
+     "test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_written",
+     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
+     "test_may_change_during_asks_the_tree_whether_another_leaf_may_overlap",
+     "test_springing_the_collection_both_times_builds_and_starts_where_the_first_left",
+     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
+     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup"
+    ]
+   },
+   "carried": {
+    "boundaries": 28,
+    "tests": [
+     "test_a_clock_counts_its_whole_frames",
+     "test_a_clocked_clip_beside_writers_the_tree_orders_is_written",
+     "test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
+     "test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_stagger[Blink]",
+     "test_a_member_under_an_owner_that_may_move_during_the_spring_is_refused[after]",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
+     "test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
+     "test_the_evaluated_package_equals_manim_at_every_frame[Along",
+     "test_the_evaluated_package_equals_manim_at_every_frame[AnimationGroup",
+     "test_the_evaluated_package_equals_manim_at_every_frame[Create",
+     "test_the_target_family_takes_the_slot_in_its_own_order"
+    ]
+   },
+   "clean-up": {
+    "boundaries": 4,
+    "tests": [
+     "test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[FadeTransform-axe",
+     "test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up[TransformMatching",
+     "test_the_target_family_takes_the_slot_in_its_own_order"
+    ]
+   }
+  }
+ },
+ "manim_runs": [
+  "H1 a lagged group of two members on screen: the group's entry is added, each drawn at its last",
+  "    ('start', ['b', 'a'])",
+  "    ('end', ['b', 'a'])",
+  "H2 an animation of a new VGroup of members on screen",
+  "    ('start', ['b', 'unit', 'a'])",
+  "    ('end', ['b', 'unit', 'a'])",
+  "    ('start', ['unit', 'a', 'b'])",
+  "    ('end', ['unit', 'a', 'b'])",
+  "H3 a replacement of a new VGroup of members on screen by a family",
+  "    ('start', ['under', 'over', 'a0', 'a1'])",
+  "    ('end', ['under', 'over', 'b0', 'b1', 'b2'])",
+  "H3' the source group itself on screen: the target takes its slot",
+  "    ('start', ['under', 'a0', 'a1', 'over'])",
+  "    ('end', ['under', 'b0', 'b1', 'b2', 'over'])"
+ ]
+}
