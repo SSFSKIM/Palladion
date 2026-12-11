@@ -824,6 +824,38 @@ class Compiler(PresenceMixin):
             f"Sequential, or give {type(item).__name__} the whole window of the group that suspends the node, or "
             "let it suspend updating itself")
 
+    def stepped(self, node: Node, prop: str) -> None:
+        """Declares that the updater emitter writes `node.prop` as a stepped track (AD13's
+        step clip): the step clip is that property's writer for AD7, so `freeze_unwritten`
+        plans no hold on it. Called by the emitter, for each property it steps, from
+        `Animation._plan` on and before `freeze_unwritten` plans its holds (a later call is
+        an internal error).
+
+        What follows is the emitter's: Manim's suspension of the object is the emitter's
+        split of its step clip around the spans `suspenders(node)` gives, each piece's end
+        value held until the next piece starts (AD7: a clip's end value is held), which is
+        the object frozen and resuming. Where the freeze would have planned differently
+        from one span per leaf, the emitter splits as it would have held:
+        - leaves the tree does not order against one another that start at one instant
+          (a cluster): one gap from their common start to the latest of their ends (the
+          freeze's own device: an interval constrained to end after each of theirs);
+        - a leaf of no frames (an interval of a fixed length that rounds to none) holds
+          nothing: the emitter does not split around it;
+        - leaves the tree does not order that do not provably start together, or a leaf
+          an author's clip of the property is not ordered against: the freeze writes no
+          hold there and the property follows its expression meanwhile (a named
+          difference), so the emitter writes no split there either, or refuses; it says
+          which.
+
+        Beside the frame clock's `declare_steps(node, span)` (frame_clock="manim"): the
+        same emitter declares the same updaters twice, per node and span before the
+        intervals are made (what makes a wait step), and per property here, at planning
+        (what the freeze leaves to it)."""
+        if self.__dict__.get("_freeze_planned"):
+            raise RuntimeError(f"internal: {_name(node)}'s {prop} was declared stepped after freeze_unwritten "
+                               "planned its holds; declare it from Animation._plan on, before the freeze")
+        self.__dict__.setdefault("_stepped", set()).add((id(node), prop))
+
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
         not write, planned over all leaves together so each property has one writer at any
@@ -835,6 +867,8 @@ class Compiler(PresenceMixin):
         def ordered(x, y):
             return self._before(x, y) or self._before(y, x)
 
+        self.__dict__["_freeze_planned"] = True
+        stepped = self.__dict__.get("_stepped", set())  # the emitter's split is their freeze (`stepped`)
         plan: dict[tuple, tuple] = {}  # (target id, property) -> (target, property, [(item, interval)])
         for item, iv in self.suspending:
             if id(iv) in self.brief:
@@ -843,7 +877,7 @@ class Compiler(PresenceMixin):
                 if self._foreign_to(n, item):  # a read-only node's follow is its owner's to hold
                     continue
                 for prop in _followed(n):
-                    if prop == "z_index":
+                    if prop == "z_index" or (id(n), prop) in stepped:
                         continue
                     writers = self.leaf_writers.get((id(n), prop), ())
                     if any(w is item for w in writers) or any(not ordered(w, item) for w in writers):

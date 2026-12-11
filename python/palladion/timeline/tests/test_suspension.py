@@ -499,3 +499,68 @@ def test_suspenders_gives_a_lagged_groups_member_as_its_group_over_the_groups_ow
     leaf = dict((id(x), iv) for x, iv in c.leaves)[id(group)]
     assert [(x, iv) for x, iv in probe.got] == [(group, leaf)]  # the group, over its leaf interval
     assert all(x is not member for x, _ in probe.got) and leaf is not c.intervals[id(member)]
+
+
+def _two_followed():
+    """`a` with its trim's start and end both following a tracker, and `b` beside it."""
+    from palladion.mobject import ValueTracker
+
+    a, b = square(), square(at=(2.0, 0.0))
+    t = ValueTracker(0.7)
+    a.node.trim_start = t.value * 0.1
+    a.node.trim_end = t.value
+    return a, b
+
+
+class _Steps(Fade):
+    """A fade of `b` that declares, from its plan, `a`'s `prop` stepped (`Compiler.stepped`),
+    as the updater emitter does."""
+
+    def __init__(self, mob, a, prop, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.a, self.prop = a, prop
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        compiler.stepped(self.a.node, self.prop)
+
+
+def _holds(s, a) -> dict:
+    model = Model(s.to_wire())
+    i = Played(s).order.index(a.node)
+    return {name: [c.release for c in model.clips(i, prop)] for name, prop in
+            (("trim_start", P.TrimStart), ("trim_end", P.TrimEnd))}
+
+
+def test_without_stepped_the_freeze_holds_each_followed_property_under_a_suspending_leaf() -> None:
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(b), Fade(a))
+    assert _holds(s, a) == {"trim_start": [True], "trim_end": [True]}  # one released hold each, as on trunk
+
+
+def test_a_stepped_property_gets_no_hold_and_the_nodes_other_followed_properties_keep_theirs() -> None:
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(_Steps(b, a, "trim_end"), Fade(a))
+    assert _holds(s, a) == {"trim_start": [True], "trim_end": []}  # the emitter's split is trim_end's freeze
+
+
+def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) -> None:
+    from palladion.timeline import compile as Cm
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(a))
+    orig = Cm.Compiler.never_on_screen
+
+    def late(self):  # the first pass after freeze_unwritten
+        self.stepped(a.node, "trim_end")
+        return orig(self)
+
+    monkeypatch.setattr(Cm.Compiler, "never_on_screen", late)
+    with pytest.raises(RuntimeError, match="declared stepped after freeze_unwritten planned its holds"):
+        s.to_wire()
