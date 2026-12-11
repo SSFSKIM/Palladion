@@ -19,7 +19,11 @@ play, then a `lists` step that records the lists it leaves), which the SDK write
 `Add` of no length standing alone in its `Sequential` (Manim cannot play one: its only
 meaning is `self.add`), of an absent object, of one already on (moved to the end), of a
 listed group's member (the group split), of an owner of a listed object, and with a
-foreground. `zero` holds the cases whose `Add` keeps Manim's default run time of 0 beside
+foreground. `removed` holds `Scene.remove` before the timeline (a `lists` step
+records what it leaves, then one `Wait`): of a group not listed whose member is (nothing
+changes), of a listed group's member, of a group not listed holding a listed group's
+member, and of an owner's member (Manim dissolves the owner, the SDK keeps it whole: a
+named difference). `zero` holds the cases whose `Add` keeps Manim's default run time of 0 beside
 a longer animation: one play in Manim, where the SDK's `Parallel` makes the `Add` a play
 of its own. `several` holds `self.add` of several between plays, which the SDK writes as
 an `Add` of a `Group`, a stop (`scenelist.SceneAdd`). `test_owners.py` replays each case
@@ -187,6 +191,20 @@ def between_cases() -> list[dict]:
     ]
 
 
+def removed_cases() -> list[dict]:
+    """`Scene.remove` before the timeline (C3's four cases and an owner's)."""
+    h = G + [["h", ["p"]]]
+    wait = ["play", [{"a": "Wait", "label": "a1"}]]
+    return [
+        case("removed_unlisted_group", [["add", ["p"]], ["remove", ["h"]], ["lists", []], wait], groups=h),
+        case("removed_unlisted_pair", [["add", ["p", "r"]], ["remove", ["g"]], ["lists", []], wait]),
+        case("removed_unlisted_holding_member", [["add", ["g"]], ["remove", ["h"]], ["lists", []], wait], groups=h),
+        case("removed_member", [["add", ["g"]], ["remove", ["p"]], ["lists", []], wait]),
+        {**case("removed_owner_member", [["add", ["o"]], ["remove", ["p"]], ["lists", []], wait], groups=[]),
+         "parents": [["o", "Square", ["p", "r"]]]},
+    ]
+
+
 def several_cases() -> list[dict]:
     """`Scene.add` of several between plays."""
     q = {"a": "Indicate", "m": "q", "label": "a1"}
@@ -214,16 +232,20 @@ def main() -> None:
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     gen.require_hash_seed()
-    cases, zero, several = animate_cases() + add_cases() + between_cases(), zero_cases(), several_cases()
-    for c in cases + zero + several:
+    cases, zero, several = animate_cases() + add_cases() + between_cases(), zero_cases(), \
+        several_cases()
+    removed = removed_cases()
+    for c in cases + zero + several + removed:
         try:
             c["after"] = gen.play_case(c)
         except gen.Excluded as e:
             raise SystemExit(f"{c['name']}: a hand-picked case is never excluded ({e})") from e
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/rows.py",
-           "hash_seed": gen.HASH_SEED, "cases": cases, "zero": zero, "several": several}
+           "hash_seed": gen.HASH_SEED, "cases": cases, "zero": zero, "several": several,
+           "removed": removed}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
-    print(f"{len(cases)} cases, {len(zero)} at a zero run time, {len(several)} of several -> {OUT.name}")
+    print(f"{len(cases)} cases, {len(zero)} at a zero run time, {len(several)} of several, {len(removed)} removed "
+          f"before the timeline -> {OUT.name}")
 
 
 if __name__ == "__main__":

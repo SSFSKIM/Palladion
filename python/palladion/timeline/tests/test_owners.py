@@ -2973,6 +2973,44 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
     assert len(ROWS["cases"]) >= 34 and adds >= 7 and compiled == plays + adds >= 86 + 7 + 18, (plays, adds, compiled)
 
 
+@pytest.mark.parametrize("name", [c["name"] for c in ROWS["removed"]])
+def test_scene_remove_before_the_timeline_leaves_manims_list_and_draws_it(name, tmp_path):
+    """`rows.json`'s `removed`: `Scene.remove` before the timeline, which Manim's
+    `restructure_mobjects` makes by identity (`extract_families=False`): a group not on
+    the lists takes nothing off, a listed group holding what is removed is split (an
+    object with points of its own holding members too, as the SDK's `Square` with members
+    added is). The scene's drawn list (`Scene._handles`) and Manim's (`_manim.mobjects`)
+    are the record's."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    case = next(c for c in ROWS["removed"] if c["name"] == name)
+    Replay(case).run()
+    path = tmp_path / f"{name}.py"
+    path.write_text(Script(case).source()[0])
+    ns = runpy.run_path(str(path))
+    s = ns["s"]
+    named = {id(ns[k]): k for k in [*case["leaves"], *(n for n, _, _ in case.get("parents", ())), *dict(case["groups"])]}
+    want = case["after"][0]["mobjects"]
+    assert [named.get(id(h), repr(h)) for h in s._manim.mobjects] == want
+    assert [named.get(id(h), repr(h)) for h in s._handles] == want
+
+
+def test_scene_remove_of_an_owners_member_keeps_the_owner_drawn_whole():
+    """The named difference: an SDK owner (its node draws its members) whose member is
+    removed before the timeline stays in the drawn list, the member pruned out of its
+    tree, where Manim's list dissolves it into its other members (`removed_owner_member`'s
+    record: `[r]`)."""
+    from palladion.mobject.embed import InWorld
+
+    p, r = Square(), Circle()
+    o = InWorld(p, r, key="o")
+    s = TL.Scene(fps=30)
+    s.add(o)
+    s.remove(p)
+    assert s._handles == [o] and list(o.submobjects) == [r]
+    assert s._manim.mobjects == [r]
+
+
 def _from_record(case, tmp_path, fps: int = 60):
     path = tmp_path / f"{case['name']}.py"
     path.write_text(Script(case, fps).source()[0])

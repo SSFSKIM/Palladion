@@ -946,8 +946,8 @@
    "Manim draws: another entry",
    "order: held once"
   ],
-  "order": 1,
-  "presence": 2
+  "order": 2,
+  "presence": 1
  },
  "own0015": {
   "refused": "NotImplementedError"
@@ -2561,13 +2561,6 @@
  },
  "own0731": {
   "refused": "ValueError"
- },
- "own0734": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 1
  },
  "own0735": {
   "refused": "NotImplementedError"
