@@ -277,6 +277,39 @@ DD operator/(DD a, DD b) {
 }
 }  // namespace
 
+namespace {
+// A function affine in the pixel's offset from the anchor (X0, Y0), a dX + b dY + z0, in the layout
+// card_depth_plane's comment gives ([0..3] a's pieces, [4..7] b's, [8], [9] z0 as hi + lo, [10] the
+// anchor's bits), which tier1_depth.slang's sums evaluate with exact products.
+CardPlane plane_pieces(DD a, DD b, DD z0, std::uint32_t x0, std::uint32_t y0, int k) {
+  const double tiny = std::ldexp(1.0, -100);  // card_depth_plane says why
+  CardPlane q{};
+  for (int axis = 0; axis < 2; ++axis) {
+    DD r = axis == 0 ? a : b;
+    for (int j = 0; j < 4; ++j) {
+      double piece = trunc_bits(r.hi, k);
+      if (std::abs(piece) < tiny) piece = 0;
+      q[size_t(axis * 4 + j)] = float(piece);  // exact: k bits, in float's range
+      r = r - dd(piece);
+    }
+  }
+  const float hi = float(z0.hi);
+  q[8] = hi;
+  q[9] = float((z0 - dd(hi)).hi);
+  q[10] = std::bit_cast<float>(x0 | (y0 << 16));
+  return q;
+}
+}  // namespace
+
+std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t width, std::uint32_t height) {
+  // The card's origin (column 3) projected, clamped to the frame; the frame's centre when the origin is
+  // not in front of the camera.
+  const double W = width, H = height, cx = mvp[12], cy = mvp[13], cw = mvp[15];
+  if (!(cw > 0)) return {width / 2, height / 2};
+  const double X = (cx / cw * 0.5 + 0.5) * W, Y = (0.5 - cy / cw * 0.5) * H;
+  return {uint32_t(std::clamp(std::floor(X), 0.0, W - 1)), uint32_t(std::clamp(std::floor(Y), 0.0, H - 1))};
+}
+
 CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height) {
   // A point of the card is clip = c0 x + c1 y + c3; the clip-space normal n of the span of c0, c1, c3
   // (n . v = det[c0 c1 c3 v]) holds n . (ndc, 1) = 0 for every point, so z_ndc is affine in x_ndc,
@@ -300,14 +333,7 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
     n[i] = i % 2 == 0 ? -det : det;  // (-1)^(i + 3) times the minor without row i
   }
   const double W = width, H = height;
-  // The anchor: the card's origin (c3) projected, clamped to the frame; the frame's centre when the
-  // origin is not in front of the camera.
-  uint32_t x0 = width / 2, y0 = height / 2;
-  if (c[2][3] > 0) {
-    const double X = (c[2][0] / c[2][3] * 0.5 + 0.5) * W, Y = (0.5 - c[2][1] / c[2][3] * 0.5) * H;
-    x0 = uint32_t(std::clamp(std::floor(X), 0.0, W - 1));
-    y0 = uint32_t(std::clamp(std::floor(Y), 0.0, H - 1));
-  }
+  const auto [x0, y0] = card_anchor(mvp, width, height);
   const int k = int(card_piece_bits(width, height));
   // Two bounds that keep every product and sum of the shader's arithmetic finite and normal, not
   // tuning: a slope above 2^64 per pixel puts depths in [0, 1] only within 2^-64 of a pixel of the
@@ -329,22 +355,11 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
     z0 = dd(c[2][2]) / dd(c[2][3]);  // edge-on: the origin's depth, the same at every pixel
   }
   z0 = clamp_dd(z0);
-  CardPlane q{};
+  CardPlane q = plane_pieces(a, b, z0, x0, y0, k);
   for (int axis = 0; axis < 2; ++axis) {
-    DD r = axis == 0 ? a : b;
-    const double sample = trunc_bits(r.hi, 22);  // contiguous 22 bits: by an odd eighth, an exact product
+    const double sample = trunc_bits((axis == 0 ? a : b).hi, 22);  // contiguous 22 bits: by an odd eighth, an exact product
     q[size_t(12 + axis)] = std::abs(sample) < tiny ? 0.0f : float(sample);
-    for (int j = 0; j < 4; ++j) {
-      double piece = trunc_bits(r.hi, k);
-      if (std::abs(piece) < tiny) piece = 0;
-      q[size_t(axis * 4 + j)] = float(piece);  // exact: k bits, in float's range
-      r = r - dd(piece);
-    }
   }
-  const float hi = float(z0.hi);
-  q[8] = hi;
-  q[9] = float((z0 - dd(hi)).hi);
-  q[10] = std::bit_cast<float>(x0 | (y0 << 16));
   return q;
 }
 
@@ -363,6 +378,118 @@ float card_centre_depth(const CardPlane& q, int px, int py) {
     add(ty);
   }
   return s + e;
+}
+
+CardGlyphMap card_glyph_map(const float mvp[16], const float xf[6], std::uint32_t width, std::uint32_t height) {
+  double d[16];
+  for (int i = 0; i < 16; ++i) d[i] = mvp[i];
+  return card_glyph_map(d, xf, width, height, card_anchor(mvp, width, height));
+}
+
+CardGlyphMap card_glyph_map(const double mvp[16], const float xf[6], std::uint32_t width, std::uint32_t height,
+                            std::array<std::uint32_t, 2> anchor) {
+  // A point (x, y) of the plane is clip = c0 x + c1 y + c3, and pixel (X, Y) = S (clip x, clip y,
+  // clip w) / clip w with S = [[W/2, 0, W/2], [0, -H/2, H/2], [0, 0, 1]]: (X, Y, 1) ~ F (x, y, 1),
+  // F = S N, N's rows clip x, y and w over the columns 0, 1 and 3; the plane's point of path point P is
+  // G (P, 1), G = [[a, c, e], [b, d, f], [0, 0, 1]]. The map is (F G)'s adjugate, times the sign of its
+  // determinant (its inverse up to a positive factor: w is 1 / clip w times |det F G|), taken to offsets
+  // from the anchor's centre, (X, Y) = (X0 + 1/2 + dX, Y0 + 1/2 + dY), and scaled by a power of two so
+  // that its largest entry is about 1: all in double (internal.h says why from the double matrix).
+  const double W = width, Hh = height;
+  double N[3][3];
+  for (int r = 0; r < 3; ++r) {
+    const int row = r < 2 ? r : 3;
+    N[r][0] = mvp[row];
+    N[r][1] = mvp[4 + row];
+    N[r][2] = mvp[12 + row];
+  }
+  const double G[3][3] = {{xf[0], xf[2], xf[4]}, {xf[1], xf[3], xf[5]}, {0, 0, 1}};
+  double F[3][3], FG[3][3];
+  for (int j = 0; j < 3; ++j) {
+    F[0][j] = 0.5 * W * N[0][j] + 0.5 * W * N[2][j];
+    F[1][j] = -0.5 * Hh * N[1][j] + 0.5 * Hh * N[2][j];
+    F[2][j] = N[2][j];
+  }
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) FG[r][c] = F[r][0] * G[0][c] + F[r][1] * G[1][c] + F[r][2] * G[2][c];
+  double A[3][3];
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) {
+      // adj(FG)[r][c] is the cofactor of FG at (c, r)
+      const int r0 = (c + 1) % 3, r1 = (c + 2) % 3, c0 = (r + 1) % 3, c1 = (r + 2) % 3;
+      A[r][c] = FG[r0][c0] * FG[r1][c1] - FG[r0][c1] * FG[r1][c0];
+    }
+  const double det = FG[0][0] * A[0][0] + FG[0][1] * A[1][0] + FG[0][2] * A[2][0];
+  CardGlyphMap m{};
+  if (!(det != 0) || !std::isfinite(det)) return m;
+  const auto [x0, y0] = anchor;
+  for (auto& row : A) row[2] += row[0] * (x0 + 0.5) + row[1] * (y0 + 0.5);
+  double most = 0;
+  for (const auto& row : A)
+    for (double v : row) most = std::max(most, std::abs(v));
+  if (!(most > 0) || !std::isfinite(most)) return m;
+  int e = 0;
+  std::frexp(most, &e);
+  const double k = std::ldexp(det > 0 ? 1.0 : -1.0, -e);  // exact
+  const int bits = int(card_piece_bits(width, height));
+  for (int r = 0; r < 3; ++r) m[size_t(r)] = plane_pieces(dd(A[r][0] * k), dd(A[r][1] * k), dd(A[r][2] * k), x0, y0, bits);
+  return m;
+}
+
+CardGlyphRows card_glyph_rows(const CardGlyphMap& m, int px, int py) {
+  // tier1_card_map.slang's cardRow, in its order.
+  const std::uint32_t xy = std::bit_cast<std::uint32_t>(m[0][10]);
+  const float dx = float(px - int(xy & 0xFFFFu)), dy = float(py - int(xy >> 16));
+  CardGlyphRows v{};
+  for (int r = 0; r < 3; ++r) {
+    const CardPlane& q = m[size_t(r)];
+    float s = q[8], e = q[9];
+    auto add = [&](float t) {
+      const float n = s + t, bv = n - s, err = (s - (n - bv)) + (t - bv);
+      s = n;
+      e = e + err;
+    };
+    for (int j = 0; j < 4; ++j) {
+      add(q[size_t(j)] * dx);
+      add(q[size_t(4 + j)] * dy);
+    }
+    const float n = s + e;
+    v[size_t(r)] = {n, e - (n - s)};
+  }
+  return v;
+}
+
+CardGlyphPoint card_glyph_point(const CardGlyphMap& m, int px, int py) {
+  // tier1_card_map.slang's cardRow, cardDiv, cardSlope and cardFootprint, in their order.
+  const CardGlyphRows v = card_glyph_rows(m, px, py);
+  CardGlyphPoint o{};
+  if (!(v[2][0] > 0)) return o;
+  for (int a = 0; a < 2; ++a) {
+    const float q1 = v[a][0] / v[2][0];
+    const float r1 = std::fma(-q1, v[2][0], v[a][0]);
+    const float r2 = r1 + v[a][1];
+    const float r3 = std::fma(-q1, v[2][1], r2);
+    const float q2 = r3 / v[2][0];
+    const float n = q1 + q2;
+    o.hi[size_t(a)] = n;
+    o.lo[size_t(a)] = q2 - (n - q1);
+  }
+  // tier1_card.slang's cardSlope.
+  auto slope = [](const CardPlane& q, size_t at, float hi, float lo, const CardPlane& w) {
+    const float f0 = std::fma(-hi, w[at], q[at]);
+    const float f1 = std::fma(-hi, w[at + 1], q[at + 1]);
+    const float f2 = std::fma(-hi, w[at + 2] + w[at + 3], q[at + 2] + q[at + 3]);
+    const float lw = lo * (w[at] + w[at + 1]);
+    return f0 + ((f1 + f2) - lw);
+  };
+  const float iw = 1.0f / v[2][0];
+  for (int a = 0; a < 2; ++a) {
+    const CardPlane& q = m[size_t(a)];
+    o.d[size_t(a)] = slope(q, 0, o.hi[size_t(a)], o.lo[size_t(a)], m[2]) * iw;
+    o.d[size_t(2 + a)] = slope(q, 4, o.hi[size_t(a)], o.lo[size_t(a)], m[2]) * iw;
+  }
+  o.ok = true;
+  return o;
 }
 
 uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
@@ -434,6 +561,7 @@ struct Tier1Pass::Impl {
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
   BindGroupLayout* card_layouts[3] = {};  // the scene, the cards (gCard), the build (gBuild)
   RenderPipeline* card_build = nullptr;
+  std::uint32_t card_pipelines_made = 0;  // make_cards' creations (tests: 0 until a card, then 1)
   // The tile variant: its native pass, its scene layout, and the copy of its depth into Y10.
   std::unique_ptr<detail::TilePass> tile_pass;
   ShaderModule* tile_depth_module = nullptr;
@@ -557,6 +685,32 @@ struct Tier1Pass::Impl {
     }
     slot.resize(n);
   }
+
+  // The card-only pipelines (abuf_px_cs's card build; the tile pass's card pipeline), made on demand:
+  // a pass that has seen no card makes none (Tier1Pass::make_card_pipelines). Idempotent.
+  void make_cards() {
+    if (tile) {
+      card_pipelines_made += tile_pass->make_cards() ? 1u : 0u;
+      return;
+    }
+    if (card_build) return;
+    const ShaderSource& src = shaders::tier1_card_build();  // each part made if missing, so a refusal can be retried
+    if (!card_module && !(card_module = createShaderModule(dev, src)))
+      throw std::runtime_error(std::string("Tier1Pass: the device refused the shader module ") + src.name);
+    for (uint32_t g = 0; g < 3; ++g)
+      if (!card_layouts[g] && !(card_layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
+    RenderPipelineDesc c;  // no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
+    c.vertex = {card_module, "vsCard"};
+    c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};
+    c.bindGroupLayouts = card_layouts;
+    c.depth = {Format::Depth32Float, CompareOp::Always, false};
+    c.cullMode = CullMode::None;
+    c.sampleCount = 4;
+    c.label = "tier1.abuf_px_cs.build.cards";
+    if (!(card_build = dev.createRenderPipeline(c))) throw std::runtime_error("Tier1Pass: card build pipeline");
+    ++card_pipelines_made;
+  }
+
   ~Impl() { destroy_all(); }
 
   uint64_t most_nodes() const { return detail::most_nodes(limit, node_bytes, tile); }
@@ -586,18 +740,6 @@ struct Tier1Pass::Impl {
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
     resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
-    {  // cards: no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
-      card_module = module(shaders::tier1_card_build(), card_layouts, 3);
-      RenderPipelineDesc c;
-      c.vertex = {card_module, "vsCard"};
-      c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};
-      c.bindGroupLayouts = card_layouts;
-      c.depth = {Format::Depth32Float, CompareOp::Always, false};
-      c.cullMode = CullMode::None;
-      c.sampleCount = 4;
-      c.label = "tier1.abuf_px_cs.build.cards";
-      if (!(card_build = dev.createRenderPipeline(c))) throw std::runtime_error("Tier1Pass: card build pipeline");
-    }
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
@@ -781,7 +923,6 @@ struct Tier1Pass::Impl {
         const auto& m = *d->transform()->m();
         g.xf[0] = m[0], g.xf[1] = m[1], g.xf[2] = m[2], g.xf[3] = m[3];
         g.xfe[0] = m[4], g.xfe[1] = m[5];
-        g.xfe[2] = shape->box[2] - shape->box[0], g.xfe[3] = shape->box[3] - shape->box[1];
         // The quad: the curves' bounds and 1.5 pixels around them at every step's camera, for the
         // coverage filter's half pixel and the four samples' spread: the margin the step that needs
         // the most path units takes, at most half the shape's size.
@@ -812,11 +953,11 @@ struct Tier1Pass::Impl {
         double pad = seen ? std::min(need, 0.5 * size) : 0.5 * size;
         if (!std::isfinite(pad)) pad = 0;
         g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
-        g.band[0] = shape->band_scale[0], g.band[1] = shape->band_scale[1];
-        g.band[2] = shape->band_offset[0], g.band[3] = shape->band_offset[1];
+        for (int a = 0; a < 4; ++a) g.band[a] = shape->band[a];
         for (int a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(double(a == 0 ? col.x() : a == 1 ? col.y() : col.z())));
         g.color[3] = col.w() * d->opacity();
-        g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->h_bands, g.loc[3] = shape->v_bands;
+        g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->bands;
+        g.loc[3] = ndraws + 2 * ncards + uint32_t(p.glyphs.size());  // its pixel map's record (prepare)
         g.meta[0] = ndraws + c, g.meta[1] = j, g.meta[2] = d->fill_rule() == S::FillRule::EvenOdd ? 1u : 0u;
         p.glyphs.push_back(g);
       }
@@ -971,6 +1112,9 @@ Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
+void Tier1Pass::make_card_pipelines() { impl_->make_cards(); }
+std::uint32_t Tier1Pass::card_pipelines_made() const { return impl_->card_pipelines_made; }
+
 expr::PrepassStats Tier1Pass::prepass_stats() const { return impl_->prepass ? impl_->prepass->stats() : expr::PrepassStats{}; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
@@ -1000,6 +1144,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   // A fragment's key holds the draw in 16 bits, and 0xFFFFFFFF is no draw (tier1_list.slang).
   if (uint64_t(ndraws) + ncards > 65535)
     refuse(ir::code("TIER1_DRAWS_EXCEEDED"), "tier1: " + std::to_string(ndraws) + " draws and " + std::to_string(ncards) + " cards, at most 65535");
+  if (ncards) I.make_cards();  // the card-only pipelines, on the first snapshot with a card (make_card_pipelines)
 
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;
@@ -1061,8 +1206,9 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const std::vector<uint32_t> card_slots = I.prepare_cards(*p, t1, ndraws, PVs, resources);
 
   p->steps.resize(p->steps3d);
-  p->record_count = nall + ncards;
+  p->record_count = nall + ncards + uint32_t(p->glyphs.size());
   p->records.resize(size_t(p->steps3d) * p->record_count);
+  std::vector<M4> card_mvp;  // each card's plane -> clip at the step, in double (its glyphs' maps)
   for (uint32_t k = 0; k < p->steps3d; ++k) {
     const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
     const M4 V = of(*cam.view_from_world());
@@ -1123,6 +1269,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.meta[2] = i;  // its entity slot
       p->cull[size_t(k) * nall + i] = d->double_sided() ? CullMode::None : mirrored ? CullMode::Front : CullMode::Back;
     }
+    card_mvp.resize(ncards);
     for (uint32_t c = 0; c < ncards; ++c) {
       const S::InWorldCard* card = t1.cards()->Get(c);
       const M4 P = of(*card->plane()->Get(std::min<uint32_t>(k, card->plane()->size() - 1)));
@@ -1130,7 +1277,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const uint32_t i = ndraws + c;
       DrawRecord& r = p->records[size_t(k) * p->record_count + i];
       std::memset(&r, 0, sizeof r);
-      put(r.mvp, mul(PV, P));
+      card_mvp[c] = mul(PV, P);
+      put(r.mvp, card_mvp[c]);
       put(r.model, P);
       for (int a = 0; a < 3; ++a)
         for (int j = 0; j < 3; ++j) r.normal[a * 4 + j] = float(N.at(a, j));
@@ -1146,6 +1294,19 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const detail::CardPlane q = detail::card_depth_plane(r.mvp, I.width, I.height);
       std::memcpy(plane.mvp, q.data(), sizeof q);
       p->cull[size_t(k) * nall + i] = CullMode::None;
+    }
+    // Each glyph's pixel map (internal.h, card_glyph_map), in a record of its own: rows x, y and w in
+    // its mvp, model and normal.
+    for (const detail::CardGlyph& g : p->glyphs) {
+      const float xf[6] = {g.xf[0], g.xf[1], g.xf[2], g.xf[3], g.xfe[0], g.xfe[1]};
+      const DrawRecord& card = p->records[size_t(k) * p->record_count + g.meta[0]];
+      DrawRecord& r = p->records[size_t(k) * p->record_count + g.loc[3]];
+      std::memset(&r, 0, sizeof r);
+      const detail::CardGlyphMap m = detail::card_glyph_map(card_mvp[g.meta[0] - ndraws].m.data(), xf, I.width, I.height,
+                                                            detail::card_anchor(card.mvp, I.width, I.height));
+      std::memcpy(r.mvp, m[0].data(), sizeof r.mvp);
+      std::memcpy(r.model, m[1].data(), sizeof r.model);
+      std::memcpy(r.normal, m[2].data(), sizeof r.normal);
     }
   }
   I.meshes.evict();

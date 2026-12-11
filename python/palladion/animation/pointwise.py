@@ -61,7 +61,8 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, zero
+from ._warp import (Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, warped,
+                    zero)
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -210,7 +211,7 @@ class _PointwiseWarp(ManimAnimation):
                 "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
                 "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
                 "subject.copy().apply_function(f))")
-        return self.mobject.family_members_with_points()
+        return warped(self, self.mobject.family_members_with_points())
 
     _affine = False  # whether every map of the class is affine (`receiver_smooths`)
     _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)

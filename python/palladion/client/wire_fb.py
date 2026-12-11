@@ -275,7 +275,9 @@ class MeasuredItem(object):
     # MeasuredItem
     def Rule(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(20))
     # MeasuredItem
-    def Inked(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(21))
+    def Rectangle(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(21))
+    # MeasuredItem
+    def Inked(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(22))
     # MeasuredItem
     def Ink(self, obj):
         obj.Init(self._tab.Bytes, self._tab.Pos + 24)
@@ -303,7 +305,7 @@ class MeasuredItem(object):
         return False
 
 
-def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, inked, ink_x0, ink_y0, ink_x1, ink_y1, signature):
+def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, rectangle, inked, ink_x0, ink_y0, ink_x1, ink_y1, signature):
     builder.Prep(4, 72)
     for _idx0 in range(32 , 0, -1):
         builder.PrependUint8(signature[_idx0-1])
@@ -312,8 +314,9 @@ def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, inked,
     builder.PrependFloat32(ink_x1)
     builder.PrependFloat32(ink_y0)
     builder.PrependFloat32(ink_x0)
-    builder.Pad(2)
+    builder.Pad(1)
     builder.PrependBool(inked)
+    builder.PrependBool(rectangle)
     builder.PrependBool(rule)
     builder.PrependFloat32(y)
     builder.PrependFloat32(x)

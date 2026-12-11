@@ -30,8 +30,11 @@ transform of the node holds: the warp form, `ApplyMatrix`, is the way); under a 
 member with points and members of its own (its fade would carry them) and a family the
 view cannot stagger (a node that carries its members); for the pieces, a member that has
 points of its own and members too, and two families whose shapes do not zip (Manim
-raises `ValueError` there). Differences from Manim: the copy is made of the target as
-authored, where Manim copies it as it stands when the animation is built, so a target
+raises `ValueError` there); and, at the author's line, a source or target whose box Python
+cannot read (a surface's, which the build makes; a laid-out one's where the measure does
+not answer the layout), naming a fade of each by a shift given as numbers. Differences
+from Manim: the copy is made of the target as authored, where Manim copies it as it
+stands when the animation is built, so a target
 moved by an animation before this one is refused. The clean-up's `scene.add(target)`
 brings a target of the scene's own to the top (`places_at_end`), and one drawn inside an
 owner off screen until then comes on with its owner, as its frame, at the top. Open (V3's
@@ -125,7 +128,7 @@ class FadeTransform(ManimAnimation):
             else:
                 g.chain = g.handle.animate()
             g.chain.site = self.site
-            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            self._fit(g)
             if not self.lag_ratio:
                 g.fading = [(n, g.index) for n in family_nodes_outermost(g.handle)]
                 continue
@@ -143,6 +146,49 @@ class FadeTransform(ManimAnimation):
                         "one: fade without a lag, or give it no points of its own")
             g.fading = [(m.node, g.index + i) for i, m in enumerate(members)]
         return ghosts, count
+
+    def _fit(self, g: _Ghost) -> None:
+        """Records `g`'s handle moving onto its partner's box (Manim's `replace`). Where that
+        read fails for a box the build makes, refused at the author's line, naming a fade by
+        a shift given as numbers: a surface's, or a laid-out one's the run's measure does
+        not answer (another failure, the layout's own reason, is raised as it is)."""
+        try:
+            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+        except TypeError as e:
+            raise self._unread(g, e) from e
+
+    def _unread(self, g: _Ghost, e: TypeError) -> Exception:
+        """The refusal for `e`, raised reading `g`'s boxes, by where it was raised; `e`
+        itself where it is not a box the build makes."""
+        from palladion.animation._warp import NO_GEOMETRY
+        from palladion.ir.diagnostics import DiagnosticError
+        from palladion.layout import measure
+        from palladion.mobject.handle import Mobject
+
+        tb = e.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        code, what = tb.tb_frame.f_code, type(self).__name__
+        form = ("fade out the source and in the target by a shift given as numbers instead: "
+                "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's "
+                "place to the target's")
+        failed = tb.tb_frame.f_locals  # the read that failed names what it read
+        if code is Mobject._point_groups.__code__:  # a node whose extent is the build's (a surface)
+            built = failed.get("self")
+            name = f"{built!r} is a {built.node.type_name} node" if built is not None else "a subject is a node"
+            why = f"{name}, whose geometry and box the build makes"
+        elif code is measure._ask.__code__:  # the provider does not answer the layout of `root`
+            laid = failed.get("root")
+            name = "the subject" if laid is None else repr(laid)
+            why = (f"{name} has its box where a layout puts it, which the build solves and this run's measure does "
+                   "not answer")
+            if isinstance(self, FadeTransformPieces):
+                why += (", and where a measure answers the layout, the pieces would still stretch each item, which a "
+                        "laid-out item takes only as a translation")
+        else:  # another reason (the layout's own, with its form): as it was raised
+            return e
+        return DiagnosticError(NO_GEOMETRY, f"{what}: {why}, so the fade cannot fit one box onto the other; {form}.",
+                               *self.site)
 
     # -- presence (AD5) --------------------------------------------------------------
     def _copies(self) -> list:
@@ -340,7 +386,7 @@ class FadeTransformPieces(FadeTransform):
         for g in ghosts:
             g.chain = g.handle.animate()
             g.chain.site = self.site
-            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            self._fit(g)
             g.fading = [(g.handle.node, g.index)]
         return ghosts, self._count(ghosts)
 

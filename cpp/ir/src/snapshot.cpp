@@ -179,6 +179,7 @@ struct Checker {
                {S::Geometry2D::PathGeometry, S::Geometry2D::InlinePath}))
       if (const S::PathGeometry* g = d.geometry_as_PathGeometry()) present(path(".geometry")(".path"), g->path());
     if (present(path(".transform"), d.transform())) finite(path(".transform"), d.transform()->m()->data(), 6);
+    if (d.scene_map()) finite(path(".scene_map"), d.scene_map()->m()->data(), 6);
     one_of(path(".fill_rule"), d.fill_rule(), {S::FillRule::NonZero, S::FillRule::EvenOdd});
     if (member(path(".paint"), d.paint_type(), d.paint(), {S::Paint2D::SolidPaint}))
       present(path(".paint")(".color"), d.paint_as_SolidPaint()->color());
@@ -274,6 +275,11 @@ struct Checker {
         matrices(card(".plane"), t.cards()->Get(i)->plane());
         domain(card(".domain"), t.cards()->Get(i)->domain());
         draws2d(card(".draws"), t.cards()->Get(i)->draws());
+        // A card's draw has `transform` as its map to scene units (snapshot.fbs Draw2D.scene_map).
+        if (const auto* v = t.cards()->Get(i)->draws())
+          for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k)
+            if (v->Get(k)->scene_map())
+              fail(card(".draws")[k](".scene_map"), "present on a card's draw; only an overlay draw carries one");
       }
   }
 

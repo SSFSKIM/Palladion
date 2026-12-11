@@ -119,6 +119,15 @@ def wire(scene) -> bytes:
         _STAND_INS.reset(token)
 
 
+def _placed_at(parent, index: int, item):
+    """Where `item` was placed as item `index` of `parent`: the line of the group that holds it,
+    or of the `.add()` that added it; the item's own for the root."""
+    if parent is None:
+        return item.site
+    site_of = getattr(parent, "_site_of", None)
+    return site_of(index) if site_of is not None else parent.site
+
+
 def _current(cur):
     """`begin(current)` of a clip that starts from the property's current value."""
     return cur
@@ -198,6 +207,10 @@ class Compiler(PresenceMixin):
         stand = played(item)
         for x in (item, stand) if stand is not item else (item,):
             if id(x) in self.places:
+                placed_twice = getattr(x, "placed_twice", None)  # a generated video: its own diagnostic
+                if placed_twice is not None:
+                    first = self.places[id(x)]
+                    raise placed_twice(_placed_at(first.parent, first.index, x), _placed_at(parent, index, x))
                 raise ValueError(f"a {type(x).__name__} appears twice in the timeline: write a second animation "
                                  "for the second time")
             self.places[id(x)] = _Place(parent, index)
@@ -251,6 +264,7 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            self._check_conditioning()
             self.trackers()
             return
         owners.refuse(self)  # the one place the compile reads the owners' table
@@ -278,11 +292,13 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._write_generated()
         self.emit_leaves()
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -981,6 +997,21 @@ class Compiler(PresenceMixin):
         for it in self.items:
             if isinstance(it, Animation):
                 getattr(it, name)(self)
+
+    def _check_conditioning(self) -> None:
+        """The scene's generated requests' conditioning frames against the timeline (anchors
+        placed, frames on the grid, no ring the structure proves): `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import check_conditioning
+
+            check_conditioning(self)
+
+    def _write_generated(self) -> None:
+        """The placed generated videos' records, in declaration order: `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import write_records
+
+            write_records(self)
 
     def before(self, a: Item, b: Item) -> bool:
         """Whether `a` is proved to end no later than `b` starts by the timeline's structure

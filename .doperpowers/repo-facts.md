@@ -73,6 +73,12 @@ requirements and never relaxes a plan.
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
+    `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
+  - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
+    by name, with every thread's stack (`cpp/daemon/core/tests/py/daemon_test_bound.py`).
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
   `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
   only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
@@ -86,9 +92,15 @@ requirements and never relaxes a plan.
   first build on a host is therefore cold.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
-    build/<preset>`, which fails if any recorded dependency lies in another checkout, or if
+    build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
+    install the build was configured against, the toolchain and the platform SDK (another
+    checkout's file, or a header from `/usr/local` or Homebrew), naming the object; or if
     `CMakeCache.txt` names a program the install provides (`python3`, `flatc`, ...) from
-    elsewhere. Remove such a build directory.
+    elsewhere. Remove a build directory that read another checkout. A file a build must read
+    from elsewhere is listed in that file's `OUTSIDE`, by path, with its objects and why.
+  - On macOS the toolchain names the SDK outright (`CMAKE_OSX_SYSROOT`): without it Apple
+    clang searches `/usr/local/include` ahead of the install's headers. `tools/env` clears
+    `CPATH` and the other include path variables.
   - Run that check on a build directory you suspect.
   - The toolchain resolves a program the install provides from the install, whatever `PATH`
     the configure runs under, and names the install's Python to `find_package(Python3)`.
@@ -103,13 +115,17 @@ requirements and never relaxes a plan.
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid, its command and any gate run that left
     it; `--no-sync` runs beside them.
-  - `palladion-cpu` (32 cores) is shared by every session's builds, so three rules hold there.
+  - `palladion-cpu` (32 cores) is shared by every session's builds, so four rules hold there.
     A build passes ninja a load limit: `tools/on` exports `PALLADION_BUILD_LOAD` there
     (`build_load`), so `cmake --build --preset <p> ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`
     (Cargo's own jobs do not follow it); without a limit a dozen builds at once each take ten
     times as long. One build or test run per checkout at a time: ninja does not lock a build
     directory, and a remote run outlives a local command that timed out or was stopped, so look
-    for processes under your checkout first and wait for them or stop them by pid. The rule
+    for processes under your checkout first and wait for them or stop them by pid. Keep at
+    least 50 GB free there: a gate run needs only `min_free_gb` (30) to start, but every lane's
+    hand builds share the disk and a cold release plus sanitize checkout is about 9.4 GB. So
+    read `df -h ~` there before a cold build, and below the floor first remove your own
+    checkouts of landed or dropped heads, by name. The rule
     against stopping processes or deleting files by a pattern holds here as on every machine
     (`CLAUDE.md`, Traps).
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
