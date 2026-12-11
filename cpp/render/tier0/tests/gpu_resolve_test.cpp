@@ -579,8 +579,9 @@ TEST_P(GpuResolveTest, ARefusedWordsUploadRunsNothingAndTheNextFrameIsClean) {
   const rhi::SubmitSerial s = dev->submit(enc);
   EXPECT_THROW(dev->wait(s), rhi::SubmissionFailed) << "the frame whose words were refused did not fail";
   EXPECT_EQ(dev->mapRead(ro), nullptr) << "what the failed frame copied was readable";
-  EXPECT_EQ(dev->errorCount(), 2u) << "the refusal and the failed submission";
-  EXPECT_EQ(naming("runs nothing"), 1u);
+  // The refusal, the failed submission, and mapRead's refusal of what it copied (which quotes the failure).
+  EXPECT_EQ(dev->errorCount(), 3u) << "the refusal, the failed submission and mapRead's refusal";
+  EXPECT_EQ(naming("runs nothing"), 2u);
   dev->destroy(ro);
 
   // Nothing of it ran: the slot's output is the earlier frame's.
@@ -604,7 +605,7 @@ TEST_P(GpuResolveTest, ARefusedWordsUploadRunsNothingAndTheNextFrameIsClean) {
   const Readback again = run(*dev, gpu, steps2);
   EXPECT_EQ(again.overlay, want.overlay);
   EXPECT_EQ(again.entity, want.entity);
-  EXPECT_EQ(dev->errorCount(), 2u) << "an error after the failed frame";
+  EXPECT_EQ(dev->errorCount(), 3u) << "an error after the failed frame";
   dev->destroy(staged);
 }
 

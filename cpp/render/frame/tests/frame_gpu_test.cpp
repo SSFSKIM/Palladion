@@ -1709,9 +1709,10 @@ TEST_P(FrameGpuTest, ARefusedMeshUploadSpendsItsRendererThoughTheCacheHoldsIt) {
     fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), options(1));
     EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "the frame whose uploads were refused";
     hook::failStagingAllocations(dev, 0);
-    ASSERT_EQ(naming("'tier1.mesh.vertices': the upload"), 1u) << "the mesh's upload was not the one refused";
-    EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "the next frame, which reads the cached mesh";
-    EXPECT_EQ(naming("'tier1.mesh.vertices': the upload"), 1u) << "the mesh was uploaded again: not the cached case";
+    const size_t meshes = naming("'tier1.mesh.vertices': the upload");  // the scene's meshes, each refused
+    ASSERT_GE(meshes, 1u) << "no mesh upload was refused";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "the next frame, which reads the cached meshes";
+    EXPECT_EQ(naming("'tier1.mesh.vertices': the upload"), meshes) << "a mesh was uploaded again: not the cached case";
   }
   fr::FrameRenderer fresh(dev, resolve(b.preset, dev.caps()), options(1));
   expect_same(fresh.read(fresh.render(input(b))), want, "a new renderer after the refusal");
