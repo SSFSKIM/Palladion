@@ -952,9 +952,10 @@ Closure always(bool u, bool v) {
 
 /// The seam's whole effect, word by word against the reference: at a step where neither range closes every word is
 /// the reference's; where one does, only the position words of its last column (row) differ, and each holds its
-/// source's bits ((0, y) for (gridU - 1, y), (x, 0) for (x, gridV - 1), (0, 0) for the corner when both close) unless
-/// it or its source is position-flagged, when it is the reference's. Normals, both derivatives, flags and indices are
-/// the reference's everywhere. The step's seam word says the same closure; the reference's seam words are unwritten.
+/// source's bits ((0, y) for (gridU - 1, y), (x, 0) for (x, gridV - 1), (0, 0) for the corner when both close), a
+/// position-flagged one too: within a closed range a destination and its source are flagged alike, and a flagged
+/// sample's finite coordinates are copied with the rest. Normals, both derivatives, flags and indices are the
+/// reference's everywhere. The step's seam word says the same closure; the reference's seam words are unwritten.
 void expect_weld(const Recorded& on, const Recorded& off, const Fixture& f, const Closure& closes) {
   ASSERT_EQ(on.w.size(), off.w.size()) << f.name;
   ASSERT_NE(on.o.cells, 0u) << f.name;
@@ -972,8 +973,9 @@ void expect_weld(const Recorded& on, const Recorded& off, const Fixture& f, cons
       const bool dest = (cu && x == g.u - 1) || (cv && y == g.v - 1);
       if (!dest) continue;
       const std::uint32_t src = ((cv && y == g.v - 1) ? 0 : y) * g.u + ((cu && x == g.u - 1) ? 0 : x);
-      const bool flagged = (off.flags(st, i) | off.flags(st, src)) & kabi::kFlagPosition;
-      const std::uint32_t* want = flagged ? off.p(st, i) : off.p(st, src);
+      EXPECT_EQ(off.flags(st, i) & kabi::kFlagPosition, off.flags(st, src) & kabi::kFlagPosition)
+          << f.name << " step " << st << " sample (" << x << ", " << y << "): a closed range's pair flagged on one side";
+      const std::uint32_t* want = off.p(st, src);
       for (int k = 0; k < 3; ++k) {
         allowed[on.o.draw_offset(st) / 4 + 6 * i + k] = 1;
         EXPECT_EQ(on.p(st, i)[k], want[k]) << f.name << " step " << st << " sample (" << x << ", " << y << ") coordinate " << k;

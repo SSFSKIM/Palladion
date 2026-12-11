@@ -32,7 +32,8 @@
 //                                        into the step's draw stream (the index stream)
 //   S = job[kJobOutS] + s:              the step's seam word (kSeam* bits), after I; it takes
 //                                        space only where there are cells, and
-//                                        job[kJobOutS] = kNoRegion where nothing is welded;
+//                                        job[kJobOutS] = kNoRegion where there is no seam
+//                                        word (kJobOutS, below);
 //                                        it is the pre-pass's own word: no reader of the
 //                                        streams reads it
 // Collapsed leaves (kJobLeafStride 0) are one step; otherwise there is one set per step,
@@ -63,23 +64,24 @@
 // end samples (0, y), (gridU - 1, y) coincides within the seam bound (a pair both
 // position-flagged counts as coinciding, one flagged as not), and some grid edge along u
 // at either end, beside a pair, has non-zero length (so a range collapsed to a point, as
-// a surface scaled to zero, does not close). Where it closes, sample (gridU - 1, y)'s
-// position is written with (0, y)'s bits unless it is position-flagged (within a closed
-// range a pair is flagged on both sides or on neither); v likewise
-// with rows. The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone
+// a surface scaled to zero, does not close). An edge with a position-flagged end counts
+// neither there nor in the bound's c. Where it closes, sample (gridU - 1, y)'s position is
+// written with (0, y)'s bits, a position-flagged one too (within a closed range a pair is
+// flagged on both sides or on neither, and neither side is drawn); v likewise with rows. The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone
 // closes, (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
 // derivatives, flags and the index stream stay each side's own, so a crease where a
 // range closes shades as it would without the weld. The decision is
 // carried by the step's seam word S: the evaluation pass's thread 0 of the step writes it 0,
 // one thread of the fix-up pass for each pair raises that pair's bits in it
 // with an atomic OR (kSeamOpenU or V where the pair does not coincide, kSeamExtentU or V
-// where an edge beside it has length), and the flags pass's thread at each last-column or
-// last-row sample reads it and copies its source's position into its own. The bound, for
-// each coordinate k:
+// where an edge beside it has length), and in the flags pass one thread for each last-column
+// and each last-row sample reads it and, where that sample's range closes, writes the
+// sample's position from its source's. The bound, for each coordinate k:
 //   |a_k - b_k| <= 2^-14 (n - 1) c + 2^-18 max(|a_k|, |b_k|),
 // n the samples along the range and c the longest grid edge (its largest coordinate
 // difference) along it at either end in
-// the pair's row and the rows beside it (a pole row takes its ring's). The first term
+// the pair's row and the rows beside it (a pole row takes its ring's). A pair whose c is
+// not finite does not coincide. The first term
 // allows for the f32 rounding of the end parameter as the expression carries it (half an
 // ulp of f32(2 pi) is 2^-25 of the closing curve's length), the second for f32 rounding
 // of a coordinate of that magnitude (a coordinate's own: a large one excuses no gap in
