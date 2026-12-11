@@ -323,6 +323,65 @@ bool single_arc(Touch t, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
   return ok;
 }
 
+// single_arc with a lane per segment (lanes i, i + 8, ... hold segment i; has: i < n): the same tests as single_arc,
+// each lane finding its successor, the counts by ballots and broadcasts (every lane index a constant)
+bool arc_lanes(int4 r, bool has, uint i, uint n, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
+  if (n < 2u) return true;
+  const uint lane = WaveGetLaneIndex();
+  uint nx = 15u;
+  bool ok = true;
+  [ForceUnroll] for (uint b = 0u; b < 8u; ++b) {
+    const int4 rb = WaveReadLaneAt(r, b);
+    if (has && b < n && b != i && rb.x == r.z && rb.y == r.w) {
+      if (nx != 15u) ok = false;  // two successors
+      nx = b;
+    }
+  }
+  uint npred = 0u;
+  [ForceUnroll] for (uint a = 0u; a < 8u; ++a) {
+    const uint na = WaveReadLaneAt(nx, a);
+    if (a < n && na == i) npred += 1u;
+  }
+  if (has && npred > 1u) ok = false;  // two predecessors
+  bool all_ok = WaveActiveAllTrue(ok || lane >= 8u);
+  const uint heads_m = WaveActiveBallot(lane < 8u && has && npred == 0u).x;
+  if (countbits(heads_m) != 1u) all_ok = false;  // none: closed; more: not one chain
+  if (all_ok) {  // the chain from its head covers every segment
+    const uint head = firstbithigh(heads_m);
+    uint cur = head, len = 0u;
+    [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+      if (k < n && cur != 15u) {
+        len += 1u;
+        uint c2 = 15u;
+        [ForceUnroll] for (uint a = 0u; a < 8u; ++a) {
+          const uint na = WaveReadLaneAt(nx, a);
+          if (a == cur) c2 = na;
+        }
+        cur = c2 == head ? 15u : c2;
+      }
+    }
+    if (len != n) all_ok = false;
+  }
+  // each link: the joint in the closed pixel, and no fold back
+  bool link_ok = true;
+  [ForceUnroll] for (uint b = 0u; b < 8u; ++b) {
+    const int4 rb = WaveReadLaneAt(r, b);
+    if (has && nx == b) {
+      Edge ea = edge_of(r), eb = edge_of(rb);
+      if (ea.ex < Xp0 || ea.ex > Xp1 || ea.ey < Yp0 || ea.ey > Yp1) link_ok = false;
+      int64_t ux = ea.ex - ea.sx, uy = ea.ey - ea.sy, vx = eb.ex - eb.sx, vy = eb.ey - eb.sy;
+      if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) link_ok = false;
+    }
+  }
+  if (!WaveActiveAllTrue(link_ok || lane >= 8u)) all_ok = false;
+  // weakly monotone in x or in y
+  const bool live = lane < 8u && has;
+  const bool xp = WaveActiveAllTrue(!live || r.z >= r.x), xn = WaveActiveAllTrue(!live || r.z <= r.x);
+  const bool yp = WaveActiveAllTrue(!live || r.w >= r.y), yn = WaveActiveAllTrue(!live || r.w <= r.y);
+  if (!(xp || xn || yp || yn)) all_ok = false;
+  return all_ok;
+}
+
 uint to_half(float f) {
   uint x = asuint(f);
   uint sign = (x >> 16) & 0x8000u, ax = x & 0x7FFFFFFFu;
@@ -693,7 +752,9 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           cov = c ? 65536u : 0u;
           bits = c ? 15u : 0u;
           M = c ? uint2(0xffffffffu, 0xffffffffu) : uint2(0u, 0u);
-        } else if (nt <= 8u && !complex && (knob & 16u) == 0u) {  // a simple pixel: one arc gets the analytic area
+        } else if (nt <= 8u && !complex && (knob & 16u) == 0u && (knob & 96u) == 0u) {  // to B2 (one arc: analytic)
+          need = true;
+        } else if (nt <= 8u && !complex && (knob & 16u) == 0u) {  // timing probe: the analytic test in this thread
           Touch tc;
           tc.n = nt;
           int64_t Kp = Wc;
@@ -799,6 +860,29 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           const bool listed = ntq <= 8u;
           const uint m = listed ? ntq : cnt;
           int64_t Kq = int64_t(sPt[2u * pp]) | (int64_t(sPt[2u * pp + 1u]) << 32);
+          if (listed && sCx[pp] == 0u && (knob & 16u) == 0u) {
+            // a simple pixel: the arc test and the analytic area with a lane per segment (lanes i, i + 8, i + 16,
+            // i + 24 hold segment i; for the 3D positions, lane 8 j + i is position j's term of segment i)
+            const uint i = lane & 7u, j = lane >> 3;
+            const bool has = i < ntq;
+            const int4 r = has ? raw_at(sBase[s] + sTL[pp * 8u + i]) : int4(0, 0, 0, 0);
+            const Edge e = edge_of(r);
+            const int64_t Kp = Kq - int64_t(WaveActiveSum(lane < 8u && has ? at_corner(e, X0, Y0) : 0));
+            if (arc_lanes(r, has, i, ntq, X0, Y0, X0 + 256, Y0 + 256)) {
+              const int a = lane < 8u && has ? int(corr_area(e, X0, Y0, Y0 + 256) + part(e, X0, Y0, X0 + 256, Y0 + 256)) : 0;
+              const int64_t A = Kp * 65536 + int64_t(WaveActiveSum(a));
+              const uint k = cU(C_POS + j);
+              const int t = has ? at_sample(e, X0, Y0, sSX[k], sSY[k]) : 0;
+              uint bq = 0u;
+              [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj)
+                if (cover(Kp + int64_t(WaveActiveSum(j == jj ? t : 0)), rule)) bq |= 1u << jj;
+              if (lane == 0u) {
+                sPt[2u * pp] = cov_of(A, rule);
+                sPt[2u * pp + 1u] = 0x100u | bq | (uint(A) & 0xFFFF0000u);
+              }
+              continue;
+            }
+          }
           int w0 = 0, w1 = 0;
           for (uint i = 0u; i < m; ++i) {
             Edge e = seg_at(sBase[s] + (listed ? sTL[pp * 8u + i] : i));
@@ -811,12 +895,26 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           if (lane == 0u) {
             sOrd[2u * pp] = b0;
             sOrd[2u * pp + 1u] = b1;
+            sPt[2u * pp + 1u] = 0u;
           }
         }
         GroupMemoryBarrierWithGroupSync();
       }
       PROF(pAcc[5] += pclk() - pq0;)
-      if (need) M = uint2(sOrd[2u * lid], sOrd[2u * lid + 1u]);
+      if (need) {
+        const uint fl = sPt[2u * lid + 1u];
+        if ((fl & 0x100u) != 0u) {  // analytic
+          kind = 3u;
+          mask = false;
+          cov = sPt[2u * lid];
+          bits = fl & 15u;
+          dbgA = int64_t(fl & 0xFFFF0000u);
+        } else {
+          kind = 4u;
+          mask = true;
+          M = uint2(sOrd[2u * lid], sOrd[2u * lid + 1u]);
+        }
+      }
       if (mask) {
         cov = popc2(M) * 1024u;
         bits = 0u;
