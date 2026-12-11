@@ -85,8 +85,9 @@ def build(script: Path, out: Path, env: dict, *flags: str) -> Path:
 
 def as_examples_runs_it(env: dict, scratch: Path) -> tuple[Path, dict]:
     """The example run as the `examples` gate job runs it (its line in examples/SUPPORTED, every
-    artifact), timed: its cost on this host. Its package is the one compared (a package does not
-    depend on the size it is drawn at), and its frame manifest names the device that drew it."""
+    artifact), timed on the warm daemon the twin's build started: its cost on this host. Its
+    package is the one compared (a package does not depend on the size it is drawn at), and its
+    frame manifest names the device that drew it."""
     script = ROOT / "examples/camera_pixels/scene.py"
     line = next(ln.split("#", 1)[0].split() for ln in (ROOT / "examples/SUPPORTED").read_text().splitlines()
                 if ln.split("#", 1)[0].split()[:1] == ["camera_pixels"])
@@ -161,11 +162,14 @@ def main() -> int:
     print(f"camera: scratch {scratch} ({a.renderer})", flush=True)
     ok = False
     try:
+        # The twin first: its build starts the daemon, so the example's timed run meets a warm one,
+        # as in the examples job, where every listed scene shares one daemon.
+        twin = build(HERE / "twin.py", scratch / "twin", env)
         if a.renderer == "gpu":
             camera, examples = as_examples_runs_it(env, scratch)
         else:  # no device: built only
             camera, examples = build(ROOT / "examples/camera_pixels/scene.py", scratch / "camera", env), None
-        packages = {"camera": camera, "twin": build(HERE / "twin.py", scratch / "twin", env)}
+        packages = {"camera": camera, "twin": twin}
         render = render_gpu if a.renderer == "gpu" else render_cpu
         frames = {}
         for side, package in packages.items():
