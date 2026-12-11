@@ -851,7 +851,7 @@ class Compiler(PresenceMixin):
                                "planned its holds; declare it from Animation._plan on, before the freeze")
         self.__dict__.setdefault("_stepped", set()).add((id(node), prop))
 
-    def live(self, node: Node, prop: str, item: Item) -> None:
+    def live(self, node: Node, prop: str | None, item: Item) -> None:
         """Declares that while `item` plays, `node.prop` stays live (AD7's live case: the
         animation's copies are live and an updater writes the property through its
         argument, so Manim shows the updater's value and not the animation's). `item`'s
@@ -861,9 +861,17 @@ class Compiler(PresenceMixin):
         updater emitter, only by declaration (the compile never infers it), from
         `Animation._plan` on and before the leaves' clips are written (a later call is an
         internal error); a declaration for an item that does not write the property
-        changes nothing but its suspension."""
+        changes nothing but its suspension.
+
+        With `prop` None, the declaration is the carrier's: the updaters `node` carries run
+        through `item` (its copies run them), so `item` is no suspension in
+        `suspension_spans(node, None)`, the split of a step that writes something else;
+        `released` and the freeze, which ask of a property, do not read it. A declaration
+        for a property says as much of the carrier (live copies run all its updaters), so
+        `suspension_spans(node, None)` drops that item too."""
         if self.__dict__.get("_leaves_emitting"):
-            raise RuntimeError(f"internal: {_name(node)}'s {prop} was declared live for {type(item).__name__} after "
+            what = "updaters" if prop is None else prop
+            raise RuntimeError(f"internal: {_name(node)}'s {what} was declared live for {type(item).__name__} after "
                                "the leaves' clips began to be written; declare it from Animation._plan on, before "
                                "emit_leaves")
         self.__dict__.setdefault("_live", set()).add((id(node), prop, id(item)))

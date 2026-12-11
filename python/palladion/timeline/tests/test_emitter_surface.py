@@ -120,6 +120,25 @@ def test_suspension_spans_drop_a_leaf_of_no_frames_and_one_declared_live() -> No
     assert got == [(first,), (second,)]  # live for another property: still a suspension of this one
     got, first, second = declared("opacity", None)
     assert got == [(second,)]  # the carrier's form: live for any of its properties
+    got, first, second = declared(None, None)
+    assert got == [(second,)]  # the carrier's own declaration: its updaters run through `first`
+    got, first, second = declared(None, "opacity")
+    assert got == [(first,), (second,)]  # which a property's split does not read
+
+
+def test_a_carriers_live_leaf_leaves_its_cluster_before_the_clustering() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    live, frozen = Fade(a), Fade(a, run_time=2)  # one Parallel's: unordered, starting together
+    decl = _Asks(b, "_plan", lambda c: c.live(a.node, None, live))
+    probe = _Asks(b, "_check", lambda c: (c.suspension_spans(a.node, None), c.suspension_spans(a.node, "opacity"),
+                                          next(iv for x, iv in c.leaves if x is frozen)))
+    s.timeline = TL.Sequential(decl, TL.Parallel(live, frozen), probe)
+    s.to_wire()
+    carrier, own, its_own = probe.got
+    assert [i for i, _ in carrier] == [(frozen,)] and carrier[0][1] is its_own  # alone, over its own interval
+    assert [i for i, _ in own] == [(live, frozen)]  # the property's split keeps the shared cluster
 
 
 def test_suspension_spans_before_live_is_closed_is_an_internal_error() -> None:
