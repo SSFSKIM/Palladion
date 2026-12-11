@@ -32,19 +32,42 @@ void pwave(uint slot, uint v) {
 #endif
 static const uint kFixedOne = 1u << 24;
 
-groupshared uint sKey[G2_MAX_ENT];   // entry i: its draw
-groupshared uint sPt[G2_MAX_ENT];    // entry i: its path tile
-groupshared uint sOrd[G2_MAX_ENT];   // sorted position s: entry
-groupshared uint sDraw[G2_MAX_ENT];  // sorted position s: draw
-groupshared uint sCnt[G2_MAX_ENT];   // segments (0: solid)
-groupshared uint sBase[G2_MAX_ENT];  // first segment slot
-groupshared int sK[G2_MAX_ENT];      // the backdrop, then K
+// G2_LITE (a variant measuring threadgroup memory on Metal): 128 entries a tile, the queue in its own arrays, and no
+// per-pixel segment lists (phase B2 finds a pixel's segments by a subgroup scan of the entry's): about 16 KB instead
+// of 31 KB. The same function; a tile beyond 128 entries fails the frame.
+#ifndef G2_LITE
+#define G2_LITE 0
+#endif
+#if G2_LITE
+#define FINE_ENT 128
+#else
+#define FINE_ENT G2_MAX_ENT
+#endif
+groupshared uint sKey[FINE_ENT];   // entry i: its draw
+groupshared uint sPt[FINE_ENT];    // entry i: its path tile
+groupshared uint sOrd[FINE_ENT];   // sorted position s: entry
+groupshared uint sDraw[FINE_ENT];  // sorted position s: draw
+groupshared uint sCnt[FINE_ENT];   // segments (0: solid)
+groupshared uint sBase[FINE_ENT];  // first segment slot
+groupshared int sK[FINE_ENT];      // the backdrop, then K
 groupshared uint sCut;
 groupshared uint sHash[4];
-groupshared uint sSegPre[G2_MAX_ENT + 1];  // segments of the sorted entries before s, from the cut (edged only)
+groupshared uint sSegPre[FINE_ENT + 1];  // segments of the sorted entries before s, from the cut (edged only)
 groupshared int sDelta[2][256];            // per (pixel row, column): winding deltas at the pixel corners (two buffers)
 groupshared uint sTN[2][256];              // per pixel: segments of the current entry meeting it
+#if G2_LITE
+groupshared uint sQI[256];   // the queue: pixels
+groupshared uint sQW[512];   // per pixel: corner winding (two words), then the analytic result
+groupshared uint sQM[512];   // per pixel: the sample mask
+#define QI sQI
+#define QW sQW
+#define QM sQM
+#else
 groupshared uint sTL[256 * 8];             // per pixel: the first 8 of them (segment index in the entry)
+#define QI sKey  // dead after the sort: the queue's arrays
+#define QW sPt
+#define QM sOrd
+#endif
 groupshared int sKacc[2];                  // the current entry's K less its backdrop
 groupshared uint sFirst[256];              // per pixel: the first edged entry meeting it (~0: none)
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
@@ -217,12 +240,12 @@ int64_t part(Edge e, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
   if (e.dir == 0) return 0;
   int64_t ya = max(e.yt, Yp0), yb = min(e.yt + e.dy, Yp1);
   if (ya >= yb) return 0;
-  int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
+  int64_t na = mul32(e.xt, e.dy) + mul32(ya - e.yt, e.dx), nb = mul32(e.xt, e.dy) + mul32(yb - e.yt, e.dx);
   int64_t lo = min(na, nb), hi = max(na, nb);
   int64_t p;
-  if (hi <= Xp0 * e.dy) {
+  if (hi <= mul32(Xp0, e.dy)) {
     p = (yb - ya) * 256;
-  } else if (lo >= Xp1 * e.dy) {
+  } else if (lo >= mul32(Xp1, e.dy)) {
     p = 0;
   } else {
     // every integer here is below 2^24 in magnitude (the grid's band), so the conversions through int32 are exact
@@ -304,7 +327,7 @@ bool arc_lanes(int4 r, bool has, uint i, uint n, int64_t Xp0, int64_t Yp0, int64
     Edge ea = edge_of(r), eb = edge_of(rb);
     if (ea.ex < Xp0 || ea.ex > Xp1 || ea.ey < Yp0 || ea.ey > Yp1) link_ok = false;
     int64_t ux = ea.ex - ea.sx, uy = ea.ey - ea.sy, vx = eb.ex - eb.sx, vy = eb.ey - eb.sy;
-    if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) link_ok = false;
+    if (mul32(ux, vy) - mul32(uy, vx) == 0 && mul32(ux, vx) + mul32(uy, vy) < 0) link_ok = false;
   }
   if (!WaveActiveAllTrue(link_ok || lane >= 8u)) all_ok = false;
   // weakly monotone in x or in y
@@ -355,7 +378,7 @@ void visit_row(Edge e, int64_t L, int64_t top, int py, uint mode, uint id, uint 
   const int c1 = min(int(floor((fh - float(L)) * 0.00390625f)) + 1, 15);
   for (int c = c0; c <= c1; ++c) {
     const int64_t X0 = L + int64_t(c) * 256;
-    if (lo > (X0 + 256) * den || hi < X0 * den) continue;
+    if (lo > mul32(X0 + 256, den) || hi < mul32(X0, den)) continue;
     const uint pp = uint(py) * 16u + uint(c);
     if (mode == 0u) {
       uint old;
@@ -364,7 +387,9 @@ void visit_row(Edge e, int64_t L, int64_t top, int py, uint mode, uint id, uint 
     } else {
       uint slot;
       InterlockedAdd(sTN[buf][pp], 1u, slot);
+#if !G2_LITE
       if (slot < 8u) sTL[pp * 8u + slot] = id;
+#endif
     }
   }
 }
@@ -446,7 +471,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   sTN[0][lid] = 0u;
   sTN[1][lid] = 0u;
   if (lid < 2u) sKacc[lid] = 0;
-  if (n > uint(G2_MAX_ENT)) {  // beyond the stage's capacity: keep the path tiles clean, report, write nothing
+  if (n > uint(FINE_ENT)) {  // beyond the stage's capacity: keep the path tiles clean, report, write nothing
     for (uint i = lid; i < n && i < regCap(R_ENT); i += 256u) {
       uint pt = gWork[at(R_ENT, G2_ENT_WORDS, base + i, 1u)];
       gWork[at(R_PT, G2_PT_WORDS, pt, 0u)] = 0u;
@@ -668,9 +693,9 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         if (need) {  // into the queue, with its corner winding
           uint q;
           InterlockedAdd(sQN, 1u, q);
-          sKey[q] = lid;
-          sPt[2u * lid] = uint(Wc);
-          sPt[2u * lid + 1u] = uint(Wc >> 32);
+          QI[q] = lid;
+          QW[2u * lid] = uint(Wc);
+          QW[2u * lid + 1u] = uint(Wc >> 32);
         }
 #if G2_PROFILE
         {  // per pixel form: uniform, analytic, mask (simple), mask (complex, listed), more than 8
@@ -692,18 +717,37 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         const uint lane = WaveGetLaneIndex(), wv = lid >> 5;
         const int sx0 = sSX[lane], sy0 = sSY[lane], sx1 = sSX[lane + 32u], sy1 = sSY[lane + 32u];
         for (uint q = wv; q < nq && q < 256u; q += 8u) {
-          const uint pp = sKey[q];
+          const uint pp = QI[q];
           const int64_t X0 = L + int64_t(pp & 15u) * 256, Y0 = top + int64_t(pp >> 4) * 256;
           const uint ntq = sTN[buf][pp];
           const bool listed = ntq <= 8u;
           const uint m = listed ? ntq : cnt;
-          int64_t Kq = int64_t(sPt[2u * pp]) | (int64_t(sPt[2u * pp + 1u]) << 32);
+          int64_t Kq = int64_t(QW[2u * pp]) | (int64_t(QW[2u * pp + 1u]) << 32);
           if (listed && sCx[pp] == 0u) {
             // a simple pixel: the arc test and the analytic area with a lane per segment (lanes i, i + 8, i + 16,
             // i + 24 hold segment i; for the 3D positions, lane 8 j + i is position j's term of segment i)
             const uint i = lane & 7u, j = lane >> 3;
             const bool has = i < ntq;
+#if G2_LITE
+            int4 r = int4(0, 0, 0, 0);
+            {  // the segments meeting the pixel, in entry order: hit k to lanes k, k + 8, ...
+              uint rank = 0u;
+              for (uint j0 = 0u; j0 < cnt; j0 += 32u) {
+                const uint jl = j0 + lane;
+                const int4 rl = jl < cnt ? raw_at(sBase[s] + jl) : int4(0, 0, 0, 0);
+                uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + 256, Y0, Y0 + 256)).x;
+                for (uint b = 0u; b < 32u && hit != 0u; ++b) {
+                  const uint l = firstbitlow(hit);
+                  hit &= hit - 1u;
+                  const int4 g = WaveReadLaneAt(rl, l);
+                  if (i == rank) r = g;
+                  rank += 1u;
+                }
+              }
+            }
+#else
             const int4 r = has ? raw_at(sBase[s] + sTL[pp * 8u + i]) : int4(0, 0, 0, 0);
+#endif
             const Edge e = edge_of(r);
             const int64_t Kp = Kq - int64_t(WaveActiveSum(lane < 8u && has ? at_corner(e, X0, Y0) : 0));
             if (arc_lanes(r, has, i, ntq, X0, Y0, X0 + 256, Y0 + 256)) {
@@ -715,25 +759,29 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
               [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj)
                 if (cover(Kp + int64_t(WaveActiveSum(j == jj ? t : 0)), rule)) bq |= 1u << jj;
               if (lane == 0u) {
-                sPt[2u * pp] = cov_of(A, rule);
-                sPt[2u * pp + 1u] = 0x100u | bq | (uint(A) & 0xFFFF0000u);
+                QW[2u * pp] = cov_of(A, rule);
+                QW[2u * pp + 1u] = 0x100u | bq | (uint(A) & 0xFFFF0000u);
               }
               continue;
             }
           }
           int w0 = 0, w1 = 0;
-          if (listed) {
+          if (listed && !G2_LITE) {
             for (uint i = 0u; i < m; ++i) {
+#if !G2_LITE
               Edge e = seg_at(sBase[s] + sTL[pp * 8u + i]);
+#else
+              Edge e = seg_at(sBase[s]);
+#endif
               Kq -= at_corner(e, X0, Y0);
               w0 += at_sample(e, X0, Y0, sx0, sy0);
               w1 += at_sample(e, X0, Y0, sx1, sy1);
             }
-          } else {  // more than 8: 32 segments a step, one a lane, tested; those meeting the pixel taken in turn
-            for (uint j0 = 0u; j0 < m; j0 += 32u) {
+          } else {  // more than 8 (or no lists): 32 segments a step, one a lane, tested; those meeting the pixel in turn
+            for (uint j0 = 0u; j0 < cnt; j0 += 32u) {
               const uint jl = j0 + lane;
-              const int4 rl = jl < m ? raw_at(sBase[s] + jl) : int4(0, 0, 0, 0);
-              uint hit = WaveActiveBallot(jl < m && meets(edge_of(rl), X0, X0 + 256, Y0, Y0 + 256)).x;
+              const int4 rl = jl < cnt ? raw_at(sBase[s] + jl) : int4(0, 0, 0, 0);
+              uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + 256, Y0, Y0 + 256)).x;
               for (uint b = 0u; b < 32u && hit != 0u; ++b) {
                 const uint l = firstbitlow(hit);
                 hit &= hit - 1u;
@@ -746,26 +794,26 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
           }
           const uint b0 = WaveActiveBallot(cover(Kq + w0, rule)).x, b1 = WaveActiveBallot(cover(Kq + w1, rule)).x;
           if (lane == 0u) {
-            sOrd[2u * pp] = b0;
-            sOrd[2u * pp + 1u] = b1;
-            sPt[2u * pp + 1u] = 0u;
+            QM[2u * pp] = b0;
+            QM[2u * pp + 1u] = b1;
+            QW[2u * pp + 1u] = 0u;
           }
         }
         GroupMemoryBarrierWithGroupSync();
       }
       PROF(pAcc[5] += pclk() - pq0;)
       if (need) {
-        const uint fl = sPt[2u * lid + 1u];
+        const uint fl = QW[2u * lid + 1u];
         if ((fl & 0x100u) != 0u) {  // analytic
           kind = 3u;
           mask = false;
-          cov = sPt[2u * lid];
+          cov = QW[2u * lid];
           bits = fl & 15u;
           dbgA = int64_t(fl & 0xFFFF0000u);
         } else {
           kind = 4u;
           mask = true;
-          M = uint2(sOrd[2u * lid], sOrd[2u * lid + 1u]);
+          M = uint2(QM[2u * lid], QM[2u * lid + 1u]);
         }
       }
       if (mask) {

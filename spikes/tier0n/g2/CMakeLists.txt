@@ -15,7 +15,11 @@ tier0n_kernels(tier0n_g2_kernels
 tier0n_kernels(tier0n_g2_prof SOURCES shaders/g2_fine.slang
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/spikes/tier0n/gpu/src"
   DEFINES G2_PROFILE=1 SUFFIX _prof)
-pld_library(tier0n_g2 SOURCES src/g2.cpp DEPS tier0n_g2_kernels tier0n_g2_prof tier0n_judge PUBLIC_DEPS tier0n_gpu pld_render_tier0)
+# the fine kernel in about half the threadgroup memory (`--fine lite`; the same function, 128 entries a tile)
+tier0n_kernels(tier0n_g2_lite SOURCES shaders/g2_fine.slang
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/spikes/tier0n/gpu/src"
+  DEFINES G2_LITE=1 SUFFIX _lite METAL)
+pld_library(tier0n_g2 SOURCES src/g2.cpp DEPS tier0n_g2_kernels tier0n_g2_prof tier0n_g2_lite tier0n_judge PUBLIC_DEPS tier0n_gpu pld_render_tier0)
 target_include_directories(tier0n_g2 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 add_executable(tier0n-g2 src/main.cpp)
 target_compile_options(tier0n-g2 PRIVATE -Wall -Wextra)

@@ -211,12 +211,12 @@ struct Bin {
     const int64_t ymin = e.yt, ymax = e.yt + e.dy;
     const int TY = cI(C_TY), TX = cI(C_TX);
     const int rlast = ty0 + bh - 1, clast = tx0 + bw - 1;
-    int r0 = int(max(fdiv(ymin, kTG), int64_t(ty0))), r1 = int(min(fdiv(ymax, kTG), int64_t(rlast)));
+    int r0 = int(max(ymin >> 12, int64_t(ty0))), r1 = int(min(ymax >> 12, int64_t(rlast)));  // floor(y / 4096)
     for (int r = r0; r <= r1 && r < TY; ++r) {
       int64_t lo, hi, den;
       if (!x_in_band(e, int64_t(r) * kTG, int64_t(r + 1) * kTG, lo, hi, den)) continue;
-      int c0 = int(max(fdiv(lo, den * kTG), int64_t(tx0)));
-      int c1 = int(min(fdiv(hi, den * kTG), int64_t(clast)));
+      int c0 = int(max(floor_tiles(lo, den), int64_t(tx0)));
+      int c1 = int(min(floor_tiles(hi, den), int64_t(clast)));
       for (int c = c0; c <= c1 && c < TX; ++c) {
         if (mode == kModeCount) {
           InterlockedAdd(gWork[pt_word(r, c, 0u)], 1u);
@@ -237,12 +237,12 @@ struct Bin {
       }
     }
     if (mode != kModeCount || e.dy <= 0) return;
-    int q0 = int(max(fdiv(ymin + kTG - 1, kTG), int64_t(ty0)));
-    int q1 = int(min(fdiv(ymax - 1, kTG), int64_t(rlast)));
+    int q0 = int(max((ymin + kTG - 1) >> 12, int64_t(ty0)));
+    int q1 = int(min((ymax - 1) >> 12, int64_t(rlast)));
     for (int r = q0; r <= q1 && r < TY; ++r) {
       int64_t top = int64_t(r) * kTG;
-      int64_t Q = e.xt * e.dy + (top - e.yt) * e.dx;
-      int64_t t = fdiv(Q, e.dy * kTG) + 1;
+      int64_t Q = mul32(e.xt, e.dy) + mul32(top - e.yt, e.dx);
+      int64_t t = floor_tiles(Q, e.dy) + 1;
       if (t < int64_t(tx0)) t = int64_t(tx0);
       if (t > int64_t(clast)) continue;
       InterlockedAdd(gWork[pt_word(r, int(t), 1u)], uint(e.dir));
