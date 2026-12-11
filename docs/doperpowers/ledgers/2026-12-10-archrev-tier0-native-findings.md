@@ -472,3 +472,34 @@ three (W-math 0.96 / 1.43 against 0.79 / 1.24 ms) and heavy frames level (9.01 /
 12.86); the comparison above is within one commit. Another checkout's build ran on the L4's CPU from 15:25:30Z (load
 7-16): the rows above ran before it; the later fp64 rows' GPU times match their unloaded counterparts within 1-2% and
 their CPU columns are inflated.
+
+**The opponent, in throughput terms** (spike B's harness, timed 2026-12-11, `spike/gpu-layer` at c516caa7f, its
+findings 5.5: a worker per core, each frame's strips built on one thread, the resolve fused into the output, frames
+bit-identical to production's; steady frames per second, strip core-ms a frame per worker at full worker count, GPU
+ms a frame):
+
+| machine | workload | fps (production's builder / C0+) | core-ms a frame | GPU ms (busy) | G2 wins below (GPU ms a frame) |
+|---|---|---|---|---|---|
+| L4 (28 cores) | W-illus-flat 1080p | 131 / 150 | 208 / 184 | 1.1 (11%) | 6.7 |
+| L4 | W-illus-flat 4K | 77 / 85 | 357 / 320 | 3.4 (20%) | 11.8 |
+| L4 | S-60k 1080p | 97 / 100 | 274 / 269 | 1.0 | 10 |
+| L4 | W-math 1080p / 4K | 2,237 / 649 (RGBA8, GPU-bound) | | 0.38 / 1.44 (84% at 1080p) | 0.38 / 1.44 |
+| mini (6+4 cores) | W-illus-flat 1080p | 56 / 68 | 165 / 144 | 10.2-10.7 (51-62%) | about 14 |
+| mini | W-illus-flat 4K | 32 / 36 | 280 / 250 | 26 (75-80%) | about 27 |
+| mini | S-60k 1080p | 44 / 45 | 210 | 10.9 | about 22 |
+| mini | W-math 1080p / 4K | 3,084 / 967 | | 0.28 / 0.97 | 0.28 / 0.97 |
+
+On heavy frames the CPU path is bound by its cores and G2 is not; on mathematics frames the CPU path is GPU-bound, so
+G2 wins only if its whole frame costs less GPU than the fused resolve. On the mini spike B's fused resolve is
+production's at width 64; with `cs8b` (4.1 / 10.5 ms) the CPU path's GPU side would shrink and its frame stay
+CPU-bound.
+
+**G2, first battery** [untimed; L4, a52952eed, 15:56-15:58Z, load 0.2-4.1, no foreign GPU process]: GPU output equal
+to G2's CPU model byte for byte (RGBA8 and `b_s`) on every frame checked (F-* all frames at 1080p and 4K, Z-*,
+S-60k, W-math every 4th, W-illus-flat every 6th, the `-paint` and `-move` files, tile reuse on); on the model FD15
+32/32, F-abut-white bleed 0, Z-V1 off 0, `b_s` identical to the FXP oracle. Six passes. GPU ms a frame, 1080p / 4K:
+empty 0.33 / 1.24, W-math 0.96 / 2.12, W-illus-flat 86.7 / 48.9, S-60k 31.1 / 42.4, of which the fine pass 0.30 /
+1.12, 0.53 / 1.29, 84.2 / 45.2, 26.8 / 37.4; CPU 0.017-2.7 core-ms a frame (100-700x below the one-core build).
+Every pass but fine is already small; fine walks every segment of its tile per pixel (W-illus-flat is slower at
+1080p than at 4K for that reason) with int64 sample tests and per-pixel local memory. Its rewrite (coverage scaled to
+the edges a pixel touches) is under way.
