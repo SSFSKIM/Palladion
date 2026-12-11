@@ -112,7 +112,8 @@ def emitting(monkeypatch, hooks):
 
 @pytest.fixture
 def entering(monkeypatch, emitting):
-    """A test's own answers of `on_lists`, by handle: `entering[h] = OnLists(...)`."""
+    """A test's own answers of `on_lists`, by handle: `entering[h] = OnLists(...)`, given
+    before the double's, or V3's read's where it exists."""
     from palladion.timeline import compile as K
 
     answers: dict = {}
@@ -123,6 +124,13 @@ def entering(monkeypatch, emitting):
         self.__dict__["_on_lists_answers"] = {id(h): v for h, v in answers.items()}
 
     monkeypatch.setattr(K.Compiler, "__init__", init)
+    read = getattr(K.Compiler, "on_lists", None)
+    if read is not None:
+        def on_lists(self, handle):
+            got = self.__dict__.get("_on_lists_answers", {}).get(id(handle))
+            return got if got is not None else read(self, handle)
+
+        monkeypatch.setattr(K.Compiler, "on_lists", on_lists)
     return answers
 
 
