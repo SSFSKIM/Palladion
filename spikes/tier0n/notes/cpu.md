@@ -124,6 +124,31 @@ roughly half to two thirds of the row pass on geometry frames, provided its key 
 build (a paint index shift from a draw appearing earlier in order changes every later row's commands, which an
 exact row cache counts as a change).
 
+## Per-row reuse (few shapes moving)
+
+`FastBuilder::build(..., draw_keys)` (through `ReusingBuilder::set_rows`, `classes --rows`, `identity --rows`) keeps
+each strip row's output under a key: the frame header (size, mode, wide-tile width, tolerance, sample pattern) and,
+for every listed item with segments bucketed in that row, its geometry key (path, device transform, rule) and paint
+index. A row whose key is unchanged is not rebuilt. An item whose geometry key is unchanged at the same draw index
+keeps its flattened, bucketed segments. A shows-bit change shifts later paint indices, so it changes the key of
+every row those items reach. A build that throws leaves nothing to reuse.
+
+Checks (untimed): every frame equal to a fresh production build (strips and the mirror's overlay) on
+W-illus-flat-move (1080p, 4K), S-60k-move, W-math-move, both -paint-zero fixtures and W-math as captured;
+`identity --rows` (in order, shuffled, repeated) 0 mismatches on W-illus-flat-move (1, 8, 28 threads), S-60k-move
+and W-math-move.
+
+What it keeps: on W-math-move about 122 of 270 rows are rebuilt and 6 items re-flattened. On W-illus-flat-move and
+S-60k-move a moved draw has segments in every 4-px row, so every row is rebuilt; only the unmoved items' flatten is
+skipped (untimed, palladion-cpu, 28 threads: W-illus-flat-move 1080p 8.1 to 6.8 ms, S-60k-move 11.0 to 9.9).
+The bound (`tier0n-cpu-frames rows`: units whose output equals the previous frame's, and the command + data words
+they hold): W-illus-flat-move 1080p rows 57% / 25% of work, wide tiles 89% / 73%, 4x4 tiles 96% / 87%; S-60k-move
+rows 0%, wide tiles 13% / 11%, 4x4 tiles 72% / 62%; W-math-move rows 55% / 40%, wide tiles 98% / 72%, 4x4 99.5% /
+76%. The rows whose output is unchanged while a moved item has segments there are presumably an edge sliding
+along itself (not confirmed). Keying the raw bucketed segments does not catch them, because make_pieces reads the
+whole segment's slope; a key on the pieces clipped to the row would close part of the gap (not built). The large
+remaining gain is tile-granular, where a key must also cover the winding a tile receives from its left (not built).
+
 ## Resolves that write the final output
 
 Production's resolve writes every pixel of every wide tile each frame (a tile without commands stores transparent
