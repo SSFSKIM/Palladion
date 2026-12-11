@@ -165,6 +165,8 @@ def main():
     ap.add_argument("--backend", default=None)
     ap.add_argument("--frames", default=None)
     ap.add_argument("--max-threads", type=int, default=os.cpu_count() or 8)
+    ap.add_argument("--matrix", choices=("pairwise", "extremes"), default="pairwise",
+                    help="extremes: only today's shape and the all-on shape (long inputs)")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -217,7 +219,7 @@ def main():
                           upload="copy", binding="groups", sync="derived"),
                      dict(threads=cores, pack=32, shuffle=True, serialize=False, wait="none", fused=True,
                           target="buffer-readback", upload="direct", binding="root", sync="derived")]
-            combos = pairwise(params, extra=extra)
+            combos = pairwise(params, extra=extra) if a.matrix == "pairwise" else [dict(e) for e in extra]
             bad = 0
             for k, c in enumerate(combos):
                 c = fit(c, max_slots)
