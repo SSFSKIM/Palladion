@@ -59,6 +59,7 @@
 #include <mach/mach_time.h>
 
 #include "../common.h"
+#include "../staging.h"
 #include "palladion/rhi/metal/native.h"
 #include "test_hooks.h"
 
@@ -126,7 +127,6 @@ void noteFeedbackDelay(std::chrono::steady_clock::duration d) {
 constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
-constexpr uint64_t kStagingChunk = 4ull << 20;
 // The device's timestamp heaps (the file's header comment), filled in turn, and the bounds writeTimestamp keeps
 // (Caps::maxTimestampsPerSubmission, Caps::maxTimestampsInFlight; why they are this low: rhi.h at writeTimestamp).
 // A heap is reused only once none of its entries is in flight, and a live heap after the current one means more
@@ -441,7 +441,8 @@ public:
     bool oracle() const { return sync == SyncMode::Oracle; }
     mutable std::mutex countersMutex;
     SyncCounters counters;
-    void tally(void (*fn)(SyncCounters&)) {
+    template <class F>
+    void tally(F&& fn) {
         std::lock_guard lock(countersMutex);
         fn(counters);
     }
@@ -603,14 +604,10 @@ public:
     };
     void addUpload(Upload, const Use&, SyncState&);
     std::vector<Upload> uploads;
-    struct Chunk {
-        id<MTLBuffer> buffer;
-        uint64_t used = 0;
-        SubmitSerial serial = 0;
-    };
-    std::vector<Chunk> chunks;
-    std::deque<Chunk> busyChunks;
-    std::vector<Chunk> freeChunks;
+    using StagingChunk = StagingPool<id<MTLBuffer>>::Chunk;
+    StagingPool<id<MTLBuffer>> staging;  // the upload staging pool (src/staging.h)
+    bool allocStaging(StagingChunk&, uint64_t request);
+    void releaseStaging(StagingChunk&);
 
     struct Garbage {
         SubmitSerial serial;
@@ -987,6 +984,7 @@ public:
         delete x;
     }
 
+    // Copies an upload into the staging pool: the chunk and offset, or nil (the upload is refused).
     std::pair<id<MTLBuffer>, uint64_t> stage(const void* data, uint64_t size);
     void writeBuffer(Buffer*, uint64_t, const void*, uint64_t) override;
     void writeTexture(Texture*, const void*, uint32_t) override;
@@ -1709,29 +1707,46 @@ ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
 // Uploads and submission
 // ---------------------------------------------------------------------------------------------------------------------
 
+bool MtlDev::allocStaging(StagingChunk& c, uint64_t request) {
+    if (stagingAllocationFails()) return false;  // testing::failStagingAllocations
+    if (c.size > device.maxBufferLength) c.size = request;  // the rounding, not the request, is over
+    if (c.size > device.maxBufferLength) return false;
+    id<MTLBuffer> b = [device newBufferWithLength:c.size options:MTLResourceStorageModeShared];
+    if (!b) return false;
+    b.label = @"rhi upload staging";
+    track(b);
+    c.native = b;
+    c.mapped = static_cast<uint8_t*>(b.contents);
+    c.bytes = b.allocatedSize;
+    tally([&](SyncCounters& k) { ++k.stagingChunks, k.stagingBytesHeld += c.bytes; });
+    return true;
+}
+
+void MtlDev::releaseStaging(StagingChunk& c) {
+    [residency removeAllocation:c.native];
+    residencyDirty = true;
+    c.native = nil;
+    tally([&](SyncCounters& k) { ++k.stagingChunksFreed, k.stagingBytesHeld -= c.bytes; });
+}
+
 std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size) {
     const uint64_t aligned = (size + 15) & ~uint64_t(15);
-    if (chunks.empty() || chunks.back().used + aligned > chunks.back().buffer.length) {
-        collect();
-        Chunk c;
-        auto it = std::find_if(freeChunks.begin(), freeChunks.end(), [&](const Chunk& f) { return f.buffer.length >= aligned; });
-        if (it != freeChunks.end()) {
-            c = *it;
-            freeChunks.erase(it);
-        } else {
-            c.buffer = [device newBufferWithLength:std::max(kStagingChunk, aligned) options:MTLResourceStorageModeShared];
-            c.buffer.label = @"rhi upload staging";
-            track(c.buffer);
-            tally([](SyncCounters& k) { ++k.stagingChunks; });
-        }
-        c.used = 0;
-        chunks.push_back(c);
-    }
-    Chunk& c = chunks.back();
-    const uint64_t offset = c.used;
-    std::memcpy(static_cast<uint8_t*>(c.buffer.contents) + offset, data, size);
-    c.used += aligned;
-    return {c.buffer, offset};
+    if (!staging.fits(aligned)) collect();
+    const auto slice = staging.take(
+        aligned,
+        [&](StagingChunk& c, uint64_t request, bool retry) {
+            // The chunks just released leave the residency set only when it is committed: commit it before trying
+            // again, so their memory can back the new chunk. Every chunk removed was read only by completed work.
+            if (retry && residencyDirty) {
+                [residency commit];
+                residencyDirty = false;
+            }
+            return allocStaging(c, request);
+        },
+        [&](StagingChunk& c) { releaseStaging(c); });
+    if (!slice.chunk) return {nil, 0};
+    std::memcpy(slice.chunk->mapped + slice.offset, data, size);
+    return {slice.chunk->native, slice.offset};
 }
 
 void MtlDev::addUpload(Upload u, const Use& use, SyncState& st) {
@@ -1759,8 +1774,13 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
         if (offset == 0 && size == b->desc.size) x->sync.writtenBy = x->sync.uploadedBy = x->sync.coveredFrom = 0;
         return;
     }
-    auto [staging, stagingOffset] = stage(data, size);
-    addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
+    auto [chunk, chunkOffset] = stage(data, size);
+    if (!chunk) {
+        errors.report("writeBuffer: buffer '%s': the upload of %llu bytes is refused, its staging memory not allocated",
+                      b->desc.label, (unsigned long long)size);
+        return;
+    }
+    addUpload({chunk, chunkOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
     if ((b->desc.usage & kBufReadback) && std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
         uploadReadbacks.push_back(b);
     if ((b->desc.usage & kBufReadback) && offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
@@ -1777,8 +1797,13 @@ void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
         return;
     }
     const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
-    auto [staging, stagingOffset] = stage(data, size);
-    addUpload({staging, stagingOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
+    auto [chunk, chunkOffset] = stage(data, size);
+    if (!chunk) {
+        errors.report("writeTexture: texture '%s': the upload of %llu bytes is refused, its staging memory not "
+                      "allocated", t->desc.label, (unsigned long long)size);
+        return;
+    }
+    addUpload({chunk, chunkOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
                t->desc.height, {}},
               uploadUse(t), x->sync);
 }
@@ -1917,11 +1942,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploadSync = {};
         cmds[count++] = uc;
         freeCommandBuffers.push_back(uc);
-        for (Chunk& c : chunks) {
-            c.serial = serial;
-            busyChunks.push_back(c);
-        }
-        chunks.clear();
+        staging.submitted(serial);
     }
     if (residencyDirty) {
         [residency commit];
@@ -2106,10 +2127,7 @@ void MtlDev::collect() {
         if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
         pending.pop_front();
     }
-    while (!busyChunks.empty() && busyChunks.front().serial <= done) {
-        freeChunks.push_back(busyChunks.front());
-        busyChunks.pop_front();
-    }
+    staging.collect(done, lastSerial, [&](StagingChunk& c) { releaseStaging(c); });
     while (!pendingRanges.empty() && pendingRanges.front().first <= done) {
         freeBindRange(pendingRanges.front().second.first, pendingRanges.front().second.second);
         pendingRanges.pop_front();
