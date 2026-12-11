@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""port_shaders: production's 2D shaders onto the GPU layer's binding, with their arithmetic untouched.
+
+  port_shaders.py --root <checkout> --out <dir>
+
+Reads shaders/tier0/tier0_resolve_common.slang and shaders/frame/composite_common.slang and writes:
+  t0_common.slang   the resolve with its ParameterBlock replaced by the layer's pushed block (the same field names, so
+                    every `gR.` expression is the production text), and its one store call routed to pglStore<E>,
+                    which each wrapper defines (Y5's store, production's own, renamed pglStoreY5; or the fused one);
+  c2d_common.slang  the composite with its ParameterBlock replaced the same way and its target store routed to
+                    pglWriteTarget (texture: production's expression; buffer: the same code packed as bytes);
+  c2d_funcs.slang   the composite's colour functions alone (OverlayRec, srgbEncode1/Decode1, srgbEncode/Decode,
+                    closeRun, writeFinal) and half16.slang's unpackHalf2, extracted verbatim, for the fused resolve
+                    (which cannot include half16.slang whole: its f2h clamps, unlike Tier 0's).
+  composite2d.slang production's composite_2d.slang over c2d_common.slang (one step, no entity buffer).
+Each replacement must match exactly once, so a production change that moves the text fails the build here instead of
+drifting silently.
+"""
+import argparse
+import re
+from pathlib import Path
+
+
+def once(text, old, new, what):
+    n = text.count(old)
+    if n != 1:
+        raise SystemExit(f"port_shaders: {what}: expected one match, found {n}")
+    return text.replace(old, new)
+
+
+def extract(text, signature_regex, what):
+    """The text of one top-level definition (from its signature to its matching closing brace)."""
+    m = re.search(signature_regex, text, re.M)
+    if not m:
+        raise SystemExit(f"port_shaders: {what}: not found")
+    i = text.index("{", m.end() - 1 if text[m.end() - 1] == "{" else m.end())
+    depth = 0
+    for j in range(i, len(text)):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                end = j + 1
+                if text[end:end + 1] == ";":
+                    end += 1
+                return text[m.start():end] + "\n"
+    raise SystemExit(f"port_shaders: {what}: unbalanced")
+
+
+RESOLVE_BLOCK = """struct Resolve {
+    ConstantBuffer<Uniforms> u;
+    StructuredBuffer<uint> words;  // tiles, commands, data and the two lists of every step
+    StructuredBuffer<Paint> paints;
+    RWStructuredBuffer<uint4> overlay;
+};
+ParameterBlock<Resolve> gR;"""
+
+RESOLVE_PUSHED = """// Spike B: the pushed block of the GPU layer replaces the ParameterBlock; the field names are production's.
+struct Resolve {
+    Uniforms u;          // the step's uniforms, inline (64 bytes)
+    uint* words;         // tiles, commands, data and the two lists of every step
+    Paint* paints;
+    uint4* overlay;      // Y5 (the resolve that stores it)
+    uint* entity;        // FD5's entity buffer (null when not written)
+    float4 background;   // the fused resolve: the backdrop, display-linear (composite_common's CompositeUniforms)
+#if PGL_TARGET_BUFFER
+    uint* target;        // the fused resolve: RGBA8 codes, row-major, one word a pixel
+#else
+    DescriptorHandle<WTexture2D<float4>> target;  // the fused resolve: rgba8unorm, sRGB-encoded
+#endif
+};
+[[vk::push_constant]] ConstantBuffer<Resolve> gR;"""
+
+COMPOSITE_BLOCK_RE = r"struct CompositeParams \{.*?\};\nParameterBlock<CompositeParams> gC;"
+
+COMPOSITE_PUSHED = """// Spike B: the pushed block of the GPU layer replaces the ParameterBlock; the field names are production's.
+struct CompositeParams {
+    CompositeUniforms u;
+    uint4* overlay;                        // Y5 records, every step (null when the overlay is empty)
+#if COMPOSITE_BACKDROP
+    float* viewTables;
+#endif
+#if PGL_TARGET_BUFFER
+    uint* target;                          // RGBA8 codes, row-major, one word a pixel
+#else
+    DescriptorHandle<WTexture2D<float4>> target;  // rgba8unorm, sRGB-encoded
+#endif
+#if COMPOSITE_STEP != COMPOSITE_ONE
+    float4* runOW;
+    float4* runS;
+    float4* frameOut;
+#endif
+#if COMPOSITE_ENTITY
+    uint* overlayEntity;
+    uint* entityOut;
+#endif
+};
+[[vk::push_constant]] ConstantBuffer<CompositeParams> gC;"""
+
+TARGET_STORE = "    gC.target.Store(p, float4(code / 255.0, 1.0));"
+TARGET_ROUTED = "    pglWriteTarget(p, code);"
+
+WRITE_TARGET = """// Spike B: where writeFinal's code goes. The texture form is production's expression; the buffer form stores the
+// same code as a byte, which is what an exact rgba8unorm store of code / 255 holds.
+#if PGL_TARGET_BUFFER
+void pglWriteTarget(int2 p, float3 code) {
+    uint3 q = uint3(code);
+    PGL_TARGET[uint(p.y) * PGL_WIDTH + uint(p.x)] = q.x | (q.y << 8) | (q.z << 16) | 0xFF000000u;
+}
+#else
+void pglWriteTarget(int2 p, float3 code) { PGL_TARGET.Store(p, float4(code / 255.0, 1.0)); }
+#endif
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    root, out = Path(a.root), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = (root / "shaders/tier0/tier0_resolve_common.slang").read_text()
+    t0 = once(t0, RESOLVE_BLOCK, RESOLVE_PUSHED, "the resolve's ParameterBlock")
+    t0 = once(t0, "void store<E : IEntitySink>(Site s, float4 c, Points p) {",
+              "void pglStoreY5<E : IEntitySink>(Site s, float4 c, Points p) {", "the resolve's store")
+    t0 = once(t0, "    store<E>(s, px.frag ? px.F.mean() : px.fc, px.P);",
+              "    pglStore<E>(s, px.frag ? px.F.mean() : px.fc, px.P);", "the resolve's store call")
+    (out / "t0_common.slang").write_text("// Generated by spikes/gpulayer/frame/port_shaders.py from shaders/tier0/"
+                                         "tier0_resolve_common.slang: do not edit.\n" + t0)
+
+    cc = (root / "shaders/frame/composite_common.slang").read_text()
+    cc = once(cc, '#include "../tier1/half16.slang"', '#include "half16.slang"', "the composite's half include")
+    m = list(re.finditer(COMPOSITE_BLOCK_RE, cc, re.S))
+    if len(m) != 1:
+        raise SystemExit(f"port_shaders: the composite's ParameterBlock: expected one match, found {len(m)}")
+    cc = cc[:m[0].start()] + COMPOSITE_PUSHED + cc[m[0].end():]
+    cc = once(cc, TARGET_STORE, TARGET_ROUTED, "the composite's target store")
+    # pglWriteTarget before writeFinal (Slang resolves forward references, but keep it readable).
+    cc = once(cc, "#if COMPOSITE_STEP != COMPOSITE_RUN\nvoid writeFinal",
+              "#define PGL_TARGET gC.target\n#define PGL_WIDTH gC.u.size.x\n" + WRITE_TARGET +
+              "#if COMPOSITE_STEP != COMPOSITE_RUN\nvoid writeFinal", "writeFinal")
+    (out / "c2d_common.slang").write_text("// Generated by spikes/gpulayer/frame/port_shaders.py from shaders/frame/"
+                                          "composite_common.slang: do not edit.\n" + cc)
+
+    src = (root / "shaders/frame/composite_common.slang").read_text()
+    parts = [
+        extract(src, r"^struct OverlayRec \{", "OverlayRec"),
+        extract(src, r"^float srgbEncode1\(float x\) \{", "srgbEncode1"),
+        extract(src, r"^float srgbDecode1\(float x\) \{", "srgbDecode1"),
+        extract(src, r"^float3 srgbEncode\(float3 v\) \{", "srgbEncode"),
+        extract(src, r"^float3 srgbDecode\(float3 v\) \{", "srgbDecode"),
+        extract(src, r"^float3 closeRun\(float4 ow, float4 s, OverlayRec ov\) \{", "closeRun"),
+        once(extract(src, r"^void writeFinal\(int2 p, float3 lin\) \{", "writeFinal"), TARGET_STORE, TARGET_ROUTED,
+             "writeFinal's store"),
+    ]
+    h16 = (root / "shaders/tier1/half16.slang").read_text()
+    parts.insert(0, "[ForceInline]\n" + extract(h16, r"^float2 unpackHalf2\(uint w\) \{", "unpackHalf2"))
+    funcs = ("// Generated by spikes/gpulayer/frame/port_shaders.py: the composite's colour functions, verbatim from\n"
+             "// shaders/frame/composite_common.slang, for the fused resolve (a frame with no 3D: COMPOSITE_BACKDROP 0).\n"
+             "#pragma once\n"
+             "// composite_common.slang's toneMap for COMPOSITE_BACKDROP 0 (closeRun never takes it: W' is 0).\n"
+             "float3 toneMap(float3 x) { return float3(0); }\n" + WRITE_TARGET + "\n".join(parts))
+    (out / "c2d_funcs.slang").write_text(funcs)
+
+    c2 = (root / "shaders/frame/composite_2d.slang").read_text()
+    c2 = once(c2, '#define COMPOSITE_BACKDROP 0\n#include "composite_common.slang"',
+              "#define COMPOSITE_STEP 0\n#define COMPOSITE_ENTITY 0\n#define COMPOSITE_BACKDROP 0\n"
+              '#include "c2d_common.slang"', "composite_2d's include")
+    (out / "composite2d.slang").write_text("// Generated by spikes/gpulayer/frame/port_shaders.py from shaders/frame/"
+                                           "composite_2d.slang (one step, no entity buffer): do not edit.\n" + c2)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,7 +9,7 @@ find_package(Threads REQUIRED)
 # defining palladion::gpu::shaders::<n>_spirv() and <n>_msl() to <target>.
 set(PGL_SHADERC "${CMAKE_CURRENT_SOURCE_DIR}/tools/pgl_shaderc.py")
 function(pgl_shader target src)
-  cmake_parse_arguments(A "" "NAME" "DEFS;SPIRV_EXTRA" ${ARGN})
+  cmake_parse_arguments(A "" "NAME" "DEFS;SPIRV_EXTRA;INCLUDES;DEPENDS" ${ARGN})
   get_filename_component(abs "${src}" ABSOLUTE)
   get_filename_component(stem "${src}" NAME_WE)
   if(NOT A_NAME)
@@ -25,18 +25,22 @@ function(pgl_shader target src)
     list(APPEND extra "--spirv-extra=${e}")
   endforeach()
   file(GLOB _incs "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.slang")
+  set(incs "")
+  foreach(i IN LISTS A_INCLUDES)
+    list(APPEND incs -I "${i}")
+  endforeach()
   add_custom_command(OUTPUT "${out}/${A_NAME}.gen.cpp"
     COMMAND "${PLD_PYTHON}" "${PGL_SHADERC}" --src "${abs}" --out-dir "${out}" --name "${A_NAME}"
             --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" -I "${CMAKE_SOURCE_DIR}/shaders/tier0"
-            -I "${CMAKE_SOURCE_DIR}/shaders/tier1" ${defs} ${extra}
-    DEPENDS "${abs}" "${PGL_SHADERC}" ${_incs}
+            -I "${CMAKE_SOURCE_DIR}/shaders/tier1" ${incs} ${defs} ${extra}
+    DEPENDS "${abs}" "${PGL_SHADERC}" ${_incs} ${A_DEPENDS}
     COMMENT "pgl_shaderc ${A_NAME}"
     VERBATIM)
   target_sources(${target} PRIVATE "${out}/${A_NAME}.gen.cpp")
 endfunction()
 
 # The layer: the shared derivation and helpers, and both backends (Vulkan everywhere, Metal on macOS).
-set(_pgl_sources src/common/common.cpp src/common/sync.cpp src/common/stream_ring.cpp src/common/template.cpp src/vulkan/device_vk.cpp)
+set(_pgl_sources src/common/common.cpp src/common/sync.cpp src/common/stream_ring.cpp src/common/frame_slot.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pgl_sources src/metal/device_mtl.mm)
 endif()

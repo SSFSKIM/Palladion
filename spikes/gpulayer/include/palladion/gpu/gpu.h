@@ -5,22 +5,28 @@
 //
 //  1. A pass declares what it touches, and synchronisation is derived from the declarations: nothing here names a
 //     barrier, fence, event, layout or hazard. With a root pointer and a global texture table, what a shader touches is
-//     no longer visible in what is bound (cpp/rhi checked declarations against bind groups), so three rules of
-//     ownership replace that check (the design's 4.6):
-//     - Ownership decides cross-frame hazards. Resident memory is written once (by the CPU into a mapped Resident arena,
-//       or by GPU work that is then published, Device::publish) and read-only after; it is freed only after its last
-//       reader's serial. Frame-local memory (FrameSlot) belongs to one frame and is recycled only after that frame's
-//       submission completed. So no hazard between frames exists, by construction, and no frame needs a barrier
-//       against another.
-//     - In-frame barriers are derived per frame template (FrameTemplate: the pass graph of one shape of frame), once,
-//       and stamped onto every frame of that shape; a pack of frames of one template is recorded phase by phase, with
-//       each stamped barrier once per phase. The tests prove a template's barriers against SyncMode::Oracle and the
-//       mutations, so a template's proof covers every frame recorded from it.
-//     - A GPU address is handed out only by the declaration that names its use (FramePack::address); Region keeps its
-//       (arena, offset) and gives the CPU its bytes, never the GPU its address.
-//     Lists recorded outside a template (CommandList::beginCompute with a PassDesc: setup, uploads, tests) are derived
-//     per list and joined to earlier work at submit (src/common/sync.h); that path is the general fallback, not the
-//     frame path.
+//     no longer visible in what is bound (cpp/rhi checked declarations against bind groups), so the rule rests on
+//     ownership (the design's 4.6, v3), each Region and Texture carrying one class (Ownership):
+//     - Resident: written once by the CPU into mapped memory (or by a staged copy, which the next list to read it
+//       joins: one barrier for the pack after an upload batch), immutable after. A list that declares it pins it
+//       until the list's submission completes (pin at lookup, release at completion: a frame recorded and not yet
+//       submitted has no serial, so "freed after the last reader's serial" would be too late); destroy() waits for
+//       the pins.
+//     - FrameLocal: belongs to one frame at a time (FrameSlot: reused only after the frame that last used it
+//       completed), scratch included, never aliased between frames of a pack. No list joins anything for it.
+//     - SharedDerived: written by one named producer pass of one frame and read by others (a still 3D view, a cached
+//       layer); immutable after its producer's serial; the first reader's list joins the producer (one barrier);
+//       pinned like Resident. Single flight and invalidation on a producer's fault are the renderer's, over
+//       failedBetween.
+//     - EncoderSurface: alternates between renderer and encoder (rule 3).
+//     - Tracked: none of the above (setup, tests): joined on every hazard, the general fallback.
+//     In-frame barriers come from one derivation algorithm over the list as recorded (src/common/sync.h: barriers
+//     are global, so one barrier covers every earlier write of its stages), memoised by the list's shape signature
+//     (ShapeMemo: the sequence of passes, each its uses as (first-appearance ordinal, access, stages)), so a pack of
+//     frames recorded phase by phase pays each barrier once and the derivation runs once per shape. The tests prove
+//     it by oracle mode against derived mode over randomised shapes. A GPU address is handed out only by the
+//     declaration that names its use (ComputePass::address): a CPU-side rule; shader pointer arithmetic is unchecked
+//     on both APIs.
 //  2. Device::submit returns a serial and never blocks (except under SyncMode::Oracle, a test mode). Completion is
 //     per serial (completed, wait, settle, notifyCompleted); a submission that failed on the GPU is never taken for one
 //     that completed: wait throws SubmissionFailed, the notification carries the outcome.
@@ -126,14 +132,19 @@ public:
 // and declares them in the passes that touch them. Memory the CPU writes for the GPU to read (a Stream arena) is not
 // a Region: a submission sees every CPU write made before it was submitted, and the only hazard left, the CPU
 // rewriting bytes a submission still reads, is the renderer's to avoid by retiring them by serial (StreamRing).
+// Who may write a Region or Texture, and so what synchronisation it needs across lists (rule 1). Set before first use.
+enum class Ownership : uint8_t { Tracked, Resident, FrameLocal, SharedDerived, EncoderSurface };
+
 class Region {
 public:
     virtual ~Region() = default;
     Arena* arena = nullptr;
     uint64_t offset = 0, size = 0;
     const char* label = "";
-    // The CPU's view of the bytes (mapped arenas). The GPU address comes only from a declaration (FramePack::address,
-    // or a PassDesc's use: ComputePass::address), so no address reaches a shader without its use being declared.
+    Ownership ownership = Ownership::Tracked;
+    // The CPU's view of the bytes (mapped arenas). The GPU address comes only from a declaration (a PassDesc's use:
+    // ComputePass::address), so no address reaches a shader without its use being declared; (arena, offset) stays
+    // recoverable beside it (Apple7/8 acceleration-structure builds need it).
     uint8_t* cpu() const { return arena->cpu ? arena->cpu + offset : nullptr; }
 };
 
@@ -182,6 +193,7 @@ class Texture {
 public:
     virtual ~Texture() = default;
     TextureDesc desc;
+    Ownership ownership = Ownership::Tracked;
     uint64_t sampled = 0;  // the value of a DescriptorHandle<Texture2D<T>> for it (kTexSampled), else 0
     uint64_t storage = 0;  // the value of a DescriptorHandle<RWTexture2D<T>> or <WTexture2D<T>> (kTexStorage), else 0
 };
@@ -505,123 +517,33 @@ public:
 std::unique_ptr<Device> createDevice(Backend, const DeviceOptions& = {});
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Frame templates: the frame path (rule 1 by ownership)
+// Frame memory
 // ---------------------------------------------------------------------------------------------------------------------
 
-// A template's use of one of its symbols.
-struct TemplateUse {
-    uint32_t symbol = 0;
-    Access access = Access::Read;
-    uint32_t stages = kStageCompute;
-};
-
-// The pass graph of one shape of frame (2D only; 2D fused to the output; 3D with overlay; ...), over symbols: memory
-// each frame owns (local, localTexture: allocated per FrameSlot) and resident memory every frame only reads
-// (resident). CPU-written per-frame data (strips, parameters) lives in Stream memory (StreamRing) and is not a symbol.
-// finish() derives the barrier before each pass once (src/common/sync.h on the symbols); every frame recorded from the
-// template gets exactly those barriers. Declaring a write of a resident symbol is refused (finish throws).
-class FrameTemplate {
-public:
-    explicit FrameTemplate(const char* label = "") : label_(label) {}
-    uint32_t local(uint64_t bytes, Memory memory, const char* label = "");  // Scratch, or Readback (read by the CPU)
-    uint32_t localTexture(const TextureDesc&);
-    uint32_t resident(Region*);
-    uint32_t compute(std::span<const TemplateUse> uses, const char* label = "");
-    uint32_t copyTexture(uint32_t texture, uint32_t buffer, uint32_t bytesPerRow, const char* label = "");  // rows
-    uint32_t copyBuffer(uint32_t src, uint32_t dst, uint64_t bytes, const char* label = "");
-    uint32_t upload(uint32_t buffer, const char* label = "");  // a copy from Stream bytes given per frame (staged form)
-    void finish(SyncMode mode = SyncMode::Derived);
-
-    enum class SymbolKind : uint8_t { Local, LocalTexture, Resident };
-    struct Symbol {
-        SymbolKind kind = SymbolKind::Local;
-        uint64_t bytes = 0;
-        Memory memory = Memory::Scratch;
-        TextureDesc texture;
-        Region* region = nullptr;
-        const char* label = "";
-        uint64_t offset = 0;  // a local's offset in its FrameSlot arena of its memory class
-    };
-    enum class PassKind : uint8_t { Compute, CopyTexture, CopyBuffer, Upload };
-    struct Pass {
-        PassKind kind = PassKind::Compute;
-        std::vector<TemplateUse> uses;
-        uint32_t bytesPerRow = 0;
-        uint64_t bytes = 0;
-        const char* label = "";
-    };
-    // Filled by finish(): the barrier before each pass (as src/common/sync.h's Dep, stage and access bits), and whether
-    // the frame ends with a GPU write the CPU reads (a Readback local), which needs a host barrier on Vulkan.
-    struct Barrier {
-        uint32_t srcStages = 0, srcAccess = 0, dstStages = 0, dstAccess = 0;
-    };
-    const std::vector<Symbol>& symbols() const { return symbols_; }
-    const std::vector<Pass>& passes() const { return passes_; }
-    const std::vector<Barrier>& barriers() const { return barriers_; }
-    bool hostRead() const { return hostRead_; }
-    bool finished() const { return finished_; }
-    uint64_t localBytes(Memory m) const;
-    const char* label() const { return label_; }
-
-private:
-    const char* label_;
-    std::vector<Symbol> symbols_;
-    std::vector<Pass> passes_;
-    std::vector<Barrier> barriers_;
-    bool hostRead_ = false, finished_ = false;
-};
-
-// The memory one frame of a template owns (its locals and local textures), made once and reused frame after frame:
-// acquire() settles the submission that last used it, so a frame never meets another's use of its memory.
+// The memory one frame owns while it is in flight: FrameLocal regions in the slot's own arenas, and FrameLocal
+// textures, made once and reused frame after frame. acquire() settles the submission that last used the slot, so a
+// frame never meets another's use of its memory (no barrier between frames, by construction).
 class FrameSlot {
 public:
-    FrameSlot(Device&, const FrameTemplate&);
+    FrameSlot(Device&, uint64_t scratchBytes, uint64_t readbackBytes);
     ~FrameSlot();
     FrameSlot(const FrameSlot&) = delete;
     FrameSlot& operator=(const FrameSlot&) = delete;
+    // Bump allocation in the slot's arenas (256-byte aligned), FrameLocal; made once, reused by every frame.
+    Region* scratch(uint64_t bytes, const char* label = "");
+    Region* readback(uint64_t bytes, const char* label = "");
+    Texture* texture(const TextureDesc&);
     void acquire();
-    SubmitSerial last() const { return last_; }
-    // A Readback local's bytes, valid once the submission that last used the slot completed (wait on last()).
-    const uint8_t* readback(uint32_t symbol) const;
-    const FrameTemplate& tmpl() const { return t_; }
-    // Implementation (FramePack).
-    Device& device() const { return dev_; }
-    Arena* arena(Memory m) const;
-    Texture* texture(uint32_t symbol) const;
     void used(SubmitSerial s) { last_ = s; }
+    SubmitSerial last() const { return last_; }
 
 private:
     Device& dev_;
-    const FrameTemplate& t_;
     Arena *scratch_ = nullptr, *readback_ = nullptr;
+    uint64_t scratchAt_ = 0, readbackAt_ = 0;
+    std::vector<Region*> regions_;
     std::vector<Texture*> textures_;
     SubmitSerial last_ = 0;
-};
-
-// Frames of one template recorded into one list, phase by phase: every frame's pass p, then every frame's pass p + 1.
-// The stamped barrier before pass p is recorded once for the whole pack, so a pack of B frames pays each barrier once
-// and its frames' passes run side by side on the GPU. The pack size changes no frame's bits.
-class FramePack {
-public:
-    FramePack(CommandList&, const FrameTemplate&, std::span<FrameSlot* const> frames);
-    ComputePass* compute(uint32_t pass, uint32_t frame);
-    void copy(uint32_t pass, uint32_t frame);                                  // CopyTexture, CopyBuffer
-    void upload(uint32_t pass, uint32_t frame, const StreamAlloc& src, uint64_t bytes);  // Upload
-    // The address (or texture handle) of use `use` of pass `pass` for frame `frame`: the only way to frame memory.
-    uint64_t address(uint32_t pass, uint32_t frame, uint32_t use) const;
-    // After the last pass. Then, once the list is submitted: submitted(serial).
-    void end();
-    void submitted(SubmitSerial serial);
-    // Test-only: a full barrier before every pack (as if frames shared memory: no overlap between packs).
-    bool serialize = false;
-
-private:
-    void phase(uint32_t pass);
-    CommandList& list_;
-    const FrameTemplate& t_;
-    std::vector<FrameSlot*> frames_;
-    uint32_t phase_ = ~0u;
-    bool started_ = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -30,7 +30,9 @@
 //    control RetireWritesForReads removes that, and only the symbolic test can see it on today's GPUs).
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -86,6 +88,7 @@ struct ResourceSync {
     Obligations global;            // guarded by the device's submit lock
     SubmitSerial writeSerial = 0;  // the last submission that wrote it (0: none)
     SubmitSerial readSerial = 0;   // the last submission that read it
+    std::atomic<uint32_t> pins{0}; // lists recorded or in flight that declared it (Resident, SharedDerived)
     const char* label = "";
 };
 
@@ -95,10 +98,39 @@ struct UseRec {
     uint32_t stages = 0, access = 0;
     bool write = false;
     bool overwrite = false;  // Access::Overwrite (only meaningful as a list's first use)
+    Ownership own = Ownership::Tracked;
 };
 
+// The derivation's results by list shape (gpu.h, rule 1): a trie whose edges are passes, each a pass's uses as
+// (first-appearance ordinal in the list, stages, access, write, overwrite, ownership), and whose nodes hold the
+// barrier before that pass. A list whose shape the memo has seen takes its barriers from it; one it has not is derived
+// and stored. Shared by every list of a device (thread-safe); one per synchronisation mode.
+class ShapeMemo {
+public:
+    // The child of `node` along `key` and the barrier stored there; false when the memo has no such edge.
+    bool find(uint32_t node, const std::vector<uint32_t>& key, uint32_t& child, Dep& dep) const;
+    // Adds the edge (or finds it, when another list added it meanwhile) and returns its child.
+    uint32_t insert(uint32_t node, const std::vector<uint32_t>& key, const Dep& dep);
+    size_t edges() const;
+    uint64_t hits() const { return hits_.load(); }
+    uint64_t misses() const { return misses_.load(); }
+    void count(bool hit) const { (hit ? hits_ : misses_).fetch_add(1, std::memory_order_relaxed); }
+
+private:
+    struct Edge {
+        std::vector<uint32_t> key;
+        Dep dep;
+        uint32_t child = 0;
+    };
+    mutable std::mutex m_;
+    std::vector<std::vector<Edge>> nodes_{1};
+    mutable std::atomic<uint64_t> hits_{0}, misses_{0};
+};
+// The process's memo for a mode (one trie per mode, so a negative control never reads a derived shape).
+ShapeMemo& defaultMemo(SyncMode);
+
 // A pass's declared uses as UseRecs, one per resource (uses of one resource merged). `resOf` maps a Region or Texture to
-// its ResourceSync; `readback` reports whether a Region lives in a Readback arena (the list then needs a host barrier).
+// its ResourceSync.
 void mergeUses(std::span<const Use> uses, std::vector<UseRec>& out, ResourceSync* (*resOf)(const Use&));
 
 // Access bits for a use at these stages.
@@ -107,11 +139,18 @@ uint32_t accessFor(uint32_t stages, bool read, bool write);
 // The derivation of one command list.
 class ListSync {
 public:
-    explicit ListSync(SyncMode mode = SyncMode::Derived) : mode_(mode) {}
+    explicit ListSync(SyncMode mode = SyncMode::Derived) : mode_(mode), memo_(&defaultMemo(mode)) {}
+    ~ListSync() { release(); }
+    // For a recycled list (its submission completed, or it was never submitted): releases its pins, then starts over.
     void reset(SyncMode mode);
+    // Releases the pins the list took (pin at lookup, release at completion). reset() calls it.
+    void release();
     // The dependency to record before a pass with these merged uses (none for a list's first pass, which the join
-    // covers). Advances the list's local state.
+    // covers). Barriers are global (Vulkan's memory barrier, Metal's stage barriers within an encoder), so the returned
+    // one also covers every earlier write of its source stages, whatever resource. Advances the list's local state.
     Dep pass(std::span<const UseRec> uses);
+    // Test-only: derive without the memo (the memo's results must equal these).
+    void useMemo(ShapeMemo* m) { memo_ = m; }
     // At submit, under the device's submit lock, in submission order, for each list: the barrier to record ahead of
     // the list. `completed`: every submission through it has completed (observed). Then commit with the serial.
     Dep join(SubmitSerial completed);
@@ -124,11 +163,16 @@ private:
         UseRec first;          // the list's first use of it
         bool read = false;     // any use reads it
         bool wrote = false;    // any use writes it
+        bool pinned = false;
         Obligations o;         // the list's own obligations on it, from its first use on
     };
-    Local& local(ResourceSync*, bool& fresh);
+    Local& local(ResourceSync*, bool& fresh, uint32_t& ordinal);
     SyncMode mode_;
+    ShapeMemo* memo_;
+    uint32_t node_ = 0;     // where the list is in the memo's trie
+    bool offTrie_ = false;  // a miss: the rest of the list is derived (and stored)
     std::vector<Local> locals_;
+    std::vector<uint32_t> key_;
     uint64_t passes_ = 0;
 };
 
