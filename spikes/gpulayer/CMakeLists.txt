@@ -64,3 +64,11 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/frame/CMakeLists.txt")
   add_subdirectory(frame)
 endif()
+
+# Coverage reuse on paint-only changes, counted over a PDL workload (CPU only).
+if(TARGET pld_perf_pdl)
+  add_executable(pgl-reuse tools/pgl_reuse.cpp)
+  target_compile_options(pgl-reuse PRIVATE -Wall -Wextra)
+  target_link_libraries(pgl-reuse PRIVATE pld_perf_pdl)
+  set_target_properties(pgl-reuse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()

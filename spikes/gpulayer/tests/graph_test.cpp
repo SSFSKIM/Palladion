@@ -251,7 +251,7 @@ private:
 TEST(Graph, DerivedEqualsOracleOverRandomGraphs) {
     Runner derived(gpu::SyncMode::Derived), oracle(gpu::SyncMode::Oracle), dropped(gpu::SyncMode::DropPassBarriers);
     if (!derived.dev || !oracle.dev || !dropped.dev) GTEST_SKIP() << "no device";
-    const int graphs = std::getenv("PGL_GRAPHS") ? std::atoi(std::getenv("PGL_GRAPHS")) : 24;
+    const int graphs = std::getenv("PGL_GRAPHS") ? std::atoi(std::getenv("PGL_GRAPHS")) : 100;
     uint64_t rng = 2026121001;
     int caught = 0;
     for (int i = 0; i < graphs; ++i) {
