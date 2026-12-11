@@ -42,9 +42,10 @@ before the eighteenth; PR #260 is not in it).
    - 87% of draws are unchanged from one frame to the next, and a third of frames are wholly static;
    - about 12% of draws change values over resident geometry from one frame to the next, and 1–2%
      need new geometry;
-   - geometry that needs a binary64 decision every frame (a plot whose function moves) appears in
-     1.7% of scenes;
    - camera moves are 0.3–2.2% of frames.
+
+   And by a static census of all 4,239 of the owner's scenes, geometry that needs a binary64 decision
+   every frame (a plot whose function moves) appears in 1.7% of them.
 5. **Opening does not slow the edit loop.** A cold twelve-frame contact sheet is faster on every
    package (3.6 s to 1.7 s at 10⁵ glyph nodes). At scale what remains is production's evaluator
    creation and verification on read. An open that is incremental by content hash must remove these,
