@@ -21,8 +21,8 @@ it. Where it is attached on the timeline (C3's ruling):
 
 An attachment's window runs from the scene's start or an `AddUpdater` to a removal or the
 scene's end. Manim calls no updater of an object off its scene lists, which shows only in a
-write that membership can change: a stateful one (its step reads its own previous value or
-the frame period, or it advances state kept in Python) or a foreign one (outside the
+write that membership can change: a stateful one (its step reads its own previous value,
+the frame period or state kept in Python, or it advances that state) or a foreign one (outside the
 carrier's family: another object, a value kept in Python). Each such write, per property,
 is cut to where its object is on the lists, as V3's scene-list model gives it (`on_lists`,
 every edge taken from the read): a window that meets no span the model knows emits and
@@ -33,6 +33,8 @@ refused and an `AddUpdater` item is taken where it stands. A stateless write of 
 carrier's own family, a follower, is the same whenever it is made: it is emitted over the
 whole window, with no read of the lists, whether its object enters late, leaves, returns
 or the model stops; while the object is off it is not drawn.
+A write that reads state kept in Python is stateful even where it reads no frame period
+(a counter, `n += 1; m.set_x(g(n))`): it is cut to the lists together with that state.
 
 **Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
 `Mobject._emit_updaters`, each handed the scene's reached handles in update order).
@@ -715,6 +717,7 @@ class Write:
     fn: object = None  # the step itself, where no view's change gives it (a value kept in Python)
     growing: tuple = ()  # per component: whether its step reads its own previous value (`_growing`)
     origin: object = None  # the updater whose write it is, among those traced together
+    reads_state: bool = False  # its step reads a value kept in Python (`trace`): stateful (`_shown`)
 
     def step(self, s):
         if self.fn is not None:
@@ -776,11 +779,35 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
     inject = {place: state(place, label, v) for place, label, v, _, _ in numbers}
     again = _run(fns, handle, dt, split, inject)
     out = _traced(*again)
+    kept_nodes = {id(v[1]) for v in inject.values()}
+    for w in out.writes.values():
+        w.reads_state = _reads_any(w, kept_nodes)
     for place, label, now, fn in again[2].states(inject):
         node = inject[place][1]
         out.writes[(id(node), "value")] = Write(node, "value", None, None, "captured", True, [],
                                                 fn=_state_step(now, node), growing=(True,), origin=fn)
     return out
+
+
+def _reads_any(w: Write, nodes: set) -> bool:
+    """Whether `w`'s traced step reads a node of `nodes` (by id)."""
+    from palladion.core.nodes import Components, StepState
+    from palladion.expr import param
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    n = len(w.node._prop(w.prop).neutral)
+    out = w.step(StepState(Components(tuple(param(1 + j) for j in range(n))), param(n + 2), param(n + 1), param(0)))
+    seen: set = set()
+    stack = [e for e in out if isinstance(e, Expr)]
+    while stack:
+        e = stack.pop()
+        if id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == Op.Read and e.owner is not None and id(getattr(e.owner, "node", None)) in nodes:
+            return True
+        stack.extend(x for x in e.args if isinstance(x, Expr))
+    return False
 
 
 _VALUED = ("cell", "global", "item", "attr", "hattr")  # places that hold one value (not a size, keys, an array)
@@ -1967,11 +1994,12 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
 
 def _shown(w: Write, own: set, timed: set) -> bool:
     """Whether the lists can show write `w` (C3's membership, per write): a stateful one,
-    whose step reads its own previous value (`incremental`) or the frame period (`timed`),
-    or advances state kept in Python; or a foreign one, outside the carrier's own family
-    (`own`). A stateless write of the carrier's family, a follower, is the same whenever
-    it is made, and is emitted over its whole window."""
-    return w.incremental or w.fn is not None or id(w.node) not in own or (id(w.node), w.prop) in timed
+    whose step reads its own previous value (`incremental`), the frame period (`timed`) or
+    state kept in Python (`reads_state`), or advances that state; or a foreign one, outside
+    the carrier's own family (`own`). A stateless write of the carrier's family, a
+    follower, is the same whenever it is made, and is emitted over its whole window."""
+    return (w.incremental or w.fn is not None or w.reads_state or id(w.node) not in own
+            or (id(w.node), w.prop) in timed)
 
 
 def _timed_by_dt(fns, h, dt: float, state, split: bool, t: Trace, own: set) -> set:

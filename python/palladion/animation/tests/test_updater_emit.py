@@ -826,6 +826,48 @@ def test_one_updater_gets_a_window_per_property_under_one_updater(suspending, en
     assert next(s_ for s_ in steps if s_[0] is a.node)[3] is next(s_ for s_ in steps if s_[0] is b.node)[3]
 
 
+def _stepping(d):
+    st = {"x": 0.0}
+
+    def upd(m, dt):
+        st["x"] += dt
+        m.move_to(C.RIGHT * 2 * st["x"])
+
+    d.add_updater(upd)
+
+
+def _counting(d):
+    n = {"x": 0}
+
+    def upd(m):
+        n["x"] += 1
+        m.set_x(0.2 * n["x"])
+
+    d.add_updater(upd)
+
+
+@pytest.mark.parametrize("keep", [_stepping, _counting], ids=["through dt", "no dt"])
+def test_a_write_reading_kept_state_is_cut_with_it(keep, suspending, entering, placed, steps):
+    """A write whose step reads state kept in Python is stateful, cut to the lists together
+    with that state."""
+    d, root, lists = _out_and_back()
+    keep(d)
+    entering[d] = lists
+    scene(d, timeline=root).to_wire()
+    state = next(i for i, s_ in enumerate(steps) if s_[1] == "value")
+    assert placed[state] == (0, Fraction(3, 2)) and _clip(steps, d.node, placed) == (0, Fraction(3, 2))
+
+
+@pytest.mark.parametrize("keep", [_stepping, _counting], ids=["through dt", "no dt"])
+def test_a_write_reading_kept_state_follows_it_through_its_span(keep, suspending, entering, pld_ir, tmp_path):
+    d, root, lists = _out_and_back()
+    keep(d)
+    entering[d] = lists
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=root), tmp_path)
+    for k in range(1, 16):
+        assert x(ev, "d", k) == pytest.approx(0.2 * k, abs=1e-9)  # f(st), st = 0.1 a frame; g(n), n = k
+
+
 @pending("on_lists")
 def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
     d = dot("d")
