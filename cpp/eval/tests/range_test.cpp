@@ -4564,6 +4564,7 @@ TEST(RangeLattice, ABoxReadUnderAMovingCameraIsLevelZerosBox) {
     Package s;
     const auto view = s.group();
     s.pkg->composition->view_group = view;
+    s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
     const auto l = lattice(s, view, follows);
     const auto still = s.frames(5), move = s.frames(10);
     s.t().root = s.seq({still, move, s.frames(2)});
@@ -4610,7 +4611,10 @@ TEST(RangeLattice, AnObstacleUnderAViewIsRefusedAndTakingItOffBuilds) {
   for (bool marked : {true, false}) {
     Package s;
     const auto view = s.group();
-    if (marked) s.pkg->composition->view_group = view;
+    if (marked) {
+      s.pkg->composition->view_group = view;
+      s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
+    }
     S::NodeKindUnion g;
     g.Set(S::GroupT{});
     const auto plane = s.add(std::move(g), view, "NumberPlane");
@@ -4644,6 +4648,7 @@ TEST(RangeLattice, AHiddenMemberAsksNoFootprint) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({abs(self_scale_x(s, view)).id}));  // as the SDK's camera writes it
   S::NodeKindUnion g;
   g.Set(S::GroupT{});
   const auto plane = s.add(std::move(g), view, "NumberPlane");
