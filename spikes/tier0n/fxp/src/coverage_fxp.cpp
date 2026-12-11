@@ -75,6 +75,36 @@ uint64_t lt_bits(const float* t, float j) { return kAvx2 ? lt_bits_avx2(t, j) : 
 uint64_t lt_bits(const float* t, float j) { return lt_bits_scalar(t, j); }
 #endif
 
+[[maybe_unused]] static uint64_t gt_bits_scalar(const int64_t* a, int64_t t) {
+  uint64_t b = 0;
+  for (int k = 0; k < 64; ++k) b |= uint64_t(a[k] > t) << k;
+  return b;
+}
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) static uint64_t gt_bits_avx2(const int64_t* a, int64_t t) {
+  const __m256i vt = _mm256_set1_epi64x(t);
+  uint64_t b = 0;
+  for (int g = 0; g < 16; ++g) {
+    __m256i c = _mm256_cmpgt_epi64(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + 4 * g)), vt);
+    b |= uint64_t(uint32_t(_mm256_movemask_pd(_mm256_castsi256_pd(c)))) << (4 * g);
+  }
+  return b;
+}
+uint64_t gt_bits(const int64_t* a, int64_t t) { return kAvx2 ? gt_bits_avx2(a, t) : gt_bits_scalar(a, t); }
+#elif defined(__aarch64__)
+uint64_t gt_bits(const int64_t* a, int64_t t) {
+  const int64x2_t vt = vdupq_n_s64(t);
+  uint64_t b = 0;
+  for (int g = 0; g < 32; ++g) {
+    uint64x2_t c = vcgtq_s64(vld1q_s64(a + 2 * g), vt);
+    b |= ((vgetq_lane_u64(c, 0) & 1) | ((vgetq_lane_u64(c, 1) & 2))) << (2 * g);
+  }
+  return b;
+}
+#else
+uint64_t gt_bits(const int64_t* a, int64_t t) { return gt_bits_scalar(a, t); }
+#endif
+
 bool single_arc(const std::vector<curve::Segment>& segs, const std::vector<uint32_t>& contours, uint32_t* seg, int n,
                 float px, float py) {
   std::sort(seg, seg + n);

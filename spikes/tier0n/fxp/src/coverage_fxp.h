@@ -32,12 +32,9 @@ struct Samples {
 // bits |= (t[k] < j) << k for the 64 samples (NEON, AVX2 or scalar: the same bits).
 uint64_t lt_bits(const float* t, float j);
 
-// FXP: bits |= (a[k] > t) << k for the 64 samples (the exact side test on the grid).
-inline uint64_t gt_bits(const int64_t* a, int64_t t) {
-  uint64_t b = 0;
-  for (int k = 0; k < 64; ++k) b |= uint64_t(a[k] > t) << k;
-  return b;
-}
+// FXP: bits |= (a[k] > t) << k for the 64 samples (the exact side test on the grid; AVX2 or scalar, the
+// same bits).
+uint64_t gt_bits(const int64_t* a, int64_t t);
 
 // Bits k0..k1-1 of a 64-bit mask.
 inline uint64_t range_mask(int k0, int k1) {

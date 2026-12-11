@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -154,6 +155,7 @@ int cmd_diff(int argc, char** argv) {
     for (auto& x : split(frames)) fr.push_back(uint32_t(std::stoul(x)));
   else
     for (uint32_t k = 0; k < f.frame_count; k += uint32_t(std::max(1, every))) fr.push_back(k);
+  if (std::getenv("TIER0N_FXP_DIAG")) tier0n::fxp::set_diagnostics(true);
   ThreadPool pool(threads);
   StripBuilder prod(pool);
   tier0n::fxp::FxpBuilder fxp(pool);

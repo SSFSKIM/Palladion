@@ -34,6 +34,7 @@ using namespace palladion::render::tier0;
 // Samples of MASK tiles that lie exactly on a snapped edge (the tie rule decides them: not counted), and all
 // samples tested there; for the findings' explanation of where FXP and production differ. Not part of the output.
 std::atomic<uint64_t> g_ties{0}, g_tested{0}, g_pieces{0};
+std::atomic<bool> g_diag{false};  // counting costs time: off unless a tool asks
 namespace curve = palladion::curve;
 
 #if 0
@@ -146,6 +147,7 @@ struct FxpBuilder::Impl {
   int64_t S = 256;          // 2^F
   bool float_setup = false; // no binary64 anywhere (the piece's columns and area in float32)
   int64_t sxq[kSamples], syq[kSamples], sxq4[4], syq4[4];  // the snapped pattern on the grid
+  int32_t sxq32[kSamples], syq32[kSamples];
   Config cfg;
   Samples pat, pat4;
   int order4[4] = {0, 1, 2, 3};  // pat4 is sorted by y: slot j holds 3D position order4[j]
@@ -164,6 +166,8 @@ struct FxpBuilder::Impl {
     for (int k = 0; k < kSamples; ++k) {  // floor to the grid: a sample stays in its row, column and cell
       sxq[k] = int64_t(std::floor(double(sp.x[size_t(k)]) * double(S)));
       syq[k] = int64_t(std::floor(double(sp.y[size_t(k)]) * double(S)));
+      sxq32[k] = int32_t(sxq[k]);
+      syq32[k] = int32_t(syq[k]);
       pat.sx[k] = float(double(sxq[k]) / double(S));
       pat.sy[k] = float(double(syq[k]) / double(S));
     }
@@ -375,7 +379,7 @@ struct FxpBuilder::Impl {
         p.k40 = pat4.first_at_or_above(p.la);
         p.k41 = pat4.first_at_or_above(p.lb);
         s.pieces.push_back(p);
-        g_pieces.fetch_add(1, std::memory_order_relaxed);
+        if (g_diag.load(std::memory_order_relaxed)) g_pieces.fetch_add(1, std::memory_order_relaxed);
       }
     }
   }
@@ -498,19 +502,27 @@ struct FxpBuilder::Impl {
           if (p.k0 >= p.k1) continue;
           // FXP: sample k of column j is right of the canonical edge exactly when
           // (X - Xt) DY - (Y - Yt) DX > 0 with X = j S + sxq[k], Y = PY + syq[k]: C(j) + A[k] > 0.
-          for (int k = 0; k < kSamples; ++k) s.a[k] = sxq[k] * p.DY - syq[k] * p.DX;
+          {  // |sxq|, |syq| < 2^F and |DX|, |DY| < 2^25: 32 x 32 -> 64-bit products
+            const int32_t dy = int32_t(p.DY), dx = int32_t(p.DX);
+            for (int k = 0; k < kSamples; ++k) s.a[k] = int64_t(sxq32[k]) * dy - int64_t(syq32[k]) * dx;
+          }
           const int64_t base = (int64_t(y0 + p.r) * S - p.Yt) * p.DX;
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
+          const bool diag = g_diag.load(std::memory_order_relaxed);
           uint64_t ties = 0, tested = 0;
           for (int j = ja; j <= jb; ++j) {
             const int64_t c = (int64_t(j) * S - p.Xt) * p.DY - base;
             acc[p.r][j - xt].add(detail::gt_bits(s.a, -c) & rm, p.dir);
-            for (int k = p.k0; k < p.k1; ++k) ties += s.a[k] == -c;
-            tested += uint64_t(p.k1 - p.k0);
+            if (diag) {
+              for (int k = p.k0; k < p.k1; ++k) ties += s.a[k] == -c;
+              tested += uint64_t(p.k1 - p.k0);
+            }
           }
-          g_ties.fetch_add(ties, std::memory_order_relaxed);
-          g_tested.fetch_add(tested, std::memory_order_relaxed);
+          if (diag) {
+            g_ties.fetch_add(ties, std::memory_order_relaxed);
+            g_tested.fetch_add(tested, std::memory_order_relaxed);
+          }
         }
         uint64_t cov[4][4];
         bool full = true, empty = true;
@@ -802,6 +814,7 @@ struct FxpBuilder::Impl {
 uint64_t ties_seen() { return g_ties.load(); }
 uint64_t samples_tested() { return g_tested.load(); }
 uint64_t pieces_made() { return g_pieces.load(); }
+void set_diagnostics(bool on) { g_diag.store(on); }
 
 FxpBuilder::FxpBuilder(ThreadPool& pool) : impl_(new Impl(pool)) {}
 FxpBuilder::~FxpBuilder() { delete impl_; }

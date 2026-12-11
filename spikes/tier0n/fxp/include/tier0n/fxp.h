@@ -10,6 +10,7 @@ namespace tier0n::fxp {
 uint64_t ties_seen();
 uint64_t samples_tested();
 uint64_t pieces_made();  // pieces (a segment within one pixel row) built, all frames
+void set_diagnostics(bool on);  // the three counters above count only while on (they cost time)
 
 class FxpBuilder {
  public:
