@@ -1470,7 +1470,7 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
           pose += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
         at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
            named(pkg, a.node) + ": the rate of its re-choice pose " + pose + " reads " + *read +
-               ", and the layout does not evaluate a read of another node yet (C3 V1, M4): write that pose's rate "
+               ", and the layout does not evaluate a read of another node yet: write that pose's rate "
                "without reading another node");
         ok = false;
       }

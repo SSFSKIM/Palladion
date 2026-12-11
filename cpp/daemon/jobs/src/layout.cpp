@@ -451,10 +451,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           ir::Diagnostic& x = d.add(
               ir::code("LAYOUT_UNSUPPORTED"),
               sinks->named(k) + ": its layout lengths read " + c->clause +
-                  ", so the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
-                  "height, its item's basis, width and height, and its layout poses' rate and sets " +
-                  (sinks->under(k) ? "read only nodes strictly below the camera's view group, not the group itself"
-                                   : "read neither the camera's view group nor a node that holds it"));
+                  ", so the boxes it lays out could follow the camera: write the container's gaps, padding, width and "
+                  "height, its item's basis, width and height, and its layout poses' rate and sets without reading "
+                  "another node");
           const S::Node& node = *pkg.composition()->nodes()->Get(k);
           x.node_id = node.id();
           if (const S::Provenance* pr = node.provenance()) {
@@ -642,7 +641,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
         const auto& [node, member] = owner[s];
         const int by = plan.owner_pose[s];
         const std::string fact = " reads " + *read +
-                                 ", and the layout does not evaluate a read of another node yet (C3 V1, M4): ";
+                                 ", and the layout does not evaluate a read of another node yet: ";
         if (by >= 0) {
           declared.at(d, std::uint32_t(by), ir::code("LAYOUT_UNSUPPORTED"), node,
                       layout::named(pkg, node) + ": its " + member + ", as " + pose_name(std::uint32_t(by)) +

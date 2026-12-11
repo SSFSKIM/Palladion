@@ -546,7 +546,7 @@ bool bake_travels(const Poses& declared, std::uint32_t count,
           // Evaluated here with no scene to read: refused before it is.
           at_pose(s.pose, ir::code("LAYOUT_UNSUPPORTED"), poses[s.pose].node,
                   pose_name(s.pose) + ": its rate reads " + *read +
-                      ", and the layout does not evaluate a read of another node yet (C3 V1, M4): write its rate "
+                      ", and the layout does not evaluate a read of another node yet: write its rate "
                       "without reading another node");
           ok = false;
         } else {
