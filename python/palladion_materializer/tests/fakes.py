@@ -59,12 +59,15 @@ class FakeBuilder:
     ``diagnostic``) when it stopped before ``run``.
     """
 
-    def __init__(self, script, lock_dir, project="demo", scene="riemann"):
+    def __init__(self, script, lock_dir, project="demo", scene="riemann", generated=None, manifest_id=None):
         self.script, self.lock_dir, self.project, self.scene = script, Path(lock_dir), project, scene
+        self.generated = generated  # the GeneratedClip keys a package plays (report "generated"); None: not reported
+        self.manifest_id = manifest_id  # the report's requests_manifest; None: the manifest's own (they match)
         self.builds = 0
 
     def build(self):
         from palladion_materializer.engine import Build
+        from palladion_materializer.formats.manifest import sha256_id
 
         self.builds += 1
         bound = lambda rid: (self.lock_dir / "assets" / f"{rid}.json").is_file()  # noqa: E731
@@ -76,7 +79,11 @@ class FakeBuilder:
         if not reached:
             report["diagnostic"] = {"code": "UNMATERIALIZED_SPEECH_DURATION"}
         status = 0 if reached and not unbound else 4
-        package = Path(f"pkg{self.builds}") if status == 0 else None  # a name per build: what a frame source reads
         doc = {"format": "palladion.requests/1", "project": self.project, "scene": self.scene,
                "requests": copy.deepcopy(requests)}
-        return Build(status, doc, report, package)
+        own = sha256_id(json.dumps(doc, sort_keys=True).encode())  # the bytes the runner would have written
+        report["requests_manifest"] = self.manifest_id or own
+        if status == 0 and self.generated is not None:  # the runner reports it only for a package it built
+            report["generated"] = list(self.generated)
+        package = Path(f"pkg{self.builds}") if status == 0 else None  # a name per build: what a frame source reads
+        return Build(status, doc, report, package, manifest_id=own)

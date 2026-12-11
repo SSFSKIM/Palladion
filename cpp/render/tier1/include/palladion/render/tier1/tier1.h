@@ -90,9 +90,53 @@
 // inputs (the resolve's readNode, whose two callers never compare with each other; the tile pass's
 // tileSampleDepth), not on the arithmetic: sampleDepthAt's additions are not `precise` and Vulkan may
 // group them differently at two sites (issue #2), so a card's layers are never given two.
-// Coverage is Slug's
-// (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
-// the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
+// Per-card data reaches a card fragment by variant: abuf_px_cs's build reads the card's records in the
+// fragment (tier1_card.slang's cardDepth: the plane record the card's meta.w names); tile takes the
+// plane flat from vsTileCard, which reads that record once a vertex (tier1_tile.slang). Both evaluate
+// cardPlaneDepth on the same record's bits, so the variants agree bit for bit on a card's centre depth
+// and slopes; a sample's depth from them is sampleDepthAt's, whose grouping is per compiled site.
+// Coverage (K6.h; tier1_card.slang) is the area of the glyph's path inside the pixel's footprint on the
+// card, the cubic segments converted to quadratics within 1/8192 of the path's extent; a fragment of
+// alpha 0 adds no layer. The footprint is first-order: the parallelogram the pixel's centre and its
+// derivatives span, both from the glyph's pixel map (internal.h, card_glyph_map: the inverse homography,
+// composed per step in double and evaluated in the fragment with exact products and compensated sums to
+// the path point as hi + lo, about 2^-44 of itself, tier1_card_map.slang), not the rasteriser's
+// interpolation, so the variants and the backends evaluate the same function and a glyph edge the scene
+// puts on the pixel grid stays on it at any distance from the card's origin. The glyph map and the
+// card's quad and depth plane are two roundings of one matrix: the map is composed from the card's
+// plane-to-clip matrix in double, the quad and the depth plane read its float copy (so K6.g's ties and
+// the tile depth keep their bits). The two place a point apart by an amount of the order of 2^-24 of its
+// distance in pixels from the card's origin (an estimate, not a bound; for example 1e-4 of a pixel 1600
+// pixels out at 4K), and a map composed from the float copy left that sliver beside grid-aligned edges,
+// so they stay separate. On Metal the map's point and derivatives are the CPU mirror's bits (as measured
+// on the M2 Pro). On Vulkan, under its stated precision (division within 2.5 ULP) and assuming round to
+// nearest, a fused fma and no subnormal intermediate (|P| |w| >= 2^-78), the point is within 36 x 2^-47
+// of itself of the CPU's, the bound CardMapGpu (tests/card_depth_gpu_test.cpp) derives and holds; a
+// device whose fma rounds its product (the specification allows it) exceeds it by five orders, so that
+// test detects one. Coverage
+// is continuous in the card's pose (it never switches between two values as a feature crosses a pixel's
+// centre) and exact for an affine view. Under perspective it is within about 0.005 of the exact area of
+// the true footprint (the pixel's square through the homography) on text more than 10 degrees from
+// edge-on; nearer, the parallelogram departs from the true footprint, up to about 0.06 on text
+// (measured 1.7 degrees from edge-on) and 0.14 on a one-pixel sliver of a card's backing (K6.h report),
+// still continuous in time. Its float32 arithmetic is within about 5e-5 of the same computation in
+// double at any coverage (on a footprint 1:3000 thin); where no curve enters the footprint it reaches 0
+// or the full area through a compensated sum that cancels to within about 1e-12, and a coverage within
+// 2^-14 of 0 or 1 is taken as 0 or 1, so a glyph never claims a pixel it does not reach
+// (tier1_card.slang's kCardCoverageSnap gives the bound and what is left). Work: per fragment, the
+// curves of the horizontal bands its footprint spans (at most 8), each a few dozen operations, four
+// edge integrals for one near the footprint; a band's walk stops at the first curve left of it.
+// Limits: non-zero fill takes the footprint's mean winding number, clamped to 1, and even-odd its
+// triangle wave, so a pixel where a path's own contours overlap (winding 2), or where two disjoint
+// contours of opposite winding meet, is mis-covered, and under even-odd a footprint inside hundreds of
+// nested contours can keep its parity's rounding (a coverage of about 2^-14); a glyph whose path units
+// make a pixel's derivative along y below 2^-63 of the other is not drawn (issue #2: none is a scene's
+// input); the coverage's arithmetic contracts as each compilation chooses on Metal (Slang emits nothing
+// for precise there), so two pipelines may differ in a coverage's last bits (issue #2; none is compared
+// bit for bit); and two glyphs of a card sharing a pixel composite
+// as layers, a + b - ab where the area they cover is a + b, about 7 codes short at 7 pixels an em
+// (issue #2), which Tier 0 does not do (it resolves such pixels per sample, strips.h).
+// A DisplayReferred card shows its paint as
 // display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,
 // roughness 1, no metal, the card's +Z its normal. Fills only, solid paints only.
 #pragma once
@@ -255,6 +299,16 @@ class Tier1Pass {
   // longer than the resolve walks (4096 fragments). Throws std::runtime_error when the device refuses
   // the counters' readback (a failed submission, rhi.h's mapRead).
   Usage check(std::uint32_t slot);
+
+  // Makes the card-only pipelines (abuf_px_cs's card build, the tile variant's card pipeline) if they
+  // are not made; prepare() calls it for a snapshot with a card. The constructor makes none: a pass
+  // that has seen no card holds no card pipeline. On the L4, the mesh build pass of a frame without a
+  // card was 0.10 ms (2.5%) slower while this gate's card build pipeline merely existed, with that
+  // pass's shaders byte-identical (K6.h report; the cause inside the driver is unknown, and a scene
+  // with cards still pays it). Throws std::runtime_error when the device refuses a pipeline.
+  void make_card_pipelines();
+  // How many times the card-only pipelines were made: 0 until a card, then 1 (tests).
+  std::uint32_t card_pipelines_made() const;
 
   // The expression pre-pass's counters since the pass was made (all zero until a frame with a
   // KernelGeometry draw made the pre-pass): a frame's evaluations by each evaluator are their change

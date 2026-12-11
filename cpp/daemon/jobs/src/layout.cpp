@@ -368,7 +368,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = build.view();
   bool avoids = false;  // whether a node states avoid
   const std::optional<layout::Index> index = layout::make_index(pkg, &avoids);
-  if (!index) return layout::layout_avoid(build, d, avoids);  // avoidance alone (layout_avoid.h)
+  if (!index) return build.laid_out = layout::layout_avoid(build, d, avoids);  // avoidance alone (layout_avoid.h)
   const auto* nodes = index->nodes;
   const std::uint32_t count = index->count();
   const auto& container_of = index->container_of;
@@ -412,12 +412,67 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<Extent> extent(count);
   std::vector<double> scale(count, 1);  // a nested container's own uniform scale
   {
+    // An item whose closure leaves the view group (an item under it) or reads the camera (one
+    // outside it) is refused by name: its baked box could follow the camera (layout_avoid.h
+    // SinkReach). A nested container is measured by its own inputs; its items keep their own.
+    std::optional<layout::SinkReach> sinks;
+    const auto camera_free = [&](std::uint32_t i, std::uint32_t container) {
+      if (pkg.composition()->view_group() >= count) return true;  // no camera
+      if (!sinks) sinks.emplace(pkg);
+      if (sinks->holds_camera(i)) return true;  // Items::measure refuses it, in V1's words
+      const auto c = sinks->camera_read(sinks->closure(sinks->measured(i, container_of[i] >= 0)));
+      if (!c) return true;
+      ir::Diagnostic& x = d.add(
+          ir::code("LAYOUT_UNSUPPORTED"),
+          sinks->named(i) + ", an in-flow item of " + sinks->named(container) + ": its measured box reads " +
+              c->clause + ", so its baked box could follow the camera." +
+              (c->stroke_scale && sinks->under(i)
+                   ? " The camera's zoom already reaches every stroke below the group through the inherited "
+                     "stroke_scale."
+                   : "") +
+              " Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+      const S::Node& node = *pkg.composition()->nodes()->Get(i);
+      x.node_id = node.id();
+      if (const S::Provenance* pr = node.provenance()) {
+        if (pr->file()) x.file = pr->file()->str();
+        x.line = pr->line();
+      }
+      return false;
+    };
+    // Every container's own layout lengths are a sink, whether or not it is an item: lengths that
+    // read the camera would lay its items out by it.
+    std::vector<bool> refused_lengths(count, false);
+    if (pkg.composition()->view_group() < count) {
+      if (!sinks) sinks.emplace(pkg);
+      for (const std::uint32_t k : container_nodes)
+        if (const auto c = sinks->camera_read(sinks->lengths(k))) {
+          refused_lengths[k] = true;
+          ok = false;
+          ir::Diagnostic& x = d.add(
+              ir::code("LAYOUT_UNSUPPORTED"),
+              sinks->named(k) + ": its layout lengths read " + c->clause +
+                  ", so the boxes it lays out could follow the camera: write the container's gaps, padding, width and "
+                  "height, its item's basis, width and height, and its layout poses' rate and sets without reading "
+                  "another node");
+          const S::Node& node = *pkg.composition()->nodes()->Get(k);
+          x.node_id = node.id();
+          if (const S::Provenance* pr = node.provenance()) {
+            if (pr->file()) x.file = pr->file()->str();
+            x.line = pr->line();
+          }
+        }
+    }
     std::vector<bool> measured(count, false);
     for (const Layout& L : states)
       for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
         for (const std::uint32_t i : L.flow[ci]) {
           if (measured[i]) continue;
           measured[i] = true;
+          if (refused_lengths[i]) continue;  // a container refused for its own lengths, once
+          if (!camera_free(i, container_nodes[ci])) {  // named before its measure refuses what it reads
+            ok = false;
+            continue;
+          }
           if (container_of[i] >= 0) {
             if (std::optional<double> s = items.container_scale(i, d))
               scale[i] = *s;
@@ -579,6 +634,32 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const eval::FrameGrid grid(pkg.frame_rate()->num(), pkg.frame_rate()->den());
   const auto is_end = [&](std::int64_t f) { return std::binary_search(ends.begin(), ends.end(), f); };
   if (!outputs.empty()) {
+    // A length that reads another node: the sweep below evaluates with no scene to read (a bake does
+    // not evaluate reads yet, C3 V1 M4), so each is refused by name before it is evaluated.
+    for (std::size_t s = 0; s < outputs.size(); ++s)
+      if (const std::optional<std::string> read = layout::read_reached(pkg, graph(), std::span(&outputs[s], 1))) {
+        const auto& [node, member] = owner[s];
+        const int by = plan.owner_pose[s];
+        const std::string fact = " reads " + *read +
+                                 ", and the layout does not evaluate a read of another node yet: ";
+        if (by >= 0) {
+          declared.at(d, std::uint32_t(by), ir::code("LAYOUT_UNSUPPORTED"), node,
+                      layout::named(pkg, node) + ": its " + member + ", as " + pose_name(std::uint32_t(by)) +
+                          " sets it," + fact + "write that pose's " + member + " without reading another node");
+        } else {
+          ir::Diagnostic& x = d.add(ir::code("LAYOUT_UNSUPPORTED"), layout::named(pkg, node) + ": its " + member +
+                                                                        fact + "write its " + member +
+                                                                        " without reading another node");
+          const S::Node& n = *nodes->Get(node);
+          x.node_id = n.id();
+          if (const S::Provenance* pr = n.provenance()) {
+            if (pr->file()) x.file = pr->file()->str();
+            x.line = pr->line();
+          }
+        }
+        ok = false;
+      }
+    if (!ok) return false;
     std::string error;
     std::optional<eval::Program> program = eval::Program::compile(graph(), outputs, 0, 0, error);
     if (!program) {
@@ -1374,7 +1455,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   for (const std::uint32_t i : reset)
     rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
   if (!detail::rewrite_typeset_results(build, rewrites, d)) return false;
-  return layout::layout_avoid(build, d, avoids);  // after every container's boxes and travels (layout_avoid.h)
+  return build.laid_out = layout::layout_avoid(build, d, avoids);  // after every container (layout_avoid.h)
 }
 
 }  // namespace palladion::daemon::jobs

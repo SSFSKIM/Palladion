@@ -3,7 +3,9 @@
 The scene scripts run through C1's runner (``--build``) under the SDK's interpreter, the
 daemon builds their packages, and speech goes to the stand-in for ElevenLabs
 (``fake_elevenlabs``) through the real adapter. Steps 7 and 8 render conditioning frames
-through ``palladion keys`` and ``palladion render``. These tests need the release build
+through ``palladion keys`` and ``palladion render`` for a clip the script declares with
+``scene.video``, which goes to the stand-in for OpenRouter and its relay (``fake_openrouter``)
+through the real adapter. These tests need the release build
 (``cmake --build --preset release``): they skip without it, and fail instead under
 ``PALLADION_REQUIRE_ENGINE=1`` (the gate's ``materializer-engine`` job).
 """
@@ -22,15 +24,19 @@ import pytest
 
 from conftest import PACKAGE
 from fake_elevenlabs import KEY, FakeElevenLabs
-from helpers import Env, video
+from fake_openrouter import KEY as OPENROUTER_KEY
+from fake_openrouter import RELAY_TOKEN, FakeOpenRouter, FakeRelay
+from helpers import Env
 
-from palladion_materializer.adapters.mock import MockAdapter
+from palladion_materializer.adapters.openrouter import OpenRouterVideo
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote
+from palladion_materializer.codes import CONDITIONING_CYCLE
 from palladion_materializer.core import Materializer
 from palladion_materializer.engine import EngineError, PackageFrames, ScriptBuilder, package_blobs, script_python
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.orchestrate import run
+from palladion_materializer.relay import Relay
 
 REPO = PACKAGE.parents[1]
 CLI = REPO / "build" / "release" / "bin" / "palladion"
@@ -283,31 +289,68 @@ def test_the_closure_of_a_package_is_what_palladion_blobs_lists_and_suffices_alo
     assert [j["ok"] for j in report["jobs"] if j["job"] == "build"] == [True]
 
 
-class _WithVideo:
-    """The builder, with a video request conditioned on a frame of the built package added to its
-    manifest: the SDK has no video node yet (C3), so the request is the test's."""
+@pytest.fixture
+def openrouter(tmp_path, monkeypatch):
+    """The OpenRouter stand-in and its relay, and a factory of the real video adapter against
+    them: `scene.video` names provider openrouter, so its clip is generated there."""
+    o = FakeOpenRouter()
+    r = FakeRelay(o)
+    monkeypatch.setenv("PALLADION_OPENROUTER_API", o.url)
+    secrets = tmp_path / "openrouter-secrets"
+    secrets.mkdir()
+    (secrets / "key").write_text(OPENROUTER_KEY + "\n")
+    (secrets / "token").write_text(RELAY_TOKEN + "\n")
 
-    def __init__(self, builder: ScriptBuilder, frame: int):
+    def adapter(store):
+        return OpenRouterVideo(store, secrets / "key", "openrouter:test", relay=Relay(r.url, secrets / "token"))
+
+    yield o, adapter
+    r.close()
+    o.close()
+
+
+# What `first=True` writes: the frame just before the clip's span, in the anchor form.
+AUTHORED = {"v": 1, "anchor": "gen/clip", "edge": "start", "offset": -1}
+
+
+class _Reanchored:
+    """The builder, with the first frame of the request "gen/clip" the script wrote replaced in
+    the built manifest by `frame`: a descriptor `scene.video` does not write (the index form,
+    or a frame of the clip's own span, which the SDK refuses at the author's line), which a
+    manifest may still carry to the materializer."""
+
+    def __init__(self, builder: ScriptBuilder, frame: dict):
         self.builder, self.frame = builder, frame
 
     def build(self):
         b = self.builder.build()
         if b.manifest is not None:
-            src = {"kind": "render", "frame": {"v": 1, "frame": self.frame}}
-            b.manifest["requests"].append(video("gen/clip", conditioning=[{"role": "first_frame", "source": src}]))
+            (request,) = [r for r in b.manifest["requests"] if r["id"] == "gen/clip"]
+            (first,) = [c for c in request["conditioning"] if c["role"] == "first_frame"]
+            assert first["source"] == {"kind": "render", "frame": AUTHORED}
+            first["source"]["frame"] = self.frame
         return b
 
 
-def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
+# A 1 s fade-in (frames 0 to 29), then the 2 s generated clip "gen/clip" (frames 30 to 89),
+# conditioned on the frame just before it (frame 29), as an author writes it.
+CLIP_SCENE = """\
+    scene = Scene(fps=30)
+    dot = Circle(radius=1.5, color=BLUE, fill_opacity=1.0, key="dot")
+    dot.shift((-2.0, 0.0, 0.0))
+    scene.add(Circle(radius=0.3, color=RED, key="mark"))
+    clip = scene.video("gen/clip", "push in", duration_s=2, first=True)
+    scene.timeline = Sequential(FadeIn(dot, run_time=1.0), clip)
+    """
+
+
+# Frame 29, the last of the fade-in, by its anchor as `first=True` writes it, and by index (a
+# form `scene.video` does not write, put in the manifest by `_Reanchored`): the frame before the clip.
+@pytest.mark.parametrize("frame", [{"v": 1, "frame": 29}, AUTHORED], ids=["index", "anchor"])
+def test_steps_7_and_8_through_the_real_ports(world, tmp_path, openrouter, frame):
     root = world.proj
     LockDirectory.create(root / "scene.lock", "demo", "scene")  # a lock directory: the scene has a manifest
-    script = _script(root, """\
-        scene = Scene(fps=30)
-        dot = Circle(radius=1.5, color=BLUE, fill_opacity=1.0, key="dot")
-        dot.shift((-2.0, 0.0, 0.0))
-        scene.add(Circle(radius=0.3, color=RED, key="mark"))
-        scene.timeline = Sequential(FadeIn(dot, run_time=1.0))
-        """)
+    script = _script(root, CLIP_SCENE)
     store = BlobStore(tmp_path / "blobs")
     env = {**world.env(), "PALLADION_BLOB_ROOT": str(store.root), "PALLADION_HOME": str(world.home)}
     made: list[PackageFrames] = []
@@ -316,11 +359,15 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
         made.append(PackageFrames(CLI, package, "preview", env))
         return made[-1]
 
+    provider, adapter = openrouter
+
     def materializer():
         return Materializer(home=world.home, store=store, remote=DirectoryRemote(tmp_path / "remote"),
-                            adapters=[MockAdapter(store, tmp_path / "mock")])
+                            adapters=[adapter(store)])
 
-    builder = _WithVideo(ScriptBuilder(script, root / "scene.out", script_python(), env), frame=25)
+    builder = ScriptBuilder(script, root / "scene.out", script_python(), env)
+    if frame != AUTHORED:
+        builder = _Reanchored(builder, frame)
     with materializer() as m:
         log = run(builder, m, root / "scene.lock", frames=frames)
         assert log.ok, log.as_json()
@@ -328,14 +375,20 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
         assert o["outcome"] == "candidate"
         assert made[0].renders == 1  # the conditioning frame, rendered by the engine and frozen
         assert m.approve("gen/clip", o["blob"], "tester", root / "scene.lock").outcome == "locked"
-        mock_calls = len(m.adapters[("mock", "recoverable/video")].calls())
+    calls = len(provider.charged())
+    assert calls == 1
+    written = json.loads((root / "scene.out" / "requests.json").read_text())["requests"]
+    assert [r["conditioning"] for r in written if r["id"] == "gen/clip"] == [
+        [{"role": "first_frame", "source": {"kind": "render", "frame": AUTHORED}}]]  # as the script wrote it
     entry = read_lock(root / "scene.lock").assets["gen/clip"]
     (pin,) = entry["conditioning"]
     package = root / "scene.out" / "scene.pldn"
-    assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key({"v": 1, "frame": 25}, (1920, 1080))
+    assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key(frame, (1920, 1080))
+    assert pin["key"] == PackageFrames(CLI, package, "preview", env).render_key({"v": 1, "frame": 29}, (1920, 1080))
     assert (pin["width"], pin["height"]) == (1920, 1080) and store.has(pin["blob"])
-    row = PackageFrames(CLI, package, "preview", env).frame_row({"v": 1, "frame": 25}, (1920, 1080))
-    assert pin["frame"] == {"v": 1, "frame": 25} and pin.get("index") == row.get("index")  # recorded when printed
+    row = PackageFrames(CLI, package, "preview", env).frame_row(frame, (1920, 1080))
+    assert (row["index"], row["within"]) == (29, [])  # the frame before the clip shows no clip
+    assert pin["frame"] == frame and pin.get("index") == 29  # the descriptor as given, and its index
 
     def status():
         b = builder.build()
@@ -347,11 +400,39 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
 
     st, fs = status()  # an unchanged package: fresh by its render key, with no render
     assert (st, fs.renders) == ("LOCKED", 0) and fs is not made[0]
-    script.write_text(script.read_text().replace("color=BLUE", "color=RED"))  # visibly changes frame 25
+    script.write_text(script.read_text().replace("color=BLUE", "color=RED"))  # visibly changes frame 29
     st, fs = status()
     assert (st, fs.renders) == ("STALE_CONDITIONING", 1)
-    with materializer() as m:
-        assert len(m.adapters[("mock", "recoverable/video")].calls()) == mock_calls  # no call after the first
+    assert len(provider.charged()) == calls  # no call after the first
+
+
+def test_a_frame_within_its_own_clip_is_refused_as_a_cycle_through_the_real_ports(world, tmp_path, openrouter):
+    """The daemon's ``within`` for an anchor inside the clip it conditions closes the ring:
+    ``CONDITIONING_CYCLE``, before any frame is frozen and before any reservation. `scene.video`
+    refuses such a frame at the author's line, so the manifest's descriptor is the test's: this
+    is the materializer's own refusal of a manifest the SDK did not write."""
+    root = world.proj
+    LockDirectory.create(root / "scene.lock", "demo", "scene")
+    script = _script(root, CLIP_SCENE)
+    store = BlobStore(tmp_path / "blobs")
+    env = {**world.env(), "PALLADION_BLOB_ROOT": str(store.root), "PALLADION_HOME": str(world.home)}
+    made: list[PackageFrames] = []
+
+    def frames(package):
+        made.append(PackageFrames(CLI, package, "preview", env))
+        return made[-1]
+
+    provider, adapter = openrouter
+    first = {"v": 1, "anchor": "gen/clip", "edge": "start", "offset": 0}  # the clip's own first frame
+    builder = _Reanchored(ScriptBuilder(script, root / "scene.out", script_python(), env), first)
+    with Materializer(home=world.home, store=store, remote=DirectoryRemote(tmp_path / "remote"),
+                      adapters=[adapter(store)]) as m:
+        log = run(builder, m, root / "scene.lock", frames=frames)
+        assert not log.ok and log.code == CONDITIONING_CYCLE, log.as_json()
+        assert made and made[-1].frame_row(first, (1920, 1080))["within"] == ["gen/clip"]
+        assert sum(f.renders for f in made) == 0  # nothing rendered, so nothing frozen
+        assert provider.charged() == [] and m.ledger.find() == []
+    assert "gen/clip" not in read_lock(root / "scene.lock").assets
 
 
 def test_the_daemon_these_tests_start_is_in_their_own_runtime_directory(world):
@@ -376,8 +457,8 @@ def test_a_rendered_frame_is_the_pixels_of_its_render_key(world, tmp_path):
 
     assert png_size(png) == (320, 180) and fs.renders == 1
     assert fs.render_key({"v": 1, "frame": 0}, (320, 180)) == key
-    # An anchor goes to palladion keys as given (today's daemon refuses the form; the port does
-    # not rewrite it into an index of its own).
-    with pytest.raises(EngineError, match="palladion keys exited"):
+    # An anchor goes to palladion keys as given (the port does not rewrite it into an index of
+    # its own): this package has no generated clip "gen/x", so the daemon refuses it.
+    with pytest.raises(EngineError, match=r"(?s)palladion keys exited 1: .*FRAME_UNRESOLVED"):
         fs.render_png({"v": 1, "anchor": "gen/x", "edge": "start", "offset": 0}, (320, 180))
 

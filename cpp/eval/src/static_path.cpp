@@ -7,6 +7,22 @@
 // What holds is decided from the package (root I1's binding times, through reads:
 // facts_through_reads) and the frame's interval, never from values: nothing here
 // depends on which frames were evaluated before (scene.h).
+//
+// A Morph node (morph_bake.h) is no exception. Nothing of it lives outside its steps but its
+// bake (NodePrep::morph_prep), fixed at build. Its points are its geometry step's, from its
+// MorphProgress; its style, the base value of its five style properties (is_morph_style), is
+// each property's own step, computed from the value the MorphProgress step left in the scene
+// (reads.h orders it first). So over a frame:
+// - its MorphProgress step varies with its own track or base value, as any property's;
+// - its geometry step varies with MorphProgress (kGeometryProps), its trim, dash and warps,
+//   and not with a move alone: its points are its bake's, in its parent's space;
+// - each style step varies with MorphProgress as well as with its own track or base value:
+//   where no clip of its track is in force (before the first, after a released one ends) its
+//   value is the bake's style at the progress (scene.cpp base_value);
+// - its transform and paint steps vary as any node's.
+// A morph whose progress holds over the frame (before its interval, after it, a morph that
+// never plays) runs nothing again; neither do its endpoints for its sake (they are baked), and
+// a node that reads it varies through what it reads (facts_through_reads).
 #include <algorithm>
 #include <limits>
 
@@ -25,9 +41,10 @@ static_assert(kPropertyCount <= 32, "NodeVaries holds a property per bit");
 struct NodeVaries {
   std::uint32_t properties = 0;  // by PropertyId bit
   bool transform = false, paint = false;
+  bool has(S::PropertyId p) const { return properties & (1u << std::uint32_t(p)); }
   bool any(std::span<const S::PropertyId> ids) const {
     for (S::PropertyId p : ids)
-      if (properties & (1u << std::uint32_t(p))) return true;
+      if (has(p)) return true;
     return false;
   }
 };
@@ -120,6 +137,9 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
   bool out = own_varies(e, step, span);
   switch (step.kind) {
     case Kind::Property:
+      // A morph's style steps also follow its progress (the header).
+      if (p.morph && is_morph_style(step.property))
+        out = out || v.has(S::PropertyId::MorphProgress);
       if (out) v.properties |= 1u << std::uint32_t(step.property);
       return out;
     case Kind::Transform:
@@ -132,8 +152,13 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       return out;
     case Kind::Geometry:
       // Path operations read TrimStart, TrimEnd and DashOffset (path_ops.h apply_path_ops,
-      // draws_as_source), all in kGeometryProps.
-      return out || v.transform || v.any(kGeometryProps);
+      // draws_as_source), all in kGeometryProps. Of the world transform, only a curve's
+      // sampling reads it (its stretch, scene.cpp run_geometry): a warp's points are taken
+      // through the placement it captured at its clip's start (captures.cpp embedding_frame),
+      // and any other node's points hold while it moves, its world bounds following its
+      // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
+      // geometry but a curve's.
+      return out || (v.transform && p.curve) || v.any(kGeometryProps);
   }
   return true;
 }
@@ -141,11 +166,12 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
 }  // namespace
 
 void SceneEvaluator::Impl::plan_static_path() {
-  // A morph writes its style into the node's properties at its geometry step
-  // (morph_bake.h): a later shutter step cannot start from the first one's values.
-  for (const NodePrep& p : nodes) static_plan.off = static_plan.off || p.morph;
+  // Every package takes the static path, a morph's included: a later shutter step can start
+  // from the first one's values wherever each value is its own step's. A morph's style was
+  // once written into the node's properties at its geometry step, which no copy could start
+  // from; it is now each style property's own step, which follows the node's MorphProgress
+  // step (the header), so only the morph's own steps, and what reads them, vary over its span.
   static_plan.maybe.clear();
-  if (static_plan.off) return;
   // Per track: every clip's start and end, and the spans in which a clip whose value
   // moves runs (ClipEval::holds), merged.
   static_plan.tracks.assign(tracks.size(), {});
@@ -184,10 +210,6 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
 
 void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
   out.clear();
-  if (static_plan.off) {  // every step evaluated in full
-    for (std::int64_t t : times) out.push_back(evaluate(t));
-    return;
-  }
   out.push_back(evaluate(times[0]));
   if (times.size() == 1) return;
   const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());

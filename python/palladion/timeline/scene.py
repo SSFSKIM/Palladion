@@ -41,6 +41,9 @@ from .animation import Item
 _made: list = []
 
 
+_PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+
+
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
@@ -48,11 +51,18 @@ def scenes() -> list:
 
 class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None):
+                 key: str | None = None, plane_lines: str = "lattice"):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
-        another one is refused, naming how to set it on the theme."""
+        another one is refused, naming how to set it on the theme. `plane_lines` is how
+        the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
+        "lattice", lines generated for the camera's view where a plane can be, or "manim",
+        Manim's fixed lines for every plane."""
+        if plane_lines not in _PLANE_LINES:
+            raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
+                             f"{', '.join(repr(v) for v in _PLANE_LINES)}")
+        self.plane_lines = plane_lines
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -75,8 +85,14 @@ class Scene:
         self.generated: list = []  # images and videos (`image`, `video`), in declaration order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        # Manim's own lists and the members its replace edits (`_ManimLists`), kept apart from
+        # the SDK's drawing lists: Manim dissolves an owner that a later `add` or `remove`
+        # reaches into, which `_handles` keeps whole (its node draws its members). Only the
+        # owners' table reads it (`owners.table`).
+        self._manim = _ManimLists()
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
+        self._view = None  # the 2D camera's view group, once the camera is touched (`view.py`)
         script = scene_script()  # the scene script, as the runner and the materializer name it
         file = str(script) if script is not None else call_site()[0]
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
@@ -90,6 +106,12 @@ class Scene:
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
         _made.append(weakref.ref(self, _made.remove))
+
+    @property
+    def camera(self):
+        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
+        from palladion.plot.camera import camera_of
+        return camera_of(self)
 
     @property
     def lock_dir(self):
@@ -114,6 +136,26 @@ class Scene:
         if not self._lock_read:
             self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
+
+    def _lock_sources(self):
+        """`(lock_dir, store)` as `_lock_dir_read()` and `blob_store` would give them, changing
+        nothing: what a generated asset's declaration reads its binding from before it may still
+        be refused. `_lock_sources_read` records them once it is not."""
+        lock_dir = self._lock_dir if self._lock_read else Path(self._lock_dir).absolute()
+        store = self._blob_store
+        if store is None:
+            from palladion_materializer.blobstore.local import BlobStore
+
+            store = BlobStore.default()
+        return lock_dir, store
+
+    def _lock_sources_read(self, lock_dir, store) -> None:
+        """Records what `_lock_sources` gave, as reading them through `_lock_dir_read()` and
+        `blob_store` would have: the lock directory fixed, the store selected."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = lock_dir, True
+        if self._blob_store is None:
+            self._blob_store = store
 
     @property
     def blob_store(self):
@@ -168,12 +210,19 @@ class Scene:
         The scene keeps the handles, so its root's children follow their families: now,
         and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
+        from palladion.plot.camera import CameraFrame
 
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
-        return self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim = self._manim.copy()
+        manim.add(*mobjects)
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim.settle()
+        self._manim = manim
+        return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
     def bring_to_front(self, *mobjects) -> Scene:
@@ -188,18 +237,26 @@ class Scene:
 
         family_nodes(mobjects, "Scene.bring_to_back")
         gone = _families(mobjects)
-        return self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
-                          foreground=_restructured(self._foreground, gone))
+        manim = self._manim.copy()
+        manim.bring_to_back(*mobjects)
+        self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
+                   foreground=_restructured(self._foreground, gone))
+        manim.settle()
+        self._manim = manim
+        return self
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
         added or introduced later (Manim's foreground mobjects)."""
-        old = list(self._foreground)
+        old, old_manim = list(self._foreground), self._manim
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
+        self._manim = self._manim.copy()
+        self._manim.foreground = [f for f in self._manim.foreground if not any(f is m for m in mobjects)] + \
+            list(mobjects)
         try:
             return self.add(*mobjects)
         except BaseException:
-            self._foreground = old
+            self._foreground, self._manim = old, old_manim
             raise
 
     def add_foreground_mobject(self, mobject) -> Scene:
@@ -210,6 +267,10 @@ class Scene:
         collection holding one dissolving into its other members: they stay on screen
         where they are, as in Manim, which restructures its foreground list only."""
         self._foreground = _restructured(self._foreground, _families(to_remove))
+        manim = self._manim.copy()
+        manim.foreground = manim.restructured(manim.foreground, manim.families(to_remove))
+        manim.settle()
+        self._manim = manim
         return self
 
     def remove_foreground_mobject(self, mobject) -> Scene:
@@ -225,6 +286,9 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
+        from palladion.plot.camera import CameraFrame
+
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         gone = _families(mobjects)
         edits: list = []
 
@@ -242,40 +306,81 @@ class Scene:
                     edits.append((h, h._submobjects))
                 stack.extend(m for m in h._submobjects if id(m) not in gone)
 
+        manim = self._manim.copy()
+        manim.remove(*mobjects)
         handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        manim.keep(h for h, _ in new_members)  # Manim's remove changes no member list
         # Manim restructures its foreground list the same way, in the same edit.
-        return self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        manim.settle()
+        self._manim = manim
+        return self
 
     def replace(self, old_mobject, new_mobject) -> None:
-        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
-        the first handle (breadth first) whose members hold it, which changes that
-        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
-        licences and notice beside this file). Nothing changes when it fails."""
+        """Puts `new_mobject` where `old_mobject` is, as Manim's `Scene.replace` does
+        (ported from Manim CE 0.20.1, `scene/scene.py`; licences and notice beside this
+        file): each list visited (the scene's, then each member list it descends into)
+        first loses `new_mobject`'s first occurrence if it holds it; then the list's own entries are
+        searched, then each entry's members in full before the next entry's; the scene's
+        list first, then the foreground list. The first slot found takes `new_mobject`.
+        Nothing changes when it fails."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         if old_mobject is new_mobject:
             return
-        handles = [h for h in self._handles if h is not new_mobject]
-        for i, h in enumerate(handles):
-            if h is old_mobject:
-                handles[i] = new_mobject
-                self._edit(handles, "Scene.replace")
-                return
-        layer = handles
-        while layer:
-            for h in layer:
-                members = h._submobjects
-                for i, m in enumerate(members):
-                    if m is old_mobject:
-                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
-                        return
-            layer = [m for h in layer for m in h._submobjects]
-        raise ValueError(f"Could not find {old_mobject} in scene")
+        edits: dict[int, tuple] = {}  # id(handle) -> (handle, its members as edited)
+
+        def members(h) -> list:
+            return list(edits[id(h)][1]) if id(h) in edits else list(h._submobjects)
+
+        def search(entries: list, put) -> bool:
+            at = next((i for i, e in enumerate(entries) if e is new_mobject), None)
+            if at is not None:  # Manim's `list.remove`: its first occurrence
+                entries = entries[:at] + entries[at + 1:]
+                put(entries)
+            for i, e in enumerate(entries):
+                if e is old_mobject:
+                    put(entries[:i] + [new_mobject] + entries[i + 1:])
+                    return True
+            for e in entries:
+                if search(members(e), lambda new, e=e: edits.__setitem__(id(e), (e, new))):
+                    return True
+            return False
+
+        manim = self._manim.copy()
+        if not manim.replace(old_mobject, new_mobject):  # Manim raises here; its lists stay as they are
+            manim = self._manim.copy()
+        lists = {"handles": list(self._handles), "foreground": list(self._foreground)}
+
+        def keep(name):
+            return lambda new: lists.__setitem__(name, new)
+
+        if not (search(lists["handles"], keep("handles")) or search(lists["foreground"], keep("foreground"))):
+            raise ValueError(f"Could not find {old_mobject} in scene")
+        manim.keep(h for h, _ in edits.values())  # the SDK's search edits these; Manim's has its own
+        self._edit(lists["handles"], "Scene.replace", list(edits.values()), foreground=lists["foreground"])
+        manim.settle()
+        self._manim = manim
 
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
-        return self._edit([], "Scene.clear", foreground=[])
+        self._edit([], "Scene.clear", foreground=[])
+        manim = self._manim.copy()
+        manim.mobjects, manim.foreground = [], []
+        manim.settle()
+        self._manim = manim
+        return self
+
+    @property
+    def _manim_list(self) -> list:
+        """Manim's `scene.mobjects` (`_ManimLists`)."""
+        return list(self._manim.mobjects)
+
+    @property
+    def _manim_foreground(self) -> list:
+        """Manim's `scene.foreground_mobjects` (`_ManimLists`)."""
+        return list(self._manim.foreground)
 
     def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
@@ -349,13 +454,12 @@ class Scene:
         `attempt_cap` (`{"draft": n, "final": n}`, either optional) are outside the identity."""
         from palladion.generation.generation import GeneratedImage
 
-        return self._generated(asset_id, lambda: GeneratedImage(
-            self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
-            references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
+        return GeneratedImage(self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
+                              references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra)
 
     def video(self, /, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
-              seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
-              **extra):
+              seed=None, first=None, last=None, references=(), reference_video=None, tier="draft", resolution=None,
+              attempt_cap=None, **extra):
         """Declares a generated video request (C6's `palladion.requests/1`, kind `video`,
         provider openrouter; `duration_s` whole seconds, 2 to 30) and returns its
         `GeneratedVideo`: a timeline leaf, placed like any leaf (an animation group or a
@@ -365,8 +469,18 @@ class Scene:
         ids (`reference` inputs), `reference_video` a video of this scene or a blob id; C6's
         validator checks the combination at this line. `resolution` ("720p" or "1080p") is
         the final rendition's; `.size` is that final size at either tier, so nothing moves
-        when the author switches tier or an asset binds. First- and last-frame conditioning
-        (`first=`, `last=`) come with the frame descriptor.
+        when the author switches tier or an asset binds.
+
+        `first=` and `last=` (roles first_frame and last_frame; a last needs a first) each take
+        `True`, a frame (`scene.frame`), a `GeneratedImage` of this scene or a blob id. `True`
+        is the scene's frame just outside the clip: `first=True` the one before it starts
+        (`scene.frame(asset_id, "start", -1)`), `last=True` the one after it ends (`"end", 0`),
+        so neither shows the clip's own plate. With neither, the clip is text-only. A request
+        conditioned on a frame within another clip waits for that clip to be bound (C6-D10);
+        two clips each conditioned on a frame of the other are a ring, refused (condition
+        forward only: B takes A's last frame, not A B's first). Refused at this line: a frame
+        inside the clip's own span; at the hand-over, naming this line: an anchor that is no
+        video on the timeline, a frame off the scene, and a ring the timeline proves.
 
         The spec written is the request's identity, so the rule that writes it is frozen:
         changing it later marks every asset bound under it stale. `aspect` and `audio` are
@@ -379,17 +493,22 @@ class Scene:
         are outside the identity."""
         from palladion.generation.generation import GeneratedVideo
 
-        return self._generated(asset_id, lambda: GeneratedVideo(
-            self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio, seed=seed,
-            references=references, reference_video=reference_video, tier=tier, resolution=resolution,
-            attempt_cap=attempt_cap, **extra))
+        return GeneratedVideo(self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio,
+                              seed=seed, first=first, last=last, references=references,
+                              reference_video=reference_video, tier=tier, resolution=resolution,
+                              attempt_cap=attempt_cap, **extra)
 
-    def _generated(self, asset_id: str, make):
-        self._unique(asset_id)
-        g = make()
-        self.generated.append(g)
-        self._declared.append(g)
-        return g
+    def frame(self, anchor, edge: str = "start", offset: int = 0):
+        """A frame of this scene for conditioning a generated request (`first=`, `last=`, or an
+        image's `references=`): `offset` whole frames from the `edge` ("start" or "end") of the
+        anchor clip's span, which is half-open, so `("start", -1)` is the frame before the
+        clip, `("end", -1)` its last frame and `("end", 0)` the frame after it. `anchor` is a
+        generated video of this scene or its asset id (it may be declared later in the script);
+        narrations and other items are not anchors. The daemon resolves it after the solve; it
+        is outside the request's identity, so moving it changes no request."""
+        from palladion.generation.generation import ConditioningFrame
+
+        return ConditioningFrame(self, anchor, edge, offset)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
@@ -399,13 +518,22 @@ class Scene:
 
             file, line = call_site()
             raise RequestRefused("MANIFEST_INVALID", f"asset {asset_id!r} is declared twice in this scene: an id "
-                                 "names one request of any kind", file, line)
+                                 "names one request of any kind: give each its own id", file, line)
 
     @property
     def requests(self) -> list[dict]:
         """The scene's requests of every kind (speech, image, video), in declaration order,
         for the request manifest (C1 FD3; C6-D6)."""
         return [d.request for d in self._declared]
+
+    def _check_requests(self) -> None:
+        """Called by the runner as it writes the request manifest (before anything is built or
+        bought): warns at the declaring lines of what the requests would buy for nothing, or
+        bind with a caveat (`generation.check_requests`)."""
+        if self.generated:
+            from palladion.generation.generation import check_requests
+
+            check_requests(self)
 
     @property
     def speech_requests(self) -> list[dict]:
@@ -547,11 +675,145 @@ def _families(mobjects) -> set[int]:
     return {id(f) for m in mobjects for f in m.get_family()}
 
 
+class _ManimLists:
+    """Manim's own `scene.mobjects`, `scene.foreground_mobjects` and the members its
+    `Scene.replace` edits, as the script's `add`, `remove`, `replace` and the rest before
+    the timeline leave them (ported from Manim CE 0.20.1, `scene/scene.py`; licences and
+    notice beside this file). It answers Manim's ownership questions only (the owners'
+    table seeds its model with it), so it is kept apart from the SDK's drawing lists:
+    Manim dissolves an owner the SDK keeps whole, appends the foreground again on every
+    `add` (one foreground mobject added is on the list twice), removes by identity, and
+    searches its own lists to replace. Members are the handles' own, except those Manim's
+    replace edited, or the SDK edited where Manim's did not (`members`): those are kept
+    here, and the author's later edits of the handle's members (`add`, `add_to_back`,
+    `insert`, `remove`: the handle's `_member_log`) are made on them as Manim makes them.
+    Any other edit of such a handle's members cannot be followed: `unfollowed` names the
+    handle (the owners' table refuses then)."""
+
+    def __init__(self):
+        self.mobjects: list = []
+        self.foreground: list = []
+        # id(owner) -> (owner, its members as kept, its `_member_log`'s length when kept; None
+        # until the scene's edit that kept it is done, `settle`)
+        self.members: dict[int, tuple] = {}
+        self.unfollowed: dict[int, object] = {}
+
+    def copy(self) -> _ManimLists:
+        out = _ManimLists()
+        out.mobjects, out.foreground, out.members = list(self.mobjects), list(self.foreground), dict(self.members)
+        out.unfollowed = dict(self.unfollowed)
+        return out
+
+    def keep(self, handles) -> None:
+        """The SDK is about to edit `handles`' members where Manim does not: Manim's stay
+        as they are now."""
+        for h in handles:
+            self.members[id(h)] = (h, tuple(self.of(h)), None)
+
+    def settle(self) -> None:
+        """The scene's edit is done: the author's edits of a kept handle's members from here
+        on are followed (`of`)."""
+        for key, (h, members, since) in list(self.members.items()):
+            if since is None:
+                self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
+
+    def of(self, h) -> list:
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
+        got = self.members.get(id(h))
+        if got is None:
+            return list(h._submobjects)
+        members, since = list(got[1]), got[2]
+        log = h.__dict__.get("_member_log", ()) if since is not None else ()
+        for op in log[since:] if since is not None else ():
+            if op[0] == "add":
+                members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
+            elif op[0] == "add_to_back":
+                members = list(dict.fromkeys(op[1])) + _without(members, op[1])
+            elif op[0] == "insert":
+                members.insert(op[1], op[2])
+            elif op[0] == "remove":
+                members = _without(members, op[1])
+            else:
+                self.unfollowed[id(h)] = h
+                return list(h._submobjects)
+        return members
+
+    def family(self, h) -> set[int]:
+        out, stack = set(), [h]
+        while stack:
+            x = stack.pop()
+            if id(x) not in out:
+                out.add(id(x))
+                stack.extend(self.of(x))
+        return out
+
+    def families(self, mobjects) -> set[int]:
+        return set().union(*(self.family(m) for m in mobjects)) if mobjects else set()
+
+    def restructured(self, entries: list, to_remove: set) -> list:
+        """Manim's `get_restructured_mobject_list`: an entry in `to_remove` leaves, one whose
+        family meets it is replaced by its members, restructured the same way."""
+        out: list = []
+
+        def walk(lst, gone):
+            for m in lst:
+                if id(m) in gone:
+                    continue
+                meet = gone & self.family(m)
+                if meet:
+                    walk(self.of(m), meet)
+                else:
+                    out.append(m)
+
+        walk(entries, set(to_remove))
+        return out
+
+    def add(self, *mobjects) -> None:
+        moved = [*mobjects, *self.foreground]
+        self.mobjects = self.restructured(self.mobjects, self.families(moved)) + moved
+
+    def remove(self, *mobjects) -> None:
+        """Manim's `remove`: by identity (`extract_families=False`), from both lists."""
+        ids = {id(m) for m in mobjects}
+        self.mobjects = self.restructured(self.mobjects, ids)
+        self.foreground = self.restructured(self.foreground, ids)
+
+    def bring_to_back(self, *mobjects) -> None:
+        self.remove(*mobjects)
+        self.mobjects = list(mobjects) + self.mobjects
+
+    def replace(self, old, new) -> bool:
+        """Manim's `Scene.replace` on these lists: each list visited first loses `new`'s
+        first occurrence, then its entries are searched, then each entry's members in
+        full before the next's; the first slot found takes `new`. False where none is
+        found (Manim raises; the caller keeps the lists as they were)."""
+        def search(lst: list, put) -> bool:
+            if any(x is new for x in lst):
+                if old is new:
+                    return True
+                k = next(i for i, x in enumerate(lst) if x is new)
+                lst = lst[:k] + lst[k + 1:]
+                put(lst)
+            for i, x in enumerate(lst):
+                if x is old:
+                    put(lst[:i] + [new] + lst[i + 1:])
+                    return True
+            for x in lst:
+                if search(self.of(x), lambda ms, x=x: self.members.__setitem__(id(x), (x, tuple(ms), None))):
+                    return True
+            return False
+
+        return search(self.mobjects, lambda lst: setattr(self, "mobjects", lst)) or \
+            search(self.foreground, lambda lst: setattr(self, "foreground", lst))
+
+
 def _restructured(handles: list, gone: set, on_owner=None) -> list:
     """Manim's `get_restructured_mobject_list` over `handles`: those in `gone` (ids) are
     dropped, and a collection whose family holds one of them is replaced, in its place,
     by its members restructured the same way. An owner is kept whole (`on_owner` is
-    told of it: its node draws its members)."""
+    told of it: its node draws its members); Manim's own lists are `_ManimLists`'."""
     out = []
     for h in handles:
         if id(h) in gone:

@@ -1,6 +1,6 @@
 # Diagnostic codes of C3 (authoring surface, mathematics and charts): the engine
-# values of V1, the engine paths of V2 and the SDK kernel's of V3 share this file
-# (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
+# values of V1, the engine paths of V2, the SDK kernel's of V3 and V5's animations
+# share this file (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
 
 # -- V3, the SDK kernel: root I1's guarded reads that C3 adds to K1's two (AD3), the
 # base edit the timeline would lose (AD2), and the Manim idioms (AD3, compat/).
@@ -62,8 +62,8 @@ fix = "Give the text an authored width, so it wraps where its glyphs were declar
 
 [MORPH_ENDPOINT]
 severity = "error"
-summary = "A morph's source or target cannot be its endpoint: it is an earlier morph that has not ended by this morph's start (still playing, or not yet started, where its shape is not one a transformed object holds; a morph held at its end is an endpoint, as Manim's object is after a Transform), or it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane)."
-fix = "Order the earlier morph so that it ends by this one's start, or name a shape of its own; and put the morph and its endpoints on the screen together or on cards in one plane."
+summary = "A morph's source or target cannot be its endpoint: it is an earlier morph that has not ended by this morph's start (still playing, or not yet started, where its shape is not one a transformed object holds; a morph held at its end is an endpoint, as Manim's object is after a Transform), it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane), or it is on the other side of the camera's view group from the morph (the morph, its source and its target are all under the view group, or none of them is), or it holds the view group."
+fix = "Order the earlier morph so that it ends by this one's start, or name a shape of its own; put the morph and its endpoints on the screen together or on cards in one plane; and put the morph and both its endpoints on one side of the camera: all under its view group (moved by the camera), or none of them under it and neither endpoint holding it (fixed to the frame)."
 
 [MORPH_PAINT_DURING]
 severity = "error"
@@ -99,3 +99,28 @@ fix = "Declare a re-choice pose where the way clears (.animate(...).avoid()), ad
 severity = "warning"
 summary = "An obstacle of a node placed by avoidance has an unbounded footprint (a plane with no ranges), so it is taken as background and obstructs nothing."
 fix = "Name the bounded things drawn on it as obstacles instead; the message names the obstacle and the node."
+
+# generation (V3): a generated video's placement on the timeline.
+[GENERATED_CLIP_PLACED_TWICE]
+severity = "error"
+summary = "A generated video is placed on the timeline more than once (a copy beside its original): its request is one clip on one interval."
+fix = "Place it once, or declare the second with its own asset id: the message names an unused one, scene.video('<that id>', ...)."
+
+[GENERATED_VIDEO_UNPLACED]
+severity = "warning"
+summary = "A generated video is declared and placed on no timeline: its declaration still orders it, so the materializer buys it (a draft by default) for no frame."
+fix = "Place it on the scene's timeline (in a Sequential or Parallel, or as the timeline), or remove its declaration."
+
+# -- V5, the animations: a subject whose points or box an animation needs are not there to use.
+
+[SUBJECT_GEOMETRY_UNAVAILABLE]
+severity = "error"
+summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
+fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
+
+# -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
+
+[PLANE_LINES_END_IN_VIEW]
+severity = "error"
+summary = "A NumberPlane with no ranges runs on without end under the camera, but here a setting of the plane or something in the scene (the message names it) makes it draw as Manim's fixed lines, which have ends, and the scene has a camera call, so its lines can end inside the view."
+fix = "Give the plane x_range and y_range."

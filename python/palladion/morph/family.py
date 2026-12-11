@@ -74,13 +74,13 @@ def tree(handle, what: str | None = None) -> _Mob:
         if points:
             if id(h) in seen:
                 raise ValueError(
-                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (at {seen[id(h)]} and at "
-                    f"{path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
+                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (as its member {seen[id(h)]} "
+                    f"and as {path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
                     "zip of them raises): put a copy of it in the second place (`.copy()`), or hold it once")
             seen[id(h)] = path
         return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
 
-    return walk(handle, "the top")
+    return walk(handle, "")
 
 
 def group(*kids: _Mob) -> _Mob:

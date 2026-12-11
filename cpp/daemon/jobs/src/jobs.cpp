@@ -20,12 +20,14 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/eval/frame_of.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
 
@@ -192,6 +194,11 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
 
 namespace detail {
 
+EncodeSinkWrapper& encode_sink_wrapper() {
+  static EncodeSinkWrapper w;
+  return w;
+}
+
 void link_frame(const fs::path& existing, const fs::path& path, std::span<const std::uint8_t> bytes) {
   std::error_code ec;
   if (fs::equivalent(existing, path, ec)) return;  // renaming one inode's name over another leaves both
@@ -250,6 +257,38 @@ std::vector<std::int64_t> frames_of(const flatbuffers::Vector<std::int64_t>* v, 
   } else {
     for (std::int64_t f = 0; f < pkg.frame_count(); ++f) out.push_back(f);
   }
+  return out;
+}
+
+// The index each of a keys request's descriptors names (eval::frame_of, the one resolver of both
+// forms); every frame when there are none. Nothing, with a FRAME_UNRESOLVED for each descriptor
+// that names no frame, when any does.
+std::optional<std::vector<std::int64_t>> resolve_descriptors(
+    const flatbuffers::Vector<flatbuffers::Offset<W::FrameDescriptor>>* v, const dl::PackageFrames& pkg,
+    ir::Diagnostics& d) {
+  const schema::ScenePackage& package = *pkg.container().package();
+  std::vector<std::int64_t> out;
+  if (!v || v->size() == 0) {
+    for (std::int64_t f = 0; f < pkg.frame_count(); ++f) out.push_back(f);
+    return out;
+  }
+  bool ok = true;
+  for (const W::FrameDescriptor* x : *v) {
+    // One form or the other, never both, and an edge the schema knows: a client that sends either
+    // otherwise names no frame unambiguously.
+    if (x->anchor() && (x->frame() != 0 || (x->edge() != W::FrameEdge::Start && x->edge() != W::FrameEdge::End)))
+      throw JobError("a frame descriptor holds both forms, or an edge the jobs schema does not name");
+    if (!x->anchor() && (x->offset() != 0 || x->edge() != W::FrameEdge::Start))
+      throw JobError("a frame descriptor of the index form holds an edge or an offset");
+    const std::optional<std::int64_t> f =
+        x->anchor() ? eval::frame_of(package, x->anchor()->string_view(),
+                                     x->edge() == W::FrameEdge::End ? eval::FrameEdge::End : eval::FrameEdge::Start,
+                                     x->offset(), d)
+                    : eval::frame_of(package, x->frame(), d);
+    if (f) out.push_back(*f);
+    else ok = false;
+  }
+  if (!ok) return std::nullopt;
   return out;
 }
 
@@ -451,6 +490,11 @@ JobReply render_job(const JobRequest& q) {
   // so an output directory costs its distinct frames, not its length.
   std::string previous;
   std::map<std::int64_t, std::string> digest_of;  // frame -> BLAKE3, for repeats' manifest lines
+  // "tier1" (palladion frame's: FrameOutput.stats.tier1, the frame ran the 3D pass) on every line when no frame can
+  // come from the cache (no cache, or entity ids, which the cache never serves), so the manifest stays fixed by the
+  // request; a repeat carries its first frame's.
+  const bool classed = !cache || r.entity();
+  std::map<std::int64_t, bool> tier1_of;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::string name = frame_name(f.frame);
@@ -483,11 +527,14 @@ JobReply render_job(const JobRequest& q) {
         previous = name;
       }
       digest_of.emplace(f.frame, digest);
+      const bool tier1 = same_as >= 0 && !f.output ? tier1_of.at(same_as) : f.output && f.output->stats.tier1;
+      tier1_of.emplace(f.frame, tier1);
       if (!manifest.empty()) manifest += ",\n";
       manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
                   "\", \"blake3\": \"" + digest + "\"" +
-                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) + "}";
+                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) +
+                  (classed ? std::string(", \"tier1\": ") + (tier1 ? "true" : "false") : std::string()) + "}";
     }, opts);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
@@ -656,6 +703,21 @@ fs::path temporary_beside(const fs::path& out) {
   return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
 }
 
+// The way out when an encode finds the device holding an open encoder it cannot end. The queue
+// is serial, so every later job on this device would be refused, and the daemon is crash-only:
+// it ends, and its client starts a fresh one. The job's temporary is removed first, since no
+// unwinding will run its guard, and nothing here touches the device, which may never answer.
+// _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
+// socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
+[[noreturn]] void end_daemon_on_open_encoder(const fs::path& tmp, const char* what, const char* detail) {
+  std::error_code e;
+  fs::remove(tmp, e);
+  if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
+  else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
+  std::fflush(stderr);
+  std::_Exit(EXIT_FAILURE);
+}
+
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
@@ -694,6 +756,16 @@ JobReply encode_job(const JobRequest& q) {
   std::error_code ec;
   fs::create_directories(out.parent_path(), ec);
   const fs::path tmp = temporary_beside(out);
+  // The temporary goes on every exit but the publishing rename (which disarms this), however the
+  // job leaves: declared before the sink and the NV12 stream, it is removed after both are gone.
+  struct RemoveTemporary {
+    const fs::path& path;
+    bool armed = true;
+    ~RemoveTemporary() {
+      std::error_code e;
+      if (armed) fs::remove(path, e);
+    }
+  } remove_tmp{tmp};
   std::string error;
   std::unique_ptr<media::FrameSink> sink;
   std::unique_ptr<std::ofstream> nv12;
@@ -721,6 +793,7 @@ JobReply encode_job(const JobRequest& q) {
     };
     sink = media::createRawSink(*g.device, o, &error);
   }
+  if (sink && detail::encode_sink_wrapper()) sink = detail::encode_sink_wrapper()(std::move(sink));
   if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
 
   // A frame that is not on the GPU (served from the cache) is uploaded into this texture for the
@@ -761,7 +834,27 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
-      const bool ok = sink->record(*enc, *target);
+      // Null only while another encoder is open on the device: the job queue is serial, so one
+      // was left open (a submit that threw before ending it, say).
+      if (!enc)
+        end_daemon_on_open_encoder(tmp, "the device refused an encode's command encoder (one was left open)",
+                                   nullptr);
+      bool ok = false;
+      try {
+        ok = sink->record(*enc, *target);
+      } catch (...) {
+        // A device records one encoder at a time and only submit ends one: the open encoder is
+        // submitted (with whatever record left in it) before the sink and its tickets go, or the
+        // next job's beginCommands is refused. A submit that throws here leaves it open.
+        try {
+          g.device->submit(enc);
+        } catch (const std::exception& e) {
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", e.what());
+        } catch (...) {
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", nullptr);
+        }
+        throw;
+      }
       const rhi::SubmitSerial serial = g.device->submit(enc);
       if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
       sink->submitted(serial);
@@ -773,13 +866,11 @@ JobReply encode_job(const JobRequest& q) {
   } catch (const render::frame::Refused& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
@@ -793,7 +884,6 @@ JobReply encode_job(const JobRequest& q) {
     if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
   }
   if (!finished) {
-    fs::remove(tmp, ec);
     // A final drain that failed on the GPU leaves the renderers as any backend error does.
     if (drop_renderers_on_backend_errors(g, errors))
       throw JobError("encode: the " + sink_kind + " sink failed (" + sink_error + ") and the GPU backend reported " +
@@ -801,7 +891,6 @@ JobReply encode_job(const JobRequest& q) {
                      " error(s) during this job (see palladiond's log); nothing was published");
     throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
   }
-  if (backend_errors(g) != errors) fs::remove(tmp, ec);
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
@@ -809,16 +898,11 @@ JobReply encode_job(const JobRequest& q) {
   const fs::path sidecar(out.string() + ".json");
   fs::remove(sidecar, ec);
   if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: removing the old " + sidecar.string() + ": " + why);
+    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
   }
   fs::rename(tmp, out, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: renaming the stream to " + out.string() + ": " + why);
-  }
+  if (ec) throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
+  remove_tmp.armed = false;
   write(sidecar,
         "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
             std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +
@@ -873,10 +957,15 @@ JobReply frame_job(const JobRequest& q) {
     b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
-  require_frames(*pkg, "frame");
-  if (r.frame() < 0 || r.frame() >= pkg->frame_count())
-    throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
-                   std::to_string(pkg->frame_count() - 1) + ")");
+  // The index resolved as keys resolves a descriptor's (eval::frame_of), so the two agree; a
+  // frameless scene is refused there too, naming the index and the count.
+  if (!eval::frame_of(*pkg->container().package(), r.frame(), d)) {
+    const auto oc = outcome(fbb, false, d);
+    W::FrameReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
   const fs::path out = resolve(q, r.out(), "PNG");
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
@@ -949,6 +1038,15 @@ JobReply keys_job(const JobRequest& q) {
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  // Descriptors are resolved before the device is opened: one that names no frame costs nothing.
+  const std::optional<std::vector<std::int64_t>> resolved = resolve_descriptors(r.frames(), *pkg, d);
+  if (!resolved) {
+    const auto oc = outcome(fbb, false, d);
+    W::KeysReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  const std::vector<std::int64_t>& frames = *resolved;
   Gpu& g = gpu();
   // The preset is resolved for this device without building a renderer: keys render nothing.
   const W::RenderSettings* s = r.settings();
@@ -959,8 +1057,8 @@ JobReply keys_job(const JobRequest& q) {
   if (!preset) throw JobError("preset " + name + ": " + error);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;
-  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   std::vector<std::string> fk, rk;
+  std::vector<flatbuffers::Offset<W::ClipKeys>> within;
   for (std::int64_t f : frames) {
     std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, steps, d);
     if (!snap) {
@@ -972,6 +1070,10 @@ JobReply keys_job(const JobRequest& q) {
     const ir::Hash k = *ir::frame_key(*snap);
     fk.push_back(k.hex());
     rk.push_back(ir::render_key(k, preset->key, epoch).hex());
+    std::vector<flatbuffers::Offset<flatbuffers::String>> keys;
+    for (std::string_view key : eval::clips_within(*pkg->container().package(), f))
+      keys.push_back(fbb.CreateString(key.data(), key.size()));
+    within.push_back(W::CreateClipKeys(fbb, fbb.CreateVector(keys)));
   }
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(epoch.hex());
@@ -979,6 +1081,7 @@ JobReply keys_job(const JobRequest& q) {
   const auto fv = fbb.CreateVector(frames);
   const auto fkv = fbb.CreateVectorOfStrings(fk);
   const auto rkv = fbb.CreateVectorOfStrings(rk);
+  const auto wv = fbb.CreateVector(within);
   W::KeysReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_render_epoch(ep);
@@ -986,6 +1089,7 @@ JobReply keys_job(const JobRequest& q) {
   b.add_frames(fv);
   b.add_frame_keys(fkv);
   b.add_render_keys(rkv);
+  b.add_within(wv);
   return reply_of(fbb, b.Finish());
 }
 

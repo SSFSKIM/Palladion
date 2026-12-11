@@ -69,6 +69,12 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
 // outline is wanted, and Cairo's grid lies), with `local`'s verbs and one point per point of `local`. When no subpath is closed
 // by the test, the result is stroke(device, style, tolerance) itself. Throws as stroke() does, and std::invalid_argument
 // when `device` does not have `local`'s verbs and point count.
+//
+// A piece the writer cut can pass the test where Manim's uncut line does not: once a
+// magnification times a coordinate's distance from the scene origin reaches about 1e6 (a plane's
+// lattice line cut to the view, C3 V7), the piece is stroked closed, and its edges differ from the
+// open stroke by up to 1.7 codes (measured at 1e6x about (707.1004, -707.1003); C1's named limit,
+// issue #257).
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance);
 

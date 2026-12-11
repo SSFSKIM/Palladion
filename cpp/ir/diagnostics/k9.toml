@@ -39,8 +39,8 @@ fix = "Move it into the frame (its translation, or its container's), hide it for
 
 [LAYOUT_UNSUPPORTED]
 severity = "error"
-summary = "A flex or grid container holds an item, or asks for an alignment, that the build's layout does not lay out yet (it lays out Text, Equation, Path with path data, and nested containers, each as a box with no baseline)."
-fix = "Put the item in a form the layout takes (or place it by its transform outside the container), or align the items start, center, end or stretch; the message names the node."
+summary = "The build's layout refuses what it does not lay out yet, a value it cannot use, or what it could not lay out the same under every camera: a container's item of a kind it does not lay out yet (it lays out Text, Equation, Path with path data, and nested containers); a value it cannot use (a text's setting that changes with its width or its containers' scale, a scale or size out of range or not uniform, a constant read from the scene, a length or rate that does not compile or is not finite); what the avoidance pass refuses (an avoiding node that is a container, an item in a flow, or holds the camera's view group, a node and an obstacle on two sides of the camera's view group, a range the range evaluator does not enclose); or a layout sink (a measured item, a container's own layout values, an avoider, a named obstacle) whose inputs read the camera's view group or a node that holds it."
+fix = "The message names the node and what the layout cannot take from it; change that: on the node, on what it reads, or by taking it out of its container's flow or off avoidance."
 
 [FLEX_WRAP_NO_WIDTH]
 severity = "warning"
@@ -61,3 +61,8 @@ fix = "Sequence the narrations (one after the other), or shorten what holds one 
 severity = "warning"
 summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
 fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."
+
+[FRAME_UNRESOLVED]
+severity = "error"
+summary = "A frame descriptor names no frame of the scene: its anchor is no generated clip's key, or the index it reaches (an index as given, or a clip's solved start or end plus the offset) is outside the scene's frames. It is never clamped."
+fix = "Name a generated clip the package declares, or move the offset or index inside the scene's frames; the message names the anchor, the index reached and the frame count."

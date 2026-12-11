@@ -29,6 +29,11 @@ and which the evaluator interpolates by `morph_progress`.
   points' nodes are the animation's own (a hidden group it brings on with the morph), so
   nothing of the morph is in a package that does not play it. A faded copy (Manim's
   repeated member) is the leaf's node at opacity 0 at that end.
+- **Ends without control points.** A leaf drawn by a node with none (a layout container,
+  whose items are the shapes; a surface, whose geometry the build makes) is refused at the
+  author's line as `SUBJECT_GEOMETRY_UNAVAILABLE`, naming the form that builds: the items morphed item
+  by item, or a fade. (An owner that carries its members, an in-world card, is refused as
+  not yet supported: `_end_node`.)
 - **What draws.** One pair is drawn by its morph node, keyed `<key>.morph`. Several are
   drawn by a group node keyed `<key>.morph` holding the pairs' nodes `<key>.morph.<i>`
   in Manim's order (also the form of one pair once `morph` has been read, or where an
@@ -62,6 +67,7 @@ import numpy as np
 from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
+from palladion.core.nodes import _Shape
 from palladion.ir import schema_fb as fb
 from palladion.mobject.handle import Mobject, family_nodes, read_only
 from palladion.mobject.membership import _is_root
@@ -185,7 +191,7 @@ class Morphing(ManimAnimation):
         return _WHY
 
     def _owner(self):
-        """The item whose clips write the morph's nodes: this animation, or the one that
+        """The item whose clips write the pairs' nodes: this animation, or the one that
         plays it as a part of itself."""
         return self
 
@@ -219,6 +225,9 @@ class Morphing(ManimAnimation):
         pairs = []
         for i, (s, t) in enumerate(ends):
             node = self._nodes[i]
+            bare = [(side, e.handle) for side, e in (("source", s), ("target", t)) if _no_points(e)]
+            if bare:
+                raise self._refuse_no_points(bare)
             node.source, node.target = self._end_node(s), self._end_node(t)
             node.path_arc = self._path_arc()
             node.key = child_key(self.key, f"morph.{i}" if grouped else "morph")
@@ -234,7 +243,6 @@ class Morphing(ManimAnimation):
                 node.parent.children.remove(node)
                 node.parent = None
         del self._nodes[len(ends):]
-        self._mark_read_only()
         if grouped:
             g = self._group.node
             g.key = child_key(self.key, "morph")
@@ -244,17 +252,23 @@ class Morphing(ManimAnimation):
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
+        self._mark_read_only()
         return pairs
 
     def _mark_read_only(self, owner=None) -> None:
-        """Marks each pair's node read only, as the drawn group's is (`morph`): a clip that
-        reaches a pair's node by the node itself, not through the group, is refused too
-        (`handle.read_only` marks a handle's own node; the pairs' nodes have none). Its
-        owner is `owner`, by default the item that writes the morph (`_owner`)."""
+        """Marks each pair's node read only, owned by `owner`, by default the item that
+        writes it (`_owner`), as the drawn group's is (`morph`): a clip that reaches a pair's
+        node by the node itself, not through the group, is refused too (`read_only` marks a
+        handle's own node and its family's, and the group's handle holds no pair as a
+        member). A node already marked keeps its handle, which takes this owner. One pair
+        drawn on its own is marked by the handle it draws through (`_single`, what
+        `replaces` hands on), so an edit through that handle is refused as an edit of
+        `morph` is."""
         from palladion.mobject.handle import read_only_node
 
         for node in self._nodes:
-            h = read_only_node(node)
+            single = self._single is not None and self._single.node is node
+            h = self._single if single else read_only_node(node)
             if h is None:
                 h = Mobject(node)
                 self._marked.append(h)
@@ -310,6 +324,51 @@ class Morphing(ManimAnimation):
                 "morph's drawn node paints in one slot, which would move the later members below it: morph each "
                 "run of adjacent members separately (one morph per run, in an AnimationGroup), or add the members "
                 "next to each other")
+
+    def _refuse_no_points(self, bare: list):
+        """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
+        (`(side, handle)`) drawn by a node with no control points, naming the form that
+        builds for its kind: a tracker's value animated, the shapes they hold morphed one
+        by one where a form of them applies, else a fade."""
+        from palladion.animation._warp import NO_GEOMETRY, _value, shapes_form
+        from palladion.core import Surface, Tracker
+        from palladion.ir.diagnostics import DiagnosticError
+
+        what = type(self).__name__
+        tracker = next(((side, h) for side, h in bare if isinstance(h.node, Tracker)), None)
+        forms = {side: shapes_form(h, side if h is self._end_root(side) else "x") for side, h in bare}
+        empty = next(((side, h) for side, h in bare if forms[side] is None), None)
+        if tracker is not None:
+            side, h = tracker
+            message = (f"its {side} {h!r} is a {h.node.type_name} node, which holds a value, not control points for "
+                       f"the morph to interpolate; {_value(h)}")
+        elif empty is not None:
+            side, h = empty
+            keeps = self._replaced() is not self.mobject  # TransformFromCopy keeps its source on screen
+            form = ("fade the target in instead: FadeIn(target)" if keeps else
+                    "fade from one to the other instead: AnimationGroup(FadeOut(source), FadeIn(target))")
+            if isinstance(h.node, Surface) and h.node.mesh is None:
+                made = "whose geometry the build makes, with no control points"
+            elif h.submobjects:
+                made = "which holds no shapes with control points"
+            else:
+                made = "which has no control points"
+            message = f"its {side} {h!r} is a {h.node.type_name} node, {made} for the morph to interpolate; {form}"
+        else:
+            one = len(bare) == 1
+            names = " and ".join(f"its {side} {h!r}" for side, h in bare)
+            kinds = " and ".join(dict.fromkeys(h.node.type_name for _, h in bare))
+            given = [f"{forms[side]} as the {side}" if h is self._end_root(side) else
+                     f"{forms[side]} in its place, x being {h!r}" for side, h in bare]
+            nested = any(not forms[side].endswith(".submobjects)") for side, _ in bare)
+            how = "the shapes they hold instead, shape by shape" if nested else "the items instead, item by item"
+            message = (f"{names} {'is a' if one else 'are'} {kinds} node{'' if one else 's'} holding items, with no "
+                       f"control points of {'its' if one else 'their'} own for the morph to interpolate; morph {how}: "
+                       f"give {' and '.join(given)}")
+        return DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *self.site)
+
+    def _end_root(self, side: str):
+        return self.mobject if side == "source" else self.target_mobject
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's. A morph's
@@ -627,6 +686,13 @@ class Morphing(ManimAnimation):
                             "after the morph, or give the two families the same number of members")
 
 
+def _no_points(end: End) -> bool:
+    """Whether `end` is a leaf drawn by a node with no control points that no refusal of
+    `_end_node` names (a layout container, a surface): the build would refuse it late."""
+    node = None if end.point or end.handle is None else end.handle.node
+    return node is not None and not isinstance(node, (_Shape, CoreGroup))
+
+
 # The ends of a morph node before the hand-over names them.
 _ANY = CoreGroup(type_name="MorphEnd")
 
@@ -773,7 +839,8 @@ def _opaque(node) -> bool:
     return isinstance(base, (int, float)) and base == 1 and not _faded_by_clip(node)
 
 
-_WHY = "it draws a morph, which the animation that owns it writes"
+_WHY = ("it draws a morph, which the animation that owns it writes: animate the target after the play, or the "
+        "source before it")
 
 
 __all__ = ["Morphing", "arc_about_out", "child_key"]

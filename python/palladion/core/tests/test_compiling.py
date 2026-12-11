@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, Light, Morph,
-                            ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
+                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.ir import container
@@ -114,6 +114,8 @@ def one_of(cls: type) -> N.Node:
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
         Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
+        LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
+                                           follows_view=True, ratios=(2, 5)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()
@@ -489,18 +491,93 @@ def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
     assert child.parent is None and child not in inner.root.children
 
 
-def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
-    import time
+def test_enrolling_a_parent_after_many_enrolled_children_is_linear(monkeypatch) -> None:
+    """Counts the work and not the time, which is the machine's load as much as the code's: the
+    lines Python runs while a parent is enrolled whose children the transaction holds already.
+    A loop on one line counts once per pass, and a search of a list of nodes made inside C
+    (`remove`, `in`, `index`) runs the line of the `__eq__` given to `Group` here for each
+    node it passes that is not the one sought (C tries identity first, so a hit runs none).
+    Eight times the children may run at most eight times the lines; a pass over the
+    children for each child runs sixty-four times. No collection runs while the lines are
+    counted: one would run the finalizers of whatever the suite left behind, and their lines
+    are not the enroll's.
 
-    def cost(k: int) -> float:
+    What the count cannot see is a pass made inside C over values with no Python `__eq__`:
+    the children's ids kept in a list, a `tuple` or `set` of the children built for each
+    child. The test below measures those."""
+    import gc
+    import sys
+
+    # On `Group` for this test alone, and not on a subclass: a node class made here would
+    # outlive the test among `Node`'s subclasses, which other tests enumerate.
+    monkeypatch.setattr(Group, "__eq__", lambda a, b: a is b, raising=False)
+
+    def lines(k: int) -> int:
         s = scene()
         kids = [Group() for _ in range(k)]
+        ran = 0
+
+        def line(frame, event, arg):
+            nonlocal ran
+            ran += event == "line"
+            return line
+
         with s.compiling():
             s.enroll(*kids)
             parent = Group(*kids)
-            t = time.perf_counter()
-            s.enroll(parent)
-            return time.perf_counter() - t
+            before, collecting = sys.gettrace(), gc.isenabled()
+            gc.disable()
+            sys.settrace(lambda frame, event, arg: line)  # each frame entered from here on
+            try:
+                s.enroll(parent)
+            finally:
+                sys.settrace(before)
+                if collecting:
+                    gc.enable()
+        return ran
 
-    small, large = cost(2000), cost(16000)
-    assert large < small * 8 * 3, (small, large)  # 8x the children, well under 64x the time
+    small, large = lines(200), lines(1600)
+    # The count saw the walk over the children. A walk made wholly inside C would fail this
+    # line and be no fault: it would then want another floor.
+    assert small > 200, small
+    assert large <= 8 * small, (small, large)
+
+
+def test_enrolling_a_parent_after_many_enrolled_children_takes_linear_time() -> None:
+    """The passes the count above cannot see, by the processor time of this thread, which a
+    loaded machine stretches far less than it stretches the clock: the least of five enrolls
+    of a parent at 400 held children and at 6,400. Sixteen times the children take about
+    sixteen times the time (17 measured at K1); with the children's ids kept in a list, or
+    a `tuple` of the children built for each child, about two hundred times. The bound is
+    four times linear, so far from both that load decides neither.
+
+    One class of quadratic walk passes both tests: a removal from the front of the saved
+    children for each held child (`remove` in list order, `pop(0)`, `del [0]`). Its only
+    work inside C is the `memmove` that closes the list up, about 30 times the time for
+    sixteen times the children."""
+    import gc
+    import time
+
+    def least(k: int) -> int:
+        best = None
+        for _ in range(5):
+            s = scene()
+            kids = [Group() for _ in range(k)]
+            with s.compiling():
+                s.enroll(*kids)
+                parent = Group(*kids)
+                collecting = gc.isenabled()
+                gc.disable()
+                try:
+                    start = time.thread_time_ns()
+                    s.enroll(parent)
+                    took = time.thread_time_ns() - start
+                finally:
+                    if collecting:
+                        gc.enable()
+            best = took if best is None else min(best, took)
+        return best
+
+    small, large = least(400), least(6400)
+    assert small > 0, small  # the clock resolved the smaller enroll
+    assert large <= 4 * 16 * small, (small, large)

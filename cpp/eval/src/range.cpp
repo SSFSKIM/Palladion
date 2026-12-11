@@ -50,6 +50,15 @@
 //   force; or a trial's origin), world = parent world * local, all mirrored op for op through
 //   the table's rules. A trial origin reaches everything that reads the node on trial;
 //   what may depend on it is cached apart (Impl::Trial).
+// - Frames and the view group (Read.frame; Composition.view_group, the 2D camera's): world()
+//   composes up to a stop, the root or any frame a read names, as scene.cpp's relative() does, and every answer that composes keys
+//   it by its stop. A World or box read in a frame (Read.frame, the node or an ancestor)
+//   composes below that frame; one unframed composes to the root (validation refuses that for
+//   camera content). A box or footprint asked of a node below the group is answered in the
+//   group's coordinates (frame_of): its points, its stroke's reach (StrokeWidth times the
+//   StrokeScale below the group, which the group's own factor cancels by the structure
+//   view_group_stroke_problem checks) and a function curve's chords, so no answer for camera
+//   content reads the camera.
 // - Geometry and box reads (run_geometry, subtree_box): a path resource's points; a
 //   sampled curve's polyline from its resource, as Preparer::geometry realizes it; a
 //   trimmed or dashed path's points where its trim is constant over the range, from the
@@ -59,13 +68,16 @@
 // - Paint (the paint step, frame_snapshot.cpp's draws): presence is the conjunction of
 //   the chain's Visible on the pieces between their tracks' steps; a footprint applies
 //   the snapshot's draw tests (opacity_shows, fill_shows, stroke_shows) to upper bounds
-//   and inflates by half the stroke's width; a function curve's footprint is chords
+//   and inflates by half the width the stroke is drawn at, its StrokeWidth times the
+//   StrokeScale inherited down the tree (drawn_stroke_width, the one place a drawn width
+//   is formed here; StrokeScale is a Morph's own, not its bake's); a function curve's footprint is chords
 //   sampled here (sample_curve), inflated by its own tolerance and a bound of the one
 //   playback selects (curve_chords states playback's branches); refused where playback
 //   may fall back to the unscaled tolerance through a stretch that is not finite.
 #include "palladion/eval/range.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -79,6 +91,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/plot.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
@@ -281,6 +294,8 @@ enum class Geo : std::uint8_t {
   Resource,  // path data of the package: a Path2D's PathResource, a Text's or Equation's outlines
   Sampled,   // a SampledCurve: the polyline of its SampledFunction resource
   Curve,     // a ParametricCurve of its parameter alone: its footprint from chords sampled here
+  Lattice,   // a LatticeLines path (C3 V7): its constant read path (level 0's lines) for a box read; a
+             // footprint only where the drawn lines are those (no view group marked, not follows_view)
   Refused,   // geometry this file does not enclose: `refusal` says why
 };
 
@@ -306,7 +321,8 @@ struct NodeInfo {
   std::string refusal;
   std::span<const std::uint8_t> verbs;  // Resource: the package's; Sampled: `polyline`'s
   std::span<const double> points;
-  EvaluatedPath polyline;  // Sampled
+  EvaluatedPath polyline;  // Sampled; Lattice: the read path
+  bool lattice_moves = false;  // Lattice: its drawn lines depend on the view (a marked view group, follows_view)
   std::shared_ptr<const Program> curve;  // Curve: x, y of Param 0 over [t_min, t_max]
   double t_min = 0, t_max = 0;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
@@ -320,7 +336,7 @@ struct ReadInfo {
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t component = 0;
   bool captured = false;
-  std::uint32_t frame = kWorldFrame;  // Read.frame: not enclosed yet (framed)
+  std::uint32_t frame = kWorldFrame;  // Read.frame: the world, or the node or an ancestor answers are composed below
 };
 
 using RangeKey = std::tuple<std::uint32_t, std::int64_t, std::int64_t>;
@@ -351,8 +367,11 @@ const char* channel_name(S::ReadChannel c) {
 /// on trial is kept apart (RangeEvaluator::Impl::Trial).
 struct Answers {
   std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>, Vec4i> props;
-  std::map<RangeKey, Mat4i> locals, worlds;
-  std::map<std::tuple<std::uint32_t, bool, std::int64_t, std::int64_t>, SweptBox> boxes;
+  std::map<RangeKey, Mat4i> locals;
+  // A world transform and a box, keyed by the frame their composition stops at (kWorldFrame for
+  // the root, or the view group): (node, stop, range) and (node, anchors, stop, range).
+  std::map<std::tuple<std::uint32_t, std::uint32_t, std::int64_t, std::int64_t>, Mat4i> worlds;
+  std::map<std::tuple<std::uint32_t, bool, std::uint32_t, std::int64_t, std::int64_t>, SweptBox> boxes;
   void clear() {
     props.clear();
     locals.clear();
@@ -381,6 +400,13 @@ struct RangeEvaluator::Impl {
   ReadGraph steps;
   std::optional<NodeReach> reach;
   double curve_tolerance = 0;  // the evaluator's, in frame units (run_geometry)
+  // The 2D camera's view group (Composition.view_group), or kWorldFrame; `in_view` marks the
+  // nodes strictly below it, whose box and footprint are answered in its coordinates (frame_of).
+  std::uint32_t view_group = kWorldFrame;
+  std::vector<char> in_view;
+  // Why a stroke's reach in the view group's coordinates is not StrokeWidth times the StrokeScale
+  // below the group (view_group_stroke_problem), or empty where it is.
+  std::string stroke_problem;
 
   // Point evaluation, made when first needed, on the package with every row place()
   // wrote baked into it (`placed`: the package unpacked, the rows added, packed again).
@@ -473,28 +499,10 @@ struct RangeEvaluator::Impl {
   bool unavailable(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
     return refuse(d, ir::code("BAKE_INPUT_UNAVAILABLE"), node, name(node) + ": " + what);
   }
-  /// A World or box read in a frame (Read.frame): what this file encloses is the world read,
-  /// so one in a frame is refused where it is used, naming what to write instead. A world box
-  /// carried back through a turned frame is wider than the box in that frame.
-  bool framed(ir::Diagnostics& d, const ReadInfo& e) const {
-    const std::string what = "a read in a frame (Read.frame) is not enclosed yet; ";
-    if (e.channel == S::ReadChannel::World)
-      return unsupported(d, e.node,
-                         what + "read its world transform with no frame, in world coordinates, and compose the "
-                                "frame's inverse (from the frame's own World read) in the expression, or keep "
-                                "the node out of layout's avoidance");
-    return unsupported(d, e.node,
-                       what + "the world box does not give the box in a turned frame: where the frame only "
-                              "translates or scales by positive factors, read the " + channel_name(e.channel) +
-                           " with no frame and carry it into the frame in the expression (an empty box is zero "
-                           "in every frame); where it turns, keep the node out of layout's avoidance");
-  }
-  /// Refuses the first read of `rs` in a frame: checked before a trial origin is, so such a
-  /// read is refused with what to write instead, whatever else it reaches.
-  bool unframed(std::span<const std::uint32_t> rs, ir::Diagnostics& d) const {
-    for (std::uint32_t r : rs)
-      if (reads[r].frame != kWorldFrame && reads[r].channel != S::ReadChannel::Property) return framed(d, reads[r]);
-    return true;
+  /// The frame `node`'s box and footprint are answered in: the view group for a node strictly
+  /// below it, else the world (kWorldFrame).
+  std::uint32_t frame_of(std::uint32_t node) const {
+    return !in_view.empty() && in_view[node] ? view_group : kWorldFrame;
   }
   bool invalid(ir::Diagnostics& d, std::int64_t node, const std::string& what) const {
     return refuse(d, ir::code("PACKAGE_INVALID"), node, (node >= 0 ? name(std::uint32_t(node)) + ": " : "") + what);
@@ -583,8 +591,10 @@ struct RangeEvaluator::Impl {
   bool instant_source(const Source& s, std::uint32_t node, const std::string& what, const At& at,
                       ir::Diagnostics& d) const;
   bool instant_clip(std::uint32_t k, std::uint32_t c, const At& at, ir::Diagnostics& d) const;
-  bool instant_world(std::uint32_t node, const At& at, ir::Diagnostics& d) const;
-  bool instant_box(std::uint32_t node, const At& at, ir::Diagnostics& d) const;
+  /// What `node`'s transform in frame `stop` (the world, kWorldFrame, or an ancestor) is made
+  /// of at that instant: the nodes from it up to below `stop`.
+  bool instant_world(std::uint32_t node, const At& at, std::uint32_t stop, ir::Diagnostics& d) const;
+  bool instant_box(std::uint32_t node, const At& at, std::uint32_t stop, ir::Diagnostics& d) const;
   /// Under a trial origin, whether reads `rs` (a value a clip takes once) may depend
   /// on it: refused by name, since no scene holds a trial.
   bool trial_free(std::span<const std::uint32_t> rs, std::uint32_t reader, ir::Diagnostics& d) const;
@@ -614,13 +624,19 @@ struct RangeEvaluator::Impl {
   std::array<Interval, 2> travel_origin(const NodeInfo::Travel& tr, std::int64_t a, std::int64_t b) const;
   std::optional<Mat4i> authored(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   std::optional<Mat4i> local(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
-  std::optional<Mat4i> world(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
+  /// `node`'s transform in the coordinates of `stop` (kWorldFrame: the world; else an ancestor
+  /// or itself): the locals strictly below `stop` composed top-down, as scene.cpp's relative()
+  /// composes them, so that the world's is world() bit for bit and the identity for node = stop.
+  std::optional<Mat4i> world(std::uint32_t node, std::uint32_t stop, std::int64_t a, std::int64_t b,
+                             ir::Diagnostics& d) const;
   bool path_of(std::uint32_t node, std::int64_t a, std::int64_t b, bool trimmed, LocalPath& out,
                ir::Diagnostics& d) const;
-  std::optional<SweptBox> box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors,
+  /// The box of `node`'s subtree in the coordinates of `stop` (world()'s).
+  std::optional<SweptBox> box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors, std::uint32_t stop,
                               ir::Diagnostics& d) const;
   bool has_points(std::uint32_t node) const {
-    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled) && nodes[node].points.size() >= 2;
+    return (nodes[node].geo == Geo::Resource || nodes[node].geo == Geo::Sampled || nodes[node].geo == Geo::Lattice) &&
+           nodes[node].points.size() >= 2;
   }
   /// The trial's dependence (Trial::value, Trial::box) for a node on trial, made once.
   void begin_trial(std::uint32_t node, const std::array<Interval, 2>& origin) const;
@@ -650,6 +666,27 @@ struct RangeEvaluator::Impl {
   };
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t a, std::int64_t b,
                                                      ir::Diagnostics& d) const;
+  /// A product down the tree as scene.cpp's paint step forms it (opacity, stroke_scale): the
+  /// parent's times the node's own `id`, top-down from the node strictly below `stop` (the
+  /// root's for kWorldFrame), each product through the table's rule. `memo` holds each node's
+  /// product over [a, b), for one property, one range and one stop.
+  std::optional<Interval> inherited(std::uint32_t node, S::PropertyId id, std::int64_t a, std::int64_t b,
+                                    std::uint32_t stop, std::map<std::uint32_t, Interval>& memo,
+                                    ir::Diagnostics& d) const;
+  /// The width `node`'s stroke is drawn at over [a, b), in the units of frame `stop`, the one
+  /// value its stroke test and its reach are asked of: StrokeWidth times the StrokeScale
+  /// inherited from below `stop` (`scales`, inherited()'s memo). In the world (kWorldFrame) it
+  /// is the snapshot's (frame_snapshot.cpp stroke_width), enclosing both that f64 product and
+  /// its f32 narrowing, which the snapshot writes. Below the view group it is that product
+  /// with no narrowing: the group's own factor, which view_group_stroke_problem holds to its
+  /// magnification by structure, cancels against the group's scale (footprint states the
+  /// bound). Every use of a drawn stroke's width here takes it from this.
+  std::optional<Interval> drawn_stroke_width(std::uint32_t node, std::int64_t a, std::int64_t b, std::uint32_t stop,
+                                             std::map<std::uint32_t, Interval>& scales, ir::Diagnostics& d) const;
+  /// Why the stroke a node below the view group draws is not, in the group's coordinates,
+  /// StrokeWidth times the StrokeScale strictly below the group; empty where it is. Read from
+  /// the package's structure alone, never from values (prepare() calls it once).
+  std::string view_group_stroke_problem() const;
   /// A function curve's chords for a footprint under world transform `w` (over the
   /// range), and the slack (frame units) a drawn point may lie from them.
   struct Chords {
@@ -878,9 +915,21 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
         case S::PathSource::Morph:
           return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
                          "a Morph's geometry is the morph stage's output, which runs after layout");
+        case S::PathSource::LatticeLines: {  // its read path (lattice_lines.h), as a PathResource's points
+          std::string why;
+          const LatticeSpec spec = lattice_spec(*path.source_as_LatticeLines(), why);
+          if (!why.empty()) return refused(ir::code("PACKAGE_INVALID"), why);
+          p.polyline = lattice_read_path(spec);
+          p.geo = Geo::Lattice;
+          p.verbs = p.polyline.verbs;
+          p.points = p.polyline.points;
+          p.lattice_moves = spec.follows_view || comp->view_group() != kWorldFrame;
+          return;
+        }
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
+      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:
@@ -1004,6 +1053,16 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     geometry(i, typeset, warped, trim_tracked, glyph_parents);
   }
   for (std::uint32_t i = 0; i < count; ++i) nodes[i].children = children[i];
+  // The view group (validation's check_view_group holds what it may name), and the nodes
+  // strictly below it (parents precede children).
+  view_group = comp->view_group();
+  if (view_group != kWorldFrame) {
+    if (view_group >= count) return invalid(d, -1, "Composition.view_group names a node out of range");
+    in_view.assign(count, 0);
+    for (std::uint32_t i = 0; i < count; ++i)
+      if (const std::int32_t p = nodes[i].parent; p >= 0)
+        in_view[i] = std::uint32_t(p) == view_group || in_view[std::size_t(p)];
+  }
 
   // Layout poses (LayoutBox): by frame, one per frame.
   const S::Baked* baked = pkg->baked();
@@ -1173,6 +1232,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
         return invalid(d, tr.node, where + ": absolute clips overlap");
     tracks.push_back(std::move(ti));
   }
+  if (view_group != kWorldFrame) stroke_problem = view_group_stroke_problem();
   return true;
 }
 
@@ -1328,7 +1388,7 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
   const RangeClip& ce = tr.clips[c];
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the captures of " + ci.what);
-  if (!unframed(ci.captured, d) || !trial_free(ci.captured, tr.node, d)) return std::nullopt;
+  if (!trial_free(ci.captured, tr.node, d)) return std::nullopt;
   if (auto it = captures.find({k, c}); it != captures.end()) return it->second;
   // State 2 at its start, the clip itself left out (captures.h).
   const At at{ce.start, 2, self_of(k, c)};
@@ -1354,7 +1414,7 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
     std::copy(base.v.values.begin(), base.v.values.end(), out.begin());
     return out;
   }
-  if (!unframed(base.live, d) || !trial_free(base.live, tr.node, d)) return std::nullopt;
+  if (!trial_free(base.live, tr.node, d)) return std::nullopt;
   if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
   const At at{ce.start, 2, self_of(k, c)};
   for (std::uint32_t r : base.live)
@@ -1435,7 +1495,7 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the end value of " + ci.what);
   if (!kind_enclosed(k, c, d)) return std::nullopt;
-  if (!unframed(ci.live, d) || !trial_free(ci.live, tr.node, d)) return std::nullopt;
+  if (!trial_free(ci.live, tr.node, d)) return std::nullopt;
   // What it is computed from (make_end): its start and captures, and its live reads in
   // state 1 at its end (a step's in state 2), the clip itself left out.
   std::optional<Vec4> start;
@@ -1466,7 +1526,6 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
-  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e);
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -1475,11 +1534,11 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
     }
     case S::ReadChannel::World:
       if (e.component >= 16) break;
-      return instant_world(e.node, at, d);
+      return instant_world(e.node, at, e.frame, d);
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox:
       if (e.component >= 6) break;
-      return instant_box(e.node, at, d);
+      return instant_box(e.node, at, e.frame, d);
   }
   return invalid(d, e.node, "read " + std::to_string(r) + " has a channel or component this file does not know");
 }
@@ -1528,6 +1587,7 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
+    case S::PropertyId::PaintRank:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1600,8 +1660,10 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
   return ok;
 }
 
-bool RangeEvaluator::Impl::instant_world(std::uint32_t node, const At& at, ir::Diagnostics& d) const {
-  const auto key = std::tuple{1, node, 0u, at.t, at.which, at.self};
+bool RangeEvaluator::Impl::instant_world(std::uint32_t node, const At& at, std::uint32_t stop,
+                                         ir::Diagnostics& d) const {
+  if (node == stop) return true;  // the identity: no local of its own
+  const auto key = std::tuple{1, node, stop, at.t, at.which, at.self};
   if (checked.count(key)) return true;
   const Link link(chain, "the world transform of " + name(node));
   if (nodes[node].kind == S::NodeKind::Glyph)
@@ -1609,13 +1671,13 @@ bool RangeEvaluator::Impl::instant_world(std::uint32_t node, const At& at, ir::D
   for (S::PropertyId id : {S::PropertyId::Translation, S::PropertyId::Rotation, S::PropertyId::Angle,
                            S::PropertyId::Scale})
     if (!instant_property(node, id, at, d)) return false;
-  if (nodes[node].parent >= 0 && !instant_world(std::uint32_t(nodes[node].parent), at, d)) return false;
+  if (nodes[node].parent >= 0 && !instant_world(std::uint32_t(nodes[node].parent), at, stop, d)) return false;
   checked.insert(key);
   return true;
 }
 
-bool RangeEvaluator::Impl::instant_box(std::uint32_t node, const At& at, ir::Diagnostics& d) const {
-  const auto key = std::tuple{2, node, 0u, at.t, at.which, at.self};
+bool RangeEvaluator::Impl::instant_box(std::uint32_t node, const At& at, std::uint32_t stop, ir::Diagnostics& d) const {
+  const auto key = std::tuple{2, node, stop, at.t, at.which, at.self};
   if (checked.count(key)) return true;
   const Link link(chain, "the box of " + name(node));
   std::vector<std::uint32_t> sub;
@@ -1628,7 +1690,7 @@ bool RangeEvaluator::Impl::instant_box(std::uint32_t node, const At& at, ir::Dia
     if (n.embedding != S::Embedding::Screen)
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(n.embedding) +
                                    " content; answers are in the Screen frame");
-    if (!instant_world(m, at, d)) return false;
+    if (!instant_world(m, at, stop, d)) return false;
     if (n.ops)
       for (S::PropertyId id : {S::PropertyId::TrimStart, S::PropertyId::TrimEnd, S::PropertyId::DashOffset})
         if (!instant_property(m, id, at, d)) return false;
@@ -1820,6 +1882,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::Opacity:
     case S::PropertyId::Visible:
     case S::PropertyId::ZIndex:
+    case S::PropertyId::PaintRank:
     case S::PropertyId::FillColor:
     case S::PropertyId::FillOpacity:
     case S::PropertyId::StrokeColor:
@@ -1879,7 +1942,10 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
-  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e), std::nullopt;
+  // A World or box read in its frame (Read.frame): the locals below the frame, as scene.cpp's
+  // relative() composes them; with none, to the root, as playback answers it. In a package with
+  // a view group, validation refuses an unframed read of the group or of camera content, so
+  // that branch never reaches the camera.
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -1890,14 +1956,14 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
     }
     case S::ReadChannel::World: {
       if (e.component >= 16) break;
-      auto w = world(e.node, a, b, d);
+      auto w = world(e.node, e.frame, a, b, d);
       if (!w) return std::nullopt;
       return (*w)[e.component];
     }
     case S::ReadChannel::AnchorBox:
     case S::ReadChannel::PointsBox: {
       if (e.component >= 6) break;
-      auto bx = box(e.node, a, b, e.channel == S::ReadChannel::AnchorBox, d);
+      auto bx = box(e.node, a, b, e.channel == S::ReadChannel::AnchorBox, e.frame, d);
       if (!bx) return std::nullopt;
       return bx->components[e.component];
     }
@@ -2004,16 +2070,23 @@ std::optional<Mat4i> RangeEvaluator::Impl::local(std::uint32_t node, std::int64_
   return locals.emplace(key, *m).first->second;
 }
 
-std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::int64_t a, std::int64_t b,
-                                                 ir::Diagnostics& d) const {
-  const RangeKey key{node, a, b};
+std::optional<Mat4i> RangeEvaluator::Impl::world(std::uint32_t node, std::uint32_t stop, std::int64_t a,
+                                                 std::int64_t b, ir::Diagnostics& d) const {
+  if (node == stop) {  // relative(n, n): the identity
+    Mat4i id;
+    for (int k = 0; k < 16; ++k) id[std::size_t(k)] = Interval::point(k % 5 == 0 ? 1 : 0);
+    return id;
+  }
+  const auto key = std::tuple{node, stop, a, b};
   auto& worlds = value_answers(node).worlds;
   if (auto it = worlds.find(key); it != worlds.end()) return it->second;
-  const Link link(chain, "the world transform of " + name(node));
+  const Link link(chain, (stop == kWorldFrame ? "the world transform of " : "the transform in " + name(stop) + " of ") +
+                             name(node));
   auto m = local(node, a, b, d);
   if (!m) return std::nullopt;
-  if (nodes[node].parent >= 0) {
-    auto p = world(std::uint32_t(nodes[node].parent), a, b, d);
+  // below(): the parent's product times the local, the local alone just below `stop`.
+  if (const std::int32_t parent = nodes[node].parent; parent >= 0 && std::uint32_t(parent) != stop) {
+    auto p = world(std::uint32_t(parent), stop, a, b, d);
     if (!p) return std::nullopt;
     m = multiply(*p, *m);
   }
@@ -2035,6 +2108,7 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
       return unsupported(d, node, kCurveBox);
     case Geo::Resource:
     case Geo::Sampled:
+    case Geo::Lattice:
       break;
   }
   if (!(trimmed && n.ops)) {
@@ -2085,12 +2159,12 @@ bool RangeEvaluator::Impl::path_of(std::uint32_t node, std::int64_t a, std::int6
 }
 
 std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64_t a, std::int64_t b, bool anchors,
-                                                  ir::Diagnostics& d) const {
-  const auto key = std::tuple{node, anchors, a, b};
+                                                  std::uint32_t stop, ir::Diagnostics& d) const {
+  const auto key = std::tuple{node, anchors, stop, a, b};
   auto& boxes = box_answers(node).boxes;
   if (auto it = boxes.find(key); it != boxes.end()) return it->second;
   const Link link(chain, std::string(anchors ? "the anchor box" : "the box") + " of " + name(node));
-  const auto busy_key = std::tuple{1, node, std::uint32_t(anchors), a, b};
+  const auto busy_key = std::tuple{anchors ? 2 : 1, node, stop, a, b};  // the cache key's: its frame included
   if (!busy.insert(busy_key).second)
     return refuse(d, ir::code("EXPR_READ_CYCLE"), node, name(node) + "'s box reads itself"), std::nullopt;
   struct Release {
@@ -2115,7 +2189,7 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
       return unsupported(d, m, std::string("it is ") + S::EnumNameEmbedding(nodes[m].embedding) +
                                    " content; answers are in the Screen frame"),
              std::nullopt;
-    const std::optional<Mat4i> world_m = world(m, a, b, d);
+    const std::optional<Mat4i> world_m = world(m, stop, a, b, d);
     if (!world_m) return std::nullopt;
     const Mat4i& wm = *world_m;
     bool ok = true;
@@ -2316,6 +2390,251 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   return Chords{slot, slack};
 }
 
+std::optional<Interval> RangeEvaluator::Impl::inherited(std::uint32_t node, S::PropertyId id, std::int64_t a,
+                                                       std::int64_t b, std::uint32_t stop,
+                                                       std::map<std::uint32_t, Interval>& memo,
+                                                       ir::Diagnostics& d) const {
+  std::vector<std::uint32_t> path;
+  for (std::int64_t i = node; i >= 0 && std::uint32_t(i) != stop; i = nodes[std::size_t(i)].parent)
+    path.push_back(std::uint32_t(i));
+  std::optional<Interval> o;
+  for (auto i = path.rbegin(); i != path.rend(); ++i) {
+    if (auto it = memo.find(*i); it != memo.end()) {
+      o = it->second;
+      continue;
+    }
+    auto own = property(*i, id, a, b, d);
+    if (!own) return std::nullopt;
+    o = o ? mul(*o, (*own)[0]) : (*own)[0];
+    memo.emplace(*i, *o);
+  }
+  return o;
+}
+
+std::optional<Interval> RangeEvaluator::Impl::drawn_stroke_width(std::uint32_t node, std::int64_t a, std::int64_t b,
+                                                                std::uint32_t stop,
+                                                                std::map<std::uint32_t, Interval>& scales,
+                                                                ir::Diagnostics& d) const {
+  // stroke_width(n) = n[StrokeWidth] * n.stroke_scale, in that order; in the world, then f32
+  // (rounding to nearest is monotone, so the narrowed ends bound the narrowed values).
+  const auto own = property(node, S::PropertyId::StrokeWidth, a, b, d);
+  if (!own) return std::nullopt;
+  const auto scale = inherited(node, S::PropertyId::StrokeScale, a, b, stop, scales, d);
+  if (!scale) return std::nullopt;
+  Interval w = mul((*own)[0], *scale);
+  if (stop == kWorldFrame && !w.empty()) {
+    w.lo = std::min(w.lo, double(float(w.lo)));
+    w.hi = std::max(w.hi, double(float(w.hi)));
+  }
+  return w;
+}
+
+std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
+  // The snapshot draws a stroke below the group at f32(StrokeWidth * S) frame units, S the
+  // product of the StrokeScales from the root, through the group's transform. That is
+  // |StrokeWidth * B| in the group's units (B the product strictly below it) where, by the
+  // package's structure and at every instant:
+  // - every ancestor of the group adds nothing: its StrokeScale a constant 1 and its linear part
+  //   a similarity of magnification 1 (a constant Scale whose x and y are 1 or -1, a Rotation
+  //   about z alone, any Angle), nothing writing its StrokeScale or Scale, and none a Glyph (whose
+  //   transform takes in its selected typeset item's linear part, which its Scale does not show);
+  // - the group's transform is a similarity of magnification |g|, g its Scale's x: its Scale's x
+  //   and y are one expression's output (or one constant) in its base and in every clip that
+  //   writes it, and its Rotation turns about z alone (x and y a constant 0 in its base and in
+  //   every clip that writes it; its Angle turns in the plane);
+  // - the group's StrokeScale is g or |g|: a live read of its own Scale's x, or the abs of one,
+  //   in its base, which nothing else writes; or, with nothing writing its Scale either, the
+  //   constant c or |c| where its Scale is the constant (c, c, z).
+  // The camera's values are never read here.
+  constexpr const char* kRemedy =
+      "; write the group's stroke_scale as abs() of a live read of its own scale's x (as the SDK's camera does), "
+      "its scale's x and y as one expression, its rotation about z alone, and its ancestors' stroke_scale as 1 "
+      "with a scale of 1 and no rotation";
+  const std::uint32_t g = view_group;
+  const S::Node& gn = *comp->nodes()->Get(g);
+  const std::string group = name(g);
+  const auto prop = [&](const S::Node& n, S::PropertyId id) -> const S::Property* {
+    if (const auto* ps = n.properties())
+      for (const S::Property* p : *ps)
+        if (p->id() == id) return p;
+    return nullptr;
+  };
+  const auto written = [&](std::uint32_t n, S::PropertyId id) -> const S::Track* {
+    const std::int32_t k = nodes[n].track[std::size_t(id)];
+    if (k < 0) return nullptr;
+    const S::Track* t = comp->tracks()->Get(std::uint32_t(k));
+    return t->clips() && t->clips()->size() ? t : nullptr;
+  };
+  const auto same_bits = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
+  // A constant base (no program, no runtime input): its components.
+  const auto constant = [&](std::uint32_t n, S::PropertyId id) -> const Vec4* {
+    const Source& src = nodes[n].base[std::size_t(id)];
+    return src.v.program || src.input ? nullptr : &src.v.values;
+  };
+  // Whether a value's x and y are one expression's output, or one constant.
+  const auto uniform = [&](S::Value type, const void* v) {
+    switch (type) {
+      case S::Value::Constant: {
+        const auto* values = static_cast<const S::Constant*>(v)->values();
+        return values && values->size() >= 2 && same_bits(values->Get(0), values->Get(1));
+      }
+      case S::Value::ExprRef: {
+        const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
+        if (!o || o->size() < 2 || o->Get(0) >= graph.nodes.size() || o->Get(1) >= graph.nodes.size()) return false;
+        if (o->Get(0) == o->Get(1)) return true;
+        const ExprNode &x = graph.nodes[o->Get(0)], &y = graph.nodes[o->Get(1)];
+        return x.op == ExprOp::Const && y.op == ExprOp::Const && same_bits(x.value, y.value);
+      }
+      case S::Value::FromCurrent:
+        return true;  // the value before it, itself checked
+      case S::Value::NONE:
+        return false;
+    }
+    return false;
+  };
+  // Whether a Rotation value turns about z alone by structure: its x and y a constant 0 (a
+  // Constant's components, or an expression's outputs that are Const nodes of 0). Slerp between
+  // two such ends and their normalization keep x and y 0 (properties.cpp tween_value).
+  const auto zero_xy = [&](S::Value type, const void* v) {
+    switch (type) {
+      case S::Value::Constant: {
+        const auto* values = static_cast<const S::Constant*>(v)->values();
+        return values && values->size() >= 2 && values->Get(0) == 0 && values->Get(1) == 0;
+      }
+      case S::Value::ExprRef: {
+        const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
+        if (!o || o->size() < 2) return false;
+        for (std::uint32_t j = 0; j < 2; ++j)
+          if (o->Get(j) >= graph.nodes.size() || graph.nodes[o->Get(j)].op != ExprOp::Const ||
+              graph.nodes[o->Get(j)].value != 0)
+            return false;
+        return true;
+      }
+      case S::Value::FromCurrent:
+        return true;  // the value before it, itself checked
+      case S::Value::NONE:
+        return false;
+    }
+    return false;
+  };
+  // A turn about z alone at every instant (an Angle is one by definition): the base Rotation and
+  // every clip of its track, a tween's ends or a progress or expression clip's value; a Spring's
+  // or a warp's is not checked by structure, and refused.
+  const auto about_z = [&](std::uint32_t n) {
+    const S::Property* r = prop(*comp->nodes()->Get(n), S::PropertyId::Rotation);
+    if (r && !zero_xy(r->value_type(), r->value())) return false;
+    if (const S::Track* t = written(n, S::PropertyId::Rotation))
+      for (const S::Clip* clip : *t->clips()) switch (clip->content_type()) {
+          case S::ClipContent::Tween: {
+            const S::Tween& tw = *clip->content_as_Tween();
+            if (!zero_xy(tw.from_type(), tw.from()) || !zero_xy(tw.to_type(), tw.to())) return false;
+            break;
+          }
+          case S::ClipContent::ExprClip:
+            if (!clip->content_as_ExprClip()->value() ||
+                !zero_xy(S::Value::ExprRef, clip->content_as_ExprClip()->value()))
+              return false;
+            break;
+          case S::ClipContent::ProgressClip:
+            if (!clip->content_as_ProgressClip()->value() ||
+                !zero_xy(S::Value::ExprRef, clip->content_as_ProgressClip()->value()))
+              return false;
+            break;
+          case S::ClipContent::Spring:
+          case S::ClipContent::WarpClip:
+          case S::ClipContent::NONE:
+            return false;
+        }
+    return true;
+  };
+
+  // A Glyph's local transform takes in its selected item's linear part (scene.cpp local_of), a
+  // magnification its own Scale does not state: refused by name rather than read off every item.
+  const auto glyph = [&](std::uint32_t n) { return comp->nodes()->Get(n)->kind_type() == S::NodeKind::Glyph; };
+  if (glyph(g))
+    return group + " is a Glyph, whose transform takes in its selected typeset item's, which its scale does not "
+                   "state; make the view group a Group";
+  for (std::int32_t a = nodes[g].parent; a >= 0; a = nodes[std::size_t(a)].parent) {
+    const std::uint32_t n = std::uint32_t(a);
+    if (glyph(n))
+      return group + " lies under " + name(n) + ", a Glyph, whose transform takes in its selected typeset item's, "
+                     "which its scale does not state; take the view group out of the Glyph";
+    const Vec4* ss = constant(n, S::PropertyId::StrokeScale);
+    const Vec4* sc = constant(n, S::PropertyId::Scale);
+    if (!ss || (*ss)[0] != 1 || written(n, S::PropertyId::StrokeScale))
+      return group + " lies under " + name(n) + ", whose stroke_scale is not a constant 1" + kRemedy;
+    if (!sc || std::abs((*sc)[0]) != 1 || std::abs((*sc)[1]) != 1 || written(n, S::PropertyId::Scale) || !about_z(n))
+      return group + " lies under " + name(n) + ", whose scale or rotation is not a constant of magnification 1" +
+             kRemedy;
+  }
+  if (!about_z(g))
+    return group + "'s rotation is not a turn about z alone by structure (x and y a constant 0 in its base and in "
+                   "every tween's ends and clip's value; a Spring is not checked)" + kRemedy;
+  if (written(g, S::PropertyId::StrokeScale)) return group + "'s stroke_scale is written by a track" + kRemedy;
+  const S::Property* sp = prop(gn, S::PropertyId::StrokeScale);
+  const S::Track* scale_track = written(g, S::PropertyId::Scale);
+  // The constant form: (c, c, z) and c or |c|, neither written.
+  if (const Vec4 *ss = constant(g, S::PropertyId::StrokeScale), *sc = constant(g, S::PropertyId::Scale); ss && sc) {
+    if (scale_track)
+      return group + "'s stroke_scale is a constant while a track writes its scale" + kRemedy;
+    if (!same_bits((*sc)[0], (*sc)[1]))
+      return group + "'s scale is not uniform (its x and y differ)" + kRemedy;
+    if ((*ss)[0] != (*sc)[0] && (*ss)[0] != std::abs((*sc)[0]))
+      return group + "'s stroke_scale (" + std::to_string((*ss)[0]) + ") is not its scale's x (" +
+             std::to_string((*sc)[0]) + ") or its magnitude" + kRemedy;
+    return {};
+  }
+  // The read form: g or abs(g), a live read of the group's own Scale x.
+  bool self_read = false;
+  if (sp && sp->value_type() == S::Value::ExprRef) {
+    const auto* o = sp->value_as_ExprRef()->outputs();
+    if (o && o->size() == 1 && o->Get(0) < graph.nodes.size()) {
+      const ExprNode* x = &graph.nodes[o->Get(0)];
+      if (x->op == ExprOp::Abs && x->a < graph.nodes.size()) x = &graph.nodes[x->a];
+      if (x->op == ExprOp::Read && x->index < reads.size()) {
+        const ReadInfo& r = reads[x->index];
+        self_read = r.node == g && r.channel == S::ReadChannel::Property && r.property == S::PropertyId::Scale &&
+                    r.component == 0 && !r.captured;
+      }
+    }
+  }
+  if (!self_read)
+    return group + "'s stroke_scale is neither a live read of its own scale's x (or the abs of one) nor a constant "
+                   "equal to a constant uniform scale" + kRemedy;
+  const S::Property* scale = prop(gn, S::PropertyId::Scale);
+  if (scale && !uniform(scale->value_type(), scale->value()))
+    return group + "'s base scale does not give x and y as one expression or one constant" + kRemedy;
+  if (scale_track)
+    for (std::uint32_t c = 0; c < scale_track->clips()->size(); ++c) {
+      const S::Clip& clip = *scale_track->clips()->Get(c);
+      bool ok = false;
+      switch (clip.content_type()) {
+        case S::ClipContent::Tween: {
+          const S::Tween& t = *clip.content_as_Tween();
+          ok = uniform(t.from_type(), t.from()) && uniform(t.to_type(), t.to());
+          break;
+        }
+        case S::ClipContent::ExprClip:
+          ok = clip.content_as_ExprClip()->value() && uniform(S::Value::ExprRef, clip.content_as_ExprClip()->value());
+          break;
+        case S::ClipContent::ProgressClip:
+          ok = clip.content_as_ProgressClip()->value() &&
+               uniform(S::Value::ExprRef, clip.content_as_ProgressClip()->value());
+          break;
+        case S::ClipContent::Spring:
+        case S::ClipContent::WarpClip:
+        case S::ClipContent::NONE:
+          ok = false;
+          break;
+      }
+      if (!ok)
+        return group + "'s scale clip " + std::to_string(c) +
+               " does not give x and y as one expression or one constant (a tween's ends, a progress or expression "
+               "clip's value)" + kRemedy;
+    }
+  return {};
+}
+
 std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::uint32_t node, std::int64_t a,
                                                                          std::int64_t b, ir::Diagnostics& d) const {
   const RangeKey key{node, a, b};
@@ -2328,10 +2647,28 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
   std::vector<std::uint32_t> sub;
   subtree_of(node, children, sub);
   std::vector<FootprintBox> out;
-  std::map<std::uint32_t, Interval> opacity;  // each node's effective opacity: its parent's times its own
+  // Answered in the view group's coordinates for a node below it (frame_of), so that neither a
+  // point nor a stroke's reach reads the camera.
+  const std::uint32_t stop = frame_of(node);
+  // Each node's effective opacity (from the root, as presence is) and stroke scale (from below
+  // `stop`): its parent's times its own.
+  std::map<std::uint32_t, Interval> opacity, scales;
   for (std::uint32_t m : sub) {
     const NodeInfo& n = nodes[m];
     if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal), std::nullopt;
+    if (n.geo == Geo::Lattice && n.lattice_moves) {
+      // A member hidden over [a, b) draws nothing there, so it asks no footprint (V8's rule:
+      // visible(), not a syntactic test, so a Visible track at 0 and a hidden ancestor count).
+      const auto shown = visible(m, a, b, d);
+      if (!shown) return std::nullopt;
+      if (!shown->may) continue;
+      return refuse(d, ir::code("LAYOUT_UNSUPPORTED"), m,
+                    n.name + ": a plane's grid is drawn for the camera's view: its finer levels fade in with the "
+                             "magnification, and lines that follow the view go on without end, so no footprint "
+                             "encloses them under every camera; take " +
+                        (m == node ? std::string("it") : name(node)) + " off the avoider's obstacles"),
+             std::nullopt;
+    }
     const bool curve = n.geo == Geo::Curve;
     if (!curve && !has_points(m)) continue;
     if (n.embedding != S::Embedding::Screen)
@@ -2348,43 +2685,74 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     };
     {
       // scene.cpp's paint step: opacity = parent opacity * Opacity, down from the root.
-      std::vector<std::uint32_t> path;
-      for (std::int64_t i = m; i >= 0; i = nodes[std::size_t(i)].parent) path.push_back(std::uint32_t(i));
-      std::optional<Interval> o;
-      for (auto i = path.rbegin(); i != path.rend(); ++i) {
-        if (auto it = opacity.find(*i); it != opacity.end()) {
-          o = it->second;
-          continue;
-        }
-        auto own = value(*i, S::PropertyId::Opacity);
-        if (!own) return std::nullopt;
-        o = o ? mul(*o, *own) : *own;
-        opacity.emplace(*i, *o);
-      }
+      const auto o = inherited(m, S::PropertyId::Opacity, a, b, kWorldFrame, opacity, d);
+      if (!o) return std::nullopt;
       jump = jump || o->may_jump;
       if (!opacity_shows(top(*o))) continue;
     }
     auto fo = value(m, S::PropertyId::FillOpacity);
     if (!fo) return std::nullopt;
     const bool fill = fill_shows(top(*fo));
-    auto width = value(m, S::PropertyId::StrokeWidth);
-    if (!width) return std::nullopt;
+    // The width the stroke is drawn at (drawn_stroke_width), which both the stroke test and the
+    // reach are asked of; walked only where a stroke may draw on what the node itself holds, so
+    // that a scale an ancestor holds (one this file refuses, say) never refuses a footprint no
+    // stroke reaches: a stroke opacity the test rejects (its opacity half, stroke_shows at width
+    // 1), or a StrokeWidth of 0 throughout (times any scale, 0 or NaN, which the test rejects too).
+    auto own = value(m, S::PropertyId::StrokeWidth);
+    if (!own) return std::nullopt;
     auto so = value(m, S::PropertyId::StrokeOpacity);
     if (!so) return std::nullopt;
-    const bool stroke = stroke_shows(top(*width), top(*so));
+    std::optional<Interval> width;
+    bool stroke = false;
+    if (stroke_shows(1, top(*so)) && !(own->lo == 0 && own->hi == 0 && !own->may_be_nan)) {
+      width = drawn_stroke_width(m, a, b, stop, scales, d);
+      if (!width) return std::nullopt;
+      jump = jump || width->may_jump;
+      // In the world, the snapshot's test itself. Below the view group the drawn width is this
+      // times the group's factor (its magnification, by structure, with either sign), which f32
+      // may round to 0 or past it: a stroke may show wherever the width may be other than 0
+      // (a stroke a tiny zoom underflows, or a mirrored one hides, is counted).
+      stroke = stop == kWorldFrame ? stroke_shows(top(*width), top(*so))
+                                   : width->may_be_nan || width->empty() || width->lo != 0 || width->hi != 0;
+    }
     if (!fill && !stroke) continue;
-    // A stroke reaches half its width (as the snapshot narrows it, float) from the path,
-    // in frame units whatever the transform: the ruled proxy. A mitred corner's tip
-    // reaches further (range.h); the caller's clearance margin stands in front of it.
+    // A stroke reaches half its drawn width from the path, in the answer's units whatever the
+    // transform: the ruled proxy. A mitred corner's tip reaches further (range.h); the caller's
+    // clearance margin stands in front of it.
+    // - In the world only a positive width draws (the stroke test), so the upper end alone bounds
+    //   the reach.
+    // - Below the view group (stop) the snapshot draws f32(StrokeWidth * S), S the product of
+    //   the StrokeScales from the root, in frame units, through the group's transform, a
+    //   similarity of magnification |g| whose StrokeScale is g or |g| and whose ancestors add
+    //   nothing (view_group_stroke_problem). In the group's units that is |StrokeWidth * B| (B
+    //   the product below the group) times at most (1 + 2^-24) for the narrowing and (1 +
+    //   2^-53) per product taken in another order, under (1 + 2^-22) for any tree under 2^28
+    //   deep: the camera's own value is in none of it. A width f32 takes below its normal range
+    //   or past its largest is the f32 narrowing range.h names.
     double reach = 0;
     if (stroke) {
-      if (!finite(*width))
-        return unsupported(d, m, "its stroke width may be NaN or unbounded over the range"), std::nullopt;
-      reach = above(std::max(width->hi, double(float(width->hi))) * 0.5);
+      if (stop != kWorldFrame && !stroke_problem.empty())
+        return unsupported(d, m, "its stroke's width under the view group is not known in the group's units: " +
+                                     stroke_problem),
+               std::nullopt;
+      if (stop == kWorldFrame && (width->may_be_nan || !std::isfinite(width->hi)))
+        return unsupported(d, m,
+                           "its stroke's drawn width (its stroke_width times its inherited stroke_scale, as f32) may "
+                           "be NaN or not finite over the range"),
+               std::nullopt;
+      if (stop != kWorldFrame &&
+          (width->may_be_nan || width->empty() || !std::isfinite(width->lo) || !std::isfinite(width->hi)))
+        return unsupported(d, m,
+                           "its stroke's drawn width (its stroke_width times its stroke_scale below the view group) "
+                           "may be NaN or not finite over the range"),
+               std::nullopt;
+      reach = stop == kWorldFrame
+                  ? above(width->hi * 0.5)
+                  : above(above(std::max(std::abs(width->lo), std::abs(width->hi)) * (1 + 0x1p-22)) * 0.5);
       if (!std::isfinite(reach))
         return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
     }
-    auto w = world(m, a, b, d);
+    auto w = world(m, stop, a, b, d);
     if (!w) return std::nullopt;
     jump = jump || std::any_of(w->begin(), w->end(), [](const Interval& v) { return v.may_jump; });
     std::span<const std::uint8_t> verbs = n.verbs;
@@ -2392,7 +2760,11 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     if (curve) {
       // A function curve: chords sampled here, each within `mine` (local units) of the
       // curve, the evaluator's drawn chords within its frame tolerance of it (frame
-      // units, through its own stretch); both carried into the box.
+      // units, through its own stretch); both carried into the box. Below the view group
+      // `w` is the transform in the group's coordinates, so the chords and their slack are
+      // those of the camera at the identity: they enclose the curve as authored, and playback's
+      // own departure from it under another camera (its tolerance on screen) is range.h's
+      // named exception.
       auto c = curve_chords(m, *w, d);
       if (!c) return std::nullopt;
       verbs = c->path->verbs;
@@ -2583,10 +2955,10 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
                                             ir::Diagnostics& d, const std::array<Interval, 2>* origin) const {
   const Impl& e = *impl_;
   if (!e.range_ok(node, t0, t1, d)) return std::nullopt;
-  if (!origin) return e.box(node, t0, t1, false, d);
+  if (!origin) return e.box(node, t0, t1, false, e.frame_of(node), d);
   if (!e.trial_ok(node, *origin, d)) return std::nullopt;
   const Impl::TrialScope scope(e, node, *origin);
-  return e.box(node, t0, t1, false, d);
+  return e.box(node, t0, t1, false, e.frame_of(node), d);
 }
 
 RangeWork RangeEvaluator::work() const {

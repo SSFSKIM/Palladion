@@ -1,0 +1,251 @@
+{
+ "cases": [
+  {
+   "camera": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAACBA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 0,
+   "readings": [
+    {
+     "f64le": "zeivIT4F/79Y8lQpGtLrP3stxZX0NgpALPwjoXOb+D8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "e3mwdR4A8L/NzMzMzMz0P6Dkg3jCYeY/N1WulWBk5j8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMDNzMzMzMz0PyomlB5wM+M/MzMzMzMz4z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "gcieWEvM+L/FROBCFwjgP5LlqIgvSO0/LnSBAJz+0j8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "UNPDMDAz7r9Q08MwMDPeP8KQtu3NrBRA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 37,
+   "readings": [
+    {
+     "f64le": "yQyIkX6k+L/FYIyb47njP89qzaGSShRASmHNjqURA0AAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "P6l9biZQtr+nUDKi9YH0P3JIy/jQU/E/cEjL+NBT8T8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "dpIiz0Io+r+nUDKi9YH0P6UDRsHKt+0/Z6jsMHW57T8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "FXtzT2QH7r8Eklxg8memP69G4HkTrfY/1Vi9WoaV3T8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "AAAAAAAAAMAAAAAAAADwPwAAAAAAAABA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 60,
+   "readings": [
+    {
+     "f64le": "xC+DDyoozz+anS+lU5Dgv3xjLjLEOSpA9XhvglyoGEAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "ouGTYvj/D0AzMzMzMzPzP7I2LUAaZgZAZ2ZmZmZmBkAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAAzMzMzMzPzPzMzMzMzMwNAMzMzMzMzA0AAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "zczMzMzM/D/aY7V4WP//vwLlVKg0Tw1AXXHdnrUh8z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "AAAAAAAAAMAAAAAAAADwPwAAAAAAAABA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 75,
+   "readings": [
+    {
+     "f64le": "xC+DDyoozz+anS+lU5Dgv3xjLjLEOSpA9XhvglyoGEAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "ouGTYvj/D0AzMzMzMzPzP7I2LUAaZgZAZ2ZmZmZmBkAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "X0J7ebB17r4zMzMzMzPzP63i3kzXKARAiEaUxS8oBEAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "zczMzMzM/D/aY7V4WP//vwLlVKg0Tw1AXXHdnrUh8z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "NDMzMzMz8780MzMzMzPjPwAAAAAAAABA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 105,
+   "readings": [
+    {
+     "f64le": "3i0ozRwX/L9ybBFhWwDwP6W7J+n/ayVAx0l3T9L/F0AAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "HyDpI3uZ6T+amZmZmZkFQLI2LUAaZgZAzczMzMzMBEAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "+bcFN6GZCcDrUbgehesFQO7bAbZNHgVAKVyPwvUoBEAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "Z2ZmZmZm9r8CKW98+5bZvwLlVKg0Tw1AXXHdnrUh8z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "jyPe3VD48L8AbzX2YwqHP9T0MAzMjAdA",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 142,
+   "readings": [
+    {
+     "f64le": "/KnmBmBHCsDoh0XKwNP9P1jlyAGQcxxADTzdmh8WEUAAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "upLeRnYXxT+d+XKzZTQKQGlhz1mrbv4/jhk0Mmku9z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "ktRPWUZsBMCvlWBk9msKQNeAYtIlsvw/R6l9biZQ9j8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "dlb9FUtH9b8w85t97UD1P5Q+6ZM+6QNAHcEQC7D/6T8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "camera": {
+    "f64le": "zMzMzMzM/L+YmZmZmZnJv/3//////w9A",
+    "shape": [
+     3
+    ]
+   },
+   "frame": 179,
+   "readings": [
+    {
+     "f64le": "jaJFzIvZ+r9qb8p6gNv7P2KDpcfpCw5Ausna6/wND0AAAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "3FzBXoqZ+T8AAAAAAAAIQJangc01ZfY/NVWulWBk9j8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "kIz6hNaZ2b8AAAAAAAAIQD2syI8BHvU/5GaUbO8c9T8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    },
+    {
+     "f64le": "MEEbZ8/+3z976HLEh2f2P7Osv5nlTf0/mPyZxdQc4z8AAAAAAADwPwAAAAAA4G9A",
+     "shape": [
+      6
+     ]
+    }
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/v10_camera.py",
+ "manim": "0.20.1"
+}

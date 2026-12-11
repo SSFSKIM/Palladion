@@ -15,7 +15,7 @@ ROWS = (
         'classification-classes.txt:12'),
     Row('VMobject', 'mobjects', 'base types and grouping', 'same', 'VMobject', 'construct',
         'top', 'call', 'V3',
-        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation; an expression path that collapses to one point has no Close (a point draws the same either way)",
+        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation",
         'classification-classes.txt:13'),
     Row('VGroup', 'mobjects', 'base types and grouping', 'same', 'VGroup', 'construct',
         'top', 'call', 'V3',
@@ -735,7 +735,7 @@ ROWS = (
         'classification-classes.txt:270'),
     Row('TransformMatchingShapes', 'animations', 'transforms', 'same', 'TransformMatchingShapes', 'construct',
         'top', 'call', 'V5',
-        "pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are",
+        "pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are; a glyph's key rounds its drawn linear map, brought to the height of its em square's image (which stands in for Manim's unit height of the outline, which Python does not hold), to a thousandth, so the grid's boundaries are not Manim's grid of the outline's points, and a move or an even scale leaves it unchanged, for a nonzero image height, except that it changes the cell of an entry that lies on a tie of that grid after float arithmetic, as Manim's rounding of points can; the refusal of rules of one box under two keys reads the box from positioned bounds (noise about 4e-6 against a cell of 1e-3), so a move can enable or disable it for roughly one rule in a few hundred, and where a tie disables it the play goes on as two fades; a key_map entry that names no key of its side is refused, where Manim skips it silently (C3's ruling, 2026-12-10)",
         'classification-classes.txt:271'),
     Row('TransformMatchingTex', 'animations', 'transforms', 'better', 'TransformMatchingTex', 'construct',
         'top', 'call', 'V6',
@@ -3966,3 +3966,6 @@ ROWS = (
         'AD3: `get_value()` returns the expression `tracker.value`, so what is built from it follows the tracker; using it as a number raises, naming that form',
         'owners.py'),
 )
+
+
+SAVE_STATE_FRAME = '`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.'

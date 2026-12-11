@@ -41,6 +41,7 @@ from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
 from .composition import AnimationGroup, Succession, _finish_of
+from . import owners
 from .presence import PresenceMixin, _Event, _name
 
 INT64_MAX = T.INT64_MAX
@@ -105,17 +106,31 @@ class _Place:
 def wire(scene) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
+    view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
         compiler = Compiler(scene)
         core = scene.core
-        try:
-            with core.compiling(also=compiler.outside()):
-                compiler.compile()
-                raise _Rollback(core.to_wire())
-        except _Rollback as done:
-            return done.wire
+        made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
+        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
+            compiler.compile()
+            from .view import emit
+
+            emit(scene, compiler)
+            raise _Rollback(core.to_wire())
+    except _Rollback as done:
+        return done.wire
     finally:
+        scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
+
+
+def _placed_at(parent, index: int, item):
+    """Where `item` was placed as item `index` of `parent`: the line of the group that holds it,
+    or of the `.add()` that added it; the item's own for the root."""
+    if parent is None:
+        return item.site
+    site_of = getattr(parent, "_site_of", None)
+    return site_of(index) if site_of is not None else parent.site
 
 
 def _current(cur):
@@ -135,6 +150,10 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
+        # Per timeline item, which owners Manim's clean-up has written into by its start and
+        # what each holds then (`owners.py`): the timeline as authored, played once through
+        # Manim's scene lists. Its one consumer is `owners.refuse`, at the start of `compile`.
+        self.owners = owners.table(self)
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
@@ -175,7 +194,9 @@ class Compiler(PresenceMixin):
         for h in reachable(handles):
             if getattr(h, "node", None) is not None:
                 top_of(h.node)
-        k, trees, walked = 0, [root], set()  # an expression many trees share is walked once
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        k, trees, walked = 0, [root] + ([view] if view is not None else []), set()  # an expression many trees
+        # share is walked once
         while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
             tree = trees[k] if k < len(trees) else out[k - len(trees)]
             k += 1
@@ -193,6 +214,10 @@ class Compiler(PresenceMixin):
         stand = played(item)
         for x in (item, stand) if stand is not item else (item,):
             if id(x) in self.places:
+                placed_twice = getattr(x, "placed_twice", None)  # a generated video: its own diagnostic
+                if placed_twice is not None:
+                    first = self.places[id(x)]
+                    raise placed_twice(_placed_at(first.parent, first.index, x), _placed_at(parent, index, x))
                 raise ValueError(f"a {type(x).__name__} appears twice in the timeline: write a second animation "
                                  "for the second time")
             self.places[id(x)] = _Place(parent, index)
@@ -246,8 +271,11 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            self._settle_forms()
+            self._check_conditioning()
             self.trackers()
             return
+        owners.refuse(self)  # the one place the compile reads the owners' table
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
@@ -272,11 +300,14 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._write_generated()
         self.emit_leaves()
         self._check_clocked()
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._settle_forms()
+        self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -975,6 +1006,36 @@ class Compiler(PresenceMixin):
         for it in self.items:
             if isinstance(it, Animation):
                 getattr(it, name)(self)
+
+    def _settle_forms(self) -> None:
+        """Asks each handle the scene reaches that settles its form once the clips are
+        written (`_settle_form(compiler)`: a NumberPlane picks its lattice or Manim's fixed
+        lines, V7), once per compile, in `reachable` order, before presence reads the
+        authored bases. The contract: `_settle_form` sets only base values of nodes the
+        handle already owns (their visibility, their opacity, which of its existing children
+        draw); it adds no node, writes no clip and changes no membership. It runs inside
+        `wire`'s transaction, so what it sets goes with the compile."""
+        from palladion.mobject.membership import reachable
+
+        for h in reachable(list(self.s._handles) + self.s._timeline_handles()):
+            settle = getattr(h, "_settle_form", None)
+            if settle is not None:
+                settle(self)
+
+    def _check_conditioning(self) -> None:
+        """The scene's generated requests' conditioning frames against the timeline (anchors
+        placed, frames on the grid, no ring the structure proves): `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import check_conditioning
+
+            check_conditioning(self)
+
+    def _write_generated(self) -> None:
+        """The placed generated videos' records, in declaration order: `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import write_records
+
+            write_records(self)
 
     def before(self, a: Item, b: Item) -> bool:
         """Whether `a` is proved to end no later than `b` starts by the timeline's structure

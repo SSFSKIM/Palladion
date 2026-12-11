@@ -1,0 +1,8223 @@
+{
+ "cases": {
+  "annulus r=1": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "d33f524c98012e3d7ffd593a",
+      "d33f524c98012e3d7ffd593a",
+      "d33f524c98012e3d7ffd593a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "5f6f7ecc686f2c8b4f6da723",
+     "5f6f7ecc686f2c8b4f6da723",
+     "5f6f7ecc686f2c8b4f6da723"
+    ],
+    "points": [
+     "bcd86553824e70eefafb434b",
+     "bcd86553824e70eefafb434b",
+     "bcd86553824e70eefafb434b"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "annulus r=1e-3": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "769c4a02b674053de3f0e1dc",
+      "769c4a02b674053de3f0e1dc",
+      "769c4a02b674053de3f0e1dc"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "fa449726528765049281b3fa",
+     "fa449726528765049281b3fa",
+     "fa449726528765049281b3fa"
+    ],
+    "points": [
+     "720a7b01795eb636086f1562",
+     "720a7b01795eb636086f1562",
+     "720a7b01795eb636086f1562"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "annulus r=1e3": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "00273134c5486faf086623dc",
+      "00273134c5486faf086623dc",
+      "00273134c5486faf086623dc"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "54dc102f877a1fcc40ce2a26",
+     "54dc102f877a1fcc40ce2a26",
+     "54dc102f877a1fcc40ce2a26"
+    ],
+    "points": [
+     "dd65eed0d41223849d6a02f5",
+     "dd65eed0d41223849d6a02f5",
+     "dd65eed0d41223849d6a02f5"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "annulus r=1e6": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "d84c96d8f9738db06e8a9fbe",
+      "d84c96d8f9738db06e8a9fbe",
+      "d84c96d8f9738db06e8a9fbe"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "28b036cff3c8ad45b42e8eb9",
+     "28b036cff3c8ad45b42e8eb9",
+     "28b036cff3c8ad45b42e8eb9"
+    ],
+    "points": [
+     "4f2c8d350f4903a1a087dc39",
+     "4f2c8d350f4903a1a087dc39",
+     "4f2c8d350f4903a1a087dc39"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "annulus r=R": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "e413c4a295020887fb75e097",
+      "d33f524c98012e3d7ffd593a",
+      "bd071ee8bd54fa5b5e264aed"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "882332f10b135488a8539e42",
+     "5f6f7ecc686f2c8b4f6da723",
+     "caa59f24211ba91b380d0fe9"
+    ],
+    "points": [
+     "81bacb5b7d9400d406113e0c",
+     "bcd86553824e70eefafb434b",
+     "ee2119213dd32a86c88d285d"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "annulus r=tracker": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "e413c4a295020887fb75e097",
+      "d33f524c98012e3d7ffd593a",
+      "bd071ee8bd54fa5b5e264aed"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "882332f10b135488a8539e42",
+     "5f6f7ecc686f2c8b4f6da723",
+     "caa59f24211ba91b380d0fe9"
+    ],
+    "points": [
+     "81bacb5b7d9400d406113e0c",
+     "bcd86553824e70eefafb434b",
+     "ee2119213dd32a86c88d285d"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "68fc2309cd4f6aee4c828424",
+      "68fc2309cd4f6aee4c828424",
+      "68fc2309cd4f6aee4c828424"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "bf524d111cf97e9c4b23ff91",
+     "bf524d111cf97e9c4b23ff91",
+     "bf524d111cf97e9c4b23ff91"
+    ],
+    "points": [
+     "f5b3d515e3e76f20b7c0ddd6",
+     "f5b3d515e3e76f20b7c0ddd6",
+     "f5b3d515e3e76f20b7c0ddd6"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "9df575646c55d99fc6775683",
+      "9df575646c55d99fc6775683",
+      "9df575646c55d99fc6775683"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "447e824a416cabd4726d0ce9",
+     "447e824a416cabd4726d0ce9",
+     "447e824a416cabd4726d0ce9"
+    ],
+    "points": [
+     "a85ad7935797187184503c3c",
+     "a85ad7935797187184503c3c",
+     "a85ad7935797187184503c3c"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "93d2fb1403f94c8b6716ff2a",
+      "93d2fb1403f94c8b6716ff2a",
+      "93d2fb1403f94c8b6716ff2a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "3ab4a1023195b0dd0c9bc05d",
+     "3ab4a1023195b0dd0c9bc05d",
+     "3ab4a1023195b0dd0c9bc05d"
+    ],
+    "points": [
+     "33d5d9d7173536bfef0041da",
+     "33d5d9d7173536bfef0041da",
+     "33d5d9d7173536bfef0041da"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "10fc6973cc23e6a4fbe93bcf",
+      "10fc6973cc23e6a4fbe93bcf",
+      "10fc6973cc23e6a4fbe93bcf"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d619868d3a9bf97b92d52e1e",
+     "d619868d3a9bf97b92d52e1e",
+     "d619868d3a9bf97b92d52e1e"
+    ],
+    "points": [
+     "b512dc97bbff11ca67bd9334",
+     "b512dc97bbff11ca67bd9334",
+     "b512dc97bbff11ca67bd9334"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "ce00606e4c269094ef7f6e64",
+      "68fc2309cd4f6aee4c828424",
+      "551a9f1d71783bc0362c50ff"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "4d03b5c1ab1ddda27b3ae5e1",
+     "bf524d111cf97e9c4b23ff91",
+     "a709f8fe182f268647a11cc1"
+    ],
+    "points": [
+     "0abded41da0e3b6b86eb50a0",
+     "f5b3d515e3e76f20b7c0ddd6",
+     "e9b5d0589d78fa2c8ebdad63"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=-2.0 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "ce00606e4c269094ef7f6e64",
+      "68fc2309cd4f6aee4c828424",
+      "551a9f1d71783bc0362c50ff"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "4d03b5c1ab1ddda27b3ae5e1",
+     "bf524d111cf97e9c4b23ff91",
+     "a709f8fe182f268647a11cc1"
+    ],
+    "points": [
+     "0abded41da0e3b6b86eb50a0",
+     "f5b3d515e3e76f20b7c0ddd6",
+     "e9b5d0589d78fa2c8ebdad63"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "cb11a5e3e7f832f3c2b80dc0",
+      "cb11a5e3e7f832f3c2b80dc0",
+      "cb11a5e3e7f832f3c2b80dc0"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "ba0695b07be2a6e0da7af44b",
+     "ba0695b07be2a6e0da7af44b",
+     "ba0695b07be2a6e0da7af44b"
+    ],
+    "points": [
+     "8f4e6621b764f203c95ad862",
+     "8f4e6621b764f203c95ad862",
+     "8f4e6621b764f203c95ad862"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "4be8e7b076e313c851dbd464",
+      "4be8e7b076e313c851dbd464",
+      "4be8e7b076e313c851dbd464"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "54a0f6c411ea39a037d53169",
+     "54a0f6c411ea39a037d53169",
+     "54a0f6c411ea39a037d53169"
+    ],
+    "points": [
+     "41238f5dd8ebe98ac0ef5721",
+     "41238f5dd8ebe98ac0ef5721",
+     "41238f5dd8ebe98ac0ef5721"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "4a725d201f400b101c7475db",
+      "4a725d201f400b101c7475db",
+      "4a725d201f400b101c7475db"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "3b9e7a05c32a1e46b5caa139",
+     "3b9e7a05c32a1e46b5caa139",
+     "3b9e7a05c32a1e46b5caa139"
+    ],
+    "points": [
+     "2b546fbc4f4fb71765ba9693",
+     "2b546fbc4f4fb71765ba9693",
+     "2b546fbc4f4fb71765ba9693"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "581fc39edac1b348173775ca",
+      "581fc39edac1b348173775ca",
+      "581fc39edac1b348173775ca"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "ac2b6131c28670921067f6b1",
+     "ac2b6131c28670921067f6b1",
+     "ac2b6131c28670921067f6b1"
+    ],
+    "points": [
+     "0950805f12c72283d2f8cc6f",
+     "0950805f12c72283d2f8cc6f",
+     "0950805f12c72283d2f8cc6f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "a90206b254c9afdda55e5aa9",
+      "cb11a5e3e7f832f3c2b80dc0",
+      "fefa90080171574080fd0aea"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "dbba4eef086cc04c5485d4ff",
+     "ba0695b07be2a6e0da7af44b",
+     "83c72630d6561ae93f7f279f"
+    ],
+    "points": [
+     "f0e6261b3ab722e28232c29c",
+     "8f4e6621b764f203c95ad862",
+     "958c11697fb6dec940612794"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.0 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "a90206b254c9afdda55e5aa9",
+      "cb11a5e3e7f832f3c2b80dc0",
+      "fefa90080171574080fd0aea"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "dbba4eef086cc04c5485d4ff",
+     "ba0695b07be2a6e0da7af44b",
+     "83c72630d6561ae93f7f279f"
+    ],
+    "points": [
+     "f0e6261b3ab722e28232c29c",
+     "8f4e6621b764f203c95ad862",
+     "958c11697fb6dec940612794"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "eae425d9cb8a78d7d87b268c",
+      "eae425d9cb8a78d7d87b268c",
+      "eae425d9cb8a78d7d87b268c"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "366769b840b1282b76ee35c7",
+     "366769b840b1282b76ee35c7",
+     "366769b840b1282b76ee35c7"
+    ],
+    "points": [
+     "70649d63ca8bb57ca59764a3",
+     "70649d63ca8bb57ca59764a3",
+     "70649d63ca8bb57ca59764a3"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "a1c4d6151825eaaf86fa5a5a",
+      "a1c4d6151825eaaf86fa5a5a",
+      "a1c4d6151825eaaf86fa5a5a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "c5339e52225297f460d5caac",
+     "c5339e52225297f460d5caac",
+     "c5339e52225297f460d5caac"
+    ],
+    "points": [
+     "eb39ca0ee2fd0ea8f49301da",
+     "eb39ca0ee2fd0ea8f49301da",
+     "eb39ca0ee2fd0ea8f49301da"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0ca6fdf2af75b704979aaf23",
+      "0ca6fdf2af75b704979aaf23",
+      "0ca6fdf2af75b704979aaf23"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "ec0bd0b3eb90658e0261d1e3",
+     "ec0bd0b3eb90658e0261d1e3",
+     "ec0bd0b3eb90658e0261d1e3"
+    ],
+    "points": [
+     "10a1b0caddf3143463e5df4b",
+     "10a1b0caddf3143463e5df4b",
+     "10a1b0caddf3143463e5df4b"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "c6f4b00ffee54a71bbe864be",
+      "c6f4b00ffee54a71bbe864be",
+      "c6f4b00ffee54a71bbe864be"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "5d481f2509de2fc15310e69f",
+     "5d481f2509de2fc15310e69f",
+     "5d481f2509de2fc15310e69f"
+    ],
+    "points": [
+     "98aac688e96a847f57aece10",
+     "98aac688e96a847f57aece10",
+     "98aac688e96a847f57aece10"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "b02cb5b8afcee90dfa0b85c1",
+      "eae425d9cb8a78d7d87b268c",
+      "381e56d9d7f797484d685a9a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b5e345d3afca10da79519d39",
+     "366769b840b1282b76ee35c7",
+     "9a2cadf3dd1a8c0ce54b6ae4"
+    ],
+    "points": [
+     "34ea041ca0816e00a6780438",
+     "70649d63ca8bb57ca59764a3",
+     "3bd4e3f8dd9e00e868831680"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=0.3 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "b02cb5b8afcee90dfa0b85c1",
+      "eae425d9cb8a78d7d87b268c",
+      "381e56d9d7f797484d685a9a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b5e345d3afca10da79519d39",
+     "366769b840b1282b76ee35c7",
+     "9a2cadf3dd1a8c0ce54b6ae4"
+    ],
+    "points": [
+     "34ea041ca0816e00a6780438",
+     "70649d63ca8bb57ca59764a3",
+     "3bd4e3f8dd9e00e868831680"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0909b3e436db10e2b319dcd7",
+      "0909b3e436db10e2b319dcd7",
+      "0909b3e436db10e2b319dcd7"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "371d74c79d2704fa2986be95",
+     "371d74c79d2704fa2986be95",
+     "371d74c79d2704fa2986be95"
+    ],
+    "points": [
+     "04f4b6f14e5b378b82196e7e",
+     "04f4b6f14e5b378b82196e7e",
+     "04f4b6f14e5b378b82196e7e"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "24e9918d83f25cbbc7a8ae76",
+      "24e9918d83f25cbbc7a8ae76",
+      "24e9918d83f25cbbc7a8ae76"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "4a0c649816054d20d7d82c18",
+     "4a0c649816054d20d7d82c18",
+     "4a0c649816054d20d7d82c18"
+    ],
+    "points": [
+     "637b98bdc24bd3d58704688d",
+     "637b98bdc24bd3d58704688d",
+     "637b98bdc24bd3d58704688d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "bb1961080888b2b3b4e13d46",
+      "bb1961080888b2b3b4e13d46",
+      "bb1961080888b2b3b4e13d46"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "42370eff711fb02e6431bcf3",
+     "42370eff711fb02e6431bcf3",
+     "42370eff711fb02e6431bcf3"
+    ],
+    "points": [
+     "55c189c53a6ac5bea1e420fe",
+     "55c189c53a6ac5bea1e420fe",
+     "55c189c53a6ac5bea1e420fe"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "994b43f0c1431390be66221e",
+      "994b43f0c1431390be66221e",
+      "994b43f0c1431390be66221e"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1eb27fcae1b3b0cd7e0f3393",
+     "1eb27fcae1b3b0cd7e0f3393",
+     "1eb27fcae1b3b0cd7e0f3393"
+    ],
+    "points": [
+     "68f88995d87783425f717937",
+     "68f88995d87783425f717937",
+     "68f88995d87783425f717937"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "fc8c05fb443ff286f3ea4f11",
+      "0909b3e436db10e2b319dcd7",
+      "e816d326c35d145a78d3602d"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "6e84fa4b78e20ccfc59118d0",
+     "371d74c79d2704fa2986be95",
+     "fd85995df87f2c54c360875c"
+    ],
+    "points": [
+     "9eb296a4ab5ea553243a2128",
+     "04f4b6f14e5b378b82196e7e",
+     "d87e096dedc9cdb097340be3"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=100000.0 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "fc8c05fb443ff286f3ea4f11",
+      "0909b3e436db10e2b319dcd7",
+      "e816d326c35d145a78d3602d"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "6e84fa4b78e20ccfc59118d0",
+     "371d74c79d2704fa2986be95",
+     "fd85995df87f2c54c360875c"
+    ],
+    "points": [
+     "9eb296a4ab5ea553243a2128",
+     "04f4b6f14e5b378b82196e7e",
+     "d87e096dedc9cdb097340be3"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "f3dea397ec056ba9c1620e32",
+      "f3dea397ec056ba9c1620e32",
+      "f3dea397ec056ba9c1620e32"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "2d498ba53a2f2ce450fa95c4",
+     "2d498ba53a2f2ce450fa95c4",
+     "2d498ba53a2f2ce450fa95c4"
+    ],
+    "points": [
+     "061729451da5192eab356701",
+     "061729451da5192eab356701",
+     "061729451da5192eab356701"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "4f50685718c5870957890d0c",
+      "4f50685718c5870957890d0c",
+      "4f50685718c5870957890d0c"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "f5c1bb4226089356b17bd8f2",
+     "f5c1bb4226089356b17bd8f2",
+     "f5c1bb4226089356b17bd8f2"
+    ],
+    "points": [
+     "a95298025d2fd0ec0d49aa53",
+     "a95298025d2fd0ec0d49aa53",
+     "a95298025d2fd0ec0d49aa53"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "8fb822ce78672abdab5a0da4",
+      "8fb822ce78672abdab5a0da4",
+      "8fb822ce78672abdab5a0da4"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "19c3586322bc026ba9d5a2e6",
+     "19c3586322bc026ba9d5a2e6",
+     "19c3586322bc026ba9d5a2e6"
+    ],
+    "points": [
+     "75f362a8aa4f0843b4576a8f",
+     "75f362a8aa4f0843b4576a8f",
+     "75f362a8aa4f0843b4576a8f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "03fa7918b96604c1b81450da",
+      "03fa7918b96604c1b81450da",
+      "03fa7918b96604c1b81450da"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "82ebe2eb8f46b3e82bbfb21e",
+     "82ebe2eb8f46b3e82bbfb21e",
+     "82ebe2eb8f46b3e82bbfb21e"
+    ],
+    "points": [
+     "f62c82fa6e37306bf6b468b1",
+     "f62c82fa6e37306bf6b468b1",
+     "f62c82fa6e37306bf6b468b1"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "54ba8cd7a58fd21f3da9abae",
+      "f3dea397ec056ba9c1620e32",
+      "08d1c92fbd4283133db4c4d8"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "11c1b410e482bf9475211580",
+     "2d498ba53a2f2ce450fa95c4",
+     "4d078529c209717e97386798"
+    ],
+    "points": [
+     "fac3538b61c67379e2423c6b",
+     "061729451da5192eab356701",
+     "c497524c2dd205cf33858c56"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=2.0 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "54ba8cd7a58fd21f3da9abae",
+      "f3dea397ec056ba9c1620e32",
+      "08d1c92fbd4283133db4c4d8"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "11c1b410e482bf9475211580",
+     "2d498ba53a2f2ce450fa95c4",
+     "4d078529c209717e97386798"
+    ],
+    "points": [
+     "fac3538b61c67379e2423c6b",
+     "061729451da5192eab356701",
+     "c497524c2dd205cf33858c56"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=1": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "d6126910e4e3505655bde272",
+      "d6126910e4e3505655bde272",
+      "d6126910e4e3505655bde272"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "3b027c4f1f3b6621c28b65d8",
+     "3b027c4f1f3b6621c28b65d8",
+     "3b027c4f1f3b6621c28b65d8"
+    ],
+    "points": [
+     "0208166878cda7b212534df9",
+     "0208166878cda7b212534df9",
+     "0208166878cda7b212534df9"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=1e-3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "1331ec18577400552dbc5369",
+      "1331ec18577400552dbc5369",
+      "1331ec18577400552dbc5369"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "ba1177a57f8502bf1309d14d",
+     "ba1177a57f8502bf1309d14d",
+     "ba1177a57f8502bf1309d14d"
+    ],
+    "points": [
+     "3a4144314988ec33db2b0e95",
+     "3a4144314988ec33db2b0e95",
+     "3a4144314988ec33db2b0e95"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=1e3": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0d6a3708bded7281caa2a8fb",
+      "0d6a3708bded7281caa2a8fb",
+      "0d6a3708bded7281caa2a8fb"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "7dbc0e3f9eedddd5c67e9fd4",
+     "7dbc0e3f9eedddd5c67e9fd4",
+     "7dbc0e3f9eedddd5c67e9fd4"
+    ],
+    "points": [
+     "635898b92ccfd1eea935ca00",
+     "635898b92ccfd1eea935ca00",
+     "635898b92ccfd1eea935ca00"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=1e6": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "c58274e240dd120444d40774",
+      "c58274e240dd120444d40774",
+      "c58274e240dd120444d40774"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "34f282350f0582d6d405582f",
+     "34f282350f0582d6d405582f",
+     "34f282350f0582d6d405582f"
+    ],
+    "points": [
+     "8c790b32f0f2157f72ffdf10",
+     "8c790b32f0f2157f72ffdf10",
+     "8c790b32f0f2157f72ffdf10"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=R": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "d1853f9aeec754687c6d9c2a",
+      "d6126910e4e3505655bde272",
+      "24e570078f3d0b03f95e1b9f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "af3082b7b380dd0d6914eff3",
+     "3b027c4f1f3b6621c28b65d8",
+     "0bf62528b78c76b387d54ddd"
+    ],
+    "points": [
+     "49ce1522fd8e7de6962c752e",
+     "0208166878cda7b212534df9",
+     "44963079f6eadd1cd63c923f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc 1.0 start=3.0 r=tracker": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "d1853f9aeec754687c6d9c2a",
+      "d6126910e4e3505655bde272",
+      "24e570078f3d0b03f95e1b9f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "af3082b7b380dd0d6914eff3",
+     "3b027c4f1f3b6621c28b65d8",
+     "0bf62528b78c76b387d54ddd"
+    ],
+    "points": [
+     "49ce1522fd8e7de6962c752e",
+     "0208166878cda7b212534df9",
+     "44963079f6eadd1cd63c923f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "1c163c4036387f4b46927346",
+      "1c163c4036387f4b46927346",
+      "1c163c4036387f4b46927346"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "e640d024e8674ef2e023ef8d",
+     "e640d024e8674ef2e023ef8d",
+     "e640d024e8674ef2e023ef8d"
+    ],
+    "points": [
+     "1c163c4036387f4b46927346",
+     "1c163c4036387f4b46927346",
+     "1c163c4036387f4b46927346"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "ec4b4e804a2c3314e8ca236a",
+      "ec4b4e804a2c3314e8ca236a",
+      "ec4b4e804a2c3314e8ca236a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "27bda991ccb41fb709d868c9",
+     "27bda991ccb41fb709d868c9",
+     "27bda991ccb41fb709d868c9"
+    ],
+    "points": [
+     "ec4b4e804a2c3314e8ca236a",
+     "ec4b4e804a2c3314e8ca236a",
+     "ec4b4e804a2c3314e8ca236a"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "cb8ae860eb3ab85d392af646",
+      "cb8ae860eb3ab85d392af646",
+      "cb8ae860eb3ab85d392af646"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "1092fcac66c27b6f05ea1db6",
+     "1092fcac66c27b6f05ea1db6",
+     "1092fcac66c27b6f05ea1db6"
+    ],
+    "points": [
+     "cb8ae860eb3ab85d392af646",
+     "cb8ae860eb3ab85d392af646",
+     "cb8ae860eb3ab85d392af646"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "b9dcbb665b8b9fe0f6f2679d",
+      "b9dcbb665b8b9fe0f6f2679d",
+      "b9dcbb665b8b9fe0f6f2679d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "591b16c467d273fea3b478cb",
+     "591b16c467d273fea3b478cb",
+     "591b16c467d273fea3b478cb"
+    ],
+    "points": [
+     "b9dcbb665b8b9fe0f6f2679d",
+     "b9dcbb665b8b9fe0f6f2679d",
+     "b9dcbb665b8b9fe0f6f2679d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "7c8566d64fd73295599d01fe",
+      "1c163c4036387f4b46927346",
+      "96ca246dcef217e3ab6de376"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b5af6a75609e84ef2231afdf",
+     "e640d024e8674ef2e023ef8d",
+     "aed92b669dd8c9c09bccb655"
+    ],
+    "points": [
+     "7c8566d64fd73295599d01fe",
+     "1c163c4036387f4b46927346",
+     "96ca246dcef217e3ab6de376"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=-2.0 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "7c8566d64fd73295599d01fe",
+      "1c163c4036387f4b46927346",
+      "96ca246dcef217e3ab6de376"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b5af6a75609e84ef2231afdf",
+     "e640d024e8674ef2e023ef8d",
+     "aed92b669dd8c9c09bccb655"
+    ],
+    "points": [
+     "7c8566d64fd73295599d01fe",
+     "1c163c4036387f4b46927346",
+     "96ca246dcef217e3ab6de376"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9"
+    ],
+    "points": [
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d"
+    ],
+    "points": [
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536"
+    ],
+    "points": [
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e"
+    ],
+    "points": [
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.0 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "8154bcc6a297c8f19c139d7a",
+      "8154bcc6a297c8f19c139d7a",
+      "8154bcc6a297c8f19c139d7a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "d54643512baf919c0fd9d124",
+     "d54643512baf919c0fd9d124",
+     "d54643512baf919c0fd9d124"
+    ],
+    "points": [
+     "8154bcc6a297c8f19c139d7a",
+     "8154bcc6a297c8f19c139d7a",
+     "8154bcc6a297c8f19c139d7a"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "a332f8a83c0a2ec8504454b8",
+      "a332f8a83c0a2ec8504454b8",
+      "a332f8a83c0a2ec8504454b8"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "9476678833e6a4744d3b97ed",
+     "9476678833e6a4744d3b97ed",
+     "9476678833e6a4744d3b97ed"
+    ],
+    "points": [
+     "a332f8a83c0a2ec8504454b8",
+     "a332f8a83c0a2ec8504454b8",
+     "a332f8a83c0a2ec8504454b8"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "40640d5ffac7f31e7ed38d6d",
+      "40640d5ffac7f31e7ed38d6d",
+      "40640d5ffac7f31e7ed38d6d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "338e0ca397b9a5545727d255",
+     "338e0ca397b9a5545727d255",
+     "338e0ca397b9a5545727d255"
+    ],
+    "points": [
+     "40640d5ffac7f31e7ed38d6d",
+     "40640d5ffac7f31e7ed38d6d",
+     "40640d5ffac7f31e7ed38d6d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "60a03e9a3c646fc2290b6741",
+      "60a03e9a3c646fc2290b6741",
+      "60a03e9a3c646fc2290b6741"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "77ac3d48a7e3298d4137a05b",
+     "77ac3d48a7e3298d4137a05b",
+     "77ac3d48a7e3298d4137a05b"
+    ],
+    "points": [
+     "60a03e9a3c646fc2290b6741",
+     "60a03e9a3c646fc2290b6741",
+     "60a03e9a3c646fc2290b6741"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "2fd8a1a76b305a46b80327cb",
+      "8154bcc6a297c8f19c139d7a",
+      "386a5b9fb936118032323d8f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f7af7041e585b9a1d1a8dcaa",
+     "d54643512baf919c0fd9d124",
+     "b9eae81c3c83571a2460d822"
+    ],
+    "points": [
+     "2fd8a1a76b305a46b80327cb",
+     "8154bcc6a297c8f19c139d7a",
+     "386a5b9fb936118032323d8f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=0.3 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "2fd8a1a76b305a46b80327cb",
+      "8154bcc6a297c8f19c139d7a",
+      "386a5b9fb936118032323d8f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f7af7041e585b9a1d1a8dcaa",
+     "d54643512baf919c0fd9d124",
+     "b9eae81c3c83571a2460d822"
+    ],
+    "points": [
+     "2fd8a1a76b305a46b80327cb",
+     "8154bcc6a297c8f19c139d7a",
+     "386a5b9fb936118032323d8f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "711f4455ca5433b52ce1f0f1",
+      "711f4455ca5433b52ce1f0f1",
+      "711f4455ca5433b52ce1f0f1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "d23398f8ad619fac7cc3ce8c",
+     "d23398f8ad619fac7cc3ce8c",
+     "d23398f8ad619fac7cc3ce8c"
+    ],
+    "points": [
+     "711f4455ca5433b52ce1f0f1",
+     "711f4455ca5433b52ce1f0f1",
+     "711f4455ca5433b52ce1f0f1"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "cda2ea48f892111ade8993be",
+      "cda2ea48f892111ade8993be",
+      "cda2ea48f892111ade8993be"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "1d1e14f7baa6948f620f0d14",
+     "1d1e14f7baa6948f620f0d14",
+     "1d1e14f7baa6948f620f0d14"
+    ],
+    "points": [
+     "cda2ea48f892111ade8993be",
+     "cda2ea48f892111ade8993be",
+     "cda2ea48f892111ade8993be"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "a210b540d56794825642b08c",
+      "a210b540d56794825642b08c",
+      "a210b540d56794825642b08c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "72066e3a8f6a03dbed49908a",
+     "72066e3a8f6a03dbed49908a",
+     "72066e3a8f6a03dbed49908a"
+    ],
+    "points": [
+     "a210b540d56794825642b08c",
+     "a210b540d56794825642b08c",
+     "a210b540d56794825642b08c"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "82001a26289de872143b1329",
+      "82001a26289de872143b1329",
+      "82001a26289de872143b1329"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "67c39cd3392f1fd198d65e18",
+     "67c39cd3392f1fd198d65e18",
+     "67c39cd3392f1fd198d65e18"
+    ],
+    "points": [
+     "82001a26289de872143b1329",
+     "82001a26289de872143b1329",
+     "82001a26289de872143b1329"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "5112a6c8c46a0c46d0584050",
+      "711f4455ca5433b52ce1f0f1",
+      "4ec7398b6753d2721e09a403"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5ea02f24e083fc230e2f0a3f",
+     "d23398f8ad619fac7cc3ce8c",
+     "c534fdbc51abc7aa0f66d3d4"
+    ],
+    "points": [
+     "5112a6c8c46a0c46d0584050",
+     "711f4455ca5433b52ce1f0f1",
+     "4ec7398b6753d2721e09a403"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=100000.0 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "5112a6c8c46a0c46d0584050",
+      "711f4455ca5433b52ce1f0f1",
+      "4ec7398b6753d2721e09a403"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5ea02f24e083fc230e2f0a3f",
+     "d23398f8ad619fac7cc3ce8c",
+     "c534fdbc51abc7aa0f66d3d4"
+    ],
+    "points": [
+     "5112a6c8c46a0c46d0584050",
+     "711f4455ca5433b52ce1f0f1",
+     "4ec7398b6753d2721e09a403"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "31ddb487c985d749957e9f5d",
+      "31ddb487c985d749957e9f5d",
+      "31ddb487c985d749957e9f5d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "de805ba1d7a07dc95eb04928",
+     "de805ba1d7a07dc95eb04928",
+     "de805ba1d7a07dc95eb04928"
+    ],
+    "points": [
+     "31ddb487c985d749957e9f5d",
+     "31ddb487c985d749957e9f5d",
+     "31ddb487c985d749957e9f5d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "ab82f4edb95ff71b3f127030",
+      "ab82f4edb95ff71b3f127030",
+      "ab82f4edb95ff71b3f127030"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "431e3b6fc5d6b5fea2676e3a",
+     "431e3b6fc5d6b5fea2676e3a",
+     "431e3b6fc5d6b5fea2676e3a"
+    ],
+    "points": [
+     "ab82f4edb95ff71b3f127030",
+     "ab82f4edb95ff71b3f127030",
+     "ab82f4edb95ff71b3f127030"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "6d50869f0d8b9c2c0e136339",
+      "6d50869f0d8b9c2c0e136339",
+      "6d50869f0d8b9c2c0e136339"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "97f77a4575cab821bf1773d3",
+     "97f77a4575cab821bf1773d3",
+     "97f77a4575cab821bf1773d3"
+    ],
+    "points": [
+     "6d50869f0d8b9c2c0e136339",
+     "6d50869f0d8b9c2c0e136339",
+     "6d50869f0d8b9c2c0e136339"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "54afa5ee2cae4264d6139035",
+      "54afa5ee2cae4264d6139035",
+      "54afa5ee2cae4264d6139035"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "6104f7670def8bcd7b8ffe76",
+     "6104f7670def8bcd7b8ffe76",
+     "6104f7670def8bcd7b8ffe76"
+    ],
+    "points": [
+     "54afa5ee2cae4264d6139035",
+     "54afa5ee2cae4264d6139035",
+     "54afa5ee2cae4264d6139035"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "a8a8fa21c7be4e7d36f48698",
+      "31ddb487c985d749957e9f5d",
+      "42eaf33f38122dd4cbf0daec"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "af01b736af594c9c73293c43",
+     "de805ba1d7a07dc95eb04928",
+     "c9589cb41cd39f8cf8210392"
+    ],
+    "points": [
+     "a8a8fa21c7be4e7d36f48698",
+     "31ddb487c985d749957e9f5d",
+     "42eaf33f38122dd4cbf0daec"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=2.0 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "a8a8fa21c7be4e7d36f48698",
+      "31ddb487c985d749957e9f5d",
+      "42eaf33f38122dd4cbf0daec"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "af01b736af594c9c73293c43",
+     "de805ba1d7a07dc95eb04928",
+     "c9589cb41cd39f8cf8210392"
+    ],
+    "points": [
+     "a8a8fa21c7be4e7d36f48698",
+     "31ddb487c985d749957e9f5d",
+     "42eaf33f38122dd4cbf0daec"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "bd1e191351cf62c0fceba602",
+      "bd1e191351cf62c0fceba602",
+      "bd1e191351cf62c0fceba602"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "90ef675da3af56368c3e1ccc",
+     "90ef675da3af56368c3e1ccc",
+     "90ef675da3af56368c3e1ccc"
+    ],
+    "points": [
+     "bd1e191351cf62c0fceba602",
+     "bd1e191351cf62c0fceba602",
+     "bd1e191351cf62c0fceba602"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "772898b16ff8e7141ab843b4",
+      "772898b16ff8e7141ab843b4",
+      "772898b16ff8e7141ab843b4"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "48c3bc084c7b49bf7d43d16d",
+     "48c3bc084c7b49bf7d43d16d",
+     "48c3bc084c7b49bf7d43d16d"
+    ],
+    "points": [
+     "772898b16ff8e7141ab843b4",
+     "772898b16ff8e7141ab843b4",
+     "772898b16ff8e7141ab843b4"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "1584b65b4110143749239417",
+      "1584b65b4110143749239417",
+      "1584b65b4110143749239417"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "26f8c5356b74819e71b6decb",
+     "26f8c5356b74819e71b6decb",
+     "26f8c5356b74819e71b6decb"
+    ],
+    "points": [
+     "1584b65b4110143749239417",
+     "1584b65b4110143749239417",
+     "1584b65b4110143749239417"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "ef26eb59bfead7f41646400b",
+      "ef26eb59bfead7f41646400b",
+      "ef26eb59bfead7f41646400b"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c7b9fd87b2c096472548c25b",
+     "c7b9fd87b2c096472548c25b",
+     "c7b9fd87b2c096472548c25b"
+    ],
+    "points": [
+     "ef26eb59bfead7f41646400b",
+     "ef26eb59bfead7f41646400b",
+     "ef26eb59bfead7f41646400b"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e4c36ddcf1284809e7736c56",
+      "bd1e191351cf62c0fceba602",
+      "470270f9e044e4b6cd95adb7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f565535e45261a040246818a",
+     "90ef675da3af56368c3e1ccc",
+     "f8690eecd016369cf7e9aca9"
+    ],
+    "points": [
+     "e4c36ddcf1284809e7736c56",
+     "bd1e191351cf62c0fceba602",
+     "470270f9e044e4b6cd95adb7"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=3.0 r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e4c36ddcf1284809e7736c56",
+      "bd1e191351cf62c0fceba602",
+      "470270f9e044e4b6cd95adb7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f565535e45261a040246818a",
+     "90ef675da3af56368c3e1ccc",
+     "f8690eecd016369cf7e9aca9"
+    ],
+    "points": [
+     "e4c36ddcf1284809e7736c56",
+     "bd1e191351cf62c0fceba602",
+     "470270f9e044e4b6cd95adb7"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "arc whole start=V": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c67748feab64a8d9df1ff55a",
+      "439d58bdc328f8a90f5054b0",
+      "b2f8991b4708cc7d1a6fe789"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "9d62cf5f9e10c6e41f2ba045",
+     "fd21a983ecec907c6458aafc",
+     "e83d1b34db7d8e1beae65cc9"
+    ],
+    "points": [
+     "c67748feab64a8d9df1ff55a",
+     "439d58bdc328f8a90f5054b0",
+     "b2f8991b4708cc7d1a6fe789"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9"
+    ],
+    "points": [
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d"
+    ],
+    "points": [
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536"
+    ],
+    "points": [
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e"
+    ],
+    "points": [
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "circle r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=1": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9"
+    ],
+    "points": [
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=1e-3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125",
+      "66a43d0cd193713152a67125"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d",
+     "a75a8e8d2d5cd53a29dc746d"
+    ],
+    "points": [
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125",
+     "66a43d0cd193713152a67125"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=1e3": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a",
+      "e429ff3d64b5790db0c2ab8a"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536",
+     "f81b1b4bcd42305db3708536"
+    ],
+    "points": [
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a",
+     "e429ff3d64b5790db0c2ab8a"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=1e6": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d",
+      "c3adc171ad1acfb65972325d"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e",
+     "4599efe05be0cda54eecd14e"
+    ],
+    "points": [
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d",
+     "c3adc171ad1acfb65972325d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "dashes": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed circle r=tracker": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "dashes": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "dashed line": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "4f8ff9f6ce5e4abb57fc3f8d",
+      "4f8ff9f6ce5e4abb57fc3f8d",
+      "4f8ff9f6ce5e4abb57fc3f8d"
+     ]
+    ],
+    "dashes": 4,
+    "is_closed": false,
+    "make_smooth": [
+     "9e86d261c47674b7ab9d8366",
+     "9e86d261c47674b7ab9d8366",
+     "9e86d261c47674b7ab9d8366"
+    ],
+    "points": [
+     "9e86d261c47674b7ab9d8366",
+     "9e86d261c47674b7ab9d8366",
+     "9e86d261c47674b7ab9d8366"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "dashed line near": [
+   {
+    "append": [
+     8
+    ],
+    "close_path": [
+     4,
+     [
+      "3ddc64c343aa9ea0b6345aa4",
+      "3ddc64c343aa9ea0b6345aa4",
+      "3ddc64c343aa9ea0b6345aa4"
+     ]
+    ],
+    "dashes": 4,
+    "is_closed": true,
+    "make_smooth": [
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4"
+    ],
+    "points": [
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "dashed line near, counted from its chord": [
+   {
+    "append": [
+     8
+    ],
+    "close_path": [
+     4,
+     [
+      "3ddc64c343aa9ea0b6345aa4",
+      "3ddc64c343aa9ea0b6345aa4",
+      "3ddc64c343aa9ea0b6345aa4"
+     ]
+    ],
+    "dashes": 2,
+    "is_closed": true,
+    "make_smooth": [
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4"
+    ],
+    "points": [
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4",
+     "3ddc64c343aa9ea0b6345aa4"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "r1 alias reset": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "bf17b99bf0b645d349a1c4fa",
+      "fc6b920b759911179be7fe0d",
+      "237fbe11c5a65e149f2b92b1"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e72b020e4d7a845be01880c2",
+     "857c41b7502b7cff935ea669",
+     "29332339426b207e9a9ef39d"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "r1 node-scaled seam (constant)": [
+   {
+    "append": [
+     12,
+     4
+    ],
+    "close_path": [
+     16,
+     [
+      "ae44e74983d20f87b0dc039d",
+      "ae44e74983d20f87b0dc039d",
+      "ae44e74983d20f87b0dc039d"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c"
+    ],
+    "points": [
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "r1 node-scaled seam (expression)": [
+   {
+    "append": [
+     12,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "20c677e4614fed644d617cc7",
+      "20c677e4614fed644d617cc7",
+      "20c677e4614fed644d617cc7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c"
+    ],
+    "points": [
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "r1 pending start (constant)": [
+   {
+    "append": [
+     4,
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     13,
+     [
+      "b32dd3b0efa4d12c4074d14c",
+      "b32dd3b0efa4d12c4074d14c",
+      "b32dd3b0efa4d12c4074d14c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "ba1cb16e29b45a36bd25580a",
+     "ba1cb16e29b45a36bd25580a",
+     "ba1cb16e29b45a36bd25580a"
+    ],
+    "points": [
+     "b32dd3b0efa4d12c4074d14c",
+     "b32dd3b0efa4d12c4074d14c",
+     "b32dd3b0efa4d12c4074d14c"
+    ],
+    "subpaths": [
+     4,
+     4,
+     4
+    ]
+   }
+  ],
+  "r1 pending start (expression)": [
+   {
+    "append": [
+     4,
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     13,
+     [
+      "ac03f39c2e5b8e6861ec5c4e",
+      "b32dd3b0efa4d12c4074d14c",
+      "5b7321bc3dadbaf466083596"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "6cd86cef5931b3a9a420c732",
+     "ba1cb16e29b45a36bd25580a",
+     "6f3eb425d0a89569404c658d"
+    ],
+    "points": [
+     "ac03f39c2e5b8e6861ec5c4e",
+     "b32dd3b0efa4d12c4074d14c",
+     "5b7321bc3dadbaf466083596"
+    ],
+    "subpaths": [
+     4,
+     4,
+     4
+    ]
+   }
+  ],
+  "r1 subcurve (constant)": [
+   {
+    "append": [
+     4,
+     8
+    ],
+    "close_path": [
+     8,
+     [
+      "7eb80cf53ae140f8cc152ddb",
+      "7eb80cf53ae140f8cc152ddb",
+      "7eb80cf53ae140f8cc152ddb"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "bcf2950106bb60d4db5590f6",
+     "bcf2950106bb60d4db5590f6",
+     "bcf2950106bb60d4db5590f6"
+    ],
+    "points": [
+     "7eb80cf53ae140f8cc152ddb",
+     "7eb80cf53ae140f8cc152ddb",
+     "7eb80cf53ae140f8cc152ddb"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r1 subcurve (expression)": [
+   {
+    "append": [
+     4,
+     8
+    ],
+    "close_path": [
+     8,
+     [
+      "f4519243e8b02a68b75c93fc",
+      "7eb80cf53ae140f8cc152ddb",
+      "e36361ea04052b504764d40d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "e80fc80e6076cd802d1908e3",
+     "bcf2950106bb60d4db5590f6",
+     "8e10ec2d8b1378d3a53b1120"
+    ],
+    "points": [
+     "f4519243e8b02a68b75c93fc",
+     "7eb80cf53ae140f8cc152ddb",
+     "e36361ea04052b504764d40d"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r2 both ends (constant)": [
+   {
+    "append": [
+     4,
+     8
+    ],
+    "close_path": [
+     12,
+     [
+      "d2d8703adc3a1884e2c265f6",
+      "d2d8703adc3a1884e2c265f6",
+      "d2d8703adc3a1884e2c265f6"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "c59283f3f97e284bd926dacd",
+     "c59283f3f97e284bd926dacd",
+     "c59283f3f97e284bd926dacd"
+    ],
+    "points": [
+     "7574f2a259f87e9e720f53aa",
+     "7574f2a259f87e9e720f53aa",
+     "7574f2a259f87e9e720f53aa"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r2 both ends (expression)": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "8ad96a2b826d07be3eb45b6b",
+      "d2d8703adc3a1884e2c265f6",
+      "fed8ecbc2b7f6eec105973fc"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "46e16a133961fd93717a7fdb",
+     "c59283f3f97e284bd926dacd",
+     "31ed58ddf273ac0c7604eaf6"
+    ],
+    "points": [
+     "06157e1ae3989c02981e10c9",
+     "7574f2a259f87e9e720f53aa",
+     "41bfc637c1ffbbd9163faf1c"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r2 close_path anchor (constant)": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "9875d5a19193154b7f557f56",
+      "9875d5a19193154b7f557f56",
+      "9875d5a19193154b7f557f56"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "5366ce8954097c08d131e991",
+     "5366ce8954097c08d131e991",
+     "5366ce8954097c08d131e991"
+    ],
+    "points": [
+     "61a21ad9a2fae07df4505728",
+     "61a21ad9a2fae07df4505728",
+     "61a21ad9a2fae07df4505728"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r2 close_path anchor (expression)": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "61a21ad9a2fae07df4505728",
+      "61a21ad9a2fae07df4505728",
+      "61a21ad9a2fae07df4505728"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5366ce8954097c08d131e991",
+     "5366ce8954097c08d131e991",
+     "5366ce8954097c08d131e991"
+    ],
+    "points": [
+     "61a21ad9a2fae07df4505728",
+     "61a21ad9a2fae07df4505728",
+     "61a21ad9a2fae07df4505728"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "r2 runtime node scale": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "r3 7e-7 end (constant)": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "1051320a3d865417bc0078ae",
+      "1051320a3d865417bc0078ae",
+      "1051320a3d865417bc0078ae"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1b24c3c91ba3e9d38ee3ad50",
+     "1b24c3c91ba3e9d38ee3ad50",
+     "1b24c3c91ba3e9d38ee3ad50"
+    ],
+    "points": [
+     "5fa6c16c05cc6f6ad500bdf3",
+     "5fa6c16c05cc6f6ad500bdf3",
+     "5fa6c16c05cc6f6ad500bdf3"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r3 7e-7 end (expression)": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "db1002e19cef55b296430b2c",
+      "1051320a3d865417bc0078ae",
+      "967b20ce860b161f518a4b11"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "41302195f3fbcd55b9dc67da",
+     "1b24c3c91ba3e9d38ee3ad50",
+     "d5277365b71e81154051b3bd"
+    ],
+    "points": [
+     "c05ff88e80a39c9cc64785bd",
+     "5fa6c16c05cc6f6ad500bdf3",
+     "281e60042b4ecc276e9abd77"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "r3 append 7e-7": [
+   {
+    "append": [
+     4,
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     16,
+     [
+      "fcfcb70cbb97740624b9b4f3",
+      "7f32557360f9aea88932c857",
+      "9378bc3ee02acf4f9e2728b9"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "7ed9e904c6b97a993fc7be6c",
+     "ed074f1f1131ded90034e6ca",
+     "73daf743f87f9f61a0353d7e"
+    ],
+    "points": [
+     "dd73aba866454f915c29c044",
+     "25ee2ccf698bec6ff8738537",
+     "983b2bf54ba135b050c7b7f7"
+    ],
+    "subpaths": [
+     4,
+     4,
+     4
+    ]
+   }
+  ],
+  "r3 const node scale": [
+   {
+    "append": [
+     12,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "20c677e4614fed644d617cc7",
+      "20c677e4614fed644d617cc7",
+      "20c677e4614fed644d617cc7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c",
+     "cb37264db72447f5c13be04c"
+    ],
+    "points": [
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7",
+     "20c677e4614fed644d617cc7"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "r4 arc start 1e5 R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "5112a6c8c46a0c46d0584050",
+      "711f4455ca5433b52ce1f0f1",
+      "4ec7398b6753d2721e09a403"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5ea02f24e083fc230e2f0a3f",
+     "d23398f8ad619fac7cc3ce8c",
+     "c534fdbc51abc7aa0f66d3d4"
+    ],
+    "points": [
+     "5112a6c8c46a0c46d0584050",
+     "711f4455ca5433b52ce1f0f1",
+     "4ec7398b6753d2721e09a403"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "r4 arc start 2.0 R": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "a8a8fa21c7be4e7d36f48698",
+      "31ddb487c985d749957e9f5d",
+      "42eaf33f38122dd4cbf0daec"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "af01b736af594c9c73293c43",
+     "de805ba1d7a07dc95eb04928",
+     "c9589cb41cd39f8cf8210392"
+    ],
+    "points": [
+     "a8a8fa21c7be4e7d36f48698",
+     "31ddb487c985d749957e9f5d",
+     "42eaf33f38122dd4cbf0daec"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "r4 dashed unit circle": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8",
+      "9884569d11d8fb537e3026c8"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b11e90cf6c4dfd13ff5b00b9"
+    ],
+    "points": [
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8",
+     "9884569d11d8fb537e3026c8"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "r4 node scale R 5e-7": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "r4 shift -R": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "3d27ac78fbf15f4f07e50216",
+      "161476b499cab869d73dfffc",
+      "6709cc0c7eb13ac1d30d0374"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "9aad7fb273590635416f3d67",
+     "6eba864120d006c7b2825878",
+     "adb5fb664b9838625b2e9d31"
+    ],
+    "points": [
+     "3d27ac78fbf15f4f07e50216",
+     "161476b499cab869d73dfffc",
+     "6709cc0c7eb13ac1d30d0374"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "r4 stretch R": [
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "22cc74ce658886edb2952bd9",
+      "cab026cf700eac304a1b227d",
+      "3f47ff1408bd182ddf5fa378"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "60c3e1b50c206083675472b0",
+     "36c504038bc133abd2e03a61",
+     "e12930810447a936b263b258"
+    ],
+    "points": [
+     "22cc74ce658886edb2952bd9",
+     "cab026cf700eac304a1b227d",
+     "3f47ff1408bd182ddf5fa378"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "seam gap=0.0 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7"
+    ],
+    "points": [
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "99d97619033cc11a4813fbc8",
+      "6c953e858ebf6ab3616eb51f",
+      "33474b05132fe2d2d17eef29"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "7a92a1ecbe3a0e3d66d89610",
+     "ac4ed558ddd43a2b9bdd4151",
+     "2a1834a01e3aafe83c0f17e0"
+    ],
+    "points": [
+     "99d97619033cc11a4813fbc8",
+     "6c953e858ebf6ab3616eb51f",
+     "33474b05132fe2d2d17eef29"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7"
+    ],
+    "points": [
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=0.0 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1",
+      "4b4ab580b56ff16dfe3494a1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7",
+     "156622ff85dae0ba51e023d7"
+    ],
+    "points": [
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1",
+     "4b4ab580b56ff16dfe3494a1"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "6c953e858ebf6ab3616eb51f",
+      "6c953e858ebf6ab3616eb51f",
+      "6c953e858ebf6ab3616eb51f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "ac4ed558ddd43a2b9bdd4151",
+     "ac4ed558ddd43a2b9bdd4151",
+     "ac4ed558ddd43a2b9bdd4151"
+    ],
+    "points": [
+     "6c953e858ebf6ab3616eb51f",
+     "6c953e858ebf6ab3616eb51f",
+     "6c953e858ebf6ab3616eb51f"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "cb2fc004433bbbe0870c5a75",
+      "c23a05c9fd333e4d18d1bc03",
+      "437c95817a675ba58d8a8231"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "72ecadee9b7acd223a12bb1e",
+     "5947df8f94d08fd6c91fa71b",
+     "0499bdbbea9eeb5e15df2a09"
+    ],
+    "points": [
+     "cb2fc004433bbbe0870c5a75",
+     "c23a05c9fd333e4d18d1bc03",
+     "437c95817a675ba58d8a8231"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=0.0 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "99d97619033cc11a4813fbc8",
+      "6c953e858ebf6ab3616eb51f",
+      "33474b05132fe2d2d17eef29"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "7a92a1ecbe3a0e3d66d89610",
+     "ac4ed558ddd43a2b9bdd4151",
+     "2a1834a01e3aafe83c0f17e0"
+    ],
+    "points": [
+     "99d97619033cc11a4813fbc8",
+     "6c953e858ebf6ab3616eb51f",
+     "33474b05132fe2d2d17eef29"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d"
+    ],
+    "points": [
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "78a57684d8c6c532d01f466d",
+      "a8e858311a3e5849c1b49ac3",
+      "875465f6634d868d847e9687"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c234aa2832a1d6ef040f346e",
+     "0553aaba1c5aa323d094e44b",
+     "25c3383b2ed2c72d200a2c2e"
+    ],
+    "points": [
+     "78a57684d8c6c532d01f466d",
+     "a8e858311a3e5849c1b49ac3",
+     "875465f6634d868d847e9687"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d"
+    ],
+    "points": [
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=1e-09 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d",
+      "313fd771732ec6741872fa2d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d",
+     "00cba8607e822f1140e8319d"
+    ],
+    "points": [
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d",
+     "313fd771732ec6741872fa2d"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "a8e858311a3e5849c1b49ac3",
+      "a8e858311a3e5849c1b49ac3",
+      "a8e858311a3e5849c1b49ac3"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "0553aaba1c5aa323d094e44b",
+     "0553aaba1c5aa323d094e44b",
+     "0553aaba1c5aa323d094e44b"
+    ],
+    "points": [
+     "a8e858311a3e5849c1b49ac3",
+     "a8e858311a3e5849c1b49ac3",
+     "a8e858311a3e5849c1b49ac3"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "e9143e0bfd782d3c256c5747",
+      "f15c3c7e0893d4a07eb78921",
+      "1d5434f22ef0f02df6699c5c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "2af05d60d8a26dfa9ab959cb",
+     "43ed8392546cf83592d48ab8",
+     "f0f8448dbc56540c08d38697"
+    ],
+    "points": [
+     "e9143e0bfd782d3c256c5747",
+     "f15c3c7e0893d4a07eb78921",
+     "1d5434f22ef0f02df6699c5c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-09 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "78a57684d8c6c532d01f466d",
+      "a8e858311a3e5849c1b49ac3",
+      "875465f6634d868d847e9687"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c234aa2832a1d6ef040f346e",
+     "0553aaba1c5aa323d094e44b",
+     "25c3383b2ed2c72d200a2c2e"
+    ],
+    "points": [
+     "78a57684d8c6c532d01f466d",
+     "a8e858311a3e5849c1b49ac3",
+     "875465f6634d868d847e9687"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb"
+    ],
+    "points": [
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "3db8b07ac4260a9ded2b7397",
+      "bedcc324c4eeaeb89d669ef0",
+      "ddcaf12956a9ad91d9f35281"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "834f6682091360f7f9850192",
+     "b752d29e360016791fc8a3ff",
+     "34c030538de073241b258d51"
+    ],
+    "points": [
+     "3db8b07ac4260a9ded2b7397",
+     "bedcc324c4eeaeb89d669ef0",
+     "ddcaf12956a9ad91d9f35281"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb"
+    ],
+    "points": [
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=1e-12 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0",
+      "dd2799f7b01cde66908986e0"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb",
+     "3a763cfe34cc8c835bf7d8cb"
+    ],
+    "points": [
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0",
+     "dd2799f7b01cde66908986e0"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "bedcc324c4eeaeb89d669ef0",
+      "bedcc324c4eeaeb89d669ef0",
+      "bedcc324c4eeaeb89d669ef0"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b752d29e360016791fc8a3ff",
+     "b752d29e360016791fc8a3ff",
+     "b752d29e360016791fc8a3ff"
+    ],
+    "points": [
+     "bedcc324c4eeaeb89d669ef0",
+     "bedcc324c4eeaeb89d669ef0",
+     "bedcc324c4eeaeb89d669ef0"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "c7a22d89ee6a9ad4bc1d431c",
+      "2962ddce990aa637a786d8e9",
+      "ea0c4da5f24aacce3ab76f8c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "35ebf484af932c10556f7c6b",
+     "02c291bc87e3f0370bf32d46",
+     "3dbcf35dbed7e75c39a108d3"
+    ],
+    "points": [
+     "c7a22d89ee6a9ad4bc1d431c",
+     "2962ddce990aa637a786d8e9",
+     "ea0c4da5f24aacce3ab76f8c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-12 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "3db8b07ac4260a9ded2b7397",
+      "bedcc324c4eeaeb89d669ef0",
+      "ddcaf12956a9ad91d9f35281"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "834f6682091360f7f9850192",
+     "b752d29e360016791fc8a3ff",
+     "34c030538de073241b258d51"
+    ],
+    "points": [
+     "3db8b07ac4260a9ded2b7397",
+     "bedcc324c4eeaeb89d669ef0",
+     "ddcaf12956a9ad91d9f35281"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae"
+    ],
+    "points": [
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "746f4d8c2fc372a2ac79ea77",
+      "cc12ed2d9f3ae3cfd4bb942c",
+      "a500ebddef03e844caf831d1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "08a120eeb8fe343d96157682",
+     "6547e60149453d85a2715b7d",
+     "5cced34ce05a01ea1a27e801"
+    ],
+    "points": [
+     "746f4d8c2fc372a2ac79ea77",
+     "cc12ed2d9f3ae3cfd4bb942c",
+     "a500ebddef03e844caf831d1"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae"
+    ],
+    "points": [
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=1e-13 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb",
+      "cd7f7a9667e343a28fe83cdb"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae",
+     "61451d84ceb7afdc86d947ae"
+    ],
+    "points": [
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb",
+     "cd7f7a9667e343a28fe83cdb"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "cc12ed2d9f3ae3cfd4bb942c",
+      "cc12ed2d9f3ae3cfd4bb942c",
+      "cc12ed2d9f3ae3cfd4bb942c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "6547e60149453d85a2715b7d",
+     "6547e60149453d85a2715b7d",
+     "6547e60149453d85a2715b7d"
+    ],
+    "points": [
+     "cc12ed2d9f3ae3cfd4bb942c",
+     "cc12ed2d9f3ae3cfd4bb942c",
+     "cc12ed2d9f3ae3cfd4bb942c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "a86e010fe688dd7f61814ded",
+      "76a3600fe7c2377abfac9b43",
+      "4aed35836c01d21e4fa6d60e"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3bc36e5cc5e1edfcb1e0d6e7",
+     "5d067ba1694201aea01b2ac0",
+     "0e3e8ac422045009c4742725"
+    ],
+    "points": [
+     "a86e010fe688dd7f61814ded",
+     "76a3600fe7c2377abfac9b43",
+     "4aed35836c01d21e4fa6d60e"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=1e-13 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "746f4d8c2fc372a2ac79ea77",
+      "cc12ed2d9f3ae3cfd4bb942c",
+      "a500ebddef03e844caf831d1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "08a120eeb8fe343d96157682",
+     "6547e60149453d85a2715b7d",
+     "5cced34ce05a01ea1a27e801"
+    ],
+    "points": [
+     "746f4d8c2fc372a2ac79ea77",
+     "cc12ed2d9f3ae3cfd4bb942c",
+     "a500ebddef03e844caf831d1"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41"
+    ],
+    "points": [
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "2ca492ce3319447ce9e362c7",
+      "ab8a5672c6a8e88bb70d26c8",
+      "68466bd7a5e5888f49e94e2a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "69f2402f06ece6e7134a30ed",
+     "f03b8691f2a47d46d75acb9f",
+     "bb76423f5bde4bd9c3bce668"
+    ],
+    "points": [
+     "2ca492ce3319447ce9e362c7",
+     "ab8a5672c6a8e88bb70d26c8",
+     "68466bd7a5e5888f49e94e2a"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41"
+    ],
+    "points": [
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=2e-12 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c",
+      "6549b633d798a4899d14f06c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41",
+     "a5af709d521b1aba8e433c41"
+    ],
+    "points": [
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c",
+     "6549b633d798a4899d14f06c"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "ab8a5672c6a8e88bb70d26c8",
+      "ab8a5672c6a8e88bb70d26c8",
+      "ab8a5672c6a8e88bb70d26c8"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f03b8691f2a47d46d75acb9f",
+     "f03b8691f2a47d46d75acb9f",
+     "f03b8691f2a47d46d75acb9f"
+    ],
+    "points": [
+     "ab8a5672c6a8e88bb70d26c8",
+     "ab8a5672c6a8e88bb70d26c8",
+     "ab8a5672c6a8e88bb70d26c8"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "a63004292bd05fe999913701",
+      "393505cc9fd17523cf59701c",
+      "ab000a007fd6b870b6f7dfb9"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "80c0d6d1daab06210c2c739c",
+     "6ae687afea60fadbbe3ea1b4",
+     "7bc4cf99b3f8eb37d81b9319"
+    ],
+    "points": [
+     "a63004292bd05fe999913701",
+     "393505cc9fd17523cf59701c",
+     "ab000a007fd6b870b6f7dfb9"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=2e-12 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "2ca492ce3319447ce9e362c7",
+      "ab8a5672c6a8e88bb70d26c8",
+      "68466bd7a5e5888f49e94e2a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "69f2402f06ece6e7134a30ed",
+     "f03b8691f2a47d46d75acb9f",
+     "bb76423f5bde4bd9c3bce668"
+    ],
+    "points": [
+     "2ca492ce3319447ce9e362c7",
+     "ab8a5672c6a8e88bb70d26c8",
+     "68466bd7a5e5888f49e94e2a"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-07 constant x100": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "85e0c289c217f84582a2e31f",
+      "85e0c289c217f84582a2e31f",
+      "85e0c289c217f84582a2e31f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4"
+    ],
+    "points": [
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "8e607e375ab14e8ecfb0c7ae",
+      "9c05c700baffeab4e6ffc088",
+      "882a776cb0e330b631571d6b"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "bac5e6aa56b16181f92329d8",
+     "47fc6efc7735366925295509",
+     "20bf2c75a1c9b3e59b74dd87"
+    ],
+    "points": [
+     "8e607e375ab14e8ecfb0c7ae",
+     "9c05c700baffeab4e6ffc088",
+     "882a776cb0e330b631571d6b"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=const": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "85e0c289c217f84582a2e31f",
+      "85e0c289c217f84582a2e31f",
+      "85e0c289c217f84582a2e31f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4"
+    ],
+    "points": [
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=5e-07 map=node const": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "2cb8128bb78094266c9663d9",
+      "2cb8128bb78094266c9663d9",
+      "2cb8128bb78094266c9663d9"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4",
+     "e54d3277892dbc3d0bd191c4"
+    ],
+    "points": [
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9",
+     "2cb8128bb78094266c9663d9"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "9c05c700baffeab4e6ffc088",
+      "9c05c700baffeab4e6ffc088",
+      "9c05c700baffeab4e6ffc088"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "47fc6efc7735366925295509",
+     "47fc6efc7735366925295509",
+     "47fc6efc7735366925295509"
+    ],
+    "points": [
+     "9c05c700baffeab4e6ffc088",
+     "9c05c700baffeab4e6ffc088",
+     "9c05c700baffeab4e6ffc088"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "9ad0d433a306eda2809e36f8",
+      "f63463c86b8428eb8ce45347",
+      "069146b4581bf15845f609c2"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5db1240ed3097b082124bc71",
+     "585cb33cb6b4fc7b12d71c71",
+     "e3a518e1f4d2be5ab4ec0d6a"
+    ],
+    "points": [
+     "9ad0d433a306eda2809e36f8",
+     "f63463c86b8428eb8ce45347",
+     "069146b4581bf15845f609c2"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-07 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "8e607e375ab14e8ecfb0c7ae",
+      "9c05c700baffeab4e6ffc088",
+      "882a776cb0e330b631571d6b"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "bac5e6aa56b16181f92329d8",
+     "47fc6efc7735366925295509",
+     "20bf2c75a1c9b3e59b74dd87"
+    ],
+    "points": [
+     "8e607e375ab14e8ecfb0c7ae",
+     "9c05c700baffeab4e6ffc088",
+     "882a776cb0e330b631571d6b"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-08 constant x100": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "e436c717e891e981adfe888f",
+      "e436c717e891e981adfe888f",
+      "e436c717e891e981adfe888f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447"
+    ],
+    "points": [
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "57cc9b27acbd9674c88b2a57",
+      "220f1246fba214b29537756b",
+      "012398677d98304d0daf12ff"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3ecc928b0cdf02a305572036",
+     "874112f1879d9645eb71b544",
+     "c5f9abd04295eaa208d8304d"
+    ],
+    "points": [
+     "57cc9b27acbd9674c88b2a57",
+     "220f1246fba214b29537756b",
+     "012398677d98304d0daf12ff"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=const": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "e436c717e891e981adfe888f",
+      "e436c717e891e981adfe888f",
+      "e436c717e891e981adfe888f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447"
+    ],
+    "points": [
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4"
+    ],
+    "subpaths": [
+     4,
+     4
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=5e-08 map=node const": [
+   {
+    "append": [
+     4,
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "4d149af3049bf2b4b3b5ada4",
+      "4d149af3049bf2b4b3b5ada4",
+      "4d149af3049bf2b4b3b5ada4"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447",
+     "7a722cb76ccdf6d1396b4447"
+    ],
+    "points": [
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4",
+     "4d149af3049bf2b4b3b5ada4"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "220f1246fba214b29537756b",
+      "220f1246fba214b29537756b",
+      "220f1246fba214b29537756b"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "874112f1879d9645eb71b544",
+     "874112f1879d9645eb71b544",
+     "874112f1879d9645eb71b544"
+    ],
+    "points": [
+     "220f1246fba214b29537756b",
+     "220f1246fba214b29537756b",
+     "220f1246fba214b29537756b"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "77f5c78eb8758d2710141d61",
+      "2491af85c7c5c066832d4d46",
+      "309b2f256f1020fd080faeee"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "fc6f704525d85547e33a0366",
+     "4075ca5adb88cb06c1f9038f",
+     "3dcc7c4b18b9bc501cc29854"
+    ],
+    "points": [
+     "77f5c78eb8758d2710141d61",
+     "2491af85c7c5c066832d4d46",
+     "309b2f256f1020fd080faeee"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-08 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "57cc9b27acbd9674c88b2a57",
+      "220f1246fba214b29537756b",
+      "012398677d98304d0daf12ff"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "3ecc928b0cdf02a305572036",
+     "874112f1879d9645eb71b544",
+     "c5f9abd04295eaa208d8304d"
+    ],
+    "points": [
+     "57cc9b27acbd9674c88b2a57",
+     "220f1246fba214b29537756b",
+     "012398677d98304d0daf12ff"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 constant x100": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a"
+    ],
+    "points": [
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=R": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "42c4ad337431a5061b166a3e",
+      "a7129e5182f37eac50bc40c2",
+      "0a226083fde3ddef264a1e79"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "ff817baa1081d50edb07c462",
+     "dffda0382c27f2da51134baf",
+     "3740df422b21e724b75f840e"
+    ],
+    "points": [
+     "42c4ad337431a5061b166a3e",
+     "a7129e5182f37eac50bc40c2",
+     "0a226083fde3ddef264a1e79"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a"
+    ],
+    "points": [
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=node R": [
+   {
+    "append": "raise:DiagnosticError",
+    "close_path": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": "raise:DiagnosticError",
+    "points": "raise:DiagnosticError",
+    "subpaths": "raise:DiagnosticError"
+   }
+  ],
+  "seam gap=5e-09 map=node const": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344",
+      "319c212ecea1b3ff520f1344"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a",
+     "b6c25c70a1213106cef18d2a"
+    ],
+    "points": [
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344",
+     "319c212ecea1b3ff520f1344"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=none": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "a7129e5182f37eac50bc40c2",
+      "a7129e5182f37eac50bc40c2",
+      "a7129e5182f37eac50bc40c2"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "dffda0382c27f2da51134baf",
+     "dffda0382c27f2da51134baf",
+     "dffda0382c27f2da51134baf"
+    ],
+    "points": [
+     "a7129e5182f37eac50bc40c2",
+     "a7129e5182f37eac50bc40c2",
+     "a7129e5182f37eac50bc40c2"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=time": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "296eb13e8ad97280624fceaa",
+      "916c20715ec3a52e95eb32ab",
+      "ecb89ef66e8d3f96b143c6ee"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "570a9f34a31c9a52f370266d",
+     "65489a3acdb9bbc63c6b2fbb",
+     "1d2b83476812976773039007"
+    ],
+    "points": [
+     "296eb13e8ad97280624fceaa",
+     "916c20715ec3a52e95eb32ab",
+     "ecb89ef66e8d3f96b143c6ee"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "seam gap=5e-09 map=tracker": [
+   {
+    "append": [
+     12
+    ],
+    "close_path": [
+     8,
+     [
+      "42c4ad337431a5061b166a3e",
+      "a7129e5182f37eac50bc40c2",
+      "0a226083fde3ddef264a1e79"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "ff817baa1081d50edb07c462",
+     "dffda0382c27f2da51134baf",
+     "3740df422b21e724b75f840e"
+    ],
+    "points": [
+     "42c4ad337431a5061b166a3e",
+     "a7129e5182f37eac50bc40c2",
+     "0a226083fde3ddef264a1e79"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "square": [
+   {
+    "append": [
+     20
+    ],
+    "close_path": [
+     16,
+     [
+      "f60bad90cb45b04ab8d80fc5",
+      "f60bad90cb45b04ab8d80fc5",
+      "f60bad90cb45b04ab8d80fc5"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "686319addd6328f5ef5e36a7",
+     "686319addd6328f5ef5e36a7",
+     "686319addd6328f5ef5e36a7"
+    ],
+    "points": [
+     "f60bad90cb45b04ab8d80fc5",
+     "f60bad90cb45b04ab8d80fc5",
+     "f60bad90cb45b04ab8d80fc5"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "square R": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     16,
+     [
+      "f0fae186130c2d7986aee2f2",
+      "f60bad90cb45b04ab8d80fc5",
+      "f3dc5150720ce29cbe966a5f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "598f001e1643005ea17fa137",
+     "686319addd6328f5ef5e36a7",
+     "59c433ac2e0cb2a6f9c519e9"
+    ],
+    "points": [
+     "f0fae186130c2d7986aee2f2",
+     "f60bad90cb45b04ab8d80fc5",
+     "f3dc5150720ce29cbe966a5f"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Angle of a line that varies (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "735b0f7b5c916ce130e1b31b",
+      "735b0f7b5c916ce130e1b31b",
+      "735b0f7b5c916ce130e1b31b"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "014b7b73f1bb73b006b11f75",
+     "014b7b73f1bb73b006b11f75",
+     "014b7b73f1bb73b006b11f75"
+    ],
+    "points": [
+     "ce10143a5dbda28fcc769932",
+     "ce10143a5dbda28fcc769932",
+     "ce10143a5dbda28fcc769932"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Angle of a line that varies (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     36,
+     [
+      "ec940963f4517fe77f26cee8",
+      "dfe71051f96206bdbbca1846",
+      "cc0346bd0c1b61fd4a8df41a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b3c43d7e50c743fb47978940",
+     "b9bb43731e24028a5b6f69b8",
+     "7bd49ff24cbf2f9a09c3e64f"
+    ],
+    "points": [
+     "9339b534f53fe87310ab3ae0",
+     "f96749956e12b4a368e97a82",
+     "15b3c41597cabb927eac7ee9"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Angle of short lines (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "bed784424e598bc112f9b9d4",
+      "bed784424e598bc112f9b9d4",
+      "bed784424e598bc112f9b9d4"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b80406d1faaff78ff5fd2593",
+     "b80406d1faaff78ff5fd2593",
+     "b80406d1faaff78ff5fd2593"
+    ],
+    "points": [
+     "98a8efb34b9a47831bcf77b3",
+     "98a8efb34b9a47831bcf77b3",
+     "98a8efb34b9a47831bcf77b3"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Angle of short lines (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     36,
+     [
+      "a2892fece83e873a7b7eb721",
+      "01970d717114a63358a9e92f",
+      "b55230e192df1e3c481dcacd"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "973aeb200ef38c80ba8278e5",
+     "f30e754bb2e0f6317c1e89df",
+     "60e33ac47e72e608331b07e1"
+    ],
+    "points": [
+     "76132acf92454972c02ad354",
+     "0023e29b62f3d528179373d4",
+     "6bf78b4506a9669296f74f52"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Angle the other way, with a dot (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "851bdff5b22a4e0d169832cb",
+      "851bdff5b22a4e0d169832cb",
+      "851bdff5b22a4e0d169832cb"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b6586f404970c6f1324e2c28",
+     "b6586f404970c6f1324e2c28",
+     "b6586f404970c6f1324e2c28"
+    ],
+    "points": [
+     "a38136860f4fc3709f3b5f8d",
+     "a38136860f4fc3709f3b5f8d",
+     "a38136860f4fc3709f3b5f8d"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c55f52ed4f746a3ecc77940d",
+      "c55f52ed4f746a3ecc77940d",
+      "c55f52ed4f746a3ecc77940d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c3f78f5c01db8919f5af78f6",
+     "c3f78f5c01db8919f5af78f6",
+     "c3f78f5c01db8919f5af78f6"
+    ],
+    "points": [
+     "c55f52ed4f746a3ecc77940d",
+     "c55f52ed4f746a3ecc77940d",
+     "c55f52ed4f746a3ecc77940d"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Angle the other way, with a dot (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     36,
+     [
+      "5be1fb79aaed97d0db545838",
+      "159b6d86b4437da310a87b15",
+      "e986e038623d820d1700cf26"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "a06b1e9dbfebe39fc443573f",
+     "5e60b81a9c33f8f44dbcc920",
+     "feed086b155fd312ad3da666"
+    ],
+    "points": [
+     "4b1677f3cfb4c48f3f085e56",
+     "e33e6b2eae79f8fa089f481a",
+     "8df1252b74ed14d4908d49d7"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     32,
+     [
+      "58a3e3894d94b3022cc4d491",
+      "f4fcfb568b91a048d331f98f",
+      "b7579f7450ff15195531a436"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "c88828a3543d928c58427f2e",
+     "8e91987f2d3295bd16ac884f",
+     "1d474bc2308fe308ad83dbe3"
+    ],
+    "points": [
+     "58a3e3894d94b3022cc4d491",
+     "f4fcfb568b91a048d331f98f",
+     "b7579f7450ff15195531a436"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Annulus (1.3)": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "031e446f6edfd6b429f6971c",
+      "031e446f6edfd6b429f6971c",
+      "031e446f6edfd6b429f6971c"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e1e0b9c1d4f342b39f9b4f7c",
+     "e1e0b9c1d4f342b39f9b4f7c",
+     "e1e0b9c1d4f342b39f9b4f7c"
+    ],
+    "points": [
+     "db1013a57b22dc5b8e20188b",
+     "db1013a57b22dc5b8e20188b",
+     "db1013a57b22dc5b8e20188b"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "v4 Annulus (expression)": [
+   {
+    "append": [
+     32,
+     32,
+     4
+    ],
+    "close_path": [
+     68,
+     [
+      "d1dd268180bee0ac039065b5",
+      "84e519e78c50f28d5ba5e57b",
+      "52c8bfaba118b73f8abec7c3"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "c85897f0c5e5feeefa635971",
+     "25228d0eb48a649d97a39e75",
+     "440152a167958be284b81ee7"
+    ],
+    "points": [
+     "35d55223630a216a3d48a9f3",
+     "5301a2a8da0af022b5fb5e31",
+     "b61ef6b5691103dd821ca256"
+    ],
+    "subpaths": [
+     32,
+     32
+    ]
+   }
+  ],
+  "v4 Arc whole, from a start angle that varies (1.3)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "803615c44e9af1ffe89da79f",
+      "803615c44e9af1ffe89da79f",
+      "803615c44e9af1ffe89da79f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f4921973434c95f839e0aa01",
+     "f4921973434c95f839e0aa01",
+     "f4921973434c95f839e0aa01"
+    ],
+    "points": [
+     "803615c44e9af1ffe89da79f",
+     "803615c44e9af1ffe89da79f",
+     "803615c44e9af1ffe89da79f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Arc whole, from a start angle that varies (expression)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c67748feab64a8d9df1ff55a",
+      "439d58bdc328f8a90f5054b0",
+      "b2f8991b4708cc7d1a6fe789"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "9d62cf5f9e10c6e41f2ba045",
+     "fd21a983ecec907c6458aafc",
+     "e83d1b34db7d8e1beae65cc9"
+    ],
+    "points": [
+     "c67748feab64a8d9df1ff55a",
+     "439d58bdc328f8a90f5054b0",
+     "b2f8991b4708cc7d1a6fe789"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Arc with a start tip (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "b1a3de28be79eb55282f437d",
+      "b1a3de28be79eb55282f437d",
+      "b1a3de28be79eb55282f437d"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "67ec494a7a2d3f918d20aeeb",
+     "67ec494a7a2d3f918d20aeeb",
+     "67ec494a7a2d3f918d20aeeb"
+    ],
+    "points": [
+     "fbed425c322b1c42dac4e6ab",
+     "fbed425c322b1c42dac4e6ab",
+     "fbed425c322b1c42dac4e6ab"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "f4d212b582b0d13e51457475",
+      "f4d212b582b0d13e51457475",
+      "f4d212b582b0d13e51457475"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "13d2186bfd4cadcae5035333",
+     "13d2186bfd4cadcae5035333",
+     "13d2186bfd4cadcae5035333"
+    ],
+    "points": [
+     "f4d212b582b0d13e51457475",
+     "f4d212b582b0d13e51457475",
+     "f4d212b582b0d13e51457475"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arc with a start tip (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     36,
+     [
+      "0157050e9372c1cdac671cfa",
+      "2b353830d815f6ee12283fde",
+      "5136ecd67c797924d2c72205"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "81283db90a04d34fc0bff7d3",
+     "7f073e804e392becdc0494ad",
+     "b97db8ea7673a782a69bb4fd"
+    ],
+    "points": [
+     "c3cbdf258914597f9fe86e83",
+     "d6d6240a952db57d575766fe",
+     "f1f86dd4311620bc21c42b73"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     12,
+     [
+      "d911abb4333574572f834b57",
+      "d911abb4333574572f834b57",
+      "d911abb4333574572f834b57"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "2c8e2f6f7a0991756439baf4",
+     "2c8e2f6f7a0991756439baf4",
+     "2c8e2f6f7a0991756439baf4"
+    ],
+    "points": [
+     "d911abb4333574572f834b57",
+     "d911abb4333574572f834b57",
+     "d911abb4333574572f834b57"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints above the plane (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "733e08293c3bd7c89eb2ee00",
+      "733e08293c3bd7c89eb2ee00",
+      "733e08293c3bd7c89eb2ee00"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "a870cea92cffff7da44436d4",
+     "a870cea92cffff7da44436d4",
+     "a870cea92cffff7da44436d4"
+    ],
+    "points": [
+     "820f43ac43ac9c97cbc8e86b",
+     "820f43ac43ac9c97cbc8e86b",
+     "820f43ac43ac9c97cbc8e86b"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints above the plane (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "979474cd7a962c6a4c1d08f0",
+      "9d7338ae604422c6b3bf7f47",
+      "4e222e01a0c55295debb470a"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "21dbfc0d9483cd89b015e01c",
+     "a4ed1463b88f463d4096479c",
+     "7554e003622ec9b8cd0c54ad"
+    ],
+    "points": [
+     "e2bb76f0e31e2912f96ac712",
+     "6a4c670fdad7bd4fa90692d8",
+     "db9921471d6833d908267d49"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints at a tiny angle (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "b07f89d695187aa1a4ff5aba",
+      "b07f89d695187aa1a4ff5aba",
+      "b07f89d695187aa1a4ff5aba"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "6de83700e7a91595eaa0fd8e",
+     "6de83700e7a91595eaa0fd8e",
+     "6de83700e7a91595eaa0fd8e"
+    ],
+    "points": [
+     "e8f02ac958416fac7fde2e66",
+     "e8f02ac958416fac7fde2e66",
+     "e8f02ac958416fac7fde2e66"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints at a tiny angle (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "60d0fb3f9575470d2cf3f85b",
+      "0be08f31227250111306c010",
+      "4475396092078a283d2e4d01"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "756d3cd555b388a9669b9bf9",
+     "94f1f26a806574d3816080e1",
+     "183ac058cac2b8ee2fa9556f"
+    ],
+    "points": [
+     "0859bcbce60c53f795f4b71a",
+     "e74347426f65abc37e6247cb",
+     "efd8b56075414386f0a59f8b"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints given a centre (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "7a745ceab998b4c76edb891d",
+      "7a745ceab998b4c76edb891d",
+      "7a745ceab998b4c76edb891d"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "a0aa56e7332ac84f7cbecf00",
+     "a0aa56e7332ac84f7cbecf00",
+     "a0aa56e7332ac84f7cbecf00"
+    ],
+    "points": [
+     "e420d08bf74c420127e6765e",
+     "e420d08bf74c420127e6765e",
+     "e420d08bf74c420127e6765e"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcBetweenPoints given a centre (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "1ea0e3396be9585266381b13",
+      "b15dddebf85a18afcbc56cc1",
+      "ea8fc270593261123fd182ed"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "37556a116c490fab1dfb5a77",
+     "fe554aa0529341e6c1027d15",
+     "7fd91ed3b8de1eb1bd02c8d2"
+    ],
+    "points": [
+     "6718d2f0e38052ed96a94628",
+     "732c78b33431b37d5c048f65",
+     "6b848cf61a5190efb62d57ed"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcPolygon with arcs configured (1.3)": [
+   {
+    "append": [
+     100
+    ],
+    "close_path": [
+     96,
+     [
+      "5c69e7cd4971041c35bae29c",
+      "5c69e7cd4971041c35bae29c",
+      "5c69e7cd4971041c35bae29c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "2a108ff26202260daab40cde",
+     "2a108ff26202260daab40cde",
+     "2a108ff26202260daab40cde"
+    ],
+    "points": [
+     "5c69e7cd4971041c35bae29c",
+     "5c69e7cd4971041c35bae29c",
+     "5c69e7cd4971041c35bae29c"
+    ],
+    "subpaths": [
+     96
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0bb38d55c3f4da1b2f752b60",
+      "0bb38d55c3f4da1b2f752b60",
+      "0bb38d55c3f4da1b2f752b60"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "0e3ea7d398c9d1581303319e",
+     "0e3ea7d398c9d1581303319e",
+     "0e3ea7d398c9d1581303319e"
+    ],
+    "points": [
+     "f377fd941976e18ac220b5d5",
+     "f377fd941976e18ac220b5d5",
+     "f377fd941976e18ac220b5d5"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "b07c9fa34957aae35aa085cd",
+      "b07c9fa34957aae35aa085cd",
+      "b07c9fa34957aae35aa085cd"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "9560be6386349d82c257a7b0",
+     "9560be6386349d82c257a7b0",
+     "9560be6386349d82c257a7b0"
+    ],
+    "points": [
+     "94d3588027ab73fdefd3e5b3",
+     "94d3588027ab73fdefd3e5b3",
+     "94d3588027ab73fdefd3e5b3"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0d8b2a04dd5831891e72a7b3",
+      "0d8b2a04dd5831891e72a7b3",
+      "0d8b2a04dd5831891e72a7b3"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "2bd69961c55a2d22e06b16d0",
+     "2bd69961c55a2d22e06b16d0",
+     "2bd69961c55a2d22e06b16d0"
+    ],
+    "points": [
+     "369153e035ad5f925a38de57",
+     "369153e035ad5f925a38de57",
+     "369153e035ad5f925a38de57"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 ArcPolygon with arcs configured (expression)": [
+   {
+    "append": [
+     100
+    ],
+    "close_path": [
+     96,
+     [
+      "f2daf4a16b3e654fd7d87f3d",
+      "b47c64dd03617ed8dc59156d",
+      "8e6f47e5358212bfb37ca7a7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "32b6cf48e169a0cb16c3acd6",
+     "448aafce0b64f540c6a4fddf",
+     "56deab6bf6c079d7b6815271"
+    ],
+    "points": [
+     "f2daf4a16b3e654fd7d87f3d",
+     "b47c64dd03617ed8dc59156d",
+     "8e6f47e5358212bfb37ca7a7"
+    ],
+    "subpaths": [
+     96
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "6e1b16c991abff2fa56cbb41",
+      "dc6206bbc5bcfcfa5f46c1f7",
+      "dec817ae666ce1b0eb168192"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "71fe5d87fa426f1b90678902",
+     "9d0fa26b20e500479db46391",
+     "31d230a52647d4281a5bd7da"
+    ],
+    "points": [
+     "2891eedfd05dab4a33ba65b0",
+     "6b65ac9240ab9c0134a9ccc7",
+     "3b058bee05528a0b7bc93af0"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "be1e0fc488ff39670bf8b5b7",
+      "4a8b686e67fa58287a35d90b",
+      "21601b564d13f34f68c91b31"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "a4b2829be017ca61c44b0d7e",
+     "8c8307f223af2d7085ccf033",
+     "6f4747c18d72c77d4a5a11c9"
+    ],
+    "points": [
+     "50fc4169cdeb654409c2bcf4",
+     "f4395b44716fd7a530e83228",
+     "bf87d2497e33ae00d68b783c"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "0673a7b77d44966922e2641c",
+      "65ceadc3c49463be911ca1e1",
+      "26974b447934bffdacb9fb29"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "b9bb7a470d5f4fcfc4c0191b",
+     "e2113bd6915f1f4040ceceb9",
+     "ff2955170b3adf27ba241d0f"
+    ],
+    "points": [
+     "1793a7ea2b1df7e66fe31096",
+     "6d45ddbcd6d1d318514cfd36",
+     "0e0924f2d7f9c998d94c72c1"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Arrow pulled in to a point (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "4bfaf44c39d4d0b6b8d65112",
+      "4bfaf44c39d4d0b6b8d65112",
+      "4bfaf44c39d4d0b6b8d65112"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "da4a8884fdaf428540b67653",
+     "da4a8884fdaf428540b67653",
+     "da4a8884fdaf428540b67653"
+    ],
+    "points": [
+     "58972de95f7b322d288fb560",
+     "58972de95f7b322d288fb560",
+     "58972de95f7b322d288fb560"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "855e515630ae433eac588108",
+      "855e515630ae433eac588108",
+      "855e515630ae433eac588108"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b778ad57df2b35087823684d",
+     "b778ad57df2b35087823684d",
+     "b778ad57df2b35087823684d"
+    ],
+    "points": [
+     "855e515630ae433eac588108",
+     "855e515630ae433eac588108",
+     "855e515630ae433eac588108"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arrow pulled in to a point (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "4b532e956857b00373ed00c1",
+      "a14219d8d59b1eedd265add4",
+      "49774a3c12cc4b922f7d016b"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "bc00728d6f524c1301ece70e",
+     "e20a026edeac317820c21c4a",
+     "020b313161dcfea02f704d49"
+    ],
+    "points": [
+     "26c07b9c3ea8fc00870d0977",
+     "6a025f1330b8f46463877a88",
+     "c96337548a617d4eabf60dca"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     12,
+     [
+      "b5f5061ee050c965f060de73",
+      "f42d3379eb634f4b20fb6006",
+      "8b0828f1d6c753ea0c773c64"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "2341b01740d331a43cfb8279",
+     "01f7507dda3fd29368d0d535",
+     "cb220dafd87a8060c98d949d"
+    ],
+    "points": [
+     "b5f5061ee050c965f060de73",
+     "f42d3379eb634f4b20fb6006",
+     "8b0828f1d6c753ea0c773c64"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arrow whose tip's paint varies (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "4626fef72c53c7daf7073ebd",
+      "4626fef72c53c7daf7073ebd",
+      "4626fef72c53c7daf7073ebd"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8"
+    ],
+    "points": [
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "7dec61cfc174407ab3f5f343",
+      "7dec61cfc174407ab3f5f343",
+      "7dec61cfc174407ab3f5f343"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f7313d8be3858d15c8e23aad",
+     "f7313d8be3858d15c8e23aad",
+     "f7313d8be3858d15c8e23aad"
+    ],
+    "points": [
+     "7dec61cfc174407ab3f5f343",
+     "7dec61cfc174407ab3f5f343",
+     "7dec61cfc174407ab3f5f343"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arrow whose tip's paint varies (expression)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "4626fef72c53c7daf7073ebd",
+      "4626fef72c53c7daf7073ebd",
+      "4626fef72c53c7daf7073ebd"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8"
+    ],
+    "points": [
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8",
+     "e81ee7ce71356edc7b208fd8"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "7dec61cfc174407ab3f5f343",
+      "7dec61cfc174407ab3f5f343",
+      "7dec61cfc174407ab3f5f343"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f7313d8be3858d15c8e23aad",
+     "f7313d8be3858d15c8e23aad",
+     "f7313d8be3858d15c8e23aad"
+    ],
+    "points": [
+     "7dec61cfc174407ab3f5f343",
+     "7dec61cfc174407ab3f5f343",
+     "7dec61cfc174407ab3f5f343"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arrow with a circle tip (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "7333acf3902e5e0d0481448b",
+      "7333acf3902e5e0d0481448b",
+      "7333acf3902e5e0d0481448b"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "04df335771bfc9f64185e632",
+     "04df335771bfc9f64185e632",
+     "04df335771bfc9f64185e632"
+    ],
+    "points": [
+     "3303c719a6f7dbb8887d4407",
+     "3303c719a6f7dbb8887d4407",
+     "3303c719a6f7dbb8887d4407"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "8bf76d8d8e856740343d6208",
+      "8bf76d8d8e856740343d6208",
+      "8bf76d8d8e856740343d6208"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "965ed08d6f4d7071afb9f40f",
+     "965ed08d6f4d7071afb9f40f",
+     "965ed08d6f4d7071afb9f40f"
+    ],
+    "points": [
+     "8bf76d8d8e856740343d6208",
+     "8bf76d8d8e856740343d6208",
+     "8bf76d8d8e856740343d6208"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Arrow with a circle tip (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "7cd658107b909f8f04da6713",
+      "98a5b1a1b669deff34289f4d",
+      "cdb3f67dd52b5ea82af2ca01"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "2f78182b30971bb1304245c3",
+     "f5b6b3017513a4df679b18e6",
+     "b402f7b6e72e2d4516b23feb"
+    ],
+    "points": [
+     "61a44057a592ef18d1a06559",
+     "f5b6b3017513a4df679b18e6",
+     "b402f7b6e72e2d4516b23feb"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     32,
+     [
+      "73f960f524c96f8550a0cfdb",
+      "9cf4f0b0f64feb36a9bbc541",
+      "1e4d9ff59a1aa0d9990756be"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b8882c82bc76d7f7ce392e2c",
+     "4a27b2be195a4346a0b28b3d",
+     "3bb4145d3252371cf3aa1a3f"
+    ],
+    "points": [
+     "73f960f524c96f8550a0cfdb",
+     "9cf4f0b0f64feb36a9bbc541",
+     "1e4d9ff59a1aa0d9990756be"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Arrow with a square tip (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "aef2d70cd455dc3cbf4b46a4",
+      "aef2d70cd455dc3cbf4b46a4",
+      "aef2d70cd455dc3cbf4b46a4"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "9fa0ab27e69443ace2af7cff",
+     "9fa0ab27e69443ace2af7cff",
+     "9fa0ab27e69443ace2af7cff"
+    ],
+    "points": [
+     "8d0447d0c4717be5c52dfeb4",
+     "8d0447d0c4717be5c52dfeb4",
+     "8d0447d0c4717be5c52dfeb4"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     20
+    ],
+    "close_path": [
+     16,
+     [
+      "b6772709854d3ad482497170",
+      "b6772709854d3ad482497170",
+      "b6772709854d3ad482497170"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "6c34da306677d932ab6daad0",
+     "6c34da306677d932ab6daad0",
+     "6c34da306677d932ab6daad0"
+    ],
+    "points": [
+     "b6772709854d3ad482497170",
+     "b6772709854d3ad482497170",
+     "b6772709854d3ad482497170"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Arrow with a square tip (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "9758d92355b0411a93e39377",
+      "a35bce72b9618d2c5a2fe927",
+      "52906116ece3cd31ed30d852"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d62b0fbc151b6082ee5591c6",
+     "f24dfd8a2fedafc6690fe492",
+     "28cca7412425bb859f167106"
+    ],
+    "points": [
+     "0e216398a314bda561661d9b",
+     "2b607553df6315b96f459fb4",
+     "d2354816b59f14897835fc74"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     16,
+     [
+      "3000b368e20db9ea91515e85",
+      "b35b4e494e4bae5e13b7c182",
+      "7aea44f7879c347d0e54b787"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "0b7d04b0ba7b626c743936f7",
+     "5a517ad8a872f5eae04ab51d",
+     "419bc4a47ebe16288522063b"
+    ],
+    "points": [
+     "3000b368e20db9ea91515e85",
+     "b35b4e494e4bae5e13b7c182",
+     "7aea44f7879c347d0e54b787"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Arrow with a stealth tip (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "a94954efc1fd6c0d651d723b",
+      "a94954efc1fd6c0d651d723b",
+      "a94954efc1fd6c0d651d723b"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "3ea7bf8335e5d965ca2c08ed",
+     "3ea7bf8335e5d965ca2c08ed",
+     "3ea7bf8335e5d965ca2c08ed"
+    ],
+    "points": [
+     "bd27d2e543718f8e5eab82e1",
+     "bd27d2e543718f8e5eab82e1",
+     "bd27d2e543718f8e5eab82e1"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     20
+    ],
+    "close_path": [
+     16,
+     [
+      "3824f9390960331ced2684c9",
+      "3824f9390960331ced2684c9",
+      "3824f9390960331ced2684c9"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "8675c9df58bf9f4be89e6107",
+     "8675c9df58bf9f4be89e6107",
+     "8675c9df58bf9f4be89e6107"
+    ],
+    "points": [
+     "3824f9390960331ced2684c9",
+     "3824f9390960331ced2684c9",
+     "3824f9390960331ced2684c9"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Arrow with a stealth tip (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "254da5ed8621745b2e58c920",
+      "75720a844cd94f72127596e0",
+      "5589cbf227f94b5a63bf5e54"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "55d23f292ce4d94108f529cb",
+     "56ca80259544f7dbff723a2d",
+     "d773cdd66a9937a9f38224d7"
+    ],
+    "points": [
+     "e24c119639ed2ee44b792161",
+     "5f363f0354399575551fedb9",
+     "132e8caaffed00b61529f230"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     16,
+     [
+      "dd9949930aace7e241127615",
+      "00d571e3462bde5ac8e77fed",
+      "390cd467799ceb2653c819de"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cd9860dbc831087a3d80598b",
+     "8b605c7ef0100b9193a9bcaf",
+     "59d7ff811e04a1fcded59d5f"
+    ],
+    "points": [
+     "dd9949930aace7e241127615",
+     "00d571e3462bde5ac8e77fed",
+     "390cd467799ceb2653c819de"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Arrow with a tip width that varies (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "0c5938574e3e617521624311",
+      "0c5938574e3e617521624311",
+      "0c5938574e3e617521624311"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "54eabbd7ef99e300f6db712b",
+     "54eabbd7ef99e300f6db712b",
+     "54eabbd7ef99e300f6db712b"
+    ],
+    "points": [
+     "d3a36202091ae5e3283851cb",
+     "d3a36202091ae5e3283851cb",
+     "d3a36202091ae5e3283851cb"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "fcbf71a7abbf04bfc843bc6c",
+      "fcbf71a7abbf04bfc843bc6c",
+      "fcbf71a7abbf04bfc843bc6c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cac377e84d403667eb2239c9",
+     "cac377e84d403667eb2239c9",
+     "cac377e84d403667eb2239c9"
+    ],
+    "points": [
+     "fcbf71a7abbf04bfc843bc6c",
+     "fcbf71a7abbf04bfc843bc6c",
+     "fcbf71a7abbf04bfc843bc6c"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Arrow with a tip width that varies (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "5990aab617117a42c2cb69a4",
+      "aedaea48f869f8fdb62391c0",
+      "8ee866706120c4b0ce655af8"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "4f8a062990f7f892cf81ae77",
+     "0e2c3d5b5e728921df5d6504",
+     "d984c1145b715d80a5234a86"
+    ],
+    "points": [
+     "cc5e778edd25276f7d164427",
+     "3f2db74781aeae96b480ec02",
+     "c8f84c854cad4aeaf6a86b6c"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     12,
+     [
+      "5f269e1dd8319a7bdfea973b",
+      "628bcff9287ed44bf38429ab",
+      "51dc3d77dcef5b117ea9918d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5205a11de03a9af14577e7cb",
+     "211a782339efbb807d523bbb",
+     "063999fb92a154871ffbfbec"
+    ],
+    "points": [
+     "5f269e1dd8319a7bdfea973b",
+     "628bcff9287ed44bf38429ab",
+     "51dc3d77dcef5b117ea9918d"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Brace above a target that varies (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "720f539b95263ad898b50c5a",
+      "720f539b95263ad898b50c5a",
+      "720f539b95263ad898b50c5a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "5451b0cf2957dc970390da34",
+     "5451b0cf2957dc970390da34",
+     "5451b0cf2957dc970390da34"
+    ],
+    "points": [
+     "720f539b95263ad898b50c5a",
+     "720f539b95263ad898b50c5a",
+     "720f539b95263ad898b50c5a"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace above a target that varies (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "797504a1277197d8e8605405",
+      "7f35c33c7c45ae756b2f430c",
+      "c1b904feb61b427261daa67f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "7a82a15dd0b86f3c7393fff4",
+     "b63a61c59766247c949b56d2",
+     "1f05e738938394e8211d5a39"
+    ],
+    "points": [
+     "797504a1277197d8e8605405",
+     "7f35c33c7c45ae756b2f430c",
+     "c1b904feb61b427261daa67f"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace left of a target moved (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "6a7ea70b5988923af0a0fec1",
+      "6a7ea70b5988923af0a0fec1",
+      "6a7ea70b5988923af0a0fec1"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "16c7dfece9891dabd6aac3e0",
+     "16c7dfece9891dabd6aac3e0",
+     "16c7dfece9891dabd6aac3e0"
+    ],
+    "points": [
+     "6a7ea70b5988923af0a0fec1",
+     "6a7ea70b5988923af0a0fec1",
+     "6a7ea70b5988923af0a0fec1"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace left of a target moved (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "7f64aac6ba9259854e3188b2",
+      "0da216928aea1d4f47b7ceb7",
+      "a05586738a03de0130c5ae0a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "d6c068752eddacae709dd5be",
+     "03d8e468ada60bca0d457285",
+     "18ed034770fe4a79e2691c8c"
+    ],
+    "points": [
+     "7f64aac6ba9259854e3188b2",
+     "0da216928aea1d4f47b7ceb7",
+     "a05586738a03de0130c5ae0a"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace off an axis (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "afb8e0605cc520884e5c0185",
+      "afb8e0605cc520884e5c0185",
+      "afb8e0605cc520884e5c0185"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a9ede770c43905ca8238840f",
+     "a9ede770c43905ca8238840f",
+     "a9ede770c43905ca8238840f"
+    ],
+    "points": [
+     "afb8e0605cc520884e5c0185",
+     "afb8e0605cc520884e5c0185",
+     "afb8e0605cc520884e5c0185"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace off an axis (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "4284a04c57fba7876c82bc61",
+      "49f63f631a0d6cb9d1978ce8",
+      "099fa1a44f392ca4127b859e"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f5f82251fd449416dc9f75e1",
+     "6a096e977991467ab95d2b7a",
+     "23be4281152a5b0dd73f56e8"
+    ],
+    "points": [
+     "4284a04c57fba7876c82bc61",
+     "49f63f631a0d6cb9d1978ce8",
+     "099fa1a44f392ca4127b859e"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace off an axis, of a target moved (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "a5443258a246d5e9a4374fb2",
+      "a5443258a246d5e9a4374fb2",
+      "a5443258a246d5e9a4374fb2"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "b9267ff770e32f82a7e019a2",
+     "b9267ff770e32f82a7e019a2",
+     "b9267ff770e32f82a7e019a2"
+    ],
+    "points": [
+     "a5443258a246d5e9a4374fb2",
+     "a5443258a246d5e9a4374fb2",
+     "a5443258a246d5e9a4374fb2"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 Brace off an axis, of a target moved (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "7b27dc82246f0b85fb742d36",
+      "9ae14488c36476aba55e0d95",
+      "ac7a89c9d313ac02ee43269e"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "4fce961aae6907296a67bfaa",
+     "7018a0ecf529f99167a4b34d",
+     "17c44e372b538ac84878d416"
+    ],
+    "points": [
+     "7b27dc82246f0b85fb742d36",
+     "9ae14488c36476aba55e0d95",
+     "ac7a89c9d313ac02ee43269e"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "085de470be9347d3bdf3f35a",
+      "085de470be9347d3bdf3f35a",
+      "085de470be9347d3bdf3f35a"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "fee89160a1e751257e25734f",
+     "fee89160a1e751257e25734f",
+     "fee89160a1e751257e25734f"
+    ],
+    "points": [
+     "085de470be9347d3bdf3f35a",
+     "085de470be9347d3bdf3f35a",
+     "085de470be9347d3bdf3f35a"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "623a55aa264d73fa4c262e97",
+      "465a92e6a123de99fd8ba74f",
+      "363b8e47075f113ecbe852d3"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "6d0162f83b97c455b97121e9",
+     "758bced7811f800ef1670e2f",
+     "f1440ed6beda99bf5e6af73e"
+    ],
+    "points": [
+     "623a55aa264d73fa4c262e97",
+     "465a92e6a123de99fd8ba74f",
+     "363b8e47075f113ecbe852d3"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints given a direction (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "5ed50812362f955eedc47776",
+      "5ed50812362f955eedc47776",
+      "5ed50812362f955eedc47776"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cdb598a4e18659a98adc1e0b",
+     "cdb598a4e18659a98adc1e0b",
+     "cdb598a4e18659a98adc1e0b"
+    ],
+    "points": [
+     "5ed50812362f955eedc47776",
+     "5ed50812362f955eedc47776",
+     "5ed50812362f955eedc47776"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints given a direction (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "ceb98574d109f16f233fb3f0",
+      "5019115dcbea10d414a0f4d7",
+      "e173e169dd2f1d733cfc1fe6"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "783ff5fc3969c7a3cf781b3e",
+     "8a29b90c88fdd12b5e25ab91",
+     "82e66cdf23f57916d729d35b"
+    ],
+    "points": [
+     "ceb98574d109f16f233fb3f0",
+     "5019115dcbea10d414a0f4d7",
+     "e173e169dd2f1d733cfc1fe6"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints off the plane (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "bf15f4a99b1c66d7803fc59d",
+      "bf15f4a99b1c66d7803fc59d",
+      "bf15f4a99b1c66d7803fc59d"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "57e1c322a6bf47560656d444",
+     "57e1c322a6bf47560656d444",
+     "57e1c322a6bf47560656d444"
+    ],
+    "points": [
+     "bf15f4a99b1c66d7803fc59d",
+     "bf15f4a99b1c66d7803fc59d",
+     "bf15f4a99b1c66d7803fc59d"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints off the plane (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "3d408b44dcdd3aa53f26370d",
+      "27b93c9cb721faa5406cced2",
+      "b9e91742417bf69124d751df"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "40af22ac64b49c92213536d8",
+     "dd92f640cdbd38e0df6372a3",
+     "7d81d8eb8fc07928bdb80ee8"
+    ],
+    "points": [
+     "3d408b44dcdd3aa53f26370d",
+     "27b93c9cb721faa5406cced2",
+     "b9e91742417bf69124d751df"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints pointing back (1.3)": [
+   {
+    "append": [
+     104
+    ],
+    "close_path": [
+     100,
+     [
+      "413e716b1a48718c4c76366c",
+      "413e716b1a48718c4c76366c",
+      "413e716b1a48718c4c76366c"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "07c67c600d61c8b80c04565a",
+     "07c67c600d61c8b80c04565a",
+     "07c67c600d61c8b80c04565a"
+    ],
+    "points": [
+     "413e716b1a48718c4c76366c",
+     "413e716b1a48718c4c76366c",
+     "413e716b1a48718c4c76366c"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 BraceBetweenPoints pointing back (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     100,
+     [
+      "d4c690dd33492404adc62b14",
+      "d6fbc86d60e292bf6761eb4c",
+      "fd6a718adc982d59a735acf4"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "ab19e9e26f1cd610094270fe",
+     "801964315636d43e572accbf",
+     "ca7dcb46c8f8dc88392f467b"
+    ],
+    "points": [
+     "d4c690dd33492404adc62b14",
+     "d6fbc86d60e292bf6761eb4c",
+     "fd6a718adc982d59a735acf4"
+    ],
+    "subpaths": [
+     100
+    ]
+   }
+  ],
+  "v4 DashedVMobject of a circle (1.3)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "e9bb4a09e9e594b49375c176",
+      "e9bb4a09e9e594b49375c176",
+      "e9bb4a09e9e594b49375c176"
+     ]
+    ],
+    "dashes": 15,
+    "is_closed": true,
+    "make_smooth": [
+     "e90dd7602fea41448d715d80",
+     "e90dd7602fea41448d715d80",
+     "e90dd7602fea41448d715d80"
+    ],
+    "points": [
+     "e9bb4a09e9e594b49375c176",
+     "e9bb4a09e9e594b49375c176",
+     "e9bb4a09e9e594b49375c176"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 DashedVMobject of a circle (expression)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c65df1904b9973e628a94153",
+      "9884569d11d8fb537e3026c8",
+      "1ae242f7ed73f5498b963dce"
+     ]
+    ],
+    "dashes": "raise:DiagnosticError",
+    "is_closed": true,
+    "make_smooth": [
+     "c35bdecff9b025b0154087db",
+     "b11e90cf6c4dfd13ff5b00b9",
+     "b00ce3fded35aa2e9d3c1bb0"
+    ],
+    "points": [
+     "c65df1904b9973e628a94153",
+     "9884569d11d8fb537e3026c8",
+     "1ae242f7ed73f5498b963dce"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 LabeledDot of a label that varies (1.3)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "845321c63aa227e6235ef37b",
+      "845321c63aa227e6235ef37b",
+      "845321c63aa227e6235ef37b"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "390c17e3c965b9b5151efbf4",
+     "390c17e3c965b9b5151efbf4",
+     "390c17e3c965b9b5151efbf4"
+    ],
+    "points": [
+     "845321c63aa227e6235ef37b",
+     "845321c63aa227e6235ef37b",
+     "845321c63aa227e6235ef37b"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": [
+     20
+    ],
+    "close_path": [
+     16,
+     [
+      "4623fd258dba90ab7cd2c066",
+      "4623fd258dba90ab7cd2c066",
+      "4623fd258dba90ab7cd2c066"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "a0e5f5a80a68425f10817d20",
+     "a0e5f5a80a68425f10817d20",
+     "a0e5f5a80a68425f10817d20"
+    ],
+    "points": [
+     "4623fd258dba90ab7cd2c066",
+     "4623fd258dba90ab7cd2c066",
+     "4623fd258dba90ab7cd2c066"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 LabeledDot of a label that varies (expression)": [
+   {
+    "append": [
+     36
+    ],
+    "close_path": [
+     32,
+     [
+      "c839541a8eb0ac58387d0bb5",
+      "1a63db4f0e04bebf2cb56bab",
+      "184d266fabccb1dc5fbb4ac9"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "f72ffb46f2d5df254e8b8668",
+     "521794b638f0454dc5aa3207",
+     "c58abda4e7c403ffad7dbb99"
+    ],
+    "points": [
+     "c839541a8eb0ac58387d0bb5",
+     "1a63db4f0e04bebf2cb56bab",
+     "184d266fabccb1dc5fbb4ac9"
+    ],
+    "subpaths": [
+     32
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     16,
+     [
+      "273ba581977d1aab7f62134d",
+      "b49d34e60ffbe15a9c0d0350",
+      "f7b85c2653d3b1c411ef41fc"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "80128914a7d1cce05367f691",
+     "8f418bb50a0136f2ada6f695",
+     "edfbd58eb2c04bb195ebd84a"
+    ],
+    "points": [
+     "273ba581977d1aab7f62134d",
+     "b49d34e60ffbe15a9c0d0350",
+     "f7b85c2653d3b1c411ef41fc"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 Line curved (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "9a771cdfc465c3dff3f8d3a4",
+      "9a771cdfc465c3dff3f8d3a4",
+      "9a771cdfc465c3dff3f8d3a4"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "dd51a399111a5516bc468cb6",
+     "dd51a399111a5516bc468cb6",
+     "dd51a399111a5516bc468cb6"
+    ],
+    "points": [
+     "075200527616e4793fd6a829",
+     "075200527616e4793fd6a829",
+     "075200527616e4793fd6a829"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Line curved (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "c1d405ad147861e6bfd618b1",
+      "321667d4a2680139b72673e1",
+      "d73a9f13ec80ca6fe94ab428"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "dd9ef9968c5540d7ad91ff96",
+     "75017a3b019f0c7a88bf5eb7",
+     "5556758f378d47ce6e358b95"
+    ],
+    "points": [
+     "a4a94225e1dc6270226a28fa",
+     "1caed7ab51ae25746083f295",
+     "1328282bf34219e3268fac3f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Line moved, put on new ends (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "46068aa1cdf76e95ae685c9e",
+      "46068aa1cdf76e95ae685c9e",
+      "46068aa1cdf76e95ae685c9e"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "08a4fcda38bf7aa052a0f4dc",
+     "08a4fcda38bf7aa052a0f4dc",
+     "08a4fcda38bf7aa052a0f4dc"
+    ],
+    "points": [
+     "1e23e77b15fd53b5bcc9b1c4",
+     "1e23e77b15fd53b5bcc9b1c4",
+     "1e23e77b15fd53b5bcc9b1c4"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line moved, put on new ends (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306"
+    ],
+    "points": [
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line of two curves put on new ends (1.3)": [
+   {
+    "append": [
+     8,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "fb51067b79bcfe314ec44563",
+      "fb51067b79bcfe314ec44563",
+      "fb51067b79bcfe314ec44563"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1045048a14efd7865183a4c7",
+     "1045048a14efd7865183a4c7",
+     "1045048a14efd7865183a4c7"
+    ],
+    "points": [
+     "286c2b0405a6afd85ed32d91",
+     "286c2b0405a6afd85ed32d91",
+     "286c2b0405a6afd85ed32d91"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "v4 Line of two curves put on new ends (expression)": [
+   {
+    "append": [
+     8,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "27e4fbec14c8e0af8cc80f92",
+      "27e4fbec14c8e0af8cc80f92",
+      "27e4fbec14c8e0af8cc80f92"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1045048a14efd7865183a4c7",
+     "1045048a14efd7865183a4c7",
+     "1045048a14efd7865183a4c7"
+    ],
+    "points": [
+     "8eb052e26865e1be13dd29a8",
+     "8eb052e26865e1be13dd29a8",
+     "8eb052e26865e1be13dd29a8"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "v4 Line pulled in (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "2901c6008dfbd8570569a770",
+      "2901c6008dfbd8570569a770",
+      "2901c6008dfbd8570569a770"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "eae3f500abed1106c274c033",
+     "eae3f500abed1106c274c033",
+     "eae3f500abed1106c274c033"
+    ],
+    "points": [
+     "7cfaea3c4e1aee970ef0d121",
+     "7cfaea3c4e1aee970ef0d121",
+     "7cfaea3c4e1aee970ef0d121"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line pulled in (expression)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "7cb65d2579588b35e301f9b2",
+      "05ecb7c540928d8a6783f745",
+      "0101f981bba2bb0d754600a1"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d7f162723726bc2d4c9c54d7",
+     "d989e8e08295ca79f0444a0a",
+     "87a6bf6befa9724dc2a86f5c"
+    ],
+    "points": [
+     "5cde083e56ff9dd2dc35158b",
+     "c5e86611869f2b3c7d200349",
+     "ee85d62892629438ccc8be9a"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line put from ends that meet (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306"
+    ],
+    "points": [
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line put from ends that meet (expression)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf",
+      "f8144d74c5ad8271b9c861bf"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306",
+     "d6090f0dc12a6458d4930306"
+    ],
+    "points": [
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9",
+     "87926cc1911023effa1882c9"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line too short to pull in (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "a0e50264638ffaac1436c599",
+      "a0e50264638ffaac1436c599",
+      "a0e50264638ffaac1436c599"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "ee080e216f30a0d6c39bdbca",
+     "ee080e216f30a0d6c39bdbca",
+     "ee080e216f30a0d6c39bdbca"
+    ],
+    "points": [
+     "ee080e216f30a0d6c39bdbca",
+     "ee080e216f30a0d6c39bdbca",
+     "ee080e216f30a0d6c39bdbca"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Line too short to pull in (expression)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "01ca4f1e8415842b0915ace1",
+      "c90ff913949efe4efe090d94",
+      "2a0ed528619c9ec033652bd1"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "cf9725668d60f31e162ececf",
+     "7c5feb664eac4930355c18b4",
+     "9712fd74dc444a15d1046531"
+    ],
+    "points": [
+     "cf9725668d60f31e162ececf",
+     "7c5feb664eac4930355c18b4",
+     "9712fd74dc444a15d1046531"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Polygon rounded (1.3)": [
+   {
+    "append": [
+     28
+    ],
+    "close_path": [
+     24,
+     [
+      "b7655342397e4611b386e3ed",
+      "b7655342397e4611b386e3ed",
+      "b7655342397e4611b386e3ed"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "18c38e91215c4b2f8824893b",
+     "18c38e91215c4b2f8824893b",
+     "18c38e91215c4b2f8824893b"
+    ],
+    "points": [
+     "b7655342397e4611b386e3ed",
+     "b7655342397e4611b386e3ed",
+     "b7655342397e4611b386e3ed"
+    ],
+    "subpaths": [
+     24
+    ]
+   }
+  ],
+  "v4 Polygon rounded (expression)": [
+   {
+    "append": [
+     28
+    ],
+    "close_path": [
+     24,
+     [
+      "e6709d1c4916c7fb523f53ef",
+      "185fbd5b33b8ff2029061a71",
+      "2c16912fe0748d88c2d8f900"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "24005987cbc6c55f9963c86b",
+     "33c9538023a2588f06a01c1e",
+     "b1339d99acbe393449840e6c"
+    ],
+    "points": [
+     "e6709d1c4916c7fb523f53ef",
+     "185fbd5b33b8ff2029061a71",
+     "2c16912fe0748d88c2d8f900"
+    ],
+    "subpaths": [
+     24
+    ]
+   }
+  ],
+  "v4 RightAngle of a line that varies (1.3)": [
+   {
+    "append": [
+     8,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "b919528e23ff29f80967198f",
+      "b919528e23ff29f80967198f",
+      "b919528e23ff29f80967198f"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "6a5742f9195387a698a466b0",
+     "6a5742f9195387a698a466b0",
+     "6a5742f9195387a698a466b0"
+    ],
+    "points": [
+     "29b900d64545a1b3fe0a574f",
+     "29b900d64545a1b3fe0a574f",
+     "29b900d64545a1b3fe0a574f"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "v4 RightAngle of a line that varies (expression)": [
+   {
+    "append": [
+     8,
+     4
+    ],
+    "close_path": [
+     12,
+     [
+      "0157b0806a9938248a7a7e82",
+      "0157b0806a9938248a7a7e82",
+      "0157b0806a9938248a7a7e82"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1e36f3dd91abf8077d2aab98",
+     "1e36f3dd91abf8077d2aab98",
+     "1e36f3dd91abf8077d2aab98"
+    ],
+    "points": [
+     "511b1acf4ea9f36516389710",
+     "511b1acf4ea9f36516389710",
+     "511b1acf4ea9f36516389710"
+    ],
+    "subpaths": [
+     8
+    ]
+   }
+  ],
+  "v4 SurroundingRectangle of two (1.3)": [
+   {
+    "append": [
+     20
+    ],
+    "close_path": [
+     16,
+     [
+      "63f3996315a8f9f72c18fa18",
+      "63f3996315a8f9f72c18fa18",
+      "63f3996315a8f9f72c18fa18"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "09e36f614d05bc396a5b924f",
+     "09e36f614d05bc396a5b924f",
+     "09e36f614d05bc396a5b924f"
+    ],
+    "points": [
+     "63f3996315a8f9f72c18fa18",
+     "63f3996315a8f9f72c18fa18",
+     "63f3996315a8f9f72c18fa18"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 SurroundingRectangle of two (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     16,
+     [
+      "d35213ef62e318fa51772fc2",
+      "33bd131cf72124f1cd841811",
+      "e6425b85cc9ab1c0e2a7f93f"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "da7964365ab593bce37f3c86",
+     "6154ab2b7ec17f8ede25a2cf",
+     "f76457790f8f1fcf28dccd38"
+    ],
+    "points": [
+     "d35213ef62e318fa51772fc2",
+     "33bd131cf72124f1cd841811",
+     "e6425b85cc9ab1c0e2a7f93f"
+    ],
+    "subpaths": [
+     16
+    ]
+   }
+  ],
+  "v4 TangentialArc (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "d9ba15d4bcaac82ba8e8aefb",
+      "d9ba15d4bcaac82ba8e8aefb",
+      "d9ba15d4bcaac82ba8e8aefb"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "76c91b9d541433cb7badd2df",
+     "76c91b9d541433cb7badd2df",
+     "76c91b9d541433cb7badd2df"
+    ],
+    "points": [
+     "c67a09d90eedb1470afd7f3f",
+     "c67a09d90eedb1470afd7f3f",
+     "c67a09d90eedb1470afd7f3f"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 TangentialArc (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "771c7b7119af4608936b7415",
+      "771c7b7119af4608936b7415",
+      "771c7b7119af4608936b7415"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "5309cfdd1298a25e2b933d75",
+     "5309cfdd1298a25e2b933d75",
+     "5309cfdd1298a25e2b933d75"
+    ],
+    "points": [
+     "dd0c596bc83a13641cc24eae",
+     "dd0c596bc83a13641cc24eae",
+     "dd0c596bc83a13641cc24eae"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 TangentialArc other corner (1.3)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "a3577ed2d59081e2c54e3b5e",
+      "a3577ed2d59081e2c54e3b5e",
+      "a3577ed2d59081e2c54e3b5e"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "1b11293eb6c613af8b6bb9a4",
+     "1b11293eb6c613af8b6bb9a4",
+     "1b11293eb6c613af8b6bb9a4"
+    ],
+    "points": [
+     "2ce3d49098c5a690c5947851",
+     "2ce3d49098c5a690c5947851",
+     "2ce3d49098c5a690c5947851"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 TangentialArc other corner (expression)": [
+   {
+    "append": [
+     32,
+     4
+    ],
+    "close_path": [
+     36,
+     [
+      "4fcc7f20d32242d18b504d49",
+      "4fcc7f20d32242d18b504d49",
+      "4fcc7f20d32242d18b504d49"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "3c7f035cebd4533212e61f64",
+     "3c7f035cebd4533212e61f64",
+     "3c7f035cebd4533212e61f64"
+    ],
+    "points": [
+     "1ad3cf5c6be5ea7a7d017a06",
+     "1ad3cf5c6be5ea7a7d017a06",
+     "1ad3cf5c6be5ea7a7d017a06"
+    ],
+    "subpaths": [
+     32
+    ]
+   }
+  ],
+  "v4 Underline (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "9ff1bfa358f5a22794563b41",
+      "9ff1bfa358f5a22794563b41",
+      "9ff1bfa358f5a22794563b41"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "577b91932b148ec0c822ab27",
+     "577b91932b148ec0c822ab27",
+     "577b91932b148ec0c822ab27"
+    ],
+    "points": [
+     "dd763f32f62e3aac8b74eb15",
+     "dd763f32f62e3aac8b74eb15",
+     "dd763f32f62e3aac8b74eb15"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Underline (expression)": [
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     8,
+     [
+      "da976fae62e1bf940bef6ea9",
+      "8789ab4cfcc18db416265ddf",
+      "f725e8ad75d97e0273710295"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "5cc2edb642e8f3bd0d544f67",
+     "ef36592fe551ee7d3f302933",
+     "36952fd126bbb2d493cd450f"
+    ],
+    "points": [
+     "5b00e043069924a1b86f36e9",
+     "ef36592fe551ee7d3f302933",
+     "36952fd126bbb2d493cd450f"
+    ],
+    "subpaths": [
+     4
+    ]
+   }
+  ],
+  "v4 Vector to a point (1.3)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "f1a26b3a31a44d226f995f9c",
+      "f1a26b3a31a44d226f995f9c",
+      "f1a26b3a31a44d226f995f9c"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "86ef43f25f08757e1eaa278d",
+     "86ef43f25f08757e1eaa278d",
+     "86ef43f25f08757e1eaa278d"
+    ],
+    "points": [
+     "86ef43f25f08757e1eaa278d",
+     "86ef43f25f08757e1eaa278d",
+     "86ef43f25f08757e1eaa278d"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": [
+     16
+    ],
+    "close_path": [
+     12,
+     [
+      "da9714cb29115fe3d3635818",
+      "da9714cb29115fe3d3635818",
+      "da9714cb29115fe3d3635818"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "cec3ce86978a949c7e8e9af5",
+     "cec3ce86978a949c7e8e9af5",
+     "cec3ce86978a949c7e8e9af5"
+    ],
+    "points": [
+     "da9714cb29115fe3d3635818",
+     "da9714cb29115fe3d3635818",
+     "da9714cb29115fe3d3635818"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ],
+  "v4 Vector to a point (expression)": [
+   {
+    "append": [
+     4,
+     4
+    ],
+    "close_path": [
+     8,
+     [
+      "644a880a814c036bfc00cf3e",
+      "307ce0120ae46aec852f30a9",
+      "154943df942891f6c485ac43"
+     ]
+    ],
+    "is_closed": false,
+    "make_smooth": [
+     "672fb89025d7d34d65df78a6",
+     "b0bec0e8fbe49008ccc0b795",
+     "48abb536d377963cc2f9871c"
+    ],
+    "points": [
+     "38b928d753f552cc98c4b34c",
+     "f1fd34efee3c47db7d889423",
+     "48abb536d377963cc2f9871c"
+    ],
+    "subpaths": [
+     4
+    ]
+   },
+   {
+    "append": "raise:TypeError",
+    "close_path": [
+     12,
+     [
+      "39ce9e95a6e98879b8eb8bad",
+      "560f308b1817ac7bb23a13a4",
+      "9f66c20b230c22481332e4d7"
+     ]
+    ],
+    "is_closed": true,
+    "make_smooth": [
+     "e520d77aeb9cae4d7867a517",
+     "0b0c3be93469fc1fda0ba2d2",
+     "cdc03d0a116a445c73bd97c4"
+    ],
+    "points": [
+     "39ce9e95a6e98879b8eb8bad",
+     "560f308b1817ac7bb23a13a4",
+     "9f66c20b230c22481332e4d7"
+    ],
+    "subpaths": [
+     12
+    ]
+   }
+  ]
+ },
+ "float_env": {
+  "blas": "scipy-openblas:SkylakeX",
+  "cpu_features": [
+   "AVX",
+   "AVX2",
+   "AVX512BF16",
+   "AVX512BITALG",
+   "AVX512BW",
+   "AVX512CD",
+   "AVX512DQ",
+   "AVX512F",
+   "AVX512IFMA",
+   "AVX512VBMI",
+   "AVX512VBMI2",
+   "AVX512VL",
+   "AVX512VNNI",
+   "AVX512VPOPCNTDQ",
+   "AVX512_CLX",
+   "AVX512_CNL",
+   "AVX512_ICL",
+   "AVX512_SKX",
+   "BMI",
+   "BMI2",
+   "CX16",
+   "F16C",
+   "FMA3",
+   "GFNI",
+   "LAHF",
+   "LZCNT",
+   "MMX",
+   "MOVBE",
+   "POPCNT",
+   "SSE",
+   "SSE2",
+   "SSE3",
+   "SSE41",
+   "SSE42",
+   "SSSE3",
+   "VAES",
+   "VPCLMULQDQ",
+   "X86_V2",
+   "X86_V3",
+   "X86_V4"
+  ],
+  "libc": "glibc-2.35",
+  "numpy": "2.5.5",
+  "platform": "linux-x86_64",
+  "python": "3.12.13"
+ },
+ "generator": "python/palladion/mobject/tests/closure_reads.py",
+ "platform": "linux-x86_64",
+ "recorder": "6688048080e9870b",
+ "trunk": "b17d75fe479ececfd97b667e1d5b3dab601809cf",
+ "values": [
+  0.7,
+  1.0,
+  2.5
+ ]
+}

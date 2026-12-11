@@ -236,7 +236,10 @@ class Node:
     scale = Prop(P.Scale, 3)
     opacity = Prop(P.Opacity, 1)
     visible = Prop(P.Visible, 1)
-    z_index = Prop(P.ZIndex, 1)
+    z_index = Prop(P.ZIndex, 1)  # 2D paint order among siblings; ties go by paint_rank, then node order
+    # Paint order among siblings of equal z_index, ties in node order: written by the timeline's
+    # presence pass (Manim's place in the scene list), not an authoring name.
+    paint_rank = Prop(P.PaintRank, 1)
     stroke_scale = Prop(P.StrokeScale, 1)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
@@ -328,6 +331,53 @@ class Node:
             else:
                 item[name] = v
         self.layout_item = item or None
+        return self
+
+    # -- placed by avoidance (C3 V8, package.fbs Avoid) -------------------------------
+    # Where the build may place the node and what it keeps clear of; None (the class's) when
+    # it states none, so a node that never avoids writes none.
+    avoid: Avoid | None = None
+
+    def set_avoid(self, candidates, obstacles=(), *, clearance=None) -> Node:
+        """States where the build places the node by avoidance (package.fbs Avoid): at frame
+        0 and at each re-choice pose (`Scene.rechoice`), the first of `candidates`, layout
+        origins `(x, y)` in its parent's coordinates in order of preference, that the build
+        proves keeps `clearance` (frame units, finite and positive) from every node of
+        `obstacles` over the time that choice determines. `set_avoid(None)` states none again.
+        A flex or grid container cannot avoid; an item of one avoids only out of its flow
+        (`in_flow=False`, set by no pose), and no obstacle may hold the node or be held by it,
+        which the engine refuses when it validates the package. Returns self."""
+        if candidates is None:
+            self.avoid = None
+            return self
+        if isinstance(self, _Container):
+            raise TypeError(f"a Flex or a Grid cannot avoid: its size is solved by the layout, and avoidance "
+                            f"places a node of one extent ({self.type_name})")
+        cands = []
+        for c in candidates:
+            if not isinstance(c, (tuple, list)) or len(c) != 2:
+                raise ValueError(f"an avoidance candidate is an (x, y) pair, not {c!r}")
+            xy = []
+            for v in c:
+                if isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)):
+                    raise TypeError(f"an avoidance candidate's coordinate is a number, not {type(v).__name__}")
+                if not math.isfinite(v):
+                    raise ValueError(f"an avoidance candidate's coordinate is finite, not {v}")
+                xy.append(float(v))
+            cands.append(tuple(xy))
+        if not cands:
+            raise ValueError("avoidance takes at least one candidate")
+        obs = tuple(obstacles)
+        for o in obs:
+            if not isinstance(o, Node):
+                raise TypeError(f"an obstacle is a Node, not {type(o).__name__}")
+            if o is self:
+                raise ValueError(f"{self.type_name} names the node itself as an obstacle")
+        if isinstance(clearance, bool) or not isinstance(clearance, (int, float, np.integer, np.floating)):
+            raise TypeError(f"avoidance's clearance is a number, not {type(clearance).__name__}")
+        if not (math.isfinite(clearance) and clearance > 0):
+            raise ValueError(f"avoidance's clearance is finite and positive, not {clearance}")
+        self.avoid = Avoid(tuple(cands), obs, float(clearance))
         return self
 
     def _prop(self, name: str) -> Prop:
@@ -632,6 +682,42 @@ class ParametricCurve(_Path2D):
         if len(self.components) not in (2, 3):
             raise ValueError("a curve has 2 or 3 components")
         self.t_range = (float(t_range[0]), float(t_range[1]))
+
+
+class LatticeLines(_Path2D):
+    """A NumberPlane's lines generated for the view (C3 V7; package.fbs LatticeLines, whose
+    comment is the contract): constants only. `part` is "grid", "x_axis" or "y_axis";
+    `first`/`last` are each family's outermost line index at level 0 (x then y), `domain_min`
+    /`domain_max` the declared ranges about `origin` in units of `step`, `ratios` the ladder."""
+
+    PARTS = {"grid": fb.LatticePart.Grid, "x_axis": fb.LatticePart.XAxis, "y_axis": fb.LatticePart.YAxis}
+
+    def __init__(self, *children: Node, origin=(0.0, 0.0), step=(1.0, 1.0), first=(0, 0), last=(0, 0),
+                 domain_min=(0.0, 0.0), domain_max=(0.0, 0.0), follows_view: bool = False, part: str = "grid",
+                 ratios=(), **kw):
+        super().__init__(*children, **kw)
+        pair = lambda v, what: tuple(float(x) for x in v) if len(v) == 2 else _bad(what)  # noqa: E731
+        self.origin, self.step = pair(origin, "origin"), pair(step, "step")
+        self.domain_min, self.domain_max = pair(domain_min, "domain_min"), pair(domain_max, "domain_max")
+        self.first, self.last = tuple(int(x) for x in first), tuple(int(x) for x in last)
+        if len(self.first) != 2 or len(self.last) != 2:
+            raise ValueError("first and last are an index per family (x, y)")
+        if not all(s > 0 and math.isfinite(s) for s in self.step):
+            raise ValueError("a lattice's step is finite and above 0")
+        if not all(f <= 0 <= l for f, l in zip(self.first, self.last, strict=True)):
+            raise ValueError("a lattice's span holds line 0 (first <= 0 <= last)")
+        if not all(math.isfinite(a) and math.isfinite(b) and a <= 0 <= b
+                   for a, b in zip(self.domain_min, self.domain_max, strict=True)):
+            raise ValueError("a lattice's domain is finite and holds 0")
+        self.follows_view = bool(follows_view)
+        self.part = self.PARTS[part]
+        self.ratios = tuple(int(r) for r in ratios)
+        if any(r < 2 for r in self.ratios):
+            raise ValueError("each of a lattice's ratios is at least 2")
+
+
+def _bad(what: str):
+    raise ValueError(f"a lattice's {what} is a pair (x, y)")
 
 
 class SampledCurve(_Path2D):
@@ -1014,13 +1100,25 @@ def field_id(table: str, member: str) -> int:
 
 
 @dataclass(frozen=True, eq=False)
+class Avoid:
+    """What a node states of its placement by avoidance (package.fbs Avoid; C3 V8), as
+    `Node.set_avoid` makes it: `candidates`, ((x, y), ...) floats in order of preference;
+    `obstacles`, the nodes it keeps clear of; `clearance`, the margin in frame units."""
+
+    candidates: tuple
+    obstacles: tuple
+    clearance: float
+
+
+@dataclass(frozen=True, eq=False)
 class LayoutPose:
     """A declared key pose of a container and its span (package.fbs LayoutPose; C3 Z6), as
     `Scene.layout_pose` makes it: from the solved end of `during` on, each node of `sets`
     (the container, or one of its children) has the members given set; with positive
     length `during` is the span the moved nodes travel over, shaped by `rate` (None:
     linear). `sets` is ((node, table, ((member, value), ...)), ...), the members in field
-    order."""
+    order. A re-choice (`Scene.rechoice`) has no sets, and its `container` is the node
+    that avoids, which the build places again at the pose."""
 
     container: Node
     during: object  # timing.Interval

@@ -22,6 +22,7 @@
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -142,6 +143,9 @@ struct NodePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  /// Below the composition's view group (package.fbs Composition.view_group): its overlay
+  /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
+  bool in_view = false;
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
@@ -265,6 +269,10 @@ struct NodePrep {
   /// Its geometry step does not wait for its transform (ReadGraph::unplaced): the
   /// transform step places its bounds too, whichever of the two runs last.
   bool unplaced = false;
+  /// A LatticeLines path (C3 V7, lattice_lines.h): its constants. Its geometry is the
+  /// constant read path; the snapshot writer draws its lines for the view at each shutter
+  /// step (frame_snapshot.cpp draws()).
+  std::shared_ptr<const LatticeSpec> lattice;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -295,6 +303,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the first Camera node
+  std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
@@ -376,10 +385,8 @@ struct SceneEvaluator::Impl {
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
-  // within a frame, found at creation; `off` when a later shutter step cannot start
-  // from the first step's scene.
+  // within a frame, found at creation.
   struct StaticPlan {
-    bool off = false;
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
@@ -391,11 +398,10 @@ struct SceneEvaluator::Impl {
   void plan_static_path();
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
-  /// Not for a plan that is off.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
   /// The scene at each of a frame's shutter step `times`: the first in full, each
   /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it). Each in full when the plan is off.
+  /// no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
@@ -526,6 +532,9 @@ std::uint64_t clip_entries();
 /// on by default), or samples at every instant, as before it. The same bytes either
 /// way; for tests (curve_reuse_test.cpp's cost row), which time the two.
 void set_curve_reuse(bool on);
+/// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
+/// evaluator of the process), for tests that count samplings.
+std::uint64_t curve_samplings();
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);

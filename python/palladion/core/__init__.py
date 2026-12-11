@@ -3,11 +3,12 @@ timing, and the wire form `pld-ir` builds. Vocabulary (MathTex, Axes, ...) is K9
 and C3's, built on these.
 """
 
-from .nodes import (FROM_CURRENT, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, GridTrack, Group, LayoutPose,
-                    Light, Morph, Node, ParametricCurve, Path, SampledCurve, Surface, Text, TextStyle, Tracker)
+from .nodes import (FROM_CURRENT, Avoid, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, GridTrack, Group,
+                    LatticeLines, LayoutPose, Light, Morph, Node, ParametricCurve, Path, SampledCurve, Surface, Text, TextStyle,
+                    Tracker)
 from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START",
-           "ExprPath", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose"]
+           "ExprPath", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid"]

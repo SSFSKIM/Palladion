@@ -34,6 +34,41 @@ ir::Diagnostic& at_node(ir::Diagnostics& d, const S::ScenePackage& pkg, std::uin
   return x;
 }
 
+std::string named(const S::ScenePackage& pkg, std::uint32_t i) {
+  const S::Node& n = *pkg.composition()->nodes()->Get(i);
+  std::string s = n.type_name() ? n.type_name()->str() : std::string("node");
+  if (n.key()) s += "[" + n.key()->str() + "]";
+  s += " (node " + std::to_string(i);
+  if (const S::Provenance* p = n.provenance(); p && p->file()) s += ", " + p->file()->str() + ":" + std::to_string(p->line());
+  return s + ")";
+}
+
+std::optional<std::string> read_reached(const S::ScenePackage& pkg, const eval::Graph& graph,
+                                        std::span<const std::uint32_t> outputs) {
+  std::vector<bool> seen(graph.nodes.size(), false);
+  std::vector<std::uint32_t> stack(outputs.begin(), outputs.end());
+  std::optional<std::uint32_t> first;
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    if (x >= graph.nodes.size() || seen[x]) continue;
+    seen[x] = true;
+    const eval::ExprNode& e = graph.nodes[x];
+    if (e.op == eval::ExprOp::Read && (!first || e.index < *first)) first = e.index;
+    for (const std::uint32_t o : e.operands()) stack.push_back(o);
+  }
+  if (!first) return std::nullopt;
+  const auto* reads = pkg.composition()->reads();
+  const std::uint32_t count = pkg.composition()->nodes()->size();
+  const S::Read* r = reads && *first < reads->size() ? reads->Get(*first) : nullptr;
+  if (!r || r->node() >= count) return "Composition.reads[" + std::to_string(*first) + "], a read of another node";
+  if (r->channel() == S::ReadChannel::Property) {
+    const eval::PropertyInfo* info = eval::property_info(r->property());
+    return "the " + std::string(info ? info->name : "?") + " of " + named(pkg, r->node());
+  }
+  return (r->channel() == S::ReadChannel::World ? "the transform of " : "the box of ") + named(pkg, r->node());
+}
+
 // x' = m[r][0] x + m[r][1] y + m[r][2] z + m[r][3] for rows x, y, z.
 struct Items::Affine {
   double m[3][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
@@ -111,6 +146,10 @@ Items::Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph)
   if (pkg_.baked() && pkg_.baked()->typeset())
     for (const S::TypesetResult* t : *pkg_.baked()->typeset())
       if (t->node() < typeset_.size()) typeset_[t->node()] = t;
+  holds_view_.assign(nodes->size(), 0);
+  for (std::int64_t a = pkg_.composition()->view_group(); a >= 0 && std::uint64_t(a) < nodes->size();
+       a = nodes->Get(std::uint32_t(a))->parent())
+    holds_view_[std::size_t(a)] = 1;
 }
 
 // A property's base value where its binding time is Constant, and the value it holds unset
@@ -253,6 +292,38 @@ bool Items::contribute(std::uint32_t item, std::uint32_t node, const Affine& to_
 std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
   const S::Node& n = *pkg_.composition()->nodes()->Get(node);
   refused_ = false;
+  // An item that is or holds the 2D camera's view group: its measure would compose the camera's
+  // transform (the group's base) into the item's box, so the baked box would follow the camera.
+  // Every item in a flow at some state is measured, so this holds for one a pose sets in flow too.
+  // Validation refuses this first once V1's rule lands (check_view_group); this copy holds for a
+  // build that skips it, as the stage's other refusals do.
+  if (holds_view_[node]) {
+    const auto* nodes = pkg_.composition()->nodes();
+    const std::uint32_t g = pkg_.composition()->view_group();
+    const auto named = [&](std::uint32_t i) {
+      const S::Node& x = *nodes->Get(i);
+      return (x.type_name() ? x.type_name()->str() : std::string("node")) + (x.key() ? "[" + x.key()->str() + "]" : "") +
+             " (node " + std::to_string(i) + ")";
+    };
+    const std::int32_t parent = n.parent();
+    const std::string container = parent >= 0 ? named(std::uint32_t(parent)) : "no container";
+    // V1's validator's sentence (validate.cpp check_view_group), with no "Composition.view_group: "
+    // prefix, so the author meets one wording; for the group itself, the same sentence's form.
+    ir::Diagnostic& x = d.add(
+        ir::code("LAYOUT_UNSUPPORTED"),
+        node == g ? named(g) + ", the view group, is an in-flow item of " + container +
+                        ": the item's box would be measured through the camera. Take the item out of the flow "
+                        "(LayoutItem.in_flow false, set by no layout pose)"
+                  : named(node) + ", which holds the view group " + named(g) + ", is an in-flow item of " + container +
+                        ": the item's box would be measured through the camera. Take the view group out of the item, "
+                        "or take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+    x.node_id = n.id();
+    if (const S::Provenance* pr = n.provenance()) {
+      if (pr->file()) x.file = pr->file()->str();
+      x.line = pr->line();
+    }
+    return std::nullopt;
+  }
   const Affine m = transform(node, false, d);  // the measured linear part
   if (refused_) return std::nullopt;
   if (const S::TypesetResult* t = typeset_[node]) {

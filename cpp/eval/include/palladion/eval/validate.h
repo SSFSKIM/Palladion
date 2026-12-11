@@ -19,11 +19,19 @@
 // - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
 //   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
 //   no item (not an integer from 0 to the number of the glyph's alternates).
+// - V8's layout members (C3 Z6) are build input the layout stage bakes: their structure
+//   is checked, poses and travels included. A node that states avoid (package.fbs Avoid)
+//   has well-formed members and is no container nor an item in a flow, a pose with no
+//   sets is a re-choice of such a node (or a container's re-layout that changes
+//   nothing), and a runtime input reaching what its choice reads (the geometry,
+//   transform and presence of it and of its obstacles, an obstacle's paint) is
+//   RUNTIME_INPUT_IN_BAKED_SINK, as in a baked sink, naming Node.avoid and the chain.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -37,7 +45,9 @@ struct Field;
 
 namespace palladion::eval {
 
-/// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
+/// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics, and MORPH_ENDPOINT for a
+/// Morph on the other side of the view group from its source or its target
+/// (Composition.view_group); true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
 /// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
@@ -60,6 +70,18 @@ bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diag
 /// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
 bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                              ir::Diagnostics& diagnostics);
+
+/// The generated video clips (Composition.generated, C3 AD12): each has a `key` in C6's asset
+/// id grammar (is_asset_id) that no other clip has, a duration > 0, a Leaf interval under
+/// Timing.root whose min, preferred and max are that duration rounded up to the frame grid, and,
+/// when bound (`blob` not 0xFFFFFFFF), a blob in range whose role is "generated-video". Adds
+/// PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
+bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
+/// '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters in all, no segment
+/// ending in ".json".
+bool is_asset_id(std::string_view id);
 
 /// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
 /// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies
