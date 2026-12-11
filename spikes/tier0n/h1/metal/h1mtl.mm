@@ -111,7 +111,7 @@ struct Uniforms {
 
 struct Args {
   std::string cmd, file, frames = "every:4", scales = "1", mode = "hybrid64", workload, commit, token,
-                         variants = "tile,frag,cs8,y5", wides = "64";
+                         variants = "tile,tileb,frag,cs8,cs8b,y5,y5b", wides = "64";
   int threads = 0, repeat = 0, slots = 3, sustain = 20, samples = 12;
   bool reuse = false;
 };
@@ -189,8 +189,8 @@ class Gpu {
  public:
   id<MTLDevice> dev;
   id<MTLCommandQueue> q;
-  id<MTLRenderPipelineState> tile_pso, frag_pso;
-  id<MTLComputePipelineState> cs8_pso, y5_pso;
+  id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso;
+  id<MTLComputePipelineState> cs8_pso, y5_pso, cs8b_pso, y5b_pso;
   struct Slot {
     id<MTLBuffer> buf[5];  // uniforms, tiles, commands, data, paints (shared: the CPU writes them in place)
     id<MTLCommandBuffer> cb = nil;
@@ -217,8 +217,11 @@ class Gpu {
     td.threadgroupSizeMatchesTileSize = YES;
     tile_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
     if (!tile_pso) throw std::runtime_error(std::string("tile pipeline: ") + err.localizedDescription.UTF8String);
+    td.tileFunction = [lib newFunctionWithName:@"tile_resolve_b"];
+    tileb_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
+    if (!tileb_pso) throw std::runtime_error(std::string("tile_b pipeline: ") + err.localizedDescription.UTF8String);
     // The threadgroup is the tile: as tall as the pipeline's thread limit allows (32 x 32, 32 x 16 or 16 x 16).
-    const NSUInteger mt = tile_pso.maxTotalThreadsPerThreadgroup;
+    const NSUInteger mt = std::min(tile_pso.maxTotalThreadsPerThreadgroup, tileb_pso.maxTotalThreadsPerThreadgroup);
     if (mt >= 1024) { tile_w = 32; tile_h = 32; }
     else if (mt >= 512) { tile_w = 32; tile_h = 16; }
     else if (mt >= 256) { tile_w = 16; tile_h = 16; }
@@ -231,7 +234,11 @@ class Gpu {
     if (!frag_pso) throw std::runtime_error(std::string("fragment pipeline: ") + err.localizedDescription.UTF8String);
     cs8_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_rgba8"] error:&err];
     y5_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_y5"] error:&err];
-    if (!cs8_pso || !y5_pso) throw std::runtime_error("compute pipelines");
+    cs8b_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_rgba8_b"] error:&err];
+    y5b_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_y5_b"] error:&err];
+    if (!cs8_pso || !y5_pso || !cs8b_pso || !y5b_pso) throw std::runtime_error("compute pipelines");
+    if (cs8b_pso.maxTotalThreadsPerThreadgroup < 256 || y5b_pso.maxTotalThreadsPerThreadgroup < 256)
+      throw std::runtime_error("compute pipelines allow fewer than 256 threads");
   }
 
   void ensure_target(uint32_t w, uint32_t h) {
@@ -281,18 +288,20 @@ class Gpu {
   id<MTLCommandBuffer> run(uint32_t s, const std::string& variant, bool readback_out) {
     Slot& sl = slots[s];
     id<MTLCommandBuffer> cb = [q commandBuffer];
-    if (variant == "tile" || variant == "frag") {
+    const bool blk = variant.size() > 1 && variant.back() == 'b';
+    const std::string base = blk ? variant.substr(0, variant.size() - 1) : variant;
+    if (base == "tile" || base == "frag") {
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
       rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
       rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-      if (variant == "tile") {
+      if (base == "tile") {
         rp.tileWidth = tile_w;
         rp.tileHeight = tile_h;
       }
       id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-      if (variant == "tile") {
-        [e setRenderPipelineState:tile_pso];
+      if (base == "tile") {
+        [e setRenderPipelineState:blk ? tileb_pso : tile_pso];
         for (int k = 0; k < 5; ++k) [e setTileBuffer:sl.buf[k] offset:0 atIndex:NSUInteger(k)];
         [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];
       } else {
@@ -303,16 +312,20 @@ class Gpu {
       [e endEncoding];
     } else {
       id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-      [e setComputePipelineState:variant == "cs8" ? cs8_pso : y5_pso];
+      if (base != "cs8" && base != "y5") throw std::runtime_error("unknown variant " + variant);
+      [e setComputePipelineState:base == "cs8" ? (blk ? cs8b_pso : cs8_pso) : (blk ? y5b_pso : y5_pso)];
       for (int k = 0; k < 5; ++k) [e setBuffer:sl.buf[k] offset:0 atIndex:NSUInteger(k)];
-      if (variant == "cs8") [e setTexture:target atIndex:0];
+      if (base == "cs8") [e setTexture:target atIndex:0];
       else [e setBuffer:y5 offset:0 atIndex:5];
-      [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+      if (blk)  // whole groups: a thread's pixel is not its grid position
+        [e dispatchThreadgroups:MTLSizeMake((W + 31) / 32, (H + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+      else
+        [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
       [e endEncoding];
     }
     if (readback_out) {
       id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-      if (variant == "y5") [b copyFromBuffer:y5 sourceOffset:0 toBuffer:readback destinationOffset:0 size:size_t(W) * H * 16];
+      if (base == "y5") [b copyFromBuffer:y5 sourceOffset:0 toBuffer:readback destinationOffset:0 size:size_t(W) * H * 16];
       else
         [b copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1)
                   toBuffer:readback destinationOffset:0 destinationBytesPerRow:size_t(W) * 4 destinationBytesPerImage:size_t(W) * H * 4];
@@ -340,8 +353,9 @@ struct Cmp {
   uint64_t exact = 0, off1 = 0, worse = 0, bs_diff = 0;
   int maxd = 0;
 };
-Cmp compare(const std::string& v, const void* out, const t0::Overlay& exp, size_t n, const std::array<float, 4>& bg) {
+Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size_t n, const std::array<float, 4>& bg) {
   Cmp r;
+  const std::string v = vv == "y5b" ? "y5" : vv;
   auto code_rne = [](float x) { return int(std::nearbyint(std::clamp(x, 0.f, 1.f) * 255.f)); };
   if (v == "y5") {
     const uint16_t* hp = static_cast<const uint16_t*>(out);
@@ -425,7 +439,7 @@ int cmd_check(const Args& a) {
             [cb waitUntilCompleted];
             if (cb.status != MTLCommandBufferStatusCompleted)
               throw std::runtime_error("command buffer failed: " + v + (cb.error ? std::string(" ") + cb.error.localizedDescription.UTF8String : ""));
-            const size_t bytes = v == "y5" ? n * 16 : n * 4;
+            const size_t bytes = (v == "y5" || v == "y5b") ? n * 16 : n * 4;
             const uint64_t h = fnv(g.readback.contents, bytes);
             if (!full) {
               if (h != first[oi][vi]) {

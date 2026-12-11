@@ -6,6 +6,9 @@
 //   frag_resolve   the same per pixel as a fragment shader over a full-screen triangle;
 //   cs_rgba8       a compute kernel writing the final colour to an RGBA8 texture;
 //   cs_y5          a compute kernel writing production's Y5 record (16 B a pixel, with b_s), the baseline.
+// The `_b` forms of tile_resolve, cs_rgba8 and cs_y5 give each 32-thread SIMD group one 8 x 4 block of pixels, which
+// lies inside one wide tile at every width (8 to 64), so a SIMD group walks one command list in lockstep; the plain
+// forms map threads to pixels row-major (a SIMD group is a 32 x 1 run: four wide tiles' lists at width 8).
 // Every pixel is written every frame: a wide tile with no command resolves to the background.
 #include <metal_stdlib>
 using namespace metal;
@@ -181,6 +184,27 @@ struct TileOut {
   float4 color [[color(0)]];
 };
 
+// Thread i of a (tw x th) group, tw a multiple of 8 and th of 4: its pixel in the group when each SIMD group of 32
+// takes an 8 x 4 block.
+static ushort2 block_pixel(ushort2 lid, ushort tw) {
+  const uint i = uint(lid.y) * tw + lid.x, b = i >> 5, j = i & 31u, bpr = tw >> 3;
+  return ushort2((b % bpr) * 8u + (j & 7u), (b / bpr) * 4u + (j >> 3));
+}
+
+kernel void tile_resolve_b(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
+                           device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
+                           device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
+                           ushort2 lid [[thread_position_in_threadgroup]], ushort2 tsz [[threads_per_threadgroup]],
+                           uint2 gid [[thread_position_in_grid]]) {
+  const ushort2 lp = block_pixel(lid, tsz.x);
+  const uint2 p = gid - uint2(lid) + uint2(lp);
+  if (p.x >= u.width || p.y >= u.height) return;
+  Res r = resolve_pixel<false>(p.x, p.y, u, tiles, cmds, data, paints);
+  TileOut o;
+  o.color = over_background(r.c, u.bg);
+  ib.write(o, lp);
+}
+
 kernel void tile_resolve(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
                          device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
                          device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
@@ -215,6 +239,29 @@ kernel void cs_rgba8(constant U& u [[buffer(0)]], device const uint4* tiles [[bu
   if (gid.x >= u.width || gid.y >= u.height) return;
   Res r = resolve_pixel<false>(gid.x, gid.y, u, tiles, cmds, data, paints);
   out.write(over_background(r.c, u.bg), gid);
+}
+
+kernel void cs_rgba8_b(constant U& u [[buffer(0)]], device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
+                       device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
+                       texture2d<float, access::write> out [[texture(0)]], ushort2 lid [[thread_position_in_threadgroup]],
+                       ushort2 tsz [[threads_per_threadgroup]], uint2 tg [[threadgroup_position_in_grid]]) {
+  const uint2 p = tg * uint2(tsz) + uint2(block_pixel(lid, tsz.x));
+  if (p.x >= u.width || p.y >= u.height) return;
+  Res r = resolve_pixel<false>(p.x, p.y, u, tiles, cmds, data, paints);
+  out.write(over_background(r.c, u.bg), p);
+}
+
+kernel void cs_y5_b(constant U& u [[buffer(0)]], device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
+                    device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
+                    device uint4* y5 [[buffer(5)]], ushort2 lid [[thread_position_in_threadgroup]],
+                    ushort2 tsz [[threads_per_threadgroup]], uint2 tg [[threadgroup_position_in_grid]]) {
+  const uint2 p = tg * uint2(tsz) + uint2(block_pixel(lid, tsz.x));
+  if (p.x >= u.width || p.y >= u.height) return;
+  Res r = resolve_pixel<true>(p.x, p.y, u, tiles, cmds, data, paints);
+  const float4 b = float4(1.0f) - r.t;
+  const half4 hc = half4(r.c), hb = half4(b);
+  y5[p.y * u.width + p.x] = uint4(as_type<uint>(half2(hc.xy)), as_type<uint>(half2(hc.zw)),
+                                  as_type<uint>(half2(hb.xy)), as_type<uint>(half2(hb.zw)));
 }
 
 kernel void cs_y5(constant U& u [[buffer(0)]], device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
