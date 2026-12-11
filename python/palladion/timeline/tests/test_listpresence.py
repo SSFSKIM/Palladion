@@ -177,7 +177,10 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     the pinned release (the scene-list, owners, lagged, padding, ported and rows records) whose
     SDK script plays that exact class, played as the row's model class, and whose
     compile's model leaves Manim's lists and members after every play
-    (`test_owners._compiled_as_in_manim`)."""
+    (`test_owners._compiled_as_in_manim`). A row of several model classes (one per form)
+    needs a case for each: the model class an item is played as is `animation_of`'s, or the
+    one the model's verdicts play it as in its place in the tree (`from_timeline`'s, with
+    `scene_adds`: `SL.SceneAdd`)."""
     from palladion.timeline import scenelist as SL
     from palladion.timeline.animation import played
 
@@ -193,8 +196,7 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
             stack.extend(getattr(it, "animations", ()))
         return out
 
-    table = LP.table()
-    left = dict(table)
+    left = {(cls, model) for cls, row in LP.table().items() for model in (row if isinstance(row, tuple) else (row,))}
     records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
                (TO.PORTED["cases"], 60), (TO.ROWS["cases"], 30)]
     for cases, fps in records:
@@ -208,20 +210,27 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
             import runpy
 
             try:
-                its = items(runpy.run_path(str(path))["s"].timeline)
+                s = runpy.run_path(str(path))["s"]
+                played_as = {(type(it), type(SL.animation_of(it))) for it in items(s.timeline)}
+                plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True)
             except Exception:  # noqa: BLE001 - a script the SDK does not write is no case
                 continue
-            rows = {cls for cls in left for it in its
-                    if type(it) is cls and type(SL.animation_of(it)) is left[cls]}
+            stack = [plays] if plays is not None else []
+            while stack:
+                node = stack.pop()
+                if isinstance(node, SL.Play):
+                    played_as |= {(type(a.item), type(a)) for a in SL._all_animations(node.animations)}
+                else:
+                    stack.extend(node.children)
+            rows = left & played_as
             if not rows:
                 continue
             try:
                 TO._compiled_as_in_manim(case, tmp_path, fps)
             except Exception:  # noqa: BLE001 - lists not Manim's, or not one play per Manim play
                 continue
-            for cls in rows:
-                del left[cls]
-    assert left == {}, f"rows no recorded case plays with Manim's lists: {sorted(c.__name__ for c in left)}"
+            left -= rows
+    assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
 
 
 def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch) -> None:
@@ -346,6 +355,37 @@ def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
     a = P.Square()
     s.timeline = TL.Sequential(P.FadeIn(a, run_time=1))
     assert _stop_of(s) == "FadeIn declares its own introduces"
+
+
+def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tmp_path) -> None:
+    """`Scene.add` between plays, which the SDK writes as an `Add` of no length standing
+    alone in a `Sequential`: the model's verdicts play it as `SL.SceneAdd` (Manim's
+    `self.add`, which moves what is already on to the end), not as an `Add` play (which
+    adds only what is absent); its rows are admitted by `rows.json`'s `between_*` cases.
+    Its subject a plain `Group` (the SDK's `Add(a, b)`, or `Add(Group(a, b))`) is a stop:
+    `rows.json`'s `several` case, whose replay leaves Manim's lists."""
+    import runpy
+
+    from palladion.timeline import scenelist as SL
+
+    from . import test_owners as TO
+    from .test_scenelist import Replay
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    lone, timed = P.Add(a), P.Add(a, run_time=0.5)
+    s.timeline = TL.Sequential(P.Indicate(b), lone, timed, TL.Parallel(P.Add(b), P.Indicate(a)))
+    plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True).children
+    assert [type(a) for p in plays[1:3] for a in p.animations] == [SL.SceneAdd, SL.Add]
+    assert [type(a) for p in SL.from_timeline(s.timeline, s.core.frame).children[1:3] for a in p.animations] == \
+        [SL.Add, SL.Add]  # the owners' table on the default path, as the base had it
+    [case] = TO.ROWS["several"]
+    Replay(case).run(guard=True)
+    path = tmp_path / f"{case['name']}.py"
+    path.write_text(TO.Script(case).source()[0])
+    assert (_stop_of(runpy.run_path(str(path))["s"]) or "").startswith(
+        "the model stops: an Add of no length between plays adds a Group")
 
 
 class _Between(TL.Animation):

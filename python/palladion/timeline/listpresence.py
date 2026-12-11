@@ -231,7 +231,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
 
     arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
     out.initial = _drawn(sl, root_node) if arm else []
-    plays = SL.from_timeline(root, compiler.core.frame)
+    plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True)  # a lone Add of no length: `self.add`
     if plays is None:
         _name(out, out.initial)
         return out
@@ -489,7 +489,11 @@ def table() -> dict:
     (`test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists`); a
     reading of its begin, set-up, finish and clean-up is no way onto it. Every other class
     is a stop (`_unported`). `Sequential`, `Parallel` and a narration are the timeline's
-    structure, not plays, and are no rows."""
+    structure, not plays, and are no rows. A row may hold several model classes, one per
+    form the model plays the class in, each admitted by its own recorded case: `Add` with
+    a run time, or beside other animations in a play, is Manim's `Add` animation
+    (`SL.Add`, `animation_of`'s); `Add` of no length standing alone in a `Sequential` is
+    Manim's `Scene.add` between plays (`SL.SceneAdd`, `scenelist.from_timeline`'s)."""
     global _TABLE
     if _TABLE is None:
         from palladion.animation.add import Add
@@ -513,7 +517,7 @@ def table() -> dict:
             ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
             ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
-            AnimationBuilder: SL.Animation, Add: SL.Add,
+            AnimationBuilder: SL.Animation, Add: (SL.Add, SL.SceneAdd),
         }
     return _TABLE
 
@@ -551,9 +555,10 @@ def _unported(item) -> str | None:
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
     model = SL.animation_of(it)
-    if type(model) is not row:
+    rows = row if isinstance(row, tuple) else (row,)
+    if type(model) not in rows:
         return (f"{name} is played here as the model's {type(model).__name__}, which no recorded case covers "
-                f"(they play it as {row.__name__})")
+                f"(they play it as {' or '.join(r.__name__ for r in rows)})")
     if type(model) is SL.Transform and not model.replace_mobject_with_target_in_scene and any(
             source is getattr(it, "mobject", None) for _, source in it.replaces()):
         return (f"{name} replaces its source where Manim's keeps it, wearing the target's shape (a named "

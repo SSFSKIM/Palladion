@@ -2443,17 +2443,23 @@ ANIMS = {"FadeIn": FadeIn, "FadeOut": FadeOut, "Indicate": Indicate, "Wait": Wai
 
 def _writable(case) -> bool:
     """A recorded timeline the SDK can write: its adds before its first play (a scene's
-    `add` is frame 0's here), and no `Transform` (refused here) or replacement with its
-    flag set off."""
+    `add` is frame 0's here), or after a play where the record reads the lists right after
+    (an `add` step then a `lists` step: `Scene.add` between plays, which the SDK writes as
+    an `Add` of no length standing alone, `Script`), and no `Transform` (refused here) or
+    replacement with its flag set off."""
     steps = case["steps"]
     first = next((i for i, (s, _) in enumerate(steps) if s == "play"), len(steps))
-    if any(s != "play" for s, _ in steps[first:]):
+    for i in range(first, len(steps)):
+        step = steps[i][0]
+        if step == "add" and i + 1 < len(steps) and steps[i + 1][0] == "lists" or \
+                step == "lists" and steps[i - 1][0] == "add" or step == "play":
+            continue
         return False
 
     def ok(a):
         return a["a"] != "Transform" and a.get("replace") is not False and all(ok(x) for x in a.get("anims", ()))
 
-    return all(ok(a) for s, arg in steps[first:] for a in arg)
+    return all(ok(a) for s, arg in steps[first:] if s == "play" for a in arg)
 
 
 class Script:
@@ -2483,8 +2489,15 @@ class Script:
         for n, members in c["groups"]:
             lines.append(f"{n} = VGroup({', '.join(members)})")
         plays = []
-        for step, arg in c["steps"]:
-            if step == "add":
+        opened = next((i for i, (s, _) in enumerate(c["steps"]) if s == "play"), len(c["steps"]))
+        for k, (step, arg) in enumerate(c["steps"]):
+            if step == "lists":  # the record's read of the lists after `Scene.add` between plays
+                continue
+            if step == "add" and k > opened:  # `Scene.add` between plays: an `Add` of no length standing alone
+                lines.append(f"i_add{k} = Add({', '.join(arg)})")
+                at_line[len(lines)] = f"add{k}"
+                plays.append(f"i_add{k}")
+            elif step == "add":
                 lines.append(f"s.add({', '.join(arg)})")
             elif step == "add_foreground":
                 lines.append(f"s.add_foreground_mobjects({', '.join(arg)})")
@@ -2745,7 +2758,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
             item = item._copy_of
         return label[id(item)]
 
-    root = SL.from_timeline(s.timeline, s.core.frame)
+    root = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True)  # as the model's verdicts play it
     steps = root.children if isinstance(root, SL.Seq) else [root]
     assert all(isinstance(p, (SL.Play, SL.Par)) for p in steps), case["name"]
 
@@ -2770,7 +2783,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
             at, kind = label_of(anim.item), type(anim).__name__
             made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart", "Succession") else \
                 anim.mobject if kind in ("FadeTransform", "FadeTransformPieces", "Wait", "ShowSubmobjectsOneByOne") or (
-                    isinstance(spec[at].get("m"), list)) else None  # a fade of several: the SDK's group of them
+                    isinstance(spec.get(at, {}).get("m"), list)) else None  # a fade of several: the SDK's group of them
             if made is not None:
                 names[id(made)], objs[at] = at, made
                 if kind != "Wait":
@@ -2782,8 +2795,10 @@ def _compiled_states(case, tmp_path, fps: int = 30):
     for play, want in zip(steps, case["after"], strict=True):
         got = SL.run(sl, play, fps=float(s.frame_rate), guard=True)[-1]  # a Parallel's: after its last
         n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
-        yield {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
-               "members": {g: n(got.members(objs[g])) for g in recorded if g in want.get("members", {})}}
+        out = {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects)}
+        if "members" in want:  # not after `Scene.add` between plays (a `lists` step reads the lists alone)
+            out["members"] = {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}
+        yield out
 
 
 def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
@@ -2934,13 +2949,17 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
     `Add` where their list effects show: on an object not yet on the scene, a group's
     member listed or not, an object already on, several at once, beside another animation
     in one play, inside an `AnimationGroup`, a `LaggedStart` and a `Succession`, each
-    followed by a replacement that reads where the play left its subject. The model, guards
-    on and off, leaves the pinned Manim's lists and members at every play's start and after
-    every play in the replay of each, and guards on in the compile of each (the SDK writes
-    every one as one play per Manim play)."""
+    followed by a replacement that reads where the play left its subject; and `Scene.add`
+    between plays (an `add` step after a play, its lists recorded), which the SDK writes as
+    an `Add` of no length standing alone and the model's verdicts play as `SL.SceneAdd`:
+    of an absent object, one already on, a listed group's member, an owner, with a
+    foreground, twice in a row. The model, guards on and off, leaves the pinned Manim's
+    lists and members at every play's start and after every play (and the lists after each
+    `Scene.add`) in the replay of each, and guards on in the compile of each (the SDK writes
+    every one as one play per Manim play, and one per `Scene.add`)."""
     from palladion.timeline.tests.test_scenelist import Replay
 
-    plays = compiled = 0
+    plays = compiled = adds = 0
     kinds: set = set()
     for case in ROWS["cases"]:
         plays += Replay(case).run(guard=True)
@@ -2948,9 +2967,10 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
         assert _writable(case) and _plays_as_in_manim(case), case["name"]
         compiled += _compiled_as_in_manim(case, tmp_path)
         kinds |= _kinds(case)
+        adds += sum(st == "lists" for st, _ in case["steps"])
     assert kinds >= {"animate", "Add", "AnimationGroup", "LaggedStart", "Succession", "FadeOut",
                      "ReplacementTransform"}, kinds
-    assert len(ROWS["cases"]) >= 28 and compiled == plays >= 86, (plays, compiled)
+    assert len(ROWS["cases"]) >= 34 and adds >= 7 and compiled == plays + adds >= 86 + 7 + 18, (plays, adds, compiled)
 
 
 def _from_record(case, tmp_path, fps: int = 60):

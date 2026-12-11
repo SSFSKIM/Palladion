@@ -44,7 +44,9 @@ is one play; a lagged group's leaf (`AnimationGroup`, `LaggedStart`, `Succession
 play of that one animation; the leaves of a `Parallel` that start and end together (no
 anchor, the same fixed length) are one play, in authored order; leaves that end apart
 are plays of their own, each cleaned up at its own end (a named difference from Manim,
-which cleans up every animation of a play at the play's end).
+which cleans up every animation of a play at the play's end). For the model's verdicts
+(`scene_adds`), an `Add` of no length standing alone in a `Sequential` is Manim's
+`Scene.add` between plays (`SceneAdd`), not an `Add` play.
 
 **Order.** What the tree orders is applied in that order. The children of a `Par` start
 at one instant, their first set-ups in authored order; past that, two branches are
@@ -544,6 +546,27 @@ class Add(Animation):
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
         pass
+
+
+class SceneAdd(Add):
+    """Manim's `Scene.add(*mobjects)` between plays (`self.add`, no play): what the SDK's
+    `Add` of no length standing alone in a `Sequential` means, as Manim cannot play an
+    `Add` of no length (a play of it alone raises). `Scene.add` takes what it adds and the
+    foreground out of the lists (splitting an entry whose family holds one) and appends
+    them, so it moves what is already on, where an `Add` play's set-up adds only what is
+    absent from the scene's family. The model gives it a play of its own (`from_timeline`)
+    whose begin is that `Scene.add` alone: a play's own adds skip an introducer, and its
+    clean-up does nothing. Its subject a plain `Group` is a stop: the SDK's `Add(a, b)`
+    (`self.add(a, b)`) and `Add(Group(a, b))` (`self.add(group)`) both hold one, and the
+    model cannot tell them apart."""
+
+    def _setup_scene(self, scene: SceneList) -> None:
+        from palladion.mobject import Group
+
+        if type(self.mobject) is Group:
+            raise Unmodelled("an Add of no length between plays adds a Group: Manim's `self.add` of its members "
+                             "or of the group itself, which the model cannot tell apart")
+        scene.add(self.mobject)
 
 
 class Transform(Animation):
@@ -2185,13 +2208,29 @@ def _no_play(item) -> bool:
     return getattr(type(item), "_no_play", False) is True and type(item).__module__.startswith("palladion.")
 
 
-def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None):
+def _between(item) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.add` between plays
+    (`SceneAdd`): the SDK's `Add` itself, of no length, with no anchor."""
+    from palladion.animation.add import Add as SdkAdd
+
+    from .animation import played
+
+    return type(item) is SdkAdd and played(item) is item and item.length == ("fixed", 0) and \
+        item._at is None and item._until is None
+
+
+def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None,
+                  scene_adds: bool = False):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
     timed (`Par.timed`): its tree is allowed (`_allowed`), so is every node on the path
     from the root down to it, and no anchor anywhere points into it. `classify` is
-    `animation_of`'s."""
+    `animation_of`'s. `scene_adds` (the model's verdicts, `listpresence`): an `Add` of no
+    length standing alone as a child of a `Sequential` is Manim's `Scene.add` between plays
+    (`SceneAdd`, a play of its own); an `Add` with a run time, or beside other animations
+    in a play, is Manim's `Add` animation (`Add`) either way. Off (the owners' table on the
+    default path, as the base had it), every `Add` is Manim's `Add`."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2201,7 +2240,9 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         _targets = _anchor_targets(root)
     path = _path and _plain(item)
     if isinstance(item, Sequential):
-        kids = [from_timeline(c, frame, path, _targets, classify) for c in item.items]
+        kids = [Play(SceneAdd(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
+                if scene_adds and _between(c) else from_timeline(c, frame, path, _targets, classify, scene_adds)
+                for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
     if isinstance(item, Parallel):
@@ -2218,7 +2259,7 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame, path, _targets, classify)
+                kid = from_timeline(c, frame, path, _targets, classify, scene_adds)
                 if kid is not None:
                     out.append(kid)
         kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)

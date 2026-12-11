@@ -14,10 +14,17 @@ writes `rows.json` beside this file. Each case puts the class where its list eff
 that reads where the play left its subject; `Add` as a play of its own (a run time given:
 a play of it alone at Manim's default 0 raises), of a group's member, of an object already
 on, of several (Manim's `Group` of them), beside another animation in one play, inside an
-`AnimationGroup` and a `Succession`. `zero` holds the cases whose `Add` keeps Manim's
-default run time of 0 beside a longer animation: one play in Manim, where the SDK's
-`Parallel` makes the `Add` a play of its own. `test_owners.py` replays each case through the
-model and compiles each the SDK writes; `test_listpresence.py`'s admission reads them.
+`AnimationGroup` and a `Succession`; and `Scene.add` between plays (an `add` step after a
+play, then a `lists` step that records the lists it leaves), which the SDK writes as an
+`Add` of no length standing alone in its `Sequential` (Manim cannot play one: its only
+meaning is `self.add`), of an absent object, of one already on (moved to the end), of a
+listed group's member (the group split), of an owner of a listed object, and with a
+foreground. `zero` holds the cases whose `Add` keeps Manim's default run time of 0 beside
+a longer animation: one play in Manim, where the SDK's `Parallel` makes the `Add` a play
+of its own. `several` holds `self.add` of several between plays, which the SDK writes as
+an `Add` of a `Group`, a stop (`scenelist.SceneAdd`). `test_owners.py` replays each case
+through the model and compiles each the SDK writes; `test_listpresence.py`'s admission
+reads them.
 """
 
 from __future__ import annotations
@@ -157,6 +164,37 @@ def add_cases() -> list[dict]:
     ]
 
 
+def between(names, *, then) -> list:
+    """`Scene.add(*names)` between plays, the lists it leaves recorded, then the plays `then`."""
+    return [["add", list(names)], ["lists", []], *(["play", [x]] for x in then)]
+
+
+def between_cases() -> list[dict]:
+    q = {"a": "Indicate", "m": "q", "label": "a1"}
+    return [
+        case("between_absent", [["add", ["g", "q"]], ["play", [q]],
+                                *between(["u"], then=[rt("u", "t", "a2"), fade("FadeOut", ["g", "q", "t"], "a3")])]),
+        case("between_already_on", [["add", ["g", "q"]], ["play", [q]],
+                                    *between(["g"], then=[rt("p", "t", "a2"), fade("FadeOut", ["g", "q"], "a3")])]),
+        case("between_member", [["add", ["g", "q"]], ["play", [q]],
+                                *between(["p"], then=[rt("p", "t", "a2"), fade("FadeOut", ["r", "q", "t"], "a3")])]),
+        case("between_owner", [["add", ["p", "q"]], ["play", [q]],
+                               *between(["g"], then=[rt("p", "t", "a2"), fade("FadeOut", ["g", "q"], "a3")])]),
+        case("between_foreground", [["add", ["g"]], ["add_foreground", ["q"]], ["play", [q]],
+                                    *between(["p"], then=[rt("p", "t", "a2"), fade("FadeOut", ["r", "t"], "a3")])]),
+        case("between_twice", [["add", ["g", "q"]], ["play", [q]], ["add", ["p"]], ["lists", []],
+                               *between(["u"], then=[rt("p", "t", "a2"), fade("FadeOut", ["r", "u", "t"], "a3")])]),
+    ]
+
+
+def several_cases() -> list[dict]:
+    """`Scene.add` of several between plays."""
+    q = {"a": "Indicate", "m": "q", "label": "a1"}
+    return [case("between_several", [["add", ["g", "q"]], ["play", [q]],
+                                      *between(["p", "u"], then=[rt("p", "t", "a2"),
+                                                                 fade("FadeOut", ["r", "q", "t", "u"], "a3")])])]
+
+
 def zero_cases() -> list[dict]:
     """`Add` at Manim's default run time of 0 beside a longer animation in one play."""
     return [
@@ -176,16 +214,16 @@ def main() -> None:
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     gen.require_hash_seed()
-    cases, zero = animate_cases() + add_cases(), zero_cases()
-    for c in cases + zero:
+    cases, zero, several = animate_cases() + add_cases() + between_cases(), zero_cases(), several_cases()
+    for c in cases + zero + several:
         try:
             c["after"] = gen.play_case(c)
         except gen.Excluded as e:
             raise SystemExit(f"{c['name']}: a hand-picked case is never excluded ({e})") from e
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/rows.py",
-           "hash_seed": gen.HASH_SEED, "cases": cases, "zero": zero}
+           "hash_seed": gen.HASH_SEED, "cases": cases, "zero": zero, "several": several}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
-    print(f"{len(cases)} cases and {len(zero)} at a zero run time -> {OUT.name}")
+    print(f"{len(cases)} cases, {len(zero)} at a zero run time, {len(several)} of several -> {OUT.name}")
 
 
 if __name__ == "__main__":
