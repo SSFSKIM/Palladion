@@ -383,6 +383,12 @@ struct Executor::Impl {
   cpu::SpinPool pool;
   std::vector<DrawW> draws;
   std::vector<DrawHead> heads;  // per draw, written after its geometry
+  // CPUX_LEFT=0: a short row's mask pixels take every wholly-left edge as an "all" lane edge, pixel by pixel (the A/B's
+  // reference); otherwise acc takes each once, when the row's pixels pass it
+  const bool left_inc_ = [] {
+    const char* v = std::getenv("CPUX_LEFT");
+    return !(v && v[0] == '0');
+  }();
   // CPUX_ROWS=0: each edge's row span computed twice and the touched columns gathered in a pass of their own (the
   // A/B's reference); otherwise the span kept from the count and the columns gathered while placing
   const bool row_merge_ = [] {
@@ -1006,6 +1012,7 @@ struct Executor::Impl {
                   int64_t Abase) const {
     alignas(64) int32_t acc[64];
     bool have_acc = false;
+    uint16_t left_in = 0;  // left_inc_: the row edges (bit i: rb[i]) acc already holds as wholly left
     // per column, the row edges meeting it (bit i: rb[i]), so a pixel gathers them in row order without a scan
     uint16_t cm[16] = {};
     for (int i = 0; i < int(rend - rb); ++i)
@@ -1054,6 +1061,15 @@ struct Executor::Impl {
         init_acc(acc, ee, Yp0, s);
         have_acc = true;
       }
+      if (left_inc_)  // the edges wholly left of this pixel (c >= clo, c > chi) into acc, each once along the row
+        for (int i = 0; i < int(rend - rb); ++i) {
+          const RE& p = rb[i];
+          if (((left_in >> i) & 1) || c < p.clo || c <= p.chi) continue;
+          const Edge& e = s.edges[p.e];
+          if (e.dir == 0 || p.ka > p.kb) continue;
+          lk->add_range(acc, p.ka, p.kb, int32_t(e.dir));
+          left_in |= uint16_t(1u << i);
+        }
       LaneEdge le[12];
       int nle = 0;
       alignas(64) int32_t wl[64];
@@ -1063,7 +1079,7 @@ struct Executor::Impl {
         const Edge& e = s.edges[p->e];
         if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
         if (c > p->chi) {
-          le[nle++] = {0, 0, 0, int32_t(e.dir), p->ka, p->kb, 1};
+          if (!left_inc_) le[nle++] = {0, 0, 0, int32_t(e.dir), p->ka, p->kb, 1};
           continue;
         }
         const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
