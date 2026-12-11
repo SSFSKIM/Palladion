@@ -276,7 +276,8 @@ TEST(Child, MakePipelines) {
     {
         PLD_GPU_OPEN(d, o);
         Kernels k(*d);
-        for (const char* e : {"csWrite", "csScaleAdd", "csPointers", "csBump"}) ASSERT_TRUE(k.compute(shaders::basics(), e));
+        for (const char* e : {"csWrite", "csScaleAdd"}) ASSERT_TRUE(k.compute(shaders::basics(), e));
+        for (const char* e : {"csPointers", "csBump"}) ASSERT_TRUE(k.compute(shaders::forms(), e));
         ASSERT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
         const auto s = testkit::pipelineCacheStats(*d);
         std::printf("pipeline-cache hits %llu misses %llu\n", (unsigned long long)s.hits, (unsigned long long)s.misses);

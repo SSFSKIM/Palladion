@@ -1,0 +1,61 @@
+// The battery's graphs on the CPU (no GPU): every graph the differential generator makes, under every option the
+// battery and the negative controls use, is valid (NX4) and records whole on the trace device of each class, every
+// pass accepted. A generator that made a graph the layer refuses would fail on a GPU host, after its time was spent.
+#include "palladion/gpu/trace.h"
+
+#include "differential.h"
+
+namespace palladion::gpu::battery {
+namespace {
+
+void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint32_t seeds) {
+    DeviceOptions opts;
+    opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
+    auto t = trace::TraceDevice::create(cls, opts);
+    Device& d = t->device();
+    GenPipelines P(d);
+    uint64_t passes = 0, kinds[5] = {};
+    for (uint32_t seed = firstSeed; seed < firstSeed + seeds; ++seed) {
+        const GenGraph G = generate(seed, o);
+        ASSERT_EQ(validate(G.g), "") << "seed " << seed;
+        passes += G.g.passes.size();
+        for (const Op& op : G.ops) ++kinds[op.kind];
+        auto f = testkit::admit(d, G.g);
+        ASSERT_TRUE(f) << "seed " << seed;
+        writeStreamArgs(G, *f);
+        auto r = d.record(f, G.g);
+        ASSERT_EQ(r->state(), RecordingState::Recording) << "seed " << seed << ": " << r->refusal();
+        for (uint32_t l = 0; l < G.g.lists.size(); ++l) {
+            List* list = r->list(l);
+            for (uint32_t p = G.g.lists[l].firstPass; p < G.g.lists[l].firstPass + G.g.lists[l].passCount; ++p)
+                ASSERT_TRUE(recordOp(G, P, *list, p)) << "seed " << seed << ", pass " << p << ": " << r->refusal();
+            ASSERT_TRUE(list->end()) << "seed " << seed << ": " << r->refusal();
+        }
+        for (uint32_t s = 0; s < G.g.segments.size(); ++s) {
+            const SegmentRef ref{r, s};
+            ASSERT_NE(d.submit({&ref, 1}), 0u) << "seed " << seed << ": " << r->refusal();
+        }
+        t->completeAll();
+        f->release();
+        ASSERT_EQ(d.errorCount(), 0u) << "seed " << seed;
+    }
+    // The vocabulary is exercised: every kind of pass appears.
+    EXPECT_GT(passes, uint64_t(seeds) * 4);
+    for (int k = 0; k < 5; ++k)
+        if (k != Op::Args || o.gpuArgs) EXPECT_GT(kinds[k], 0u) << "no op of kind " << k;
+}
+
+TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        GenOptions o;
+        o.vertexWrites = true;
+        recordsWhole(c, o, 1, 300);
+        // The negative controls' graphs (mutations_test.cpp): larger, and without GPU-written arguments on Apple GPUs.
+        GenOptions m;
+        m.width = 64, m.maxIters = 64, m.gpuArgs = c != DeviceClass::AppleTile;
+        recordsWhole(c, m, 1000, 64);
+    }
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

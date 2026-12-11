@@ -89,7 +89,7 @@ TEST(Memory, StreamScratchReadback) {
 TEST(PointerForms, EveryFormAgainstCpuValues) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
-    auto pointers = k.compute(shaders::basics(), "csPointers");
+    auto pointers = k.compute(shaders::forms(), "csPointers");
     ASSERT_TRUE(pointers);
     constexpr uint32_t n = 256, width = 16;
     // The texture: n texels in 16 rows, staged.
@@ -380,7 +380,7 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
 TEST(Bump, ExactDemandWithCarry) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
-    auto bump = k.compute(shaders::basics(), "csBump");
+    auto bump = k.compute(shaders::forms(), "csBump");
     ASSERT_TRUE(bump);
     constexpr uint32_t threads = 8192, capacity = 6000;
     uint64_t demand = 0;

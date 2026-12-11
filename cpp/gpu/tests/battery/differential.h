@@ -41,6 +41,8 @@ struct GenPipelines {
 };
 
 bool recordOp(const GenGraph&, const GenPipelines&, List&, uint32_t pass);
+// The CPU's indirect arguments for the graph's Stream slot, into its frame (before the graph is recorded).
+void writeStreamArgs(const GenGraph&, Frame&);
 
 struct PackOptions {
     bool threads = false;

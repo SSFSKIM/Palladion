@@ -59,7 +59,7 @@ struct DeviceFacts {
     std::string adapter, driver;  // with the backend, the fingerprint (what the render epoch hashes)
     uint32_t apiVersion = 0;      // Vulkan: VK_MAKE_API_VERSION(0, major, minor, patch); Metal: 4
     uint32_t vendorId = 0;        // Vulkan: VkPhysicalDeviceProperties::vendorID; 0 on Metal
-    bool appleGpu = false;        // Metal, or a Vulkan driver whose vendor id is Apple's
+    bool appleGpu = false;        // Metal, or a Vulkan driver on an Apple GPU (Apple's vendor id, or KosmicKrisp)
     uint32_t appleFamily = 0;     // 7 for Apple7, 8 for Apple8, ...; 0 where unknown
     bool requiredFeatures = false;  // Vulkan: every feature of the vulkan_core list
     Executor executor = Executor::Hardware;

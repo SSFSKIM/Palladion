@@ -658,7 +658,10 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     F.driver = std::string(driver.driverName) + " " + driver.driverInfo;
     F.apiVersion = props.apiVersion;
     F.vendorId = props.vendorID;
-    F.appleGpu = props.vendorID == kAppleVendorId;
+    // An Apple GPU underneath, where the hang rule binds: Apple's vendor id, or KosmicKrisp (Metal underneath) whatever
+    // vendor id it reports, or an adapter named as Apple's.
+    F.appleGpu = props.vendorID == kAppleVendorId || driver.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP ||
+                 std::strncmp(props.deviceName, "Apple", 5) == 0;
     F.requiredFeatures = all && mutableExt;
     F.executor = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? Executor::Cpu
                  : driver.driverID == VK_DRIVER_ID_MESA_KOSMICKRISP ? Executor::Translated
