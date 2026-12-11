@@ -122,5 +122,5 @@ fix = "Write the form the message names for the animation and the subject's kind
 
 [PLANE_LINES_END_IN_VIEW]
 severity = "error"
-summary = "A NumberPlane with no ranges is drawn with lines without end, and something in the scene needs its lines one by one, which are Manim's fixed lines and stop at Manim's box, and the scene has a camera call, so the two pictures can differ."
+summary = "A NumberPlane with no ranges runs on without end under the camera, but here a setting of the plane or something in the scene (the message names it) makes it draw as Manim's fixed lines, which have ends, and the scene has a camera call, so its lines can end inside the view."
 fix = "Give the plane x_range and y_range."

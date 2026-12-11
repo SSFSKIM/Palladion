@@ -565,12 +565,60 @@ def test_an_unplaced_plane_with_no_ranges_a_cause_and_a_camera_call_is_refused(c
         with pytest.raises(DiagnosticError, match="PLANE_LINES_END_IN_VIEW") as e:
             _camera_scene(p, camera).to_wire()
         msg = str(e.value)
-        assert ("NumberPlane: a plane with no ranges follows the camera's view with lines without end, and a clip on "
-                "the lines' stroke_opacity") in msg
-        assert ("draws it with Manim's fixed lines instead, which stop at x ±7.11 and y ±4, and the scene has a camera "
-                "call, so the two pictures can differ: give the plane x_range and y_range.") in msg
+        assert ("NumberPlane: a plane with no ranges runs on without end under the camera, but here it draws as "
+                "Manim's fixed lines (a clip on the lines' stroke_opacity") in msg
+        assert "so its lines can end inside the view: give the plane x_range and y_range." in msg
     p = NumberPlane(x_range=(-8, 8, 1), y_range=(-5, 5, 1))  # the remedy: give the plane x_range and y_range
     assert pld_ir_build(_camera_scene(p, camera)).returncode == 0
+
+
+# a cause seen at construction, for a plane with no ranges; and the remedy, as worded (the
+# ranges any; LogBase's an ascending range of its axis's logarithm, as Manim's takes it)
+STATIC_CAUSES = {
+    "faded_line_ratio=2": ({"faded_line_ratio": 2}, {}),
+    "its y axis's scaling is LogBase, not linear": ({"y_axis_config": {"scaling": LogBase()}},
+                                                     {"y_range": (0, 2, 1)}),
+    "an axis does not run along the plane's x or y direction": ({"x_axis_config": {"rotation": 0.3}}, {}),
+}
+
+
+@pytest.mark.parametrize("cause", list(STATIC_CAUSES))
+@pytest.mark.parametrize("camera", list(CAMERA))
+def test_a_cause_seen_at_construction_with_a_camera_call_is_refused(cause, camera, pld_ir_build) -> None:
+    """The same refusal for a plane that never held a lattice: unplaced, no ranges, a camera
+    call; the message names the cause, and the remedy, as worded, builds."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    kw, ranges = STATIC_CAUSES[cause]
+    p = NumberPlane(**kw)
+    assert p._no_lattice == cause
+    with pytest.raises(DiagnosticError, match="PLANE_LINES_END_IN_VIEW") as e:
+        _camera_scene(p, camera, cause=False).to_wire()
+    assert f"but here it draws as Manim's fixed lines ({cause}), which have ends" in str(e.value)
+    assert "so its lines can end inside the view: give the plane x_range and y_range." in str(e.value)
+    # the remedy: give the plane x_range and y_range
+    p = NumberPlane(**{"x_range": (-8, 8, 1), "y_range": (-5, 5, 1), **ranges, **kw})
+    assert pld_ir_build(_camera_scene(p, camera, cause=False)).returncode == 0
+
+
+@pytest.mark.parametrize("cause", list(STATIC_CAUSES))
+def test_a_cause_seen_at_construction_is_never_refused_placed_or_with_manims_lines(cause, pld_ir_build) -> None:
+    """Placed (moved by itself, or by an animation), or under `Scene(plane_lines="manim")`, or
+    with no camera call: it builds; and `NumberPlane(lines="manim")` builds under a camera."""
+    kw, _ = STATIC_CAUSES[cause]
+    camera = "the camera moves"
+    assert pld_ir_build(_camera_scene(NumberPlane(**kw).shift(0.5 * C.RIGHT), camera, cause=False)).returncode == 0
+    p = NumberPlane(**kw)
+    s = TL.Scene(fps=10)
+    s.add(p)
+    s.timeline = TL.Sequential(p.animate(run_time=1).shift(C.RIGHT), s.camera.frame.animate(run_time=1).scale(2))
+    assert pld_ir_build(s).returncode == 0
+    assert pld_ir_build(_camera_scene(NumberPlane(**kw), camera, cause=False, lines="manim")).returncode == 0
+    s = TL.Scene(fps=10)
+    s.add(NumberPlane(**kw))
+    s.timeline = TL.Wait(0.2)
+    assert pld_ir_build(s).returncode == 0
+    assert pld_ir_build(_camera_scene(NumberPlane(lines="manim"), camera, cause=False)).returncode == 0
 
 
 def test_an_unplaced_plane_with_a_cause_and_no_camera_call_draws_the_fixed_lines(pld_ir_build) -> None:
