@@ -139,6 +139,7 @@ import itertools
 import sys
 import types
 import weakref
+from collections.abc import MutableMapping, MutableSequence, MutableSet
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -1013,7 +1014,7 @@ class _Capture:
                                     **{k: self.value(x, label) for k, x in v.keywords.items()})
         elif isinstance(v, types.FunctionType) and _author(v):
             return self._function(v)
-        elif isinstance(v, (list, dict, set)) and _copyable(v):
+        elif isinstance(v, _MUTABLE) and _copyable(v):
             return self._container(v, label)
         elif type(v) is types.SimpleNamespace:
             out = _Stand(v, self, label)
@@ -1031,8 +1032,9 @@ class _Capture:
 
     def _container(self, v, label: str):
         """A copy of the author's container, of its own type (a `defaultdict` keeps its
-        factory), holding what the trace reads in place of what it holds."""
-        if isinstance(v, dict):
+        factory, a `deque` its bound), holding what the trace reads in place of what it
+        holds."""
+        if isinstance(v, MutableMapping):
             out = copy.copy(v)
             out.clear()
             self.made[id(v)] = (v, out)
@@ -1041,13 +1043,13 @@ class _Capture:
                                    lambda out=out, k=k: out.get(k, _GONE))
             self.places.append((("keys", id(v)), label, tuple(v), lambda out=out: tuple(out), tuple(v)))
             return out
-        if isinstance(v, set):
+        if isinstance(v, MutableSet):
             out = copy.copy(v)
             self.made[id(v)] = (v, out)
             self.places.append((("set", id(v)), label, frozenset(v), lambda out=out: frozenset(out), frozenset(v)))
             return out
         out = copy.copy(v)
-        del out[:]
+        out.clear()
         self.made[id(v)] = (v, out)
         for i, x in enumerate(v):
             out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]"),
@@ -1124,9 +1126,12 @@ class _Places(list):
         super().append((*item, self.capture.current))
 
 
+_MUTABLE = (MutableMapping, MutableSequence, MutableSet)
+
+
 def _copyable(v) -> bool:
-    """A container the trace can copy as its own type: Python's, or a subclass whose
-    `copy.copy` keeps its type (`defaultdict`, `OrderedDict`, `Counter`)."""
+    """A mutable container the trace can copy as its own type: Python's, or a library's
+    whose `copy.copy` keeps its type (`defaultdict`, `OrderedDict`, `Counter`, `deque`)."""
     if type(v) in (list, dict, set):
         return True
     try:

@@ -13,7 +13,7 @@ V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from types import SimpleNamespace
 
 import numpy as np
@@ -146,12 +146,18 @@ def test_writers_of_one_property_not_one_after_the_other_are_refused(emitting):
     scene(a, b, lab, timeline=Sequential(Wait(1))).to_wire()
 
 
-def test_a_handle_reached_through_a_librarys_object_is_refused_and_the_remedy_builds(emitting):
-    from collections import deque
+class _Held:  # a library's object: what it holds is not rebound
+    pass
 
+
+_Held.__module__ = "numpy"
+
+
+def test_a_handle_reached_through_a_librarys_object_is_refused_and_the_remedy_builds(emitting):
     d, e = dot("d"), dot("e")
-    held = deque([e])
-    d.add_updater(lambda m, dt: held[0].shift(C.RIGHT * dt))
+    held = _Held()
+    held.e = e
+    d.add_updater(lambda m, dt: held.e.shift(C.RIGHT * dt))
     with pytest.raises(UpdaterRefused, match=r"^the updater at test_updater_emit\.py:\d+ changes Dot\['e'\]'s "
                                              r"points through a name the emitter does not follow .* Give the "
                                              r"updater the handle of Dot\['e'\] through a closure\.$"):
@@ -380,20 +386,35 @@ def _number_in_a_defaultdict(d):
     return step
 
 
-KEPT = [_number_on_the_handle, _number_on_a_bound_self, _number_in_a_namespace, _number_in_a_defaultdict]
+def _number_in_a_deque(d):
+    held = deque([0.0], maxlen=4)
+    d.held = held
+
+    def step(m, dt):
+        held[0] += 4.0 * dt
+        m.set_x(held[0])
+
+    return step
+
+
+KEPT = [_number_on_the_handle, _number_on_a_bound_self, _number_in_a_namespace, _number_in_a_defaultdict,
+        _number_in_a_deque]
+
+
+def _kept(d):
+    held = d.__dict__.get("held")
+    return d.__dict__.get("t"), (dict(vars(held)) if isinstance(held, SimpleNamespace) else
+                                 list(held) if isinstance(held, deque) else dict(held or {}))
 
 
 @pytest.mark.parametrize("keep", KEPT, ids=lambda f: f.__name__[1:])
 def test_a_number_kept_on_the_handle_or_a_librarys_object_steps_and_is_left_as_it_was(keep, emitting, steps):
     d = dot("d")
     d.add_updater(keep(d))
-    before = (d.__dict__.get("t"), vars(d.held) if isinstance(d.__dict__.get("held"), SimpleNamespace) else
-              dict(d.__dict__.get("held", {})))
+    before = _kept(d)
     scene(d, timeline=Sequential(Wait(1))).to_wire()
     assert len(on(steps, d.node)) == 1 and sum(s[1] == "value" for s in steps) == 1
-    after = (d.__dict__.get("t"), vars(d.held) if isinstance(d.__dict__.get("held"), SimpleNamespace) else
-             dict(d.__dict__.get("held", {})))
-    assert after == before and before[0] in (None, 0.0)
+    assert _kept(d) == before and before[0] in (None, 0.0)
 
 
 @pytest.mark.parametrize("keep", KEPT, ids=lambda f: f.__name__[1:])

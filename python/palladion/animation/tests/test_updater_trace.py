@@ -4,8 +4,6 @@ property of each node (binding: never per function, never by object identity).""
 
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 import pytest
 
@@ -48,10 +46,11 @@ def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object
     view (`m is d`), so their composition is Manim's and no path is told."""
     d = Dot()
     _scene(d)
-    seen = deque()  # a probe outside the trace's rebinding (a library's container)
+    seen = []
+    note = seen.append  # a probe outside the trace's rebinding (a builtin's bound method)
 
     def upd(m, dt):
-        seen.append(m is d)
+        note(m is d)
         d.shift(C.RIGHT * dt)
         m.shift(C.UP * dt)
 
@@ -105,10 +104,11 @@ def test_the_step_goes_to_a_parameter_named_dt_alone():
     a second parameter of another name keeps its default."""
     d = Dot()
     _scene(d)
-    got = deque()
-    trace(lambda m, k=7: got.append(k), d, dt=DT)
-    trace(lambda m, dt: got.append(dt), d, dt=DT)
-    assert list(got) == [7, DT]
+    got = []
+    put = got.append  # a probe outside the trace's rebinding
+    trace(lambda m, k=7: put(k), d, dt=DT)
+    trace(lambda m, dt: put(dt), d, dt=DT)
+    assert got == [7, DT]
 
 
 def test_a_bound_method_and_a_staticmethod_bind_their_first_parameter():
