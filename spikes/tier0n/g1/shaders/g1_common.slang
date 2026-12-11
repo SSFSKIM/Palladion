@@ -1,0 +1,71 @@
+// G1: production's strip builder (cpp/render/tier0/src/strips.cpp, coverage.cpp, cpp/curve/src/flatten.cpp) as
+// GPU kernels computing the same function. Shared declarations: the binding table (g1_layout.h), region access with
+// capacity checks, and production's small float helpers, each written as production writes it (no contraction:
+// spv_tool.py decorates every float op NoContraction; division and sqrt through exact.slang).
+#pragma once
+#include "g1_layout.h"
+#include "exact.slang"
+
+[[vk::binding(G1_B_CONST, 0)]] RWStructuredBuffer<uint> gConst;
+[[vk::binding(G1_B_DRAWS, 0)]] RWStructuredBuffer<uint> gDraws;
+[[vk::binding(G1_B_PATHS, 0)]] RWStructuredBuffer<uint> gPaths;
+[[vk::binding(G1_B_VERBS, 0)]] RWStructuredBuffer<uint> gVerbs;
+[[vk::binding(G1_B_POINTS, 0)]] RWStructuredBuffer<uint> gPoints;
+[[vk::binding(G1_B_WORK, 0)]] RWStructuredBuffer<uint> gWork;
+[[vk::binding(G1_B_PAINTS, 0)]] RWStructuredBuffer<uint> gPaints;
+[[vk::binding(G1_B_DATA, 0)]] RWStructuredBuffer<uint> gData;
+[[vk::binding(G1_B_TILES, 0)]] RWStructuredBuffer<uint> gTiles;
+[[vk::binding(G1_B_CMDS, 0)]] RWStructuredBuffer<uint> gCmds;
+[[vk::binding(G1_B_LISTS, 0)]] RWStructuredBuffer<uint> gLists;
+[[vk::binding(G1_B_CTR, 0)]] RWStructuredBuffer<uint> gCtr;
+
+struct Push { uint a, b, c, d, e, f, g, h; };
+[[vk::push_constant]] ConstantBuffer<Push> pc;
+
+uint cU(uint i) { return gConst[i]; }
+float cF(uint i) { return asfloat(gConst[i]); }
+uint regOff(uint r) { return gConst[C_REG + 2u * r]; }
+uint regCap(uint r) { return gConst[C_REG + 2u * r + 1u]; }
+
+void overflow(uint slot, uint needed) {
+  InterlockedOr(gCtr[K_ERROR], E_OVERFLOW);
+  InterlockedMax(gCtr[K_OVER + slot], needed);
+}
+void error(uint e) { InterlockedOr(gCtr[K_ERROR], e); }
+
+// region word i (capacity-checked: a write beyond records the need, a read beyond returns 0)
+uint wget(uint r, uint i) { return i < regCap(r) ? gWork[regOff(r) + i] : 0u; }
+void wput(uint r, uint i, uint v) {
+  if (i < regCap(r)) gWork[regOff(r) + i] = v;
+  else overflow(r, i + 1u);
+}
+float wgetf(uint r, uint i) { return asfloat(wget(r, i)); }
+void wputf(uint r, uint i, float v) { wput(r, i, asuint(v)); }
+double wgetd(uint r, uint i) { return asdouble(wget(r, i), wget(r, i + 1u)); }
+void wputd(uint r, uint i, double v) {
+  uint lo, hi;
+  asuint(v, lo, hi);
+  wput(r, i, lo);
+  wput(r, i + 1u, hi);
+}
+bool wfits(uint r, uint i) { return i < regCap(r); }
+
+// production's floor_clamped: floor(v) clamped to [lo, hi], defined for any float
+int floor_clamped(float v, int lo, int hi) {
+  if (!(v >= float(lo))) return lo;
+  if (!(v <= float(hi))) return hi;
+  return int(floor(v));
+}
+float fminp(float a, float b) { return (b < a) ? b : a; }  // std::min(a, b)
+float fmaxp(float a, float b) { return (a < b) ? b : a; }  // std::max(a, b)
+double dminp(double a, double b) { return (b < a) ? b : a; }
+double dmaxp(double a, double b) { return (a < b) ? b : a; }
+
+// curve::Affine::apply: {a x + c y + e, b x + d y + f}
+float2 affine_apply(float m[6], float2 p) { return float2((m[0] * p.x + m[2] * p.y) + m[4], (m[1] * p.x + m[3] * p.y) + m[5]); }
+// the anchor form: the subtraction first, in float32 (exact for a = 0: p - 0 is p, signed zeros included)
+float2 anchored_apply(float m[6], float2 an, float2 p) { return affine_apply(m, float2(p.x - an.x, p.y - an.y)); }
+
+static const uint kOpFill = 1u, kOpMask = 2u, kOpAlpha = 3u;
+static const uint kPaintOpaque = 256u;
+static const float kViewPad = 1.0;
