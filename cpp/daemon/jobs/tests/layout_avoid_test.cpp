@@ -2266,7 +2266,7 @@ TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
   EXPECT_EQ(m, "Flex[row] (node 2, scene.py:12): its layout lengths read the scale of Group[view] (node 1, "
                "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera: make the "
                "container's gaps, padding, width and height, its item's basis, width and height, and its layout "
-               "poses' rate and sets read nothing outside the camera's view group");
+               "poses' rate and sets read only nodes strictly below the camera's view group, not the group itself");
   c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
   ir::Diagnostics ok;
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
@@ -2406,8 +2406,8 @@ TEST(ViewGroupLayout, AReadOfAHolderAlreadyReachedAsAnAncestorIsRefused) {
 }
 
 // The container's remedy says what the rule checks, keyed to its side. Under the group a gap that
-// reads a constant tracker beside the group is refused ("read nothing outside the camera's view
-// group"): a gap that reads nothing, the remedy as worded, builds. Outside the group a gap that
+// reads a constant tracker beside the group is refused ("read only nodes strictly below the camera's
+// view group, not the group itself"): a gap that reads nothing, the remedy as worded, builds. Outside the group a gap that
 // reads the group's scale is refused ("read neither the camera's view group nor a node that holds
 // it"): a constant gap builds. Stage-only, as validation refuses any read in a layout length today;
 // and the stage itself evaluates a layout length with no read (a bake does not evaluate reads yet,
@@ -2431,8 +2431,8 @@ TEST(ViewGroupLayout, TheContainersRemedyNamesWhatItsSideMayRead) {
     EXPECT_EQ(said[0], "Flex[row] (node 3, scene.py:13): its layout lengths read the value of Tracker[t] (node 2, "
                        "scene.py:12), which lies outside the camera's view group Group[view] (node 1, scene.py:11), so "
                        "the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
-                       "height, its item's basis, width and height, and its layout poses' rate and sets read nothing "
-                       "outside the camera's view group");
+                       "height, its item's basis, width and height, and its layout poses' rate and sets read only "
+                       "nodes strictly below the camera's view group, not the group itself");
     c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});  // reads nothing
     ir::Diagnostics ok;
     EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
@@ -2451,6 +2451,46 @@ TEST(ViewGroupLayout, TheContainersRemedyNamesWhatItsSideMayRead) {
                      "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera: make the "
                      "container's gaps, padding, width and height, its item's basis, width and height, and its layout "
                      "poses' rate and sets read neither the camera's view group nor a node that holds it");
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
+  ir::Diagnostics ok;
+  EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
+}
+
+// Under the group the container's remedy excludes the group itself: a gap that reads the group's own
+// scale is refused, saying so. The remedy as worded: a gap that reads a tracker strictly below the
+// group passes the camera's rule (the stage then refuses the read itself, LayoutReads, as it
+// evaluates no read yet), and a gap that reads nothing builds. Stage-only, as validation refuses any
+// read in a layout length today.
+TEST(ViewGroupLayout, AGapThatReadsTheGroupItselfIsRefused) {
+  Camera c;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t t = c.keyed(c.p.add(std::move(k), c.g, "Tracker"), "t");
+  c.p.base(t, P::Value, et::constant({0.5, 0}));
+  const std::uint32_t row = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "row");
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap =
+      et::expr({(read(c.p, c.g, S::ReadChannel::Property, 0, P::Scale) * 0.25).id});
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "a");
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "b");
+  ir::Diagnostics d;
+  EXPECT_FALSE(layout_only(c.p, d));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_EQ(said[0], "Flex[row] (node 3, scene.py:13): its layout lengths read the scale of Group[view] (node 1, "
+                     "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera: make the "
+                     "container's gaps, padding, width and height, its item's basis, width and height, and its layout "
+                     "poses' rate and sets read only nodes strictly below the camera's view group, not the group "
+                     "itself");
+  // A node strictly below the group: not the camera's refusal.
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap =
+      et::expr({read(c.p, t, S::ReadChannel::Property, 0, P::Value).id});
+  ir::Diagnostics below;
+  EXPECT_FALSE(layout_only(c.p, below));
+  const auto reads = messages_of(below, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(reads.size(), 1u) << et::messages(below);
+  EXPECT_FALSE(has(reads[0], "could follow the camera")) << reads[0];
+  EXPECT_TRUE(has(reads[0], "the layout does not evaluate a read of another node yet")) << reads[0];
+  // Nothing read: it builds.
   c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
   ir::Diagnostics ok;
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
