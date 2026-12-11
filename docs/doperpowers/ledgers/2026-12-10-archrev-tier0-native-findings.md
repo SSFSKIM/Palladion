@@ -423,3 +423,27 @@ layer targets, clips, filters and gradients, against the same scene flattened:
   (not traced).
 - Not built: the wide-tile cache; a resolve that splits wide tiles on the GPU (C0+'s option e,
   which S1's resolve suggests is worth having); paint-index widening.
+
+## 11. Lifting byte identity (round of 2026-12-11, in progress)
+
+The owner asked whether holding the GPU builder to byte identity with the CPU is what makes it slow. For this round
+identity with production's bytes, and between builders, is not required; a ranked candidate meets the visual
+properties (bleed 0, FD15, `b_s` as exact point tests, nonzero and even-odd, the anchor rule), same-machine identity
+from run to run over order, threads and batch, and writes every pixel every frame; the builder becomes part of the
+render preset. G2, a GPU-shaped Tier 0 (FXP's edge rule on both backends, order-free binning with integer sums,
+coverage computed inside the resolve, final colour written directly, keyed tile reuse), is being built; the judge
+that replaces byte equality is built (`notes/judge.md`: FD15 through `judge_fixtures.py`, the difference from
+production's CPU mirror as a distribution, identity hashes, bleed, the Z-* band).
+
+**What the freedom buys a CPU builder: nothing worth having** [untimed; one thread; palladion-cpu for W-illus-flat
+and S-60k, the MacBook's CPU for W-math]:
+
+| | production | FXP, float32 or binary64 setup | C0+ |
+|---|---|---|---|
+| W-illus-flat 1080p / 4K | 146 / 244 core-ms a frame | 185 / 309 (1.26-1.27x) | 120 / 203 (0.82-0.83x) |
+| S-60k 1080p | 382 | 474-480 (1.24-1.26x) | 300 (0.79x) |
+| W-math 1080p / 4K | 1.73 / 2.88 | 1.19-1.25x | 0.91-0.96x |
+
+FXP's float32 and binary64 setups cost the same, so the binary64 that identity pins is free on a CPU core; FXP's snap
+pass and int64 side test cost 19-27% more. The CPU path keeps production's rule through C0+; FxpBuilder stays as the
+CPU oracle for GPU output under FXP's rule.
