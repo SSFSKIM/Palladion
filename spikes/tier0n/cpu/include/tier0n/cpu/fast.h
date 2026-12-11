@@ -15,6 +15,7 @@
 //     caller's region laid out as GpuResolve packs one step (UploadSink: mapped GPU memory).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -48,6 +49,8 @@ class FastBuilder {
   // Wall ms of the last build's phases: prepare, items (flatten + bucket), lists, rows, write.
   const std::map<std::string, double>& stage_ms() const;
   const UploadLayout& layout() const;
+  // Runs f(i, thread) for i in [0, n) on the builder's pool.
+  void parallel(int n, const std::function<void(int, int)>& f);
 
  private:
   struct Impl;

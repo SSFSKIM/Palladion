@@ -15,3 +15,9 @@ set_target_properties(tier0n-cpu-bench-prof PROPERTIES RUNTIME_OUTPUT_DIRECTORY 
 add_executable(tier0n-cpu-frames tools/frames.cpp)
 target_link_libraries(tier0n-cpu-frames PRIVATE tier0n_cpu pld_perf_pdl)
 set_target_properties(tier0n-cpu-frames PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Upload variants on Vulkan (raw Vulkan around production's resolve SPIR-V; run on the L4).
+if(NOT APPLE)
+  add_executable(tier0n-cpu-upload tools/upload_vk.cpp)
+  target_link_libraries(tier0n-cpu-upload PRIVATE tier0n_cpu pld_perf_pdl pld_render_tier0_gpu pld_tier0_shaders Vulkan::Vulkan)
+  set_target_properties(tier0n-cpu-upload PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()

@@ -893,5 +893,6 @@ void FastBuilder::build(const DisplayList& list, const Config& config, StripBuff
 }
 const std::map<std::string, double>& FastBuilder::stage_ms() const { return impl_->stage; }
 const UploadLayout& FastBuilder::layout() const { return impl_->lay; }
+void FastBuilder::parallel(int n, const std::function<void(int, int)>& f) { impl_->pool.run(n, f); }
 
 }  // namespace tier0n::cpu

@@ -94,7 +94,8 @@ int cmd_classes(int argc, char** argv) {
   auto run = [&](const char* cls, const perf::pdl::File& f, std::vector<uint32_t> frames) {
     std::map<std::string, std::vector<double>> m;
     std::map<int, int> got;
-    StripBuffer out, ref;
+    StripBuffer ref;
+    rb.paths().bind(f.paths);  // the scene's resident paths: hashed once, not per frame
     // the class's first frame primes the cache (a geometry build), as a scene's first frame does
     std::vector<double> total;
     bool first = true;
@@ -102,7 +103,8 @@ int cmd_classes(int argc, char** argv) {
       DisplayList dl = perf::pdl::frame(f, fr, scale);
       Config cfg{};
       double t0 = now_ms();
-      ReusingBuilder::Class c = rb.build(dl, cfg, out, content);
+      ReusingBuilder::Class c;
+      const StripBuffer& out = rb.build(dl, cfg, &c, content);
       double t = now_ms() - t0;
       if (first && !trace) {
         first = false;
