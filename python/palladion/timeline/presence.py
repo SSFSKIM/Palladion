@@ -266,13 +266,13 @@ class PresenceMixin:
                 n = n.parent
             return n, n if n is not src[0] else band_of.get(id(n), (None, None))[1]
 
-        def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+        def introduce(h, item: Item, iv, which: str, order: int, source=None, force_top: bool = False) -> None:
             slot, band = slot_of(source, item)
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
                         place(top, slot, item, iv, which, order)
-                    elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
+                    elif force_top or not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
                         place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
                 for n in _subtree(top):  # introducing a node introduces what it owns
@@ -345,6 +345,56 @@ class PresenceMixin:
                             while top.parent is not None and top.parent is not self.core.root:
                                 top = top.parent
                             frames_of.setdefault(id(top), []).append((kind, self.item_of[id(iv)], edge, order))
+        # Manim's adds at a play's start (`Scene.add_mobjects_from_animations`, and an
+        # introducer's `_setup_scene` add), read from the scene-list model: each added
+        # mobject's family comes to the top in its order, what was off screen coming on.
+        # A play's adds run before the first item under it starts (`pre`); an introducer's
+        # set-up add after the item's own introductions (`post`, a bring to front).
+        pre: dict[int, list] = {}
+        post: dict[int, list] = {}
+        first: dict[int, tuple] = {}  # id(item or an ancestor) -> (start order, entry index) of its first entry
+        for k, (item, start_iv, end_iv, start_order, end_order) in enumerate(self.presence_items):
+            x = item
+            while x is not None:
+                if id(x) not in first or start_order < first[id(x)][0]:
+                    first[id(x)] = (start_order, k)
+                pl = self.places.get(id(x))
+                x = pl.parent if pl is not None else None
+        for sdk_item, phase, handles, play_items in self._manim_adds():
+            if id(sdk_item) not in first or id(sdk_item) not in self.intervals:
+                continue
+            iv = self.intervals[id(sdk_item)]
+            if phase == "play":
+                o0, k = min(first[id(i)] for i in play_items if id(i) in first)
+                seq = len(pre.setdefault(k, []))
+                order = o0 - 0.5 + seq * 1e-4
+                pre[k].append((sdk_item, iv, order, handles))
+            else:
+                o0, k = first[id(sdk_item)]
+                if self.presence_items[k][0] is not sdk_item:
+                    continue  # a group's own set-up add: not ported in the prototype
+                order = o0
+                post.setdefault(k, []).append((sdk_item, iv, order, handles))
+                continue
+            for h, was_on in handles:
+                n = h.node
+                if n.parent is None or n.parent is self.core.root:
+                    changes_of.setdefault(id(n), []).append(("in", self.item_of[id(iv)], "start", order))
+
+        def readd(sdk_item, iv, order, handles, setup: bool) -> None:
+            for h, was_on in handles:
+                n = h.node
+                top_level = n.parent is None or n.parent is self.core.root
+                if setup:  # an introducer's own: its introduction placed what was off; bring the rest in order
+                    if top_level:
+                        place_again(n, "top", sdk_item, iv, "start", order)
+                    continue
+                if was_on:
+                    if top_level:
+                        place(n, "top", sdk_item, iv, "start", order)
+                    continue
+                introduce(h, sdk_item, iv, "start", order, force_top=True)
+
         verdicts: dict[int, dict] = {}
 
         def on_screen(top: Node, key: tuple) -> bool:
@@ -370,7 +420,9 @@ class PresenceMixin:
             return False
 
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
-        for item, start_iv, end_iv, start_order, end_order in self.presence_items:
+        for k_entry, (item, start_iv, end_iv, start_order, end_order) in enumerate(self.presence_items):
+            for args in pre.get(k_entry, ()):
+                readd(*args, setup=False)
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
                 src = family_nodes([source], type(item).__name__)
@@ -398,6 +450,8 @@ class PresenceMixin:
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
                 introduce(h, item, start_iv, "start", start_order)
+            for args in post.get(k_entry, ()):
+                readd(*args, setup=True)
             for h, source in of(item, "introduces_at_end"):
                 group = self.item_of.get(id(end_iv))
                 if end_iv is not self.intervals.get(id(item)) and group is not None:  # a cleanup deferred
@@ -463,6 +517,86 @@ class PresenceMixin:
         self.paint_order(slots, after)
         self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _manim_adds(self) -> list:
+        """What Manim's play adds to the scene list at each play's start, from the scene-list
+        model (`scenelist.py`) played over the timeline: `(SDK item, "play" | "setup",
+        [(handle with a node, whether the scene held it then)], the play's items)`, a
+        play's `add_mobjects_from_animations` (phase "play") and an introducer's
+        `_setup_scene` add (phase "setup"), each mobject's family in Manim's order (a
+        node reached twice at its last place). Where the model stops, what follows is
+        not read."""
+        from . import scenelist as SL
+        from .animation import played
+        from .owners import _members_now
+
+        root = self.root_item
+        if root is None:
+            return []
+        plays = SL.from_timeline(root, self.core.frame)
+        if plays is None:
+            return []
+        manim = self.s._manim
+        members = lambda h: tuple(manim.of(h)) if id(h) in manim.members else _members_now(h)  # noqa: E731
+        out: list = []
+
+        def flat(sl, m, curr) -> list:
+            got: list = []
+
+            def walk(x):
+                if isinstance(x, SL.Made):
+                    for y in sl.submobjects(x):
+                        walk(y)
+                    return
+                if getattr(x, "node", None) is not None:
+                    got.append((x, id(x) in curr))
+                if not x._owns_members():
+                    for y in sl.submobjects(x):
+                        walk(y)
+            walk(m)
+            seen, kept = set(), []
+            for h, on in reversed(got):
+                if id(h.node) not in seen:
+                    seen.add(id(h.node))
+                    kept.append((h, on))
+            return kept[::-1]
+
+        class Recording(SL.SceneList):
+            in_play = False
+
+            def add_mobjects_from_animations(self, animations) -> None:
+                curr = self.get_mobject_family_members()
+                items = tuple(played(a.item) for a in animations if a.item is not None)
+                for animation in animations:
+                    if animation.is_introducer():
+                        continue
+                    mob = animation.mobject
+                    if mob is not None and id(mob) not in curr:
+                        if animation.item is not None:
+                            out.append((played(animation.item), "play", flat(self, mob, curr), items))
+                        self._doing = (animation, "start")
+                        self.in_play = True
+                        try:
+                            self.add(mob)
+                        finally:
+                            self.in_play = False
+                        curr |= self.family(mob)
+
+            def add(self, *mobjects):
+                doing = getattr(self, "_doing", None)
+                if not self.in_play and doing is not None and doing[0] is not None \
+                        and getattr(doing[0], "item", None) is not None and doing[1] == "start":
+                    curr = self.get_mobject_family_members()
+                    for m in mobjects:
+                        out.append((played(doing[0].item), "setup", flat(self, m, curr), ()))
+                return super().add(*mobjects)
+
+        sl = Recording(list(manim.mobjects), list(manim.foreground), members=members)
+        try:
+            SL.run(sl, plays, fps=float(self.s.frame_rate), check_order=False)
+        except (SL.ManimRaises, SL.Unmodelled):
+            pass
+        return out
 
     def _band(self, band_of: dict) -> None:
         """A node in an owner's slot (`slot_of`) paints in that owner's band: its

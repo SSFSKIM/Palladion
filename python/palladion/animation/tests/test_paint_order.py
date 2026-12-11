@@ -269,3 +269,13 @@ def test_a_group_brings_its_members_subjects_to_the_top_in_member_order(pld_ir, 
     s = scene_of(h["c"], h["a"])
     s.timeline = Sequential(AnimationGroup(Indicate(h["a"]), Indicate(h["c"])))
     check(pld_ir, s, tmp_path, [(0, 30, ["a", "c"])])
+
+
+# -- V3 re-add probe (scratch, never pushed): Manim's play adds a non-introducer's mobject ----
+
+def test_readd_an_indicated_mobject_faded_out_comes_back_on_top(pld_ir, tmp_path) -> None:
+    """Pinned Manim: s.add(x, y); FadeOut(x); Indicate(x) draws x again above y."""
+    h = keyed(x=Square, y=Triangle)
+    s = scene_of(h["x"], h["y"])
+    s.timeline = Sequential(FadeOut(h["x"]), Indicate(h["x"]))
+    check(pld_ir, s, tmp_path, [(0, 28, ["x", "y"]), (29, 29, ["y"]), (30, 60, ["y", "x"])])
