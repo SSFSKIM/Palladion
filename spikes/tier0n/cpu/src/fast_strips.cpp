@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <mutex>
 #include <string>
 
 #include "coverage.h"
@@ -19,6 +20,31 @@
 namespace tier0n::cpu {
 using namespace palladion::render::tier0;
 namespace curve = palladion::curve;
+
+#ifdef TIER0N_FAST_PROF
+// Cycle counters per thread for the rows phase (a profiling build only).
+enum ProfSlot { kPPieces, kPStamps, kPSweepPrep, kPSort, kPMask, kPMaskT, kPAlpha, kPExact, kPGap, kPEmit, kPEntries, kPSlots };
+const char* const kProfNames[kPSlots] = {"pieces", "stamps", "sweep_prep", "sort", "mask", "mask_t", "alpha", "exact", "gap", "emit", "entries"};
+thread_local uint64_t tl_prof[kPSlots];
+inline uint64_t ticks() {
+#if defined(__x86_64__)
+  return __rdtsc();
+#else
+  uint64_t v;
+  asm volatile("mrs %0, cntvct_el0" : "=r"(v));
+  return v;
+#endif
+}
+struct ProfScope {
+  int slot;
+  uint64_t t;
+  explicit ProfScope(int s) : slot(s), t(ticks()) {}
+  ~ProfScope() { tl_prof[slot] += ticks() - t; }
+};
+#define PROF(slot) ProfScope prof_scope_##slot(slot)
+#else
+#define PROF(slot)
+#endif
 
 namespace {
 
@@ -332,16 +358,22 @@ struct FastBuilder::Impl {
     s.pt.clear();
     s.spans.clear();
     const int thi = WA / 4 - 1;
-    for (int i = pb; i < pe; ++i) {
-      const Piece& p = s.pieces[size_t(i)];
-      if (p.j0 >= WA) continue;
-      if (p.dir) s.deltas.push_back({p.j1 + 1, p.r, p.dir, p.k0, p.k1, p.k40, p.k41, p.lb - p.la});
-      int a = std::max(p.j0 >> 2, 0), b = std::min(p.j1 >> 2, thi);
-      for (int t = a; t <= b; ++t) s.pt.push_back({t, i});
+    {
+      PROF(kPSweepPrep);
+      for (int i = pb; i < pe; ++i) {
+        const Piece& p = s.pieces[size_t(i)];
+        if (p.j0 >= WA) continue;
+        if (p.dir) s.deltas.push_back({p.j1 + 1, p.r, p.dir, p.k0, p.k1, p.k40, p.k41, p.lb - p.la});
+        int a = std::max(p.j0 >> 2, 0), b = std::min(p.j1 >> 2, thi);
+        for (int t = a; t <= b; ++t) s.pt.push_back({t, i});
+      }
     }
     // differs: allocation-free stable sorts (see stable_sort_small)
-    stable_sort_small(s.deltas, s.deltas_tmp, s.cnt, [](const Delta& d) { return d.col; });
-    stable_sort_small(s.pt, s.pt_tmp, s.cnt, [](const std::pair<int, int>& q) { return q.first; });
+    {
+      PROF(kPSort);
+      stable_sort_small(s.deltas, s.deltas_tmp, s.cnt, [](const Delta& d) { return d.col; });
+      stable_sort_small(s.pt, s.pt_tmp, s.cnt, [](const std::pair<int, int>& q) { return q.first; });
+    }
     Winding<P> Wm[4], W4[4];
     float Wa[4] = {0, 0, 0, 0};
     size_t di = 0;
@@ -385,14 +417,22 @@ struct FastBuilder::Impl {
       size_t te = ti;
       while (te < s.pt.size() && s.pt[te].first == tile) ++te;
       int xt = tile * 4;
-      apply_deltas(cur);
-      if (xt > cur && gap_filled()) {
-        push_span(cur, xt, kOpFill, 0);
-        C.fill_px += uint64_t(4 * (xt - cur));
+      {
+        PROF(kPGap);
+        apply_deltas(cur);
+        if (xt > cur && gap_filled()) {
+          push_span(cur, xt, kOpFill, 0);
+          C.fill_px += uint64_t(4 * (xt - cur));
+        }
       }
-      bool tmask = cfg.mode == Mode::Mask64 ||
-                   (cfg.mode == Mode::Hybrid64 && (s.counts[size_t(tile)] >= 2 || !analytic_exact(it, ti, te, xt, y0, s)));
+      bool tmask;
+      {
+        PROF(kPExact);
+        tmask = cfg.mode == Mode::Mask64 ||
+                (cfg.mode == Mode::Hybrid64 && (s.counts[size_t(tile)] >= 2 || !analytic_exact(it, ti, te, xt, y0, s)));
+      }
       if (tmask) {
+        PROF(kPMask);
         Winding<P> acc[4][4];
         for (int jj = 0; jj < 4; ++jj) {
           apply_deltas(xt + jj);
@@ -401,11 +441,17 @@ struct FastBuilder::Impl {
         for (size_t q = ti; q < te; ++q) {
           const Piece& p = s.pieces[size_t(s.pt[q].second)];
           if (p.k0 >= p.k1) continue;
+#ifdef TIER0N_FAST_PROF
+          uint64_t tt0 = ticks();
+#endif
           if (p.near)
             near_t(s.t, pat.sx, pat.sy, p.x0f, p.la, p.slopef);  // differs: eight lanes where AVX2 is present
           else
             for (int k = 0; k < kSamples; ++k)
               s.t[k] = float(p.x0 + (double(pat.sy[k]) - double(p.la)) * p.slope) - pat.sx[k];
+#ifdef TIER0N_FAST_PROF
+          tl_prof[kPMaskT] += ticks() - tt0;
+#endif
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
           for (int j = ja; j <= jb; ++j) acc[p.r][j - xt].add(detail::lt_bits(s.t, float(j)) & rm, p.dir);
@@ -436,6 +482,7 @@ struct FastBuilder::Impl {
           if (cfg.mode == Mode::Hybrid64 && s.counts[size_t(tile)] < 2) C.self_mask_px += 16;
         }
       } else {
+        PROF(kPAlpha);
         float acc[4][4];
         Winding<P> acc4[4][4];
         for (int jj = 0; jj < 4; ++jj) {
@@ -537,8 +584,12 @@ struct FastBuilder::Impl {
     s.ranges.clear();
     for (int i : list) {
       int b = int(s.pieces.size());
-      make_pieces(items[size_t(i)], R, s);
+      {
+        PROF(kPPieces);
+        make_pieces(items[size_t(i)], R, s);
+      }
       s.ranges.push_back({b, int(s.pieces.size())});
+      PROF(kPStamps);
       // differs: production collects the item's tiles, sorts and dedupes them; a stamp per tile counts
       // each tile once per item, the same counts
       if (++s.gen == 0) {
@@ -563,8 +614,10 @@ struct FastBuilder::Impl {
       for (int i = pb; i < pe; ++i) edges[s.pieces[size_t(i)].r] += s.pieces[size_t(i)].dir != 0;
       if (*std::max_element(edges, edges + 4) < 16) sweep<4>(it, pb, pe, 4 * R, s, ro, C);
       else sweep<32>(it, pb, pe, 4 * R, s, ro, C);
+      PROF(kPEmit);
       emit_spans(s, it.paint);
     }
+    PROF(kPEntries);
     const int t4_per_wt = ww / 4;
     uint64_t complex4 = 0;
     if (cfg.mode != Mode::Analytic)
@@ -786,6 +839,19 @@ struct FastBuilder::Impl {
     st.assemble_ms = t5 - t4;
     st.total_ms = t5 - t0;
     stage = {{"prepare", t1 - t0}, {"items", t2 - t1}, {"lists", t3 - t2}, {"rows", t4 - t3}, {"write", t5 - t4}};
+#ifdef TIER0N_FAST_PROF
+    // cycles summed over threads, in millions
+    std::vector<uint64_t> sum(kPSlots, 0);
+    std::mutex m;
+    pool.run(pool.size(), [&](int, int) {
+      std::lock_guard<std::mutex> l(m);
+      for (int k = 0; k < kPSlots; ++k) {
+        sum[size_t(k)] += tl_prof[k];
+        tl_prof[k] = 0;
+      }
+    });
+    for (int k = 0; k < kPSlots; ++k) stage[std::string("Mcyc_") + kProfNames[k]] = double(sum[size_t(k)]) * 1e-6;
+#endif
   }
 };
 

@@ -5,3 +5,10 @@ pld_library(tier0n_cpu SOURCES src/coverage.cpp src/prof_strips.cpp src/fast_str
 add_executable(tier0n-cpu-bench tools/bench.cpp)
 target_link_libraries(tier0n-cpu-bench PRIVATE tier0n_cpu pld_perf_pdl)
 set_target_properties(tier0n-cpu-bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# The same builder with cycle counters in the rows phase (profiling only).
+pld_library(tier0n_cpu_prof SOURCES src/coverage.cpp src/prof_strips.cpp src/fast_strips.cpp src/pool.cpp src/flat.cpp
+            PUBLIC_DEPS pld_render_tier0 tier0n_common)
+target_compile_definitions(tier0n_cpu_prof PRIVATE TIER0N_FAST_PROF=1)
+add_executable(tier0n-cpu-bench-prof tools/bench.cpp)
+target_link_libraries(tier0n-cpu-bench-prof PRIVATE tier0n_cpu_prof pld_perf_pdl)
+set_target_properties(tier0n-cpu-bench-prof PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
