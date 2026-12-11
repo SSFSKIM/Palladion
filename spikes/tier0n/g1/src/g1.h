@@ -75,6 +75,9 @@ class Builder {
   void invalidate();
 
   uint32_t slots() const;
+  // device bytes held: intermediates (WORK) and the strip buffer's outputs
+  uint64_t work_bytes() const;
+  uint64_t out_bytes() const;
   std::string error_text(uint32_t error) const;
 
  private:

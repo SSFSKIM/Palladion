@@ -446,9 +446,10 @@ int cmd_time(const Args& a) {
     }
     std::printf("},\"gpu_total_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,\"backend\":\"%s\",\"adapter\":\"%s\","
                 "\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\",\"warm_retries\":%d,"
-                "\"warm_ms\":%.1f}\n",
+                "\"warm_ms\":%.1f,\"work_bytes\":%llu,\"out_bytes\":%llu}\n",
                 median(gpu_tot), fps, g1.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
-                jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_t);
+                jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_t,
+                (unsigned long long)g1.work_bytes(), (unsigned long long)g1.out_bytes());
     std::fflush(stdout);
   }
   return 0;

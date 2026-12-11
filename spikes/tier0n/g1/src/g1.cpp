@@ -703,6 +703,13 @@ bool Builder::finish(const Frame& f, Counts& c) { return impl_->finish(f, c); }
 void Builder::read(const Frame& f, t0::StripBuffer& o) { impl_->read(f, o); }
 void Builder::invalidate() { impl_->invalidate(); }
 uint32_t Builder::slots() const { return uint32_t(impl_->slots.size()); }
+uint64_t Builder::work_bytes() const { return impl_->work ? impl_->work->size : 0; }
+uint64_t Builder::out_bytes() const {
+  uint64_t n = 0;
+  for (auto* b : {impl_->paints, impl_->data, impl_->tiles, impl_->cmds, impl_->lists})
+    if (b) n += b->size;
+  return n;
+}
 
 std::string Builder::error_text(uint32_t e) const { return error_string(e); }
 
