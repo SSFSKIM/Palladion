@@ -1,0 +1,11 @@
+# spikes/tier0n/fxp — the fixed-point canonical-edge rule on the CPU (workstream FXP).
+find_package(blake3 CONFIG REQUIRED)
+pld_library(tier0n_fxp SOURCES src/strips_fxp.cpp src/coverage_fxp.cpp PUBLIC_DEPS pld_render_tier0)
+foreach(t pld-tier0-fxp tier0n-fxp-diff tier0n-fxp-abut)
+  string(REPLACE "-" "_" src "${t}")
+  string(REPLACE "tier0n_" "" src "${src}")
+  add_executable(${t} tools/${src}.cpp)
+  target_compile_options(${t} PRIVATE -Wall -Wextra)
+  target_link_libraries(${t} PRIVATE tier0n_fxp tier0n_common BLAKE3::blake3)
+  set_target_properties(${t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endforeach()

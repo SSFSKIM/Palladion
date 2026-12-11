@@ -1,0 +1,43 @@
+#version 460
+// H1 finish pass: each pixel's Y5 record written (production's layout: rgba halves, then b_s halves), and
+// its state reset for the next frame. With debug set, the
+// floats themselves (rgba, b_s, entity) go to Dbg for a bit-exact comparison with the CPU mirror.
+#extension GL_GOOGLE_include_directive : require
+#include "h1_common.glsl"
+layout(local_size_x = 256) in;
+void main() {
+  uint q = gl_GlobalInvocationID.x;
+  if (q >= pc.W * pc.H) return;
+  if (dirty[q] == 0u) {
+    y5[q] = uvec4(0u);
+    if (pc.debug != 0u) for (uint k = 0u; k < 9u; ++k) dbg[9u * q + k] = 0u;
+    return;
+  }
+  uint x = q % pc.W, y = q / pc.W;
+  dirty[q] = 0u;
+  vec4 rgba;
+  uint fb = fragBase(x, y);
+  if (fb == 0xFFFFFFFFu) {
+    rgba = ssc[q];
+  } else {
+    uvec4 sum = uvec4(0u);
+    for (uint f = 0u; f < KF; ++f) sum += popc2(fmLoad(fb, f)) * fcLoad(fb, f);
+    rgba = vec4((sum + uvec4(32u)) >> 6) * (1.0 / 16777216.0);
+    fmStore(fb, 0u, uvec2(~0u));
+    for (uint f = 1u; f < KF; ++f) fmStore(fb, f, uvec2(0u));
+    for (uint f = 0u; f < KF; ++f) fcStore(fb, f, uvec4(0u));
+  }
+  vec4 t = stt[q];
+  precise vec4 b = vec4(1.0) - t;
+  y5[q] = uvec4(packHalf2x16(rgba.xy), packHalf2x16(rgba.zw), packHalf2x16(b.xy), packHalf2x16(b.zw));
+  if (pc.debug != 0u) {
+    dbg[9u * q] = floatBitsToUint(rgba.x); dbg[9u * q + 1u] = floatBitsToUint(rgba.y);
+    dbg[9u * q + 2u] = floatBitsToUint(rgba.z); dbg[9u * q + 3u] = floatBitsToUint(rgba.w);
+    dbg[9u * q + 4u] = floatBitsToUint(b.x); dbg[9u * q + 5u] = floatBitsToUint(b.y);
+    dbg[9u * q + 6u] = floatBitsToUint(b.z); dbg[9u * q + 7u] = floatBitsToUint(b.w);
+    dbg[9u * q + 8u] = sent[q];
+  }
+  ssc[q] = vec4(0.0);
+  stt[q] = vec4(1.0);
+  sent[q] = 0u;
+}
