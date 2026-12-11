@@ -1,0 +1,31 @@
+# remove pass, under the release's skipping play
+population: 1021 units, 333 videos, 4983 scenes; import failures 4; scenes raised 163; units exiting with status 1 23
+play-count check against the census: 407 scenes differ and are left out (their remove subjects: 8212)
+counted: 4576 scenes; remove subjects 67872 in 54267 calls (between plays 12071, inside a play 55801)
+
+## between plays, subject an entry of the lists itself (removed whole): 6687 subjects in 2906 calls, 1303 scenes, 467 files, 256 videos
+   by subject class: {'VGroup': 1261, 'Dot': 959, 'MathTex': 800, 'Group': 444, 'Arrow': 434, 'Mobject': 425}
+
+## between plays, subject inside a listed entry, which the release splits: 4294 subjects in 253 calls, 177 scenes, 109 files, 82 videos
+   by subject class: {'VMobjectFromSVGPath': 2279, 'MathTexPart': 811, 'MathTex': 404, 'DashedLine': 150, 'VGroup': 139, 'Circle': 125}
+   e.g. linalg-u4c01-determinants/source/scenes.py:1427 S13_Inverse (227)
+   e.g. linalg-u4c01-determinants/source/scenes.py:1093 S10_TwoByTwo (182)
+   e.g. apchem-u4c01-evidence-equations-particulate/source/scenes.py:1225 S07_CompleteIonic (127)
+   the split calls gain 194 entries in place of their holders, 191 of them drawn; holders by class {'VGroup': 1931, 'MathTex': 1384, 'Tex': 282, 'Matrix': 214, 'Group': 176, 'DashedLine': 132}
+
+## between plays, subject off the lists and no family member on them (nothing to do): 852 subjects in 167 calls, 108 scenes, 73 files, 60 videos
+   by subject class: {'VMobjectFromSVGPath': 230, 'VGroup': 150, 'Arrow': 120, 'MathTex': 110, 'Dot': 50, 'Line': 34}
+
+## between plays, subject off the lists while a family member is on them (the release removes nothing): 238 subjects in 174 calls, 126 scenes, 81 files, 58 videos
+   by subject class: {'VGroup': 195, 'MathTex': 15, 'Matrix': 10, 'Lewis': 8, 'Axes': 3, 'Encounter': 2}
+   e.g. linalg-u4c01-determinants/source/scenes.py:1427 S13_Inverse (7)
+   e.g. apchem-u4c01-evidence-equations-particulate/source/scenes.py:762 S04_Receipt (6)
+   e.g. apchem-u4c01-evidence-equations-particulate/source/repair/scenes.py:762 S04_Receipt (6)
+
+##   of those, with such a member drawn (fill or stroke opacity above 0): 209 subjects in 149 calls, 106 scenes, 71 files, 50 videos
+   by subject class: {'VGroup': 175, 'MathTex': 15, 'Matrix': 10, 'Axes': 3, 'Encounter': 2, 'WordMap': 1}
+   e.g. linalg-u4c01-determinants/source/scenes.py:1427 S13_Inverse (7)
+   e.g. apchem-u4c01-evidence-equations-particulate/source/scenes.py:762 S04_Receipt (6)
+   e.g. apchem-u4c01-evidence-equations-particulate/source/repair/scenes.py:762 S04_Receipt (6)
+
+## inside a play (removers' clean-up): 55801 subjects; listed 49671, inside 5142, off with no family member on 957, off with a member on 31
