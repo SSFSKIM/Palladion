@@ -2,7 +2,7 @@
 structures, played in the pinned Manim CE 0.20.1's dry run, with the scene's lists and
 every named group's members at each play's start and after each play.
 
-    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/generate.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/generate.py
 
 writes `scenelist.json` beside this file, which `test_scenelist.py` replays through
 `palladion.timeline.scenelist` (the tests never import Manim).
@@ -11,8 +11,10 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
 writes it as its record's `hash_seed`): a `TransformMatchingShapes`' keys are `hash()`
 values and its matching iterates a `set` of them, so a fixed seed makes a regeneration
 byte-equal to the last. `-I` would ignore `PYTHONHASHSEED` (it implies `-E`), so the run
-is isolated by `env -i`, `-P` and `-s` instead. `PATH` is the system's alone: pydub, which
-Manim imports, reads it at import (a dry run never encodes, so it steers nothing).
+is isolated by `env -i`, `-P` and `-s` instead. `PATH` holds the system's tools and TeX's
+(MacTeX's): pydub, which Manim imports, reads it at import (a dry run never encodes), and
+`owners_manim.py`'s `MathTex` compiles through `latex` and `dvisvgm`, whose glyphs shape its
+member lists, so that record's header names the TeX it ran under.
 
 **A case** is `{"name", "leaves", "groups", "steps", "after"}`:
 

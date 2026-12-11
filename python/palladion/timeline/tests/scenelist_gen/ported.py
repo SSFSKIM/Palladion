@@ -6,7 +6,7 @@ spared side of its two narrowings (a reversed `Write`'s family, a member list Ma
 alignment padded), played in the pinned Manim CE 0.20.1's dry run as `generate.py` plays
 a case (its vocabulary; its docstring defines a case).
 
-    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/ported.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/ported.py
 
 writes `ported.json` beside this file: hand-picked cases, then generated races (members
 of a play's groups that bring owners sharing one object onto the scene, each at a time

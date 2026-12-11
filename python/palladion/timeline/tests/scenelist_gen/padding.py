@@ -6,7 +6,7 @@ writes copies only into copies. Each case puts the transform's held side in an o
 replaces into it and fades the owner, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case.
 
-    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/padding.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/padding.py
 
 writes `padding.json` beside this file; `test_owners.py` compares the model's lists after
 every play with these (through the compile, where the SDK writes the transform), and

@@ -4,7 +4,7 @@ alignment pads or pushes into, a reversed `Write`'s inverted member lists) and w
 `ShowSubmobjectsOneByOne` reads, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case (its vocabulary, with `parents`).
 
-    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/guarded.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/guarded.py
 
 writes `guarded.json` beside this file: the cases the reads of the guards reproduced (by
 name), then generated timelines over subjects with points of their own and without,

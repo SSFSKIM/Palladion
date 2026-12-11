@@ -4,7 +4,7 @@ replacement or copy that writes it, a `FadeTransform` to it), and a later replac
 that writes into that owner, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case (its vocabulary, with `run_time` and `lag_ratio`).
 
-    env -i HOME="$HOME" PATH=/usr/bin:/bin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/lagged.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/lagged.py
 
 writes `lagged.json` beside this file. Manim makes its list edits at a group's set-up and
 clean-up, never at a member's own start or end, so a member's length and the lag move
