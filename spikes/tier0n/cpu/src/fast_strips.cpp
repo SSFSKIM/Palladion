@@ -825,14 +825,18 @@ struct FastBuilder::Impl {
     if (draw_keys) {
       row_key_new.resize(size_t(nrows));
       pool.run(nrows, [&](int R, int) {
+        // the row's output is a function of the header and, per listed item with segments bucketed in this row,
+        // its geometry key and paint index (an item with none makes no pieces here: it adds nothing to the row)
         thread_local std::vector<uint64_t> w;
         w.clear();
         w.push_back(h_now.a);
         w.push_back(h_now.b);
         for (int i : row_items[size_t(R)]) {
+          const Item& it = items[size_t(i)];
+          if (it.bucket_off[size_t(R - it.row0 + 1)] == it.bucket_off[size_t(R - it.row0)]) continue;
           w.push_back(draw_keys[i].a);
           w.push_back(draw_keys[i].b);
-          w.push_back(items[size_t(i)].paint);
+          w.push_back(it.paint);
         }
         row_key_new[size_t(R)] = hash_bytes(w.data(), w.size() * 8, 0x726f77);
       }, 8);
