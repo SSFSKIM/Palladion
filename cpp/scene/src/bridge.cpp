@@ -1,0 +1,385 @@
+#include "palladion/scene/bridge.h"
+
+#include <cstring>
+#include <string>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/scene/hashes.h"
+
+namespace palladion::scene {
+
+namespace S = palladion::schema;
+
+namespace {
+
+// What the bridge carries, member for member: a union member appended to the schema is refused
+// (describe) until a record holds it, and the reflection walk of the key tests fails until then.
+static_assert(S::Geometry2D::MAX == S::Geometry2D::InlinePath, "bridge: a new Geometry2D member");
+static_assert(S::Paint2D::MAX == S::Paint2D::SolidPaint, "bridge: a new Paint2D member");
+static_assert(S::Tier1Geometry::MAX == S::Tier1Geometry::KernelGeometry, "bridge: a new Tier1Geometry member");
+
+static_assert(sizeof(S::Vec2f) == sizeof(Vec2) && sizeof(S::Mat4f) == sizeof(Mat4));
+
+template <std::size_t N, class A>
+std::array<float, N> floats(const A& a) {
+  std::array<float, N> out;
+  for (std::size_t k = 0; k < N; ++k) out[k] = a.Get(flatbuffers::uoffset_t(k));
+  return out;
+}
+Vec2 vec(const S::Vec2f& v) { return {v.x(), v.y()}; }
+Vec3 vec(const S::Vec3f& v) { return {v.x(), v.y(), v.z()}; }
+Vec4 vec(const S::Vec4f& v) { return {v.x(), v.y(), v.z(), v.w()}; }
+Mat4 mat(const S::Mat4f& m) { return floats<16>(*m.m()); }
+Affine2 affine(const S::Affine2f& m) { return floats<6>(*m.m()); }
+Hash hash(const S::Hash256& h) {
+  Hash out;
+  for (std::size_t k = 0; k < 32; ++k) out.bytes[k] = h.bytes()->Get(flatbuffers::uoffset_t(k));
+  return out;
+}
+
+/// Reads a snapshot into records; the first value a record cannot hold stops it.
+class Reader {
+ public:
+  explicit Reader(ir::Diagnostics& d) : diagnostics_(d) {}
+
+  bool failed() const { return failed_; }
+
+  template <class T>
+  const T* need(const T* p, const std::string& path) {
+    if (!p && !failed_) fail(path + ": absent; a description holds a value here");
+    return p;
+  }
+  void fail(std::string message) {
+    failed_ = true;
+    diagnostics_.add(ir::code("SNAPSHOT_INVALID"), std::move(message));
+  }
+
+  std::vector<Mat4> mats(const flatbuffers::Vector<const S::Mat4f*>* v) {
+    std::vector<Mat4> out;
+    if (v) {
+      out.reserve(v->size());
+      for (const S::Mat4f* m : *v) out.push_back(mat(*m));
+    }
+    return out;
+  }
+
+  std::optional<Draw2> draw2(const S::Draw2D& d, const std::string& path) {
+    Draw2 r;
+    switch (d.geometry_type()) {
+      case S::Geometry2D::PathGeometry: {
+        const auto* g = need(d.geometry_as_PathGeometry(), path + ".geometry");
+        const S::Hash256* h = g ? need(g->path(), path + ".geometry.path") : nullptr;
+        if (!h) return std::nullopt;
+        r.geometry = GeometryRef::resource(hash(*h));
+        break;
+      }
+      case S::Geometry2D::InlinePath: {
+        const auto* g = need(d.geometry_as_InlinePath(), path + ".geometry");
+        if (!g) return std::nullopt;
+        std::vector<std::uint8_t> verbs;
+        if (g->verbs()) verbs.assign(g->verbs()->begin(), g->verbs()->end());
+        std::vector<Vec2> points;
+        if (g->points()) {
+          points.resize(g->points()->size());
+          if (!points.empty()) std::memcpy(points.data(), g->points()->Data(), points.size() * sizeof(Vec2));
+        }
+        r.geometry = GeometryRef::generated(make_path32(std::move(verbs), std::move(points)));
+        break;
+      }
+      default:
+        fail(path + ".geometry: member " + std::to_string(unsigned(d.geometry_type())) + " is not one a description holds");
+        return std::nullopt;
+    }
+    const S::Affine2f* t = need(d.transform(), path + ".transform");
+    if (!t) return std::nullopt;
+    r.transform = affine(*t);
+    if (d.scene_map()) r.scene_map = affine(*d.scene_map());
+    r.fill_rule = d.fill_rule();
+    if (const S::Stroke* s = d.stroke()) r.stroke = Stroke{s->width(), s->join(), s->cap(), s->miter_limit()};
+    if (d.paint_type() != S::Paint2D::SolidPaint) {
+      fail(path + ".paint: member " + std::to_string(unsigned(d.paint_type())) + " is not one a description holds");
+      return std::nullopt;
+    }
+    const auto* paint = need(d.paint_as_SolidPaint(), path + ".paint");
+    const S::Vec4f* color = paint ? need(paint->color(), path + ".paint.color") : nullptr;
+    if (!color) return std::nullopt;
+    r.paint = PaintKind::Solid;
+    r.color = vec(*color);
+    r.opacity = d.opacity();
+    r.entity = d.entity();
+    seal(r);
+    return r;
+  }
+
+  std::optional<std::vector<Draw2>> draws2(const flatbuffers::Vector<flatbuffers::Offset<S::Draw2D>>* v,
+                                           const std::string& path) {
+    std::vector<Draw2> out;
+    if (!v) return out;
+    out.reserve(v->size());
+    for (flatbuffers::uoffset_t k = 0; k < v->size(); ++k) {
+      auto d = draw2(*v->Get(k), path + "[" + std::to_string(k) + "]");
+      if (!d) return std::nullopt;
+      out.push_back(std::move(*d));
+    }
+    return out;
+  }
+
+  std::optional<View> view(const S::ViewSection& v) {
+    View r;
+    const S::Vec3f* background = need(v.background(), "view.background");
+    const S::Vec2f* frame_size = need(v.frame_size(), "view.frame_size");
+    if (!background || !frame_size) return std::nullopt;
+    r.background = vec(*background);
+    r.frame_size = vec(*frame_size);
+    r.exposure_ev100 = v.exposure_ev100();
+    if (const auto* steps = v.steps())
+      for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
+        const S::CameraStep& c = *steps->Get(k);
+        const S::Mat4f* m = need(c.view_from_world(), "view.steps[" + std::to_string(k) + "].view_from_world");
+        if (!m) return std::nullopt;
+        r.steps.push_back({mat(*m), c.projection(), c.vertical_fov(), c.ortho_height(), c.near(), c.far()});
+      }
+    return r;
+  }
+
+  std::optional<Draw3> draw3(const S::Tier1Draw& d, const std::string& path) {
+    Draw3 r;
+    switch (d.geometry_type()) {
+      case S::Tier1Geometry::MeshGeometry: {
+        const auto* g = need(d.geometry_as_MeshGeometry(), path + ".geometry");
+        const S::Hash256* h = g ? need(g->mesh(), path + ".geometry.mesh") : nullptr;
+        if (!h) return std::nullopt;
+        r.kind = Draw3::Kind::Mesh;
+        r.mesh = hash(*h);
+        break;
+      }
+      case S::Tier1Geometry::KernelGeometry: {
+        const auto* g = need(d.geometry_as_KernelGeometry(), path + ".geometry");
+        const S::Hash256* h = g ? need(g->kernel(), path + ".geometry.kernel") : nullptr;
+        const S::Vec4f* domain = g ? need(g->domain(), path + ".geometry.domain") : nullptr;
+        if (!h || !domain) return std::nullopt;
+        r.kind = Draw3::Kind::Kernel;
+        Kernel& k = r.kernel;
+        k.kernel = hash(*h);
+        if (g->outputs()) k.outputs.assign(g->outputs()->begin(), g->outputs()->end());
+        k.leaf_count = g->leaf_count();
+        if (g->params()) k.params.assign(g->params()->begin(), g->params()->end());
+        k.u_samples = g->u_samples();
+        k.v_samples = g->v_samples();
+        k.domain = vec(*domain);
+        break;
+      }
+      default:
+        fail(path + ".geometry: member " + std::to_string(unsigned(d.geometry_type())) + " is not one a description holds");
+        return std::nullopt;
+    }
+    r.model = mats(d.model());
+    const S::Material* m = need(d.material(), path + ".material");
+    const S::Vec4f* base = m ? need(m->base_color(), path + ".material.base_color") : nullptr;
+    const S::Vec3f* emission = m ? need(m->emission(), path + ".material.emission") : nullptr;
+    if (!base || !emission) return std::nullopt;
+    r.material = {vec(*base), m->metalness(), m->roughness(), vec(*emission)};
+    r.translucent = d.translucent();
+    r.domain = d.domain();
+    r.double_sided = d.double_sided();
+    r.entity = d.entity();
+    seal(r);
+    return r;
+  }
+
+ private:
+  ir::Diagnostics& diagnostics_;
+  bool failed_ = false;
+};
+
+// ---- to_snapshot ------------------------------------------------------------------------------
+
+S::Hash256 hash256(const Hash& h) { return S::Hash256(flatbuffers::span<const std::uint8_t, 32>(h.bytes)); }
+std::unique_ptr<S::Affine2f> affine2f(const Affine2& a) {
+  return std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(a));
+}
+S::Mat4f mat4f(const Mat4& m) { return S::Mat4f(flatbuffers::span<const float, 16>(m)); }
+std::unique_ptr<S::Vec3f> vec3f(const Vec3& v) { return std::make_unique<S::Vec3f>(v[0], v[1], v[2]); }
+std::unique_ptr<S::Vec4f> vec4f(const Vec4& v) { return std::make_unique<S::Vec4f>(v[0], v[1], v[2], v[3]); }
+std::vector<S::Mat4f> mat4fs(const std::vector<Mat4>& v) {
+  std::vector<S::Mat4f> out;
+  out.reserve(v.size());
+  for (const Mat4& m : v) out.push_back(mat4f(m));
+  return out;
+}
+
+std::unique_ptr<S::Draw2DT> draw2d(const Draw2& r) {
+  auto d = std::make_unique<S::Draw2DT>();
+  d->entity = r.entity;
+  if (r.geometry.kind == GeometryRef::Kind::Resource) {
+    S::PathGeometryT g;
+    g.path = std::make_unique<S::Hash256>(hash256(r.geometry.hash));
+    d->geometry.Set(std::move(g));
+  } else if (r.geometry.path) {
+    S::InlinePathT g;
+    g.verbs = r.geometry.path->verbs;
+    g.points.resize(r.geometry.path->points.size());
+    if (!g.points.empty()) std::memcpy(g.points.data(), r.geometry.path->points.data(), g.points.size() * sizeof(Vec2));
+    d->geometry.Set(std::move(g));
+  }
+  d->transform = affine2f(r.transform);
+  d->fill_rule = r.fill_rule;
+  if (r.stroke) {
+    d->stroke = std::make_unique<S::StrokeT>();
+    d->stroke->width = r.stroke->width;
+    d->stroke->join = r.stroke->join;
+    d->stroke->cap = r.stroke->cap;
+    d->stroke->miter_limit = r.stroke->miter_limit;
+  }
+  S::SolidPaintT paint;
+  paint.color = vec4f(r.color);
+  d->paint.Set(std::move(paint));
+  d->opacity = r.opacity;
+  if (r.scene_map) d->scene_map = affine2f(*r.scene_map);
+  return d;
+}
+
+}  // namespace
+
+std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot& snapshot,
+                                                          ir::Diagnostics& diagnostics) {
+  Reader in(diagnostics);
+  DescriptionBuilder out;
+  const S::ViewSection* view = in.need(snapshot.view(), "view");
+  const S::Tier1Section* tier1 = in.need(snapshot.tier1(), "tier1");
+  const S::OverlaySection* overlay = in.need(snapshot.overlay(), "overlay");
+  if (in.failed()) return nullptr;
+
+  auto v = in.view(*view);
+  if (!v) return nullptr;
+  out.view(std::move(*v));
+
+  if (const auto* lights = tier1->lights())
+    for (flatbuffers::uoffset_t k = 0; k < lights->size(); ++k) {
+      const S::DirectionalLight& l = *lights->Get(k);
+      const std::string at = "tier1.lights[" + std::to_string(k) + "]";
+      const S::Vec3f* direction = in.need(l.direction(), at + ".direction");
+      const S::Vec3f* color = in.need(l.color(), at + ".color");
+      if (!direction || !color) return nullptr;
+      out.light({vec(*direction), vec(*color), l.illuminance()});
+    }
+  const S::Vec3f* environment = in.need(tier1->environment(), "tier1.environment");
+  if (!environment) return nullptr;
+  out.environment(vec(*environment));
+  if (const auto* draws = tier1->draws())
+    for (flatbuffers::uoffset_t k = 0; k < draws->size(); ++k) {
+      auto d = in.draw3(*draws->Get(k), "tier1.draws[" + std::to_string(k) + "]");
+      if (!d) return nullptr;
+      out.draw3(std::move(*d));
+    }
+  if (const auto* cards = tier1->cards())
+    for (flatbuffers::uoffset_t k = 0; k < cards->size(); ++k) {
+      const S::InWorldCard& c = *cards->Get(k);
+      const std::string at = "tier1.cards[" + std::to_string(k) + "]";
+      auto content = in.draws2(c.draws(), at + ".draws");
+      if (!content) return nullptr;
+      out.card(in.mats(c.plane()), c.domain(), std::move(*content), c.entity());
+    }
+
+  if (const auto* steps = overlay->steps())
+    for (flatbuffers::uoffset_t k = 0; k < steps->size(); ++k) {
+      auto draws = in.draws2(steps->Get(k)->draws(), "overlay.steps[" + std::to_string(k) + "].draws");
+      if (!draws) return nullptr;
+      out.overlay_step(std::move(*draws));
+    }
+  return out.finish();
+}
+
+std::shared_ptr<const FrameDescription> describe_snapshot(std::span<const std::uint8_t> snapshot,
+                                                          ir::Diagnostics& diagnostics) {
+  flatbuffers::Verifier verifier(snapshot.data(), snapshot.size());
+  if (!verifier.VerifyBuffer<S::FrameSnapshot>(nullptr)) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"), "buffer: not a FrameSnapshot FlatBuffer");
+    return nullptr;
+  }
+  return describe_snapshot(*flatbuffers::GetRoot<S::FrameSnapshot>(snapshot.data()), diagnostics);
+}
+
+std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
+  S::FrameSnapshotT s;
+  if (const View* v = d.view.get()) {
+    s.view = std::make_unique<S::ViewSectionT>();
+    s.view->background = vec3f(v->background);
+    s.view->frame_size = std::make_unique<S::Vec2f>(v->frame_size[0], v->frame_size[1]);
+    s.view->exposure_ev100 = v->exposure_ev100;
+    for (const CameraStep& c : v->steps) {
+      auto step = std::make_unique<S::CameraStepT>();
+      step->view_from_world = std::make_unique<S::Mat4f>(mat4f(c.view_from_world));
+      step->projection = c.projection;
+      step->vertical_fov = c.vertical_fov;
+      step->ortho_height = c.ortho_height;
+      step->near = c.near;
+      step->far = c.far;
+      s.view->steps.push_back(std::move(step));
+    }
+  }
+  if (const Scene3* t = d.scene3.get()) {
+    s.tier1 = std::make_unique<S::Tier1SectionT>();
+    for (const Light& l : t->lights) {
+      auto light = std::make_unique<S::DirectionalLightT>();
+      light->direction = vec3f(l.direction);
+      light->color = vec3f(l.color);
+      light->illuminance = l.illuminance;
+      s.tier1->lights.push_back(std::move(light));
+    }
+    s.tier1->environment = vec3f(t->environment);
+    for (const Draw3& r : t->draws) {
+      auto draw = std::make_unique<S::Tier1DrawT>();
+      draw->entity = r.entity;
+      if (r.kind == Draw3::Kind::Mesh) {
+        S::MeshGeometryT g;
+        g.mesh = std::make_unique<S::Hash256>(hash256(r.mesh));
+        draw->geometry.Set(std::move(g));
+      } else {
+        const Kernel& k = r.kernel;
+        S::KernelGeometryT g;
+        g.kernel = std::make_unique<S::Hash256>(hash256(k.kernel));
+        g.outputs = k.outputs;
+        g.params = k.params;
+        g.leaf_count = k.leaf_count;
+        g.u_samples = k.u_samples;
+        g.v_samples = k.v_samples;
+        g.domain = vec4f(k.domain);
+        draw->geometry.Set(std::move(g));
+      }
+      draw->model = mat4fs(r.model);
+      draw->material = std::make_unique<S::MaterialT>();
+      draw->material->base_color = vec4f(r.material.base_color);
+      draw->material->metalness = r.material.metalness;
+      draw->material->roughness = r.material.roughness;
+      draw->material->emission = vec3f(r.material.emission);
+      draw->translucent = r.translucent;
+      draw->domain = r.domain;
+      draw->double_sided = r.double_sided;
+      s.tier1->draws.push_back(std::move(draw));
+    }
+    for (const Card& c : t->cards) {
+      auto card = std::make_unique<S::InWorldCardT>();
+      card->entity = c.entity;
+      card->plane = mat4fs(c.plane);
+      card->domain = c.domain;
+      if (c.content)
+        for (const Draw2& r : c.content->draws) card->draws.push_back(draw2d(r));
+      s.tier1->cards.push_back(std::move(card));
+    }
+  }
+  s.overlay = std::make_unique<S::OverlaySectionT>();
+  for (const auto& step : d.overlay) {
+    auto o = std::make_unique<S::OverlayStepT>();
+    if (step)
+      for (const Draw2* r : step->draws) o->draws.push_back(draw2d(*r));
+    s.overlay->steps.push_back(std::move(o));
+  }
+  flatbuffers::FlatBufferBuilder fbb(4096);
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &s));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+}  // namespace palladion::scene

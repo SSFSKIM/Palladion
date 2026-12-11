@@ -1,0 +1,66 @@
+// The key's contract as a library of test cases (C12 N1, contract NX2; the plan's "What N3
+// gets"): each case takes the frame key as a function from a frame description to a hash, so
+// N1 runs them with sections_digest and N3 links the same library into its own test with its
+// graph's Merkle hash. A consumer registers every case as a GoogleTest test of its own suite:
+//
+//   const bool registered = (scene::testing::register_key_contract("MyKey", my_key), true);
+//
+// before RUN_ALL_TESTS (a namespace-scope initializer under gtest_main does). The cases built
+// from packages (the plan's M2: a hold, a shifted beat, the edits) join the same list.
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "palladion/ir/schema.h"
+#include "palladion/scene/description.h"
+
+namespace palladion::scene::testing {
+
+using KeyFn = std::function<ir::Hash(const FrameDescription&)>;
+
+struct KeyCase {
+  std::string name;
+  /// Runs the case's GoogleTest assertions against `key`.
+  std::function<void(const KeyFn& key)> run;
+};
+
+/// Every case of the contract, in a fixed order.
+const std::vector<KeyCase>& key_contract_cases();
+
+/// Registers each case as the test `<suite>.<case name>`.
+void register_key_contract(std::string_view suite, KeyFn key);
+
+// ---- The walk over the snapshot's binary schema, shared with N1's bridge tests ---------------
+
+/// A serialized FrameSnapshot of 2 shutter steps, valid (validate_snapshot), that holds every
+/// field the binary schema reaches from FrameSnapshot and every member of every union, each
+/// per-step vector at two entries that differ in more than one bit, built by hand with no
+/// package and no evaluator.
+std::vector<std::uint8_t> rich_snapshot();
+
+/// One stored byte of a buffer: where it is, its path ("snapshot.tier1.draws[0].model[byte 3]")
+/// and the field that holds it ("palladion.schema.Tier1Draw.model").
+struct StoredByte {
+  std::string path;
+  std::size_t offset = 0;
+  std::string field;
+};
+
+/// Every stored scalar, struct byte and vector element under a table, found through the binary
+/// schema, and the fields that hold a value. A union's type field is not a byte here: its member
+/// is the value's change.
+void stored_bytes(const reflection::Object& type, const flatbuffers::Table& table, const std::uint8_t* base,
+                  const std::string& path, std::vector<StoredByte>& out, std::set<std::string>& fields);
+
+/// Every field of every table and struct type a FrameSnapshot can hold, by the binary schema.
+std::set<std::string> reachable_fields();
+
+/// Whether `field` ("palladion.schema.Draw2D.entity") carries `non_semantic`.
+bool non_semantic(const std::string& field);
+
+}  // namespace palladion::scene::testing

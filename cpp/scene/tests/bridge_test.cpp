@@ -1,0 +1,179 @@
+// The snapshot bridge (bridge.h): K4's closed-form fixtures and a snapshot holding every field
+// go snapshot -> description -> snapshot with the same bytes.
+#include <gtest/gtest.h>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "palladion/ir/snapshot.h"
+#include "palladion/reference/closedform.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
+#include "palladion/scene/testing/key_contract.h"
+
+namespace palladion::scene {
+namespace {
+
+namespace S = palladion::schema;
+namespace closedform = palladion::reference::closedform;
+
+std::string messages(const ir::Diagnostics& d) {
+  std::string out;
+  for (const auto& item : d.items()) out += item.message + "\n";
+  return out;
+}
+
+std::vector<std::uint8_t> pack(const S::FrameSnapshotT& s) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &s));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+S::FrameSnapshotT unpacked(const std::vector<std::uint8_t>& bytes) {
+  S::FrameSnapshotT s;
+  flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data())->UnPackTo(&s);
+  return s;
+}
+
+// The plan's D10 and M1: every fixture of pld_closedform_s3 (S3's) and pld_closedform_k6 (K6's),
+// linked here from their OBJECT libraries as any renderer's runner links them.
+TEST(SceneBridge, EveryClosedFormFixtureRoundTripsByteForByteAndValidates) {
+  std::size_t s3 = 0, k6 = 0;
+  for (const closedform::Fixture& f : closedform::fixtures()) {
+    SCOPED_TRACE(f.name);
+    const closedform::Built b = f.build();
+    const auto* preset = flatbuffers::GetRoot<S::Preset>(b.preset.data());
+    ASSERT_TRUE(preset && preset->settings());
+    const std::uint32_t steps = preset->settings()->shutter_steps();
+    ASSERT_TRUE(ir::validate_snapshot(b.snapshot, steps).items().empty()) << "the fixture's own snapshot";
+
+    ir::Diagnostics refused;
+    const auto d = describe_snapshot(b.snapshot, refused);
+    ASSERT_TRUE(d) << messages(refused);
+    EXPECT_TRUE(refused.items().empty());
+    EXPECT_EQ(to_snapshot(*d), b.snapshot) << "the round trip changed the bytes";
+    const ir::Diagnostics v = validate_description(*d, steps);
+    EXPECT_TRUE(v.items().empty()) << messages(v);
+    (f.name.starts_with("k6-") ? k6 : s3)++;
+  }
+  EXPECT_GT(s3, 0u) << "no fixture of pld_closedform_s3 is linked";
+  EXPECT_GT(k6, 0u) << "no fixture of pld_closedform_k6 is linked";
+  RecordProperty("s3_fixtures", int(s3));
+  RecordProperty("k6_fixtures", int(k6));
+}
+
+TEST(SceneBridge, EveryStoredByteOfEveryFieldRoundTrips) {
+  const std::vector<std::uint8_t> bytes = testing::rich_snapshot();
+  ir::Diagnostics refused;
+  const auto base = describe_snapshot(bytes, refused);
+  ASSERT_TRUE(base) << messages(refused);
+  EXPECT_EQ(to_snapshot(*base), bytes);
+
+  std::vector<testing::StoredByte> positions;
+  std::set<std::string> fields;
+  testing::stored_bytes(ir::object_of<S::FrameSnapshot>(), *flatbuffers::GetRoot<flatbuffers::Table>(bytes.data()),
+                        bytes.data(), "snapshot", positions, fields);
+  ASSERT_GT(positions.size(), 1000u);
+  for (const testing::StoredByte& at : positions) {
+    std::vector<std::uint8_t> changed = bytes;
+    changed[at.offset] ^= 0x01;
+    ir::Diagnostics r;
+    const auto d = describe_snapshot(changed, r);
+    ASSERT_TRUE(d) << at.path << ": " << messages(r);
+    EXPECT_EQ(to_snapshot(*d), changed) << at.path;
+  }
+}
+
+TEST(SceneBridge, RecordsReferenceGeometryByContentHash) {
+  const std::vector<std::uint8_t> bytes = testing::rich_snapshot();
+  ir::Diagnostics r;
+  const auto d = describe_snapshot(bytes, r);
+  ASSERT_TRUE(d);
+  const auto* snap = flatbuffers::GetRoot<S::FrameSnapshot>(bytes.data());
+  ASSERT_EQ(d->overlay.size(), 2u);
+  const Draw2& fill = *d->overlay[0]->draws[0];
+  const Draw2& stroke = *d->overlay[0]->draws[1];
+  EXPECT_EQ(fill.geometry.kind, GeometryRef::Kind::Resource);
+  EXPECT_EQ(fill.geometry.path, nullptr);
+  const auto* resource = snap->overlay()->steps()->Get(0)->draws()->Get(0)->geometry_as_PathGeometry()->path();
+  EXPECT_TRUE(std::equal(fill.geometry.hash.bytes.begin(), fill.geometry.hash.bytes.end(), resource->bytes()->begin()));
+  EXPECT_EQ(stroke.geometry.kind, GeometryRef::Kind::Generated);
+  ASSERT_NE(stroke.geometry.path, nullptr);
+  EXPECT_EQ(stroke.geometry.hash, path32_hash(stroke.geometry.path->verbs, stroke.geometry.path->points));
+  EXPECT_EQ(fill.entity, 21u);
+  EXPECT_EQ(stroke.entity, 22u);
+
+  // The sections, in their order, and the digest over them.
+  const std::vector<Section> s = sections(*d);
+  ASSERT_EQ(s.size(), 5u);  // view, 3D, one card's content, two overlay steps
+  EXPECT_EQ(s[0].kind, SectionKind::View);
+  EXPECT_EQ(s[1].kind, SectionKind::Scene3);
+  EXPECT_EQ(s[2].kind, SectionKind::CardContent);
+  EXPECT_EQ(s[2].hash, d->scene3->cards[0].content->hash);
+  EXPECT_EQ(s[3].kind, SectionKind::Overlay);
+  EXPECT_EQ(s[4].hash, d->overlay[1]->hash);
+  EXPECT_EQ(sections_digest(*d),
+            sections_digest(d->view->hash, d->scene3->hash, std::vector<Hash>{s[3].hash, s[4].hash}));
+}
+
+TEST(SceneBridge, ADescriptionOwnsWhatItReferences) {
+  std::vector<std::uint8_t> expected = testing::rich_snapshot();
+  std::shared_ptr<const FrameDescription> d;
+  {
+    auto bytes = std::make_unique<std::vector<std::uint8_t>>(expected);
+    ir::Diagnostics r;
+    d = describe_snapshot(*bytes, r);
+  }  // the buffer is freed; the description reads nothing of it (the sanitize build checks)
+  ASSERT_TRUE(d);
+  EXPECT_EQ(to_snapshot(*d), expected);
+  const std::shared_ptr<const OverlayStep> step = d->overlay[1];
+  const Draw2* first = step->draws[0];
+  d.reset();  // a step held alone keeps its records
+  EXPECT_EQ(first->entity, 21u);
+  EXPECT_EQ(draw2_leaf(*first), first->leaf);
+}
+
+TEST(SceneBridge, RefusesWhatARecordCannotHold) {
+  ir::Diagnostics r;
+  const std::vector<std::uint8_t> junk = {1, 2, 3, 4, 5, 6, 7, 8};
+  EXPECT_EQ(describe_snapshot(junk, r), nullptr);
+  ASSERT_EQ(r.items().size(), 1u);
+  EXPECT_EQ(r.items()[0].code->code, "SNAPSHOT_INVALID");
+  EXPECT_EQ(r.items()[0].message, "buffer: not a FrameSnapshot FlatBuffer");
+
+  const auto refused = [](S::FrameSnapshotT s, const std::string& message) {
+    ir::Diagnostics d;
+    EXPECT_EQ(describe_snapshot(pack(s), d), nullptr) << message;
+    ASSERT_EQ(d.items().size(), 1u) << message;
+    EXPECT_EQ(d.items()[0].message.substr(0, message.size()), message);
+  };
+  const auto rich = testing::rich_snapshot();
+  {
+    S::FrameSnapshotT s = unpacked(rich);
+    s.view.reset();
+    refused(std::move(s), "view: absent");
+  }
+  {
+    S::FrameSnapshotT s = unpacked(rich);
+    s.overlay->steps[1]->draws[0]->paint.Reset();
+    refused(std::move(s), "overlay.steps[1].draws[0].paint: member 0 is not one a description holds");
+  }
+  {
+    S::FrameSnapshotT s = unpacked(rich);
+    s.tier1->cards[0]->draws[1]->transform.reset();
+    refused(std::move(s), "tier1.cards[0].draws[1].transform: absent");
+  }
+  {
+    S::FrameSnapshotT s = unpacked(rich);
+    s.tier1->draws[0]->geometry.Reset();
+    refused(std::move(s), "tier1.draws[0].geometry: member 0");
+  }
+  {
+    S::FrameSnapshotT s = unpacked(rich);
+    s.tier1->environment.reset();
+    refused(std::move(s), "tier1.environment: absent");
+  }
+}
+
+}  // namespace
+}  // namespace palladion::scene
