@@ -160,10 +160,11 @@ bool intraTrial(Env& e, uint32_t n, uint32_t trial) {
         p->end();
     }
     {
+        // The reader's first groups read the half of a the writer reaches last: b[i] = a[n/2 + i] + 2.
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Read}, {b, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "b"});
-        AddPush pu{p->address(0), p->address(1), n, 2};
-        p->dispatch(e.add, &pu, sizeof pu, (n + 63) / 64);
+        AddPush pu{p->address(0) + uint64_t(n / 2) * 4, p->address(1), n / 2, 2};
+        p->dispatch(e.add, &pu, sizeof pu, (n / 2 + 63) / 64);
         p->end();
     }
     l->copy(b, 0, r, 0, uint64_t(n) * 4);
@@ -172,7 +173,7 @@ bool intraTrial(Env& e, uint32_t n, uint32_t trial) {
     e.dev->wait(e.dev->submit(ls));
     const auto* out = reinterpret_cast<const uint32_t*>(r->cpu());
     bool ok = true;
-    for (uint32_t i = 0; i < n && ok; ++i) ok = out[i] == in[i] + trial + 2;
+    for (uint32_t i = 0; i < n / 2 && ok; ++i) ok = out[i] == in[n / 2 + i] + trial + 2;
     e.dev->destroy(a);
     e.dev->destroy(b);
     e.dev->destroy(r);
