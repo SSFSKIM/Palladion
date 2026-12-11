@@ -9,6 +9,7 @@ namespace tier0n::fxp {
 // Diagnostics (not output): MASK-tile samples lying exactly on a snapped edge, and samples tested.
 uint64_t ties_seen();
 uint64_t samples_tested();
+uint64_t pieces_made();  // pieces (a segment within one pixel row) built, all frames
 
 class FxpBuilder {
  public:

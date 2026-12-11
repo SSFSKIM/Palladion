@@ -33,7 +33,7 @@ using namespace palladion::render::tier0;
 
 // Samples of MASK tiles that lie exactly on a snapped edge (the tie rule decides them: not counted), and all
 // samples tested there; for the findings' explanation of where FXP and production differ. Not part of the output.
-std::atomic<uint64_t> g_ties{0}, g_tested{0};
+std::atomic<uint64_t> g_ties{0}, g_tested{0}, g_pieces{0};
 namespace curve = palladion::curve;
 
 #if 0
@@ -375,6 +375,7 @@ struct FxpBuilder::Impl {
         p.k40 = pat4.first_at_or_above(p.la);
         p.k41 = pat4.first_at_or_above(p.lb);
         s.pieces.push_back(p);
+        g_pieces.fetch_add(1, std::memory_order_relaxed);
       }
     }
   }
@@ -800,6 +801,7 @@ struct FxpBuilder::Impl {
 
 uint64_t ties_seen() { return g_ties.load(); }
 uint64_t samples_tested() { return g_tested.load(); }
+uint64_t pieces_made() { return g_pieces.load(); }
 
 FxpBuilder::FxpBuilder(ThreadPool& pool) : impl_(new Impl(pool)) {}
 FxpBuilder::~FxpBuilder() { delete impl_; }

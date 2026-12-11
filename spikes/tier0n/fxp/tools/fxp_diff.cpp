@@ -162,7 +162,7 @@ int cmd_diff(int argc, char** argv) {
     const float scale = std::stof(sc);
     Diff d;
     std::vector<double> tp, tf;
-    const uint64_t ties0 = tier0n::fxp::ties_seen(), tested0 = tier0n::fxp::samples_tested();
+    const uint64_t ties0 = tier0n::fxp::ties_seen(), tested0 = tier0n::fxp::samples_tested(), pieces0 = tier0n::fxp::pieces_made();
     for (uint32_t k : fr) {
       DisplayList dl = perf::pdl::frame(f, k, scale);
       StripBuffer se, sa;
@@ -185,14 +185,15 @@ int cmd_diff(int argc, char** argv) {
         "\"mask_samples_differing\": %llu, \"mask_fraction\": %.3e, \"alpha_3d_bits\": %llu, \"alpha_3d_bits_differing\": %llu, "
         "\"alpha_bytes_differing\": %llu, \"wide_tiles\": %llu, \"wide_tiles_structure_differs\": %llu, \"pixels\": %llu, "
         "\"pixels_differing\": %llu, \"pixel_fraction\": %.3e, \"bs_pixels_differing\": %llu, \"max_code\": %d, "
-        "\"prod_ms\": %.3f, \"fxp_ms\": %.3f, \"fxp_tie_samples\": %llu, \"fxp_tested_samples\": %llu, \"worst\": \"%s\"}\n",
+        "\"prod_ms\": %.3f, \"fxp_ms\": %.3f, \"fxp_tie_samples\": %llu, \"fxp_tested_samples\": %llu, \"pieces_per_frame\": %.0f, \"worst\": \"%s\"}\n",
         name.c_str(), sc.c_str(), fr.size(), bits, fsetup ? "true" : "false", pool.size(), (unsigned long long)d.mask_samples,
         (unsigned long long)d.mask_diff, d.mask_samples ? double(d.mask_diff) / double(d.mask_samples) : 0.0,
         (unsigned long long)d.alpha_bits, (unsigned long long)d.alpha_bits_diff, (unsigned long long)d.alpha_bytes_diff,
         (unsigned long long)d.tiles, (unsigned long long)d.tiles_diff, (unsigned long long)d.pixels,
         (unsigned long long)d.px_diff, double(d.px_diff) / double(d.pixels), (unsigned long long)d.bs_diff, d.max_code,
         median(tp), median(tf), (unsigned long long)((tier0n::fxp::ties_seen() - ties0) / uint64_t(std::max(1, repeat))),
-        (unsigned long long)((tier0n::fxp::samples_tested() - tested0) / uint64_t(std::max(1, repeat))), d.worst.c_str());
+        (unsigned long long)((tier0n::fxp::samples_tested() - tested0) / uint64_t(std::max(1, repeat))),
+        double(tier0n::fxp::pieces_made() - pieces0) / double(std::max(1, repeat)) / double(fr.size()), d.worst.c_str());
     std::fflush(stdout);
   }
   return 0;
