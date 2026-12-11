@@ -380,10 +380,8 @@ struct SceneEvaluator::Impl {
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
-  // within a frame, found at creation; `off` when a later shutter step cannot start
-  // from the first step's scene.
+  // within a frame, found at creation.
   struct StaticPlan {
-    bool off = false;
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
@@ -395,11 +393,10 @@ struct SceneEvaluator::Impl {
   void plan_static_path();
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
-  /// Not for a plan that is off.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
   /// The scene at each of a frame's shutter step `times`: the first in full, each
   /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it). Each in full when the plan is off.
+  /// no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
