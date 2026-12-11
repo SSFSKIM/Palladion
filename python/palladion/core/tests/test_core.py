@@ -706,11 +706,11 @@ def test_a_built_package_carries_the_step_clip_and_waits_for_its_bake(pld_ir, tm
     assert p.returncode == 0, p.stderr
     dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "scene.pldn")], capture_output=True, text=True,
                                      check=True).stdout)
-    steps = [(tr["property"], clip["content"]) for tr in dump["composition"]["tracks"] for clip in tr["clips"]
-             if clip["content_type"] == "StepClip"]
+    steps = [(tr["property"], clip["content"]["value"]) for tr in dump["composition"]["tracks"]
+             for clip in tr["clips"] if clip["content"]["type"] == "StepClip"]
     assert len(steps) == 1, steps
     prop, content = steps[0]
-    assert prop == "Translation" and len(content["step"]["outputs"]) == 3 and content.get("order", 0) == 0, steps
+    assert prop == fb.PropertyId.Translation and len(content["step"]["outputs"]) == 3 and content["order"] == 0, steps
     ev = subprocess.run([pld_ir, "evaluate", str(tmp_path / "scene.pldn"), "--frames", "0:1"], capture_output=True,
                         text=True)
     assert ev.returncode != 0 and "the StepClip has no bake; the package skipped the bake stage" in ev.stderr, ev.stderr
