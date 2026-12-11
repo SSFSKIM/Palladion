@@ -1850,6 +1850,9 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
 std::int64_t SceneEvaluator::duration() const { return impl_->duration; }
 std::span<const double> SceneEvaluator::inputs() const { return impl_->inputs; }
+std::uint32_t SceneEvaluator::entity(std::uint32_t node) const {
+  return node < impl_->nodes.size() ? impl_->nodes[node].entity : 0;
+}
 EvaluatedScene SceneEvaluator::evaluate(std::int64_t flicks) const { return impl_->evaluate(flicks); }
 EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
                                            ir::Diagnostics& diagnostics) const {

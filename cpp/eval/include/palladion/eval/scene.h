@@ -246,6 +246,12 @@ class SceneEvaluator {
   std::int64_t duration() const;
   std::span<const double> inputs() const;
 
+  /// The entity a frame's entity buffer and its snapshot's draws hold for `node` (FD5; the
+  /// entries are package.fbs's table Entity): the lowest entry naming the node with sub_element
+  /// -1, or for a Glyph the lowest naming it at all, the build's one naming its item (C3 AD9);
+  /// 0, the null entity, for a node out of range or none. Consumers read this, not the table.
+  std::uint32_t entity(std::uint32_t node) const;
+
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
   /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring or Morph
   /// without its bake holds NaN throughout (EvaluatorOptions): check `bakes_available`.
