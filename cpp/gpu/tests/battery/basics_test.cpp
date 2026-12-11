@@ -385,6 +385,7 @@ struct BumpRound {
     uint64_t demand = 0, claimed = 0;
     uint32_t hi = 0;
     std::vector<uint32_t> pool;
+    uint64_t gpuNs = 0;  // the submission's GPU interval (the dispatch, its fill and its copies); 0 without timestamps
 };
 BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capacity, bool takeBack) {
     constexpr uint32_t loStart = 0xFFFFF000u;  // so the demand carries
@@ -397,6 +398,7 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
     b.copy(counter, rc);                                                   // 3
     b.copy(pool, rp);                                                      // 4
     const PassGraph g = b.build();
+    Completion done;
     auto out = runGraph(
         d, g,
         [&](List& l, uint32_t p, Frame&) {
@@ -410,7 +412,7 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
             e->end();
             return true;
         },
-        {rc, rp}, {},
+        {rc, rp}, {.last = &done},
         [&](Frame& f) {
             const uint32_t c[4] = {loStart, 0, 0, capacity};
             std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
@@ -420,6 +422,7 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
     const auto c = words(out[0]);
     r.hi = c[1], r.demand = (uint64_t(c[1]) << 32 | c[0]) - loStart, r.claimed = c[2];
     r.pool = words(out[1]);
+    r.gpuNs = done.gpuEndNs - done.gpuStartNs;
     return r;
 }
 // What is wrong with a round, or empty.
@@ -506,18 +509,24 @@ TEST(Bump, ExactDemandDisjointRangesWithCarry) {
     ASSERT_TRUE(bump);
     constexpr uint32_t threads = 1u << 16, rounds = 8;
     uint32_t takeBackWrong = 0;
+    uint64_t ruleNs = 0, takeBackNs = 0;
     std::string example;
     for (uint32_t round = 0; round < rounds; ++round) {
         const uint32_t capacity = 20000 + round * 9001;  // well below the demand (about 196,600 words)
         const BumpRound r = bumpRound(*d, *bump, threads, capacity, false);
         ASSERT_EQ(bumpProblems(r, threads, capacity), "") << "round " << round;
         EXPECT_EQ(r.hi, 1u) << "the demand did not carry into its high word";
-        const std::string tb = bumpProblems(bumpRound(*d, *bump, threads, capacity, true), threads, capacity);
+        const BumpRound t = bumpRound(*d, *bump, threads, capacity, true);
+        ruleNs += r.gpuNs, takeBackNs += t.gpuNs;
+        const std::string tb = bumpProblems(t, threads, capacity);
         if (!tb.empty()) ++takeBackWrong, example = tb;
     }
     std::printf("[gpu-battery] %s: the take-back form failed the bump check in %u of %u rounds%s%s\n",
                 testkit::executor().c_str(), takeBackWrong, rounds, example.empty() ? "" : "; e.g. ", example.c_str());
     RecordProperty("take_back_wrong_rounds", int(takeBackWrong));
+    // The rule's cost (the plan's owner's rule): each submission's GPU interval, the same fill and copies in both.
+    std::printf("[gpu-battery] %s: %u rounds of %u requests: the rule's form %.3f ms, the take-back form %.3f ms\n",
+                testkit::executor().c_str(), rounds, threads, ruleNs / 1e6, takeBackNs / 1e6);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
