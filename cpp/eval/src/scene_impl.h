@@ -14,6 +14,7 @@
 #include <tuple>
 #include <span>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -289,6 +290,55 @@ struct NodePrep {
   }
 };
 
+/// The scene the step functions run in (run_step, run_geometry, both take_reads, relative,
+/// base_value, subtree_box, and track_value, take_in_force and warp_at, which pass it on): a
+/// whole EvaluatedScene, or one that owns a subset of the nodes over a shared, read-only base
+/// (C12 N1's worker, whose state follows the nodes that can vary). It has no `nodes`: a step
+/// reads node i through node(i) and writes it through write(i), so a step function that indexes
+/// a node any other way does not compile.
+class StepScene {
+ public:
+  /// A whole scene, every node its own. Implicit: a caller holding an EvaluatedScene passes it.
+  StepScene(EvaluatedScene& whole)  // NOLINT(google-explicit-constructor)
+      : time(whole.time), reads(whole.reads), has_read(whole.has_read), in_frame(whole.in_frame),
+        own_(whole.nodes.data()) {}
+  /// A subset: node i is `owned.nodes[place[i]]` where place[i] >= 0, else base[i], read-only.
+  /// Each owned node starts as a copy of its base node; `owned`'s time, reads, has_read and
+  /// in_frame are this scene's own, as a whole scene's. `base` (the resident scene's nodes) and
+  /// `place` are shared between scenes and outlive this one.
+  StepScene(EvaluatedScene& owned, std::span<const EvaluatedNode> base, std::span<const std::int32_t> place)
+      : StepScene(owned) {
+    if (base.size() != place.size()) mismatch(base.size(), place.size());
+    base_ = base.data();
+    place_ = place.data();
+  }
+
+  const EvaluatedNode& node(std::uint32_t i) const {
+    if (!place_) return own_[i];
+    const std::int32_t k = place_[i];
+    return k >= 0 ? own_[k] : base_[i];
+  }
+  /// Node i to write: aborts, in every build, when the scene does not own it.
+  EvaluatedNode& write(std::uint32_t i) const {
+    if (!place_) return own_[i];
+    const std::int32_t k = place_[i];
+    if (k < 0) outside(i);
+    return own_[k];
+  }
+
+  std::int64_t& time;  // Flicks
+  std::vector<double>& reads;
+  std::vector<char>& has_read;
+  std::unordered_map<std::uint64_t, Mat4>& in_frame;
+
+ private:
+  [[noreturn]] static void outside(std::uint32_t i);
+  [[noreturn]] static void mismatch(std::size_t base, std::size_t place);
+  EvaluatedNode* own_;
+  const EvaluatedNode* base_ = nullptr;
+  const std::int32_t* place_ = nullptr;  // null for a whole scene
+};
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -406,7 +456,7 @@ struct SceneEvaluator::Impl {
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
-  void run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  void run_step(const StepScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
   /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
   /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
   /// layout origin in force. The one list of the factors the world transform and a read in
@@ -419,21 +469,21 @@ struct SceneEvaluator::Impl {
   /// From the nodes' properties alone: no transform step need have run.
   /// Each product it composes is kept in `scene.in_frame`, so a chain or a subtree costs
   /// one product per node in a state, whatever reads it.
-  const Mat4& relative(EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+  const Mat4& relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                        const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
-  void run_geometry(EvaluatedScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
+  void run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
                     bool ops) const;
   /// Takes the values of the reads `step` waits for into `scene`, in the state
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
-  void take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const;
-  void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene, const Activation& activation) const;
+  void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
+  void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
   /// `scene` holds for it (morph_bake.h morph_style), over which its own track applies; else
   /// the node's value as it sets it, its reads taken from `scene`.
-  void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, EvaluatedScene& scene,
+  void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, const StepScene& scene,
                   Vec4& out) const;
 
   // captures.cpp: what a clip computes once (captures.h).
@@ -446,11 +496,11 @@ struct SceneEvaluator::Impl {
   const std::vector<std::uint32_t>& captured_reads(const TrackEval& tr, const ClipEval& c) const;
   /// Takes into `scene` the live reads of clip `c` of `tr`, or of its base when `c`
   /// is null: the reads of the value in force (ClipGraph::in_force).
-  void take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene,
+  void take_in_force(const TrackEval& tr, const ClipEval* c, const StepScene& scene,
                      const Activation& activation) const;
   /// A WarpClip's geometry at `t` inside its span, its live reads taken into `scene`; and after it.
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
-                                               EvaluatedScene& scene, const Activation& activation) const;
+                                               const StepScene& scene, const Activation& activation) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
   /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
   /// hold, from its captures, with no evaluation of the scene at another instant.
@@ -535,6 +585,12 @@ void set_curve_reuse(bool on);
 /// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
 /// evaluator of the process), for tests that count samplings.
 std::uint64_t curve_samplings();
+
+/// subtree_box (reads.h) over a step's scene, as take_reads takes a box read.
+std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepScene& scene,
+                                  std::span<const std::vector<std::uint32_t>> children,
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
+                                  const std::function<const Mat4&(std::uint32_t)>& in_frame);
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);

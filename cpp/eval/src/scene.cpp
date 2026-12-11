@@ -4,6 +4,8 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <optional>
@@ -1354,7 +1356,7 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
 /// A tracked property's value at `t` over its base value (Impl::base_value), the clips
 /// `activation` leaves out left out; it takes the reads of the values in force (only those:
 /// in a computation's scene, the steps other reads wait for may not have run).
-void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_t t, EvaluatedScene& scene,
+void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_t t, const StepScene& scene,
                  const Activation& activation, Vec4& out) {
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
@@ -1389,7 +1391,17 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_
 
 }  // namespace
 
-void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const {
+void StepScene::outside(std::uint32_t i) {
+  std::fprintf(stderr, "palladion: a step wrote node %u, which its scene does not own (StepScene)\n", i);
+  std::abort();
+}
+
+void StepScene::mismatch(std::size_t base, std::size_t place) {
+  std::fprintf(stderr, "palladion: a subset scene's base has %zu nodes and its index %zu (StepScene)\n", base, place);
+  std::abort();
+}
+
+void SceneEvaluator::Impl::take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const {
   take_reads(step.reads, scene, activation);
 }
 
@@ -1438,7 +1450,7 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
   return local;
 }
 
-const Mat4& SceneEvaluator::Impl::relative(EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+const Mat4& SceneEvaluator::Impl::relative(const StepScene& scene, std::uint32_t n, std::uint32_t frame,
                                            const Activation& activation) const {
   if (n == frame) return kIdentity;
   auto key = [frame](std::uint32_t m) { return (std::uint64_t(frame) << 32) | m; };
@@ -1453,11 +1465,11 @@ const Mat4& SceneEvaluator::Impl::relative(EvaluatedScene& scene, std::uint32_t 
     chain.push_back(std::uint32_t(m));
   }
   for (std::size_t k = chain.size(); k-- > 0;)
-    above = &(scene.in_frame[key(chain[k])] = below(above, local_of(scene.nodes[chain[k]], chain[k], scene.time, activation)));
+    above = &(scene.in_frame[key(chain[k])] = below(above, local_of(scene.node(chain[k]), chain[k], scene.time, activation)));
   return *above;
 }
 
-void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene,
+void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, const StepScene& scene,
                                       const Activation& activation) const {
   constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   for (std::uint32_t r : reads) {
@@ -1474,11 +1486,11 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
     };
     switch (e.channel) {
       case S::ReadChannel::Property:
-        scene.reads[r] = scene.nodes[e.node].properties[std::size_t(e.property)][e.component];
+        scene.reads[r] = scene.node(e.node).properties[std::size_t(e.property)][e.component];
         break;
       case S::ReadChannel::World:
         if (e.frame == kWorldFrame) {
-          scene.reads[r] = scene.nodes[e.node].world[e.component];
+          scene.reads[r] = scene.node(e.node).world[e.component];
         } else if (e.node != e.frame && !masked.empty() && masked[e.node]) {
           // A masked node's values are NaN, its local transform's every component with
           // them (run_step): so is its place in any frame but its own (the identity).
@@ -1497,9 +1509,9 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
             : subtree_box(
             e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
             [&](std::uint32_t m) -> std::optional<LocalPath> {
-              const NodeGeometry& g = scene.nodes[m].geometry;
+              const NodeGeometry& g = scene.node(m).geometry;
               if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
-              if (const S::PathData* data = nodes[m].path_data_at(scene.nodes[m]);
+              if (const S::PathData* data = nodes[m].path_data_at(scene.node(m));
                   g.kind == NodeGeometry::Kind::PathResource && data) {
                 const S::PathData& d = *data;
                 return LocalPath{d.verbs() ? std::span<const std::uint8_t>(d.verbs()->data(), d.verbs()->size())
@@ -1537,15 +1549,15 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& 
 }
 
 void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property, std::int64_t t,
-                                      EvaluatedScene& scene, Vec4& out) const {
+                                      const StepScene& scene, Vec4& out) const {
   const NodePrep& p = nodes[node];
   // C3 AD15: a morph's fill and stroke are its bake's at its progress, whose step this one
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
-  if (p.morph && morph_style(p.morph_prep, property, scene.nodes[node][S::PropertyId::MorphProgress][0], out)) return;
+  if (p.morph && morph_style(p.morph_prep, property, scene.node(node)[S::PropertyId::MorphProgress][0], out)) return;
   read(p.base[std::size_t(property)], t, inputs, scene.reads, property_info(property)->components, out);
 }
 
-void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t,
+void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::int64_t t,
                                     const Activation& activation) const {
   const EvalStep& step = order[s];
   const std::size_t i = step.node;
@@ -1554,7 +1566,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
   // warp's when it applies (run_geometry); every other step all it waits for.
   if (!step.reads.empty() && !(step.kind == EvalStep::Kind::Property && p.track[std::size_t(step.property)] >= 0))
     take_reads(step, scene, activation);
-  EvaluatedNode& n = scene.nodes[i];
+  EvaluatedNode& n = scene.write(std::uint32_t(i));
   switch (step.kind) {
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
@@ -1569,7 +1581,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       break;
     }
     case EvalStep::Kind::Transform: {
-      const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
+      const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
       n.local = local_of(n, std::uint32_t(i), t, activation);
       n.world = below(parent ? &parent->world : nullptr, n.local);
       // An unplaced node's geometry step may have run first (reads.h), and a later shutter
@@ -1580,7 +1592,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       break;
     }
     case EvalStep::Kind::Paint: {
-      const EvaluatedNode* parent = p.parent >= 0 ? &scene.nodes[std::size_t(p.parent)] : nullptr;
+      const EvaluatedNode* parent = p.parent >= 0 ? &scene.node(std::uint32_t(p.parent)) : nullptr;
       n.visible = (!parent || parent->visible) && n[S::PropertyId::Visible][0] != 0.0;
       n.opacity = parent ? parent->opacity * n[S::PropertyId::Opacity][0] : n[S::PropertyId::Opacity][0];
       n.stroke_scale =
@@ -1607,10 +1619,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
   }
 }
 
-void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, std::int64_t t,
+void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i, std::int64_t t,
                                         const Activation& activation, bool ops) const {
   const NodePrep& p = nodes[i];
-  EvaluatedNode& n = scene.nodes[i];
+  EvaluatedNode& n = scene.write(i);
   const double seconds = FrameGrid::seconds(t);
   n.embedding = p.embedding;
   n.domain = p.domain;
@@ -1647,7 +1659,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       std::vector<std::uint32_t> chain;
       for (std::int32_t m = std::int32_t(i); m >= 0; m = nodes[std::size_t(m)].parent) chain.push_back(std::uint32_t(m));
       auto linear_of = [&](std::uint32_t m) {
-        Mat4 l = scene.nodes[m].local;
+        Mat4 l = scene.node(m).local;
         l[12] = l[13] = l[14] = 0;
         return l;
       };

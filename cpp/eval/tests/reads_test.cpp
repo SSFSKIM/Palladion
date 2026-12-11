@@ -20,6 +20,7 @@
 #include "palladion/ir/snapshot.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
+#include "subset_scene.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -1155,6 +1156,7 @@ TEST(ReadFrame, ACurvesBoxInAFrameDoesNotFollowATranslationAbove) {
   EXPECT_EQ(later.nodes[plot].geometry.path->points, first.nodes[plot].geometry.path->points);
   for (std::uint32_t r : reads)
     EXPECT_EQ(std::bit_cast<std::uint64_t>(later.reads[r]), std::bit_cast<std::uint64_t>(first.reads[r])) << r;
+  expect_subset_as_full("curve-box-in-a-frame", *e);  // run_geometry's stretch of the linear parts (StepScene)
 }
 
 TEST(ReadFrame, ACurveUnderNoBoxInAFrameIsSampledAsBeforeUnderATranslationOutOfRange) {

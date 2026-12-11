@@ -25,6 +25,7 @@
 #include "palladion/ir/hash.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
+#include "subset_scene.h"
 
 namespace palladion::eval::test {
 namespace {
@@ -101,6 +102,7 @@ void same_as_reference(const std::string& name, const Built& built, std::span<co
       all.insert(all.end(), h.bytes.begin(), h.bytes.end());
     }
   EXPECT_GT(moving, 0) << name;
+  expect_subset_as_full(name, *e);  // a worker's scene of the nodes that can vary (StepScene)
   std::printf("static-path digest %s: %s (%d frames with overlay steps)\n", name.c_str(),
               ir::blake3(all).hex().c_str(), moving);
 }

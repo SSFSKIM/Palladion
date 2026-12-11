@@ -11,6 +11,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/scene.h"
+#include "scene_impl.h"
 
 namespace palladion::eval {
 
@@ -885,10 +886,14 @@ std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
   return out;
 }
 
-std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
-                                  std::span<const std::vector<std::uint32_t>> children,
-                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
-                                  const std::function<const Mat4&(std::uint32_t)>& in_frame) {
+namespace {
+
+/// subtree_box over the scene's node `at(m)`: a whole scene's, or a step's (scene_impl.h StepScene).
+template <class NodeAt>
+std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
+                             std::span<const std::vector<std::uint32_t>> children,
+                             const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
+                             const std::function<const Mat4&(std::uint32_t)>& in_frame) {
   constexpr double inf = std::numeric_limits<double>::infinity();
   std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
   auto add = [&](double x, double y, double z) {
@@ -899,7 +904,7 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const Evalua
   std::vector<std::uint32_t> sub;
   subtree(node, children, sub);
   for (std::uint32_t m : sub) {
-    const EvaluatedNode& n = scene.nodes[m];
+    const EvaluatedNode& n = at(m);
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       auto put = [&](std::size_t k) {
@@ -933,6 +938,24 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const Evalua
   }
   if (!(lo[0] <= hi[0])) return {0, 0, 0, 0, 0, 0};  // Manim's empty box
   return {lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]};
+}
+
+}  // namespace
+
+std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
+                                  std::span<const std::vector<std::uint32_t>> children,
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
+                                  const std::function<const Mat4&(std::uint32_t)>& in_frame) {
+  return box_of(node, anchors, [&](std::uint32_t m) -> const EvaluatedNode& { return scene.nodes[m]; }, children,
+                path, in_frame);
+}
+
+std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const StepScene& scene,
+                                  std::span<const std::vector<std::uint32_t>> children,
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
+                                  const std::function<const Mat4&(std::uint32_t)>& in_frame) {
+  return box_of(node, anchors, [&](std::uint32_t m) -> const EvaluatedNode& { return scene.node(m); }, children,
+                path, in_frame);
 }
 
 }  // namespace palladion::eval

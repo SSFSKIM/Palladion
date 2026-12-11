@@ -637,7 +637,7 @@ void SceneEvaluator::Impl::make(const Memo& m) const {
   }
 }
 
-void SceneEvaluator::Impl::take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene,
+void SceneEvaluator::Impl::take_in_force(const TrackEval& tr, const ClipEval* c, const StepScene& scene,
                                          const Activation& activation) const {
   if (!clip_graph) return;  // no read at all
   const std::uint32_t t = std::uint32_t(&tr - tracks.data());
@@ -944,7 +944,7 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 }
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
-                                                                   std::int64_t t, EvaluatedScene& scene,
+                                                                   std::int64_t t, const StepScene& scene,
                                                                    const Activation& activation) const {
   if (c.warp_fixed) return fixed_warp(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
