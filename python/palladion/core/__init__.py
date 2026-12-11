@@ -4,11 +4,11 @@ and C3's, built on these.
 """
 
 from .nodes import (FROM_CURRENT, Avoid, Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, GridTrack, Group,
-                    LayoutPose, Light, Morph, Node, ParametricCurve, Path, SampledCurve, Surface, Text, TextStyle,
+                    LatticeLines, LayoutPose, Light, Morph, Node, ParametricCurve, Path, SampledCurve, Surface, Text, TextStyle,
                     Tracker)
 from .scene import Blob, Scene
 from .timing import SCENE_START, Flicks, to_flicks
 
 __all__ = ["Scene", "Blob", "Node", "Group", "Path", "ParametricCurve", "SampledCurve", "Text", "Equation", "TextStyle",
            "Flex", "Grid", "Surface", "Camera", "Light", "FROM_CURRENT", "Flicks", "to_flicks", "SCENE_START",
-           "ExprPath", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid"]
+           "ExprPath", "LatticeLines", "Morph", "Dash", "Glyph", "Tracker", "GridTrack", "LayoutPose", "Avoid"]

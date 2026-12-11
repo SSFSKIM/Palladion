@@ -207,3 +207,23 @@ def test_the_vocabulary_refuses_a_name_two_subpackages_export():
             v._join({"_zz_a": a.__all__, "_zz_b": b.__all__})
     finally:
         del sys.modules["palladion.zz_a"], sys.modules["palladion.zz_b"]
+
+
+def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
+    """`Restore(x)` raises the text `type(x)._idiom_restore` names where it is a string (V7's
+    `CameraFrame` sets SAVE_STATE_FRAME), and the general row for anything else."""
+    import palladion as P
+    from palladion.compat.idioms import row
+    from palladion.compat.table import SAVE_STATE_FRAME
+    from palladion.ir.diagnostics import DiagnosticError
+
+    class Frame:
+        _idiom_restore = SAVE_STATE_FRAME
+
+    with pytest.raises(DiagnosticError) as e:
+        P.Restore(Frame())
+    assert e.value.code == "MANIM_IDIOM" and f"MANIM_IDIOM: {SAVE_STATE_FRAME}" in str(e.value), str(e.value)
+    with pytest.raises(DiagnosticError) as e:
+        P.Restore(P.Square())
+    general = row("top", "Restore").form
+    assert e.value.code == "MANIM_IDIOM" and general in str(e.value) and SAVE_STATE_FRAME not in str(e.value)

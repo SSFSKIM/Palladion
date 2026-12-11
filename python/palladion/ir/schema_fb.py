@@ -139,6 +139,7 @@ class PropertyId(object):
     MorphProgress = 28
     Geometry = 29
     Choice = 30
+    PaintRank = 31
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -164,6 +165,13 @@ class MorphRule(object):
     Topology = 1
 
 
+# What a LatticeLines node draws of its lattice (C3 V7).
+class LatticePart(object):
+    Grid = 0
+    XAxis = 1
+    YAxis = 2
+
+
 # Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 # is an appended member, and what a path is does not change.
 class PathSource(object):
@@ -173,6 +181,7 @@ class PathSource(object):
     SampledCurve = 3
     ExprPath = 4
     Morph = 5
+    LatticeLines = 6
 
 
 # How TrimStart and TrimEnd measure a path (C3 AD8).
@@ -1645,6 +1654,264 @@ def MorphEnd(builder):
 
 
 
+# The lines of an axis-aligned lattice in the node's local units, drawn for a view
+# (C3 V7: a NumberPlane's lines under the scene's camera). Family 0 is the lines
+# x = origin.x + q step.x, each running along y; family 1 the lines
+# y = origin.y + q step.y, each running along x. q is a line's index in units of
+# `step`, counted from `origin`: a whole number on level 0's lines, a fraction on a
+# finer level's. `origin` is where the plane's axes cross, which is the plane's
+# zero only when both ranges hold zero: an axis whose range leaves zero out stands
+# at the end of the other's range nearest zero (x_range 2..5, y_range -3..-1: the
+# axes cross at (2, -1)), and Manim counts its lines from there. So line 0 of each
+# family always exists and always lies in the domain, and it is the line under an axis.
+#
+# Levels. Level l has its lines L(l) apart in q, with L(0) = 1 and
+# L(l + 1) = L(l) / ratios[l mod n], n the length of `ratios` and l mod n taken
+# mathematically (in 0 .. n - 1 for negative l too): every level's lines are among
+# the next finer one's. A level exists when the product of the ratios between it
+# and level 0 is at most 2^53, so the walk of the ladder is bounded and each L(l)
+# or 1 / L(l) is an exact integer. The magnification z is the length of the image
+# of a unit of x under the view's world matrix: the view is the package's view
+# group (Composition.view_group), the identity when none is marked (the group is
+# emitted only when the camera's transform is not the identity). Nothing is
+# drawn unless z is finite and above 0. The main level m is the finest existing
+# level with z L(m) >= 1, or the coarsest existing level when none is. The next
+# finer level is drawn with the weight w = log(z L(m)) / log(r), r = ratios[m mod n]: 0 at the main level's
+# threshold, tending to 1 at the next. w = 0 when `ratios` is empty (one level),
+# when z L(m) < 1 (past the coarsest level) and when m is the finest existing
+# level. This rule is the evaluator's one implementation (cpp/eval
+# lattice_lines.h, lattice_level) and the web player's contract alike: a change to
+# it changes what an existing package draws, so it moves the version (FD4).
+# `ratios` is the SDK's.
+#
+# Which lines exist. With `follows_view`, every line of a level, without end. If
+# not: a line with q whole exists when first <= q <= last for its family (the lines
+# Manim draws; its enumeration decides the outermost one); a line with q not whole
+# exists when q lies inside the family's domain by more than a tolerance at each
+# end: 8 ulps of the largest magnitude among the family's origin and its two ends in
+# local units (origin + domain · step), over its step, since a stored end is a
+# difference of the authored numbers and carries an error of about an ulp of them.
+# The test is on q alone, so a line nearer an end than the tolerance is drawn at no
+# level, however fine its step. So a line that exists at one level exists at every
+# finer one, and none stands on the domain's end unless Manim put it there.
+#
+# Drawn. A stroke generated where a frame's snapshot is written, for each shutter
+# step: the existing lines of the part that cross the frame grown by an eighth of
+# its height, each cut to that box (and to the other family's domain when not
+# `follows_view`), computed in float64 from the node's and the view's world
+# matrices, so no line's place depends on how far from the origin the view is;
+# the draw's transform and scene_map mean what they mean for every draw. A Grid
+# is up to four draws in the node's place in paint order, the lines of one family
+# at one level each:
+# the finer level's family 1 then family 0, at the node's StrokeWidth and
+# StrokeOpacity each times w and only the lines that are not the main level's
+# (nothing at w = 0), then the main level's family 1 then family 0. Lines of one
+# family do not cross, so a crossing composites as two separately drawn lines do.
+# The stroke's width takes the StrokeScale of the node and of each ancestor except
+# the view group, multiplied root-down as every stroke's inherited scale is: the view picks
+# the level and does not widen the lines. No fill is drawn.
+#
+# Read. The node's geometry for every reader (box and support reads, reach) does
+# not depend on the view: it is level 0's existing lines for the part, read as if
+# `follows_view` were false, each a two-point subpath, family 1 then family 0 and in
+# a family q = 0, 1, 2, ... then -1, -2, ... (Manim's order). The node's bounds
+# (what lint sees) are those lines' box, and unbounded in x and y with
+# `follows_view`; reads keep the box.
+#
+# Refused: a node that is not screen content or lies on an in-world card; a node
+# outside the view group when one is marked; a ratio below 2; TrimStart or
+# TrimEnd off their defaults, a Dash, a clip on Geometry, and a Morph that names the node.
+class LatticeLines(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LatticeLines()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLatticeLines(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LatticeLinesBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LatticeLines
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Where the plane's axes cross, in the node's local units: line 0 of each family
+    # passes through it.
+    # LatticeLines
+    def Origin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The spacing of level 0 in local units, per family: finite and > 0 (a plane
+    # whose range descends or whose step is negative is not a lattice: the SDK
+    # builds Manim's fixed lines for it).
+    # LatticeLines
+    def Step(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The outermost lines of level 0 that Manim draws, by index, family 0 then
+    # family 1; first <= 0 <= last. Indices, so those lines are exact at every level.
+    # LatticeLines
+    def XFirst(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LatticeLines
+    def XLast(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LatticeLines
+    def YFirst(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LatticeLines
+    def YLast(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # The declared ranges about `origin`, in units of `step` (the same units as q;
+    # need not be whole, a range need not be a whole number of steps): family 0's
+    # lines lie in x between domain_min.x and domain_max.x and run over y from
+    # domain_min.y to domain_max.y; family 1's the other way about. Finite,
+    # min <= 0 <= max: the axes cross inside both ranges or on their ends.
+    # LatticeLines
+    def DomainMin(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LatticeLines
+    def DomainMax(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # The lines go on without end, in number and in length (a plane given no
+    # ranges): the six bounds above then say only what a read sees, Manim's default box.
+    # LatticeLines
+    def FollowsView(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+    # LatticeLines
+    def Part(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The ladder: each >= 2. Integers, so levels nest and a line is told from a
+    # coarser level's by its index, never by comparing positions.
+    # LatticeLines
+    def Ratios(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # LatticeLines
+    def RatiosAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # LatticeLines
+    def RatiosLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LatticeLines
+    def RatiosIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
+def LatticeLinesStart(builder):
+    builder.StartObject(11)
+
+def LatticeLinesAddOrigin(builder, origin):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(origin), 0)
+
+def LatticeLinesAddStep(builder, step):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(step), 0)
+
+def LatticeLinesAddXFirst(builder, xFirst):
+    builder.PrependInt64Slot(2, xFirst, 0)
+
+def LatticeLinesAddXLast(builder, xLast):
+    builder.PrependInt64Slot(3, xLast, 0)
+
+def LatticeLinesAddYFirst(builder, yFirst):
+    builder.PrependInt64Slot(4, yFirst, 0)
+
+def LatticeLinesAddYLast(builder, yLast):
+    builder.PrependInt64Slot(5, yLast, 0)
+
+def LatticeLinesAddDomainMin(builder, domainMin):
+    builder.PrependStructSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(domainMin), 0)
+
+def LatticeLinesAddDomainMax(builder, domainMax):
+    builder.PrependStructSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(domainMax), 0)
+
+def LatticeLinesAddFollowsView(builder, followsView):
+    builder.PrependBoolSlot(8, followsView, 0)
+
+def LatticeLinesAddPart(builder, part):
+    builder.PrependUint8Slot(9, part, 0)
+
+def LatticeLinesAddRatios(builder, ratios):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(ratios), 0)
+
+def LatticeLinesStartRatiosVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LatticeLinesEnd(builder):
+    return builder.EndObject()
+
+
+
 # A dash pattern (C3 AD8). With `pattern` empty, Manim's DashedVMobject: `count`
 # dashes, each `ratio` of its period dashed, of equal arc length when
 # `equal_lengths`, else of equal parameter steps; DashOffset shifts it by that
@@ -1656,8 +1923,9 @@ def MorphEnd(builder):
 # with a Close, or its first point (x0, y0) and last point (x1, y1), in the path's
 # local units as the source gives them (before any transform), satisfy
 # |x0 - x1| <= 1e-6 + 1e-5 |x1| and |y0 - y1| <= 1e-6 + 1e-5 |y1| (Manim's
-# consider_points_equals_2d with its default tolerance, as the SDK decided before it
-# stopped writing Close), compared in binary64 on the source's own values. The decision
+# consider_points_equals_2d with its default tolerance, the test the SDK applied to
+# constant paths before it stopped writing Close), compared in binary64 on the
+# source's own values. The decision
 # reads the path's points at each instant and never the node's transform. It decides
 # only where the dashes join: no Close is written for it, so it never closes a stroke,
 # which closes a subpath by its own test on scene units (C1 K5.c).
@@ -3822,16 +4090,18 @@ class Avoid(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
         return o == 0
 
-    # The margin, in frame units: finite and positive. A candidate is clear only where
-    # the node's box keeps at least this distance from every obstacle's inflated
-    # footprint at every instant at which both may be visible. Two build hosts choose
-    # alike when only +, -, * and / enter anything the choice reads: the geometry it
-    # compares, the presence of the node and of each obstacle, and the predicates that
-    # select either (tweens, layout origins and travels, constant transforms, and
-    # comparisons of such values). Elsewhere they may choose differently: a libm function
-    # (a turn, an expression's sin or exp, a function curve's samples) may differ between
-    # hosts in its last bit, and a gap near this margin, or a presence or a selection
-    # that compares such a value, can turn on that bit.
+    # The margin, in the coordinates of the composition's view group
+    # (Composition.view_group: scene units, the group's own transform not applied) when
+    # the node is under it, and in frame units otherwise: finite and positive. A
+    # candidate is clear only where the node's box keeps at least this distance from
+    # every obstacle's inflated footprint at every instant at which both may be visible.
+    # Two build hosts choose alike when only +, -, * and / enter anything the choice
+    # reads: the geometry it compares, the presence of the node and of each obstacle, and
+    # the predicates that select either (tweens, layout origins and travels, constant
+    # transforms, and comparisons of such values). Elsewhere they may choose differently:
+    # a libm function (a turn, an expression's sin or exp, a function curve's samples)
+    # may differ between hosts in its last bit, and a gap near this margin, or a presence
+    # or a selection that compares such a value, can turn on that bit.
     # Avoid
     def Clearance(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
@@ -5458,18 +5728,18 @@ class Composition(object):
     # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
     # a Group, when it or an ancestor is not Screen content, when it, or a node that holds
     # it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
-    # a layout box or travel, and when anything under it is not Screen content, is of a kind
-    # other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
-    # has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
-    # under it or holds it; and when a Morph is on the other side of it from its source or
-    # its target (the three all under it, or none of them), or its source or its target
-    # holds it (the Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds
-    # it, has a Rotation other than the constant identity: the camera turns its content in
-    # the frame's plane, by Angle. So is
-    # a World, AnchorBox or PointsBox read of it or of anything
-    # under it whose frame (Read.frame) is none or an ancestor of the view group: such a
-    # read would carry the camera. So is an AnchorBox or PointsBox read of a node that
-    # holds it, whatever its frame: the box takes in the camera's content.
+    # a layout box or travel, and when anything under it is not Screen content, or is of a
+    # kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
+    # GridContainer; and when a node placed by avoidance holds it, or is not on the same
+    # side of it as an obstacle it names (both under it, or neither under it nor holding
+    # it); and when a Morph is on the other side of it from its source or its target (the
+    # three all under it, or none of them), or its source or its target holds it (the
+    # Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds it, has a
+    # Rotation other than the constant identity: the camera turns its content in the
+    # frame's plane, by Angle. So is a World, AnchorBox or PointsBox read of it or of
+    # anything under it whose frame (Read.frame) is none or an ancestor of the view group:
+    # such a read would carry the camera. So is an AnchorBox or PointsBox read of a node
+    # that holds it, whatever its frame: the box takes in the camera's content.
     # Composition
     def ViewGroup(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))

@@ -302,6 +302,37 @@ class Axes(Owner, CoordinateSystem):
         """Whether an expression moved an end of any axis (the line or its tip alone)."""
         return any(has_expr(axis.get_start()) or has_expr(axis.get_end()) for axis in self.axes)
 
+    def _held_map(self):
+        """`coords_to_point` for many (x, y) numbers at once, the axes read once, where they
+        are now: `points(xs, ys)` gives an (n, 3) array whose rows are `c2p(x, y)` bit for
+        bit (the same IEEE operations in the same order, a row at a time). None where the
+        conversion is not this class's two-axis one, or an expression moved an axis. Valid
+        while the axes do not move (a plot's construction: `graphing.py` `_plot`)."""
+        if (type(self).coords_to_point is not Axes.coords_to_point or len(self.axes) != 2
+                or any(type(a).number_to_point is not NumberLine.number_to_point for a in self.axes)
+                or self._moved_by_expr()):
+            return None
+        xa = self.x_axis
+        origin = xa.number_to_point(self._origin_shift([xa.x_min, xa.x_max]))
+        lines = [(a.get_start(), a.get_end(), a.scaling, a.x_range[0], a.x_range[1]) for a in self.axes]
+        if any(type(v) is not np.ndarray or v.dtype != np.float64 for v in (origin, *(e for s in lines for e in s[:2]))):
+            return None
+
+        def on_line(nums: np.ndarray, line) -> np.ndarray:  # NumberLine.number_to_point, a row per number
+            start, end, scaling, lo, hi = line
+            if type(scaling) is LinearBase:
+                inv = scaling.inverse_function(nums)
+            else:  # a transcendental inverse is taken a number at a time, as a single conversion takes it
+                inv = np.array([scaling.inverse_function(np.asarray(n)) for n in nums], dtype=np.float64)
+            alphas = ((inv - lo) / (hi - lo))[:, None]
+            return (1 - alphas) * start + alphas * end
+
+        def points(xs, ys) -> np.ndarray:
+            return on_line(np.asarray(xs, dtype=np.float64), lines[0]) + (
+                on_line(np.asarray(ys, dtype=np.float64), lines[1]) - origin)
+
+        return points
+
     def _coords_to_point_expr(self, coords):
         """`coords_to_point` with expressions: Manim's shapes, each point converted
         alone, so no component is coerced to a number."""

@@ -83,6 +83,14 @@ def _planar(p, name: str) -> tuple:
     return tuple(seq)
 
 
+def _flat(points) -> bool:
+    """Whether `points` (a `_held` result) is an (n, 3) float array of points on the plane
+    (every z the number 0: `_planar`'s test, which a z of NaN fails), whose x and y are
+    then the rows `_planar` would give."""
+    return (type(points) is np.ndarray and points.dtype == np.float64 and points.ndim == 2 and points.shape[1] == 3
+            and not np.any(points[:, 2] != 0))
+
+
 def _planar_rows(out, n: int, name: str):
     """A vectorized function's x and y rows over n parameters, its z as `_planar`'s."""
     rows = list(out)
@@ -218,7 +226,7 @@ class ParametricFunction(Mobject):
 
     def __init__(self, function: Callable, t_range=(0, 1), scaling=LinearBase(), dt: float = 1e-8,
                  discontinuities=None, use_smoothing: bool = True, use_vectorized: bool = False, *,
-                 samples: int | None = None, key: str | None = None, **style):
+                 samples: int | None = None, key: str | None = None, _held=None, **style):
         def internal_parametric_function(t):
             out = function(t)
             # A vectorized function's rows may mix arrays and a number (a constant z).
@@ -235,14 +243,17 @@ class ParametricFunction(Mobject):
         t_min, t_max, self.t_step = t_range
         # A constant expression at an end is its number.
         self.t_min, self.t_max = (v if constant(v) is None else constant(v) for v in (t_min, t_max))
-        node = self._curve_node(samples, key)
+        # `_held(ts)`: the function at each of many parameters at once, rows bit for bit
+        # `self.function`'s, for the samples taken while the curve is made (a plot's, its
+        # axes read once: `graphing.py` `_plot`). Not kept: a later call reads the axes anew.
+        node = self._curve_node(samples, key, None if use_vectorized else _held)
         self._reads_varying = self._ranged() or _reads_varying(node)
         # What placement reads, fixed now: a function that reads another handle (a plot's
         # axes, through c2p) gives the points it gives at construction, as in Manim. A
         # failure of that grid (a range too long for its step, a function that fails where
         # the drawn samples do not fall) is kept and raised by the first read that needs it.
         try:
-            self._manim_points = self._generate_points()
+            self._manim_points = self._generate_points(None if use_vectorized else _held)
         except Exception as e:  # noqa: BLE001 -- raised afresh at each read that needs it
             self._manim_points = _Deferred(e)
         super().__init__(node)
@@ -275,7 +286,7 @@ class ParametricFunction(Mobject):
         """Whether an end of the range varies (a tracker's value: the reveal)."""
         return varies((self.t_min, self.t_max))
 
-    def _curve_node(self, samples, key):
+    def _curve_node(self, samples, key, held=None):
         scale = self.scaling.function
         name = type(self).__name__
         theme = current_theme()  # the stroke every path the vocabulary builds states (Manim's)
@@ -309,6 +320,11 @@ class ParametricFunction(Mobject):
             if self.use_vectorized:
                 out = self.function(scale(ts))
                 points = [out] if varies(out) else list(zip(*_planar_rows(out, n, name), strict=True))
+            elif held is not None:
+                points = held([float(scale(t)) for t in ts])
+                if _flat(points):
+                    rows.extend(zip(points[:, 0].tolist(), points[:, 1].tolist(), strict=True))
+                    continue
             else:
                 points = [self.function(float(scale(t))) for t in ts]
             for p in points:
@@ -439,7 +455,7 @@ class ParametricFunction(Mobject):
         return self.function(t)
 
     # -- reads: Manim's control points -----------------------------------------------------
-    def _generate_points(self):
+    def _generate_points(self, held=None):
         """Manim's `generate_points`, in the node's coordinates (where the curve is when
         made); a string saying why there are none where the function or the range reads
         a value that varies."""
@@ -464,10 +480,13 @@ class ParametricFunction(Mobject):
                 x, y = _planar_rows(out, len(t_range), name)
                 points = np.stack([x, y, np.zeros(len(t_range))], axis=1).astype(float)
             else:
-                values = [self.function(t) for t in t_range]
-                if any(varies(p) for p in values):
+                values = [self.function(t) for t in t_range] if held is None else held(t_range)
+                if _flat(values):
+                    points = np.column_stack([values[:, 0], values[:, 1], np.zeros(len(t_range))])
+                elif any(varies(p) for p in values):
                     return varying
-                points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
+                else:
+                    points = np.array([(*_planar(p, name), 0.0) for p in values], dtype=float)
             calc.start_new_path(points[0])
             calc.add_points_as_corners(points[1:])
         if self.use_smoothing:

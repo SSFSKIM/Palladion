@@ -1060,7 +1060,7 @@ class PresenceMixin:
             top = node
             while top.parent is not None:
                 top = top.parent
-            if top is not self.core.root:
+            if top is not self.core.root and top is not self.s.__dict__.get("_view"):  # the camera's (`view.py`)
                 raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
                                  "scene.add, or introduce it first (FadeIn, ...)")
 
@@ -1069,7 +1069,10 @@ class PresenceMixin:
         it: a tracker has no geometry and no presence, and a read names a node of the scene."""
         from palladion.core import Tracker
 
-        reads = _reads_in_scene(self.core.root, self.extra_exprs)
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        # its values (a followed centre); its clips are the camera's changes, already among extra_exprs
+        mine = [] if view is None else _stated_exprs(view)
+        reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
         stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen = set()
         while stack:

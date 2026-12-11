@@ -1,0 +1,17 @@
+{
+  "S01_Hook": 30.49,
+  "S02_Machines": 40.7,
+  "S03_P18Pose": 22.06,
+  "S04_P18Solve": 50.65,
+  "S05_SplitAtSign": 35.05,
+  "S06_P6Pose": 13.24,
+  "S07_P6Solve": 43.49,
+  "S08_FlatFloor": 45.96,
+  "S09_CountCrossings": 24.27,
+  "S10_P7Pose": 19.17,
+  "S11_P7Solve": 37.21,
+  "S12_Diamond": 41.09,
+  "S13_P14Pose": 13.56,
+  "S14_P14Solve": 46.9,
+  "S15_Close": 20.9
+}

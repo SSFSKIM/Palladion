@@ -227,10 +227,19 @@ def hand() -> list[dict]:
                 "steps": [["add", ["g"]],
                           ["play", [rt("p", "t", "a1"), {"a": "Unwrite", "m": "g", "reverse": False, "label": "a2"}]],
                           ["play", [fade("FadeIn", "u", "a3")]]]})
-    out.append({"name": "unwrite_unshared", **json.loads(json.dumps(uw)),
-                "steps": [["add", ["g", "k"]], ["play", [rt("q", "t", "a1"), {"a": "Unwrite", "m": "left",
-                                                                                "label": "a2"}]],
+    out.append({"name": "unwrite_beside_quiet", **json.loads(json.dumps(uw)),  # inside its interval, no list edit
+                "steps": [["add", ["g", "k"]],
+                          ["play", [{"a": "Write", "m": "g", "reverse": True, "remover": False, "label": "a1"},
+                                    {"a": "Indicate", "m": "k", "label": "a2"}]],
                           ["play", [fade("FadeOut", ["g", "k"], "a3")]]]})
+    out.append({"name": "unwrite_beside_add", **json.loads(json.dumps(uw)),  # a set-up inside it that splits nothing
+                "steps": [["add", ["g", "k"]],
+                          ["play", [{"a": "Write", "m": "g", "reverse": True, "remover": False, "label": "a1"},
+                                    {"a": "Succession", "label": "a2",
+                                     "anims": [{"a": "Wait", "label": "a3", "run_time": 0.5},
+                                               fade("FadeIn", "u", "a4", run_time=0.5)]},
+                                    {"a": "Indicate", "m": "k", "label": "a5"}]],
+                          ["play", [fade("FadeOut", ["g", "k", "u"], "a6")]]]})
     # A member list Manim's alignment padded (a shorter source): spared where no later play
     # writes into it or takes it apart.
     pad = {"leaves": {"x0": "Square", "y0": "Circle", "y1": "Star", "y2": "Dot", "z": "Triangle", "u": "Square"},
@@ -252,7 +261,8 @@ def hand() -> list[dict]:
 def stopped() -> list[dict]:
     """The stopped side of the two narrowings, beside their spared neighbours in `hand`:
     the replacement listed before the reversed Write in its play (so its clean-up comes
-    before the Write's finish), and a member list Manim padded taken apart in a later play
+    before the Write's finish), a member's set-up inside the Write's interval that brings
+    on a group holding one of its members, which takes its group apart, and a member list Manim padded taken apart in a later play
     (`"copies": "all"`: the scene's list may hold a copy)."""
     uw = {"leaves": {"p": "Dot", "w": "Square", "c": "Circle", "q": "Star", "t": "Triangle", "u": "Square"},
           "groups": [["left", ["p", "w"]], ["right", ["p", "c"]], ["g", ["left", "right"]], ["k", ["p", "q"]]]}
@@ -262,6 +272,13 @@ def stopped() -> list[dict]:
         {"name": "stop_unwrite", **uw,
          "steps": [["add", ["g", "k"]], ["play", [rt("p", "t", "a1"), {"a": "Unwrite", "m": "g", "label": "a2"}]],
                    ["play", [fade("FadeOut", "k", "a3")]]]},
+        {"name": "stop_unwrite_beside_split", **uw,
+         "steps": [["add", ["g"]],
+                   ["play", [{"a": "Write", "m": "g", "reverse": True, "remover": False, "label": "a1"},
+                             {"a": "Succession", "label": "a2",
+                              "anims": [{"a": "Wait", "label": "a3", "run_time": 0.5},
+                                        fade("FadeIn", "k", "a4", run_time=0.5)]}]],
+                   ["play", [fade("FadeOut", ["right", "k"], "a6")]]]},
         {"name": "stop_pad_split", **pad, "copies": "all",
          "steps": [["add", ["g"]], ["play", [rt("h", "c", "a1")]], ["play", [fade("FadeIn", "h", "a2")]],
                    ["play", [fade("FadeOut", "x0", "a3")]], ["play", [fade("FadeOut", "h", "a4")]]]},

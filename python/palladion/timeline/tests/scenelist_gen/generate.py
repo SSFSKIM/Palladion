@@ -11,7 +11,9 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
 
 - `leaves`: name -> Manim class (`Square`, `Circle`, `Triangle`, `Star`, `Dot`);
 - `groups`: `[name, [member names]]` in construction order, each a `VGroup` (a member may
-  be a group made before it, and a handle may be in two groups);
+  be a group made before it, and a handle may be in two groups); `parents` (optional):
+  `[name, class, [leaf names]]`, a leaf class's object with those members added (points
+  of its own), made after the leaves and before the groups;
 - `steps`: `["add" | "add_foreground" | "remove", [names]]` or `["play", [anim, ...]]`,
   where an anim is `{"a": class, "label": str, ...}`: `"m"` the subject (a name, or a list
   of names for a fade of several), `"t"` a transform's target, `"anims"` a group's
@@ -114,6 +116,10 @@ def play_case(case: dict, copies: bool | str = False) -> list:
     for n, cls in case["leaves"].items():
         objs[n] = getattr(M, cls)()
         names[id(objs[n])] = n
+    for n, cls, members in case.get("parents", ()):  # an object with points of its own holding members
+        objs[n] = getattr(M, cls)().add(*(objs[x] for x in members))
+        names[id(objs[n])] = n
+        recorded.append(n)
     for n, members in case["groups"]:
         objs[n] = M.VGroup(*(objs[x] for x in members))
         names[id(objs[n])] = n
@@ -162,6 +168,8 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             parts, keys = src.family_members_with_points(), {}
             for q in parts + tgt.family_members_with_points():
                 if id(q) not in names:
+                    if copies == "all":  # a copy Manim's alignment made, which no case names
+                        continue
                     raise Excluded("padding")
                 keys[names[id(q)]] = M.TransformMatchingShapes.get_mobject_key(q)
             a["keys"] = keys  # this process's hashes: their equalities and Python's set order over them

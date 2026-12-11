@@ -3,17 +3,22 @@ how a path's control points reach its node, and what a copy is."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from palladion.animation import FadeIn
+from palladion.core import Dash
 from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.layout import Flex
 from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject, point
 from palladion.plot import Axes
-from palladion.theme import DOWN, ORIGIN, RIGHT, UP
-from palladion.timeline import Scene
+from palladion.theme import DOWN, ORIGIN, RIGHT, UP, UR
+from palladion.timeline import Scene, Sequential, Wait
 
 V = fb.PathVerb
 
@@ -28,11 +33,109 @@ def test_a_path_reaches_its_node_as_cairo_is_told() -> None:
     p.start_new_path((3, 0, 0)).add_line_to((4, 0, 0)).add_line_to((4, 1, 0)).close_path()
     n = p.node
     assert isinstance(n, CorePath) and n.type_name == "VMobject" and n.key == "p"
-    assert list(n.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.Close]
+    # no Close: whether a stroked subpath closes is the engine's, in scene units (C3 AD4)
+    assert list(n.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo]
     pts = n.points.reshape(-1, 2)
     assert np.allclose(pts[:4], [(0, 0), (0.4, 2.2), (1.7, -1.6), (2, 0.3)]) and np.allclose(pts[4], (3, 0))
+    assert np.array_equal(pts[-1], pts[4])  # close_path's line ends on the subpath's start
     p.shift(UP)
     assert np.allclose(n.points.reshape(-1, 2)[0], (0, 1))
+
+
+# Ends 5e-7 apart: one point by Manim's `consider_points_equals_2d` (1e-6 + 1e-5 |x|) in
+# the path's own units, two once a scale of 100 takes them to the scene.
+SEAM = [ORIGIN, 0.02 * UP, 0.02 * RIGHT, (5e-7, 0, 0)]
+
+
+def test_a_path_whose_ends_meet_only_in_its_own_units_states_no_close() -> None:
+    # The engine decides closure on the points in scene units (C1's K5.c); a Close the SDK
+    # wrote from its own units would reach the stroker closed where Manim leaves it open.
+    p = VMobject(key="p").set_points_as_corners(SEAM)
+    ends = p.node.points.reshape(-1, 2)[[0, -1]]
+    assert p.consider_points_equals_2d(*ends)  # the ends meet in the path's own units
+    p.node.scale = (100.0, 100.0, 1.0)
+    assert not p.is_closed()  # Manim's own test, on the points as read in the scene
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3
+
+
+def _outline(pld_ir, name: str, corners, *, closed: bool | int, scale=(1.0, 1.0, 1.0), dash=None,
+             edit=None) -> bytes:
+    """The stroke's outline as the renderer draws it: `pld-overlay-pdl` (the renderer's own
+    stroker, after the evaluator's dashing and trimming) on frame 0 of a scene holding the
+    path built from `corners` and then `edit`, given an explicit Close where `closed` (at
+    the end, or before the verb of that index)."""
+    tool = Path(pld_ir.exe).parents[2] / "bin" / "pld-overlay-pdl"
+    if not tool.is_file():
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and no {tool}: build the release preset")
+        pytest.skip(f"no {tool} (build the release preset)")
+    s = Scene()
+    p = VMobject(key="p").set_points_as_corners(corners)
+    if edit is not None:
+        edit(p)
+    p.node.scale = scale
+    if dash is not None:
+        p.node.dash = dash
+    if closed is not False:
+        at = len(p.node.verbs) if closed is True else closed
+        p.node.verbs = np.insert(p.node.verbs, at, V.Close).astype(np.uint8)
+    s.add(p)
+    s.timeline = Sequential(Wait(0.1))
+    built = pld_ir.build(s, name)
+    assert built.returncode == 0, built.stderr
+    out = pld_ir.tmp / f"{name}.pdl"
+    run = subprocess.run([str(tool), str(pld_ir.tmp / f"{name}.pldn"), "--frame", "0", "--size", "640x360",
+                          "--out", str(out)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    return out.read_bytes()
+
+
+def test_the_engine_leaves_a_seam_open_that_is_apart_in_scene_units(pld_ir) -> None:
+    # Against the same path given an explicit Close: alike where the ends meet in the scene
+    # (the engine joins them itself), different where they do not.
+    met, apart, scale = [*SEAM[:-1], ORIGIN], SEAM, (100.0, 100.0, 1.0)
+    assert _outline(pld_ir, "met", met, closed=False, scale=scale) == _outline(pld_ir, "met_c", met, closed=True,
+                                                                               scale=scale)
+    assert _outline(pld_ir, "apart", apart, closed=False, scale=scale) != _outline(pld_ir, "apart_c", apart,
+                                                                                   closed=True, scale=scale)
+
+
+# A unit square from its corner at the origin, stated with no Close (perimeter 4).
+SQUARE = [ORIGIN, RIGHT, UR, UP, ORIGIN]
+
+
+def test_a_dash_pattern_clear_of_the_seam_draws_alike_with_or_without_a_close(pld_ir) -> None:
+    # Dashes on [0, 1] and [2, 3]: none crosses the start corner, so the Close changes nothing
+    # drawn (what makes the test below about the seam).
+    dash = Dash(pattern=(1.0, 1.0))
+    assert _outline(pld_ir, "clear", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "clear_c", SQUARE,
+                                                                                  closed=True, dash=dash)
+
+
+def test_a_trimmed_whole_square_is_joined_by_the_engine_as_a_closed_one_is(pld_ir) -> None:
+    # The engine's partial emission writes a Close only where the source has one, so a whole
+    # subpath of a trimmed path stated with no Close reaches the stroker open and is joined by
+    # the stroke's own test in scene units (C1's K5.c): drawn as the explicit Close draws it.
+    def whole(p):
+        p.node.trim_start, p.node.trim_end = 0.0, 1.0
+
+    def square_then_line(p):  # the square whole, the line after it cut at half its length
+        p.start_new_path((2, 0, 0)).add_line_to((3, 0, 0))
+        p.node.trim_start, p.node.trim_end = 0.0, 0.9
+
+    for name, edit, at in (("whole", whole, True), ("partial", square_then_line, 5)):
+        assert _outline(pld_ir, name, SQUARE, closed=False, edit=edit) == _outline(pld_ir, f"{name}_c", SQUARE,
+                                                                                   closed=at, edit=edit)
+
+
+def test_a_dash_across_the_seam_of_a_closed_path_is_one_joined_dash(pld_ir) -> None:
+    # Pattern 2.5 on, 1 off on the square of perimeter 4: dashes on [0, 2.5] and [3.5, 4], the
+    # second running into the first at the start corner. Manim's closed path draws them as one
+    # dash turning the corner with a join; the SDK states no Close (C3 AD4), so the engine
+    # must find the seam closed itself and draw what the explicit Close draws.
+    dash = Dash(pattern=(2.5, 1.0))
+    assert _outline(pld_ir, "seam", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "seam_c", SQUARE,
+                                                                                 closed=True, dash=dash)
 
 
 def test_manims_style_defaults_and_keywords() -> None:

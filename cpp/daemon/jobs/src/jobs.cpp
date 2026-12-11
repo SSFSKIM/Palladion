@@ -490,6 +490,11 @@ JobReply render_job(const JobRequest& q) {
   // so an output directory costs its distinct frames, not its length.
   std::string previous;
   std::map<std::int64_t, std::string> digest_of;  // frame -> BLAKE3, for repeats' manifest lines
+  // "tier1" (palladion frame's: FrameOutput.stats.tier1, the frame ran the 3D pass) on every line when no frame can
+  // come from the cache (no cache, or entity ids, which the cache never serves), so the manifest stays fixed by the
+  // request; a repeat carries its first frame's.
+  const bool classed = !cache || r.entity();
+  std::map<std::int64_t, bool> tier1_of;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::string name = frame_name(f.frame);
@@ -522,11 +527,14 @@ JobReply render_job(const JobRequest& q) {
         previous = name;
       }
       digest_of.emplace(f.frame, digest);
+      const bool tier1 = same_as >= 0 && !f.output ? tier1_of.at(same_as) : f.output && f.output->stats.tier1;
+      tier1_of.emplace(f.frame, tier1);
       if (!manifest.empty()) manifest += ",\n";
       manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
                   ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
                   "\", \"blake3\": \"" + digest + "\"" +
-                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) + "}";
+                  (same_as >= 0 ? ", \"same_as\": " + std::to_string(same_as) : std::string()) +
+                  (classed ? std::string(", \"tier1\": ") + (tier1 ? "true" : "false") : std::string()) + "}";
     }, opts);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);

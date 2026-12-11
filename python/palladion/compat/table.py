@@ -15,7 +15,7 @@ ROWS = (
         'classification-classes.txt:12'),
     Row('VMobject', 'mobjects', 'base types and grouping', 'same', 'VMobject', 'construct',
         'top', 'call', 'V3',
-        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation; an expression path that collapses to one point has no Close (a point draws the same either way)",
+        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation",
         'classification-classes.txt:13'),
     Row('VGroup', 'mobjects', 'base types and grouping', 'same', 'VGroup', 'construct',
         'top', 'call', 'V3',
@@ -3966,3 +3966,6 @@ ROWS = (
         'AD3: `get_value()` returns the expression `tracker.value`, so what is built from it follows the tracker; using it as a number raises, naming that form',
         'owners.py'),
 )
+
+
+SAVE_STATE_FRAME = '`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.'

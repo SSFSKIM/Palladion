@@ -501,24 +501,20 @@ def _unported(u: SL.Unported) -> ModelStopped:
         return f"the {_cls(by)} at {_site(by)}" if by is not None else "a step of a play"
 
     if u.kind == "unwrite":
-        owner, other = d["groups"]
-        how, what = d["edit"]
-        doing = f"replaces {_desc(what)}" if how == "replace" else f"takes {_desc(what)} apart"
-        fact = (f"{it} plays {_desc(d['subject'])}, in whose family {_desc(d['member'])} is a member of both "
-                f"{_desc(owner)} and {_desc(other)}; Manim reverses that family's member lists from its begin to "
-                f"its finish, and between the two {who(d['by'])} {doing} in that family, {no}")
+        # Facts that hold whichever way Manim searches its lists: which list a replace reaches,
+        # and what it does there, depend on the reversed order, which the model does not follow.
+        how, *what = d["edit"]
+        doing = f"takes {_desc(what[0])} apart" if how == "split" else "calls Manim's replace"
+        fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
+                f"to its finish; between the two {who(d['by'])} {doing}, {no} while those lists are reversed")
     elif u.kind == "padding":
-        n, m = d["counts"]
-        held = _desc(d["held"])
-        doing = f"writes into {held}'s members" if d["how"] == "write" else f"takes {held} apart"
-        fact = (f"{it} aligns {held}, of {n} members, with a copy of {_desc(d['other'])}, of {m}, and Manim pads the "
-                f"shorter member list with copies, here {held}'s own; in a later play {who(d['by'])} {doing}, {no}")
-    elif u.kind == "matching_parent":
-        parent = _desc(d["parent"])
-        fact = (f"{it} replaces {_desc(d['source'])}, which is in the family of {parent}; {parent}, which has points "
-                f"of its own, is in the family of the source of the {_cls(d['matching'])} at {_site(d['matching'])}, "
-                f"which plays in the same play, and Manim's internal groups of a {_cls(d['matching'])} depend on "
-                f"shape matching, {no}")
+        owner = _desc(d["owner"])
+        doing = {"write": f"writes into the members of {owner}", "split": f"takes {owner} apart",
+                 "group": f"makes a group of {owner}'s members",
+                 "match": f"sorts the parts of {owner}'s family into groups"}[d["how"]]
+        fact = (f"{it} plays from {_desc(d['source'])} to {_desc(d['target'])}, and Manim's alignment in that play can "
+                f"change the members of {owner}'s family, {no}; {who(d['by'])}"
+                f"{', in another play,' if d['other_play'] else ''} {doing}")
     elif u.kind == "self_containing":
         owner = _desc(d["owner"])
         fact = (f"{it} writes {_desc(d['target'])} in place of {_desc(d['source'])} in the members of {owner}, and "

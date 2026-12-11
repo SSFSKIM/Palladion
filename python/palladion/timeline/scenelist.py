@@ -67,12 +67,12 @@ Departures from Manim's source, each where it is ported:
   (`Mobject.align_data`: a member list padded with copies, a mobject with points pushed
   into its own members) and `FadeTransformPieces.begin` pads the source's members; the
   model reads members as authored, which leaves Manim's lists less the faded copies,
-  and the compile stops where a later play writes into a padded list of the scene's or
-  takes it apart (`_guard`).
+  and the compile stops where a play, from the alignment's on, writes into a member
+  list of the scene's that the alignment may have changed or takes its object apart
+  (`_guard`, `_aligned`).
 - A reversed `Write` inverts its subject's member lists from its begin to its finish;
-  the model does not, and the compile stops where a replace or a step that takes the
-  family apart comes between the two in a family holding one object twice
-  (`ReversedWrite`).
+  the model does not, and the compile stops where any replace, or any step that takes
+  an object apart, comes between the two (`ReversedWrite`).
 - `TransformMatchingShapes` (and `TransformMatchingTex`) sorts its parts into internal
   groups by a key of each part's shape: given `key`, the model builds Manim's groups;
   without it, a play that would break them apart (leaving them on a list) raises
@@ -105,10 +105,11 @@ class Unmodelled(NotImplementedError):
 
 class Unported(Unmodelled):
     """A step the model does not port: `kind` names it, `item` is the SDK item, `data` what
-    the refusal states (`owners._unported`). The kinds: "unwrite" (a list edit through a
-    family a reversed `Write` holds reversed, `ReversedWrite`), "padding" (a list edit
-    through a member list Manim's alignment padded, `_guard`), "matching_parent"
-    (`_guard`) and "self_containing" (a replace that makes an owner hold itself)."""
+    the refusal states (`owners._unported`). The kinds: "unwrite" (a replace or a split
+    while a reversed `Write` is open, `ReversedWrite`), "padding" (a list edit through a
+    member list Manim's alignment may have changed, a group made of it, or a matching of
+    shapes over its family, `_guard`) and "self_containing" (a replace that makes an owner
+    hold itself)."""
 
     def __init__(self, kind: str, item, **data):
         super().__init__(f"{kind}: {_label(item) if item is not None else 'a play'}")
@@ -306,12 +307,25 @@ class SceneList:
         return _remove_list_redundancies(out)
 
     def _padded_edit(self, owner, by, how: str) -> None:
-        """`Unported` where a list edit (`how`: "write" or "split") goes through a member list
-        Manim's alignment padded with copies in an earlier play (`_guard`'s `_pads`)."""
+        """`Unported` where a step (`how`: "write", "split", "group" or "match") goes through a
+        member list Manim's alignment may have changed (`_guard`'s `_pads`), from that play's
+        begin on."""
         got = getattr(self, "_pads", {}).get(id(owner))
-        if got is not None and got[4] != getattr(self, "_cur_play", None):
-            held, item, other, counts, _ = got
-            raise Unported("padding", item, held=held, other=other, counts=counts, by=by, how=how)
+        if got is not None:
+            raise Unported("padding", got["item"], **{k: v for k, v in got.items() if k != "item"}, owner=owner,
+                           by=by, how=how, other_play=got["play"] is not getattr(self, "_play", None))
+
+    def _matched_edit(self, source, by) -> None:
+        """`Unported` where Manim's matching of shapes reads the parts of `source`'s family and
+        an object of it carries a record (`_padded_edit`)."""
+        for x in self.get_family(source):
+            self._padded_edit(x, by, "match")
+
+    def _reversed_edit(self, by, edit: tuple) -> None:
+        """`Unported` where a replace or a step that takes an object apart (`edit`) comes while
+        a reversed `Write` is open (`ReversedWrite`)."""
+        for rw in getattr(self, "_reversed", {}).values():
+            raise Unported("unwrite", rw.item, subject=rw.mobject, by=by, edit=edit)
 
     def family_members_with_points(self, m) -> list:
         return [x for x in self.get_family(m) if self.has_points(x)]
@@ -347,10 +361,6 @@ class SceneList:
         is found."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
-        for rw, fam, shared in list(getattr(self, "_reversed", {}).values()):
-            if id(old_mobject) in fam or id(new_mobject) in fam:
-                raise Unported("unwrite", rw.item, subject=rw.mobject, member=shared[0], groups=shared[1:],
-                               by=getattr(by, "item", None), edit=("replace", old_mobject))
         removed: list = []
 
         def replace_in_list(lst, owner, list_name) -> bool:
@@ -363,6 +373,7 @@ class SceneList:
             if any(x is new_mobject for x in lst):
                 if old_mobject is new_mobject:
                     return True  # Manim warns and stops: "replace ... with itself"
+                self._reversed_edit(getattr(by, "item", None), ("remove", new_mobject, owner, list_name))
                 if owner is not None:
                     self._padded_edit(owner, getattr(by, "item", None), "write")
                 lst = self._editable(owner) if owner is not None else lst
@@ -377,6 +388,8 @@ class SceneList:
                                      target=new_mobject)
                         e.construct = by
                         raise e
+                    self._reversed_edit(getattr(by, "item", None),
+                                        ("write", old_mobject, new_mobject, owner, list_name))
                     if owner is not None:
                         self._padded_edit(owner, getattr(by, "item", None), "write")
                     lst = self._editable(owner) if owner is not None else lst
@@ -418,12 +431,9 @@ class SceneList:
                     continue
                 intersect = set_to_remove & self.family(mob)
                 if intersect:
-                    self._padded_edit(mob, getattr(getattr(self, "_doing", (None,))[0], "item", None), "split")
-                    for rw, fam, shared in list(getattr(self, "_reversed", {}).values()):
-                        if id(mob) in fam:
-                            raise Unported("unwrite", rw.item, subject=rw.mobject, member=shared[0],
-                                           groups=shared[1:], by=getattr(getattr(self, "_doing", (None,))[0],
-                                                                         "item", None), edit=("split", mob))
+                    doing = getattr(getattr(self, "_doing", (None,))[0], "item", None)
+                    self._padded_edit(mob, doing, "split")
+                    self._reversed_edit(doing, ("split", mob))
                     if isinstance(mob, Made) and mob.opaque:
                         e = Unmodelled(f"the play breaks {mob!r} apart, which leaves Manim's internal groups of "
                                        "TransformMatchingShapes on the scene; they depend on shape matching, "
@@ -694,8 +704,9 @@ class EmptyGroup(Animation):
 
 
 class ShowSubmobjectsOneByOne(Animation):
-    """Manim's: it plays a `Group` it makes of its subject's members (`Group(*group)`), as
-    they stand when it is made, which a script does at its play: here at the play's begin
+    """Manim's: it plays a `Group` it makes of its subject (`Group(*group)`, which iterates
+    `split()`: the subject itself where it has points of its own, then its members), as it
+    stands when it is made, which a script does at its play: here at the play's begin
     (`_bind`), before the play adds its mobjects."""
 
     def __init__(self, group, **kwargs):
@@ -704,7 +715,11 @@ class ShowSubmobjectsOneByOne(Animation):
         self.mobject.animation = self
 
     def _bind(self, scene) -> None:
-        self.mobject.members = tuple(scene.submobjects(self.subject))
+        # Manim's subject as it stands may not be the model's where an alignment marked it
+        scene._padded_edit(self.subject, self.item, "group")
+        # `Group(*group)` iterates the subject's `split()`: itself first where it has points
+        own = (self.subject,) if scene.has_points(self.subject) else ()
+        self.mobject.members = own + tuple(scene.submobjects(self.subject))
         scene._members_changed()
 
     def _handles(self) -> list:
@@ -741,18 +756,17 @@ class ChangeSpeed(Animation):
 class ReversedWrite(Animation):
     """Manim's `Write` played with `reverse` (`Unwrite`'s default): its begin inverts every
     member list of its subject's family (`invert(recursive=True)`) and its finish inverts
-    them back, so its own lists come out as they went in. The model does not reverse them:
-    where the family holds one object in two groups, which list a search finds it in first
-    depends on the order, so a replace through that family, or a step that takes it apart,
-    from the begin to the finish raises `Unported` (`SceneList.replace`, the restructure),
-    in the compile (`run`'s `guard`)."""
+    them back, so its own lists come out as they went in. The model does not reverse them,
+    and what a replace takes out and writes, or the order a step that takes an object
+    apart leaves its pieces in, can depend on that order: in the compile (`run`'s `guard`)
+    any write or removal a replace makes, and any such step, from the begin to the finish
+    raises `Unported` (`SceneList._reversed_edit`; a replace that finds nothing raises as
+    Manim does)."""
 
     def begin(self, scene, plan) -> None:
         super().begin(scene, plan)
         if getattr(scene, "_guarded", False):
-            shared = _shared_member(scene, self.mobject)
-            if shared is not None:
-                scene._reversed[id(self)] = (self, scene.family(self.mobject), shared)
+            scene._reversed[id(self)] = self
 
     def finish(self, scene, plan) -> None:
         getattr(scene, "_reversed", {}).pop(id(self), None)
@@ -861,7 +875,10 @@ class TransformMatchingShapes(AnimationGroup):
         self.to_remove = [mobject, self.fade_target_copy]
 
     def _bind(self, scene: SceneList) -> None:
-        """Manim's construction of the internal groups, from the members as they stand."""
+        """Manim's construction of the internal groups, from the members as they stand (in the
+        compile, `Unported` where an object of the source's family carries a record of an
+        alignment, whose parts then may not be the model's: `SceneList._matched_edit`)."""
+        scene._matched_edit(self.source, self.item)
         parts_of = self._parts or scene.family_members_with_points
         parts = parts_of(self.source)
         if self._key is None:
@@ -1280,14 +1297,23 @@ def _topological(events: list, preds: dict) -> list:
 
 def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
     play = ev.play
+    scene._play = play  # the play a guard's record names as its own (`_guard`, `SceneList._padded_edit`)
     plan = plans.setdefault(id(play), _Plan())
-    scene._cur_play = id(play)
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
         _guard(play, scene)
         for a in _all_animations(play.animations):
             if isinstance(a, (TransformMatchingShapes, ShowSubmobjectsOneByOne)):
                 a._bind(scene)
+            if isinstance(a, TransformMatchingShapes) and getattr(scene, "_guarded", False):
+                # its own `Transform` aligns the groups of the source's parts with the target's
+                # (`_guard`'s record of what it groups, with no pairing; a step through a group
+                # the model does not know is refused as it is)
+                for x in scene.get_family(a.mobject):
+                    if isinstance(x, Made) and x.opaque:
+                        continue
+                    scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": a.source,
+                                                   "target": a.to_add, "fact": "unknown"})
         scene._doing = (None, "start")  # what a stop names as its cause: the play's adding its subjects
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
@@ -1311,66 +1337,165 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         del plans[id(play)]  # only an open play keeps a plan
 
 
+# `_guard`'s exact record of an alignment alone in its play (`_aligned`), and the held side's
+# record of one met in it (`_HOLDS`); off, every alignment records both families as possibly
+# changed
+_EXACT_ALIGNMENT = True
+
+
+def _holds():
+    """The ported kinds that align (exact class) whose partner Manim aligns as a copy, each
+    with the pinned Manim 0.20.1 source that shows it (manim/animation/): a met alignment of
+    one records the family of the object it holds alone (records are per object, so a member
+    of both families is reached through the held side's); any other kind records both."""
+    return {
+        # `Transform.begin` aligns `self.mobject` with `self.target_copy`, a copy of the target,
+        # never the target (transform.py:199-211); `ReplacementTransform` keeps that begin
+        Transform, ReplacementTransform,
+        # `Transform`'s, with the target as its mobject and the source as its target
+        # (transform.py:309-310)
+        TransformFromCopy,
+        # its group holds the source and a copy of the target (transform.py:846); its begin
+        # aligns the source's members with that copy's (transform.py:925), and its clean-up's
+        # `restore` aligns the source with its state saved at construction (transform.py:842, 890)
+        FadeTransformPieces,
+        # the same group and clean-up; its begin is `Animation.begin` alone (transform.py:858)
+        FadeTransform,
+    }
+
+
+def _never_edits(b) -> bool:
+    """`b`, an animation of a play, is of a kind (exact class, the model's or its SDK item's)
+    whose own steps never change a member list, by the pinned Manim 0.20.1 source
+    (manim/animation/); every other kind that meets an alignment's families counts:
+    `Indicate` aligns its mobject with a scaled, coloured copy of itself
+    (indication.py:164-167); `FadeIn`'s target is its mobject (fading.py:139-140) and
+    `FadeOut`'s a faded copy of it (fading.py:187-188, 90), each aligned as a copy
+    (transform.py:199-211); `AnimationGroup`, `LaggedStart`, `Succession` and `ChangeSpeed`
+    set up, begin, finish and clean up by their members' (composition.py:86-116, 238-260,
+    297; speedmodifier.py:285-296), each member judged as itself."""
+    from palladion.animation.fading import FadeIn as _SdkFadeIn, FadeOut as _SdkFadeOut
+    from palladion.animation.indication import Indicate as _SdkIndicate
+
+    return type(b) in (Indicate, FadeIn, FadeOut, AnimationGroup, LaggedStart, Succession, ChangeSpeed) or \
+        type(getattr(b, "item", None)) in (_SdkIndicate, _SdkFadeIn, _SdkFadeOut) and \
+        type(b) in (Animation, Transform)
+
+
 def _guard(play: Play, scene: SceneList) -> None:
-    """In the compile (`run`'s `guard`), at a play's begin: records each member list a
-    `Transform`, `ReplacementTransform` or `TransformFromCopy` of the play pads (`_pads`;
-    Manim aligns the animation's mobject with a copy of the other, padding the shorter
-    member list with copies at each depth where the two differ, so the scene's own list is
-    padded where it is the shorter: a Transform's source, a TransformFromCopy's target;
-    a leaf against a group is not this). A later play's list edit through one raises
-    `Unported` (`SceneList._padded_edit`); every other read of it is the model's, as the
-    copies are faded and never named. Raises `Unported` for a `ReplacementTransform`
-    whose source an object with points of its own holds in the family of the source of a
-    `TransformMatchingShapes` in the same play (the internal groups' sorting, which the
-    model does not port without keys, puts the two apart)."""
+    """In the compile (`run`'s `guard`), at a play's begin: records each object of the
+    scene's own whose member list an alignment of the play (a `Transform`,
+    `ReplacementTransform`, `TransformFromCopy`, `FadeTransformPieces` or `FadeTransform`)
+    may change (`_pads`). Any list edit through one from then on raises `Unported`
+    (`SceneList._padded_edit`); every other read of it is the model's, as the copies are
+    faded and never named. The model does not order the begins inside a play, nor what
+    another play open beside it does: the exact record (`_aligned`) is kept for an alignment
+    whose play has no `Par` above it in the timeline's tree (`scene._open`: no other play is
+    open between its begin and its clean-up; a `Seq`'s children do not overlap, and a group
+    is one play) and that no other animation of its play meets (no
+    family of what it plays holds an object of either side's family; a kind that never
+    changes a member list does not count, `_never_edits`); for any other the held side's
+    family is recorded, with no pairing (`_holds`; `FadeTransform`'s clean-up
+    restores its source, which aligns it with its state at the play's start). A
+    `TransformMatchingShapes` stops at its `_bind` where its source's family holds a
+    recorded object, and its own `Transform` of the groups of its source's parts records
+    their families after it (`_apply`)."""
     if not getattr(scene, "_guarded", False):
         return
     anims = list(_all_animations(play.animations))
+    parent = {id(m): g for g in anims for m in getattr(g, "animations", ())}
     for a in anims:
         if type(a) in (Transform, ReplacementTransform, TransformFromCopy):  # a TransformFromCopy's mobject is its target
-            for held, other, n, m in _padded(scene, a.mobject, a.target_mobject):
-                scene._pads.setdefault(id(held), (held, a.item, other, (n, m), id(play)))
-    matching = [a for a in anims if isinstance(a, TransformMatchingShapes)]
-    for a in anims if matching else ():
-        if type(a) is ReplacementTransform:
-            for m in matching:
-                parent = _point_parent(scene, a.mobject, m.source)
-                if parent is not None:
-                    raise Unported("matching_parent", a.item, source=a.mobject, parent=parent, matching=m.item)
+            held, other, pieces = a.mobject, a.target_mobject, False
+            named = (other, held) if type(a) is TransformFromCopy else (held, other)
+        elif type(a) in (FadeTransformPieces, FadeTransform):
+            held, other, pieces = a.source, a.to_add_on_completion, True
+            named = (held, other)
+        else:
+            continue
+        up, p = {id(a)}, a
+        while id(p) in parent:
+            p = parent[id(p)]
+            up.add(id(p))
+        sides = scene.family(held) | scene.family(other)
+        met = any(id(b) not in up and not _never_edits(b) and
+                  any(sides & scene.family(h) for h in b._handles() if h is not None) for b in anims)
+        if met or not _EXACT_ALIGNMENT or id(play) in getattr(scene, "_open", ()):
+            sides_ = [held] if _EXACT_ALIGNMENT and type(a) in _holds() else [held, other]
+            marks = [(x, {"fact": "unknown"}) for f in sides_ for x in scene.get_family(f)]
+        else:
+            marks = _aligned(scene, held, other, pieces) if type(a) is not FadeTransform else []
+        for x, fact in marks:
+            scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": named[0], "target": named[1],
+                                           **fact})
 
 
-def _shared_member(scene: SceneList, subject):
-    """`(member, owner, other)`: an object two groups of `subject`'s family hold, else None."""
-    held: dict = {}
-    for owner in scene.get_family(subject):
-        for m in _remove_list_redundancies(list(scene.submobjects(owner))):
-            first = held.setdefault(id(m), owner)
-            if first is not owner:
-                return m, first, owner
-    return None
+def _aligned(scene: SceneList, held, other, pieces: bool = False) -> list:
+    """`(x, fact)` for each object of `held`'s family (the scene's own) whose member list
+    Manim's alignment of `held` with a copy of `other` may change, followed over the
+    model's members as `Mobject.align_data` recurses: `null_point_align` pushes an object
+    with points of its own into a copy among its members where its partner has none
+    ("push"), and `align_submobjects` pads the shorter member list of a pair with copies
+    ("pad"), after which each member is aligned with its partner at its place (a copy's
+    partner is a copy). Where the members Manim holds may not be the model's (an object
+    the alignment reaches twice or an earlier alignment marked, or a partner an earlier
+    alignment marked, whose own points and members then may not be the model's; its
+    owner's member count is), every object of the family below that pair is marked
+    ("unknown"): the record may say more than Manim changed, never less. `pieces`: `FadeTransformPieces`' `align_submobjects` of
+    `held`'s own member list alone."""
+    pads = getattr(scene, "_pads", {})
+    marks: list = []
+    seen: set = set()
 
+    def unknown(x, why: str, at=None) -> None:
+        for y in scene.get_family(x):
+            marks.append((y, {"fact": "unknown", "at": x, "why": why, "partner": at}))
 
-def _padded(scene: SceneList, held, other, depth: int = 0) -> list:
-    """`(held', other', len(held'), len(other'))` for each pair Manim's alignment of `held`
-    (the scene's own) with `other` (aligned through a copy) meets where `held'`'s member
-    list is the shorter, which Manim pads with copies. Below a pair of unequal lists the
-    alignment pairs copies, which the scene does not hold."""
-    mh, mo = scene.submobjects(held), scene.submobjects(other)
-    if not mh or not mo or depth > 64:
-        return []
-    if len(mh) != len(mo):
-        return [(held, other, len(mh), len(mo))] if len(mh) < len(mo) else []
-    return [got for x, y in zip(mh, mo) for got in _padded(scene, x, y, depth + 1)]
+    def node(o, depth: int = 0) -> tuple:
+        kids = scene.submobjects(o) if depth < 64 else ()
+        return scene.has_points(o), [node(c, depth + 1) for c in kids], o
 
+    def spread(items: list, target: int, copy) -> list:
+        """`add_n_more_submobjects`: each item followed by its copies, to `target` in all."""
+        curr = len(items)
+        if curr == 0:
+            return [copy(None)] * target
+        out, last = [], None
+        for j in range(target):
+            i = j * curr // target
+            out.append(items[i] if i != last else copy(items[i]))
+            last = i
+        return out
 
-def _point_parent(scene: SceneList, source, matched):
-    """The innermost object with points of its own in `matched`'s family whose family
-    holds `source` (not `source` itself), else None."""
-    out = None
-    for x in scene.get_family(matched):
-        if x is not source and id(source) in scene.family(x) and scene.has_points(x):
-            out = x
-    return out
+    def walk(h, part: tuple) -> None:
+        o_points, o_members, o = part
+        if id(h) in seen or id(h) in pads:
+            unknown(h, "twice" if id(h) in seen else "earlier")
+            return
+        seen.add(id(h))
+        if o is not None and id(o) in pads:
+            unknown(h, "other", o)
+            return
+        h_points, h_members = scene.has_points(h), list(scene.submobjects(h))
+        if not pieces:
+            if not h_points and o_points:  # the copy pushes itself into its own members
+                o_points, o_members = False, o_members + [(True, [], o)]
+            elif h_points and not o_points:
+                h_points, h_members = False, h_members + [None]
+                marks.append((h, {"fact": "push", "partner": o}))
+        if len(h_members) < len(o_members):
+            marks.append((h, {"fact": "pad", "partner": o, "counts": (len(h_members), len(o_members))}))
+            h_members = spread(h_members, len(o_members), lambda x: None)
+        elif len(o_members) < len(h_members):
+            o_members = spread(o_members, len(h_members), lambda x: x if x is not None else (True, [], o))
+        if pieces:
+            return
+        for x, y in zip(h_members, o_members, strict=True):
+            if x is not None:
+                walk(x, y)
+
+    walk(held, node(other))
+    return marks
 
 
 def _all_animations(animations):
@@ -1410,7 +1535,10 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     table runs so, the differential replay of Manim's record without)."""
     order = _Order(timeline, fps)
     scene._guarded = guard
-    scene._pads, scene._reversed = {}, {}  # `_guard`'s and `ReversedWrite`'s, for this run
+    # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
+    # (a replay) see what earlier ones marked
+    scene._pads, scene._reversed = getattr(scene, "_pads", {}), getattr(scene, "_reversed", {})
+    scene._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
     if not order.events:
         return []
     check = check_order and order.concurrent
@@ -1435,6 +1563,15 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     if check:
         _check_order(order, scene, per_event, entries, foreground, name, present)
     return results
+
+
+def _under_par(node, under: bool = False) -> set:
+    """The ids of the plays of the tree `node` that have a `Par` above them."""
+    if isinstance(node, Play):
+        return {id(node)} if under else set()
+    if isinstance(node, (Seq, Par)):
+        return set().union(*(_under_par(c, under or isinstance(node, Par)) for c in node.children))
+    return set()
 
 
 def _play_of(order: _Order, construct):

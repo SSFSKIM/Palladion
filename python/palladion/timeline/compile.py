@@ -108,16 +108,21 @@ def wire(scene, arm=None) -> bytes:
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
     default, is the tree's, with the scene-list model's verdicts computed beside it."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
+    view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
         compiler = Compiler(scene, arm)
         core = scene.core
-        try:
-            with core.compiling(also=compiler.outside()):
-                compiler.compile()
-                raise _Rollback(core.to_wire())
-        except _Rollback as done:
-            return done.wire
+        made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
+        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
+            compiler.compile()
+            from .view import emit
+
+            emit(scene, compiler)
+            raise _Rollback(core.to_wire())
+    except _Rollback as done:
+        return done.wire
     finally:
+        scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
 
@@ -192,7 +197,9 @@ class Compiler(PresenceMixin):
         for h in reachable(handles):
             if getattr(h, "node", None) is not None:
                 top_of(h.node)
-        k, trees, walked = 0, [root], set()  # an expression many trees share is walked once
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        k, trees, walked = 0, [root] + ([view] if view is not None else []), set()  # an expression many trees
+        # share is walked once
         while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
             tree = trees[k] if k < len(trees) else out[k - len(trees)]
             k += 1
@@ -267,6 +274,7 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            self._settle_forms()
             self._check_conditioning()
             self.trackers()
             return
@@ -301,6 +309,7 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._settle_forms()
         self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
@@ -1000,6 +1009,21 @@ class Compiler(PresenceMixin):
         for it in self.items:
             if isinstance(it, Animation):
                 getattr(it, name)(self)
+
+    def _settle_forms(self) -> None:
+        """Asks each handle the scene reaches that settles its form once the clips are
+        written (`_settle_form(compiler)`: a NumberPlane picks its lattice or Manim's fixed
+        lines, V7), once per compile, in `reachable` order, before presence reads the
+        authored bases. The contract: `_settle_form` sets only base values of nodes the
+        handle already owns (their visibility, their opacity, which of its existing children
+        draw); it adds no node, writes no clip and changes no membership. It runs inside
+        `wire`'s transaction, so what it sets goes with the compile."""
+        from palladion.mobject.membership import reachable
+
+        for h in reachable(list(self.s._handles) + self.s._timeline_handles()):
+            settle = getattr(h, "_settle_form", None)
+            if settle is not None:
+                settle(self)
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors

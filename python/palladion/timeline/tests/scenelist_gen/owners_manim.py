@@ -419,6 +419,28 @@ REMEDIED = {  # the recorded own0687 and gen0538 with their remedies (`test_owne
                              "anims": [_rt("x0", "t7", "a8"),
                                        {"a": "TransformMatchingShapes", "m": "g1", "t": "t8", "label": "a9"}]}]],
                   ["play", [{"a": "FadeIn", "m": "g1", "label": "a11"}]]]},
+    # hand rows of the foreground and the neighbour remedy with no matching after an alignment
+    # (`test_owners`' `HAND_REMEDY`): own0687 without its second matching, and a matching beside
+    # an Indicate whose start adds a group that holds a part of the matching's source
+    "fg_hand": {
+        "name": "fg_hand",
+        "leaves": {"x0": "Circle", "x1": "Triangle", "x2": "Square", "x3": "Triangle", "t2": "Triangle",
+                   "t3": "Triangle", "t4": "Triangle", "t5": "Circle", "t6": "Square"},
+        "groups": [["g0", ["x1", "x0", "x3"]], ["g1", ["x3"]], ["t1", ["t2", "t3", "t4"]]],
+        "steps": [["add", ["g1"]], ["add_foreground", ["x3"]], ["remove_foreground", ["x3"]], ["lists", None],
+                  ["play", [{"a": "TransformMatchingShapes", "m": "g0", "t": "t1", "label": "a1"}]],
+                  ["play", [{"a": "LaggedStart", "label": "a4", "anims": [{"a": "Indicate", "m": "x1", "label": "a2"},
+                                                                         _rt("x2", "t5", "a3")]}]],
+                  ["play", [{"a": "Succession", "label": "a9", "anims": [_rt("x2", "x1", "a7"),
+                                                                        {"a": "Indicate", "m": "g1", "label": "a8"}]}]],
+                  ["play", [{"a": "LaggedStart", "label": "a6", "anims": [_rt("x3", "t6", "a5")]}]]]},
+    "nb_hand": {
+        "name": "nb_hand",
+        "leaves": {"x0": "Dot", "x1": "Square", "x2": "Triangle", "y": "Circle", "t2": "Dot"},
+        "groups": [["g0", ["x2"]], ["t1", ["t2"]], ["k", ["x2", "y"]]],
+        "steps": [["add", ["x2", "y"]], ["lists", None], ["play", [_rt("x1", "x0", "a1")]],
+                  ["play", [{"a": "TransformMatchingShapes", "m": "g0", "t": "t1", "label": "a2"}]],
+                  ["play", [{"a": "Indicate", "m": "k", "label": "a3"}]]]},
 }
 
 

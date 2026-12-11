@@ -896,40 +896,33 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         fail(on, at + " is on " + name(on) + (on == g ? ", the view group" : ", which holds the view group " + group) +
                      ": a layout pose cannot be on the view group or a node that holds it. Remove the pose");
     }
-  // A layout row names no node under the group, nor the group, nor a node that holds it: the build
-  // writes one only for a container's in-flow item or an avoider, none of which is there, so a row
-  // there is hand-written.
+  // A layout row names neither the group nor a node that holds it: the build writes one only for a
+  // container's in-flow item or an avoider, neither of which holds the group, so a row there is
+  // hand-written. (Under the group, items and avoiders get theirs.)
   if (const schema::Baked* baked = pkg.baked()) {
     std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
     auto row = [&](std::uint32_t node, char bit, const char* what) {
-      if (node >= count || (node != g && !below[node] && !holds_group[node]) || (named[node] & bit)) return;
+      if (node >= count || (node != g && !holds_group[node]) || (named[node] & bit)) return;
       named[node] |= bit;
-      fail(node, node == g        ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
-                 : holds_group[node] ? name(node) + ", which holds the view group " + group + ", has a layout " + what +
-                                      ": its box would be measured through the camera, and no item or avoider in flow "
-                                      "holds the view group"
-                                : name(node) + " under the view group " + group + " has a layout " + what +
-                                      "; only a container's item or an avoider has one, and neither is under the group");
+      fail(node, node == g ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                           : name(node) + ", which holds the view group " + group + ", has a layout " + what +
+                                 ": its box would be measured through the camera, and no item or avoider in flow "
+                                 "holds the view group");
     };
     if (const auto* boxes = baked->layout())
       for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
     if (const auto* travels = baked->layout_travel())
       for (const schema::LayoutTravel* t : *travels) row(t->node(), 2, "travel");
   }
-  // Avoidance (Node.avoid) measures its clearance in frame units: an avoider and every obstacle it
-  // names are on one side of the group, all under it or none under it nor holding it (the group or
-  // an ancestor of it, whose footprint takes in camera content), so no avoider holds it. And no
-  // avoider is under the group: it would measure through the camera (V8 measures below the group,
-  // and lifts this).
+  // Avoidance (Node.avoid) measures no clearance across the camera: an avoider and every obstacle
+  // it names are on one side of the group, all under it or none under it nor holding it (the group
+  // or an ancestor of it, whose footprint takes in camera content), so no avoider holds it.
   {
     std::vector<char> holds(count, 0);
     for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const schema::Avoid* avoid = nodes->Get(i)->avoid();
       if (!avoid || i == g) continue;
-      if (below[i])
-        fail(i, name(i) + " is placed by avoidance under the view group " + group +
-                    ": its clearance would be measured in frame units, through the camera");
       if (holds[i])
         fail(i, name(i) + " is placed by avoidance and holds the view group " + group +
                     ": its footprint takes in camera content, so its clearance would be measured through the camera");
@@ -983,8 +976,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
   }
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
-  // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
-  // moves nothing through the world.
+  // 2D draws, trackers (V3's compile hangs a scene's read trackers at its root) and layout
+  // containers, whose stage works in the container's own coordinates and reads no ancestor of it
+  // (V8). A 2D camera moves nothing through the world.
   for (std::uint32_t i = 0; i < count; ++i) {
     if (!below[i]) continue;
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
@@ -995,15 +989,17 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph:
       case schema::NodeKind::Tracker:
+      case schema::NodeKind::FlexContainer:
+      case schema::NodeKind::GridContainer:
         break;
       default:
         fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
-                    ", which holds groups, trackers and Screen 2D draws only");
+                    ", which holds groups, trackers, layout containers and Screen 2D draws only");
         continue;
     }
     if (embedding[i] != schema::Embedding::Screen)
       fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
-                  ", which holds groups, trackers and Screen 2D draws only");
+                  ", which holds groups, trackers, layout containers and Screen 2D draws only");
   }
   // A World or box read of the group or of anything under it answers at the group or below it:
   // unframed, or framed at an ancestor of the group (Read.frame is the node read or an ancestor of
@@ -1262,6 +1258,10 @@ namespace {
 ///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
 ///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
 ///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
+/// Under the view group (Composition.view_group), the proof composes below the group: for a node strictly under
+/// it, "above" stops below the group for transforms, so the camera's transform and its holders' are not read; the
+/// group's and its holders' Visible and Opacity still are. A curve is sampled there at a tolerance taken below the
+/// group, so its own expressions are what it reads.
 /// A re-choice pose's rate is a baked_sink of the schema, refused by the walk. One diagnostic per node, at the
 /// node, naming Node.avoid and the chain to the value, through the reads that carry it.
 bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
@@ -1306,6 +1306,23 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
     std::vector<P> out(std::begin(kTransform), std::end(kTransform));
     if (nodes->Get(x)->kind_type() == schema::NodeKind::Glyph) out.push_back(P::Choice);
     return out;
+  };
+  // The view group's frame: for a node strictly under the group, the layout stage composes the choice
+  // below the group (SinkReach's frame_of, range.cpp world(node, group)), so the group and each node
+  // that holds it enter the choice by their inherited Visible and Opacity alone, never by what places
+  // them; nothing else of them is read. Any other node's chain is walked to the root, as without a group.
+  std::vector<char> beneath(count, 0), framing(count, 0);  // strictly under the group; the group or holding it
+  if (const std::uint32_t g = comp.view_group(); g < count) {
+    for (std::int64_t a = g; a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent())
+      framing[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i)  // parents precede their children (facts_through_reads)
+      if (const std::int64_t p = nodes->Get(i)->parent(); p >= 0 && p < std::int64_t(i))
+        beneath[i] = std::uint32_t(p) == g || beneath[std::size_t(p)];
+  }
+  // What of ancestor `y` places a node of the chain from `start`: its transform, unless `start` is under the
+  // group and `y` is the group or holds it.
+  const auto placing = [&](std::uint32_t start, std::uint32_t y) {
+    return beneath[start] && framing[y] ? std::vector<P>{} : transform_of(y);
   };
 
   // What a runtime input reaches in `rs` (expressions), named through the reads that carry it: "runtime input
@@ -1397,12 +1414,12 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
     look(a, true, with(with(transform_of(a), visible), kTrimmed), "its own @,");
     const auto above = chain_of(a);
     for (std::size_t k = 1; k < above.size(); ++k)
-      look(above[k], false, with(transform_of(above[k]), visible),
+      look(above[k], false, with(placing(a, above[k]), visible),
            "the @ of " + node_named(comp, above[k]) + ", an ancestor of the node,");
     for (std::uint32_t x : subtree(a))
       if (x != a) look(x, true, with(transform_of(x), kTrimmed), "the @ of " + node_named(comp, x) + ", under the node,");
     // Each obstacle: each part that may draw, its untrimmed points and its paint, and the chain above it.
-    std::set<std::uint32_t> chained;  // nodes whose transform and paint are looked at already
+    std::set<std::pair<std::uint32_t, bool>> chained;  // nodes looked at already, and whether with a transform
     const P paint[] = {P::Visible, P::Opacity};
     const P style[] = {P::FillOpacity, P::StrokeOpacity, P::StrokeWidth};
     for (std::uint32_t k = 0; av.obstacles() && k < av.obstacles()->size() && !hit; ++k) {
@@ -1422,8 +1439,10 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
       for (std::uint32_t x : subtree(o)) {
         if (!draws(x)) continue;
         const auto up = chain_of(x);
-        for (auto y = up.rbegin(); y != up.rend(); ++y)  // from the root down
-          if (chained.insert(*y).second) look(*y, false, with(transform_of(*y), paint), name(*y));
+        for (auto y = up.rbegin(); y != up.rend(); ++y) {  // from the root down
+          std::vector<P> props = placing(x, *y);
+          if (chained.insert({*y, !props.empty()}).second) look(*y, false, with(std::move(props), paint), name(*y));
+        }
         look(x, true, with(std::vector<P>(std::begin(style), std::end(style)), kUntrimmed), name(x));
       }
     }

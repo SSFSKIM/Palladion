@@ -278,6 +278,10 @@ requirements and never relaxes a plan.
 
 ## Landing
 
+These are the lander's steps. A lane pushes its branch, opens its pull request and runs the named
+jobs its change needs; it runs neither the `premerge` group nor `--post`, which set the statuses a
+landing is admitted on.
+
 1. Push the branch and open a pull request into `main`.
 2. Before landing:
    - merge `main` into the branch and push;
