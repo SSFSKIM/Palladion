@@ -198,7 +198,8 @@ Upload per frame becomes the dirty tiles' slabs, their tile words, the two lists
 the slab arena is the cache; with mapped GPU memory it is written in place, under the frame-slot rule above
 (an entry is released only after the last submission that read it).
 
-**Granularity.** Wide tiles keep 73-98% of the units unchanged on the -move workloads, against 0-57% of rows.
+**Granularity.** Wide tiles keep 89-98% of the units unchanged on W-math-move and W-illus-flat-move (13% on
+S-60k-move), against 0-57% of rows.
 The 4x4 grain would keep more output, but the format's unit of indirection is the wide tile (a 4x4 tile has no
 pointer of its own), so 4x4 reuse would need a format change; wide tiles are where the format allows reuse.
 
