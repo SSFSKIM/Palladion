@@ -64,16 +64,6 @@ std::string exact(double v) {
   return text;
 }
 
-// "Path[probe] (node 2, scene.py:12)".
-std::string named(const S::ScenePackage& pkg, std::uint32_t i) {
-  const S::Node& n = *pkg.composition()->nodes()->Get(i);
-  std::string s = n.type_name() ? n.type_name()->str() : std::string("node");
-  if (n.key()) s += "[" + n.key()->str() + "]";
-  s += " (node " + std::to_string(i);
-  if (const S::Provenance* p = n.provenance(); p && p->file()) s += ", " + p->file()->str() + ":" + std::to_string(p->line());
-  return s + ")";
-}
-
 ir::Diagnostic& at(ir::Diagnostics& d, const S::ScenePackage& pkg, const ir::DiagnosticCode& code, std::uint32_t i,
                    std::string message) {
   ir::Diagnostic& x = d.add(code, std::move(message));
@@ -1466,6 +1456,24 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
           pkg, {[&](std::uint32_t r) { return build.resource(r); }, std::uint32_t(build.resource_count())});
     return *graph_store;
   };
+  // A re-choice's rate is evaluated (a travel's progress) with no scene to read (a bake does not
+  // evaluate reads yet, C3 V1 M4): one that reads another node is refused by name before any choice.
+  for (const Avoider& a : avoiders)
+    for (std::size_t k = 1; k < a.keys.size(); ++k) {
+      if (!(a.span_start[k] < a.keys[k]) || a.rate[k] == lp::kLinear) continue;
+      const std::uint32_t out[1] = {a.rate[k]};
+      if (const std::optional<std::string> read = read_reached(pkg, graph(), out)) {
+        std::string pose = "Composition.layout_poses[" + std::to_string(a.key_pose[k]) + "]";
+        if (const S::Provenance* p = poses->Get(std::uint32_t(a.key_pose[k]))->provenance(); p && p->file())
+          pose += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
+        at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
+           named(pkg, a.node) + ": the rate of its re-choice pose " + pose + " reads " + *read +
+               ", and the layout does not evaluate a read of another node yet (C3 V1, M4): write that pose's rate "
+               "without reading another node");
+        ok = false;
+      }
+    }
+  if (!ok) return report(false);
   {
     Items items(build, graph);
     for (Avoider& a : avoiders) {
