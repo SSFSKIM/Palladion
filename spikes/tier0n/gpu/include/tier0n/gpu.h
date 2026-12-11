@@ -1,12 +1,13 @@
 // A minimal GPU layer for the tier0n spike (spikes/tier0n/gpu): compute kernels over one global table
 // of storage buffers, push constants, indirect dispatch, barriers, fills, copies and timestamps.
-// Vulkan (any Linux GPU; the spike's decider is the L4) now; Metal later behind the same interface.
+// Vulkan (src/vk.cpp: any Linux GPU; the spike's decider is the L4) and Metal (src/mtl.mm: Apple Silicon, macOS only).
 //
 // Binding model: every kernel of a device shares one table of up to kMaxBindings storage buffers
 // (Vulkan: set 0, binding i, pushed as push descriptors when an encoder begins; a kernel declares the
-// slots it uses with [[vk::binding(i, 0)]]) and up to kMaxPush bytes of push constants per dispatch.
-// Kernels are compiled from Slang by tier0n_kernels() (gpu/CMakeLists.txt), which also decorates every
-// float operation NoContraction (gpu/spv_tool.py): the spike's kernels reproduce CPU float arithmetic.
+// slots it uses with [[vk::binding(i, 0)]]; Metal: buffer index i, so slots 0..30 only) and up to kMaxPush
+// bytes of push constants per dispatch. Kernels are compiled from Slang by tier0n_kernels()
+// (gpu/CMakeLists.txt), which also decorates every float operation NoContraction (gpu/spv_tool.py) and, for
+// Metal, turns contraction off in the MSL: the spike's kernels reproduce CPU float arithmetic.
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -109,5 +110,10 @@ struct Options {
 };
 
 std::unique_ptr<Device> vulkan(const Options& o = {});
+#ifdef __APPLE__
+// Kernels need modules built with tier0n_kernels(... METAL); `validation` adds per-encoder error status to a failed
+// submission's error (API validation: MTL_DEBUG_LAYER=1 in the environment).
+std::unique_ptr<Device> metal(const Options& o = {});
+#endif
 
 }  // namespace tier0n::gpu

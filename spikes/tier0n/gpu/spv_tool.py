@@ -6,13 +6,23 @@
       OpFMul, OpFDiv, OpFRem, OpFMod, OpVectorTimesScalar, OpDot) NoContraction, so no driver fuses a
       multiply and an add: slangc emits no NoContraction (issue #261), and the kernels reproduce CPU
       float arithmetic compiled with -ffp-contract=off (root I3). Prints how many results it decorated.
-  spv_tool.py embed OUT.cpp NAME IN.spv
-      Writes `extern const uint32_t NAME[]; extern const size_t NAME_words;` definitions holding IN.spv.
+  spv_tool.py embed OUT.cpp NAME IN.spv [MOD [MSL METAL.json SPIRV.json]]
+      Writes `extern const uint32_t NAME[]; extern const size_t NAME_words;` definitions holding IN.spv; with MOD,
+      `tier0n::gpu::Module MOD()`; with MSL, the module's Metal part too: the MSL text and per entry point its
+      threadgroup size and the buffer index of its push constants (METAL.json, slangc's -reflection-json for the
+      Metal target). SPIRV.json (the same for SPIR-V) is the check of the binding rule the Metal backend relies on:
+      every buffer at [[vk::binding(i, 0)]] sits at Metal [[buffer(i)]] (Slang numbers Metal buffers in declaration
+      order unless a buffer carries `register(u<i>)`, so a gap or another order breaks the rule: the build stops).
+  spv_tool.py msl IN.metal OUT.metal
+      Prepends `#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)` to slangc's MSL: with
+      MTLMathModeSafe (or -fno-fast-math) alone the Metal compiler still contracts a*b+c into llvm.fmuladd; only the
+      two pragmas give plain fmul and fadd (checked with `xcrun metal -S -emit-llvm`).
 
 `nocontract` also gives every entry point the float-controls execution modes DenormPreserve, RoundingModeRTE and
 SignedZeroInfNanPreserve for 32- and 64-bit floats (SPIR-V 1.4 core; TIER0N_DENORM_PRESERVE=0 drops DenormPreserve):
 without them the L4 flushes float32 subnormals and its float32 division is not correctly rounded (selftest).
 """
+import json
 import os
 import struct
 import sys
@@ -66,8 +76,69 @@ def nocontract(src, dst):
     print(f"{dst}: {len(targets)} results NoContraction")
 
 
-def embed(out, name, src, mod=None):
-    """The SPIR-V words as `name[]` / `name_words`; with `mod`, also `tier0n::gpu::Module mod()` (no Metal part)."""
+MSL_PRAGMAS = "#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n"
+METAL_BUFFERS = 31  # Metal buffer argument indices 0..30
+NO_PUSH = 0xFFFFFFFF  # an entry without push constants
+
+
+def msl(src, dst):
+    open(dst, "w").write(MSL_PRAGMAS + open(src).read())
+
+
+def _binding(p, kind):
+    """The index of `p`'s binding of `kind` in slangc's reflection JSON, or None."""
+    for b in ([p["binding"]] if "binding" in p else p.get("bindings", [])):
+        if b.get("kind") == kind:
+            return b["index"], b.get("space", 0)
+    return None
+
+
+def metal_entries(module, metal_json, spirv_json):
+    """[(entry, x, y, z, push)] from the Metal reflection, after checking the binding rule against SPIR-V's."""
+    mt, vk = json.load(open(metal_json)), json.load(open(spirv_json))
+    errors, push_names, table = [], set(), {}
+    for p in vk["parameters"]:
+        if _binding(p, "pushConstantBuffer"):
+            push_names.add(p["name"])
+        elif (b := _binding(p, "descriptorTableSlot")) is not None:
+            if b[1] != 0:
+                errors.append(f"{p['name']} is in descriptor set {b[1]} (the table is set 0)")
+            table[p["name"]] = b[0]
+        else:
+            errors.append(f"{p['name']} is neither a table buffer nor the push constants: {p.get('binding', p.get('bindings'))}")
+    for p in mt["parameters"]:
+        b = _binding(p, "constantBuffer")
+        if b is None:
+            errors.append(f"{p['name']} has no Metal buffer index")
+            continue
+        if b[0] >= METAL_BUFFERS:
+            errors.append(f"{p['name']} at Metal [[buffer({b[0]})]] (Metal has {METAL_BUFFERS})")
+        if p["name"] in push_names:
+            continue
+        if p["name"] not in table:
+            errors.append(f"{p['name']} at Metal [[buffer({b[0]})]] has no Vulkan table binding")
+        elif table[p["name"]] != b[0]:
+            errors.append(f"{p['name']} is [[vk::binding({table[p['name']]}, 0)]] but Metal [[buffer({b[0]})]]")
+    vk_entries = {e["name"]: e.get("threadGroupSize") for e in vk["entryPoints"]}
+    entries = []
+    for e in mt["entryPoints"]:
+        x, y, z = e["threadGroupSize"]
+        if vk_entries.get(e["name"]) != [x, y, z]:
+            errors.append(f"entry {e['name']}: threadgroup size {[x, y, z]} on Metal, {vk_entries.get(e['name'])} on SPIR-V")
+        push = NO_PUSH
+        for p in e.get("bindings") or mt["parameters"]:
+            if p["name"] in push_names and (b := _binding(p, "constantBuffer")) is not None:
+                push = b[0]
+        entries.append((e["name"], x, y, z, push))
+    if errors:
+        raise SystemExit(f"{module}: the Metal build breaks the binding rule (table slot i = Metal buffer i; declare the "
+                         "buffers in binding order from 0, or give each `register(u<i>)`):\n  " + "\n  ".join(errors))
+    return entries
+
+
+def embed(out, name, src, mod=None, msl_path=None, metal_json=None, spirv_json=None):
+    """The SPIR-V words as `name[]` / `name_words`; with `mod`, also `tier0n::gpu::Module mod()`, whose Metal part
+    (MSL and entry table) is set when `msl_path` is given."""
     w = words(src)
     lines = [f"#include <cstddef>\n#include <cstdint>\nextern const uint32_t {name}[];\nextern const size_t {name}_words;\n",
              f"const uint32_t {name}[] = {{"]
@@ -76,7 +147,21 @@ def embed(out, name, src, mod=None):
     lines.append(f"}};\nconst size_t {name}_words = {len(w)};\n")
     if mod:
         lines.append('#include "tier0n/gpu.h"')
-        lines.append(f"tier0n::gpu::Module {mod}() {{ return tier0n::gpu::Module{{{{{name}, {name}_words}}}}; }}\n")
+        if msl_path:
+            text = open(msl_path).read()
+            delim = "TIER0N_MSL"
+            if f"){delim}\"" in text:
+                raise SystemExit(f"{msl_path}: contains the raw string's delimiter")
+            entries = metal_entries(msl_path, metal_json, spirv_json)
+            lines.append(f'static const char {name}_msl[] = R"{delim}({text}){delim}";')
+            lines.append(f"static const tier0n::gpu::Entry {name}_entries[] = {{")
+            for e, x, y, z, push in entries:
+                lines.append(f'  {{"{e}", {x}u, {y}u, {z}u, {push}u}},')
+            lines.append("};")
+            lines.append(f"tier0n::gpu::Module {mod}() {{\n  return tier0n::gpu::Module{{{{{name}, {name}_words}}, {name}_msl, "
+                         f"{name}_entries}};\n}}\n")
+        else:
+            lines.append(f"tier0n::gpu::Module {mod}() {{ return tier0n::gpu::Module{{{{{name}, {name}_words}}}}; }}\n")
     open(out, "w").write("\n".join(lines))
 
 
@@ -85,6 +170,8 @@ if __name__ == "__main__":
     if cmd == "nocontract":
         nocontract(sys.argv[2], sys.argv[3])
     elif cmd == "embed":
-        embed(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5] if len(sys.argv) > 5 else None)
+        embed(*sys.argv[2:])
+    elif cmd == "msl":
+        msl(sys.argv[2], sys.argv[3])
     else:
         raise SystemExit(__doc__)
