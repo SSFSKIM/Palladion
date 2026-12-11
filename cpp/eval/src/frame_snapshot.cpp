@@ -43,12 +43,14 @@
 //   anchor step as a lattice's are, q0 clamped into the cut's bounds; a draw whose bounds
 //   miss its box is left out (rebased_draws). A draw whose fill cut refuses anything (a
 //   crossing it does not place, curve_clip.h) keeps the plain form whole, its stroke too.
-//   So a draw past the switch is written inline, cut and re-based at every shutter step: it
-//   no longer draws by its resource's hash, and while the view moves it shares no path bytes
-//   between steps or frames; one whose box test fails is absent, so a frame's key changes
-//   where a far draw crosses that box (twice the frame about its centre, grown by the
-//   stroke's reach), not where it crosses the frame's edge; and the switch is decided per
-//   draw and per step, so one frame may hold a node re-based at one step and plain at another.
+//   So a draw past the switch is written inline, cut and re-based at every shutter step, with
+//   no reuse within the frame (view_cut runs on every call; only a clipped plot's own cut is
+//   reused, drawn_once, as in the plain form): it no longer draws by its resource's hash, and
+//   while the view moves it shares no path bytes between steps or frames; one whose box test
+//   fails is absent, so a frame's key changes where a far draw crosses that box (twice the
+//   frame about its centre, grown by the stroke's reach), not where it crosses the frame's
+//   edge; and the switch is decided per draw and per step, so one frame may hold a node
+//   re-based at one step and plain at another.
 //   Every other draw, and every draw of an ordinary scene, is written as before: the switch
 //   is a pure function of the step's values.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
