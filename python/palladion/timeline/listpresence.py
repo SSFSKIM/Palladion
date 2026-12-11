@@ -209,6 +209,23 @@ def _at(item) -> str:
     return f"{site[0]}:{site[1]}" if site is not None else "an unknown line"
 
 
+def _remove_place(root, item) -> str:
+    """Where V5's `Remove` `item` stands, of the places the model does not take it in:
+    anchored, the whole timeline, or the container that holds it."""
+    from .animation import played
+
+    if item._at is not None or item._until is not None:
+        return "placed with `.at` or `.until`"
+    stack = [played(root)]
+    while stack:
+        node = stack.pop()
+        kids = [played(c) for c in (*getattr(node, "items", ()), *getattr(node, "animations", ()))]
+        if any(k is item for k in kids):
+            return f"inside a {type(node).__name__} that is not the scene's root Sequential"
+        stack.extend(kids)
+    return "the whole timeline"
+
+
 def _verdicts(compiler, watch=None) -> Verdicts:
     scene, root_node = compiler.s, compiler.core.root
     root = compiler.root_item
@@ -236,9 +253,10 @@ def _verdicts(compiler, watch=None) -> Verdicts:
                for a in p.animations if type(a) is SL.SceneRemove}
     for item in compiler.items:  # a Remove the model takes as `Scene.remove` only where no recorded case is missing
         if SL._is_remove(item) and id(item) not in between:
-            out.stop = ("a Remove placed with `.at` or `.until`, or not a child of the scene's root Sequential, "
-                        "is no `Scene.remove` between plays")
-            out.fact = f"a Remove not between two plays of the root Sequential, at {_at(item)}"
+            where = _remove_place(root, item)
+            out.stop = (f"the model stops: the Remove at {_at(item)} is {where}; put it between two children of the "
+                        "scene's root Sequential, with no anchor")
+            out.fact = f"a Remove {where}, at {_at(item)}"
             return out
     if plays is None:
         _name(out, out.initial)

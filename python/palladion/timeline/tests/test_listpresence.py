@@ -443,8 +443,6 @@ def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) ->
     child of the root `Sequential` (its recorded cases' place), on its own condition, not
     on the SDK's placement refusal: anchored, nested in a `Sequential`, or in a `Parallel`,
     the verdicts stop at it."""
-    want = "a Remove placed with `.at` or `.until`, or not a child of the scene's root Sequential"
-
     def scene(build):
         s = TL.Scene(fps=30)
         a, b = P.Square(), P.Circle()
@@ -454,10 +452,15 @@ def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) ->
         s.timeline = build(first, rm, P.Indicate(b))
         return s
 
-    for build in (lambda f, rm, last: TL.Sequential(f, rm.at(f.end), last),
-                  lambda f, rm, last: TL.Sequential(f, TL.Sequential(rm, last)),
-                  lambda f, rm, last: TL.Sequential(f, TL.Parallel(rm, last))):
-        assert (_stop_of(scene(build)) or "").startswith(want)
+    remedy = "; put it between two children of the scene's root Sequential, with no anchor"
+    for build, where in ((lambda f, rm, last: TL.Sequential(f, rm.at(f.end), last), "placed with `.at` or `.until`"),
+                         (lambda f, rm, last: TL.Sequential(f, TL.Sequential(rm, last)),
+                          "inside a Sequential that is not the scene's root Sequential"),
+                         (lambda f, rm, last: TL.Sequential(f, TL.Parallel(rm, last)),
+                          "inside a Parallel that is not the scene's root Sequential"),
+                         (lambda f, rm, last: rm, "the whole timeline")):
+        got = _stop_of(scene(build)) or ""
+        assert got.startswith("the model stops: the Remove at ") and got.endswith(f" is {where}{remedy}"), got
     assert _stop_of(scene(lambda f, rm, last: TL.Sequential(f, rm, last))) is None
 
 
