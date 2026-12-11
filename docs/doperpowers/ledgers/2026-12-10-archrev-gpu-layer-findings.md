@@ -213,7 +213,18 @@ A package kernel receives its parameter block by value, table indices for the te
 
 ## 8. Coverage reuse on paint-only changes
 
-The key (`spikes/gpulayer/tools/pgl_reuse.cpp`): a strip buffer depends, apart from paints, on the frame size and, in paint order, each built draw's path, device transform and fill rule; a draw of zero alpha is left out, so a fade from or to zero changes the key. `--verify` builds every frame's strips and checks that an equal key means equal tiles, commands, data and lists. W-math: 0 of 120 frames share their geometry with the previous frame, at 1080p and 4K (every frame moves something); the key was sound on every frame. Example scenes: PENDING.
+The key (`spikes/gpulayer/tools/pgl_reuse.cpp`): a strip buffer depends, apart from paints, on the frame size and, in paint order, each built draw's path, device transform and fill rule; a draw of zero alpha is left out, so a fade from or to zero changes the key. `--verify` builds every frame's strips and checks that an equal key means equal tiles, commands, data and lists. Results (untimed; the key's cost and the build times are wall times on whatever ran them):
+
+| Input | 2D frames | Geometry as the previous frame's | of which paint-only | of which identical | Key unsound | Key, ms a frame |
+|---|---|---|---|---|---|---|
+| W-math (1080p and 4K, MacBook) | 120 | 0 | 0 | 0 | 0 | 0.08-0.4 |
+| foundation_seams (1920 x 1080, mini) | 1,228 | 1,223 | 263 | 960 | 0 | 0.035 |
+| vertex_form (1920 x 1080, mini) | 522 | 82 | 47 | 35 | 0 | 0.033 |
+
+- Identical frames are already skipped today (production reuses an equal frame); coverage reuse adds the paint-only frames, which keep the previous strip buffer and upload only paints: 263 of foundation_seams' 1,228 2D frames (21%), 47 of vertex_form's 522 (9%). W-math moves something every frame and gains nothing.
+- On foundation_seams the frames whose strips could be kept (identical or paint-only) held 542 of the 544 ms of strip building; on vertex_form 37 of 271 ms.
+- The key costs about 0.035 ms a frame against a strip build of 0.4 to 3 ms, and it was sound on every frame of all three inputs (equal key, equal strip words).
+- The design's figure (862 of 892 changed draws in foundation_seams opacity-only) counts draws; per frame, a frame is paint-only only when every changed draw in it changed paint alone and no draw faded from or to zero alpha (which drops or adds the draw).
 
 ## 9. What could not be made to work, what was not built
 
