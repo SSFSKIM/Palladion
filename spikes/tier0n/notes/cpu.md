@@ -12,7 +12,7 @@ Everything here computes production's function: every check compares against pro
 | `src/fast_strips.cpp` (`FastBuilder`) | the same function restructured (list in `include/tier0n/cpu/fast.h`): spin-then-sleep pool (`pool.h`), validation in parallel chunks, flatten + bucket fused per item with no allocation per path (`src/flat.cpp` is production's flatten with a caller-owned buffer), per-row item lists built in parallel, rows heaviest first, touched tiles by stamps (no sort + unique), deltas and (tile, piece) pairs ordered by insertion or counting sort (stable, so production's order to the element), per-thread and per-row state on separate cache lines, output written once in parallel into its final layout: production's arrays, or a caller's region laid out as GpuResolve packs a step (`UploadSink`: mapped GPU memory) |
 | `src/reuse.cpp` (`ReusingBuilder`) | coverage reuse across frames: a 128-bit geometry key (frame size, mode, width, tolerance, pattern, per draw a "shows" bit and for a draw that shows its path hash, device transform and rule); equal key: the cached strips are kept and only the paints table is recomputed (48 B a draw that shows); equal paints too: nothing changes. Over production's builder (`--production`, the control) or the fast one |
 | `tools/bench.cpp` (`tier0n-cpu-bench`) | production, ProfBuilder and FastBuilder per stage on a PDL, with `--check` (tier0n::compare against production on every frame) |
-| `tools/frames.cpp` (`tier0n-cpu-frames`) | `classes`: the three frame classes (nothing changed, paint only, geometry changed) through the reusing builder, every frame compared with a fresh production build; a sequence mode with `--trace` (class per frame, strips and the CPU mirror's overlay against a fresh build); `identity`: hashes of strips and overlay over thread counts, shuffled order and a repeat, against production |
+| `tools/frames.cpp` (`tier0n-cpu-frames`) | `rows`: the share of rows a per-row cache would keep on geometry frames; `classes`: the three frame classes (nothing changed, paint only, geometry changed) through the reusing builder, every frame compared with a fresh production build; a sequence mode with `--trace` (class per frame, strips and the CPU mirror's overlay against a fresh build); `identity`: hashes of strips and overlay over thread counts, shuffled order and a repeat, against production |
 | `tools/upload_vk.cpp` (`tier0n-cpu-upload`, Linux) | raw Vulkan around production's resolve SPIR-V: strips delivered four ways (staging = production's packing + copy; host = written by the builder into mapped system memory the resolve reads over PCIe; rebar = into device-local host-visible memory; transfer = mapped staging + a copy on the transfer queue); CPU build ms, upload bytes, GPU ms at a sustained clock, pipelined rate, and the first frame against the CPU mirror (FD15) |
 | `CMakeLists.txt` | targets above; `tier0n-cpu-bench-prof` is the fast builder with cycle counters in the rows phase |
 
@@ -113,10 +113,16 @@ writing its final layout into a per-slot shared buffer pays none of them.
 
 With the cache, a frame whose geometry is unchanged costs the key (per draw: the shows bit, and a resident hash
 lookup) and the paints recompute; nothing is rebuilt and only the paints table (48 B a draw) is uploaded, or
-nothing at all when the paints are equal. Measured untimed at 28 threads: about 0.1-1 ms a frame for all three
+nothing at all when the paints are equal. Measured untimed at 28 threads: about 0.01-1 ms a frame across the three
 workloads, against 1-22 ms for a rebuild. What could still be reused exactly and is not: rows whose items are
 unchanged on a geometry frame (a per-row key over the row's items and their paint indices would keep those rows'
-commands and data); not built.
+commands and data); not built. How much it would keep, `tier0n-cpu-frames rows W-math.pdl --scale 1|2` (production's
+strips of consecutive frames compared row by row, relative to the row; Mac, CPU only): on W-math's 119 frame pairs
+about 80% of wide-tile rows are unchanged from the previous frame, holding about 55% of the command words and 62%
+(1080p) to 65% (4K) of the data words; no pair leaves every row unchanged. So on W-math a row cache would skip
+roughly half to two thirds of the row pass on geometry frames, provided its key costs little next to a row's
+build (a paint index shift from a draw appearing earlier in order changes every later row's commands, which an
+exact row cache counts as a change).
 
 ## Resolves that write the final output
 

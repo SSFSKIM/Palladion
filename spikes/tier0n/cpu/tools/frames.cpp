@@ -14,6 +14,10 @@
 //     The fast builder's strips and the CPU mirror's overlay, hashed per frame, over: frames in order at
 //     each thread count, the same frames shuffled, and a repeat; every hash must agree, and agree with
 //     production's builder.
+//   tier0n-cpu-frames rows FILE.pdl [--scale S]
+//     What per-row reuse could keep on geometry frames: production's strips of consecutive frames compared row
+//     by row (a row of wide tiles: its tiles' counts and complex bits, their commands and the row's data, all
+//     relative to the row), as the share of rows, command words and data words a row cache would keep exactly.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -225,16 +229,102 @@ int cmd_identity(int argc, char** argv) {
               hex(hash_bytes(all_o.data(), all_o.size() * sizeof(Key128))).c_str());
   return mismatches ? 1 : 0;
 }
+int cmd_rows(int argc, char** argv) {
+  std::string file = argv[2];
+  float scale = 1;
+  for (int i = 3; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--scale") scale = std::stof(argv[++i]);
+    else throw std::runtime_error("unknown option " + a);
+  }
+  perf::pdl::File f = perf::pdl::read(file);
+  ThreadPool pool(0);
+  StripBuilder b(pool);
+  struct Row {
+    Key128 h;
+    uint64_t cmd_words = 0, data_words = 0;
+  };
+  auto rows_of = [](const StripBuffer& s) {
+    const uint32_t tx = uint32_t(s.tiles_x), ty = uint32_t(s.tiles_y);
+    std::vector<Row> out(ty);
+    std::vector<uint32_t> base(ty, UINT32_MAX);
+    for (uint32_t y = 0; y < ty; ++y)
+      for (uint32_t x = 0; x < tx; ++x) {
+        const uint32_t* t = &s.tiles[4 * (size_t(y) * tx + x)];
+        if (t[1]) base[y] = t[2];
+      }
+    for (uint32_t y = 0; y < ty; ++y) {
+      std::vector<uint32_t> words;
+      for (uint32_t x = 0; x < tx; ++x) {
+        const uint32_t* t = &s.tiles[4 * (size_t(y) * tx + x)];
+        words.push_back(t[1]);
+        words.push_back(t[3]);
+        for (uint32_t k = 0; k < 2 * t[1]; ++k) words.push_back(s.commands[2 * size_t(t[0]) + k]);
+        out[y].cmd_words += 2 * t[1];
+      }
+      if (base[y] != UINT32_MAX) {
+        uint32_t end = uint32_t(s.data.size());
+        for (uint32_t z = y + 1; z < ty; ++z)
+          if (base[z] != UINT32_MAX) {
+            end = base[z];
+            break;
+          }
+        words.insert(words.end(), s.data.begin() + base[y], s.data.begin() + end);
+        out[y].data_words = end - base[y];
+      }
+      out[y].h = hash_bytes(words.data(), words.size() * 4);
+    }
+    return out;
+  };
+  std::vector<Row> prev;
+  std::vector<double> f_rows, f_cmd, f_data;
+  int same_frames = 0;
+  for (uint32_t fr = 0; fr < f.frame_count; ++fr) {
+    StripBuffer s;
+    b.build(perf::pdl::frame(f, fr, scale), Config{}, s);
+    std::vector<Row> cur = rows_of(s);
+    if (fr > 0 && cur.size() == prev.size()) {
+      uint64_t n = 0, keep = 0, cw = 0, ckeep = 0, dw = 0, dkeep = 0;
+      for (size_t y = 0; y < cur.size(); ++y) {
+        ++n;
+        cw += cur[y].cmd_words;
+        dw += cur[y].data_words;
+        if (cur[y].h == prev[y].h) {
+          ++keep;
+          ckeep += cur[y].cmd_words;
+          dkeep += cur[y].data_words;
+        }
+      }
+      if (keep == n) ++same_frames;
+      f_rows.push_back(double(keep) / double(n));
+      f_cmd.push_back(cw ? double(ckeep) / double(cw) : 1.0);
+      f_data.push_back(dw ? double(dkeep) / double(dw) : 1.0);
+    }
+    prev = std::move(cur);
+  }
+  auto mean = [](const std::vector<double>& v) {
+    double s = 0;
+    for (double x : v) s += x;
+    return v.empty() ? 0.0 : s / double(v.size());
+  };
+  std::printf("{\"ws\": \"cpu\", \"tool\": \"rows\", \"workload\": \"%s\", \"scale\": %g, \"frame_pairs\": %zu, "
+              "\"rows_kept_mean\": %.3f, \"rows_kept_median\": %.3f, \"cmd_words_kept_mean\": %.3f, "
+              "\"data_words_kept_mean\": %.3f, \"data_words_kept_median\": %.3f, \"pairs_all_rows_kept\": %d}\n",
+              file.substr(file.find_last_of('/') + 1).c_str(), double(scale), f_rows.size(), mean(f_rows), median(f_rows),
+              mean(f_cmd), mean(f_data), median(f_data), same_frames);
+  return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
     if (argc >= 4 && std::string(argv[1]) == "classes") return cmd_classes(argc, argv);
     if (argc >= 3 && std::string(argv[1]) == "identity") return cmd_identity(argc, argv);
+    if (argc >= 3 && std::string(argv[1]) == "rows") return cmd_rows(argc, argv);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-cpu-frames: %s\n", e.what());
     return 2;
   }
-  std::fprintf(stderr, "usage: tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [...] | identity FILE.pdl [...]\n");
+  std::fprintf(stderr, "usage: tier0n-cpu-frames classes GEOMETRY.pdl PAINT.pdl [...] | identity FILE.pdl [...] | rows FILE.pdl [...]\n");
   return 2;
 }
