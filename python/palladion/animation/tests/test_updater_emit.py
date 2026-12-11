@@ -398,8 +398,18 @@ def _number_in_a_deque(d):
     return step
 
 
+def _number_in_a_dict_on_the_handle(d):
+    d.held = {"x": 0.0}
+
+    def step(m, dt):
+        m.held["x"] += 4.0 * dt
+        m.set_x(m.held["x"])
+
+    return step
+
+
 KEPT = [_number_on_the_handle, _number_on_a_bound_self, _number_in_a_namespace, _number_in_a_defaultdict,
-        _number_in_a_deque]
+        _number_in_a_deque, _number_in_a_dict_on_the_handle]
 
 
 def _kept(d):
@@ -430,6 +440,89 @@ def test_a_number_kept_on_the_handle_or_a_librarys_object_steps_once_a_frame(kee
 KEPT_ON_THE_OBJECT = (r"the updater step advances t, a number it keeps on .*, while a play copies .*: Manim clones "
                       r"the number for the play and drops the clone's changes at its end\. Keep t in a "
                       r"ValueTracker the updater reads through a closure\.$")
+
+
+def test_a_list_on_the_handle_grown_is_refused_and_left_as_it_was(emitting):
+    """The trace reads a container on a handle's attribute as its copy, as a cell's: a list
+    grown there is state the emitter refuses (a number kept there is stepped, `KEPT`)."""
+    d = dot("d")
+    d.history = []
+    d.add_updater(lambda m, dt: (m.history.append(dt), m.set_x(len(m.history))))
+    with pytest.raises(UpdaterRefused, match=r"keeps state in Python between frames \(history\)"):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert d.history == []
+
+
+def _array_on_the_handle(d):
+    d.v = np.zeros(3)
+
+    def step(m, dt):
+        m.v += C.RIGHT * 4.0 * dt
+        m.move_to(m.v)
+
+    return step, lambda: d.v
+
+
+def _array_on_a_bound_self(d):
+    class Ball(type(d)):
+        def step(self, m, dt):
+            self.v += C.RIGHT * 4.0 * dt
+            m.move_to(self.v)
+
+    d.__class__ = Ball
+    d.v = np.zeros(3)
+    return d.step, lambda: d.v
+
+
+def _array_on_an_objects_self(d):
+    class Mover:
+        def __init__(self):
+            self.v = np.zeros(3)
+
+        def step(self, m, dt):
+            self.v += C.RIGHT * 4.0 * dt
+            m.move_to(self.v)
+
+    o = Mover()
+    return o.step, lambda: o.v
+
+
+def _array_in_a_closure_out(d):
+    v, w = np.zeros(3), C.RIGHT * 0.4
+
+    def step(m, dt):
+        np.add(v, w, out=v)
+        m.move_to(v)
+
+    return step, lambda: v
+
+
+ARRAYS = [_array_on_the_handle, _array_on_a_bound_self, _array_on_an_objects_self, _array_in_a_closure_out]
+ARRAY_KEPT = (r"keeps state in Python between frames \(.*\), which a step clip carries only where it is a number: "
+              r"each frame's step is traced once, at the compile\. Keep each component of .* on its own "
+              r"ValueTracker, read with get_value\(\) and advanced with increment_value\(\)\.$")
+
+
+@pytest.mark.parametrize("keep", ARRAYS, ids=lambda f: f.__name__[1:])
+def test_an_array_changed_in_place_is_refused_and_left_as_it_was(keep, emitting):
+    d = dot("d")
+    step, held = keep(d)
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match=ARRAY_KEPT):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert np.array_equal(held(), np.zeros(3))
+
+
+def test_an_arrays_remedy_builds(emitting):
+    d = dot("d")
+    vx, vy = ValueTracker(0.0), ValueTracker(0.0)
+
+    def step(m, dt):
+        vx.increment_value(4.0 * dt)
+        m.move_to((vx.get_value(), vy.get_value(), 0.0))
+
+    d.add_updater(step)
+    scene(d, vx, vy, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 @pytest.mark.parametrize("keep", [_number_on_the_handle, _number_on_a_bound_self], ids=["handle", "bound self"])

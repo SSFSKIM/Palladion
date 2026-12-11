@@ -112,7 +112,9 @@ methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() 
 advance it.
 
 **Limits.** A read the tracer does not rebind (a path through a library's own objects)
-is taken as a constant, its value at the compile.
+is taken as a constant, its value at the compile, and a change the updater makes to a
+library object's attributes (other than a container's or a `SimpleNamespace`'s) is not
+seen: it is made once, at the compile, on the author's object.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -629,12 +631,15 @@ def _logged_class(cls):
     if got is None:
         def __getattribute__(self, name):
             val = object.__getattribute__(self, name)
-            if name[:1] != "_" and callable(val):
+            if name[:1] != "_":
                 f = sys._getframe(1)
                 if not _internal(f.f_code.co_filename):
-                    fam = object.__getattribute__(self, "__dict__").get("_vs")
-                    if isinstance(fam, _Family):
+                    d = object.__getattribute__(self, "__dict__")
+                    fam = d.get("_vs")
+                    if isinstance(fam, _Family) and callable(val):
                         fam.log.append((self, name, (f.f_code.co_filename, f.f_lineno), fam.current))
+                    elif isinstance(fam, _Family) and fam.capture is not None and _held(val):
+                        return fam.capture.view_held(self, name, val, fam)
             return val
 
         def __setattr__(self, name, value):
@@ -727,22 +732,27 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
     is told by its path; without, they are one object, as outside a play.
 
     State the call keeps in Python, a number in a closure, a global, a container's item (a
-    library's `dict`, `list` or `set` subclass whose copy keeps its type included), an
-    attribute of an author's object, a `SimpleNamespace` or a handle (`m.t`, `self.t`) that
-    it advances, is state outside the mobject (AD13's case 2): `state(place, label,
+    library's `dict`, `list` or `set` subclass whose copy keeps its type included, and a
+    container on a handle's attribute, read as its copy), an attribute of an author's
+    object, a `SimpleNamespace` or a handle (`m.t`, `self.t`) that it advances, is state outside the mobject (AD13's case 2): `state(place, label,
     value)` gives the expression that stands for it at the previous frame (a read of a
     value the emitter steps), and the trace is run again on those reads; the number the
     call leaves there is that value's step (a `Write` on the node `state` read). The
     author's objects are left as they were. Refused here: a number kept on the object or
     on a bound `self` while a play copies the object (`split`: Manim's copy clones it and
     drops the clone's changes at the play's end); other state kept in Python (a list
-    grown, an array changed), or any where `state` is None; an edit of a handle the call
+    grown, an array changed in place wherever it is kept, each component then a tracker of
+    its own), or any where `state` is None; an edit of a handle the call
     reaches by a path the trace does not rebind."""
     fns = list(fns) if isinstance(fns, (list, tuple)) else [fns]
     first = _run(fns, handle, dt, split, {})
     kept = first[2].kept()
     if not kept:
         return _traced(*first)
+    numbers = [k for k in kept if k[0][0] in _VALUED and _scalar(k[2]) and _scalar(k[3])]
+    other = next((k for k in kept if k not in numbers), None)
+    if other is not None or state is None:
+        _refuse_state(other or kept[0], kept)
     forked = [k for k in kept if k[0] in first[2].forked]
     if forked:
         place, label, _, _, fn = forked[0]
@@ -751,13 +761,6 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
             f"{_updater_name(fn)} advances {label}, a number it keeps on {owner!r}, while a play copies {handle!r}: "
             "Manim clones the number for the play and drops the clone's changes at its end. "
             f"Keep {label} in a ValueTracker the updater reads through a closure.")
-    numbers = [k for k in kept if k[0][0] in _VALUED and _scalar(k[2]) and _scalar(k[3])]
-    if state is None or len(numbers) < len(kept):
-        place, name, _, _, fn = next((k for k in kept if state is None or k not in numbers), kept[0])
-        raise UpdaterRefused(
-            f"{_updater_name(fn)} keeps state in Python between frames ({', '.join(dict.fromkeys(k[1] for k in kept))}), "
-            "which a step clip carries only where it is a number: each frame's step is traced once, at the compile. "
-            f"Keep {name} on a ValueTracker, read with get_value() and advanced with increment_value().")
     inject = {place: state(place, label, v) for place, label, v, _, _ in numbers}
     again = _run(fns, handle, dt, split, inject)
     out = _traced(*again)
@@ -769,6 +772,18 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
 
 
 _VALUED = ("cell", "global", "item", "attr", "hattr")  # places that hold one value (not a size, keys, an array)
+
+
+def _refuse_state(k, kept) -> None:
+    """State kept in Python that is not a number the emitter steps: an array changed (a
+    tracker per component), a container grown, an object replaced."""
+    place, name, original, now, fn = k
+    array = place[0] == "array" or isinstance(original, np.ndarray) or isinstance(now, np.ndarray)
+    keep = (f"Keep each component of {name} on its own ValueTracker" if array else f"Keep {name} on a ValueTracker")
+    raise UpdaterRefused(
+        f"{_updater_name(fn)} keeps state in Python between frames ({', '.join(dict.fromkeys(x[1] for x in kept))}), "
+        "which a step clip carries only where it is a number: each frame's step is traced once, at the compile. "
+        f"{keep}, read with get_value() and advanced with increment_value().")
 
 
 def _scalar(v) -> bool:
@@ -1035,12 +1050,34 @@ class _Capture:
         self.current = None  # the updater running, whose places these are
         self.forked: set = set()  # places a play that copies the object clones (`trace`)
         self.owners: dict = {}  # place -> the object it is kept on (messages)
+        self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
         put = got if got is not None else made
         self.places.append((place, label, original, now, put))
         return put
+
+    def view_held(self, view, name: str, val, fam):
+        """A container or an array the author's code reads from a handle's attribute (`m.history`,
+        `self.v`): the trace's copy of it, as a cell's content is (`value`), its places owned by
+        the handle and forked where `fam` forks; the view holds the copy from then on."""
+        d = view.__dict__
+        real = d["_real"]
+        if (id(view), name) in self.held:
+            return val
+        self.held.add((id(view), name))
+        orig = real.__dict__.get(name, _GONE)
+        if orig is _GONE or not _held(orig) or _holds_handle(orig):  # set by the trace, or the view's own views
+            return val
+        n = len(self.places)
+        made = self.value(orig, name)
+        for place, *_ in self.places[n:]:
+            self.owners[place] = real
+            if fam.forks:
+                self.forked.add(place)
+        d[name] = made
+        return made
 
     def view_attribute(self, view, name: str, fam) -> None:
         """An attribute the author's code sets on a view (`m.t += dt`, `self.t`): a place,
@@ -1185,6 +1222,19 @@ class _Places(list):
 
 
 _MUTABLE = (MutableMapping, MutableSequence, MutableSet)
+
+
+def _held(v) -> bool:
+    """A value of a handle's attribute the trace copies before the author's code reads it."""
+    return isinstance(v, np.ndarray) and v.dtype != object or isinstance(v, _MUTABLE) and _copyable(v)
+
+
+def _holds_handle(v) -> bool:
+    from palladion.mobject.handle import Mobject
+
+    if isinstance(v, np.ndarray):
+        return False
+    return any(isinstance(x, Mobject) for x in (v.values() if isinstance(v, MutableMapping) else v))
 
 
 def _copyable(v) -> bool:
