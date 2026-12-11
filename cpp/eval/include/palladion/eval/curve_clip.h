@@ -266,18 +266,24 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 //   that is not finite is decided before any comparison that steers the split (a NaN hull
 //   fails every comparison); a stroke's segment with one is dropped, as clip_curve drops one.
 //   A curve segment's split visits at most kViewCutPieces pieces and goes no deeper than
-//   kViewCutDepth; a piece at either limit is written as its chord, cut as a line. Every point
-//   written is finite in binary64 and its image lies within the box grown by a quarter of its
-//   half extents (and 2^-10 of them for a line's cut); float32 is the narrowing's to enforce.
+//   kViewCutDepth; a piece at either limit is written as its chord, cut as a line. Over the
+//   ordinary range a segment takes at most 93 pieces measured (widest x (deepest + 1) at most
+//   176), so the cap binds only beyond it, where image rounding exceeds the box: what such a
+//   cut draws lies beyond float64's own limit already. Every point written is finite in binary64
+//   and its image lies within the box grown by a quarter of its half extents (and 2^-10 of them
+//   for a line's cut). Every point the cut writes is finite in float32, re-based (p - q0),
+//   whenever its input coordinates are; a segment whose input float32 cannot hold is dropped by
+//   narrowed_path, as the plain form drops it, and only such a segment.
 //   An incomplete path comes back empty.
 enum class ViewCut : std::uint8_t { Fill, Stroke };
-inline constexpr std::size_t kViewCutPieces = std::size_t(1) << 16;
+inline constexpr std::size_t kViewCutPieces = 4096;
 inline constexpr int kViewCutDepth = 2100;
-/// The work bound the sweep holds the split to: at most this many pieces of one curve segment at
-/// any one depth, so a segment costs at most kViewCutWidest times (its depth + 1) pieces. A piece
-/// that is split has a hull whose images cross one of the box's four edge lines (its outcodes share
-/// no bit and are not all zero); measured over the sweep's 40,000 cuts, at most 32.
-inline constexpr std::size_t kViewCutWidest = 32;
+/// The most pieces of one curve segment the split visited at any one depth: a measured maximum, not
+/// a derived bound, over the property sweep's population (20,000 paths of lines, quads and cubics,
+/// each cut as a fill and as a stroke, in identity, zoomed, turned, singular, zero-scale and
+/// extreme worlds, coordinates from 1e-300 to 1e300). The sweep holds every cut to it, and a
+/// segment then to kViewCutWidest x (its depth + 1) pieces.
+inline constexpr std::size_t kViewCutWidest = 12;
 /// What one cut did, for tests: the pieces its curves' splits visited, the most any one curve
 /// segment visited, the most one segment visited at any one depth, and the deepest a split went.
 struct ViewCutStats {
