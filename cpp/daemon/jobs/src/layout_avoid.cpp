@@ -1111,7 +1111,9 @@ std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Closure& c) co
     x = c.held;
     v = Visit{c.held_by, c.held_read};
     if (c.held_by != kNone) chain = c.chain(c.held_by);
-    chain.push_back(x);
+    // The repeat rule on the assembled path: a node that reads itself (or one already on the
+    // path) is printed once.
+    if (std::find(chain.begin(), chain.end(), x) == chain.end()) chain.push_back(x);
   }
   CameraRead out;
   std::string what;
