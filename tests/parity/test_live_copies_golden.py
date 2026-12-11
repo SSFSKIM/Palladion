@@ -50,3 +50,12 @@ def test_roles_name_the_copy_that_holds_the_call():
     assert _anim_roles("FadeTransform") == ["ending_mobject[0]", "starting_mobject[0]"]
     assert "target_mobject" in _anim_roles("TransformFromCopy")
     assert not any(c["role"].startswith("animation:") for r in LIVE_COPIES["cases"] for c in r["calls"])
+
+
+def test_is_sq_marks_the_calls_on_the_square_itself():
+    """`is_sq` is true on the scene's `self` calls and on TransformFromCopy's `target_mobject` calls
+    (the square itself, a second time a frame), false on every copy and every other scene object."""
+    for r in LIVE_COPIES["cases"]:
+        for c in r["calls"]:
+            on_sq = c["role"] == "self" or (r["row"]["class"] == "TransformFromCopy" and c["role"] == "target_mobject")
+            assert c["is_sq"] is on_sq, (r["row"], c)

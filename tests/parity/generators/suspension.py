@@ -111,6 +111,35 @@ def StepSince(m):
     m.add_updater(step)
 
 
+def StepAccum(m, v):
+    """An accumulating time step, its state outside the mobject: x = the time it has stepped."""
+    state = {"s": 0.0}
+
+    def step(x, dt):
+        CALLS["n"] += 1
+        state["s"] += v * dt
+        x.set_x(state["s"])
+    m.add_updater(step)
+
+
+def CountArg(m):
+    """A stateful updater without `dt`: x = a tenth of the times it has run."""
+    state = {"n": 0}
+
+    def count(x):
+        CALLS["n"] += 1
+        state["n"] += 1
+        x.set_x(0.1 * state["n"])
+    m.add_updater(count)
+
+
+def CarrierShifts(e, other, v):
+    def step(x, dt):
+        CALLS["n"] += 1
+        other.shift(RIGHT * v * dt)
+    e.add_updater(step)
+
+
 def CarrierWrites(e, lab, inc, tr, v):
     def upd(x, dt):
         CALLS["n"] += 1
@@ -120,7 +149,8 @@ def CarrierWrites(e, lab, inc, tr, v):
 
 
 EXTRA = {f.__name__: f for f in (FollowArg, FollowCaptured, SetXFollower, BecomeArg, Redraw, StepIn, StepOutArg,
-                                 StepOutCaptured, StepShared, StepCapturedShift, StepSince, CarrierWrites)}
+                                 StepOutCaptured, StepShared, StepCapturedShift, StepSince, StepAccum, CountArg, CarrierShifts,
+                                 CarrierWrites)}
 
 # --- the ruling's sentences (the composite, docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md)
 LIVE = "AD7: a top-level animation makes its copies before it suspends: they are live"
@@ -395,6 +425,49 @@ case("argument writer under an Indicate member of an AnimationGroup and a top-le
      # its target written (live) at the line, and, interpolating last, it overwrites the Indicate
      lambda r: check(frames=frames_ok(r), blend=close(r.x()[:FPS], T * 4 * T, 1e-6), grows=grows(r),
                      end=abs(r.x()[FPS] - 4.0) < 1e-6), add=("tr", "d"))
+
+# 34-38: an updater runs only on an object in the scene's list (V5's head 2: a step clip advances only there)
+OFF = "AD13 (scene list): an updater runs only on an object in the scene's list; off it, its state holds"
+OTHER = dot("o", (0.0, -2.0, 0.0)) + [["new", "lin", "rate_linear"]] + animate("mv", "o", "shift", [{"point": [1.0, 0.0, 0.0]}])
+case("first entry by add: an accumulating time step attached off the scene, a play on another object, then the "
+     "object added and a wait: its state at entry is its state at attachment", OFF,
+     dot() + OTHER + [["new", "u", "StepAccum", "$d", V], ["new", "w", "Wait", 1]],
+     [["mv"], {"add": ["d"], "play": ["w"]}],
+     lambda r: check(frames=frames_ok(r) and frames_ok(r, 1), off=bool(np.all(r.calls()[:FPS] == 0)),
+                     held=abs(r.x(1)[0]) < 1e-9, steps=close(r.x(1)[:FPS], V * T)), add=("o",))
+case("first entry by FadeIn: the same, the object entering by a FadeIn", OFF,
+     dot() + OTHER + [["new", "u", "StepAccum", "$d", V]] + anim("FadeIn", name="fi"),
+     [["mv"], ["fi"]],
+     lambda r: check(frames=frames_ok(r) and frames_ok(r, 1), off=bool(np.all(r.calls()[:FPS] == 0)),
+                     held=abs(r.x(1)[0]) < 1e-9), add=("o",))
+case("return, a time step: stepping on the scene, removed, a play on another object, added again: its state on "
+     "return is its state at removal", OFF,
+     dot() + OTHER + [["new", "u", "StepAccum", "$d", V], ["new", "w1", "Wait", 1], ["new", "w2", "Wait", 1]],
+     [["w1"], {"remove": ["d"], "play": ["mv"]}, {"add": ["d"], "play": ["w2"]}],
+     lambda r: check(frames=all(frames_ok(r, p) for p in range(3)), off=bool(np.all(r.calls(1)[:FPS] == 0)),
+                     stepped=r.x(0)[-1] > 1.0, held=abs(r.x(2)[0] - r.x(0)[-1]) < 1e-9,
+                     resumes=r.x(2)[FPS - 1] > r.x(2)[0] + 1.0), add=("d", "o"))
+# a wait with no time-based updater in the scene is static (no frames), so the counter's frames come from
+# plays on another object, each built from where the play before it left that object
+case("return, a counter without dt: the same shape, its frames from plays on another object; its count on return "
+     "is its count at removal", OFF,
+     dot() + OTHER + [["new", "u", "CountArg", "$d"]],
+     [["mv"], {"steps": animate("mv2", "o", "shift", [{"point": [1.0, 0.0, 0.0]}]), "remove": ["d"], "play": ["mv2"]},
+      {"steps": animate("mv3", "o", "shift", [{"point": [1.0, 0.0, 0.0]}]), "add": ["d"], "play": ["mv3"]}],
+     lambda r: check(frames=all(frames_ok(r, p) for p in range(3)), counted=r.x(0)[-1] > 1.0,
+                     off=bool(np.all(r.calls(1) == 0)), held=close(r.x(1), np.full(FPS + 1, r.x(0)[-1])),
+                     resumes=abs(r.x(2)[0] - r.x(0)[-1] - 0.1 * r.calls(2)[0]) < 1e-9,
+                     counts=r.x(2)[FPS - 1] > r.x(2)[0]), add=("d", "o"))
+case("a captured write while its carrier is off the scene: the other object stands still while the carrier is off "
+     "and moves again when it returns", OFF,
+     dot("e") + dot("lab", (0.0, 1.0, 0.0)) + OTHER
+     + [["new", "u", "CarrierShifts", "$e", "$lab", V], ["new", "w1", "Wait", 1], ["new", "w2", "Wait", 1]],
+     [["w1"], {"remove": ["e"], "play": ["mv"]}, {"add": ["e"], "play": ["w2"]}],
+     lambda r: check(frames=all(frames_ok(r, p) for p in range(3)),
+                     moved=r.x(0, "lab")[-1] > 1.0,
+                     still=close(r.x(1, "lab"), np.full(FPS + 1, r.x(0, "lab")[-1])),
+                     again=r.x(2, "lab")[FPS - 1] > r.x(1, "lab")[-1] + 1.0),
+     watch=("lab", "e"), add=("e", "lab", "o"))
 
 
 if __name__ == "__main__":
