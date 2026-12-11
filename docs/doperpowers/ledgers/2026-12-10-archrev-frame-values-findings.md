@@ -40,7 +40,8 @@ before the eighteenth; PR #260 is not in it).
    leaf costs about 8 ns a draw.
 4. **The owner's content is the case it is built for.** In a sample of 99 of the owner's scenes:
    - 87% of draws are unchanged from one frame to the next, and a third of frames are wholly static;
-   - about 12% of draws change values over resident geometry, and 1–2% need new geometry;
+   - about 12% of draws change values over resident geometry from one frame to the next, and 1–2%
+     need new geometry;
    - geometry that needs a binary64 decision every frame (a plot whose function moves) appears in
      1.7% of scenes;
    - camera moves are 0.3–2.2% of frames.
@@ -458,9 +459,9 @@ Write accounts for 82% of the draws whose point count changes (a trim of a resid
 What this means for the model:
 
 - **Its premise holds strongly.** A frame of the owner's content is mostly what the previous frame
-  was: 87% of draws unchanged, a third of frames wholly static. Per changing frame about 12% of draws
-  change values over resident geometry and 1–2% need new geometry; the per-frame block is
-  proportional to that, not to the scene.
+  was: 87% of draw-frames unchanged, a third of frames wholly static. About 12% of draw-frames change
+  values over resident geometry and 1–2% need new geometry; the per-frame block is proportional to
+  that, not to the scene.
 - **Coverage reuse on paint-only frames (design 4.7, lever 2) pays little on this content**: about
   one changing frame in ten. The common change is an affine move (76% of the frames that are not
   paint-only contain one), which changes coverage. Whole-frame reuse by key (the static third) and
@@ -683,8 +684,9 @@ the engine chose), and it gives a picture two keys when the same product is reac
 factorings (a cache miss, not an error). Group opacity has the same shape plus one more condition:
 whether a draw shows is decided from the float32 of the clamped product, so presence must stay a CPU
 decision made on the product even if the multiply moves. **Recommendation: don't.** Remaking a record
-and its leaf costs about 0.25 µs per draw on one core (`camera_grid`, development figures), so a
-camera move over 10⁴ draws is about 2.5 ms of CPU per frame, spread over frames in parallel, while
+and its leaf costs about 0.2 µs per draw on one core (`camera_grid` on the L4: 164 µs of values and
+7 µs of key for 846 draws), so a camera move over 10⁴ draws is about 2 ms of CPU per frame, spread
+over frames in parallel, while
 the value block it sends is already small (W-math 7.8 KB a frame). Revisit only if a workload whose
 frames are dominated by a moving camera over many draws shows record making as the bound.
 

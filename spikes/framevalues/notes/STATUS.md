@@ -35,9 +35,16 @@ Lead's running notes; the findings report will be `docs/doperpowers/ledgers/2026
 - Coordinator's later points folded in: the anchor (report 8.6), PR #260 as a cross-check (report 10),
   the camera/group by-reference paragraph (report 9).
 
-## In flight
+## Round 2 closed (2026-12-11 ~08:05 UTC)
 
-- L4 timed batch (`tools/l4_batch.sh`, about 10 min) waits for the coordinator's turn; then section 3
-  of the report, the sheet table and the verdict.
-- After the batch, once the nineteenth landing and K5.d are on main: rebase, drop `variance.cpp`'s
-  morph change for trunk's, re-run the matrix.
+- L4 timed batch 07:41-07:51Z (uptime token in notes/l4/meta.json), 80 rows, all rc=0;
+  report sections 3 and 7 filled from it. Warm-worker thread scaling: development figures
+  (`notes/warm-dev/`).
+- Findings report complete: `docs/doperpowers/ledgers/2026-12-10-archrev-frame-values-findings.md`.
+
+## Next round (when asked)
+
+- Once the nineteenth landing and K5.d are on main: rebase, drop `variance.cpp`'s morph change for
+  trunk's (#260), make `reconstruct()` emit the anchored form, re-run `tools/verify_all.sh`.
+- If wanted: the warm-worker thread rows on the L4 (about 6 min timed; `tools/warm_threads.sh`).
+- Remote checkouts keep `fv-out/pk` (and the edits on palladion-cpu) for that re-run.
