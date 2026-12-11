@@ -72,8 +72,9 @@ def _plays(item, child):
 
 
 def on_lists_as_v3(compiler, handle):
-    """V3's `Compiler.on_lists` for a plain timeline, in its facts: listed before the
-    timeline, on at `Edge(first root child, root_item, "begin")`; else on at the first play
+    """V3's `Compiler.on_lists` for a plain timeline, in its facts, every item and child a
+    played stand-in: listed before the timeline, on at `Edge(played(first root child),
+    played(root_item), "begin")`; else on at the first play
     of an animation on it (Manim adds every animation's object) or at a replacement's end
     (its target); off at the end of a play that removes it (a group's or a Succession's
     end for a member's removal, a replacement's end for its source)."""
@@ -83,8 +84,8 @@ def on_lists_as_v3(compiler, handle):
     if got is not None:
         return got
     S, O = updaters.Span, updaters.OnLists
-    root = compiler.root_item
-    kids = [played(k) for k in root.items] if isinstance(played(root), Sequential) else [root]
+    root = played(compiler.root_item)
+    kids = [played(k) for k in root.items] if isinstance(root, Sequential) else [root]
     spans = []
     on = updaters.Edge(kids[0], root, "begin") if kids and _covers(compiler.s._handles, handle) else None
     for child in kids:

@@ -1776,8 +1776,12 @@ def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
 def _edge_pt(compiler, e: Edge) -> _Pt:
     """The point an `Edge` names, at its item's edge as named: "begin" and "setup" (a
     `Succession` member's start as the Succession plays it) its start, "end" its end; the
-    root item's begin the scene's start."""
-    if e.item is getattr(compiler, "root_item", None):
+    root item's begin the scene's start. The read names played stand-ins (`played`), never
+    a wrapper: the root is compared as played, and every item taken as given."""
+    from palladion.timeline.animation import played
+
+    root = getattr(compiler, "root_item", None)
+    if root is not None and e.item is played(root):
         return START if e.at != "end" else END
     return _Pt(e.item, "end" if e.at == "end" else "start")
 
