@@ -174,8 +174,53 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
                              o.resident.nodes[i].geometry.path != nullptr;
   }
   o.overlay_resident = overlay_resident;
+  if (o.order_static && !overlay_resident) {
+    // The static paint walk (Impl::walk). A node whose paint step never varies keeps the resident
+    // scene's visibility at every instant (nothing else writes it).
+    std::vector<char> visibility_varies(count, 0);
+    for (std::uint32_t s = 0; s < e.order.size(); ++s)
+      if (e.order[s].kind == detail::EvalStep::Kind::Paint && o.varies->step_ever(s))
+        visibility_varies[e.order[s].node] = 1;
+    o.run_starts.push_back(0);
+    auto flush = [&] {
+      if (o.run_nodes.size() == o.run_starts.back()) return;
+      o.walk.push_back({Impl::Walk::Kind::Run, std::uint32_t(o.run_starts.size() - 1), 0});
+      o.run_starts.push_back(std::uint32_t(o.run_nodes.size()));
+    };
+    std::vector<std::pair<std::uint32_t, std::size_t>> open_checks;  // (paint list end, walk item)
+    const auto& list = o.paint_list;
+    for (std::uint32_t x = 0; x <= list.size(); ++x) {
+      while (!open_checks.empty() && open_checks.back().first == x) {  // a checked subtree ends here
+        flush();
+        o.walk[open_checks.back().second].end = std::uint32_t(o.walk.size());
+        open_checks.pop_back();
+      }
+      if (x == list.size()) break;
+      const std::uint32_t i = list[x].node;
+      const eval::NodePrep& p = e.nodes[i];
+      const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+      if (visibility_varies[i]) {
+        flush();
+        open_checks.emplace_back(list[x].end, o.walk.size());
+        o.walk.push_back({Impl::Walk::Kind::Check, i, 0});
+        continue;
+      }
+      if (!o.resident.nodes[i].visible) {  // hidden at every instant: its subtree never draws
+        x = list[x].end - 1;
+        continue;
+      }
+      if (!draws) continue;
+      if (o.record_resident[i]) {
+        o.run_nodes.push_back(i);
+      } else {
+        flush();
+        o.walk.push_back({Impl::Walk::Kind::Node, i, 0});
+      }
+    }
+    flush();
+  }
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
-  o.resident_set = std::make_shared<detail::Resident>(count);
+  o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
   o.stages.records_ms = ms_since(t);
 
   o.counts.nodes = std::uint32_t(count);
@@ -203,7 +248,8 @@ SlotCounts OpenedScene::slot_counts() const {
 }
 
 void OpenedScene::empty_slots() const {
-  auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size());
+  const std::size_t runs = impl_->run_starts.empty() ? 0 : impl_->run_starts.size() - 1;
+  auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size(), runs);
   std::shared_ptr<detail::Resident> old;  // freed outside the lock, when no frame holds it
   std::lock_guard lock(impl_->resident_mutex);
   old = std::move(impl_->resident_set);

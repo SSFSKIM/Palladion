@@ -325,19 +325,58 @@ int cost(const Args& a) {
   const double keyed_ms = ms(t);
   scene::Worker w(opened);
   t = Clock::now();
+  double first_ms = 0;  // the worker's first frame: its scene copies and every varying record
+  std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
+  double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
+    const scene::WorkerCounts before = w.counts();
     const auto desc = w.describe(f, steps, x);
     sink += desc ? desc->digest.bytes[0] : 0;
+    if (f == first) {
+      first_ms = ms(t);
+      continue;
+    }
+    const scene::WorkerCounts after = w.counts();
+    overlay_ns += after.overlay_ns - before.overlay_ns;
+    hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
+    if (desc) {
+      overlay_steps += desc->overlay.size();
+      for (const auto& step : desc->overlay) draws += step->draws.size();
+    }
   }
   const double n1_ms = ms(t);
+  {
+    // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
+    // list, as the walk pushes them.
+    ir::Diagnostics x;
+    const auto desc = w.describe(last - 1, steps, x);
+    if (desc && !desc->overlay.empty()) {
+      const int reps = 20;
+      const auto t0 = Clock::now();
+      for (int r = 0; r < reps; ++r)
+        for (const auto& step : desc->overlay) {
+          std::vector<const scene::Draw2*> list;
+          for (const scene::Draw2* d : step->draws) list.push_back(d);
+          sink += list.size();
+        }
+      list_ns = ms(t0) * 1e6 / (reps * double(desc->overlay.size()));
+    }
+  }
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
-      "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f}, \"n1_per_frame\": {\"steps_run\": %.1f, "
-      "\"records_made\": %.1f}, \"n1_scene_copies\": %llu, \"sink\": %llu}\n",
-      a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames,
+      "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
+      "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f}, \"n1_scene_copies\": %llu, "
+      "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
+      "\"walk\": %.4f, \"draws\": %.0f}, \"sink\": %llu}\n",
+      a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
+      frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0,
       double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
-      static_cast<unsigned long long>(w.counts().scene_copies), static_cast<unsigned long long>(sink % 7));
+      static_cast<unsigned long long>(w.counts().scene_copies), w.state_bytes(),
+      overlay_steps ? overlay_ns * 1e-6 / double(overlay_steps) : 0.0,
+      overlay_steps ? hash_ns * 1e-6 / double(overlay_steps) : 0.0, list_ns * 1e-6,
+      overlay_steps ? (double(overlay_ns - hash_ns) - list_ns * double(overlay_steps)) * 1e-6 / double(overlay_steps) : 0.0,
+      overlay_steps ? double(draws) / double(overlay_steps) : 0.0, static_cast<unsigned long long>(sink % 7));
   return 0;
 }
 

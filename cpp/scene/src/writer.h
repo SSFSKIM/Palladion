@@ -129,6 +129,7 @@ class Writer {
   // The resident realizations (D7, D8): read from the frame's generation, made at first use.
   const NodeRecords& resident_records(std::uint32_t i);
   const ResidentOverlay& resident_overlay();
+  const RunRecords& resident_run(std::uint32_t run);
   const ConstantGeometry& constant_geometry(const EvaluatedNode& n, std::uint32_t i);
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);

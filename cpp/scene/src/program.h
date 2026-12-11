@@ -118,6 +118,14 @@ struct ResidentOverlay {
   bool finite = true;
 };
 
+/// A run of resident nodes the static paint walk always draws together (OpenedScene::Impl::walk):
+/// their records' draws in paint order, realized when a frame first reaches the run.
+struct RunRecords {
+  std::vector<const Draw2*> draws;  // into the generation's NodeRecords
+  std::vector<std::uint32_t> unresolved;
+  bool finite = true;
+};
+
 /// The drawn geometry of a node whose geometry never varies (a constant inline path): narrowed
 /// once for every worker.
 struct ConstantGeometry {
@@ -155,10 +163,12 @@ class Slot {
 /// frame, and the frame's description holds it, so emptying never frees what a held description
 /// references (B13).
 struct Resident {
-  explicit Resident(std::size_t nodes)
-      : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), count(nodes) {}
+  Resident(std::size_t nodes, std::size_t runs)
+      : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]),
+        runs(new Slot<RunRecords>[runs]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
+  std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
@@ -194,6 +204,20 @@ struct OpenedScene::Impl {
     std::uint32_t node = 0, end = 0;
   };
   std::vector<Painted> paint_list;
+  /// The static paint walk, made once from `paint_list` where visibility is constant (a node whose
+  /// paint step never varies keeps the resident scene's): a frame reads the scene only for a node
+  /// whose visibility can vary, and appends a run of resident nodes drawn together as one list.
+  struct Walk {
+    enum class Kind : std::uint8_t {
+      Run,    // `index`: a run of `runs`
+      Node,   // `index`: a node always visible here (a varying Screen 2D node)
+      Check,  // `index`: a node whose visibility varies: hidden, the walk goes on at `end`
+    } kind = Kind::Run;
+    std::uint32_t index = 0, end = 0;
+  };
+  std::vector<Walk> walk;
+  std::vector<std::uint32_t> run_nodes;   // the runs' resident Screen 2D nodes, run after run
+  std::vector<std::uint32_t> run_starts;  // run r is run_nodes[run_starts[r], run_starts[r + 1])
 
   /// Per node: its overlay records are resident (none of its steps can ever vary, and nothing
   /// else its records read can: a lattice's view group), realized at first use.

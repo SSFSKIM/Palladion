@@ -155,6 +155,8 @@ struct WorkerCounts {
   std::uint64_t records_made = 0;  // Draw2 records written for nodes that can vary
   std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
+  std::uint64_t overlay_ns = 0;       // steady-clock time making overlay steps (walk, list and hash), untimed figures
+  std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts lattice;   // a lattice's lines for a view

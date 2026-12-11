@@ -15,6 +15,7 @@
 #include "writer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -324,6 +325,23 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   return realize(slot, std::move(made), count, paths);
 }
 
+const RunRecords& Writer::resident_run(std::uint32_t run) {
+  Slot<RunRecords>& slot = ctx_.resident->runs[run];
+  if (const RunRecords* r = slot.get()) {
+    ++ctx_.counts->resident_reads;
+    return *r;
+  }
+  auto made = std::make_unique<RunRecords>();
+  for (std::uint32_t at = o_.run_starts[run]; at < o_.run_starts[run + 1]; ++at) {
+    const std::uint32_t i = o_.run_nodes[at];
+    const NodeRecords& r = resident_records(i);
+    if (r.unresolved) made->unresolved.push_back(i);
+    made->finite = made->finite && r.finite;
+    for (const Draw2& d : r.draws) made->draws.push_back(&d);
+  }
+  return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
+}
+
 const ResidentOverlay& Writer::resident_overlay() {
   Slot<ResidentOverlay>& slot = ctx_.resident->overlay;
   if (const ResidentOverlay* r = slot.get()) {
@@ -489,6 +507,7 @@ eval::Mat4 Writer::to_view_group(EvaluatedScene& sc, std::uint32_t i) {
 }
 
 std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
+  const auto t0 = std::chrono::steady_clock::now();
   EvaluatedScene& sc = *scenes_[k];
   Kept& kept = *ctx_.kept[k];
   std::vector<const Draw2*> list;
@@ -533,21 +552,36 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
   };
   if (o_.order_static) {
-    const auto& order = o_.paint_list;
-    for (std::size_t x = 0; x < order.size();) {
-      const std::uint32_t i = order[x].node;
-      if (!node(sc, i).visible) {
-        x = order[x].end;
+    // The static walk: a run of resident nodes appended whole; the scene read only where
+    // visibility can vary.
+    using W = OpenedScene::Impl::Walk::Kind;
+    const auto& walk = o_.walk;
+    for (std::size_t w = 0; w < walk.size();) {
+      const auto& item = walk[w];
+      if (item.kind == W::Run) {
+        const RunRecords& r = resident_run(item.index);
+        for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
+        finite_ = finite_ && r.finite;
+        list.insert(list.end(), r.draws.begin(), r.draws.end());
+        resident = true;
+      } else if (item.kind == W::Check && !node(sc, item.index).visible) {
+        w = item.end;
         continue;
+      } else {
+        emit(item.index);
       }
-      emit(i);
-      ++x;
+      ++w;
     }
   } else {
     paint(sc, e_.roots, emit);
   }
   if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
-  return make_overlay_step(std::move(list), std::move(blocks));
+  const auto t1 = std::chrono::steady_clock::now();
+  auto out = make_overlay_step(std::move(list), std::move(blocks));
+  const auto t2 = std::chrono::steady_clock::now();
+  ctx_.counts->overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
+  ctx_.counts->overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
+  return out;
 }
 
 std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
