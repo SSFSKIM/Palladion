@@ -1,0 +1,16 @@
+# L4 timed window, 1080p. Common args (from l4.sh): --input math-manim-1080p.yuv --size 1920x1080 --frames 480 --loops 12
+hevc-p1-s1        --codec hevc --sessions 1
+hevc-p1-s2        --codec hevc --sessions 2
+hevc-p1-s1-split2 --codec hevc --sessions 1 --split 2
+hevc-p4-s2        --codec hevc --sessions 2 --preset p4
+hevc-p7-s2        --codec hevc --sessions 2 --preset p7 --loops 4
+hevc-uhq-p4-s2    --codec hevc --sessions 2 --tuning uhq --preset p4 --bframes preset --lookahead preset --aq preset --taq preset --multipass preset --loops 4
+av1-p1-s2         --codec av1 --sessions 2
+av1-p4-s2         --codec av1 --sessions 2 --preset p4
+av1-p7-s2         --codec av1 --sessions 2 --preset p7 --loops 4
+h264-p1-s2        --codec h264 --sessions 2
+hevc-p1-s2-illus  --codec hevc --sessions 2 --input ~/.local/share/palladion-encodeceiling/src/raw/illus-1080p.yuv --frames 118 --loops 48
+hevc-p1-s2-3d     --codec hevc --sessions 2 --input ~/.local/share/palladion-encodeceiling/src/raw/3d-1080p.yuv
+hevc-p1-s1-same   --codec hevc --sessions 1 --frames 1 --clip 600 --loops 10
+hevc-p1-s2-fsdist --codec hevc --sessions 2 --refs 1 --input ~/.local/share/palladion-encodeceiling/src/raw/fs-distinct-1080p.yuv --frames 343 --loops 16
+hevc-p1-s2-ref1   --codec hevc --sessions 2 --refs 1

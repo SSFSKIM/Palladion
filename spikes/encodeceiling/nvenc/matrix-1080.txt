@@ -1,0 +1,54 @@
+# nvceil timed matrix, 1080p. One run per line: <label> <nvceil args>; the source, --loops and --token come after
+# "--" on matrix.sh's command line. Defaults: P1, hq tuning, constqp (22 hevc/h264, 96 av1), I/P only, chunk 120,
+# EOS between chunks, auto split. --tf is left out: it hangs or crashes at a session's third chunk (driver 615.71).
+# Sessions (2 engines on the L4)
+hevc-p1-s1   --codec hevc --sessions 1
+hevc-p1-s2   --codec hevc --sessions 2
+hevc-p1-s3   --codec hevc --sessions 3
+hevc-p1-s4   --codec hevc --sessions 4
+av1-p1-s1    --codec av1 --sessions 1
+av1-p1-s2    --codec av1 --sessions 2
+av1-p1-s4    --codec av1 --sessions 4
+h264-p1-s1   --codec h264 --sessions 1
+h264-p1-s2   --codec h264 --sessions 2
+h264-p1-s4   --codec h264 --sessions 4
+# Split-frame encoding inside one session (forced at 1080p), against two sessions
+hevc-p1-s1-split2   --codec hevc --sessions 1 --split 2
+hevc-p1-s1-splitoff --codec hevc --sessions 1 --split off
+hevc-p1-s2-split2   --codec hevc --sessions 2 --split 2
+av1-p1-s1-split2    --codec av1 --sessions 1 --split 2
+# Presets with both engines busy
+hevc-p2-s2   --codec hevc --sessions 2 --preset p2
+hevc-p3-s2   --codec hevc --sessions 2 --preset p3
+hevc-p4-s2   --codec hevc --sessions 2 --preset p4
+hevc-p5-s2   --codec hevc --sessions 2 --preset p5
+hevc-p6-s2   --codec hevc --sessions 2 --preset p6
+hevc-p7-s2   --codec hevc --sessions 2 --preset p7
+av1-p4-s2    --codec av1 --sessions 2 --preset p4
+av1-p7-s2    --codec av1 --sessions 2 --preset p7
+# Tunings (uhq needs its preset's B-frames and lookahead: the driver refuses it with them off)
+hevc-p1-ll-s2      --codec hevc --sessions 2 --tuning ll
+hevc-p1-ull-s2     --codec hevc --sessions 2 --tuning ull
+hevc-uhq-p4-s2     --codec hevc --sessions 2 --tuning uhq --preset p4 --bframes preset --lookahead preset --aq preset --taq preset --multipass preset
+av1-uhq-p4-s2      --codec av1 --sessions 2 --tuning uhq --preset p4 --bframes preset --lookahead preset --aq preset --taq preset --multipass preset
+# B-frames, lookahead, AQ, multipass, rate control (P1, two sessions)
+hevc-p1-s2-bf3       --codec hevc --sessions 2 --bframes 3
+hevc-p1-s2-bf3-la16  --codec hevc --sessions 2 --bframes 3 --lookahead 16
+hevc-p1-s2-aq        --codec hevc --sessions 2 --aq on
+hevc-p1-s2-la16-taq  --codec hevc --sessions 2 --lookahead 16 --taq on
+hevc-p1-s2-mpqres    --codec hevc --sessions 2 --multipass qres
+hevc-p1-s2-mpfull    --codec hevc --sessions 2 --multipass full
+hevc-p1-s2-vbrcq24   --codec hevc --sessions 2 --rc vbr --cq 24
+av1-p1-s2-bf3        --codec av1 --sessions 2 --bframes 3
+# Chunk length and the chunk boundary
+hevc-p1-s2-c30     --codec hevc --sessions 2 --chunk 30
+hevc-p1-s2-c60     --codec hevc --sessions 2 --chunk 60
+hevc-p1-s2-c240    --codec hevc --sessions 2 --chunk 240
+hevc-p1-s2-c600    --codec hevc --sessions 2 --chunk 600
+hevc-p1-s2-reset   --codec hevc --sessions 2 --boundary reset
+# Input ring: each picture copied into one of R encoder input buffers first (the renderer-resolve shape)
+hevc-p1-s2-ring8      --codec hevc --sessions 2 --input-ring 8
+hevc-p1-s2-ring8-scr  --codec hevc --sessions 2 --input-ring 8 --ring-order scrambled
+# One frame repeated (compare with production's encode job re-sending one frame); --clip = pictures per pass
+hevc-p1-s1-same    --codec hevc --sessions 1 --frames 1 --clip 600
+hevc-p1-s2-same    --codec hevc --sessions 2 --frames 1 --clip 600

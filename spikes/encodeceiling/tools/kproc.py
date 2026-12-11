@@ -31,6 +31,7 @@ def main():
     ap.add_argument("--frames", help="first-last (inclusive); default all")
     ap.add_argument("--repeat-frame", type=int)
     ap.add_argument("--count", type=int, default=600, help="pictures per run with --repeat-frame")
+    ap.add_argument("--times", type=int, default=1, help="repeat the frame range this many times (runs long enough to time)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--pin", action="store_true")
     ap.add_argument("--tag", action="append", default=[])
@@ -42,7 +43,7 @@ def main():
         frames = [a.repeat_frame] * a.count
     else:
         f0, f1 = map(int, a.frames.split("-"))
-        frames = list(range(f0, f1 + 1))
+        frames = list(range(f0, f1 + 1)) * a.times
     for k in map(int, a.k.split(",")):
         shares = [frames[i * len(frames) // k:(i + 1) * len(frames) // k] for i in range(k)]
         rts, envs = [], []

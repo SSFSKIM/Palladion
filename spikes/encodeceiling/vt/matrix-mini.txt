@@ -1,0 +1,100 @@
+# The mini's timed VideoToolbox window (matrix.py format; see the head of matrix.py). About 70 rows, each at least
+# 6 s of timed frames (--duration 6) after a one-clip warm-up; about 16-18 min of a 25-min window.
+# Sources: raw I420 clips of the spike (src/raw/<content>-<size>.yuv). Resident-set memory on the 16 GB mini:
+# HEVC/H.264 4K use 120 frames (1.5 GB of '420v'), ProRes 4K 60 frames (x422, 2 GB) and 4444 40 frames (x444, 2 GB).
+# HEVC/H.264 rows are at production's settings (Quality 0.8, Main/High, no reordering, key frame every 120) plus the
+# named switches; ProRes refuses every rate/quality key (its profile is the codec), so its rows set none.
+set D=~/.local/share/palladion-encodeceiling
+set R=$D/src/raw
+set T=--duration 6
+set M1=--src $R/math-manim-1080p.yuv --size 1920x1080 --frames 240 $T
+set M4=--src $R/math-manim-2160p.yuv --size 3840x2160 --frames 120 $T
+set P4=--src $R/math-manim-2160p.yuv --size 3840x2160 --frames 60 $T
+set Q4=--src $R/math-manim-2160p.yuv --size 3840x2160 --frames 40 $T
+set SPEED=--speed 1
+set RT=--realtime 1
+set BOTH=--speed 1 --realtime 1
+set S2=--sessions 2 --chunk 60
+
+
+# --- HEVC and H.264 on the owner's Manim content: default / speed / realtime / both, 1 and 2 sessions, 1080p and 4K.
+hevc-1080-default-s1: $M1 --codec hevc
+hevc-1080-default-s2: $M1 --codec hevc $S2
+hevc-1080-speed-s1: $M1 --codec hevc $SPEED
+hevc-1080-speed-s2: $M1 --codec hevc $SPEED $S2
+hevc-1080-rt-s1: $M1 --codec hevc $RT
+hevc-1080-rt-s2: $M1 --codec hevc $RT $S2
+hevc-1080-speed+rt-s1: $M1 --codec hevc $BOTH
+hevc-1080-speed+rt-s2: $M1 --codec hevc $BOTH $S2
+hevc-2160-default-s1: $M4 --codec hevc
+hevc-2160-default-s2: $M4 --codec hevc $S2
+hevc-2160-speed-s1: $M4 --codec hevc $SPEED
+hevc-2160-speed-s2: $M4 --codec hevc $SPEED $S2
+hevc-2160-rt-s1: $M4 --codec hevc $RT
+hevc-2160-rt-s2: $M4 --codec hevc $RT $S2
+hevc-2160-speed+rt-s1: $M4 --codec hevc $BOTH
+hevc-2160-speed+rt-s2: $M4 --codec hevc $BOTH $S2
+h264-1080-default-s1: $M1 --codec h264
+h264-1080-default-s2: $M1 --codec h264 $S2
+h264-1080-speed-s1: $M1 --codec h264 $SPEED
+h264-1080-speed-s2: $M1 --codec h264 $SPEED $S2
+h264-1080-rt-s1: $M1 --codec h264 $RT
+h264-1080-rt-s2: $M1 --codec h264 $RT $S2
+h264-1080-speed+rt-s1: $M1 --codec h264 $BOTH
+h264-1080-speed+rt-s2: $M1 --codec h264 $BOTH $S2
+h264-2160-default-s1: $M4 --codec h264
+h264-2160-default-s2: $M4 --codec h264 $S2
+h264-2160-speed-s1: $M4 --codec h264 $SPEED
+h264-2160-speed-s2: $M4 --codec h264 $SPEED $S2
+h264-2160-rt-s1: $M4 --codec h264 $RT
+h264-2160-rt-s2: $M4 --codec h264 $RT $S2
+h264-2160-speed+rt-s1: $M4 --codec h264 $BOTH
+h264-2160-speed+rt-s2: $M4 --codec h264 $BOTH $S2
+
+# --- Content: HEVC default and speed+rt, one session, on the other four clips.
+hevc-1080-default-s1-illus: --src $R/illus-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc
+hevc-1080-speed+rt-s1-illus: --src $R/illus-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc $BOTH
+hevc-2160-default-s1-illus: --src $R/illus-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc
+hevc-2160-speed+rt-s1-illus: --src $R/illus-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc $BOTH
+hevc-1080-default-s1-math-engine: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc
+hevc-1080-speed+rt-s1-math-engine: --src $R/math-engine-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc $BOTH
+hevc-2160-default-s1-math-engine: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc
+hevc-2160-speed+rt-s1-math-engine: --src $R/math-engine-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc $BOTH
+hevc-1080-default-s1-3d: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc
+hevc-1080-speed+rt-s1-3d: --src $R/3d-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc $BOTH
+hevc-2160-default-s1-3d: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc
+hevc-2160-speed+rt-s1-3d: --src $R/3d-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc $BOTH
+hevc-1080-default-s1-fs-distinct: --src $R/fs-distinct-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc
+hevc-1080-speed+rt-s1-fs-distinct: --src $R/fs-distinct-1080p.yuv --size 1920x1080 --frames 240 $T --codec hevc $BOTH
+hevc-2160-default-s1-fs-distinct: --src $R/fs-distinct-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc
+hevc-2160-speed+rt-s1-fs-distinct: --src $R/fs-distinct-2160p.yuv --size 3840x2160 --frames 120 $T --codec hevc $BOTH
+
+# --- ProRes at 4K on the ProRes block: each profile, 1 and 2 sessions; then written to disk (fps_written, write_lag_ms).
+prores422proxy-2160-s1: $P4 --codec prores422proxy
+prores422proxy-2160-s2: $P4 --codec prores422proxy $S2
+prores422lt-2160-s1: $P4 --codec prores422lt
+prores422lt-2160-s2: $P4 --codec prores422lt $S2
+prores422-2160-s1: $P4 --codec prores422
+prores422-2160-s2: $P4 --codec prores422 $S2
+prores422hq-2160-s1: $P4 --codec prores422hq
+prores422hq-2160-s2: $P4 --codec prores422hq $S2
+prores4444-2160-s1: $Q4 --codec prores4444
+prores4444-2160-s2: $Q4 --codec prores4444 $S2
+prores422hq-2160-s1-422v: $P4 --codec prores422hq --input 422v
+prores422hq-2160-s1-write: $P4 --codec prores422hq --out $D/out/mini-w-hq --write all
+prores422hq-2160-s2-write: $P4 --codec prores422hq --sessions 2 --chunk 30 --out $D/out/mini-w-hq2 --write all --writers 2
+prores4444-2160-s1-write: $Q4 --codec prores4444 --out $D/out/mini-w-4444 --write all
+hevc-2160-default-s1-write: $M4 --codec hevc --out $D/out/mini-w-hevc --write all
+prores422hq-1080-s1: $M1 --codec prores422hq
+prores4444-1080-s1: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 120 $T --codec prores4444
+
+# --- The same frame in every picture (production's encode job re-sending one frame), as one stream.
+hevc-1080-sameframe: --src $R/math-manim-1080p.yuv --size 1920x1080 --frames 1 --clip 120 $T --codec hevc
+hevc-2160-sameframe: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 1 --clip 120 $T --codec hevc
+prores422hq-2160-sameframe: --src $R/math-manim-2160p.yuv --size 3840x2160 --frames 1 --clip 60 $T --codec prores422hq
+
+# --- HEVC and ProRes concurrently (two processes, timed loops started together).
+par-1080-hevc+prores422hq: $M1 --codec hevc ;; $M1 --codec prores422hq
+par-2160-hevc+prores422hq: $M4 --codec hevc ;; $P4 --codec prores422hq
+par-2160-hevcspeedrt+prores422hq: $M4 --codec hevc $BOTH ;; $P4 --codec prores422hq
+par-1080-hevc+h264: $M1 --codec hevc ;; $M1 --codec h264

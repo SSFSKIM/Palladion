@@ -1,0 +1,17 @@
+# L4 timed window, 4K. Common args (from l4.sh): --input math-manim-2160p.yuv --size 3840x2160 --frames 240 --loops 12
+hevc-p1-s1          --codec hevc --sessions 1
+hevc-p1-s1-splitoff --codec hevc --sessions 1 --split off
+hevc-p1-s2-splitoff --codec hevc --sessions 2 --split off
+hevc-p1-s2          --codec hevc --sessions 2
+hevc-p4-s1          --codec hevc --sessions 1 --preset p4
+hevc-p4-s2-splitoff --codec hevc --sessions 2 --preset p4 --split off
+hevc-p7-s2          --codec hevc --sessions 2 --preset p7 --loops 3
+hevc-uhq-p4-s2      --codec hevc --sessions 2 --tuning uhq --preset p4 --bframes preset --lookahead preset --aq preset --taq preset --multipass preset --loops 3
+av1-p1-s1           --codec av1 --sessions 1
+av1-p4-s2           --codec av1 --sessions 2 --preset p4
+av1-p7-s2           --codec av1 --sessions 2 --preset p7 --loops 3
+h264-p1-s2          --codec h264 --sessions 2
+hevc-p1-s1-illus    --codec hevc --sessions 1 --input ~/.local/share/palladion-encodeceiling/src/raw/illus-2160p.yuv --frames 118 --loops 24
+hevc-p1-s1-same     --codec hevc --sessions 1 --frames 1 --clip 600 --loops 5
+hevc-p1-s1-fsdist --codec hevc --sessions 1 --refs 1 --input ~/.local/share/palladion-encodeceiling/src/raw/fs-distinct-2160p.yuv --frames 343 --loops 8
+hevc-p1-s1-ref1     --codec hevc --sessions 1 --refs 1

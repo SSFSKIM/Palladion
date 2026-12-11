@@ -5,6 +5,7 @@ sRGB-encoded values, limited range, 2x2 box-averaged chroma (centre sited), roun
 
     rgb2i420.py --out clip.yuv --size 3840x2160 f_0000.png f_0001.png ...
     ffmpeg ... -f rawvideo -pix_fmt rgb24 - | rgb2i420.py --out clip.yuv --size 3840x2160 --stdin
+    --keep FILE  keep only the frame indices listed (comma-separated) in FILE
     --pingpong   append the frames again in reverse, without repeating the ends (a seamless loop)
 """
 import argparse, sys
@@ -35,6 +36,7 @@ def main():
     ap.add_argument("--size", required=True)
     ap.add_argument("--stdin", action="store_true")
     ap.add_argument("--pingpong", action="store_true")
+    ap.add_argument("--keep", help="file of comma-separated frame indices to keep (others are skipped)")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     w, h = map(int, a.size.split("x"))
@@ -55,8 +57,11 @@ def main():
                 assert im.shape[:2] == (h, w), (f, im.shape)
                 yield im
 
+    keep = set(map(int, open(a.keep).read().split(","))) if a.keep else None
     with open(a.out, "wb") as o:
-        for rgb in frames():
+        for i, rgb in enumerate(frames()):
+            if keep is not None and i not in keep:
+                continue
             p = b"".join(x.tobytes() for x in convert(rgb))
             o.write(p)
             if a.pingpong:

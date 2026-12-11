@@ -1,0 +1,25 @@
+# The surface-ring probe (matrix.py format; untimed, so run with --no-lock on any Mac): per codec, how deep the ring of
+# outstanding pool surfaces can be made (--depth), what the pool grows to and costs, whether the encoder lets go of
+# surfaces in submission order, and whether surfaces used in an order other than the pool's are encoded correctly.
+# Read per row: surfaces.{pool_surfaces,pool_mb,max_in_flight,released_out_of_order,released_before_output,
+# release_after_output_ms}, max_outstanding, flushes, encode_call_ms, verify.pass.
+set D=~/.local/share/palladion-encodeceiling
+set S=$D/src/testsrc2-1920x1080-120.yuv
+testsrc $D/src/testsrc2-1920x1080-120.yuv 1920x1080 120
+set P=--src $S --size 1920x1080 --surfaces pool --loops 1 --verify --min-psnr 25
+ring-hevc-d16: $P --codec hevc --depth 16 --out $D/out/ring-hevc-d16
+ring-hevc-d32: $P --codec hevc --depth 32 --out $D/out/ring-hevc-d32
+ring-hevc-d64: $P --codec hevc --depth 64 --out $D/out/ring-hevc-d64
+ring-hevc-d128: $P --codec hevc --depth 128 --clip 240 --out $D/out/ring-hevc-d128
+ring-hevc-reorder-d64: $P --codec hevc --reorder 1 --depth 64 --out $D/out/ring-hevc-reorder-d64
+ring-hevc-shuffle8: $P --codec hevc --depth 16 --shuffle 8 --out $D/out/ring-hevc-shuffle8
+ring-hevc-shuffle32: $P --codec hevc --depth 64 --shuffle 32 --out $D/out/ring-hevc-shuffle32
+ring-h264-d16: $P --codec h264 --depth 16 --out $D/out/ring-h264-d16
+ring-h264-d64: $P --codec h264 --depth 64 --out $D/out/ring-h264-d64
+ring-h264-d128: $P --codec h264 --depth 128 --clip 240 --out $D/out/ring-h264-d128
+ring-h264-shuffle32: $P --codec h264 --depth 64 --shuffle 32 --out $D/out/ring-h264-shuffle32
+ring-prores422hq-d16: $P --codec prores422hq --depth 16 --out $D/out/ring-prores422hq-d16
+ring-prores422hq-d64: $P --codec prores422hq --depth 64 --out $D/out/ring-prores422hq-d64
+ring-prores422hq-d128: $P --codec prores422hq --depth 128 --clip 240 --out $D/out/ring-prores422hq-d128
+ring-prores422hq-shuffle32: $P --codec prores422hq --depth 64 --shuffle 32 --out $D/out/ring-prores422hq-shuffle32
+ring-prores4444-d64: $P --codec prores4444 --depth 64 --out $D/out/ring-prores4444-d64

@@ -11,7 +11,7 @@ tmp=$(mktemp "${TMPDIR:-/tmp}/encceil-clip-XXXXXXXX")
 vf="select='between(n\,$first\,$((first+count-1)))'"
 [ -n "$sel" ] && vf="select='$sel'"
 "$FF" -v error -i "$in" -vf "$vf" -fps_mode passthrough -f rawvideo -pix_fmt rgb24 - |
-  python3 "$here/rgb2i420.py" --stdin --size "$size" --out "$tmp" ${pp:+--pingpong}
+  python3 "$here/rgb2i420.py" --stdin --size "$size" --out "$tmp" ${pp:+--pingpong} ${KEEP:+--keep "$KEEP"}
 "$FF" -v error -f rawvideo -pix_fmt yuv420p -s "$size" -r 60 -i "$tmp" -c:v ffv1 -level 3 -threads 8 -slices 16 \
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -y "$out"
 echo "$out: $(( $(stat -f %z "$tmp" 2>/dev/null || stat -c %s "$tmp") / ($(echo $size | tr x '*') * 3 / 2) )) frames"
