@@ -122,6 +122,7 @@ and `emit`.
 
 from __future__ import annotations
 
+import copy
 import functools
 import inspect
 import itertools
@@ -546,11 +547,18 @@ def _logged_class(cls):
                 if not _internal(f.f_code.co_filename):
                     fam = object.__getattribute__(self, "__dict__").get("_vs")
                     if isinstance(fam, _Family):
-                        fam.log.append((self, name, (f.f_code.co_filename, f.f_lineno)))
+                        fam.log.append((self, name, (f.f_code.co_filename, f.f_lineno), fam.current))
             return val
 
+        def __setattr__(self, name, value):
+            f = sys._getframe(1)
+            fam = object.__getattribute__(self, "__dict__").get("_vs")
+            if not _internal(f.f_code.co_filename) and isinstance(fam, _Family) and fam.capture is not None:
+                fam.capture.view_attribute(self, name, fam)
+            super(got, self).__setattr__(name, value)
+
         got = _LOGGED[cls] = type(cls.__name__, (cls,), {"__getattribute__": __getattribute__,
-                                                         "__module__": cls.__module__})
+                                                         "__setattr__": __setattr__, "__module__": cls.__module__})
     return got
 
 
@@ -562,10 +570,17 @@ def _family_views():
 
         def __init__(self):
             super().__init__(captured=False, builder=_Chain())
-            self.log: list = []  # (view, method, (file, line)) the author's code reached
+            self.log: list = []  # (view, method, (file, line), the updater) the author's code reached
+            self.current = None  # the updater running
+            self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
+            self.forks = False  # a play copies the object: what is kept on these views is the play's clone's
 
         def _make(self, real):
             v = super()._make(real)
+            if self.capture is not None:  # a number kept on the handle, as the trace runs again on its read
+                for place, got in self.capture.inject.items():
+                    if place[0] == "hattr" and place[1] == id(real):
+                        v.__dict__[place[2]] = got
             v.__class__ = _logged_class(type(v))
             return v
 
@@ -595,6 +610,7 @@ class Write:
     lines: list = field(default_factory=list)  # (file, line) of the calls that wrote it
     fn: object = None  # the step itself, where no view's change gives it (a value kept in Python)
     growing: tuple = ()  # per component: whether its step reads its own previous value (`_growing`)
+    origin: object = None  # the updater whose write it is, among those traced together
 
     def step(self, s):
         if self.fn is not None:
@@ -612,8 +628,8 @@ class Trace:
     """What one call of a handle's updaters writes (`trace`)."""
 
     writes: dict  # (id(node), prop) -> Write
-    both: list  # (node, prop, argument's lines, captured lines): one property written both ways
-    log: list  # (path, method, (file, line)) of every call the author's code made on a view
+    both: list  # (node, prop, argument's lines, captured lines, the updater): one property written both ways
+    log: list  # (path, method, (file, line), the updater) of every call the author's code made on a view
 
 
 def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
@@ -623,33 +639,45 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
     are apart, as Manim's copies are from the object (`m is d` is False), and each write
     is told by its path; without, they are one object, as outside a play.
 
-    State the call keeps in Python, a number in a closure, a global, a container's item or
-    an author's object's attribute that it advances, is state outside the mobject (AD13's
-    case 2): `state(place, label, value)` gives the expression that stands for it at the
-    previous frame (a read of a value the emitter steps), and the trace is run again on
-    those reads; the number the call leaves there is that value's step (a `Write` on the
-    node `state` read). Refused here: other state kept in Python (a list grown, an array
-    changed), or any where `state` is None; an edit of a handle the call reaches by a
-    path the trace does not rebind."""
+    State the call keeps in Python, a number in a closure, a global, a container's item (a
+    library's `dict`, `list` or `set` subclass whose copy keeps its type included), an
+    attribute of an author's object, a `SimpleNamespace` or a handle (`m.t`, `self.t`) that
+    it advances, is state outside the mobject (AD13's case 2): `state(place, label,
+    value)` gives the expression that stands for it at the previous frame (a read of a
+    value the emitter steps), and the trace is run again on those reads; the number the
+    call leaves there is that value's step (a `Write` on the node `state` read). The
+    author's objects are left as they were. Refused here: a number kept on the object or
+    on a bound `self` while a play copies the object (`split`: Manim's copy clones it and
+    drops the clone's changes at the play's end); other state kept in Python (a list
+    grown, an array changed), or any where `state` is None; an edit of a handle the call
+    reaches by a path the trace does not rebind."""
     fns = list(fns) if isinstance(fns, (list, tuple)) else [fns]
     first = _run(fns, handle, dt, split, {})
     kept = first[2].kept()
     if not kept:
         return _traced(*first)
-    numbers = [(place, label, v) for place, label, v, _ in kept if _scalar(v)]
-    if state is None or len(numbers) < len(kept):
-        name = next((label for _, label, v, _ in kept if state is None or not _scalar(v)), kept[0][1])
+    forked = [k for k in kept if k[0] in first[2].forked]
+    if forked:
+        place, label, _, _, fn = forked[0]
+        owner = first[2].owners.get(place, handle)
         raise UpdaterRefused(
-            f"{_updater_name(fns[0])} keeps state in Python between frames ({', '.join(dict.fromkeys(k[1] for k in kept))}), "
+            f"{_updater_name(fn)} advances {label}, a number it keeps on {owner!r}, while a play copies {handle!r}: "
+            "Manim clones the number for the play and drops the clone's changes at its end. "
+            f"Keep {label} in a ValueTracker the updater reads through a closure.")
+    numbers = [k for k in kept if _scalar(k[2])]
+    if state is None or len(numbers) < len(kept):
+        place, name, _, _, fn = next((k for k in kept if state is None or not _scalar(k[2])), kept[0])
+        raise UpdaterRefused(
+            f"{_updater_name(fn)} keeps state in Python between frames ({', '.join(dict.fromkeys(k[1] for k in kept))}), "
             "which a step clip carries only where it is a number: each frame's step is traced once, at the compile. "
             f"Keep {name} on a ValueTracker, read with get_value() and advanced with increment_value().")
-    inject = {place: state(place, label, v) for place, label, v in numbers}
+    inject = {place: state(place, label, v) for place, label, v, _, _ in numbers}
     again = _run(fns, handle, dt, split, inject)
     out = _traced(*again)
-    for place, label, now in again[2].states(inject):
+    for place, label, now, fn in again[2].states(inject):
         node = inject[place][1]
         out.writes[(id(node), "value")] = Write(node, "value", None, None, "captured", True, [],
-                                                fn=_state_step(now, node))
+                                                fn=_state_step(now, node), growing=(True,), origin=fn)
     return out
 
 
@@ -671,21 +699,46 @@ def _state_step(now, node):
 def _run(fns, handle, dt, split, inject) -> tuple:
     arg_family = _new_family()
     cap_family = _new_family() if split else arg_family
+    cap_family.log = arg_family.log  # one log, in call order (`_parted` compares the order)
     capture = _Capture(cap_family, {k: v[0] for k, v in inject.items()})
-    before = _snapshot(handle)
+    arg_family.capture = cap_family.capture = capture
+    arg_family.forks = split
     arg = arg_family.view(handle)
     try:
         for fn in fns:
-            g = capture.value(fn, getattr(fn, "__name__", "the updater"))
+            arg_family.current = cap_family.current = capture.current = fn
+            before = _snapshot(handle)
+            g = _bound(fn, capture, arg_family, split)
             if _takes_dt(fn):
                 g(arg, dt)
             else:
                 g(arg)
+            _refuse_reached(handle, before, fn)
     except Exception as e:
         _as_written(e, fns, (arg_family, cap_family))
         raise
-    _refuse_reached(handle, before, fns[0])
     return arg_family, cap_family, capture, split
+
+
+def _bound(fn, capture, arg_family, split):
+    """The updater as the trace runs it: a bound method's `__self__` takes the first
+    parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
+    a handle as its view in the argument's family, an author's object as a stand-in whose
+    handles are views there and whose numbers a play that copies the object forks."""
+    from palladion.mobject.handle import Mobject
+
+    name = getattr(fn, "__name__", "the updater")
+    if not isinstance(fn, types.MethodType):
+        return capture.value(fn, name)
+    own = fn.__self__
+    if isinstance(own, Mobject):
+        me = arg_family.view(own)
+    elif _author_object(own) or type(own) is types.SimpleNamespace:
+        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family, split)
+        capture.made[id(own)] = (own, me)
+    else:
+        me = capture.value(own, "self")
+    return types.MethodType(capture.value(fn.__func__, name), me)
 
 
 def _as_written(e: Exception, fns, families) -> None:
@@ -702,13 +755,13 @@ def _as_written(e: Exception, fns, families) -> None:
     new = new.replace("under `.animate`", "in an updater").replace("in one `.animate` chain", "in one call")
     new = new.replace("the `.animate` chain", "the updater's call").replace("`.animate`", "an updater")
     new = new.replace("in the same chain", "in the same call").replace("in one chain", "in one call")
-    upd = _updater_name(fns[0])
     frame = next((f for f in reversed(traceback.extract_tb(e.__traceback__)) if _author_file(f.filename)), None)
     if frame is not None and not isinstance(e, _diagnostic_error()):
         site = (frame.filename, frame.lineno)
-        name = next((n for fam in {id(f): f for f in families}.values() for _, n, line in fam.log if line == site),
-                    None)
-        what = f"calls {name} at {_where(site)}" if name else f"at {_where(site)}"
+        call = next(((n, fn) for fam in {id(f): f for f in families}.values() for _, n, line, fn in fam.log
+                     if line == site), (None, None))
+        upd = _updater_name(call[1] or families[0].current or fns[0])
+        what = f"calls {call[0]} at {_where(site)}" if call[0] else f"at {_where(site)}"
         new = f"{upd} {what}: {new}"
     e.args = (new, *e.args[1:])
 
@@ -729,17 +782,19 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
     log = []
     families = ((arg_family, "argument"), (cap_family, "captured")) if split else ((arg_family, None),)
     chain = arg_family.builder
+    paths = {id(fam): path for fam, path in families}
+    log += [(paths.get(id(v.__dict__.get("_vs"))), name, line, fn) for v, name, line, fn in arg_family.log]
     for fam, path in families:
-        log += [(path, name, line) for _, name, line in fam.log]
         for v, changes in _changes_of(fam, chain):
             calls = _calls_on(fam, v)
             for ch in changes:
                 key = (id(ch.node), ch.prop)
-                w = Write(ch.node, ch.prop, v._real, ch, path, False, [line for _, line in calls])
+                w = Write(ch.node, ch.prop, v._real, ch, path, False, [line for _, line, _ in calls],
+                          origin=next((fn for *_, fn in calls if fn is not None), None))
                 w.growing = _growing(w)
                 w.incremental = any(w.growing)
                 if key in writes:
-                    both.append((ch.node, ch.prop, writes[key].lines, w.lines))
+                    both.append((ch.node, ch.prop, writes[key].lines, w.lines, w.origin or writes[key].origin))
                     continue
                 writes[key] = w
     return Trace(writes, both, log)
@@ -821,12 +876,12 @@ def _changes_of(fam, chain) -> list:
 
 
 def _calls_on(fam, v) -> list:
-    """`(method, (file, line))` of the author's calls that reach view `v`: on it, or on a
-    view whose family holds it."""
+    """`(method, (file, line), the updater)` of the author's calls that reach view `v`: on
+    it, or on a view whose family holds it."""
     out = []
-    for u, name, line in fam.log:
+    for u, name, line, fn in fam.log:
         if u is v or any(m is v for m in _view_family(u)):
-            out.append((name, line))
+            out.append((name, line, fn))
     return out
 
 
@@ -859,9 +914,9 @@ def _refuse_reached(handle, before: dict, fn) -> None:
         if changed:
             raise UpdaterRefused(
                 f"{_updater_name(fn)} changes {_node_name(n)}'s {changed[0]} through a name the emitter does not "
-                "follow (an attribute of a library's object, a function outside the author's code), so "
-                "the change would be made once, now, and never stepped. Pass that object to the updater through "
-                "a closure, a global or its first parameter.")
+                "follow (a library's object holding the handle, a function outside the author's code), so the "
+                "change would be made once, now, and never stepped. Give the updater the handle of "
+                f"{_node_name(n)} through a closure.")
 
 
 class _Capture:
@@ -878,13 +933,32 @@ class _Capture:
         self.inject = inject or {}
         self.made: dict = {}
         self.globals: dict = {}  # id(a function's globals) -> (the copy, {name: what was put there})
-        self.places: list = []  # (place, label, original value, getter of what is there now, what was put)
+        # (place, label, original value, getter of what is there now, what was put, the updater)
+        self.places: list = _Places(self)
+        self.current = None  # the updater running, whose places these are
+        self.forked: set = set()  # places a play that copies the object clones (`trace`)
+        self.owners: dict = {}  # place -> the object it is kept on (messages)
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
         put = got if got is not None else made
         self.places.append((place, label, original, now, put))
         return put
+
+    def view_attribute(self, view, name: str, fam) -> None:
+        """An attribute the author's code sets on a view (`m.t += dt`, `self.t`): a place,
+        state like a cell's, recorded with what it held before (the handle's, or what the
+        trace put there); one a play that copies the object forks where `fam` forks."""
+        d = view.__dict__
+        real = d["_real"]
+        place = ("hattr", id(real), name)
+        if any(x[0] == place for x in self.places):
+            return
+        self.places.append((place, name, d.get(name, getattr(real, name, _GONE)), lambda: d.get(name, _GONE),
+                            d.get(name, _GONE)))
+        self.owners[place] = real
+        if fam.forks:
+            self.forked.add(place)
 
     def value(self, v, label: str):
         from palladion.mobject.handle import Mobject
@@ -901,8 +975,10 @@ class _Capture:
                                     **{k: self.value(x, label) for k, x in v.keywords.items()})
         elif isinstance(v, types.FunctionType) and _author(v):
             return self._function(v)
-        elif type(v) in (list, dict, set):
+        elif isinstance(v, (list, dict, set)) and _copyable(v):
             return self._container(v, label)
+        elif type(v) is types.SimpleNamespace:
+            out = _Stand(v, self, label)
         elif type(v) is tuple:
             return tuple(self.value(x, label) for x in v)
         elif isinstance(v, np.ndarray) and v.dtype != object:
@@ -916,8 +992,11 @@ class _Capture:
         return out
 
     def _container(self, v, label: str):
+        """A copy of the author's container, of its own type (a `defaultdict` keeps its
+        factory), holding what the trace reads in place of what it holds."""
         if isinstance(v, dict):
-            out: dict = {}
+            out = copy.copy(v)
+            out.clear()
             self.made[id(v)] = (v, out)
             for k, x in v.items():
                 out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]"),
@@ -925,11 +1004,12 @@ class _Capture:
             self.places.append((("keys", id(v)), label, tuple(v), lambda out=out: tuple(out), tuple(v)))
             return out
         if isinstance(v, set):
-            out = set(v)
+            out = copy.copy(v)
             self.made[id(v)] = (v, out)
             self.places.append((("set", id(v)), label, frozenset(v), lambda out=out: frozenset(out), frozenset(v)))
             return out
-        out = []
+        out = copy.copy(v)
+        del out[:]
         self.made[id(v)] = (v, out)
         for i, x in enumerate(v):
             out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]"),
@@ -973,26 +1053,48 @@ class _Capture:
         return out
 
     def kept(self) -> list:
-        """`(place, label, original, now)` for each place the call changed."""
+        """`(place, label, original, now, the updater)` for each place the call changed."""
         out = []
-        for place, label, original, now, put in self.places:
+        for place, label, original, now, put, fn in self.places:
             got = now()
             if place[0] == "array":
                 if not np.array_equal(got, original):
-                    out.append((place, label, original, got))
+                    out.append((place, label, original, got, fn))
             elif place[0] in ("keys", "set", "len"):
                 if got != put:
-                    out.append((place, label, original, got))
+                    out.append((place, label, original, got, fn))
             elif got is not put:
-                out.append((place, label, original, got))
+                out.append((place, label, original, got, fn))
         return out
 
     def states(self, inject: dict) -> list:
-        """`(place, label, what the call left there)` for each injected place."""
-        return [(place, label, now()) for place, label, _, now, _ in self.places if place in inject]
+        """`(place, label, what the call left there, the updater)` for each injected place."""
+        return [(place, label, now(), fn) for place, label, _, now, _, fn in self.places if place in inject]
 
 
 _GONE = object()
+
+
+class _Places(list):
+    """`_Capture.places`, each place stamped with the updater running when it was made."""
+
+    def __init__(self, capture):
+        super().__init__()
+        self.capture = capture
+
+    def append(self, item) -> None:
+        super().append((*item, self.capture.current))
+
+
+def _copyable(v) -> bool:
+    """A container the trace can copy as its own type: Python's, or a subclass whose
+    `copy.copy` keeps its type (`defaultdict`, `OrderedDict`, `Counter`)."""
+    if type(v) in (list, dict, set):
+        return True
+    try:
+        return type(copy.copy(v)) is type(v)
+    except Exception:
+        return False
 
 
 def _contents(cell):
@@ -1018,9 +1120,9 @@ class _Stand:
     what the call sets kept here (state, which `_Capture.kept` finds), its methods bound
     to this stand-in."""
 
-    def __init__(self, obj, capture: _Capture, label: str):
+    def __init__(self, obj, capture: _Capture, label: str, family=None, forked: bool = False):
         d = object.__getattribute__(self, "__dict__")
-        d.update(_obj=obj, _cap=capture, _label=label, _set={})
+        d.update(_obj=obj, _cap=capture, _label=label, _set={}, _family=family, _forked=forked)
 
     def __getattr__(self, name):
         d = object.__getattribute__(self, "__dict__")
@@ -1034,18 +1136,32 @@ class _Stand:
                 return types.MethodType(cap.value(got, name), self)
             return cap.value(getattr(obj, name), f"{d['_label']}.{name}")
         orig = obj.__dict__[name]
-        put = cap._put(("attr", id(obj), name), f"{d['_label']}.{name}", orig, cap.value(orig, f"{d['_label']}.{name}"),
-                       lambda name=name: d["_set"].get(name, _GONE))
+        fam = d["_family"]
+        from palladion.mobject.handle import Mobject
+
+        made = fam.viewed(orig) if fam is not None and isinstance(orig, Mobject) else \
+            cap.value(orig, f"{d['_label']}.{name}")
+        place = ("attr", id(obj), name)
+        put = cap._put(place, f"{d['_label']}.{name}", orig, made, lambda name=name: d["_set"].get(name, _GONE))
+        self._mine(place)
         d["_set"][name] = put
         return put
+
+    def _mine(self, place) -> None:
+        d = object.__getattribute__(self, "__dict__")
+        d["_cap"].owners[place] = d["_obj"]
+        if d["_forked"]:
+            d["_cap"].forked.add(place)
 
     def __setattr__(self, name, value):
         d = object.__getattribute__(self, "__dict__")
         if name not in d["_set"] and name in getattr(d["_obj"], "__dict__", {}):
             getattr(self, name)  # the place, recorded with what it held
         elif name not in d["_set"]:
-            d["_cap"].places.append((("attr", id(d["_obj"]), name), f"{d['_label']}.{name}", _GONE,
+            place = ("attr", id(d["_obj"]), name)
+            d["_cap"].places.append((place, f"{d['_label']}.{name}", _GONE,
                                      lambda name=name: d["_set"].get(name, _GONE), _GONE))
+            self._mine(place)
         d["_set"][name] = value
 
 
@@ -1366,7 +1482,7 @@ def emit(compiler, handles) -> None:
     for pw in planned.planned:
         w = pw.write
         gaps = _gaps(compiler, clock, pw)
-        upd = _updater_name(pw.fns[0])
+        upd = _who(w, pw.fns)
         for a, b in _between(clock, pw.start, pw.end, gaps):
             _check_writers(compiler, clock, pw.h, w, a, b, gaps, pw.live, upd)
             pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns))
@@ -1520,11 +1636,11 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     that suspend `h` there (this module's docstring), declares it to the compile and adds
     it to `out`."""
     fns = [fn for _, fn, _ in entries]
-    upd = _updater_name(fns[0])
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
         if _is_transform(it):
-            _refuse_transform(it, h, upd, entries[0][2], fns[0])
+            fn = _writer_of(fns, h, dt, state)
+            _refuse_transform(it, h, _updater_name(fn), next(e[2] for e in entries if e[1] is fn), fn)
     live = [(it, iv) for it, iv in sus if _kind(it) == "live"]
     frozen = [(it, iv) for it, iv in sus if _kind(it) == "frozen"]
     plain = trace(fns, h, dt=dt, state=state)
@@ -1533,17 +1649,18 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         t = trace(fns, h, dt=dt, split=True, state=state)
         under = live[0][0]
         if t.both:
-            node, prop, arg_lines, cap_lines = t.both[0]
+            node, prop, arg_lines, cap_lines, fn = t.both[0]
             raise UpdaterRefused(
-                f"{upd} writes {_node_name(node)}'s {prop} through its first parameter (at "
+                f"{_updater_name(fn or fns[0])} writes {_node_name(node)}'s {prop} through its first parameter (at "
                 f"{_lines(arg_lines)}) and through a captured name (at {_lines(cap_lines)}) in one call, while "
                 f"{_play(under)} at {_where(under.site)} plays on {h!r}: Manim's copies take the first "
                 f"write and the object the second. Write {prop} through the updater's first parameter in every "
                 "write.")
         parted = _parted(plain, t)
         if parted is not None:
+            parted, fn = parted
             raise UpdaterRefused(
-                f"{upd} does not do the same when its first parameter is {h!r} and when it is a copy of it, as it "
+                f"{_updater_name(fn or fns[0])} does not do the same when its first parameter is {h!r} and when it is a copy of it, as it "
                 f"is for each copy {_play(under)} at {_where(under.site)} makes while it plays on {h!r}: "
                 f"the two traces part at {parted}. Write the updater so that it does the same whether its first "
                 f"parameter is {h!r} or a copy of it.")
@@ -1554,7 +1671,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         mine = id(w.node) in family
         splits = list(frozen) + (live if w.path == "captured" and mine else [])
         across = [it for it, _ in sus if not any(it is g for g, _ in splits)] if mine else []
-        _declare_stepped(compiler, w.node, w.prop, across, upd)
+        _declare_stepped(compiler, w.node, w.prop, across, _who(w, fns))
         if mine and w.path == "argument" and not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in live:
                 _declare_live(compiler, it, w.node, w.prop)
@@ -1718,31 +1835,47 @@ def _composed(clock: _Clock, ps: list) -> list:
     return groups
 
 
+def _who(w: Write, fns: list) -> str:
+    """The updater whose write `w` is, among `fns` traced together, by name."""
+    return _updater_name(w.origin if w.origin is not None else fns[0])
+
+
+def _writer_of(fns: list, h, dt: float, state):
+    """The first of `fns` that writes `h`'s family: the updater a refusal of what steps `h`
+    names."""
+    if len(fns) == 1:
+        return fns[0]
+    family = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
+    t = trace(fns, h, dt=dt, state=state)
+    return next((w.origin for w in t.writes.values() if id(w.node) in family and w.origin is not None), fns[0])
+
+
 def _refuse_two(p: _Piece, q: _Piece) -> None:
     w = p.write
     raise UpdaterRefused(
-        f"{_updater_name(p.fns[0])} (on {p.write.handle!r}) and {_updater_name(q.fns[0])} (on {q.write.handle!r}) "
+        f"{_who(p.write, p.fns)} (on {p.write.handle!r}) and {_who(q.write, q.fns)} (on {q.write.handle!r}) "
         f"both write {_node_name(w.node)}'s {w.prop} in one frame, and the emitter composes two updaters of one "
         f"property only where they run one after the other over one span. Write {w.prop} of {_node_name(w.node)} "
         "in one updater.")
 
 
-def _parted(a: Trace, b: Trace) -> str | None:
-    """Where trace `b` (the first parameter a copy) parts from `a` (the object itself): the
-    first call that differs, else the first write that differs; None where they agree."""
-    la = [(name, line) for _, name, line in a.log]
-    lb = [(name, line) for _, name, line in b.log]
+def _parted(a: Trace, b: Trace) -> tuple | None:
+    """Where trace `b` (the first parameter a copy) parts from `a` (the object itself), and
+    the updater there: the first call that differs, else the first write that differs;
+    None where they agree."""
+    la = [(name, line, fn) for _, name, line, fn in a.log]
+    lb = [(name, line, fn) for _, name, line, fn in b.log]
     for x, y in itertools.zip_longest(la, lb):
-        if x != y:
-            name, line = x if x is not None else y
-            return f"{_where(line)} ({name})"
+        if x is None or y is None or x[:2] != y[:2]:
+            name, line, fn = x if x is not None else y
+            return f"{_where(line)} ({name})", fn
     keys = set(a.writes) | set(b.writes)
     for key in sorted(keys, key=lambda k: (k[1], k[0])):
         wa, wb = a.writes.get(key), b.writes.get(key)
         if wa is None or wb is None or _shape_of(wa) != _shape_of(wb):
             w = wa or wb
             line = (w.lines or [("<unknown>", 0)])[0]
-            return f"{_where(line)} ({_node_name(w.node)}'s {w.prop})"
+            return f"{_where(line)} ({_node_name(w.node)}'s {w.prop})", w.origin
     return None
 
 

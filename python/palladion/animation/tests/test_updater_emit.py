@@ -13,6 +13,9 @@ V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -288,6 +291,95 @@ def test_state_kept_in_python_steps_once_a_frame(emitting, steps, pld_ir, tmp_pa
     assert state == {"x": 0.0}
 
 
+def _number_on_the_handle(d):
+    d.t = 0.0
+
+    def step(m, dt):
+        m.t += 4.0 * dt
+        m.set_x(m.t)
+
+    return step
+
+
+def _number_on_a_bound_self(d):
+    class Ball(type(d)):
+        def step(self, m, dt):
+            self.t += 4.0 * dt
+            m.set_x(self.t)
+
+    d.__class__ = Ball
+    d.t = 0.0
+    return d.step
+
+
+def _number_in_a_namespace(d):
+    held = SimpleNamespace(x=0.0)
+    d.held = held
+
+    def step(m, dt):
+        held.x += 4.0 * dt
+        m.set_x(held.x)
+
+    return step
+
+
+def _number_in_a_defaultdict(d):
+    held = defaultdict(float, x=0.0)
+    d.held = held
+
+    def step(m, dt):
+        held["x"] += 4.0 * dt
+        m.set_x(held["x"])
+
+    return step
+
+
+KEPT = [_number_on_the_handle, _number_on_a_bound_self, _number_in_a_namespace, _number_in_a_defaultdict]
+
+
+@pytest.mark.parametrize("keep", KEPT, ids=lambda f: f.__name__[1:])
+def test_a_number_kept_on_the_handle_or_a_librarys_object_steps_and_is_left_as_it_was(keep, emitting, steps):
+    d = dot("d")
+    d.add_updater(keep(d))
+    before = (d.__dict__.get("t"), vars(d.held) if isinstance(d.__dict__.get("held"), SimpleNamespace) else
+              dict(d.__dict__.get("held", {})))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
+    assert len(on(steps, d.node)) == 1 and sum(s[1] == "value" for s in steps) == 1
+    after = (d.__dict__.get("t"), vars(d.held) if isinstance(d.__dict__.get("held"), SimpleNamespace) else
+             dict(d.__dict__.get("held", {})))
+    assert after == before and before[0] in (None, 0.0)
+
+
+@pytest.mark.parametrize("keep", KEPT, ids=lambda f: f.__name__[1:])
+def test_a_number_kept_on_the_handle_or_a_librarys_object_steps_once_a_frame(keep, emitting, pld_ir, tmp_path):
+    d = dot("d")
+    d.add_updater(keep(d))
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
+    for k in range(1, FPS + 1):
+        assert x(ev, "d", k) == pytest.approx(0.4 * k, abs=1e-9)
+
+
+KEPT_ON_THE_OBJECT = (r"the updater step advances t, a number it keeps on .*, while a play copies .*: Manim clones "
+                      r"the number for the play and drops the clone's changes at its end\. Keep t in a "
+                      r"ValueTracker the updater reads through a closure\.$")
+
+
+@pytest.mark.parametrize("keep", [_number_on_the_handle, _number_on_a_bound_self], ids=["handle", "bound self"])
+def test_a_number_kept_on_the_object_under_a_copying_play_is_refused_and_the_remedy_builds(keep, suspending):
+    d = dot("d")
+    s, _ = _fading(d, keep(d))
+    with pytest.raises(UpdaterRefused, match=KEPT_ON_THE_OBJECT):
+        s.to_wire()
+    d, t = dot("d"), ValueTracker(0.0)
+
+    def step(m, dt):
+        t.increment_value(4.0 * dt)
+        m.set_x(t.get_value())
+
+    d.add_updater(step)
+    scene(d, t, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+
+
 # -- under an animation on the object ---------------------------------------------------
 
 def _fading(d, f=None):
@@ -421,6 +513,35 @@ def test_a_property_written_both_ways_is_refused_and_the_remedy_builds(suspendin
     d = dot("d")
     s, _ = _fading(d, lambda m, dt: (m.shift(C.RIGHT * dt), m.shift(C.UP * dt)))
     s.to_wire()
+
+
+def test_a_refusal_names_the_updater_whose_write_it_is(suspending):
+    """Of a handle's updaters, traced together as one call, a refusal names the one that
+    wrote what it refuses."""
+    d = dot("d")
+
+    def first(m, dt):
+        m.shift(C.RIGHT * dt)
+
+    def second(m, dt):
+        d.shift(C.UP * dt)
+
+    d.add_updater(first)
+    s, _ = _fading(d, second)
+    with pytest.raises(UpdaterRefused, match=r"^the updater second writes "):
+        s.to_wire()
+    d, t, sq = dot("d"), ValueTracker(0.0), Square(0.5)
+
+    def clock(m, dt):
+        t.increment_value(dt)
+
+    def move(m, dt):
+        m.shift(C.RIGHT * dt)
+
+    d.add_updater(clock)
+    d.add_updater(move)
+    with pytest.raises(UpdaterRefused, match=r"^the updater move, attached to "):
+        scene(d, t, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
 
 
 def test_a_trace_that_parts_between_object_and_copy_is_refused_and_the_remedy_builds(suspending):

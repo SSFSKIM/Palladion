@@ -75,7 +75,7 @@ def test_a_property_written_both_ways_in_one_call_is_found():
     d = Dot()
     _scene(d)
     t = trace(lambda m, dt: (m.shift(C.RIGHT * dt), d.shift(C.UP * dt)), d, dt=DT, split=True)
-    assert [(n is d.node, p) for n, p, _, _ in t.both] == [(True, "translation")]
+    assert [(n is d.node, p) for n, p, *_ in t.both] == [(True, "translation")]
 
 
 def test_another_objects_captured_write_and_its_kind():
@@ -128,6 +128,29 @@ def test_a_bound_method_and_a_staticmethod_bind_their_first_parameter():
     assert w.path == "argument"
     w = trace(Ball.drift, b, dt=DT, split=True).writes[_key(b, "translation")]
     assert w.path == "argument"
+
+
+def test_a_bound_self_and_the_first_parameter_are_one_object_on_the_arguments_path():
+    """Manim's copy rebinds a method bound to the object to the copy: under a play that
+    copies it, `self` is the first parameter, and so is a parent's `self` reaching it."""
+    class Ball(Dot):
+        def tick(self, m, dt):
+            self.shift(C.RIGHT * dt)
+            m.shift(C.UP * dt)
+
+    class Pair(VGroup):
+        def drive(self, m, dt):
+            self[0].shift(C.RIGHT * dt)
+
+    b = Ball()
+    _scene(b)
+    t = trace(b.tick, b, dt=DT, split=True)
+    assert not t.both and t.writes[_key(b, "translation")].path == "argument"
+    d = Dot()
+    g = Pair(d)
+    _scene(g)
+    t = trace(g.drive, d, dt=DT, split=True)
+    assert t.writes[_key(d, "translation")].path == "argument"
 
 
 def test_the_step_is_the_edit_from_the_previous_frame():
