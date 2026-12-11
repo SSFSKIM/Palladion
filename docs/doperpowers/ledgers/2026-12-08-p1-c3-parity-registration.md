@@ -284,4 +284,29 @@ Counts over the owner's reference set, measured to size rulings and ports. Nothi
   - Two chains that set the same property over the same frames are refused at build by the engine's `PROPERTY_CONFLICT`, identical calls included: the amc10-u4c02 play and the two amc10-u5c07 plays, as written. Manim plays the later value.
   - Ruled: the shared target is not reproduced and gets no refusal of the SDK's own. It is a named difference of `.animate`.
 
+### `Scene.remove` by where its subject stands (skipping play)
+
+- **Record.** `rmpass.jsonl`, 82,845 lines, `43f4313493891f66e2afe83182836c50621a84c0684aade436554ade02cb080e`, written by `removes.py` through `drive.py`'s `removes` mode, 8 wide on palladion-cpu. `rm2.jsonl`, 582 lines, `2ea42d299187ba0599517d6466ee5bf01574789604d9b678d90e35affed54ba4`, is the rerun of two scenes on a macOS host. The summary is `removes_pass_summary.out`, printed over `rmpass.jsonl` with those two scenes' lines replaced by `rm2.jsonl`'s.
+- **The instrument fix.** As first run, the test of whether a member is drawn asked a `ValueTracker` for its fill opacity. That raised in two scenes, c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd `S07_Inventory.py` `S07_Inventory` and amc10-u7c01-first-fifteen `scenes.py` `S15_Recap`, and cut their records short.
+  - The committed `removes.py` counts only vector mobjects with points as drawn.
+  - The two scenes were rerun with it on a macOS host and completed with the census's play counts (24 and 27).
+  - Every other scene's record is the same under either test: the old test raised on the non-vector mobjects with points it met, and it raised only in those two scenes, so elsewhere it read vector mobjects only, which both tests treat alike.
+- **Population.** As in the list pass: 1,021 units in 333 videos, 4,983 scenes, 4 import failures, 163 scenes raised, 23 units exiting with status 1. The same 407 scenes are left out; they hold 8,212 remove subjects.
+- **Counted.** 4,576 scenes; 67,872 remove subjects in 54,267 calls, 12,071 between plays and 55,801 inside a play.
+- **Between plays,** by where the subject stands when the call is made:
+  - **An entry of the lists itself,** removed whole: 6,687 subjects in 2,906 calls; 1,303 scenes, 467 files, 256 videos.
+  - **Inside a listed entry, which the release splits:** 4,294 subjects in 253 calls; 177 scenes, 109 files, 82 videos.
+    - Counted once per call, the splits leave 194 entries on the lists in place of their holders, 191 of them drawn. The holders are mostly VGroup, MathTex, Tex, Matrix, Group and DashedLine.
+    - Examples: linalg-u4c01-determinants `scenes.py:1427` `S13_Inverse` (227 subjects); `scenes.py:1093` `S10_TwoByTwo` (182); apchem-u4c01-evidence-equations-particulate `scenes.py:1225` `S07_CompleteIonic` (127).
+  - **Off the lists, with no member of its family on them,** so there is nothing to do: 852 subjects in 167 calls; 108 scenes, 73 files, 60 videos.
+  - **Off the lists while a member of its family is on them,** so the release removes nothing: 238 subjects in 174 calls; 126 scenes, 81 files, 58 videos. By class, the six the summary prints: VGroup 195, MathTex 15, Matrix 10, Lewis 8, Axes 3, Encounter 2 (233 of the 238).
+    - Examples: linalg-u4c01-determinants `scenes.py:1427` `S13_Inverse` (7); apchem-u4c01-evidence-equations-particulate `scenes.py:762` `S04_Receipt` (6, and 6 in its `repair/` copy).
+    - **Of those, with such a member drawn** (a vector member with points whose fill or stroke opacity is above 0): 209 subjects in 149 calls; 106 scenes, 71 files, 50 videos. The examples are the same.
+  - 6,687 + 4,294 + 852 + 238 = 12,071, the between-play subjects.
+- **Inside a play,** in the removers' clean-up: 49,671 listed entries; 5,142 inside a listed entry, which the release splits; 957 off the lists with no member of their family on them (a remover cleaning up an object already gone from the lists); 31 off the lists while a member is on them. 49,671 + 5,142 + 957 + 31 = 55,801.
+- **What Palladion does, and `C3`'s ruling of 2026-12-11.** Neither change named here is on trunk at this writing.
+  - Before the timeline: trunk's `Scene.remove` takes the subject's whole family off the drawn list. `V3`'s table head makes it take off by identity at the top level, as the release does; over the 27 recorded cases that call `self.remove` before their first play, the drawn list, the pinned release and the SDK's own copy of the release's lists then agree in all 27 (7 differ on trunk).
+  - On the timeline: `V5`'s `Remove` item, as first built, takes the subject's whole family off. That differs from the release in the 238 subjects above, and on screen in the 209 with a member drawn.
+  - Ruled: where the scene-list model decides at the item, `Remove` takes off only what the lists hold, the subject itself an entry or inside a listed entry, and a subject the lists do not hold takes nothing off. Past a model stop it takes the family off, a named difference for that case alone.
+
 **Not measured.** Whether the padding copies a split puts on the list draw anything (the points inside their families). The 407 left-out scenes' list edits, waits and off-scene cases, which would need the full loop.
