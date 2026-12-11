@@ -26,6 +26,12 @@
 #include <string>
 #include <vector>
 
+#include <sys/resource.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
+
 #include "g2.h"
 #include "model.h"
 #include "palladion/perf/pdl.h"
@@ -43,6 +49,51 @@ using Clock = std::chrono::steady_clock;
 namespace {
 
 double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+// The foreign-CPU column of a timed row: every process's busy CPU time on the machine (all CPUs) and this process's
+// (every thread), sampled at the row's start and at its line; the difference per wall second is the CPU other
+// processes used meanwhile, in cores (tier0n-mixed's foreign_cores, the same sources)
+double machine_busy_s() {
+  const double tck = double(sysconf(_SC_CLK_TCK));
+#if defined(__APPLE__)
+  natural_t n = 0;
+  processor_info_array_t info = nullptr;
+  mach_msg_type_number_t cnt = 0;
+  if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &cnt) != KERN_SUCCESS) return 0;
+  double busy = 0;
+  for (natural_t i = 0; i < n; ++i) {
+    const integer_t* t = info + CPU_STATE_MAX * i;
+    busy += double(uint32_t(t[CPU_STATE_USER])) + double(uint32_t(t[CPU_STATE_SYSTEM])) +
+            double(uint32_t(t[CPU_STATE_NICE]));
+  }
+  vm_deallocate(mach_task_self(), vm_address_t(info), vm_size_t(cnt * sizeof(integer_t)));
+  return busy / tck;
+#else
+  std::ifstream f("/proc/stat");
+  std::string cpu;
+  double v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  f >> cpu >> v[0] >> v[1] >> v[2] >> v[3] >> v[4] >> v[5] >> v[6] >> v[7];  // user nice system idle iowait irq softirq steal
+  return (v[0] + v[1] + v[2] + v[5] + v[6] + v[7]) / tck;
+#endif
+}
+double self_cpu_s() {
+  rusage u{};
+  getrusage(RUSAGE_SELF, &u);
+  return double(u.ru_utime.tv_sec) + double(u.ru_stime.tv_sec) + 1e-6 * double(u.ru_utime.tv_usec + u.ru_stime.tv_usec);
+}
+struct CpuMeter {
+  Clock::time_point t0 = Clock::now();
+  double busy0 = machine_busy_s(), self0 = self_cpu_s();
+  // ,"foreign_cores":F,"self_cores":S,"ncpu":N,"row_s":W (to append inside a JSON object)
+  std::string json() const {
+    const double wall = ms_since(t0) * 1e-3, busy = machine_busy_s() - busy0, self = self_cpu_s() - self0;
+    char b[160];
+    std::snprintf(b, sizeof b, ",\"foreign_cores\":%.2f,\"self_cores\":%.2f,\"ncpu\":%ld,\"row_s\":%.2f",
+                  wall > 0 ? std::max(0.0, busy - self) / wall : 0.0, wall > 0 ? self / wall : 0.0,
+                  sysconf(_SC_NPROCESSORS_ONLN), wall);
+    return b;
+  }
+};
 
 std::vector<std::string> split(const std::string& s) {
   std::vector<std::string> v;
@@ -435,6 +486,7 @@ int cmd_time(const Args& a) {
   const int B = std::max(a.batch, 1);
   const std::array<float, 4> bg = pdl::background(file);
   for (const std::string& ss : split(a.scales)) {
+    const CpuMeter meter;
     const float scale = std::stof(ss);
     g2::GpuOptions go;
     go.bs = a.bs;
@@ -662,11 +714,11 @@ int cmd_time(const Args& a) {
     std::printf("},\"gpu_total_ms\":%.4f,\"gpu_batched_frame_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\","
                 "\"uptime_token\":\"%s\",\"warm_retries\":%d,\"warm_ms\":%.1f,\"device_bytes\":%llu,\"dispatches\":%u,"
-                "\"barriers\":%u,\"empty\":%s,\"knob\":%u,\"counts\":{%s},\"bytes_written\":{%s}}\n",
+                "\"barriers\":%u,\"empty\":%s,\"knob\":%u,\"counts\":{%s},\"bytes_written\":{%s}%s}\n",
                 median(gpu_tot), median(gpu_batched), fps, gpu.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
                 jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_ms,
                 (unsigned long long)gpu.device_bytes(), n_dispatch, n_barrier, a.empty ? "true" : "false", a.knob,
-                obj(cnt_f).c_str(), obj(bytes_f).c_str());
+                obj(cnt_f).c_str(), obj(bytes_f).c_str(), meter.json().c_str());
     std::fflush(stdout);
   }
   return 0;
@@ -692,6 +744,7 @@ int cmd_compose(const Args& a) {
   model.keep(true);
   int bad = 0;
   for (const std::string& ss : split(a.scales)) {
+    const CpuMeter meter;
     const float scale = std::stof(ss);
     g2::GpuOptions go;
     go.bs = a.bs;
@@ -799,12 +852,12 @@ int cmd_compose(const Args& a) {
     getloadavg(load, 3);
     std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
                 "\"frame\":%u,\"knob\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
-                "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
+                "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"%s}\n",
                 a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
                 jesc(workload).c_str(),
                 dls[0].width, dls[0].height, a.ref, frames[0], a.knob, median(ms),
                 median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
-                load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
+                load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), meter.json().c_str());
     std::fflush(stdout);
   }
   return bad;
@@ -830,6 +883,7 @@ int cmd_ref(const Args& a) {
   const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
   const size_t K = size_t(std::max(a.back, 1));
   for (const std::string& ss : split(a.scales)) {
+    const CpuMeter meter;
     const float scale = std::stof(ss);
     g2::GpuOptions go;
     go.bs = a.bs;
@@ -917,9 +971,9 @@ int cmd_ref(const Args& a) {
     for (size_t k = 0; k < order.size(); ++k)
       std::printf("%s\"%s\":%.4f", k ? "," : "", order[k].c_str(), median(g[order[k]]));
     std::printf("},\"gpu_total_ms\":%.4f,\"kept_ref\":%u,\"tiles\":%d,\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,"
-                "\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
+                "\"commit\":\"%s\",\"uptime_token\":\"%s\"%s}\n",
                 median(tot), c.kref, ((dn.width + 15) / 16) * ((dn.height + 15) / 16), info.backend.c_str(),
-                jesc(info.adapter).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
+                jesc(info.adapter).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), meter.json().c_str());
     std::fflush(stdout);
   }
   return bad;
