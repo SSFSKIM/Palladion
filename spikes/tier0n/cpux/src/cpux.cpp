@@ -308,7 +308,12 @@ struct Executor::Impl {
   std::vector<std::vector<Entry>> band_ents;  // per tile row: its tiles' entries, in tile then paint order
   std::vector<uint32_t> band_total;
   std::vector<TileCoverage> tiles;
-  std::vector<std::pair<uint64_t, int>> order;
+  std::vector<std::pair<uint64_t, int>> order;  // the busy tiles (an entry reaches them), heaviest first
+  // per tile row: its busy columns in column order, and their count per cost bit width (34 buckets)
+  std::vector<std::vector<uint32_t>> band_busy, band_at;
+  std::vector<uint32_t> band_hist, band_emit;
+  std::vector<uint32_t> tile_stamp, busy_prev;  // the frame a tile was last busy in; last frame's busy tiles
+  uint32_t frame_no = 0;
   std::map<std::string, double> stage, stage_extra;
   float tol_ = 0.05f;
   int W_ = 0, H_ = 0, TX_ = 0, TY_ = 0;
@@ -979,13 +984,13 @@ struct Executor::Impl {
     const double t0 = now_ms();
     const size_t NT = tiles.size();
     emit_size.resize(NT);
-    pool.run(int((NT + 255) / 256), [&](int g, int) {
-      for (size_t t = size_t(g) * 256; t < std::min(NT, size_t(g + 1) * 256); ++t) {
+    band_emit.resize(size_t(TY_) + 1);
+    // sizes of the busy tiles, summed per tile row
+    pool.run(TY_, [&](int r, int) {
+      uint32_t sum = 0;
+      for (uint32_t cc : band_busy[size_t(r)]) {
+        const size_t t = size_t(r) * size_t(TX_) + cc;
         const TileCoverage& tc = tiles[t];
-        if (tc.entries.empty()) {
-          emit_size[t] = 0;
-          continue;
-        }
         size_t ne = 0, chunks = 0;
         for (const auto& e : tc.entries) {
           if (e.solid) continue;
@@ -993,34 +998,39 @@ struct Executor::Impl {
           for (int c = 0; c < 8; ++c) chunks += ((e.covered[2 * c] | e.touched[2 * c] | e.covered[2 * c + 1] | e.touched[2 * c + 1]) != 0);
         }
         emit_size[t] = uint32_t(1 + (ne >= 2 ? 8 : 0) + tc.entries.size() + 8 * ne + 2 * chunks + tc.records.size());
+        sum += emit_size[t];
       }
-    });
-    if (k.off.size() != NT) k.off.assign(NT, 0);
-    size_t at = 1;
-    for (size_t t = 0; t < NT; ++t) {
-      k.off[t] = emit_size[t] ? uint32_t(at) : 0u;
-      at += emit_size[t];
+      band_emit[size_t(r)] = sum;
+    }, 4);
+    uint32_t at = 1;
+    for (int r = 0; r < TY_; ++r) {
+      const uint32_t v = band_emit[size_t(r)];
+      band_emit[size_t(r)] = at;
+      at += v;
     }
-    if (k.kc.size() < at) k.kc.resize(at + at / 8);
+    if (k.off.size() != NT) k.off.assign(NT, 0);
+    else std::memset(k.off.data(), 0, NT * sizeof(uint32_t));
+    if (k.kc.size() < at) k.kc.resize(size_t(at) + at / 8);
     k.kc[0] = 0;
     k.used = at;
     uint32_t* const kc = k.kc.data();
-    pool.run(int((NT + 63) / 64), [&](int g, int) {
-      for (size_t t = size_t(g) * 64; t < std::min(NT, size_t(g + 1) * 64); ++t) {
-        if (!emit_size[t]) continue;
+    pool.run(TY_, [&](int r, int) {
+      uint32_t base = band_emit[size_t(r)];
+      for (uint32_t cc : band_busy[size_t(r)]) {
+        const size_t t = size_t(r) * size_t(TX_) + cc;
+        k.off[t] = base;
         const TileCoverage& tc = tiles[t];
-        const uint32_t base = k.off[t];
-        uint32_t* r = kc + base;
+        uint32_t* r0 = kc + base;
         size_t ne = 0;
         for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
         const size_t n = tc.entries.size();
         size_t w = 0;
-        r[w++] = uint32_t(n) | (ne >= 2 ? 1u << 16 : 0u);
+        r0[w++] = uint32_t(n) | (ne >= 2 ? 1u << 16 : 0u);
         if (ne >= 2)
-          for (int q = 0; q < 8; ++q) r[w++] = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
+          for (int q = 0; q < 8; ++q) r0[w++] = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
         for (const auto& e : tc.entries)
-          r[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u);
-        uint32_t* tab = r + w;
+          r0[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u);
+        uint32_t* tab = r0 + w;
         w += 8 * ne;
         size_t ei = 0;
         for (const auto& e : tc.entries) {
@@ -1034,18 +1044,19 @@ struct Executor::Impl {
               continue;
             }
             tab[8 * ei + size_t(c)] = base + uint32_t(w);
-            r[w++] = rw0, r[w++] = rw1;
+            r0[w++] = rw0, r0[w++] = rw1;
             const size_t words = size_t(std::popcount(uint32_t(e.touched[2 * c]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
-            std::memcpy(r + w, src, words * 4);
+            std::memcpy(r0 + w, src, words * 4);
             src += words, w += words;
           }
           ++ei;
         }
+        base += emit_size[t];
       }
-    });
+    }, 2);
     stage["emit"] = now_ms() - t0;
   }
   void canonical(int ti, std::vector<uint32_t>& out) const {
@@ -1269,6 +1280,8 @@ struct Executor::Impl {
     tile_cost.assign(NT, 0);
     band_total.assign(size_t(TY), 0);
     if (band_ents.size() < size_t(TY)) band_ents.resize(size_t(TY));
+    if (band_busy.size() < size_t(TY)) band_busy.resize(size_t(TY)), band_at.resize(size_t(TY));
+    band_hist.resize(size_t(TY) * 34);
     pool.run(TY, [&](int r, int) {
       uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
       std::fill(first, first + TX, 0u);
@@ -1285,7 +1298,8 @@ struct Executor::Impl {
       std::vector<Entry>& be = band_ents[size_t(r)];
       be.resize(a + 1);
       be[a] = {0, 0, false};
-      std::vector<uint32_t> at(first, first + TX);
+      std::vector<uint32_t>& at = band_at[size_t(r)];
+      at.assign(first, first + TX);
       uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
       for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
         const uint32_t di = band_draws[k];
@@ -1297,32 +1311,46 @@ struct Executor::Impl {
         }
       }
       band_total[size_t(r)] = a;
+      std::vector<uint32_t>& bb = band_busy[size_t(r)];
+      bb.clear();
+      uint32_t* hist = band_hist.data() + size_t(r) * 34;
+      std::fill(hist, hist + 34, 0u);
+      for (int cc = 0; cc < TX; ++cc)
+        if (cost[cc]) bb.push_back(uint32_t(cc)), ++hist[33 - std::bit_width(cost[cc])];
     }, 1);
-    // heaviest tiles first: a counting sort on the cost's bit width, descending, stable in tile order
-    order.resize(NT);
-    {
-      uint32_t bucket[34] = {};
-      for (size_t t = 0; t < NT; ++t) ++bucket[33 - std::bit_width(tile_cost[t])];
-      uint32_t a = 0;
-      for (int k = 0; k < 34; ++k) {
-        const uint32_t v = bucket[k];
-        bucket[k] = a;
-        a += v;
+    // the busy tiles, heaviest first: a counting sort on the cost's bit width, descending, stable in tile order
+    // (bucket, then tile row, then column); bucket offsets per row by one small serial prefix, placed per row
+    size_t busy = 0;
+    for (int k = 0; k < 34; ++k)
+      for (int r = 0; r < TY; ++r) {
+        uint32_t& h = band_hist[size_t(r) * 34 + size_t(k)];
+        const uint32_t v = h;
+        h = uint32_t(busy);
+        busy += v;
       }
-      for (size_t t = 0; t < NT; ++t) order[bucket[33 - std::bit_width(tile_cost[t])]++] = {tile_cost[t], int(t)};
-    }
+    order.resize(busy);
+    if (tiles.size() != NT) tiles.assign(NT, TileCoverage{}), tile_stamp.assign(NT, 0), busy_prev.clear();
+    ++frame_no;
+    pool.run(TY, [&](int r, int) {
+      uint32_t* hist = band_hist.data() + size_t(r) * 34;
+      const uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
+      for (uint32_t cc : band_busy[size_t(r)]) {
+        const int t = r * TX + int(cc);
+        order[hist[33 - std::bit_width(cost[cc])]++] = {cost[cc], t};
+        tile_stamp[size_t(t)] = frame_no;
+      }
+    }, 4);
     const double t2 = now_ms();
-    tiles.resize(NT);
-    size_t busy = NT;  // the order ends with the tiles no entry reaches (cost 0)
-    while (busy > 0 && order[busy - 1].first == 0) --busy;
-    pool.run(int((NT - busy + 63) / 64), [&](int g, int) {
-      for (size_t k = busy + size_t(g) * 64; k < std::min(NT, busy + size_t(g + 1) * 64); ++k) {
-        TileCoverage& t = tiles[size_t(order[k].second)];
-        t.entries.clear();
-        t.records.clear();
-        std::memset(t.complex, 0, sizeof t.complex);
+    // tiles busy last frame and not now are emptied (the others are empty already, or about to be computed)
+    for (uint32_t t : busy_prev)
+      if (tile_stamp[t] != frame_no) {
+        TileCoverage& tc = tiles[t];
+        tc.entries.clear();
+        tc.records.clear();
+        std::memset(tc.complex, 0, sizeof tc.complex);
       }
-    });
+    busy_prev.resize(busy);
+    for (size_t k = 0; k < busy; ++k) busy_prev[k] = uint32_t(order[k].second);
     pool.run(int(busy), [&](int k, int tid) {
       const int ti = order[size_t(k)].second;
       coverage(ti, TX, W, H, scratch[size_t(tid)], tiles[size_t(ti)]);
@@ -1337,10 +1365,7 @@ struct Executor::Impl {
       out->width = W, out->height = H;
       out->rgba8.resize(size_t(W) * size_t(H) * 4);
       out->bs.resize(size_t(W) * size_t(H) * 4);
-      pool.run(int(NT), [&](int k, int) {
-        const int ti = order[size_t(k)].second;
-        composite(ti, TX, W, H, bg, tiles[size_t(ti)], *out);
-      });
+      pool.run(int(NT), [&](int ti, int) { composite(ti, TX, W, H, bg, tiles[size_t(ti)], *out); }, 16);
     }
     const double t4 = now_ms();
     stage = {{"geometry", t1 - t0}, {"lists", t2 - t1}, {"coverage", t3 - t2}, {"composite", t4 - t3}, {"total_cov", t3 - t0}};
