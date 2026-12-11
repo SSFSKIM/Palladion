@@ -386,7 +386,8 @@ int main(int argc, char** argv) {
         std::printf("{\"ws\": \"cpu\", \"tool\": \"upload\", \"variant\": \"transfer\", \"skipped\": \"no transfer-only queue\"}\n");
         continue;
       }
-      std::vector<Slot> slots(size_t(slots_n));
+      std::vector<Slot> slots;
+      slots.resize(size_t(slots_n));
       const VkBufferUsageFlags su = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
       try {
         for (Slot& s : slots) {
