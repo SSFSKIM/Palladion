@@ -93,6 +93,26 @@ tiles where the draw moved the cut, and tiles whose key held while an opaque fla
 An opacity crossing 1 re-keys only the tiles where the draw is the cut over entries below it, once per crossing;
 where it is edged nothing changes; where it is the bottom solid only the paint-derived flag changes.
 
+## Floating-point mode (condition 3 of G2's denormal closure)
+
+The executor computes in IEEE binary32 and binary64 with gradual underflow, as the model does:
+- **No FTZ or DAZ anywhere.** Nothing in the executor, C0+'s flatten it calls or the pool sets MXCSR or FPCR, and
+  `tier0n-cpux fpmode` reads them on every pool thread: FTZ 0 and DAZ 0 on arm64 (MacBook, 10 threads and 4).
+  x86 (palladion-cpu, the L4) is to be read the same way when those hosts reopen.
+- **The SIMD lanes are integers.** The 64-sample lanes (lanes.cpp) add and compare int32 only; the one float-typed
+  instruction, AVX2's movemask of a cast, reads sign bits, which neither mode changes. Their inputs are integers on
+  the 2^-8 px grid, so no denormal can reach them.
+- **The float work is scalar and compiled strictly.** Flatten (C0+'s copy of production's), the cut and snap (float
+  midpoints, double rounding to the grid), the box margin and the analytic area's float32 parts per edge are scalar
+  code built with `-O3 -ffp-contract=off -fno-fast-math`, set for every C and C++ target on every host by
+  cmake/Palladion.cmake. No `-ffast-math`, `-Ofast`, `-funsafe-math-optimizations` or `-ffinite-math-only` reaches
+  them, and none is passed at link, so no startup object (crtfastmath) sets FTZ/DAZ. The compilers are AppleClang
+  on macOS and clang 20 on Linux (deps.lock); AVX2 is per function (`target("avx2")`) with runtime dispatch, no
+  `-march`.
+- The denormal rules G2's model adopts (flushing denormal input floats, the 2^-100 px endpoint rule in the walk's
+  start) apply to the executor's copy of the same code paths once the model has them; `tier0n-cpux check` is the
+  entry point a directed denormal fixture runs against.
+
 ## Checks (all untimed)
 
 `tier0n-cpux check FILE --scales 1,2 --threads LIST` (G2's model and the executor, frame hashes compared): 0
