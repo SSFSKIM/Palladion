@@ -6,6 +6,9 @@ Here it is a leaf of length 0 that takes its subjects off at its instant (`remov
 nothing on, suspends nothing and writes no clip. It stands only between two children of
 the scene's root `Sequential`, where the instant between two plays is. `scene.remove` on
 the scene itself edits its state at the start, wherever the call is written.
+
+Named difference: `Remove()` with no subjects raises `TypeError`, where Manim's
+`scene.remove()` with none is a no-op.
 """
 
 from __future__ import annotations
