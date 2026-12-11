@@ -131,8 +131,7 @@ def _later_items():
     ]
 
 
-@pytest.mark.parametrize("index", [pytest.param(i, id=n, marks=pending("stands_for" if n.startswith("a Transform")
-                                                                       else "reads"))
+@pytest.mark.parametrize("index", [pytest.param(i, id=n, marks=pending("stands_for"))
                                    for i, (n, _, _) in enumerate(_later_items())])
 def test_an_item_naming_the_source_after_a_transform_builds(index, built) -> None:
     """What such an item reads of the source is the transform's results, which the lens
@@ -183,7 +182,7 @@ def test_an_item_on_the_source_before_the_transform_builds(built) -> None:
     built(Indicate(a), Transform(a, Circle()), adds=[a])
 
 
-@pending("unordered", "the refusal names both and the Sequential that orders them (V3's, on the table)")
+@pending("stands_for", "the lens's `at` refuses it, naming both and the Sequential that orders them")
 def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_by_name(built) -> None:
     from palladion import Circle, Indicate, Square
     from palladion.morph import Transform
@@ -193,7 +192,7 @@ def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_by_name(bu
     _refused(_scene(Parallel(Transform(a, Circle()), Indicate(a)), adds=[a]), UNORDERED)
 
 
-@pending("reads")
+@pending("stands_for")
 def test_an_item_on_the_target_after_a_transform_builds(built) -> None:
     """The target is never the source's: an item on it after the transform reads the
     target as authored, and builds."""
@@ -235,7 +234,7 @@ def test_a_write_on_a_result_by_its_drawn_handle_or_node_is_refused_and_animatin
     built(ReplacementTransform(a, b), b.animate.set_color(RED), adds=[a])
 
 
-@pending("reads", "paint on a result after its morph shows (V2's paint head, schema 21)")
+@pending("stands_for", "paint on a result after its morph shows (V2's paint head, schema 21)")
 def test_paint_on_the_source_after_a_transform_builds(built) -> None:
     from palladion import RED, Circle, Square
     from palladion.morph import Transform

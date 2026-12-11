@@ -53,7 +53,7 @@ def test_a_chain_through_a_wrapper_whose_rate_turns_back_builds(built) -> None:
     built(ChangeSpeed(Transform(a, b), {0.0: 1.0}, rate_func=there_and_back), Transform(a, c), adds=[a])
 
 
-@pending("reads", "the faded value holds until the group's clean-up removes it")
+@pending("stands_for", "the faded value holds until the group's clean-up removes it")
 def test_a_finished_fade_inside_a_longer_group_holds_the_result_faded(built) -> None:
     from palladion import AnimationGroup, Circle, FadeOut, Indicate, Square, Succession, Triangle
     from palladion.morph import Transform
@@ -83,8 +83,8 @@ def test_the_source_as_the_later_plays_target_changes_nothing(built) -> None:
         np.testing.assert_allclose(ev.points("t1.morph", f), held, rtol=0, atol=golden.TOL, err_msg=str(f))
 
 
-@pytest.mark.parametrize("later", [pytest.param("a fade of a group holding it", marks=pending("reads")),
-                                   pytest.param("an Indicate of it", marks=pending("reads"))])
+@pytest.mark.parametrize("later", [pytest.param("a fade of a group holding it", marks=pending("stands_for")),
+                                   pytest.param("an Indicate of it", marks=pending("stands_for"))])
 def test_a_source_whose_authored_family_has_no_drawable_stands_for_its_results(later, built) -> None:
     """`a = VGroup()` into a square: the cut resolves by handle identity and collection
     membership, so Manim's fade and indication reach the square."""
@@ -96,7 +96,7 @@ def test_a_source_whose_authored_family_has_no_drawable_stands_for_its_results(l
     built(Transform(a, Square()), item, adds=[a, d])
 
 
-@pending("reads", "the supported fade writes node opacity on the results it reads; Manim tints them as it fades")
+@pending("stands_for", "the supported fade writes node opacity on the results it reads; Manim tints them as it fades")
 def test_a_fade_that_also_paints_its_subjects_builds_on_the_results(built) -> None:
     from palladion import WHITE, Circle, FadeOut, Square
     from palladion.morph import Transform
@@ -113,7 +113,7 @@ def test_a_fade_that_also_paints_its_subjects_builds_on_the_results(built) -> No
     built(Transform(a, Circle(color=WHITE)), TintingFadeOut(a), adds=[a])
 
 
-@pending("reads", "a clip proved to start after the morph changes nothing the padding copy carried")
+@pending("stands_for", "a clip proved to start after the morph changes nothing the padding copy carried")
 def test_a_geometry_edit_of_a_padded_target_after_the_morph_builds(built) -> None:
     from palladion import ApplyPointwiseFunction, Circle, Square, Triangle, VGroup
     from palladion.morph import Transform

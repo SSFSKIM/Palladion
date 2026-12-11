@@ -147,10 +147,8 @@ def _built(make) -> None:
 
 
 def _swept(table: dict, names: list) -> list:
-    """The classes of `names` that name `x` in `table`'s place, each waiting for the seam
-    its route asks: a later Transform of the source, what the source stands for at it; any
-    other item, whether it reads the results. A later Transform, of the source or into it,
-    asks what each of its ends stands for."""
+    """The classes of `names` that name `x` in `table`'s place, each waiting for the lens's
+    answer to what its handles stand for at it (`lens.stands_for`)."""
     out = []
     for name in names:
         try:
@@ -158,8 +156,7 @@ def _swept(table: dict, names: list) -> list:
         except TypeError as e:
             raise AssertionError(f"{name} takes more than its subject: give it an entry in SUBJECT ({e})") from None
         if made is not None:
-            seam = "stands_for" if name == "Transform" else "reads"
-            out.append(pytest.param(name, id=name, marks=pending(seam)))
+            out.append(pytest.param(name, id=name, marks=pending("stands_for")))
     return out
 
 
@@ -173,14 +170,20 @@ def test_each_class_naming_the_source_in_another_place_builds(name) -> None:
     _built(lambda x: ([], [OTHER[name](x)]))
 
 
-@pytest.mark.parametrize("name", [pytest.param(n, id=n, marks=pending("reads")) for n in sorted(LIVE)])
+# The live reads made by a node's own base, which reads at every instant (`lens.reads`); the
+# others are made by an item after the play, which waits for what its handles stand for.
+LIVE_NODES = {"a follow (always)", "a live read in a base"}
+
+
+@pytest.mark.parametrize("name", [pytest.param(n, id=n, marks=pending("reads" if n in LIVE_NODES else "stands_for"))
+                                  for n in sorted(LIVE)])
 def test_each_live_read_of_the_source_builds(name) -> None:
     _built(LIVE[name])
 
 
 @pytest.mark.parametrize("target, kw", [
-    pytest.param("group", {}, id="a result of several pairs", marks=pending("reads")),
-    pytest.param("one", {"lag_ratio": 0.5}, id="lagged", marks=pending("reads"))])
+    pytest.param("group", {}, id="a result of several pairs", marks=pending("stands_for")),
+    pytest.param("one", {"lag_ratio": 0.5}, id="lagged", marks=pending("stands_for"))])
 def test_an_indicate_of_a_result_of_several_pairs_or_with_a_lag_builds(target, kw) -> None:
     from palladion import Circle, Square, Triangle, VGroup
     from palladion.morph import Transform

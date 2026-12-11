@@ -138,11 +138,9 @@ def test_the_first_play_equals_manims_and_its_results_stay_in_the_sources_place(
 
 
 def _later(case: dict):
-    """The seam a case's later plays wait for: a later `Transform` asks what the source
-    stands for at it; a fade or an `Indicate` of the source, whether it reads the results."""
-    later = case["chain"][1:]
-    seam = "stands_for" if any(link["kind"] == "Transform" for link in later) else "reads"
-    return pytest.param(case, id=case["name"], marks=pending(seam))
+    """A case's later plays wait for the lens's answer to what the source stands for at
+    each (`lens.stands_for`): a later `Transform` of it, a fade, an `Indicate`."""
+    return pytest.param(case, id=case["name"], marks=pending("stands_for"))
 
 
 @pytest.mark.parametrize("case", [_later(c) for c in CHAINS])
