@@ -38,7 +38,9 @@ struct FrameGeom {
   int W = 0, H = 0, WA = 0, HA = 0;
   std::vector<Item> items;
   std::vector<t0::Paint> paints;
-  std::vector<Piece> pieces;          // items in paint order; within an item, segment order then row
+  std::vector<Piece> pieces;          // items in paint order; within an item, by pixel row (stable)
+  std::vector<uint32_t> item_begin;   // per item: its first piece (items.size() + 1 entries)
+  std::vector<uint8_t> item_planes;   // per item: winding bit planes that hold its winding exactly (4, 8, 16)
   std::vector<uint8_t> complex4;      // per strip row x 4x4 tile column: edges of two or more items
   // Per piece: the last column (inclusive) its span to the right must reach: the largest j1 among its
   // item's pieces in that pixel row, clamped to WA - 1 (beyond it every sample's winding sums to zero).

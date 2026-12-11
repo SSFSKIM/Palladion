@@ -1,6 +1,6 @@
 #version 460
-// H1 finish pass: the last item at each pixel is composited, the pixel's Y5 record written (production's
-// layout: rgba halves, then b_s halves), and its state reset for the next frame. With debug set, the
+// H1 finish pass: each pixel's Y5 record written (production's layout: rgba halves, then b_s halves), and
+// its state reset for the next frame. With debug set, the
 // floats themselves (rgba, b_s, entity) go to Dbg for a bit-exact comparison with the CPU mirror.
 #extension GL_GOOGLE_include_directive : require
 #include "h1_common.glsl"
@@ -8,16 +8,13 @@ layout(local_size_x = 256) in;
 void main() {
   uint q = gl_GlobalInvocationID.x;
   if (q >= pc.W * pc.H) return;
-  uint cur = hitem[q];
-  if (cur == 0u) {
+  if (dirty[q] == 0u) {
     y5[q] = uvec4(0u);
     if (pc.debug != 0u) for (uint k = 0u; k < 9u; ++k) dbg[9u * q + k] = 0u;
     return;
   }
   uint x = q % pc.W, y = q / pc.W;
-  applyItem(q, cur - 1u, x, y);
-  hitem[q] = 0u;
-  for (uint k = 0u; k < pc.P; ++k) hpl[q * pc.P + k] = uvec2(0u);
+  dirty[q] = 0u;
   vec4 rgba;
   uint fb = fragBase(x, y);
   if (fb == 0xFFFFFFFFu) {

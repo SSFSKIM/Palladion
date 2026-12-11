@@ -5,3 +5,24 @@ target_include_directories(tier0n_h1_model PRIVATE "${CMAKE_SOURCE_DIR}/cpp/rend
 add_executable(h1-model src/h1_model_main.cpp)
 target_link_libraries(h1-model PRIVATE tier0n_h1_model tier0n_common)
 set_target_properties(h1-model PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The Vulkan tool: shaders compiled by glslangValidator (from tools/env) into headers embedded in the binary.
+find_package(Vulkan REQUIRED)
+find_program(H1_GLSLANG glslangValidator REQUIRED)
+set(_h1_spv_headers)
+foreach(s h1_row.vert h1_row.frag h1_finish.comp h1_init.comp)
+  string(REPLACE "." "_" _var "${s}")
+  set(_out "${CMAKE_CURRENT_BINARY_DIR}/gen/${_var}.h")
+  add_custom_command(OUTPUT "${_out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/gen"
+    COMMAND "${H1_GLSLANG}" -V --target-env vulkan1.3 "-I${CMAKE_CURRENT_SOURCE_DIR}/shaders" --vn "${_var}"
+            -o "${_out}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${s}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/h1_common.glsl"
+    VERBATIM)
+  list(APPEND _h1_spv_headers "${_out}")
+endforeach()
+add_executable(h1vk src/h1vk.cpp src/renderer.cpp src/vk.cpp src/pack.cpp ${_h1_spv_headers})
+target_include_directories(h1vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
+target_compile_options(h1vk PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+target_link_libraries(h1vk PRIVATE tier0n_h1_model tier0n_common Vulkan::Vulkan)
+set_target_properties(h1vk PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

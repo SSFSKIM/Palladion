@@ -149,6 +149,7 @@ void do_item(Item& it, const t0::Draw& d, float tolerance, int WA, int HA, std::
     }
   }
   for (int c : o.row_count) o.max_row_pieces = std::max(o.max_row_pieces, c);
+  std::stable_sort(o.pieces.begin(), o.pieces.end(), [](const Piece& a, const Piece& b) { return a.y < b.y; });
   o.right.reserve(o.pieces.size());
   for (const Piece& p : o.pieces) o.right.push_back(std::min(WA - 1, o.row_right[size_t(p.y - 4 * r0)]));
 }
@@ -231,6 +232,15 @@ void build_geom(const t0::DisplayList& list, float tolerance, int ww, FrameGeom&
   }
   g.pieces.reserve(total);
   g.right.reserve(total);
+  g.item_begin.assign(n + 1, 0);
+  g.item_planes.assign(n, 4);
+  for (size_t i = 0; i < n; ++i) {
+    g.item_begin[i + 1] = g.item_begin[i] + uint32_t(outs[i].pieces.size());
+    // |winding| at a sample is at most the item's pieces in that pixel row (production's plane rule, strips.cpp)
+    int m = outs[i].max_row_pieces;
+    if (m >= 32768) throw std::length_error("an item with 32768 or more pieces in one pixel row");
+    g.item_planes[i] = uint8_t(m < 16 ? 4 : (m < 128 ? 8 : 16));
+  }
   for (size_t i = 0; i < n; ++i) {
     g.pieces.insert(g.pieces.end(), outs[i].pieces.begin(), outs[i].pieces.end());
     g.right.insert(g.right.end(), outs[i].right.begin(), outs[i].right.end());

@@ -1,19 +1,20 @@
-// H1: Tier 0 on the hardware rasteriser (spikes/tier0n/h1). Shared by the span pass and the finish pass.
-// Per pixel: the current item and its per-sample winding (P bit planes), and the composite state of
-// production's resolve (resolve.cpp, tier0_resolve_common.slang): a simple pixel's float colour, or in a
-// complex 4 x 4 tile up to six 2^-24 fixed-point fragments; the transmittance at the four 3D positions and
-// the entity. An item's coverage is composited when the next item reaches the pixel, or in the finish pass.
-// Every float operation that production performs is `precise` (SPIR-V NoContraction), so the arithmetic is
-// production's bit for bit.
+// H1: Tier 0 on the hardware rasteriser (spikes/tier0n/h1). Shared by the row pass and the finish pass.
+// The rasteriser draws one quad per (item, pixel row) in paint order; each fragment computes its item's
+// 64-sample winding at that pixel in registers from the row's pieces (production's per-sample edge test in
+// [j0, j1], the piece's full sample range beyond: spans to the right), and under ordered pixel interlock
+// composites the coverage into the pixel's state as production's resolve composites one command
+// (resolve.cpp, tier0_resolve_common.slang): a simple pixel's float colour, or in a complex 4 x 4 tile up to
+// six 2^-24 fixed-point fragments; the transmittance at the four 3D positions and the entity. Every float
+// operation production performs is `precise` (SPIR-V NoContraction), so the arithmetic is production's.
 #extension GL_ARB_gpu_shader_fp64 : enable
 
 layout(std430, set = 0, binding = 0) readonly buffer Pieces { uint pw[]; };      // 8 words a piece
+layout(std430, set = 0, binding = 14) readonly buffer Rows { uint rw[]; };       // 8 words an (item, row)
 layout(std430, set = 0, binding = 1) readonly buffer Far { double fd[]; };       // x0, slope of far pieces
 layout(std430, set = 0, binding = 2) readonly buffer Paints { uint pp[]; };      // 12 words a paint
 layout(std430, set = 0, binding = 3) readonly buffer Pattern { float psx[64]; float psy[64]; };
 layout(std430, set = 0, binding = 4) readonly buffer TileSlot { uint tslot[]; }; // per strip row x 4x4 column
-layout(std430, set = 0, binding = 5) coherent buffer HotItem { uint hitem[]; };  // item + 1, 0 none
-layout(std430, set = 0, binding = 6) coherent buffer HotPlanes { uvec2 hpl[]; }; // q * P + plane
+layout(std430, set = 0, binding = 5) coherent buffer Dirty { uint dirty[]; };    // 1: composited this frame
 layout(std430, set = 0, binding = 7) coherent buffer SimpleC { vec4 ssc[]; };
 layout(std430, set = 0, binding = 8) coherent buffer Trans { vec4 stt[]; };
 layout(std430, set = 0, binding = 9) coherent buffer Ent { uint sent[]; };
@@ -24,7 +25,7 @@ layout(std430, set = 0, binding = 13) buffer Stats { uint stats[]; };
 
 layout(push_constant) uniform PC {
   uint W, H, nt4, P;
-  uint npieces, debug, sample_bits, pad;
+  uint nrows, debug, sample_bits, nfrag;
 } pc;
 
 const uint kOpaque = 256u;
@@ -114,25 +115,17 @@ void applyMask(uint b, uvec2 M, uvec4 c, bool opaque) {
   for (uint f = 0u; f < KF; ++f) { fmStore(b, f, fm[f]); fcStore(b, f, fc[f]); }
 }
 
-uvec2 coverOf(uint q, uint rule) {
-  if (rule != 0u) return hpl[q * pc.P];
-  uvec2 c = uvec2(0u);
-  for (uint k = 0u; k < pc.P; ++k) c |= hpl[q * pc.P + k];
-  return c;
-}
-
 uint fragBase(uint x, uint y) {
   uint ts = tslot[(y >> 2) * pc.nt4 + (x >> 2)];
   if (ts == 0xFFFFFFFFu) return 0xFFFFFFFFu;
   return (ts * 16u + (y & 3u) * 4u + (x & 3u)) * 36u;
 }
 
-// The item's coverage at pixel q composited as production's resolve composites one command there.
-void applyItem(uint q, uint item, uint x, uint y) {
+// Coverage `cov` (non-empty) of the item at pixel q composited as production's resolve composites one
+// command there.
+void applyItem(uint q, uint item, uint x, uint y, uvec2 cov) {
   uint pb = item * 12u;
-  uint flags = pp[pb], entity = pp[pb + 1u], rule = pp[pb + 2u];
-  uvec2 cov = coverOf(q, rule);
-  if ((cov.x | cov.y) == 0u) return;
+  uint flags = pp[pb], entity = pp[pb + 1u];
   bool opaque = (flags & kOpaque) != 0u;
   vec4 color = vec4(uintBitsToFloat(pp[pb + 4u]), uintBitsToFloat(pp[pb + 5u]), uintBitsToFloat(pp[pb + 6u]), uintBitsToFloat(pp[pb + 7u]));
   uint bits = 0u;
