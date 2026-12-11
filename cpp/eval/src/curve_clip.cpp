@@ -597,7 +597,8 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
     ring = std::move(next);
   }
   // A crossing the cut does not place, or a point it would write beyond the grown box: the subpath
-  // is refused (the writer then keeps the whole draw plain). A ring left empty lay outside: no refusal.
+  // is refused (the writer then keeps the whole draw plain); so is a far subpath outside the box
+  // whose ring meets such a crossing before it empties (x is clipped before y).
   if (!ok) {
     if (refused) ++*refused;
     return;

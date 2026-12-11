@@ -40,7 +40,9 @@
 //   resource's PathData or path operations' result) are cut to a box about the view
 //   (curve_clip.h view_cut, the fill and the stroke apart), written inline through the
 //   anchor step as a lattice's are, q0 clamped into the cut's bounds; a draw whose bounds
-//   miss its box is left out (rebased_draws). Every other draw, and every draw of an
+//   miss its box is left out (rebased_draws). A draw whose fill cut refuses anything (a
+//   crossing it does not place, curve_clip.h) keeps the plain form whole, its stroke too.
+//   Every other draw, and every draw of an
 //   ordinary scene, is written as before: the switch is a pure function of the step's values.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
@@ -125,7 +127,8 @@ std::array<double, 6> rebased(std::array<double, 6> m, std::array<double, 2> q0)
 // half extents 2 H + r about the frame's centre, H the frame's half extents and r the stroke's
 // reach (0 for a fill), so every end the cut makes, with its cap or join, lies at least H outside
 // the frame, and the same box culls: a draw whose bounds, through the world, miss it writes
-// nothing, read from its bounds alone.
+// nothing, read from its bounds alone. The fill is cut first: where its cut refuses anything
+// (curve_clip.h view_cut's `refused`), the whole draw, its stroke too, keeps the plain form.
 
 /// Half extents of the frame, the fallback frame for one the snapshot cannot write (curve_clip.h).
 std::array<double, 2> frame_half(const std::array<double, 2>& size) {

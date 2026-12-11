@@ -261,8 +261,10 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 //   far, or with an end extreme, is not placed, nor is a point the arithmetic puts beyond the box
 //   grown by 2^-10. The cut refuses such a subpath (`refused`), and the writer keeps the whole
 //   draw in the plain form: a far fill (a rectangle past 4e15 frame units about the view among
-//   them) draws today's bytes, its edges where trunk puts them. A subpath with a point or image
-//   that is not finite is left out whole.
+//   them) draws today's bytes, its edges where trunk puts them. A far subpath outside the box is
+//   refused too when the cut meets a crossing it will not place before it has emptied the ring
+//   (x is clipped before y), and the draw then keeps the plain form. A subpath with a point or
+//   image that is not finite is left out whole.
 // - Total: for any doubles, infinities and NaN included, it terminates. A coordinate or image
 //   that is not finite is decided before any comparison that steers the split (a NaN hull
 //   fails every comparison); a stroke's segment with one is dropped, as clip_curve drops one.
@@ -294,9 +296,10 @@ struct ViewCutStats {
   int deepest = 0;
 };
 /// `refused`, when given, counts the fill subpaths the cut refused to place: a crossing it would
-/// solve from two far ends or an extreme one, or a point it would write beyond the grown box. A
-/// subpath that is simply outside the box is not a refusal. The writer keeps a draw whose fill cut
-/// refuses anything in the plain form (frame_snapshot.cpp).
+/// solve from two far ends or an extreme one, or a point it would write beyond the grown box. A far
+/// subpath outside the box is refused too when the cut meets a crossing it will not place before it
+/// has emptied the ring (x is clipped before y). The writer keeps a draw whose fill cut refuses
+/// anything in the plain form (frame_snapshot.cpp).
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
                        ViewCutStats* stats = nullptr, std::size_t* refused = nullptr);
 

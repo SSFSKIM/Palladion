@@ -4702,9 +4702,15 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
                                 {"extreme", 1, 0x1p40, 0x1p-10}};
   const std::vector<double> angles{0, 0.1, 0.29, 0.3, 0.31, 0.785, 1.08, 1.6, 2.5, 3.0};
   const int W = 480, H = 270;
-  std::map<int, std::array<std::size_t, 3>> by_decade;  // re-based, plain, unchecked
-  std::map<int, std::vector<std::size_t>> rebased_by_kind;  // by decade, then kind
-  std::size_t checked = 0;
+  // By placement (about the view, beside it), then decade: cases, written re-based, culled on their
+  // bounds, past the switch with nothing written, plain, unchecked (re-based or culled, reference
+  // undecided); and the about-the-view cases re-based by kind.
+  struct Tally {
+    std::size_t cases = 0, written = 0, culled = 0, empty = 0, plain = 0, unchecked = 0;
+  };
+  std::map<bool, std::map<int, Tally>> by;
+  std::map<int, std::vector<std::size_t>> about_by_kind;
+  std::size_t covering_checked = 0;  // about-the-view cases re-based and checked covering the frame
   for (int dec = 12; dec <= 20; ++dec) {
     const double R = std::pow(10.0, dec);
     for (const Kind& kd : kinds)
@@ -4723,16 +4729,22 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
           set_rebase_form(*ev.e, RebaseForm::Plain);
           const auto plain = snapshot_of(*ev.e, 0);
           set_rebase_form(*ev.e, RebaseForm::Switch);
+          const std::uint64_t culled0 = culled_draws(*ev.e);
           const auto got = snapshot_of(*ev.e, 0);
+          const bool culled = culled_draws(*ev.e) != culled0;
           const std::string what = std::string(kd.name) + ", R 1e" + std::to_string(dec) + ", angle " + std::to_string(angle) +
                                    (beside ? ", beside" : ", about");
-          auto& tally = by_decade[dec];
-          auto& per_kind = rebased_by_kind[dec];
+          Tally& tally = by[beside][dec];
+          ++tally.cases;
+          auto& per_kind = about_by_kind[dec];
           per_kind.resize(kinds.size());
           if (same_draws(got, plain, ent)) {
-            ++tally[1];
+            ++tally.plain;
             continue;
           }
+          const bool written = !draws_of(got, ent).empty();
+          ++(written ? tally.written : culled ? tally.culled : tally.empty);
+          if (!beside && written) ++per_kind[std::size_t(&kd - kinds.data())];
           // Re-based: every draw inline, and the coverage exact where the reference decides it.
           for (const S::Draw2D* d : draws_of(got, ent)) EXPECT_NE(d->geometry_as_InlinePath(), nullptr) << what;
           // The reference: the frame's corners in the square's coordinates (undo z, the scale, the turn).
@@ -4756,26 +4768,28 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
             if (all_in) want = 1;
             else if (beyond[0] || beyond[1] || beyond[2] || beyond[3]) want = 0;
           }
-          ++tally[0];
-          ++per_kind[std::size_t(&kd - kinds.data())];
           if (want < 0) {
-            ++tally[2];
+            ++tally.unchecked;
             continue;
           }
-          ++checked;
+          covering_checked += !beside && want == 1;
           const double cover = total(mirror(only(got, {ent}), W, H, *ev.e));
           EXPECT_EQ(cover, want ? double(W) * H : 0.0) << what << ": re-based, covering " << cover << " of " << double(W) * H;
         }
   }
-  const std::size_t per = angles.size() * 2;
-  for (const auto& [dec, t] : by_decade) {
-    std::string kinds_s;
-    for (std::size_t k = 0; k < kinds.size(); ++k)
-      kinds_s += fmt("%s%s %zu/%zu", k ? ", " : "", kinds[k].name, rebased_by_kind[dec][k], per);
-    std::printf("K5d far fill, R 1e%d frame units: %zu re-based (%zu of them unchecked), %zu plain; re-based by kind: %s\n",
-                dec, t[0], t[2], t[1], kinds_s.c_str());
-  }
-  EXPECT_GT(checked, 100u);
+  for (const bool beside : {false, true})
+    for (const auto& [dec, t] : by[beside]) {
+      std::string kinds_s;
+      if (!beside)
+        for (std::size_t k = 0; k < kinds.size(); ++k)
+          kinds_s += fmt("%s%s %zu/%zu", k ? ", " : "; written re-based by kind: ", kinds[k].name, about_by_kind[dec][k],
+                         angles.size());
+      std::printf("K5d far fill %s the view, R 1e%d frame units: %zu cases: %zu written re-based, %zu culled, %zu past the "
+                  "switch with nothing written, %zu plain, %zu unchecked%s\n",
+                  beside ? "beside" : "about", dec, t.cases, t.written, t.culled, t.empty, t.plain, t.unchecked, kinds_s.c_str());
+    }
+  std::printf("K5d far fill: %zu about-the-view cases written re-based and checked covering the frame\n", covering_checked);
+  EXPECT_GT(covering_checked, 100u);
 }
 
 TEST(K5dWriter, AFarFillsEdgeThroughTheViewKeepsThePlainForm) {
