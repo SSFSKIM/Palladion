@@ -12,9 +12,16 @@ endfunction()
 
 pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp
+          src/varies.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp
   DEPS BLAKE3::blake3
-  PUBLIC_DEPS pld_ir)
+  PUBLIC_DEPS pld_ir pld_eval)
 pld_scene_private_eval(pld_scene)
+
+# The tool for the gate and for measurement (frame_program.h, verify.h).
+add_executable(pld-scene tools/pld_scene.cpp)
+target_compile_options(pld-scene PRIVATE -Wall -Wextra)
+target_link_libraries(pld-scene PRIVATE pld_scene)
+set_target_properties(pld-scene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 # The key's contract: cases that take the key as a function from a description to a hash
 # (palladion/scene/testing/key_contract.h).
