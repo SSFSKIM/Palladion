@@ -22,6 +22,7 @@
 #include "hand_glyphs.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/ir/hash.h"
@@ -906,6 +907,86 @@ TEST(StepBake, ADivergenceEndsTheLoopAtItsFrame) {
   EXPECT_EQ(std::string(d.items()[0].code->code), "STEP_NOT_FINITE");
   EXPECT_EQ(d.items()[0].message.rfind("Tracker.value (the node at scene.py:11): ", 0), 0u) << messages(d);
   EXPECT_NE(d.items()[0].message.find("is not finite at frame 13 (step 10 of 12)"), std::string::npos) << messages(d);
+}
+
+TEST(StepBake, AMorphWhoseSourceIsSteppedByAReadingStepBakes) {
+  // The morph bake's clip roots (morph_bake.cpp each_clip_root) list no StepClip's step: at the
+  // morph bake a step clip's value is its samples, and refusals 3 and 7 keep a runtime input and
+  // a morph out of its step. A run through those call sites: the morph's source is stepped by a
+  // step that reads a tweened tracker, the morph starting while the step is in force; the same
+  // track ends in a spring after a set (so check_springs_before_morphs walks the step clip's
+  // track too). Through the whole bake stage: the build has no diagnostic, the step's samples
+  // are what evaluation gives (property 1), the morph is baked, and at its start (progress 0)
+  // it draws the source where the step has put it.
+  Steps f;
+  const auto t = f.tracker();
+  f.s.tween(t, P::Value, f.span(0, 16), constant({0, 0}), constant({3, 0}));
+  const std::int64_t m0 = 4;
+  const auto morph = f.morph(0, f.span(m0, 8));
+  const auto from = morph - 2;
+  const auto r = f.read_index(t);
+  const auto c = f.s.step(from, P::Translation, f.span(0, 10),
+                          {(f.p(1) + f.read(r) * f.p(5)).id, (f.p(2) + f.p(5)).id, f.p(3).id});
+  f.s.tween(from, P::Translation, f.span(10, 0), constant({1, 1, 0}), constant({1, 1, 0}));
+  f.s.spring(from, P::Translation, f.span(10, 6), constant({0, 0, 0}), 120, 8);
+  f.finish(18);
+  ir::Diagnostics d;
+  auto built = build_steps(f, d);
+  ASSERT_TRUE(built) << messages(d);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+  auto b = built_of(std::move(*built));
+  ASSERT_TRUE(b);
+  samples_equal_evaluation(*b, {f.track(from, P::Translation), c, {{r, false}}});
+  const auto* morphs = b->container->package()->baked()->morphs();
+  ASSERT_TRUE(morphs);
+  ASSERT_EQ(morphs->size(), 1u);
+  EXPECT_EQ(morphs->Get(0)->node(), morph);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at = e->evaluate(e->grid().frame_start(m0));
+  const std::vector<double> v = samples_of(*b, f.track(from, P::Translation), c);
+  ASSERT_GE(v.size(), std::size_t(3 * (m0 + 1)));
+  EXPECT_GT(v[3 * m0], 0.0);  // the read moved it: the tracker is above 0 after frame 0
+  EXPECT_TRUE(same_bits(at.nodes[from][P::Translation][0], v[3 * m0]));
+  const Bounds& mb = at.nodes[morph].bounds;
+  const Bounds& sb = at.nodes[from].bounds;
+  ASSERT_FALSE(mb.empty());
+  for (int k = 0; k < 2; ++k) {
+    EXPECT_NEAR(mb.min[k], sb.min[k], 1e-12) << k;
+    EXPECT_NEAR(mb.max[k], sb.max[k], 1e-12) << k;
+  }
+}
+
+TEST(StepBake, TheRangeEvaluatorRefusesAStepClipsHeldEnd) {
+  // C3 AD13, refusal 8 by the range evaluator's held-end way in (range.cpp end_point): b reads
+  // a's x after a's step clip has ended, where a holds the clip's end value, v[N], its bake.
+  // At layout no step clip is baked: BAKE_INPUT_UNAVAILABLE, naming the StepClip and its end
+  // value (RangeRefusals.AStepClipInTheChainIsNamedWithTheChain is the in-force way in).
+  Steps f;
+  const auto a = f.s.path(0, unit_square());
+  f.s.step(a, P::Translation, f.span(0, 6), {(f.p(1) + f.p(5)).id, f.p(2).id, f.p(3).id});
+  const auto g = f.s.group(0);
+  f.s.base(g, P::Translation,
+           expr({f.read(f.read_index(a, P::Translation, 0)).id, f.c(0).id, f.c(0).id}));
+  f.finish(12);
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = staged(f, wire, d);
+  ASSERT_TRUE(pb && ir::entity_stage(*pb, d)) << messages(d);
+  auto so_far = pb->closed_so_far(d);
+  ASSERT_TRUE(so_far) << messages(d);
+  auto b = built_of(std::move(*so_far));
+  ASSERT_TRUE(b);
+  auto r = RangeEvaluator::create(*b->container, d);
+  ASSERT_TRUE(r) << messages(d);
+  ir::Diagnostics q;
+  EXPECT_FALSE(r->property(g, P::Translation, 0, f.s.frame * 8, f.s.frame * 10, q));
+  bool named = false;
+  for (const ir::Diagnostic& x : q.items())
+    named = named || (std::string(x.code->code) == "BAKE_INPUT_UNAVAILABLE" &&
+                      x.message.find("the end value of") != std::string::npos &&
+                      x.message.find("is a StepClip, whose values are its bake") != std::string::npos);
+  EXPECT_TRUE(named) << messages(q);
 }
 
 // ------------------------------------------------------------------ property 6's fixture
