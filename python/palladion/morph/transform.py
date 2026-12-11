@@ -109,6 +109,7 @@ class Transform(Morphing):
         self._handed = None  # what the source and the target stand for at the start (`_asked`)
         self._groups = []  # the plain groups of both ends as the set-up read them (`_asked`)
         self._aligned = None  # the source's tree as the alignment left it, the results' shape
+        self._authored = []  # (a node that holds still, its clips at the hand-over): the author's, no item's
 
     def _why(self) -> str:
         return (f"it draws the results of {type(self).__name__}, which stand in its source's place. Write "
@@ -126,6 +127,7 @@ class Transform(Morphing):
         pairs = super()._set_up()
         if any(_top(n).parent is None for n in family_nodes([self.target_mobject], what)):
             self._hidden()  # where `_keep_target` may keep the target, made before the compile's snapshot
+        self._authored = [(n, n.clips()) for n in self._held_nodes(pairs)]
         return pairs
 
     def _families(self):
@@ -266,6 +268,7 @@ class Transform(Morphing):
                 "function is written last). Change the target's paint with a plain animation of the Sequential, "
                 f"before the first {what}.")
         super()._check(compiler)
+        self._refuse_raw_result_clips(compiler)
         self._readers(compiler)
         self._keep_target(compiler)
 
@@ -273,8 +276,9 @@ class Transform(Morphing):
         """The target holds still while the play runs: Manim copies it when the play begins
         and the build reads it where the play ends. Each node that must (`_held_nodes`) is
         read in the compile's record of its clips: a clip of an item the tree does not
-        order before or after this one is refused, whatever it writes; so is the node
-        following something (a live read in its base)."""
+        order before or after this one is refused, whatever it writes; so is a clip the
+        author wrote on the node directly (no item records it, so the tree cannot order
+        it), and the node following something (a live read in its base)."""
         from palladion.timeline.compile import _followed, _follows
 
         what = type(self).__name__
@@ -298,6 +302,28 @@ class Transform(Morphing):
                     f"{type(w).__name__}{at(w)} changes {_name(ids[nid])} ({prop}) while {what}{at(self)} plays, and "
                     f"that is its target {self.target_mobject!r}, which Manim copies when the play begins. Change it "
                     f"before the {what}, in a Sequential.")
+        for n, clips in self._authored:
+            if id(n) in ids and clips:
+                names = type(n)._prop_names()
+                raise NotImplementedError(
+                    f"{what}{at(self)}: a clip written on {_name(n)} directly ({names[clips[0].prop.pid]}, at "
+                    f"{clips[0].site[0]}:{clips[0].site[1]}), which no animation of the timeline records, so the "
+                    f"timeline cannot order it against the play, changes its target {self.target_mobject!r}, which "
+                    f"Manim copies when the play begins. Write that change as an animation the Sequential plays "
+                    f"before the {what}.")
+
+    def _refuse_raw_result_clips(self, compiler) -> None:
+        """A result's node is written by this morph alone, and by what reads the results
+        through the source (the lens's): an item's clip on it is READ_ONLY_HANDLE's, and a
+        clip the author wrote on it directly, which no item records, is refused here, from
+        the writers the lens lists (`lens.writers`)."""
+        for n in self._result_nodes():
+            for w, prop in lens.writers(compiler, self, n):
+                if w is None:
+                    raise NotImplementedError(
+                        f"{type(self).__name__}{at(self)}: a clip written on {_name(n)} directly ({prop}), which no "
+                        "animation of the timeline records, changes a result of it, which the morph writes. Write "
+                        "ReplacementTransform(a, b) and animate b, its target.")
 
     def _readers(self, compiler) -> None:
         """What may read the results, asked of the lens: an item beside the play that names
@@ -325,7 +351,7 @@ class Transform(Morphing):
             if not isinstance(copy, _FadedCopy):
                 continue
             node = copy.handle.node
-            authored = None
+            authored = _reshaped_as_authored(node)
             reshaped = False
             for prop in ("geometry", *(p for p in _GEOMETRY_NAMES)):
                 recs = compiler.written.get((id(node), prop), [])
@@ -426,6 +452,18 @@ def _faded_node(handle, owner):
 
 
 _GEOMETRY_NAMES = ("trim_start", "trim_end", "dash_offset")  # a path's properties that change what it draws
+
+
+def _reshaped_as_authored(node) -> str | None:
+    """The authored geometry of a path that its outline does not hold, by name: a dash, a
+    trim of its visible range; None where it draws its whole outline."""
+    if getattr(node, "dash", None) is not None:
+        return "dash"
+    for prop, rest in (("trim_start", 0.0), ("trim_end", 1.0)):
+        v = node.base(prop)
+        if not (isinstance(v, (int, float)) and float(v) == rest):
+            return prop
+    return None
 
 
 def _live_readers(compiler) -> list:
