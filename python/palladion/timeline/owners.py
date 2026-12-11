@@ -86,7 +86,8 @@ class ModelStopped(OwnerRefused):
     (`_stopped`). `kind` is the cause: "neighbour" (another item's step, `taker`; `play`
     the item whose play holds the construct), "foreground" (a member of its source in
     the foreground list; `entries` the foreground entries before the timeline it comes
-    from), or "internal" (neither: the SDK's defect)."""
+    from), "internal" (neither: the SDK's defect), or "unported" (a play of a kind the
+    model does not port, `scenelist.Unported`; `guard` names the kind)."""
 
     def __init__(self, message: str, *, item, site, kind: str, entries=(), taker=None, play=None):
         super().__init__(message, item=item, site=site, owner=None, members=(), kind=kind)
@@ -348,7 +349,7 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True)
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     return Owners(sl, marks, stopped)
@@ -434,6 +435,8 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     timeline it comes from (`SL._origins`: the foreground list gains nothing during the
     timeline but what its entries hold or a replacement writes in place of it). A step of
     neither kind (or of both at once) is refused as the SDK's defect."""
+    if getattr(e, "unported", None) is not None:
+        return _unported(e.unported)
     construct = getattr(e, "construct", None)
     item = getattr(construct, "item", None)
     ev = getattr(e, "event", None)
@@ -484,6 +487,54 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
         "through a member of its source the foreground holds. "
         "The scene is refused; this is a defect of the SDK: report it with this scene.",
         item=item, site=site, kind="internal")
+
+
+def _unported(u: SL.Unported) -> ModelStopped:
+    """The refusal of a play of a kind the model does not port (`scenelist._guard`): the
+    facts its detection records, by kind."""
+    item, d = u.item, u.data
+    it = f"the {_cls(item)} at {_site(item)}" if item is not None else "a play"
+    no = "which the model of Manim's scene lists does not port"
+    if u.kind == "change_speed":
+        fact = f"{it} is a member of the {_cls(d['group'])} at {_site(d['group'])}: a ChangeSpeed inside an animation " \
+               f"group, {no}"
+    elif u.kind == "arc":
+        fact = f"{it} is a kind of play {no}"
+    elif u.kind == "one_by_one":
+        fact = f"{it} plays, in Manim, a Group it makes of the members of {_desc(d['subject'])}, {no}"
+    elif u.kind == "matching":
+        fact = f"{it} sets {_and(d['options'])}, {no}"
+    elif u.kind == "rate":
+        fact = f"{it} has a rate function other than linear, {no} for an animation group"
+    elif u.kind == "succession_lag":
+        fact = f"{it} has a lag_ratio of {d['lag_ratio']}, {no} for a Succession"
+    elif u.kind == "unwrite":
+        owner, other = d["groups"]
+        fact = (f"{it} plays {_desc(d['subject'])}, in whose family {_desc(d['member'])} is a member of both "
+                f"{_desc(owner)} and {_desc(other)}; Manim reverses its subject's member lists while it runs, {no}")
+    elif u.kind == "padding":
+        n, m = d["counts"]
+        fact = (f"{it} aligns {_desc(d['held'])}, of {n} members, with a copy of {_desc(d['other'])}, of {m}, and "
+                f"Manim pads the shorter member list with copies, here {_desc(d['held'])}'s own, {no}")
+    elif u.kind == "matching_parent":
+        parent = _desc(d["parent"])
+        fact = (f"{it} replaces {_desc(d['source'])}, which is in the family of {parent}; {parent}, which has points "
+                f"of its own, is in the family of the source of the {_cls(d['matching'])} at {_site(d['matching'])}, "
+                f"which plays in the same play, and Manim's internal groups of a {_cls(d['matching'])} depend on "
+                f"shape matching, {no}")
+    elif u.kind == "self_containing":
+        owner = _desc(d["owner"])
+        fact = (f"{it} writes {_desc(d['target'])} in place of {_desc(d['source'])} in the members of {owner}, and "
+                f"the family of {_desc(d['target'])} holds {owner}: in Manim, {owner}'s family then holds itself, "
+                f"{no}")
+    else:
+        fact = f"{it} is of a kind the model of Manim's scene lists does not port ({u.kind})"
+    stop = "So the model stops there, and whether Manim's replace writes into a group this scene names after it is " \
+           "not known."
+    out = ModelStopped(f"{fact[0].upper()}{fact[1:]}. {stop}", item=item,
+                       site=getattr(item, "site", ("", 0)) if item is not None else ("", 0), kind="unported")
+    out.guard = u.kind
+    return out
 
 
 def _and(parts: list) -> str:

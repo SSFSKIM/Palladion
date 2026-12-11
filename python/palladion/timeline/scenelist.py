@@ -99,6 +99,16 @@ class Unmodelled(NotImplementedError):
     """The play reaches what the model does not port (TransformMatchingShapes' internal groups)."""
 
 
+class Unported(Unmodelled):
+    """A play of a kind the model does not port (`_guard`, and a replace that would make an
+    owner hold itself): `kind` names it, `item` is the SDK item, `data` what the refusal
+    states (`owners._unported`)."""
+
+    def __init__(self, kind: str, item, **data):
+        super().__init__(f"{kind}: {_label(item) if item is not None else 'a play'}")
+        self.kind, self.item, self.data = kind, item, data
+
+
 class OrderRefused(ValueError):
     """Two list edits the solve orders, both reaching the part of the scene a replacement
     searches (`_check_order`). `items` are the two SDK items (None where not one),
@@ -342,6 +352,11 @@ class SceneList:
                     self._put(owner, lst)
             for i in range(len(lst)):
                 if lst[i] is old_mobject:
+                    if owner is not None and id(owner) in self.family(new_mobject):
+                        e = Unported("self_containing", getattr(by, "item", None), owner=owner, source=old_mobject,
+                                     target=new_mobject)
+                        e.construct = by
+                        raise e
                     lst = self._editable(owner) if owner is not None else lst
                     lst[i] = new_mobject
                     if owner is not None:
@@ -426,6 +441,8 @@ class Animation:
     """Manim's `Animation`: `mobject` (Manim's empty `Mobject` when None), `introducer`
     and `remover`. `item` is what it stands for (an SDK timeline item), for messages;
     `label` names what it makes."""
+
+    unported = None  # (kind, SDK item, data) where `animation_of` met a kind the model does not port
 
     def __init__(self, mobject=None, *, run_time: float = 1.0, introducer: bool = False, remover: bool = False,
                  item=None, label=None):
@@ -632,6 +649,17 @@ class AnimationGroup(Animation):
 
 class LaggedStart(AnimationGroup):
     default_lag_ratio = 0.05
+
+
+class EmptyGroup(Animation):
+    """An animation group with no members: Manim adds its empty `Group`, then raises at its
+    begin."""
+
+    def __init__(self, **kwargs):
+        super().__init__(Made(kwargs.get("label"), "Group", ()), **kwargs)
+
+    def begin(self, scene, plan) -> None:
+        raise ManimRaises("Trying to play an animation group without animations, this is not supported")
 
 
 class Succession(AnimationGroup):
@@ -1119,6 +1147,7 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
     plan = plans.setdefault(id(play), _Plan())
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
+        _guard(play, scene)
         for a in _all_animations(play.animations):
             if isinstance(a, TransformMatchingShapes):
                 a._bind(scene)
@@ -1142,6 +1171,83 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         del plans[id(play)]  # only an open play keeps a plan
 
 
+def _guard(play: Play, scene: SceneList) -> None:
+    """Raises `Unported` at the begin of a play that holds a kind the model does not port:
+    one `animation_of` marked; a reversed `Write` (`Unwrite`) of a subject in whose family
+    one object is a member of two groups (Manim reverses the member lists while it runs);
+    a `Transform`, `ReplacementTransform` or `TransformFromCopy` whose alignment, at some
+    depth, meets two member lists of different lengths where the shorter is the scene's
+    own (Manim pads the shorter with copies: a `Transform`'s source is aligned with a copy
+    of its target, a `TransformFromCopy`'s target with a copy of its source, so the padding
+    reaches the scene only through the source, or the copy's target; a leaf against a
+    group is not this); and a `ReplacementTransform` whose
+    source an object with points of its own holds in the family of the source of a
+    `TransformMatchingShapes` in the same play (the internal groups' sorting, which the
+    model does not port without keys, puts the two apart)."""
+    anims = list(_all_animations(play.animations))
+    for a in anims:
+        if a.unported is not None:
+            kind, item, data = a.unported
+            raise Unported(kind, item, **data)
+    if not getattr(scene, "_guarded", False):
+        return
+    for a in anims:
+        item = a.item
+        if item is not None and getattr(item, "reverse", False) is True and "Write" in _names(item):
+            got = _shared_member(scene, a.mobject)
+            if got is not None:
+                raise Unported("unwrite", item, subject=a.mobject, member=got[0], groups=got[1:])
+        if type(a) in (Transform, ReplacementTransform, TransformFromCopy):  # a TransformFromCopy's mobject is its target
+            got = _padded(scene, a.mobject, a.target_mobject)
+            if got is not None:
+                raise Unported("padding", item, held=got[0], other=got[1], counts=got[2:])
+    matching = [a for a in anims if isinstance(a, TransformMatchingShapes)]
+    for a in anims if matching else ():
+        if type(a) is ReplacementTransform:
+            for m in matching:
+                parent = _point_parent(scene, a.mobject, m.source)
+                if parent is not None:
+                    raise Unported("matching_parent", a.item, source=a.mobject, parent=parent, matching=m.item)
+
+
+def _shared_member(scene: SceneList, subject):
+    """`(member, owner, other)`: an object two groups of `subject`'s family hold, else None."""
+    held: dict = {}
+    for owner in scene.get_family(subject):
+        for m in _remove_list_redundancies(list(scene.submobjects(owner))):
+            first = held.setdefault(id(m), owner)
+            if first is not owner:
+                return m, first, owner
+    return None
+
+
+def _padded(scene: SceneList, held, other, depth: int = 0):
+    """`(held', other', len(held'), len(other'))`: the first pair Manim's alignment of
+    `held` (the scene's own) with `other` (aligned through a copy) meets where `held'`'s
+    member list is the shorter, which Manim pads with copies; else None. Below a pair of
+    unequal lists the alignment pairs copies, which the scene does not hold."""
+    mh, mo = scene.submobjects(held), scene.submobjects(other)
+    if not mh or not mo or depth > 64:
+        return None
+    if len(mh) != len(mo):
+        return (held, other, len(mh), len(mo)) if len(mh) < len(mo) else None
+    for x, y in zip(mh, mo):
+        got = _padded(scene, x, y, depth + 1)
+        if got is not None:
+            return got
+    return None
+
+
+def _point_parent(scene: SceneList, source, matched):
+    """The innermost object with points of its own in `matched`'s family whose family
+    holds `source` (not `source` itself), else None."""
+    out = None
+    for x in scene.get_family(matched):
+        if x is not source and id(source) in scene.family(x) and scene.has_points(x):
+            out = x
+    return out
+
+
 def _all_animations(animations):
     for a in animations:
         yield a
@@ -1161,7 +1267,7 @@ def _label(x) -> str:
 
 
 def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True,
-        marks: dict | None = None, name=None) -> list[PlayResult]:
+        marks: dict | None = None, name=None, guard: bool = False) -> list[PlayResult]:
     """Plays `timeline` (a `Play`, `Seq` or `Par`, or None) on `scene` and returns one
     `PlayResult` per play, in the order applied. Raises `ManimRaises` where Manim would,
     `Unmodelled` where the play reaches what the model does not port, and `OrderRefused`
@@ -1174,8 +1280,11 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     `TransformMatchingShapes`'), with the index of the event (in the order applied) it
     was marked in; `scene.write_events` keeps the event of each write, and
     `scene.applied` the events and the tree's order of them (`_Order`: `anc`, `desc`).
-    `name(h)`, given, is the text an `OrderRefused` names a handle by."""
+    `name(h)`, given, is the text an `OrderRefused` names a handle by. `guard`: a play of
+    a kind the model does not port raises `Unported` at its begin (`_guard`; the compile's
+    table runs so, the differential replay of Manim's record without)."""
     order = _Order(timeline, fps)
+    scene._guarded = guard
     if not order.events:
         return []
     check = check_order and order.concurrent
@@ -1252,6 +1361,7 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
                 continue
             per_event += [()] * (len(order.events) - len(per_event))
             out = Unmodelled(f"{_label(ev.play)}: {e}")
+            out.unported = e if isinstance(e, Unported) else None
             out.partial = (per_event, present, after)
             out.construct, out.event = getattr(e, "construct", None), ev
             out.cause = getattr(scene, "_doing", (None, ""))
@@ -1633,23 +1743,54 @@ def _names(obj) -> list[str]:
     return [k.__name__ for k in type(obj).__mro__]
 
 
-def animation_of(item, label=None):
+def animation_of(item, label=None, inside=None):
     """The model animation for the SDK's animation `item` (a stand-in followed): Manim's
     class by name where its list effects differ from the base's, else Manim's base
-    `Animation` with the item's `introducer` and `remover`."""
+    `Animation` with the item's `introducer` and `remover`. `inside` is the animation
+    group that holds it. A kind the model does not port is marked (`Animation.unported`),
+    and the play that holds it stops at its begin (`_guard`)."""
     from .animation import played
 
+    raw = item
     item = played(item)
     names = _names(item)
+    out = _animation_of(item, names, label)
+    out.unported = _unported(raw, item, names, inside)
+    return out
+
+
+def _unported(raw, item, names, inside):
+    """`(kind, SDK item, data)` for a kind the model does not port, else None."""
+    if inside is not None and "ChangeSpeed" in _names(raw):
+        return "change_speed", raw, {"group": inside}
+    if "ClockwiseTransform" in names or "CounterclockwiseTransform" in names:
+        return "arc", item, {}
+    if "ShowSubmobjectsOneByOne" in names:
+        return "one_by_one", item, {"subject": item.mobjects[0]}
+    if ("TransformMatchingShapes" in names or "TransformMatchingTex" in names) and (
+            getattr(item, "transform_mismatches", False) or getattr(item, "fade_transform_mismatches", False)
+            or getattr(item, "key_map", None)):
+        options = [k for k in ("transform_mismatches", "fade_transform_mismatches", "key_map") if getattr(item, k, None)]
+        return "matching", item, {"options": options}
+    if "AnimationGroup" in names and item.animations:
+        linear = getattr(item, "_linear", None)
+        if callable(linear) and not linear():
+            return "rate", item, {}
+        if "Succession" in names and float(item.lag_ratio) != 1:
+            return "succession_lag", item, {"lag_ratio": item.lag_ratio}
+    return None
+
+
+def _animation_of(item, names, label):
     flags = {"introducer": bool(getattr(item, "introducer", False)), "remover": bool(getattr(item, "remover", False))}
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
         return TransformMatchingShapes(item.mobject, item.target_mobject, run_time=run_time, **common)
-    if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group (Manim raises): no list effect
-        return Wait(run_time, **common)
+    if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group, at whose begin Manim raises
+        return EmptyGroup(run_time=run_time, **common)
     if "AnimationGroup" in names:
-        members = [animation_of(a) for a in item.animations]
+        members = [animation_of(a, inside=item) for a in item.animations]
         cls = Succession if "Succession" in names else AnimationGroup
         return cls(*members, group=getattr(item, "group", None), run_time=run_time,
                    lag_ratio=getattr(item, "lag_ratio", None), **flags, **common)
