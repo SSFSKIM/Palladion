@@ -3947,7 +3947,8 @@ TEST(RangeViewGroup, DISABLED_StrokeFootprintBytes) {
 // The differential test (contain) over view_group_scene.h's content under cameras: every answer for
 // a node below the group, in the group's coordinates, holds what the scene evaluator gives there
 // (its box read framed on the group; each drawn point with its stroke's half width on screen
-// divided by the group's magnification). A morph is left out (a runtime-input camera refuses it).
+// divided by the group's magnification). The morph is in: its points and style are its bake's, made
+// after layout, so the range evaluator refuses them by name, and those refusals are counted too.
 TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
   using Camera = std::function<void(Package&, std::uint32_t)>;
   const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
@@ -3979,7 +3980,7 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
     const std::uint32_t g = s.group();
     s.pkg->composition->nodes[g]->key = "view";
     s.pkg->composition->view_group = g;
-    const ViewContent c = view_content(s, g, g, false);
+    const ViewContent c = view_content(s, g, g);
     camera(s, g);
     auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
     ASSERT_TRUE(built);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,16 @@ struct Extent {
 
 /// LAYOUT_UNSUPPORTED naming node `i` by its type name, index, id and provenance.
 ir::Diagnostic& at_node(ir::Diagnostics& d, const schema::ScenePackage& pkg, std::uint32_t i, std::string message);
+
+/// "Path[probe] (node 2, scene.py:12)": node `i` by its type name, key, index and provenance.
+std::string named(const schema::ScenePackage& pkg, std::uint32_t i);
+
+/// The read of another node (a Read leaf, C3 AD6) that `outputs` reach in `graph`, the lowest by
+/// index, as a refusal names it ("the value of Tracker[t] (node 2, scene.py:12)"); nothing where
+/// they reach none. The stage evaluates its lengths and rates with no scene to read (a bake does
+/// not evaluate reads yet, C3 V1 M4), so each such value is refused by name before it is evaluated.
+std::optional<std::string> read_reached(const schema::ScenePackage& pkg, const eval::Graph& graph,
+                                        std::span<const std::uint32_t> outputs);
 
 /// Measures items of one package. `graph` gives the package's expression graph, built once by
 /// the caller (the stage's one call site); it is asked for only when a base Rotation, Angle or

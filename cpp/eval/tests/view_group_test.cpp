@@ -1981,9 +1981,9 @@ struct Ranged {
 };
 std::unique_ptr<Ranged> ranged(const Camera& camera) {
   auto out = std::make_unique<Ranged>();
-  // No morph: a morph under a camera a runtime input drives is V2's expected failure
-  // (MorphBindingTimesWalkPastTheGroup), and the range evaluator refuses a morph's points anyway.
-  out->b = camera_scene(camera, &out->c, nullptr, false);
+  // The whole content, the morph with it: the range evaluator refuses a morph's points (the morph
+  // stage's output, made after layout), and the answers compared here are of other nodes.
+  out->b = camera_scene(camera, &out->c, nullptr);
   if (!out->b) return nullptr;
   ir::Diagnostics d;
   out->r = RangeEvaluator::create(*out->b->container, d);
