@@ -15,6 +15,8 @@
 namespace palladion::gpu::shaders {
 std::span<const uint8_t> smoke_spirv();
 std::string_view smoke_msl();
+std::span<const uint8_t> render_probe_spirv();
+std::string_view render_probe_msl();
 }  // namespace palladion::gpu::shaders
 
 namespace gpu = palladion::gpu;
@@ -181,6 +183,74 @@ bool intraTrial(Env& e, uint32_t n, uint32_t trial) {
     return ok;
 }
 
+// D: one list of three encoders: a compute pass writes the colour word; a render pass (its own encoder, after the
+// list's full barrier) clears a target and draws a full-target triangle whose vertex stage pulls the word through the
+// pushed block; a copy (a third encoder) reads the target back. Every texel must be the colour plus the tint.
+bool renderTrial(Env& e, uint32_t, uint32_t trial) {
+    static gpu::RenderPipeline* pipe = nullptr;
+    static gpu::Device* made = nullptr;
+    if (made != e.dev.get()) {
+        const gpu::ColorTarget ct[] = {{gpu::Format::RGBA8Unorm}};
+        gpu::RenderPipelineDesc rd;
+        rd.vertex = {gpu::shaders::render_probe_spirv(), gpu::shaders::render_probe_msl(), "vsFull"};
+        rd.fragment = {gpu::shaders::render_probe_spirv(), gpu::shaders::render_probe_msl(), "fsFlat"};
+        rd.colors = ct;
+        rd.label = "probe.render";
+        pipe = e.dev->createRenderPipeline(rd);
+        made = e.dev.get();
+    }
+    if (!pipe) return false;
+    constexpr uint32_t W = 96, H = 64;
+    auto* in = reinterpret_cast<uint32_t*>(e.stream->cpu);
+    in[0] = 0x80402010u + trial;  // +0 in the compute pass
+    in[1] = 3;                    // the tint
+    gpu::Texture* t = e.dev->createTexture({gpu::Format::RGBA8Unorm, W, H, 1, gpu::kTexColorTarget | gpu::kTexCopySrc, "rt"});
+    gpu::Region* word = e.dev->createRegion(e.scratch, 0, 256, "color");
+    gpu::Region* r = e.dev->createRegion(e.readback, 0, 512 * H, "r");  // rows of 512 bytes (W * 4 rounded to 256)
+    auto rec = e.dev->createRecorder();
+    gpu::CommandList* l = rec->begin("render");
+    {
+        const gpu::Use u[] = {{word, nullptr, gpu::Access::Overwrite}};
+        gpu::ComputePass* p = l->beginCompute({u, "color"});
+        AddPush pu{e.stream->gpu, p->address(0), 1, 0};
+        p->dispatch(e.add, &pu, sizeof pu, 1);
+        p->end();
+    }
+    {
+        gpu::ColorAttachment ca;
+        ca.texture = t;
+        ca.load = gpu::LoadOp::Clear;
+        const gpu::ColorAttachment cas[] = {ca};
+        const gpu::Use u[] = {{word, nullptr, gpu::Access::Read, gpu::kStageVertex}};
+        gpu::RenderPassDesc rp;
+        rp.colors = cas;
+        rp.pass = {u, "draw"};
+        gpu::RenderPass* p = l->beginRender(rp);
+        struct {
+            uint64_t color, tint;
+        } pu{p->address(0), e.stream->gpu + 4};
+        p->draw(pipe, &pu, sizeof pu, 3);
+        p->end();
+    }
+    l->copy(t, r, 0, 512);
+    l->end();
+    gpu::CommandList* ls[] = {l};
+    e.dev->wait(e.dev->submit(ls));
+    const uint32_t want = in[0] + in[1];
+    bool ok = true;
+    for (uint32_t y = 0; y < H && ok; ++y)
+        for (uint32_t x = 0; x < W && ok; ++x) {
+            uint32_t c;
+            std::memcpy(&c, r->cpu() + y * 512 + x * 4, 4);
+            ok = c == want;
+            if (!ok) std::printf("  render: texel %u,%u is %08x, want %08x\n", x, y, c, want);
+        }
+    e.dev->destroy(t);
+    e.dev->destroy(word);
+    e.dev->destroy(r);
+    return ok;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -194,7 +264,8 @@ int main(int argc, char** argv) {
     };
     const Probe probes[] = {{"join (producer barrier ahead of a list)", joinTrial, gpu::SyncMode::DropListJoins},
                             {"indirect arguments (intra-encoder barrier)", indirectTrial, gpu::SyncMode::DropPassBarriers},
-                            {"dispatch to dispatch (intra-encoder barrier)", intraTrial, gpu::SyncMode::DropPassBarriers}};
+                            {"dispatch to dispatch (intra-encoder barrier)", intraTrial, gpu::SyncMode::DropPassBarriers},
+                            {"compute, render, copy (three encoders)", renderTrial, gpu::SyncMode::Oracle}};
     bool manifest = false;
     for (const Probe& p : probes)
         for (gpu::SyncMode m : {gpu::SyncMode::Derived, p.control}) {
