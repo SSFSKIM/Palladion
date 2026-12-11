@@ -120,6 +120,8 @@ struct Workers {
   struct W {
     std::unique_ptr<cpux::Executor> ex;
     cpux::Kept kept;
+    size_t words = 0;    // mapped: the records' size (prepare_kept), written later into G2's staging
+    std::vector<uint32_t> off;
     int frame = -1;      // the job
     bool busy = false, ready = false;
     double ms = 0;       // the last job's wall ms
@@ -131,6 +133,7 @@ struct Workers {
   bool stop = false;
   const std::vector<t0::DisplayList>* dls = nullptr;
   std::array<float, 4> bg{};
+  bool mapped = false;
 
   Workers(int n, int threads) {
     for (int i = 0; i < n; ++i) {
@@ -159,7 +162,8 @@ struct Workers {
       }
       const double t0 = now_s();
       x.ex->render((*dls)[size_t(f)], bg, nullptr);
-      x.ex->emit(x.kept);
+      if (mapped) x.words = x.ex->prepare_kept();
+      else x.ex->emit(x.kept);
       x.ms = (now_s() - t0) * 1e3;
       {
         std::lock_guard<std::mutex> l(mu);
@@ -294,9 +298,22 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
         const double h0 = now_s();
         g2::GpuFrame f = gc.set_frame(dls[size_t(x->frame)], bg);
         const double h1 = now_s();
-        auto* e = dev.begin();
-        const uint32_t ts0 = e->timestamp();
-        upload(gc, e, f, x->kept);
+        tier0n::gpu::Encoder* e = nullptr;
+        uint32_t ts0 = 0;
+        if (wk->mapped) {  // the records written in place into f's staging by the worker's pool, then the copy recorded
+#ifdef G2_HAS_UPLOAD_RECORDS
+          const g2::Gpu::MappedRecords m = gc.map_records(f, x->words);
+          x->off.resize(x->ex->tile_count());
+          x->ex->write_kept(m.words, m.base, x->off.data());
+          e = dev.begin();
+          ts0 = e->timestamp();
+          gc.upload_mapped(e, f, x->words, x->off);
+#endif
+        } else {
+          e = dev.begin();
+          ts0 = e->timestamp();
+          upload(gc, e, f, x->kept);
+        }
         const double h2 = now_s();
         gc.record_compose(e, f);
         const uint32_t ts1 = e->timestamp();
@@ -395,7 +412,7 @@ int main(int argc, char** argv) {
       gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
       g2::Gpu gf(*dev, file.paths, gfo), gc(*dev, file.paths, gco);
       Workers wk(nwork, wthreads);
-      wk.dls = &dls, wk.bg = bg;
+      wk.dls = &dls, wk.bg = bg, wk.mapped = get("--mapped", "0") == "1";
       // warm: every frame once through G2 in full (regions grown); the compose instance by a G2 frame of its own
       for (size_t i = 0; i < dls.size(); ++i)
         for (g2::Gpu* g : {&gf, &gc})
@@ -468,7 +485,7 @@ int main(int argc, char** argv) {
                     "\"mode\": \"%s\", \"frames\": %zu, \"wall_s\": %.3f, \"fps\": %.2f, \"gpu_frames\": %d, "
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
-                    "\"device_thread_busy\": %.3f, \"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
+                    "\"mapped\": %s, \"device_thread_busy\": %.3f, \"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
                     "\"set_frame_ms\": %.3f, \"compose_slots\": %u, \"t_g2_alone_ms\": %.3f, \"t_upload_compose_alone_ms\": %.3f, "
                     "\"upload_host_alone_ms\": %.3f, \"fps_cpu_path\": %.2f, \"ceiling_fps\": %.2f, "
                     "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
@@ -476,7 +493,7 @@ int main(int argc, char** argv) {
                     name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
-                    chk.cpu_frames, 1.0 - r.wait_s / r.wall_s, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
+                    chk.cpu_frames, wk.mapped ? "true" : "false", 1.0 - r.wait_s / r.wall_s, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
                     med(r.set_frame_ms), gc.slots(), t_g2, t_cu, med(cal_up_host), fps_cpu, mode == "mixed" ? ceiling : 0.0,
                     r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);

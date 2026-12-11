@@ -358,6 +358,27 @@ int cmd_kept(const Opts& o) {
                         name_of(path).c_str(), fr, ss.c_str(), ref.kc.size(), kept.used);
           ++bad_buf;
         }
+        {  // the two-step form at a base (G2's map_records): relocated back, it must be the same buffer
+          const uint32_t B = 0x01234567u;
+          const size_t n = e->prepare_kept();
+          std::vector<uint32_t> w(n), off(e->tile_count());
+          e->write_kept(w.data(), B, off.data());
+          for (size_t t = 0; t < off.size(); ++t) {
+            if (!off[t]) continue;
+            off[t] -= B;
+            const uint32_t* r = w.data() + off[t];
+            const uint32_t nn = r[0] & 0xFFFFu;
+            const size_t e0 = off[t] + ((r[0] >> 16) & 1u ? 9 : 1);
+            size_t ne = 0;
+            for (uint32_t j = 0; j < nn; ++j) ne += w[e0 + j] >> 31;
+            for (size_t k = e0 + nn; k < e0 + nn + 8 * ne; ++k)
+              if (w[k]) w[k] -= B;
+          }
+          if (off != ref.kc_off || w != ref.kc) {
+            if (bad_buf < 5) std::printf("{\"based_form_differs\": \"%s f%u s%s\"}\n", name_of(path).c_str(), fr, ss.c_str());
+            ++bad_buf;
+          }
+        }
         for (size_t t = 0; t < ref.kc_off.size(); ++t) {
           model_canonical(ref, t, a);
           e->canonical(int(t), b);

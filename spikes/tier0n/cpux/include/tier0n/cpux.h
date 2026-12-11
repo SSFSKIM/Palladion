@@ -87,6 +87,13 @@ class Executor {
   void key_input(int tile, bool relative, std::vector<uint32_t>& out) const;
   // The last render's coverage in G2's stored kept form, written in parallel (stage_ms()["emit"]).
   void emit(Kept& k);
+  // The same in two steps, for a buffer someone else owns (G2's map_records): prepare_kept() sizes the records and
+  // returns the words they take (word 0 the pad); write_kept() writes them into words[0, that) in parallel, with every
+  // record and chunk offset as `base` + its index there, and per tile (tile_count() of them) its record's offset in
+  // `tile_offsets` (0: no entries).
+  size_t prepare_kept();
+  void write_kept(uint32_t* words, uint32_t base, uint32_t* tile_offsets);
+  size_t tile_count() const;
   // The floating-point mode on every pool thread: bit 0 set when any thread flushes denormal results to zero (x86
   // MXCSR.FZ, arm64 FPCR.FZ), bit 1 when any treats denormal inputs as zero (MXCSR.DAZ). 0: IEEE, as the model's.
   // `threads_read`: how many of the pool's threads took part (threads inherit the mode of the one that made them).

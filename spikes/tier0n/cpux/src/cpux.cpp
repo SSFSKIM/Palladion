@@ -1006,13 +1006,13 @@ struct Executor::Impl {
   }
   // the stored kept form: sizes per busy tile, offsets in tile order, then the records, in parallel
   std::vector<uint32_t> emit_size;
-  void emit(Kept& k) {
+  size_t kept_words_ = 0;
+  size_t prepare_kept() {
     const double t0 = now_ms();
     const size_t NT = tiles.size();
     emit_size.resize(NT);
     band_emit.resize(size_t(TY_) + 1);
-    // sizes of the busy tiles, summed per tile row
-    pool.run(TY_, [&](int r, int) {
+    pool.run(TY_, [&](int r, int) {  // sizes of the busy tiles, summed per tile row
       uint32_t sum = 0;
       for (uint32_t cc : band_busy[size_t(r)]) {
         const size_t t = size_t(r) * size_t(TX_) + cc;
@@ -1028,25 +1028,30 @@ struct Executor::Impl {
       }
       band_emit[size_t(r)] = sum;
     }, 4);
-    uint32_t at = 1;
+    uint32_t at = 1;  // word 0 is the pad
     for (int r = 0; r < TY_; ++r) {
       const uint32_t v = band_emit[size_t(r)];
       band_emit[size_t(r)] = at;
       at += v;
     }
-    if (k.off.size() != NT) k.off.assign(NT, 0);
-    else std::memset(k.off.data(), 0, NT * sizeof(uint32_t));
-    k.kc.resize(at);  // exactly the frame's words (capacity kept; growth zero-fills only the new words)
-    k.kc[0] = 0;
-    k.used = at;
-    uint32_t* const kc = k.kc.data();
+    kept_words_ = at;
+    stage["emit_sizes"] = now_ms() - t0;
+    return at;
+  }
+  // the records into dst[0, kept_words_) (dst[0] the pad), every offset written as base + its index in dst; off: one
+  // word a tile (base + record index, 0: none)
+  void write_kept(uint32_t* const kc, uint32_t base, uint32_t* const off) {
+    const double t0 = now_ms();
+    const size_t NT = tiles.size();
+    std::memset(off, 0, NT * sizeof(uint32_t));
+    kc[0] = 0;
     pool.run(TY_, [&](int r, int) {
-      uint32_t base = band_emit[size_t(r)];
+      uint32_t at = band_emit[size_t(r)];
       for (uint32_t cc : band_busy[size_t(r)]) {
         const size_t t = size_t(r) * size_t(TX_) + cc;
-        k.off[t] = base;
+        off[t] = base + at;
         const TileCoverage& tc = tiles[t];
-        uint32_t* r0 = kc + base;
+        uint32_t* r0 = kc + at;
         size_t ne = 0;
         for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
         const size_t n = tc.entries.size();
@@ -1069,7 +1074,7 @@ struct Executor::Impl {
               tab[8 * ei + size_t(c)] = 0;
               continue;
             }
-            tab[8 * ei + size_t(c)] = base + uint32_t(w);
+            tab[8 * ei + size_t(c)] = base + at + uint32_t(w);
             r0[w++] = rw0, r0[w++] = rw1;
             const size_t words = size_t(std::popcount(uint32_t(e.touched[2 * c]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
@@ -1080,11 +1085,21 @@ struct Executor::Impl {
           }
           ++ei;
         }
-        base += emit_size[t];
+        at += emit_size[t];
       }
     }, 2);
+    stage["emit_write"] = now_ms() - t0;
+  }
+  void emit(Kept& k) {
+    const double t0 = now_ms();
+    const size_t n = prepare_kept();
+    k.kc.resize(n);  // exactly the frame's words (capacity kept; growth zero-fills only the new words)
+    k.off.resize(tiles.size());
+    k.used = n;
+    write_kept(k.kc.data(), 0, k.off.data());
     stage["emit"] = now_ms() - t0;
   }
+
   void canonical(int ti, std::vector<uint32_t>& out) const {
     out.clear();
     const TileCoverage& tc = tiles[size_t(ti)];
@@ -1415,6 +1430,9 @@ void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->ca
 std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
 void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
 void Executor::emit(Kept& k) { impl_->emit(k); }
+size_t Executor::prepare_kept() { return impl_->prepare_kept(); }
+void Executor::write_kept(uint32_t* words, uint32_t base, uint32_t* tile_offsets) { impl_->write_kept(words, base, tile_offsets); }
+size_t Executor::tile_count() const { return impl_->tiles.size(); }
 int Executor::fp_mode(int* threads_read) {
   std::atomic<int> m{0};
   std::vector<std::atomic<int>> seen(size_t(impl_->pool.size()));
