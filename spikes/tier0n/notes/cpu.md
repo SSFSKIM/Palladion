@@ -33,8 +33,11 @@ Equality with production (`tier0n::compare` + `same_content`, every frame the ru
 - Run-to-run identity, `tier0n-cpu-frames identity W-math.pdl --scale 1|2 --threads 1,8,28 --frames 16` (L4): 144
   runs each (in order, shuffled, in order again, at each thread count; the strip buffer reused across frames as a
   renderer does): 0 mismatches against production's strips and the CPU mirror's overlay.
+- Run-to-run identity on W-illus-flat (1080p at 1, 8, 28 threads; 4K at 1 and 28) and S-60k (1080p at 1, 8, 28),
+  8 frames each (palladion-cpu): 0 mismatches.
 - Across hosts: the same command on the Mac (NEON) and the L4 (AVX2) gives the same whole-sequence hashes of
-  production's strips and the mirror's overlay over those 16 frames, at 1080p and at 4K.
+  production's strips and the mirror's overlay for W-math over 16 frames, at 1080p and at 4K; the mini (NEON) and
+  palladion-cpu (AVX2) give the same hashes for W-illus-flat (1080p and 4K) and S-60k (1080p) over 8 frames.
 - Upload variants (`tier0n-cpu-upload`, L4, W-math 1080p and 4K): the first frame resolved by production's
   resolve SPIR-V from each delivery (staging with either builder, host, rebar, transfer) equals the CPU mirror
   within FD15.
@@ -91,9 +94,15 @@ the second copy.
 
 Memory types: device-local (23 GB heap), host-visible coherent system memory (cached and uncached), and
 device-local host-visible over the whole 23 GB heap (resizable BAR exposed). With production's resolve shader
-unchanged, all four deliveries are correct. W-math is too small for the delivery to matter (0.36 MB a frame at
-1080p, 1.07 MB at 4K); at 4K the resolve itself is about half a millisecond on the L4, dominated by writing the
-16-byte-a-pixel overlay. Resolving from host memory over PCIe makes the resolve slower than from device memory.
+unchanged, all four deliveries are correct (W-math, W-illus-flat 1080p and 4K, S-60k: first frame within FD15 of
+the mirror). W-math is too small for the delivery to matter (0.36 MB a frame at 1080p, 1.07 MB at 4K); at 4K its
+resolve is about half a millisecond, dominated by writing the 16-byte-a-pixel overlay. W-illus-flat moves 34 MB a
+frame at 1080p and 68 MB at 4K: production's packing copy (2.4 ms at 1080p) and the GPU copy (1.3 ms) are what
+writing in place removes; the resolve reading host memory over PCIe is slower than from device memory, while ReBAR
+keeps the device-memory resolve time. The L4 was shared with other lanes' jobs (load 6 to 38) through these runs,
+so which delivery wins end to end is for the timed batch; one untimed run showed in-place writes of 68 MB slower
+than building into cached memory and copying, under the heaviest load, which the timed batch settles (the write
+phase now copies whole rows out, so a write-combined target sees only sequential full-line writes).
 
 Apple (by reading production's Metal backend, not measured): every RHI buffer is MTLStorageModeShared; writeBuffer
 memcpys straight into the buffer when nothing is in flight, and otherwise stages and adds a GPU blit. With frames
@@ -116,6 +125,10 @@ black), so every variant here, which runs that shader unchanged, writes every pi
 
 ## Open
 
-- The timed batch (`timed.sh`) waits for the lead's window; the mini runs its sections 1, 2 and 4 (no Metal upload
-  tool: the Apple delivery is the reading above).
+- The timed batch (`timed.sh <data> <out.jsonl> <commit>`) waits for the lead's window. On the L4 it runs: production
+  as built (pld-tier0-gpu replay, all threads), per-stage CPU of both builders (1, 8 and all threads at 1080p, all
+  threads at 4K), the upload variants once, and the three frame classes (production's builder and C0+'s, resident
+  hashes; C0+'s rehashing paths). On the mini the same without S-60k and without the upload variants (no Metal
+  upload tool: the Apple delivery is the reading above). Binaries are built on palladion-cpu (copied to the L4) and
+  on the mini from the commit given.
 - Not built: (e) the resolve that keeps 64-px tiles on the wire and splits them on the GPU; per-row reuse.
