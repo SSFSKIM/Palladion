@@ -4,6 +4,8 @@
 
 #if defined(__x86_64__)
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 namespace tier0n::cpux {
@@ -83,6 +85,56 @@ __attribute__((target("avx2"))) uint64_t mask_avx2(const int32_t* acc, const Lan
 }
 #endif
 
+
+#if defined(__aarch64__)
+inline int32x4_t lane4(int i) {
+  const int32_t b = 4 * i;
+  const int32x4_t base = {0, 1, 2, 3};
+  return vaddq_s32(base, vdupq_n_s32(b));
+}
+void add_range_neon(int32_t* acc, int ka, int kb, int32_t v) {
+  const int32x4_t lo = vdupq_n_s32(ka), hi = vdupq_n_s32(kb), vv = vdupq_n_s32(v);
+  for (int i = ka >> 2; i <= (kb >> 2); ++i) {
+    const int32x4_t idx = lane4(i);
+    const uint32x4_t m = vandq_u32(vcgeq_s32(idx, lo), vcleq_s32(idx, hi));
+    int32_t* p = acc + 4 * i;
+    vst1q_s32(p, vaddq_s32(vld1q_s32(p), vandq_s32(vreinterpretq_s32_u32(m), vv)));
+  }
+}
+uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
+  int32x4_t w[16];
+  for (int i = 0; i < 16; ++i) w[i] = vld1q_s32(acc + 4 * i);
+  for (int j = 0; j < n; ++j) {
+    const LaneEdge& x = e[j];
+    const int32x4_t lo = vdupq_n_s32(x.ka), hi = vdupq_n_s32(x.kb), dir = vdupq_n_s32(x.dir);
+    const int i0 = x.ka >> 2, i1 = x.kb >> 2;
+    if (x.all) {
+      for (int i = i0; i <= i1; ++i) {
+        const int32x4_t idx = lane4(i);
+        const uint32x4_t m = vandq_u32(vcgeq_s32(idx, lo), vcleq_s32(idx, hi));
+        w[i] = vaddq_s32(w[i], vandq_s32(vreinterpretq_s32_u32(m), dir));
+      }
+    } else {
+      const int32x4_t dy = vdupq_n_s32(x.dy), dx = vdupq_n_s32(x.dx), nF = vdupq_n_s32(x.nF);
+      for (int i = i0; i <= i1; ++i) {
+        const int32x4_t idx = lane4(i);
+        const int32x4_t G = vsubq_s32(vmulq_s32(vld1q_s32(g_sx + 4 * i), dy), vmulq_s32(vld1q_s32(g_sy + 4 * i), dx));
+        const uint32x4_t m = vandq_u32(vcgtq_s32(G, nF), vandq_u32(vcgeq_s32(idx, lo), vcleq_s32(idx, hi)));
+        w[i] = vaddq_s32(w[i], vandq_s32(vreinterpretq_s32_u32(m), dir));
+      }
+    }
+  }
+  uint64_t M = 0;
+  const int32x4_t one = vdupq_n_s32(1);
+  const uint32x4_t bitv = {1, 2, 4, 8};
+  for (int i = 0; i < 16; ++i) {
+    const int32x4_t t = rule ? vandq_s32(w[i], one) : w[i];
+    const uint32x4_t nz = vtstq_s32(t, t);
+    M |= uint64_t(vaddvq_u32(vandq_u32(nz, bitv))) << (4 * i);
+  }
+  return M;
+}
+#endif
 }  // namespace
 
 const Lanes& lanes(const int32_t* sx, const int32_t* sy) {
@@ -92,6 +144,9 @@ const Lanes& lanes(const int32_t* sx, const int32_t* sy) {
 #if defined(__x86_64__)
   static const Lanes avx2{add_range_avx2, mask_avx2};
   if (__builtin_cpu_supports("avx2")) return avx2;
+#elif defined(__aarch64__)
+  static const Lanes neon{add_range_neon, mask_neon};
+  return neon;
 #endif
   return plain;
 }
