@@ -4,8 +4,8 @@ Measurement spike for the clean-sheet design's sections 4.2–4.4 (the resident 
 inputs, the frame key). The question was whether a "resident scene plus a per-frame block of values"
 holds on real packages, what it costs against production, and what the data contract between the
 evaluator and the renderer should be. The deliverable is this report and a proposed contract, not a
-merge. Everything here was measured against `origin/main` at `69f15f36` (the seventeenth landing's
-successor; PR #260 is not in it).
+merge. Everything here was measured against `origin/main` at `69f15f36` (after the seventeenth landing,
+before the eighteenth; PR #260 is not in it).
 
 - Prototype: `spikes/framevalues/` on the local branch `spike/frame-values` (C++23, links the
   production evaluator). `src/program.{h,cpp}` is the model, `src/reconstruct.cpp` rebuilds
@@ -82,25 +82,27 @@ Per frame, at one shutter step (frame means over the whole scene; bytes as secti
 | package | frames | nodes | steps / in `maybe` | dynamic nodes | draws / dynamic | value block B | changed B | generated drawn B | new generated outputs | key classes | paint-only / changed | repeat frames |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | circle_area | 331 | 5 | 130 / 9 | 3 | 4.3 / 3.3 | 93.0 | 12.7 | 0.0 | 0 | 91 | 87 / 90 | 237 |
-| vertex_form | 522 | 36 | 972 / 51 | 19 | 26.2 / 10.2 | 300 | 109 | 3,042 | 1,704 | 486 | 47 / 486 | 0 |
+| vertex_form | 522 | 36 | 972 / 51 | 19 | 26.2 / 10.2 | 300 | 109 | 3,042 | 713 | 486 | 47 / 486 | 0 |
 | expr_surface | 540 | 8 | 208 / 10 | 4 | 2.8 / 2.8 | 295 | 7.5 | 0.0 | 0 | 540 | 0 / 539 | 0 |
 | foundation_seams | 1,696 | 40 | 1,040 / 36 | 21 | 24.1 / 8.1 | 330 | 15.0 | 6,367 | 2 | 343 | 263 / 342 | 1,348 |
-| morph_algebra | 534 | 133 | 3,724 / 651 | 132 | 30.9 / 30.9 | 1,506 | 115 | 1,683 | 3,092 | 273 | 0 / 272 | 261 |
+| morph_algebra | 534 | 133 | 3,724 / 651 | 132 | 30.9 / 30.9 | 1,506 | 115 | 1,683 | 1,510 | 273 | 0 / 272 | 261 |
 | camera_grid | 420 | 451 | 11,726 / 449 | 447 | 849 / 846 | 23,688 | 13,705 | 0.0 | 0 | 241 | 0 / 240 | 177 |
 | W-math | 2,820 | 2,385 | 62,010 / 2,666 | 2,384 | 2,336 / 2,336 | 65,413 | 7,850 | 0.0 | 0 | 2,820 | 2,726 / 2,819 | 0 |
 | static_paths 10⁴ | 600 | 10,101 | 262,626 / 0 | 0 | 20,000 / 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1 | 0 / 0 | 599 |
 | glyph tiling 715 | 120 | 10,726 | 278,876 / 0 | 0 | 10,010 / 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1 | 0 / 0 | 119 |
 | glyph tiling 7,143 | 24 | 107,146 | 2,785,796 / 0 | 0 | 100,002 / 0.0 | 0.0 | 0.0 | 0.0 | 0 | 1 | 0 / 0 | 23 |
-| foundation_seams_plot | 1,696 | 41 | 1,107 / 38 | 22 | 24.1 / 8.1 | 334 | 42.2 | 6,406 | 63 | 373 | 263 / 372 | 0 |
-| vertex_form_late | 552 | 36 | 972 / 53 | 20 | 26.4 / 11.4 | 335 | 112 | 3,044 | 1,704 | 515 | 47 / 515 | 0 |
+| foundation_seams_plot | 1,696 | 41 | 1,107 / 38 | 22 | 24.1 / 8.1 | 334 | 42.2 | 6,406 | 32 | 373 | 263 / 372 | 0 |
+| vertex_form_late | 552 | 36 | 972 / 53 | 20 | 26.4 / 11.4 | 335 | 112 | 3,044 | 713 | 515 | 47 / 515 | 0 |
 
 - *Value block*: the bytes a frame's dynamic values take if sent whole (slot id and the field groups
   its node can change, the order when it can vary, the 3D values); *changed*: the part of it that
   differs from the worker's previous frame (28 B per remade draw); *generated drawn*: verbs and
-  points of the generated paths the frame draws; *new generated outputs*: memo misses over the run,
-  the most that is ever generated and uploaded (each is uploaded once per distinct hash).
+  points of the generated paths the frame draws; *new generated outputs*: misses of the narrowing
+  memo M2 over the run, an upper bound on the distinct outputs made and uploaded (each is uploaded
+  once per distinct hash).
 - `foundation_seams` draws 6.4 KB of clipped curve per frame, all of it two outputs made once.
-  `vertex_form`'s three per-instant `ExprPath`s make about three outputs a frame (1 KB each).
+  `vertex_form`'s three per-instant `ExprPath`s make at most 1.4 new outputs a frame (713 over 522
+  frames), about 3 KB drawn.
 - *Repeat frames* are frames in which no step ran (the previous description, reused whole).
   `foundation_seams_plot` has none where its base has 1,348: the analysis of what varies treats a
   curve that reads a value through a read as varying at every instant (section 11), so its geometry
@@ -146,11 +148,14 @@ Three things in that table are the contract's tests rather than its features:
   was resident in the base package and dynamic in the edited one; its records in the frames before the
   change hash the same either way (a resident record and a remade record are the same bytes).
 - **A constant plot made read-driven later** re-keys only the frames from the change on. The curve is
-  resident (sampled once at open) in the base and generated per frame in the edit; before the change
-  both forms hash equal (**one hash function per logical form**, tested directly: the base's resident
-  leaf and the edit's generated leaf for the same frame are bit-identical). No ulp appeared from
-  Python-folded constants: the plotted expression reads the tweened value through the IR, so the
-  value the curve sees before the tween starts is the same binary64 constant in both packages.
+  resident (sampled once at open) in the base and generated in the edit; for frames 0–1272 the base
+  draws it from its resident record and the edit from a generated output, and every one of those
+  frames has the same key in both, so the two forms of the curve hash equal (**one hash function
+  per logical form**, tested directly). No ulp difference could arise in this edit: before the tween
+  the curve is `1.0·x·x`, and a product by exactly 1.0 is exact in binary64 and in the interval
+  evaluator. An edit that folds a constant inexactly (a value Python computed differently from the
+  IR's evaluation) could move a sampled point by an ulp; that frame would then re-key, which is
+  correct, since its pixels may differ.
 - **Ranks renumbered without reordering** (z 1, 2 against 10, 20) gives zero new keys.
 
 **Groupings never shape the key.** The same frame under two reuse groupings has one key: on every
@@ -205,11 +210,11 @@ Everything else (transforms, opacity, colours, stroke width, visibility, ZIndex,
 value over resident geometry.
 
 **5.2 On the packages measured.** `vertex_form`: three per-instant `ExprPath`s, about two generated
-draws and three new outputs a frame. `foundation_seams`: two constant clipped curves, made once and
-drawn from the memo on every frame. `morph_algebra`: 47 morphs and 20 trims (Write, Create), 3.3
-generated draws a frame, 3,092 distinct outputs over 534 frames. `foundation_seams_plot`: one
-read-driven curve, re-sampled only while its read moves (63 distinct outputs, 31 of them the
-curve's). The rest generate nothing.
+draws and at most 1.4 new outputs a frame. `foundation_seams`: two constant clipped curves, made once
+and drawn from the memo on every frame. `morph_algebra`: 47 morphs and 20 trims (Write, Create), 3.3
+generated draws a frame, at most 1,510 distinct outputs over 534 frames. `foundation_seams_plot`: one
+read-driven curve, re-sampled only while its read moves (31 samplings over 1,696 frames). The rest
+generate nothing.
 
 **5.3 In the owner's scripts** (static census of 4,239 scenes in 329 videos, `notes/census.md`;
 counts only, upper bounds because a scene's sites are summed over its beats).
@@ -352,8 +357,9 @@ a draw, card or light that cannot show is left out; opacities and alphas clamped
 as 0; a stroke draw is NonZero; the miter limit only for a Miter join; the sentinel camera when there
 is no 3D; per-step vectors collapse to one entry exactly when bit-identical. A draw's transform is its
 chain composed in binary64 on the CPU and narrowed once to float32; a draw's opacity the clamped
-binary64 product of its own and its ancestors', narrowed once; whether it shows is decided from those
-float32 values (`cpp/render/tier0/src/overlay.cpp:139`). Paint order: siblings by (ZIndex, then
+binary64 product of its own and its ancestors', narrowed once; whether it shows (the float32 product of
+its colour's alpha and its opacity is nonzero, `cpp/render/tier0/src/overlay.cpp:139`) follows from
+those float32 values. Paint order: siblings by (ZIndex, then
 PaintRank once AD17 lands), stable in node order, NaN as 0, a node before its children; only the
 resolved order is in the form.
 
@@ -375,8 +381,8 @@ resolved order is in the form.
 - **Records** of the dynamic slots, remade only for nodes a step touched this frame. A record is
   {geometry ref, transform f32×6, scene map f32×6 (under the view group only), fill rule,
   stroke {width f32, join, cap, miter f32} (stroke draws only), colour f32×4, opacity f32}: 80 to
-  114 bytes in canonical form (`DrawRec::finish`); the entity id travels beside it and outside the key. The geometry ref is a package
-  resource hash or the hash of a generated output.
+  114 bytes in canonical form (`DrawRec::finish`). The entity id travels beside it, outside the key.
+  The geometry ref is a package resource hash or the hash of a generated output.
 - **The value block** (what crosses to the GPU when the frame is not a repeat of the previous one):
   per dynamic slot drawn, the slot id and the field groups its node can change (transform 24 B,
   scene map 24 B, paint 24 B, geometry ref 4 B, or a 32 B hash on a resource swap); the resolved
@@ -447,10 +453,11 @@ content.
    draw-frames (section 6): the commonest change after none.
 3. **Tier-1 model matrices are view-relative** (`cpp/eval/src/frame_snapshot.cpp:13-14`), so any
    camera translation changes every 3D record; with a moving 3D camera the whole Tier-1 section is
-   made every frame. `expr_surface` (rotating camera) has no frame whose geometry part is unchanged.
+   made every frame. In `expr_surface` the 3D view changes on every frame (no frame has a still
+   view and Tier 1).
 4. **A ZIndex that can vary forces the order to be resolved every frame** (a traversal of every
-   node). None of the examples has one; the owner's scripts set `z_index` at construction almost
-   always (census, section 5).
+   node). None of the packages measured has one, and how often the owner's scripts animate
+   `z_index` was not counted.
 5. **"Varies at some time" is coarse in morph-heavy scenes.** In the morph scene 132 of 133 nodes
    are dynamic somewhere, so almost nothing is resident; the savings come from the per-frame
    analysis (`Variance::between`) and from remaking only the records of nodes a step touched, not
@@ -462,8 +469,8 @@ content.
    floor of section 3 ("every step and record made every frame, no memo, random access"), which is
    still no slower than production.
 7. **Per-worker state.** The prototype gives each worker a full `EvaluatedScene` per shutter step
-   (about 1.4 KB per node per step): 10 MB per step at 7,143 glyph nodes, 2.5 GB at 8 steps and 32
-   workers. A real implementation holds per-worker state for the dynamic nodes only (the resident
+   (about 1.4 KB per node per step): some 150 MB per worker and step at 10⁵ glyph nodes, 4 GB for
+   the L4's 28 workers at one step. A real implementation holds per-worker state for the dynamic nodes only (the resident
    part is shared and read-only); the prototype does not, and its per-worker setup is inside the
    thread-scaling figures.
 

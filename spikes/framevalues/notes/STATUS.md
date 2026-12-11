@@ -24,8 +24,20 @@ Lead's running notes; the findings report will be `docs/doperpowers/ledgers/2026
 - **Paint-only share** of consecutive changed frames (geometry part incl. shows bits unchanged):
   circle_area 87/90, foundation_seams 263/342, vertex_form 47/486, morph_algebra 0/272, expr_surface 0/539.
 
+## Round 2 (2026-12-11 ~06:30 UTC)
+
+- Correctness matrix (`tools/verify_all.sh`, `notes/verify/`): 12 packages x 6 modes, 72 runs, 59,130
+  frame comparisons, all byte-identical, classes equal; 8 edit comparisons equal to production's;
+  per-frame keys equal under two groupings on 11 packages at 1 and 8 steps (`verify/grouping.txt`).
+- Owner's content: `change-classes.md` (dry run, 99 scenes; paint-only 8.0 / 10.7% of changing frames;
+  cause split over set B) and `census.md` (static census, 4,239 scenes; per-frame binary64 class 1.7%).
+- Findings report drafted: `docs/doperpowers/ledgers/2026-12-10-archrev-frame-values-findings.md`.
+- Coordinator's later points folded in: the anchor (report 8.6), PR #260 as a cross-check (report 10),
+  the camera/group by-reference paragraph (report 9).
+
 ## In flight
 
-- Subagents: Manim census (static counts), per-frame change classes on a fair sample of the owner's
-  scenes (dry run).
-- L4 batch (`tools/l4_batch.sh`, ~15 min timed) waits for a window from the dispatcher.
+- L4 timed batch (`tools/l4_batch.sh`, about 10 min) waits for the coordinator's turn; then section 3
+  of the report, the sheet table and the verdict.
+- After the batch, once the nineteenth landing and K5.d are on main: rebase, drop `variance.cpp`'s
+  morph change for trunk's, re-run the matrix.
