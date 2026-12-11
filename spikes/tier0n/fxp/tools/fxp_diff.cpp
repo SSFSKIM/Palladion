@@ -49,10 +49,36 @@ std::vector<std::string> split(const std::string& s) {
 }
 int code(float v) { return int(std::floor(std::min(1.f, std::max(0.f, v)) * 255.f + 0.5f)); }
 
+// The commands that reach pixel (x, y), each as op:paint:coverage (MASK: samples of 64; ALPHA: byte of 255; FILL).
+std::string pixel_story(const StripBuffer& b, int x, int y) {
+  const int tx = x / b.wide_w, ty = y / kTileRows, lx = x % b.wide_w, ly = y % kTileRows;
+  const uint32_t* tw = &b.tiles[kTileWords * (size_t(ty) * size_t(b.tiles_x) + size_t(tx))];
+  std::string out = "complex4 " + std::to_string((tw[3] >> (lx / 4)) & 1) + ":";
+  for (uint32_t i = 0; i < tw[1]; ++i) {
+    uint32_t w0 = b.commands[2 * (tw[0] + i)], off = b.commands[2 * (tw[0] + i) + 1];
+    uint32_t op = w0 & 15, x0 = (w0 >> 4) & 63, x1 = (w0 >> 10) & 63;
+    if (uint32_t(lx) < x0 || uint32_t(lx) > x1) continue;
+    uint32_t col = uint32_t(lx) - x0;
+    char buf[64];
+    if (op == kOpMask) {
+      const uint32_t* m = &b.data[size_t(tw[2]) + off + (col * 4 + uint32_t(ly)) * 2];
+      std::snprintf(buf, sizeof buf, " M%u:%d", w0 >> 16, __builtin_popcount(m[0]) + __builtin_popcount(m[1]));
+    } else if (op == kOpAlpha) {
+      uint32_t aw = b.data[size_t(tw[2]) + off + col * 2];
+      std::snprintf(buf, sizeof buf, " A%u:%u", w0 >> 16, (aw >> (8 * ly)) & 255);
+    } else {
+      std::snprintf(buf, sizeof buf, " F%u", w0 >> 16);
+    }
+    out += buf;
+  }
+  return out;
+}
+
 struct Diff {
   uint64_t mask_samples = 0, mask_diff = 0, alpha_bits = 0, alpha_bits_diff = 0, alpha_bytes_diff = 0;
   uint64_t tiles = 0, tiles_diff = 0, pixels = 0, px_diff = 0, bs_diff = 0;
   int max_code = 0;
+  std::string worst;  // the worst pixel's commands, production then FXP
 };
 
 void compare(const StripBuffer& e, const StripBuffer& a, const Overlay& oe, const Overlay& oa, Diff& d) {
@@ -94,7 +120,15 @@ void compare(const StripBuffer& e, const StripBuffer& a, const Overlay& oe, cons
     d.px_diff += c || b;
     d.bs_diff += b;
     if (c)
-      for (int k = 0; k < 4; ++k) d.max_code = std::max(d.max_code, std::abs(code(oe.rgba[4 * p + k]) - code(oa.rgba[4 * p + k])));
+      for (int k = 0; k < 4; ++k) {
+        int dc = std::abs(code(oe.rgba[4 * p + k]) - code(oa.rgba[4 * p + k]));
+        if (dc > d.max_code) {
+          d.max_code = dc;
+          const int x = int(p % size_t(oe.width)), y = int(p / size_t(oe.width));
+          d.worst = "(" + std::to_string(x) + "," + std::to_string(y) + ") prod [" + pixel_story(e, x, y) + "] fxp [" +
+                    pixel_story(a, x, y) + "]";
+        }
+      }
   }
 }
 
@@ -128,6 +162,7 @@ int cmd_diff(int argc, char** argv) {
     const float scale = std::stof(sc);
     Diff d;
     std::vector<double> tp, tf;
+    const uint64_t ties0 = tier0n::fxp::ties_seen(), tested0 = tier0n::fxp::samples_tested();
     for (uint32_t k : fr) {
       DisplayList dl = perf::pdl::frame(f, k, scale);
       StripBuffer se, sa;
@@ -150,13 +185,14 @@ int cmd_diff(int argc, char** argv) {
         "\"mask_samples_differing\": %llu, \"mask_fraction\": %.3e, \"alpha_3d_bits\": %llu, \"alpha_3d_bits_differing\": %llu, "
         "\"alpha_bytes_differing\": %llu, \"wide_tiles\": %llu, \"wide_tiles_structure_differs\": %llu, \"pixels\": %llu, "
         "\"pixels_differing\": %llu, \"pixel_fraction\": %.3e, \"bs_pixels_differing\": %llu, \"max_code\": %d, "
-        "\"prod_ms\": %.3f, \"fxp_ms\": %.3f}\n",
+        "\"prod_ms\": %.3f, \"fxp_ms\": %.3f, \"fxp_tie_samples\": %llu, \"fxp_tested_samples\": %llu, \"worst\": \"%s\"}\n",
         name.c_str(), sc.c_str(), fr.size(), bits, fsetup ? "true" : "false", pool.size(), (unsigned long long)d.mask_samples,
         (unsigned long long)d.mask_diff, d.mask_samples ? double(d.mask_diff) / double(d.mask_samples) : 0.0,
         (unsigned long long)d.alpha_bits, (unsigned long long)d.alpha_bits_diff, (unsigned long long)d.alpha_bytes_diff,
         (unsigned long long)d.tiles, (unsigned long long)d.tiles_diff, (unsigned long long)d.pixels,
         (unsigned long long)d.px_diff, double(d.px_diff) / double(d.pixels), (unsigned long long)d.bs_diff, d.max_code,
-        median(tp), median(tf));
+        median(tp), median(tf), (unsigned long long)((tier0n::fxp::ties_seen() - ties0) / uint64_t(std::max(1, repeat))),
+        (unsigned long long)((tier0n::fxp::samples_tested() - tested0) / uint64_t(std::max(1, repeat))), d.worst.c_str());
     std::fflush(stdout);
   }
   return 0;

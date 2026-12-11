@@ -16,6 +16,7 @@
 #include "palladion/render/tier0/strips.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -29,6 +30,10 @@
 namespace tier0n::fxp {
 
 using namespace palladion::render::tier0;
+
+// Samples of MASK tiles that lie exactly on a snapped edge (the tie rule decides them: not counted), and all
+// samples tested there; for the findings' explanation of where FXP and production differ. Not part of the output.
+std::atomic<uint64_t> g_ties{0}, g_tested{0};
 namespace curve = palladion::curve;
 
 #if 0
@@ -496,10 +501,15 @@ struct FxpBuilder::Impl {
           const int64_t base = (int64_t(y0 + p.r) * S - p.Yt) * p.DX;
           uint64_t rm = range_mask(p.k0, p.k1);
           int ja = std::max(p.j0, xt), jb = std::min(p.j1, xt + 3);
+          uint64_t ties = 0, tested = 0;
           for (int j = ja; j <= jb; ++j) {
             const int64_t c = (int64_t(j) * S - p.Xt) * p.DY - base;
             acc[p.r][j - xt].add(detail::gt_bits(s.a, -c) & rm, p.dir);
+            for (int k = p.k0; k < p.k1; ++k) ties += s.a[k] == -c;
+            tested += uint64_t(p.k1 - p.k0);
           }
+          g_ties.fetch_add(ties, std::memory_order_relaxed);
+          g_tested.fetch_add(tested, std::memory_order_relaxed);
         }
         uint64_t cov[4][4];
         bool full = true, empty = true;
@@ -787,6 +797,9 @@ struct FxpBuilder::Impl {
     st.total_ms = t3 - t0;
   }
 };
+
+uint64_t ties_seen() { return g_ties.load(); }
+uint64_t samples_tested() { return g_tested.load(); }
 
 FxpBuilder::FxpBuilder(ThreadPool& pool) : impl_(new Impl(pool)) {}
 FxpBuilder::~FxpBuilder() { delete impl_; }

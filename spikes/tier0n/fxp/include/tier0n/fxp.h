@@ -6,6 +6,10 @@
 
 namespace tier0n::fxp {
 
+// Diagnostics (not output): MASK-tile samples lying exactly on a snapped edge, and samples tested.
+uint64_t ties_seen();
+uint64_t samples_tested();
+
 class FxpBuilder {
  public:
   explicit FxpBuilder(palladion::render::tier0::ThreadPool& pool);
