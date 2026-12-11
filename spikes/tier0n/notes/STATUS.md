@@ -25,6 +25,7 @@ margin over production, and what limits it? Findings report (when written):
 | `W-illus-flat` | `tools/flat_illus.py` over `spike/s1`'s `W-illus` (gradients to their mean stop, layers dropped, layer opacity folded): what production renders | 10,055 draws; 539 k / 708 k segments; 8.4 M / 16.8 M strip words |
 | `S-60k`, `S-100k` | `tools/gen_stress.py` (circles, triangles, an abutting grid; 8 frames) | 60 k / 100 k draws; S-100k is refused by production (16-bit paint index) |
 | `F-*` | `spike/s1` fixtures | |
+| `*-paint-zero` (`W-math-paint-zero`, `W-illus-flat-paint-zero`, 8 frames) | `tools/paint_only.py --zero 4`: as `*-paint`, but one visible group's opacity is exactly 0 in frame 4 only (W-math: 1352 -> 889 -> 1352 commands over frames 3-5) | a coverage cache must rebuild at frames 4 and 5 |
 | `*-paint` (`W-math-paint`, `W-illus-flat-paint`, `S-60k-paint`) | `tools/paint_only.py`: one frame's transforms and visible set held, group opacities varying every frame: the paint-only frame class | same strips every frame, different paints |
 
 Frame classes every candidate reports (review of 2026-12-11): nothing changed (one frame repeated), paint only
@@ -43,3 +44,11 @@ over repeated runs (run-to-run identity beside exactness).
 ## Next
 
 See each workstream's notes in `notes/`.
+
+Design v3 (2026-12-11) rules every candidate meets: a candidate that writes the final output writes every pixel
+every frame (untouched tiles take the background as a constant fill in the same dispatch, timed with it); the
+coverage cache's geometry key holds a per-draw "shows" bit computed by production's own expression (float32
+alpha times opacity exactly zero drops the draw), path, transform, fill rule, stroke parameters, scene map, frame
+and output size, Tier 0 mode, per-step structure; coverage kept across frames on the GPU is a shared derived
+product (one named producer pass, immutable after, producer before consumers, a producer fault or overflow
+invalidates every consumer, consumers' bits identical whether reused or rebuilt).
