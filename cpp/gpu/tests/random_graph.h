@@ -33,6 +33,7 @@ struct GenOptions {
     uint32_t firstKey = 1000;
     bool surfaces = true;
     bool timestamps = true;
+    bool indirectFromStreamOnly = false;  // a mutated Apple device's rule (gpu.h, Mutation)
 };
 
 struct GenGraph {
@@ -105,6 +106,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
         return !done[s] && gs.role != GenSlot::Stream && gs.role != GenSlot::ProductRead;
     };
     auto byteSlot = [&](uint32_t s) { return g.slots[s].kind == SlotKind::Bytes; };
+    auto indirectOk = [&](uint32_t s) { return !o.indirectFromStreamOnly || slots[s].role == GenSlot::Stream; };
     const uint32_t passes = o.minPasses + pick(o.maxPasses - o.minPasses + 1);
     // Required slots must be used: visit them first in random passes.
     uint32_t draws = 0;
@@ -138,7 +140,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
                 const int a = access(s, true);
                 if (a < 0) continue;
                 uint32_t stages = kStageCompute;
-                if (Access(a) == Access::Read && byteSlot(s) && coin(25)) stages |= kStageIndirect;
+                if (Access(a) == Access::Read && byteSlot(s) && coin(25) && indirectOk(s)) stages |= kStageIndirect;
                 if (stages & kStageIndirect && coin(50)) stages = kStageIndirect;
                 uses.push_back({s, Access(a), stages});
             }
@@ -164,7 +166,7 @@ inline GenGraph randomGraph(std::mt19937& rng, const GenOptions& o) {
                 uint32_t stages = st == 0 ? kStageVertex : st == 1 ? kStageFragment : kStageVertex | kStageFragment;
                 const int a = access(s, true);
                 if (a < 0) continue;
-                if (Access(a) == Access::Read && byteSlot(s) && coin(20)) stages |= kStageIndirect;
+                if (Access(a) == Access::Read && byteSlot(s) && coin(20) && indirectOk(s)) stages |= kStageIndirect;
                 uses.push_back({s, Access(a), stages});
             }
         } else if (kind == 7) {  // copy

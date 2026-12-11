@@ -48,7 +48,7 @@ struct SegmentRec {
     uint64_t frame = 0;
     uint32_t segment = 0;
     std::shared_ptr<const PassGraph> graph;
-    std::vector<uint64_t> slotMemory;  // per slot: the allocation id of its memory (0: none)
+    std::vector<Location> slotPlace;   // per slot: the backend buffer and offset of its memory (buffer 0: none)
     std::vector<uint64_t> pinned;      // allocation ids of the resident ranges pinned when it was submitted
     std::vector<std::vector<Command>> lists;
     std::vector<Command> end;

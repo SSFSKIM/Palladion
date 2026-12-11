@@ -63,6 +63,8 @@ public:
     // A surface of these planes.
     std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label);
 
+    // Every submission made, in the order made (marks are none: they reach no backend).
+    std::vector<Serial> submitted() const;
     // What submission `serial` carried, as the backend was given it (for tests that include the layer's internals).
     std::shared_ptr<const detail::SubmissionRec> submission(Serial serial) const;
     // Backend allocations alive now, and made since the device opened.

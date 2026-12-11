@@ -210,7 +210,7 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
         p.kind = SlotKind::Texture;
         p.texture.format = format;
         p.texture.width = width, p.texture.height = height;
-        p.texture.usage = kTexStorage | kTexColorTarget | kTexCopySrc;
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
         out.push_back(surface({p}, "test surface " + std::to_string(i)));
     }
     return out;
@@ -218,6 +218,13 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
 
 std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
     return backend_->core->makeSurface(std::move(planes), std::move(label));
+}
+
+std::vector<Serial> TraceDevice::submitted() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    std::vector<Serial> out;
+    for (auto& [serial, rec] : backend_->recs) out.push_back(serial);
+    return out;
 }
 
 std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial serial) const {

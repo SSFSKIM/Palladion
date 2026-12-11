@@ -1835,7 +1835,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 st.uploads = r->uploadingPins;
                 SegmentRec sr;
                 sr.recording = r->id, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
-                for (const SlotBind& sb : r->slots) sr.slotMemory.push_back(sb.memId);
+                for (const SlotBind& sb : r->slots) sr.slotPlace.push_back({sb.buffer, sb.offset});
                 for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
                 for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                     sr.lists.push_back(r->lists_[li]->commands);
