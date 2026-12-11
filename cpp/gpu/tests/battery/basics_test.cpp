@@ -284,7 +284,7 @@ TEST(Work, DirectAndIndirectDrawsAndDispatches) {
                 if (!e) return false;
                 DrawPush dp{0, 100u + p, 0};
                 if (p == pR1) e->draw(draw.get(), &dp, sizeof dp, 3);
-                else e->drawIndirect(draw.get(), &dp, sizeof dp, 0, p == pR2 ? 0 : 16);
+                else e->drawIndirect(draw.get(), &dp, sizeof dp, 0, 16);  // a draw's four words at 16 in both
                 e->end();
                 return true;
             }
@@ -374,62 +374,99 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
                            "poison mode did not catch the header's counter-example";
 }
 
-// The bump allocator (palladion/gpu/bump.slang): many threads ask for 1-5 words of a slot too small for all; what was
-// handed out plus what was refused is the exact demand, the count carries into its high word, and every word handed
-// out holds its owner's mark.
-TEST(Bump, ExactDemandWithCarry) {
-    PLD_GPU_OPEN(d, testkit::options());
-    Kernels k(*d);
-    auto bump = k.compute(shaders::forms(), "csBump");
-    ASSERT_TRUE(bump);
-    constexpr uint32_t threads = 8192, capacity = 6000;
-    uint64_t demand = 0;
-    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
-    constexpr uint32_t loStart = 0xFFFFF000u;  // so the refused count carries
+// The bump allocator (palladion/gpu/bump.slang; the plan's residue 31): requests of several sizes (1 to 5 words) on
+// many threads, failing and succeeding, against a slot too small for all. Per round (a capacity of its own): the
+// demand read back is exact and carries into its high word, the words handed out never pass the capacity, every
+// request that got words holds exactly its own, contiguous, never a word another holds, and the words held run from 0.
+// The form the rule replaced (a fetch-and-add taken back on failure) runs the same rounds as the check's negative
+// control: where a take-back lands between two others' adds it hands two requests the same words, which the check
+// reports.
+struct BumpRound {
+    uint64_t demand = 0, claimed = 0;
+    uint32_t hi = 0;
+    std::vector<uint32_t> pool;
+};
+BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capacity, bool takeBack) {
+    constexpr uint32_t loStart = 0xFFFFF000u;  // so the demand carries
     Builder b;
-    const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(capacity * 4),
-                   rc = b.readback(16), rp = b.readback(capacity * 4);
-    b.copy(init, counter);                                                    // 0
-    b.fill(pool);                                                             // 1
-    b.compute({{counter, RW, kStageCompute}, {pool, RW, kStageCompute}});     // 2
-    b.copy(counter, rc);                                                      // 3
-    b.copy(pool, rp);                                                         // 4
+    const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(capacity * 4), rc = b.readback(16),
+                   rp = b.readback(capacity * 4);
+    b.copy(init, counter);                                                 // 0
+    b.fill(pool);                                                          // 1
+    b.compute({{counter, RW, kStageCompute}, {pool, RW, kStageCompute}});  // 2
+    b.copy(counter, rc);                                                   // 3
+    b.copy(pool, rp);                                                      // 4
     const PassGraph g = b.build();
     auto out = runGraph(
-        *d, g,
+        d, g,
         [&](List& l, uint32_t p, Frame&) {
-            if (p == 0) return l.copy(p, 0, 0, 16);
+            if (p == 0 || p == 3) return l.copy(p, 0, 0, 16);
             if (p == 1) return l.fill(p, 0, capacity * 4, 0);
-            if (p == 3) return l.copy(p, 0, 0, 16);
             if (p == 4) return l.copy(p, 0, 0, capacity * 4);
             PassEncoder* e = l.compute(p);
             if (!e) return false;
-            BumpPush bp{e->address(0), e->address(1), threads, 0};
-            e->dispatch(bump.get(), &bp, sizeof bp, threads / 64);
+            BumpPush bp{e->address(0), e->address(1), threads, takeBack ? 1u : 0u};
+            e->dispatch(&bump, &bp, sizeof bp, threads / 64);
             e->end();
             return true;
         },
         {rc, rp}, {},
         [&](Frame& f) {
-            const uint32_t c[4] = {0, capacity, loStart, 0};
+            const uint32_t c[4] = {loStart, 0, 0, capacity};
             std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
         });
-    ASSERT_EQ(out.size(), 2u);
-    const auto c = words(out[0]), p = words(out[1]);
-    const uint64_t used = c[0], refused = (uint64_t(c[3]) << 32 | c[2]) - loStart;
-    EXPECT_LE(used, capacity);
-    EXPECT_EQ(used + refused, demand) << "used " << used << ", refused " << refused;
-    EXPECT_EQ(c[3], 1u) << "the refused count did not carry into its high word";
-    // Each word handed out holds the mark of a thread that asked for that many words, contiguously.
-    std::vector<uint32_t> seen(threads + 1, 0);
-    for (uint32_t i = 0; i < used; ++i) {
-        ASSERT_GE(p[i], 1u);
-        ASSERT_LE(p[i], threads);
-        ++seen[p[i]];
+    BumpRound r;
+    if (out.size() != 2) return r;
+    const auto c = words(out[0]);
+    r.hi = c[1], r.demand = (uint64_t(c[1]) << 32 | c[0]) - loStart, r.claimed = c[2];
+    r.pool = words(out[1]);
+    return r;
+}
+// What is wrong with a round, or empty.
+std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity) {
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
+    if (r.demand != demand)
+        return "the demand read back is " + std::to_string(r.demand) + ", not " + std::to_string(demand);
+    if (r.claimed > capacity) return "the words handed out (" + std::to_string(r.claimed) + ") passed the capacity";
+    std::vector<uint32_t> count(threads + 1, 0), first(threads + 1, ~0u), last(threads + 1, 0);
+    uint64_t held = 0;
+    for (uint32_t i = 0; i < r.pool.size(); ++i) {
+        const uint32_t t = r.pool[i];
+        if (!t) continue;
+        if (t > threads) return "word " + std::to_string(i) + " holds no thread's mark";
+        ++count[t], ++held;
+        first[t] = std::min(first[t], i), last[t] = std::max(last[t], i);
     }
     for (uint32_t t = 1; t <= threads; ++t)
-        if (seen[t]) ASSERT_EQ(seen[t], (t - 1) % 5 + 1) << "thread " << t - 1;
-    for (uint32_t i = used; i < capacity; ++i) ASSERT_EQ(p[i], 0u) << "word " << i << " past what was handed out";
+        if (count[t] && (count[t] != (t - 1) % 5 + 1 || last[t] - first[t] + 1 != count[t]))
+            return "thread " + std::to_string(t - 1) + " holds " + std::to_string(count[t]) +
+                   " words, not its own contiguous " + std::to_string((t - 1) % 5 + 1) + ": another took some";
+    if (held != r.claimed) return std::to_string(held) + " words held, the cursor says " + std::to_string(r.claimed);
+    for (uint64_t i = 0; i < held; ++i)
+        if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
+    return {};
+}
+
+TEST(Bump, ExactDemandDisjointRangesWithCarry) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto bump = k.compute(shaders::forms(), "csBump");
+    ASSERT_TRUE(bump);
+    constexpr uint32_t threads = 1u << 16, rounds = 8;
+    uint32_t takeBackWrong = 0;
+    std::string example;
+    for (uint32_t round = 0; round < rounds; ++round) {
+        const uint32_t capacity = 20000 + round * 9001;  // well below the demand (about 196,600 words)
+        const BumpRound r = bumpRound(*d, *bump, threads, capacity, false);
+        ASSERT_EQ(bumpProblems(r, threads, capacity), "") << "round " << round;
+        EXPECT_EQ(r.hi, 1u) << "the demand did not carry into its high word";
+        const std::string tb = bumpProblems(bumpRound(*d, *bump, threads, capacity, true), threads, capacity);
+        if (!tb.empty()) ++takeBackWrong, example = tb;
+    }
+    std::printf("[gpu-battery] %s: the take-back form failed the bump check in %u of %u rounds%s%s\n",
+                testkit::executor().c_str(), takeBackWrong, rounds, example.empty() ? "" : "; e.g. ", example.c_str());
+    RecordProperty("take_back_wrong_rounds", int(takeBackWrong));
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

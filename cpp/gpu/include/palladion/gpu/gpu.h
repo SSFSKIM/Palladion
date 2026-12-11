@@ -565,9 +565,9 @@ public:
     // nothing, does not give the surface, and the frame's next graph carries what was kept and writes the surface again.
     // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
     // hook of every earlier segment has returned. What an owner judges by is exact: the layer's bump helper
-    // (shaders/gpu/palladion/gpu/bump.slang, M2) never wraps; a request that finds its slot exhausted takes its
-    // increment back and adds itself to a 64-bit count of what was refused (two words and a carry), so the demand read
-    // back is exact and a retry is sized from it.
+    // (shaders/gpu/palladion/gpu/bump.slang, M2) never wraps and never hands out overlapping words: its use counter
+    // only grows, counted in 64 bits, a request that does not fit whole is refused, and the counter read back is the
+    // exact demand the retry is sized from.
     virtual void reject(std::string why) = 0;
 };
 

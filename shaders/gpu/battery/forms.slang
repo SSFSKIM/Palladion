@@ -33,21 +33,33 @@ void csPointers(uint3 t : SV_DispatchThreadID) {
     node.target[i] = node.value * 3u + texel;  // a pointer field read from memory, and a store through it
 }
 
-// The bump allocator: thread i asks for (i % 5) + 1 words and writes its words where it got them.
+// The bump allocator: thread i asks for (i % 5) + 1 words and writes its words where it got them. `takeBack` runs the
+// form gpu.h rules out (a fetch-and-add, taken back on failure), the test's own negative control: it can hand two
+// requests the same words.
 struct BumpPush {
     BumpCounter* counter;
     uint* pool;
     uint n;
-    uint pad;
+    uint takeBack;
 };
 [[vk::push_constant]] ConstantBuffer<BumpPush> gBump;
+
+uint takeBackForm(BumpCounter* c, uint words) {
+    bumpCount(c, words);
+    uint old;
+    InterlockedAdd(c->claimed, words, old);
+    if (old <= c->capacity && words <= c->capacity - old) return old;
+    uint back;
+    InterlockedAdd(c->claimed, 0u - words, back);
+    return 0xFFFFFFFFu;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csBump(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gBump.n) return;
     const uint words = t.x % 5u + 1u;
-    const uint at = bumpTake(gBump.counter, words);
+    const uint at = gBump.takeBack != 0 ? takeBackForm(gBump.counter, words) : bumpTake(gBump.counter, words);
     if (bumpRefused(at)) return;
     for (uint k = 0; k < words; ++k) gBump.pool[at + k] = t.x + 1u;
 }
