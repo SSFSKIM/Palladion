@@ -1017,7 +1017,19 @@ A byte-preserving restructure is under way and needs no function change:
 - a simple kernel with no fragment code;
 - a complex kernel that compacts each tile's complex pixels onto consecutive lanes.
 
-Its estimate for W-illus-flat 1080p is 3.5-4 ms, near `cs8b`'s 3.68.
+**The split composite on Metal** [untimed, indicative; mini, 2^-10 kernels at 72b2f51fc, gate hold 20:22-20:24Z, load
+rising from 3.7 to 11.8]. It is byte-identical: kept records equal the model's on every tile, and split, tg and plain
+composites equal the model's render. Composite-only GPU ms, 1080p / 4K:
+
+| workload | split | tg | plain | `cs8b` (round one, from production's strips) |
+|---|---|---|---|---|
+| W-illus-flat | 3.57 / 7.14 | 5.96 / 14.77 | 6.28 / 14.88 | 3.68 / 9.52 |
+| W-illus-flat-paint | 6.08 / 13.55 | 10.84 / 28.33 | 11.56 / 29.65 | |
+| S-60k | 6.36 / 9.93 | 9.48 / 20.00 | 10.37 / 20.30 | 1.98 (1080p) |
+| W-math | 0.24 / 0.85 | 0.40 / 1.47 | 0.38 / 1.46 | 0.19 / 0.64 |
+
+On illustration, G2's composite from kept coverage now costs what `cs8b`'s resolve of production's strips costs, or
+less at 4K. S-60k stays dearer, because a 16 x 16 tile collects many small shapes.
 
 ## 16. Identity in the other direction: the CPU executor
 
