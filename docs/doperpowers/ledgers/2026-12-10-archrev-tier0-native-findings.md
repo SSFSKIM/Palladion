@@ -773,13 +773,23 @@ The two rules close the only cases outside the table:
 - a denormal input, where m·p would be 0 on Metal but not elsewhere;
 - `Walk.start`, the one place two computed tiny values are compared with each other.
 
-The ruling attaches three conditions, being built:
-1. **A directed test** on the model, the L4, Metal and the CPU executor: denormal points and transform entries, and
-   curve endpoints in the band 2^-126 to 2^-99 px on both sides of the threshold, compared byte for byte. It must fail
-   on Metal with the rules switched off, so it is known to reach the cases.
-2. **A standing fuzz arm** of the checks, biasing a share of its inputs into that band.
-3. **The CPU executor's floating-point mode**, stated: flush-to-zero and denormals-are-zero off in its SIMD lanes (or
-   shown irrelevant, the lanes being int32), and no fast-math flag in its build.
+The rules are in the function at 36e72daec (`g2/src/denorm.h`). They apply on the host, in the model's bounds and
+flatten (now a copy of production's `curve::flatten` with both rules), and in the kernels' `Walk.start`. With them
+in place, the hashes of 60 frame-scales of the workloads did not move. The ruling attaches three conditions:
+1. **A directed test** (`g2/tools/gen_denorm.py directed`, 46 draws). It covers denormal transform entries over huge
+   local coordinates, denormal points under a scale of 2^126, long curves whose endpoint coordinate is a computed
+   denormal, and endpoints at m·2^-100 px on both sides of the threshold. It is compared byte for byte on the model,
+   the L4, Metal and the CPU executor.
+   - On the CPU the rules change its output (every frame hash differs with them off), so it reaches the cases.
+   - The L4 is identical to the model with the rules on, and also with them off, since it keeps denormals as the CPU
+     does.
+   - Metal, where the rules must matter, and the CPU executor are pending.
+2. **A standing fuzz arm** (`gen_denorm.py fuzz`: 40 groups a frame, about 75% in the band, fresh magnitudes each
+   frame). `checks.sh` now runs both files; the L4 gave 48/48 identical.
+3. **The CPU executor's floating-point mode** (`notes/cpux.md`). Nothing sets MXCSR or FPCR; flush-to-zero and
+   denormals-are-zero read 0 on every pool thread on arm64 (the x86 reading is pending). The SIMD lanes are int32, and
+   AVX2's one float-typed operation reads sign bits only. Scalar code is built with `-O3 -ffp-contract=off
+   -fno-fast-math` on every host, with no fast-math flag at compile or link.
 
 No checked output has met either case; every Metal check equals the model byte for byte.
 
@@ -1093,7 +1103,19 @@ a join at kept coverage, a render can give each frame to whichever executor is f
 The driver (`spikes/tier0n/cpux/tools/mixed.cpp`) is built. One thread owns the device, a worker per core runs the
 executor, and every frame is read back and compared with the model's hash. It reports combined frames per second
 against G2 alone and against the CPU path alone, on W-illus-flat and S-60k at 1080p and 4K, on the L4 and then the
-mini. Its GPU path is checked on the mini; the rows are pending.
+mini. The join is exact on both backends [untimed]. `Gpu::upload_records` (0133cf132)
+stages a frame's kept records through its slot, and the composite-only entry composites them.
+- With records uploaded from outside G2, every composited frame equals the model's render: on the mini W-illus-flat
+  4/4 at each size, W-illus-flat-paint 7/7 from one upload, S-60k, S-60k-paint and W-math; on the L4 W-illus-flat
+  8/8, W-illus-flat-paint 14/14 and S-60k 2/2.
+- Frames whose geometry moved are refused (2/2).
+- Two frames pipeline (staging per slot, each upload written to the bank not pinned); more in flight needs a bank per
+  slot.
+- On the L4 the upload's copy costs 0.44 / 0.83 ms of GPU on W-illus-flat and 0.83 / 1.49 on S-60k (from
+  host-visible memory over PCIe). An entry that lets the executor emit straight into mapped staging would remove it,
+  and on the mini's unified memory make it free.
+
+The combined rows are pending.
 
 On the mini this is the likely answer for Metal: the CPU path's cores plus a GPU composite, once the composite is
 near `cs8b`'s cost (section 15.4).
