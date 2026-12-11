@@ -16,7 +16,8 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
   where an anim is `{"a": class, "label": str, ...}`: `"m"` the subject (a name, or a list
   of names for a fade of several), `"t"` a transform's target, `"anims"` a group's
   members, `"replace": false` a `ReplacementTransform` whose
-  `replace_mobject_with_target_in_scene` is set off after construction. Classes:
+  `replace_mobject_with_target_in_scene` is set off after construction, `"run_time"` a
+  leaf's run time and `"lag_ratio"` a group's (Manim's defaults where absent). Classes:
   `FadeIn`, `FadeOut`, `Indicate`, `Wait`, `Transform`, `ReplacementTransform`,
   `TransformFromCopy`, `FadeTransform`, `FadeTransformPieces`,
   `TransformMatchingShapes`, `AnimationGroup`, `LaggedStart`, `Succession`. A
@@ -101,26 +102,27 @@ def play_case(case: dict) -> list:
 
     def build(a: dict):
         kind, label = a["a"], a["label"]
+        kw = {k: a[k] for k in ("run_time", "lag_ratio") if k in a}
         if kind in GROUPS:
-            anim = getattr(M, kind)(*(build(x) for x in a["anims"]))
+            anim = getattr(M, kind)(*(build(x) for x in a["anims"]), **kw)
             names[id(anim.group)] = label
             objs[label] = anim.group
             recorded.append(label)
             return anim
         if kind == "Wait":
-            anim = M.Wait()
+            anim = M.Wait(**kw)
             names[id(anim.mobject)] = label
             return anim
         if kind in ("FadeIn", "FadeOut"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
-            anim = getattr(M, kind)(*(objs[x] for x in ms))
+            anim = getattr(M, kind)(*(objs[x] for x in ms), **kw)
             if len(ms) > 1:
                 names[id(anim.mobject)] = label
                 objs[label] = anim.mobject
                 recorded.append(label)
             return anim
         if kind == "Indicate":
-            return M.Indicate(objs[a["m"]])
+            return M.Indicate(objs[a["m"]], **kw)
         src, tgt = objs[a["m"]], objs[a["t"]]
         if kind == "TransformMatchingShapes":
             parts, keys = src.family_members_with_points(), {}
@@ -129,7 +131,7 @@ def play_case(case: dict) -> list:
                     raise Excluded("padding")
                 keys[names[id(q)]] = M.TransformMatchingShapes.get_mobject_key(q)
             a["keys"] = keys  # this process's hashes: their equalities and Python's set order over them
-        anim = getattr(M, kind)(src, tgt)
+        anim = getattr(M, kind)(src, tgt, **kw)
         if kind == "ReplacementTransform" and a.get("replace") is False:
             anim.replace_mobject_with_target_in_scene = False
         if kind in ("FadeTransform", "FadeTransformPieces"):

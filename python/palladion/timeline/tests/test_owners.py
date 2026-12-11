@@ -42,6 +42,7 @@ from palladion.timeline.compile import Compiler
 from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENERATED
 
 MANIM = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())
+LAGGED = json.loads((Path(__file__).parent / "scenelist_gen" / "lagged.json").read_text())
 
 
 def scene(*added, timeline):
@@ -2423,27 +2424,29 @@ class Script:
 
     def _item(self, a, lines, at_line) -> str:
         label, kind = a["label"], a["a"]
+        timing = "".join(f", {k}={a[k]}" for k in ("run_time", "lag_ratio") if k in a)
         if kind in ("AnimationGroup", "LaggedStart", "Succession"):
             members = [self._item(x, lines, at_line) for x in a["anims"]]
-            call = f"{kind}({', '.join(members)})"
+            call = f"{kind}({', '.join(members)}{timing})"
         elif kind == "Wait":
-            call = "Wait(1)"
+            call = f"Wait({a.get('run_time', 1)})"
         elif kind in ("FadeIn", "FadeOut", "Indicate"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
-            call = f"{kind}({', '.join(ms)})"
+            call = f"{kind}({', '.join(ms)}{timing})"
         else:
-            call = f"{kind}({a['m']}, {a['t']})"
+            call = f"{kind}({a['m']}, {a['t']}{timing})"
         lines.append(f"i_{label} = {self.fixed.get(label, call)}")
         at_line[len(lines)] = label
         return f"i_{label}"
 
 
 def _sdk_length(a) -> float:
-    """An animation's length here, as the record's Manim gives it (each leaf 1 s)."""
+    """An animation's length here, as the record's Manim gives it (a leaf 1 s unless its
+    `run_time` is set)."""
     kind = a["a"]
     if kind not in ("AnimationGroup", "LaggedStart", "Succession"):
-        return 1.0
-    lag = {"AnimationGroup": 0.0, "LaggedStart": 0.05, "Succession": 1.0}[kind]
+        return float(a.get("run_time", 1.0))
+    lag = a.get("lag_ratio", {"AnimationGroup": 0.0, "LaggedStart": 0.05, "Succession": 1.0}[kind])
     end, start = 0.0, 0.0
     for x in a["anims"]:
         n = _sdk_length(x)
@@ -2569,6 +2572,52 @@ def test_the_model_plays_the_owner_cases_as_in_manim():
 
     assert len(MANIM["cases"]) >= 400
     assert sum(Replay(case).run() for case in MANIM["cases"]) >= 1000
+
+
+def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
+    """`lagged.json`: a `LaggedStart` with its lag ratio set and members of unequal length,
+    one of which brings an owner on, then a replacement that writes into that owner. Each
+    is written as an SDK script, timings included, and the compile's model plays its
+    timeline: the lists and every recorded group's members after every play are the
+    pinned Manim's (whose edits are made at the group's set-up and clean-up, so lengths
+    move none)."""
+    from palladion.timeline import scenelist as SL
+
+    plays = wrote = 0
+    for case in LAGGED["cases"]:
+        path = tmp_path / f"{case['name']}.py"
+        path.write_text(Script(case).source()[0])
+        ns = runpy.run_path(str(path))
+        s = ns["s"]
+        names = {id(v): k for k, v in ns.items() if k in case["leaves"] or k in dict(case["groups"])}
+        objs = {k: ns[k] for k in [*case["leaves"], *dict(case["groups"])]}
+        label = {id(v): k[2:] for k, v in ns.items() if k.startswith("i_")}
+        root = SL.from_timeline(s.timeline, s.core.frame)
+        steps = root.children if isinstance(root, SL.Seq) else [root]
+        assert all(isinstance(p, SL.Play) for p in steps), case["name"]
+        recorded = [g for g, _ in case["groups"]]
+        for play in steps:
+            for anim in SL._all_animations(play.animations):
+                at, kind = label[id(anim.item)], type(anim).__name__
+                made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart") else \
+                    anim.mobject if kind in ("FadeTransform", "Wait") else None
+                if made is not None:
+                    names[id(made)], objs[at] = at, made
+                    if kind != "Wait":
+                        recorded.append(at)
+                if kind == "FadeTransform":
+                    names[id(made.members[1])] = at + "'"
+        manim = s._manim
+        sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=O._members_now)
+        for play, want in zip(steps, case["after"], strict=True):
+            [got] = SL.run(sl, play, fps=float(s.frame_rate))
+            n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
+            seen = {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
+                    "members": {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}}
+            assert seen == want, (case["name"], play.item, seen, want)
+            plays += 1
+        wrote += case["after"][-1]["members"]["g"] != ["p", "r"]
+    assert len(LAGGED["cases"]) >= 100 and plays >= 300 and wrote == len(LAGGED["cases"]), (plays, wrote)
 
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
