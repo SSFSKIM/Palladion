@@ -153,6 +153,32 @@ def first_diff(binary, base_args, a_args, b_args, frame, out, tag, nv12):
     return r
 
 
+def nv12_sanity(binary, base, out, tag, frame):
+    """The NV12 chain against the RGBA8 frame on the CPU: luma by BT.709 limited range from the frame's codes, within
+    one code of the GPU's, and how many luma bytes differ (a check that the chain converts the frame it should)."""
+    d = out / f"{tag}.san"
+    d.mkdir(parents=True, exist_ok=True)
+    on = ["--path", "layer", "--frames", str(frame), "--dump", str(d), "--delivery", "hash"]
+    subprocess.run([binary] + base + on + ["--target", "buffer-readback"], capture_output=True)
+    rgba = (d / f"{frame}.raw").read_bytes()
+    (d / f"{frame}.raw").rename(d / "rgba.raw")
+    subprocess.run([binary] + base + on + ["--output", "nv12"], capture_output=True)
+    nv = (d / f"{frame}.raw").read_bytes()
+    n = len(rgba) // 4
+    kr, kb = 0.2126, 0.0722
+    worst, over = 0, 0
+    for i in range(0, n, 97):  # a sample of pixels
+        r, g, b = rgba[4 * i] / 255, rgba[4 * i + 1] / 255, rgba[4 * i + 2] / 255
+        y = 16 + 219 * (kr * r + (1 - kr - kb) * g + kb * b)
+        e = abs(round(y) - nv[i])
+        worst = max(worst, e)
+        over += e > 1
+    for f in d.iterdir():
+        f.unlink()
+    return {"luma_max_code_diff": worst, "luma_over_one_code": over, "sampled": len(range(0, n, 97)),
+            "luma_mean": sum(nv[:n]) / n, "chroma_mean": sum(nv[n:]) / max(1, len(nv) - n)}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", required=True)
@@ -255,6 +281,9 @@ def main():
                 say(d)
                 nv = ["--path", "layer", "--threads", "2", "--pack", "4", "--output", "nv12", "--target", "texture"]
                 cj, ch = run(a.bin, base + nv + nc, out, f"{tag0}.nv12u{len(nc)}")
+                if not nc and ch:
+                    say({"input": name, "check": "NV12 chain converts the frame", "distinct_frames": len(set(ch.values())),
+                         **nv12_sanity(a.bin, base, out, tag0, min(ch))})
                 for table in ([], ["--nv12-table"]):
                     gj, gh = run(a.bin, base + nv + nc + ["--fused"] + table, out, f"{tag0}.nv12f{len(nc)}{len(table)}")
                     n, diff = compare(ch, gh)
@@ -274,6 +303,9 @@ def main():
                             pa = ["--package-paint", f"form={form}", f"every={k}"]
                             _, h = run(a.bin, base + on + nc + pa + fused, out, f"{tag0}.p{form}{k}{len(nc)}{len(fused)}")
                             res[(form, bool(fused))] = (h, pa + fused)
+                    say({"input": name, "check": "the package paint changes frames (form 1 vs reference)", "every": k,
+                         "no_contract": bool(nc), "frames_changed": len(compare(ref, res[(1, False)][0])[1]),
+                         "frames_compared": compare(ref, res[(1, False)][0])[0]})
                     for x, y, what in (((1, False), (2, False), "form 1 == form 2 (unfused)"),
                                        ((1, True), (2, True), "form 1 == form 2 (fused)"),
                                        ((1, False), (1, True), "form 1 fused == unfused"),
