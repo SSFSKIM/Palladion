@@ -227,6 +227,7 @@ double med(std::vector<double> v) {
 struct Run {
   double wall_s = 0, foreign_cores = 0, self_cores = 0;
   double gpu_s = 0;                                  // GPU time of every submission (timestamps), summed
+  double wait_s = 0;                                 // the device thread blocked: on the GPU, or on the workers
   std::vector<double> g2_gpu_ms, compose_gpu_ms;     // per submission: G2 in full; upload copy + composite
   std::vector<double> upload_host_ms, set_frame_ms;  // the device thread's host work per frame
   int gpu_frames = 0, cpu_frames = 0, checked = 0, equal = 0;
@@ -253,7 +254,11 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
   std::vector<uint8_t> rgba;
   std::vector<uint16_t> bsh;
   auto complete = [&](Fl& x) {
-    dev.wait(x.serial);
+    {
+      const double w0 = now_s();
+      dev.wait(x.serial);
+      run.wait_s += now_s() - w0;
+    }
     {
       const std::vector<double> ns = dev.timestamps(x.serial);
       if (ns.size() > x.ts1) {
@@ -321,8 +326,16 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
       complete(gq.front());
       gq.pop_front();
       ++done;
-    } else if (use_cpu && wk->take(true)) {
-      continue;
+    } else if (use_cpu) {
+      const double w0 = now_s();
+      Workers::W* got = wk->take(true);
+      run.wait_s += now_s() - w0;
+      if (got) continue;
+      if (!cq.empty()) {
+        complete(cq.front());
+        cq.pop_front();
+        ++done;
+      }
     } else if (!cq.empty()) {
       complete(cq.front());
       cq.pop_front();
@@ -455,7 +468,7 @@ int main(int argc, char** argv) {
                     "\"mode\": \"%s\", \"frames\": %zu, \"wall_s\": %.3f, \"fps\": %.2f, \"gpu_frames\": %d, "
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
-                    "\"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
+                    "\"device_thread_busy\": %.3f, \"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
                     "\"set_frame_ms\": %.3f, \"compose_slots\": %u, \"t_g2_alone_ms\": %.3f, \"t_upload_compose_alone_ms\": %.3f, "
                     "\"upload_host_alone_ms\": %.3f, \"fps_cpu_path\": %.2f, \"ceiling_fps\": %.2f, "
                     "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
@@ -463,7 +476,7 @@ int main(int argc, char** argv) {
                     name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
-                    chk.cpu_frames, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
+                    chk.cpu_frames, 1.0 - r.wait_s / r.wall_s, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
                     med(r.set_frame_ms), gc.slots(), t_g2, t_cu, med(cal_up_host), fps_cpu, mode == "mixed" ? ceiling : 0.0,
                     r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);
