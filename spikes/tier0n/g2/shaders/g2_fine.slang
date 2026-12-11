@@ -1472,17 +1472,16 @@ void g2_compose_s(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
   uint er = 0u;
   for (uint j = 0u; j < n; ++j) {
-    const uint db = sDraw[j] * G2_DRAW_WORDS;
     const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
     uint ch = 0u, r0 = 0u, r1 = 0u;
     if (ed) {
       ch = gWork[kcw(tab0 + 8u * er + sg)];
       er += 1u;
-      if (ch != 0u) {
-        r0 = gWork[kcw(ch)];
-        r1 = gWork[kcw(ch + 1u)];
-      }
+      if (ch == 0u) continue;  // nothing of it in these two rows: no coverage, no b_s (the subgroup skips it)
+      r0 = gWork[kcw(ch)];
+      r1 = gWork[kcw(ch + 1u)];
     }
+    const uint db = sDraw[j] * G2_DRAW_WORDS;
     k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
             asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
   }
@@ -1551,10 +1550,9 @@ void g2_compose_c32(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       if (ed) {
         ch = gWork[kcw(tab0 + 8u * er + sg)];
         er += 1u;
-        if (ch != 0u) {
-          r0 = gWork[kcw(ch)];
-          r1 = gWork[kcw(ch + 1u)];
-        }
+        if (ch == 0u) continue;  // nothing of it in this pixel's two rows
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
       }
       k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
               asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
