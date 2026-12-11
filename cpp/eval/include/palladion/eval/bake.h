@@ -17,8 +17,10 @@
 // A clip's end value, which the next clip's from_current() reads, is the value at its
 // end: a Tween's from + (to - from) * rate(1), with `to` and `from` at the end's
 // absolute time; an ExprClip's value at its clip-local length; a ProgressClip's value
-// at progress 1 from its current value (C3 AD7); a Spring's sample at its length. Domains on different tracks are independent and bake in parallel; the
-// bytes do not depend on the thread count.
+// at progress 1 from its current value (C3 AD7); a Spring's sample at its length. Springs
+// on different tracks are independent and bake in parallel; the bytes do not depend on
+// the thread count. A StepClip's samples (C3 AD13) are another stage's; sample_step reads
+// them for playback.
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -44,7 +46,18 @@ std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& packa
                                                ir::Diagnostics& diagnostics);
 
 /// A baked domain's value at domain-local time `local` (Flicks), by cubic Hermite
-/// interpolation between the samples around it; clamped to the samples' span.
+/// interpolation between the samples around it; clamped to the samples' span. For a bake
+/// with derivatives (a Spring's).
 void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::span<double> out);
+
+/// A StepClip's value (C3 AD13) from its samples, one per frame `data.step()` Flicks apart
+/// and no derivatives, at clip-local `local` (Flicks), by integers first: local clamped to
+/// the samples' span, i = local / step and r = local - i * step. Sample i, copied, when r
+/// is 0 (so sample N, copied, at the clip's length and after) or when `property` is
+/// discrete (PropertyInfo::discrete: held for the whole frame). Otherwise samples i and
+/// i + 1 mixed as a tween mixes them (tween_value) at u = r / step: componentwise
+/// linear, a Rotation by the shorter arc.
+void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
+                 std::span<double> out);
 
 }  // namespace palladion::eval

@@ -463,9 +463,19 @@ bool Preparer::run(std::span<const double> inputs) {
       const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
       const std::size_t values = data->values() ? data->values()->size() : 0;
       const std::size_t derivs = data->derivatives() ? data->derivatives()->size() : 0;
-      if (data->dims() == 0 || data->dims() > 4 || data->step() <= 0 || values == 0 || values != derivs ||
-          values % data->dims() != 0)
+      if (data->dims() == 0 || data->dims() > 4 || data->step() <= 0 || values == 0 || values % data->dims() != 0)
         return invalid("a baked track's samples are malformed");
+      // By the clip's kind (C3 AD13): a StepClip's samples have no derivatives; any other
+      // bake (a Spring's) has one per value.
+      const auto* tracks = comp_->tracks();
+      const S::Track* tr = tracks && b->track() < tracks->size() ? tracks->Get(b->track()) : nullptr;
+      const S::Clip* clip = tr && tr->clips() && b->clip() < tr->clips()->size() ? tr->clips()->Get(b->clip()) : nullptr;
+      const bool step = clip && clip->content_type() == S::ClipContent::StepClip;
+      if (step ? derivs != 0 : derivs != values)
+        return invalid("a baked track's samples are malformed: track " + std::to_string(b->track()) + " clip " +
+                       std::to_string(b->clip()) + " is a " +
+                       (clip ? std::string(S::EnumNameClipContent(clip->content_type())) : std::string("clip")) +
+                       (step ? ", whose samples have no derivatives" : ", whose samples have a derivative per value"));
       bakes_[{b->track(), b->clip()}] = data;
     }
 
@@ -1100,6 +1110,40 @@ bool Preparer::tracks() {
           preds[c] = r == resolved_.end() ? -1 : r->second;
           break;
         }
+        case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
+          ce.holds = info->discrete;  // held within a frame; a continuous one moves between samples
+          auto r = resolved_.find({t, c});
+          preds[c] = r == resolved_.end() ? -1 : r->second;
+          auto it = bakes_.find({t, c});
+          if (it == bakes_.end() && e_.defer_missing_bakes) {
+            // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached, as a Spring's.
+            const std::vector<double> nan(out.components, std::numeric_limits<double>::quiet_NaN()), none;
+            flatbuffers::FlatBufferBuilder fbb;
+            fbb.ForceDefaults(true);
+            fbb.Finish(S::CreateBakedTrackDataDirect(fbb, e_.grid.frame_start(1), out.components, &nan, &none));
+            e_.nan_bakes.emplace_back(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+            ce.baked = flatbuffers::GetRoot<S::BakedTrackData>(e_.nan_bakes.back().data());
+            e_.unbaked.push_back({tr.node(), t, c, tr.property(), false, S::ClipContent::StepClip});
+            break;
+          }
+          if (it == bakes_.end())
+            return invalid(what + ": the StepClip has no bake; the package skipped the bake stage",
+                           std::int32_t(tr.node()));
+          const S::BakedTrackData& data = *it->second;
+          if (data.dims() != out.components) return invalid(what + ": its bake's dimensions", std::int32_t(tr.node()));
+          const std::int64_t F = e_.grid.frame_start(1);
+          if (data.step() != F)
+            return invalid(what + ": its bake's samples are " + std::to_string(data.step()) +
+                               " Flicks apart, not a frame's " + std::to_string(F),
+                           std::int32_t(tr.node()));
+          const std::int64_t frames = (ce.end - ce.start) / F, samples = data.values()->size() / data.dims();
+          if (samples != frames + 1)
+            return invalid(what + ": its bake has " + std::to_string(samples) + " samples, not one per frame of its " +
+                               std::to_string(frames) + " and its start (" + std::to_string(frames + 1) + ")",
+                           std::int32_t(tr.node()));
+          ce.baked = &data;
+          break;
+        }
         default:
           return invalid(what + ": no content", std::int32_t(tr.node()));
       }
@@ -1187,6 +1231,9 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
     }
     case S::ClipContent::Spring:
       sample_baked(*ce.baked, ce.end - ce.start, std::span<double>(out.data(), dims));
+      return;
+    case S::ClipContent::StepClip:  // sample N, copied (C3 AD13)
+      sample_step(*ce.baked, tr.property, ce.end - ce.start, std::span<double>(out.data(), dims));
       return;
     default:
       return;
@@ -1320,6 +1367,9 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
     }
     case S::ClipContent::Spring:
       sample_baked(*c.baked, local, std::span<double>(out.data(), dims));
+      return;
+    case S::ClipContent::StepClip:  // C3 AD13: sample i at a frame; held, or mixed as a tween between
+      sample_step(*c.baked, tr.property, local, std::span<double>(out.data(), dims));
       return;
     default:
       return;
@@ -1781,9 +1831,10 @@ bool SceneEvaluator::Impl::missing_bakes(std::span<const std::uint32_t> from, ir
     std::string message =
         u.morph ? name(u.node) + " draws a Morph (its Path2D source) that is not baked yet: morphs are baked "
                                  "after this stage"
-                : name(u.node) + "." + std::string(info ? info->name : "?") + " follows a Spring (Composition.tracks[" +
-                      std::to_string(u.track) + "] clip " + std::to_string(u.clip) +
-                      ") that is not baked yet: springs are baked after this stage";
+                : name(u.node) + "." + std::string(info ? info->name : "?") + " follows a " +
+                      (u.kind == S::ClipContent::StepClip ? "StepClip" : "Spring") + " (Composition.tracks[" +
+                      std::to_string(u.track) + "] clip " + std::to_string(u.clip) + ") that is not baked yet: " +
+                      (u.kind == S::ClipContent::StepClip ? "step clips" : "springs") + " are baked after this stage";
     if (chain.size() > 1) {
       std::string path;
       for (std::uint32_t x : chain) path += (path.empty() ? "" : " -> ") + name(x);

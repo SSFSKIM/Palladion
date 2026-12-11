@@ -1,6 +1,7 @@
 #include "palladion/eval/bake.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <map>
@@ -264,6 +265,29 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
     out[j] = (((h00 * values->Get(a)) + ((h10 * h) * derivs->Get(a))) + (h01 * values->Get(b))) +
              ((h11 * h) * derivs->Get(b));
   }
+}
+
+void sample_step(const schema::BakedTrackData& data, schema::PropertyId property, std::int64_t local,
+                 std::span<double> out) {
+  const std::uint32_t dims = data.dims();
+  const auto* values = data.values();
+  const std::int64_t samples = std::int64_t(values->size() / dims);
+  const std::int64_t step = data.step();
+  local = std::clamp<std::int64_t>(local, 0, (samples - 1) * step);
+  const std::int64_t i = local / step, r = local - i * step;
+  const std::size_t a = std::size_t(i) * dims;
+  const PropertyInfo* info = property_info(property);
+  if (r == 0 || (info && info->discrete)) {
+    for (std::uint32_t j = 0; j < dims; ++j) out[j] = values->Get(a + j);
+    return;
+  }
+  std::array<double, 4> from{}, to{};
+  for (std::uint32_t j = 0; j < dims; ++j) {
+    from[j] = values->Get(a + j);
+    to[j] = values->Get(a + dims + j);
+  }
+  tween_value(property, std::span<const double>(from.data(), dims), std::span<const double>(to.data(), dims),
+              double(r) / double(step), out.first(dims));
 }
 
 std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package, const PackageResources& resources,

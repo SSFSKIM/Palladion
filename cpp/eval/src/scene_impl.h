@@ -91,7 +91,7 @@ struct ClipEval {
   // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
   // same points at every instant of the clip: realized once (fixed_warp).
   bool warp_fixed = false;
-  // Spring
+  // Spring, StepClip (C3 AD13): the bake (a StepClip's read by sample_step).
   const S::BakedTrackData* baked = nullptr;
   // Fixed for the evaluator: the start of a clip that starts from the current value,
   // and every clip's end value; or, when `memo` is set, the evaluator's to compute
@@ -102,9 +102,10 @@ struct ClipEval {
   std::int32_t pred = -1;        // the clip that start is the end of, or -1 for the base
   std::shared_ptr<ClipMemo> memo;
   /// Its value holds while it runs (K1.e): a ProgressClip that reads neither time,
-  /// its progress nor its elapsed time (progress_clip_varies). Every other running
-  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp; a StepClip, when
-  /// it comes, holds.
+  /// its progress nor its elapsed time (progress_clip_varies); a StepClip of a discrete
+  /// property, which holds each sample within its frame (C3 AD13, D2). Every other running
+  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp, a StepClip of any other
+  /// property (mixed as a tween between its samples).
   bool holds = false;
 };
 
@@ -307,8 +308,8 @@ struct SceneEvaluator::Impl {
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
 
   // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
-  // node, property, track and clip, and each Morph's node (prepare_morph left it no
-  // data); the NaN bakes in the springs' place (one sample), and what reaches what; the
+  // and StepClip's node, property, track and clip, and each Morph's node (prepare_morph
+  // left it no data); the NaN bakes in their place (one sample), and what reaches what; the
   // nodes a snapshot reads (its draws, camera, lights and cards). Empty when every
   // spring and morph has its bake.
   bool defer_missing_bakes = false;
@@ -316,6 +317,7 @@ struct SceneEvaluator::Impl {
     std::uint32_t node = 0, track = 0, clip = 0;
     S::PropertyId property = S::PropertyId::Translation;
     bool morph = false;  // a Morph path source: `node` alone names it
+    S::ClipContent kind = S::ClipContent::Spring;  // else the clip's: a Spring or a StepClip (C3 AD13)
   };
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;

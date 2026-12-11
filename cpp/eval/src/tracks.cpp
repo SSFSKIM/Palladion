@@ -10,6 +10,7 @@
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/time.h"
 #include "equal_steps.h"
 
@@ -44,9 +45,11 @@ class Resolver {
   /// An absolute clip that holds its end value: not released (Clip.release).
   bool holds(std::uint32_t t, std::uint32_t c) const { return absolute(t, c) && !clip(t, c).release(); }
   /// Whether the clip starts from the current value: a Tween from from_current(), a
-  /// Spring, or a ProgressClip (C3 AD7).
+  /// Spring, a ProgressClip (C3 AD7) or a StepClip (C3 AD13).
   bool reads_current(const S::Clip& c) const {
-    if (c.content_type() == S::ClipContent::Spring || c.content_type() == S::ClipContent::ProgressClip) return true;
+    if (c.content_type() == S::ClipContent::Spring || c.content_type() == S::ClipContent::ProgressClip ||
+        c.content_type() == S::ClipContent::StepClip)
+      return true;
     const auto* tw = c.content_as_Tween();
     return tw && tw->from_type() == S::Value::FromCurrent;
   }
@@ -60,6 +63,10 @@ class Resolver {
   bool node_invalid(std::uint32_t node, const std::string& what);
   void conflicts(std::uint32_t t);
   void zero_length_releases(std::uint32_t t);
+  void zero_length_steps(std::uint32_t t);
+  /// RUNTIME_INPUT_IN_BAKED_SINK for each resolved clip of `kind` whose start value
+  /// depends on a runtime input (`facts_`'s binding times), naming the clip as `name`.
+  void baked_starts(std::span<const Predecessor> resolved, S::ClipContent kind, const std::string& name);
   /// The predecessor, -1 for the base value, or nothing (reported) when ambiguous.
   std::optional<std::int32_t> predecessor(std::uint32_t t, std::uint32_t c);
   void held_ambiguity(std::uint32_t t);
@@ -68,6 +75,9 @@ class Resolver {
   std::optional<std::uint32_t> input_of_end(std::uint32_t t, std::int32_t c);
   std::optional<std::uint32_t> input_of(S::Value type, const void* value);
   std::optional<std::uint32_t> input_of_nodes(std::span<const std::uint32_t> nodes);
+  /// input_of's result for a runtime input reached only through what a value reads of
+  /// another node (facts through reads), which names no slot.
+  static constexpr std::uint32_t kThroughReads = 0xFFFFFFFFu;
 
   const S::ScenePackage& pkg_;
   const S::Composition& comp_;
@@ -272,6 +282,14 @@ bool Resolver::check_structure() {
                ok;
           break;
         }
+        case S::ClipContent::StepClip: {  // C3 AD13
+          const S::StepClip& st = *cl.content_as_StepClip();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a StepClip is an absolute clip") && ok;
+          ok = (st.step() ? check_value(t, c, S::Value::ExprRef, st.step(), "the StepClip's step")
+                          : invalid(t, c, "the StepClip has no step")) &&
+               ok;
+          break;
+        }
         case S::ClipContent::WarpClip: {  // C3 AD8: a map of a point, on the Geometry track only
           const S::WarpClip& wc = *cl.content_as_WarpClip();
           if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a WarpClip is an absolute clip") && ok;
@@ -299,6 +317,17 @@ void Resolver::zero_length_releases(std::uint32_t t) {
               subject(t) + ": " + where(t, c) +
                   " is released and solves to zero length: a released clip is absent from its end, which here is its "
                   "start, so it would set nothing. Give it a positive length, or do not release it.");
+      diag.time_start = grid_.frame_start(span(t, c).start);
+    }
+}
+
+void Resolver::zero_length_steps(std::uint32_t t) {
+  for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c)
+    if (clip(t, c).content_type() == S::ClipContent::StepClip && span(t, c).empty()) {
+      ir::Diagnostic& diag = add(ir::code("PACKAGE_INVALID"), t, c,
+                                 subject(t) + ": " + where(t, c) +
+                                     " is a StepClip and solves to zero length: it takes no step. Give its interval a "
+                                     "positive minimum length.");
       diag.time_start = grid_.frame_start(span(t, c).start);
     }
 }
@@ -419,6 +448,7 @@ void Resolver::held_ambiguity(std::uint32_t t) {
 }
 
 std::optional<std::uint32_t> Resolver::input_of_nodes(std::span<const std::uint32_t> nodes) {
+  bool through = false;
   for (std::uint32_t o : nodes) {
     if (o >= facts_.size() || !facts_[o].has_runtime_input) continue;
     std::vector<std::uint32_t> stack{o};  // the first slot it reads
@@ -431,8 +461,9 @@ std::optional<std::uint32_t> Resolver::input_of_nodes(std::span<const std::uint3
       if (graph_.nodes[x].op == ExprOp::RuntimeInput) return graph_.nodes[x].index;
       for (std::uint32_t k : graph_.nodes[x].operands()) stack.push_back(k);
     }
+    through = true;  // carried by a read (facts through reads): no slot of its own
   }
-  return std::nullopt;
+  return through ? std::optional<std::uint32_t>(kThroughReads) : std::nullopt;
 }
 
 std::optional<std::uint32_t> Resolver::input_of(S::Value type, const void* value) {
@@ -480,11 +511,35 @@ std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_
         if (!in) in = input_of(sp.target_type(), sp.target());
         break;
       }
+      case S::ClipContent::StepClip:  // C3 AD13: from the current value, then its step
+        in = from_current();
+        if (!in) in = input_of(S::Value::ExprRef, cl.content_as_StepClip()->step());
+        break;
       default: break;
     }
   }
   taint_[key] = in;
   return in;
+}
+
+void Resolver::baked_starts(std::span<const Predecessor> resolved, S::ClipContent kind, const std::string& name) {
+  for (const Predecessor& p : resolved) {
+    if (clip(p.track, p.clip).content_type() != kind) continue;
+    const auto slot = input_of_end(p.track, p.predecessor);
+    if (!slot) continue;
+    std::string input = "a runtime input";
+    if (*slot == kThroughReads)
+      input = "a runtime input, read from another node,";
+    else if (pkg_.runtime_inputs() && *slot < pkg_.runtime_inputs()->size() &&
+             pkg_.runtime_inputs()->Get(*slot)->name())
+      input = "runtime input '" + pkg_.runtime_inputs()->Get(*slot)->name()->str() + "'";
+    add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), p.track, p.clip,
+        subject(p.track) + ": the " + std::string(S::EnumNameClipContent(kind)) + " at " + where(p.track, p.clip) +
+            " is baked at build from the current value, which depends on " + input + " through " +
+            (p.predecessor < 0 ? std::string("the property's base value")
+                               : where(p.track, std::uint32_t(p.predecessor)) + " and what it starts from") +
+            ". Give the property a value independent of the runtime input before the " + name + ".");
+  }
 }
 
 std::optional<std::vector<Predecessor>> Resolver::run() {
@@ -503,6 +558,7 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
     if (!track(t).clips()) continue;
     zero_length_releases(t);
+    zero_length_steps(t);
     conflicts(t);
     held_ambiguity(t);
     for (std::uint32_t c = 0; c < track(t).clips()->size(); ++c) {
@@ -519,21 +575,21 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   std::string error;
   graph_ = from_schema(comp_.expr());
   facts_ = validate(graph_, pkg_.runtime_inputs() ? pkg_.runtime_inputs()->size() : 0, error);
-  for (const Predecessor& p : out) {
-    if (clip(p.track, p.clip).content_type() != S::ClipContent::Spring) continue;
-    const auto slot = input_of_end(p.track, p.predecessor);
-    if (!slot) continue;
-    std::string input = "a runtime input";
-    if (pkg_.runtime_inputs() && *slot < pkg_.runtime_inputs()->size() && pkg_.runtime_inputs()->Get(*slot)->name())
-      input = "runtime input '" + pkg_.runtime_inputs()->Get(*slot)->name()->str() + "'";
-    add(ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), p.track, p.clip,
-        subject(p.track) + ": the Spring at " + where(p.track, p.clip) +
-            " is baked at build from the current value, which depends on " + input + " through " +
-            (p.predecessor < 0 ? std::string("the property's base value")
-                               : where(p.track, std::uint32_t(p.predecessor)) + " and what it starts from") +
-            ". Give the property a value independent of the runtime input before the spring.");
-  }
+  baked_starts(out, S::ClipContent::Spring, "spring");
   if (d_.items().size() != before) return std::nullopt;
+  // A step clip's start is baked too (C3 AD13), and the value it starts from may read the
+  // scene: its binding times are taken through reads.
+  if (std::any_of(out.begin(), out.end(), [&](const Predecessor& p) {
+        return clip(p.track, p.clip).content_type() == S::ClipContent::StepClip;
+      })) {
+    ir::Diagnostics scratch;  // validation refused any cycle of reads already
+    if (auto through = facts_through_reads(pkg_, graph_, facts_, scratch)) {
+      facts_ = std::move(*through);
+      taint_.clear();
+    }
+    baked_starts(out, S::ClipContent::StepClip, "step clip");
+    if (d_.items().size() != before) return std::nullopt;
+  }
   // Captures (C3 AD7): computations that need one another at one instant.
   if (!check_captures(pkg_, solved_, out, d_)) return std::nullopt;
   return out;
