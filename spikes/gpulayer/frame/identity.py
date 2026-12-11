@@ -260,10 +260,12 @@ def main():
         if "mutations" in sections:
             stress = dict(threads=a.max_threads, pack=32, shuffle=True, serialize=False, wait="none", fused=False,
                           target="texture", upload="copy", binding="root", sync="derived")
+            # pack 1 puts each frame's resolve right before its composite (the race drop-pass opens); pack 32 records
+            # a list's resolves first, so its first composite comes 32 resolves later (phase order hides the race).
             for m in ("drop-pass", "drop-join"):
-                for fused in (False, True):
-                    c = fit(dict(stress, sync=m, fused=fused), max_slots)
-                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14", "--repeat", "3"], out, f"{tag0}.{m}{int(fused)}")
+                for fused, pack, ser in ((False, 1, False), (False, 32, False), (True, 1, False), (False, 1, True)):
+                    c = fit(dict(stress, sync=m, fused=fused, pack=pack, serialize=ser), max_slots)
+                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14", "--repeat", "3"], out, f"{tag0}.{m}{int(fused)}{pack}{int(ser)}")
                     n, diff = compare(ref, h)
                     say({"input": name, "check": f"mutation {m}", "config": c, "frames_compared": n,
                          "frames_changed": len(diff), "repeat_mismatches": j.get("repeat_mismatches"),
