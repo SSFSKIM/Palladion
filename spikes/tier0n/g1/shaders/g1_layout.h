@@ -76,7 +76,9 @@
 #define R_BSPAN 29      // per block 2 words: first and last strip row its segments reach (last < first: none)
 #define R_BSZ 30        // per block: rows in its span (scanned to its R_BROW base)
 #define R_BROW 31       // per (block, row of its span) 2 words: entries and pieces, then their offsets in the pair
-#define R_COUNT 32      // regions
+#define R_TCNT 32       // per pair: its distinct 4 x 4 tiles (scanned to its first tile's global index)
+#define R_TRES 33       // per tile (global): op | gap filled before it << 4 | data words << 8
+#define R_COUNT 34      // regions
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -101,6 +103,7 @@
 #define K_NREC 28       // contour starts recorded
 #define K_NBLOCKS 29    // segment blocks
 #define K_NBSPAN 30     // (block, row) records
+#define K_NTILES 31     // the sweep's tiles (distinct tiles of every pair)
 #define K_ERROR 16      // bit flags: 1 overflow of a region (see K_OVER), 2 too many paints, 4 non-finite curve,
                         // 8 curve too long or too deep, 16 sweep with more than 8 segments in a pixel (impossible)
 #define K_OVER 64       // per region: the words it needed when it overflowed (max), R_COUNT + 8 words

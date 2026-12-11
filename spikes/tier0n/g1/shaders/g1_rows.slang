@@ -307,7 +307,8 @@ void pair_sizes(uint3 tid : SV_DispatchThreadID) {
   uint pt = wget(R_PAIRS, q + P_PT), nd = wget(R_PAIRS, q + P_ND);
   if (wget(R_PAIRS, q + P_PN) > 65536u) error(16u);  // the sweep's 16-bit piece index
   uint d = min(pt, cU(C_NT4));
-  wput(R_PSIZE, 3u * p, pow2ceil(pt) + pow2ceil(nd));
+  // sort keys (both lists, each a power of two), delta records (4 words), tile list (2 words a tile)
+  wput(R_PSIZE, 3u * p, pow2ceil(pt) + pow2ceil(nd) + 4u * nd + 2u * d);
   wput(R_PSIZE, 3u * p + 1u, 32u * d);
   wput(R_PSIZE, 3u * p + 2u, 2u * d + 2u);
 }

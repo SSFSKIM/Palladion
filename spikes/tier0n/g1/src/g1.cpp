@@ -68,7 +68,8 @@ struct Builder::Impl {
   Options opt;
   gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_prep_flags, *k_prep_items, *k_prep_paints,
       *k_fl_items, *k_fl_points, *k_fl_count, *k_fl_kept, *k_fl_begins, *k_fl_records, *k_fl_emit, *k_fl_finish,
-      *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sweep, *k_rows, *k_rowdata,
+      *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sw_prep, *k_sw_tile, *k_sw_spans,
+      *k_rows, *k_rowdata,
       *k_data_copy, *k_assemble, *k_lists;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // resident regime
   gpu::Buffer *work = nullptr, *paints = nullptr, *data = nullptr, *tiles = nullptr, *cmds = nullptr,
@@ -118,7 +119,10 @@ struct Builder::Impl {
     k_bk_pairs = dev.kernel(r, "bk_pairs");
     k_bk_pieces = dev.kernel(r, "bk_pieces");
     k_pair_sizes = dev.kernel(r, "pair_sizes");
-    k_sweep = dev.kernel(spv(tier0n_spv_g1_sweep, tier0n_spv_g1_sweep_words), "sweep");
+    auto sw = spv(tier0n_spv_g1_sweep, tier0n_spv_g1_sweep_words);
+    k_sw_prep = dev.kernel(sw, "sw_prep");
+    k_sw_tile = dev.kernel(sw, "sw_tile");
+    k_sw_spans = dev.kernel(sw, "sw_spans");
     auto a = spv(tier0n_spv_g1_assemble, tier0n_spv_g1_assemble_words);
     k_rows = dev.kernel(a, "rows");
     k_rowdata = dev.kernel(a, "rowdata");
@@ -285,6 +289,8 @@ struct Builder::Impl {
     at_least(R_BSPAN, 2u << 14);
     at_least(R_BSZ, 1u << 14);
     at_least(R_BROW, 2u << 16);
+    at_least(R_TCNT, 1u << 16);
+    at_least(R_TRES, 1u << 16);
     at_least(R_SEGS, 4u << 16);
     at_least(R_CONT, 1u << 14);
     at_least(R_PAIRS, G1_PAIR_WORDS << 16);
@@ -424,7 +430,15 @@ struct Builder::Impl {
     e->barrier();
     scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB);
     stamp("pieces");
-    dispatch_args(e, k_sweep, 3, none);
+    // the sweep: per pair, per tile, per pair (g1_sweep.slang)
+    dispatch_args(e, k_sw_prep, 3, none);
+    e->barrier();
+    scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES);
+    set_args(e, K_NTILES, 2, 7);
+    e->barrier();
+    dispatch_args(e, k_sw_tile, 7, none);
+    e->barrier();
+    dispatch_args(e, k_sw_spans, 3, none);
     e->dispatch(k_rows, nrows, 1, 1, &none, sizeof none);
     e->barrier();
     stamp("sweep");
@@ -690,6 +704,8 @@ struct Builder::Impl {
     at_least(R_BSPAN, uint64_t(k[K_NBLOCKS]) * 2);
   at_least(R_BSZ, k[K_NBLOCKS]);
   at_least(R_BROW, uint64_t(k[K_NBSPAN]) * 2);
+  at_least(R_TCNT, c.pairs);
+  at_least(R_TRES, k[K_NTILES]);
     at_least(R_PIECES, uint64_t(c.pieces) * G1_PIECE_WORDS);
     at_least(R_SCRATCH, c.scratch);
     at_least(R_DATAUB, c.data_ub);

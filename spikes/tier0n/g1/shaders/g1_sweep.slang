@@ -1,8 +1,12 @@
-// G1 sweep: production's StripBuilder::Impl::sweep (strips.cpp) for one (item, strip row) pair per 32-thread group
-// (one subgroup). Lane l holds the 64-sample pattern's samples l and l + 32; their winding counters are ints, exact
-// where production's bit-sliced counters are (production picks enough planes that no winding wraps). Everything
-// order-dependent keeps production's order: the deltas stable-sorted by column (key column, then piece index), the
-// (tile, piece) entries sorted by tile then piece, the float sums of the analytic tiles in piece order per pixel.
+// G1 sweep: production's StripBuilder::Impl::sweep (strips.cpp) for an (item, strip row) pair, in three kernels:
+// `sw_prep` (a subgroup per pair) sorts the pair's deltas by column (key column, then piece index: production's
+// stable order) and its (tile, piece) entries by tile then piece, writes the deltas as compact records and lists the
+// pair's distinct tiles; `sw_tile` (a subgroup per tile, every pair's tiles at once) recomputes the winding at the
+// tile from the pair's deltas in order (so the float sums Wa are summed exactly as the serial sweep sums them) and
+// does production's per-tile work (gap test, analytic_exact, mask or analytic coverage), writing the tile's data
+// in its slot of the pair's data region; `sw_spans` (a subgroup per pair) walks the tiles in order, compacts their
+// data and builds the spans as production's push_span does. Lane l holds the 64-sample pattern's samples l and
+// l + 32; their winding counters are ints, exact where production's bit-sliced counters are.
 // Output per pair: its data words at its fixed upper-bound region (R_DATAUB), its spans (x0, x1, op, offset in the
 // pair's data) and their counts; the assembly turns spans into production's commands and layout.
 #include "g1_common.slang"
@@ -161,38 +165,338 @@ void bitonic(uint base, uint n, uint lane) {
     }
 }
 
-// ---------------------------------------------------------------- the sweep's state
-struct Sweep {
-  uint lane, rule, poff, dbase, nd, di;
-  float sxA, syA, sxB, syB;
+// ---------------------------------------------------------------- the pair's scratch layout
+// R_SCRATCH at the pair's R_PSIZE offset: sorted delta keys (pow2(nd)), sorted tile keys (pow2(npt)), delta records
+// (4 words each, sorted order: column, r | dir + 1 << 2 | k0 << 8 | k1 << 16, k40 | k41 << 4, add), tile list (2 words
+// per distinct tile: tile, first entry)
+uint pow2up(uint n) { return n <= 1u ? n : 1u << (firstbithigh(n - 1u) + 1u); }
+
+struct PairInfo {
+  uint q, it, poff, pn, npt, nd, scr, dub, spb, rule, seg_base, nseg, cont_base, ncont;
+  int R;
+  uint dbase, tbase, drec, tlist;
+
+  [mutating] void load(uint p) {
+    q = p * G1_PAIR_WORDS;
+    it = wget(R_PAIRS, q + P_ITEM);
+    R = int(wget(R_PAIRS, q + P_ROW));
+    poff = wget(R_PAIRS, q + P_POFF);
+    pn = wget(R_PAIRS, q + P_PN);
+    npt = wget(R_PAIRS, q + P_PT);
+    nd = wget(R_PAIRS, q + P_ND);
+    scr = wget(R_PSIZE, 3u * p);
+    dub = wget(R_PSIZE, 3u * p + 1u);
+    spb = wget(R_PSIZE, 3u * p + 2u);
+    uint ib = it * G1_ITEM_WORDS;
+    rule = wget(R_ITEMS, ib + 2u);
+    seg_base = wget(R_ITEMS, ib + 3u);
+    nseg = wget(R_ITEMS, ib + 4u);
+    cont_base = wget(R_ITEMS, ib + 5u);
+    ncont = wget(R_ITEMS, ib + 6u);
+    dbase = scr;
+    tbase = dbase + pow2up(nd);
+    drec = tbase + pow2up(npt);
+    tlist = drec + 4u * nd;
+  }
+};
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  uint p = gid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  PairInfo pi;
+  pi.load(p);
+  int WA = int(cU(C_WA)), thi = int(cU(C_NT4)) - 1;
+  uint lane = lid;
+  uint ndp = pow2up(pi.nd), ntp = pow2up(pi.npt);
+  // the keys: deltas (column, piece) and (tile, piece) entries, in piece order, then sorted
+  uint dpos = 0u, tpos = 0u;
+  for (uint c0 = 0u; c0 < pi.pn; c0 += 32u) {
+    uint i = c0 + lane;
+    bool have = i < pi.pn;
+    Piece pp;
+    int a = 0, b = -1;
+    bool dl = false;
+    if (have) {
+      pp = load_piece(pi.poff + i);
+      if (pp.j0 < WA) {
+        a = max(pp.j0 >> 2, 0);
+        b = min(pp.j1 >> 2, thi);
+        dl = pp.dir != 0;
+      }
+    }
+    uint nt = b >= a ? uint(b - a + 1) : 0u;
+    uint dp = dpos + WavePrefixCountBits(dl), tp = tpos + WavePrefixSum(nt);
+    if (dl) wput(R_SCRATCH, pi.dbase + dp, (uint(pp.j1 + 1) << 16) | i);
+    for (int t = a; t <= b; ++t) wput(R_SCRATCH, pi.tbase + tp + uint(t - a), (uint(t) << 16) | i);
+    dpos += WaveActiveCountBits(dl);
+    tpos += WaveActiveSum(nt);
+  }
+  for (uint i = pi.nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, pi.dbase + i, 0xffffffffu);
+  for (uint i = pi.npt + lane; i < ntp; i += 32u) wput(R_SCRATCH, pi.tbase + i, 0xffffffffu);
+  AllMemoryBarrierWithGroupSync();
+  bitonic(pi.dbase, ndp, lane);
+  bitonic(pi.tbase, ntp, lane);
+  // delta records, in sorted order
+  for (uint i = lane; i < pi.nd; i += 32u) {
+    uint key = wget(R_SCRATCH, pi.dbase + i);
+    Piece pp = load_piece(pi.poff + (key & 0xffffu));
+    uint o = pi.drec + 4u * i;
+    wput(R_SCRATCH, o, key >> 16);
+    wput(R_SCRATCH, o + 1u, pp.r | (uint(pp.dir + 1) << 2) | (pp.k0 << 8) | (pp.k1 << 16));
+    wput(R_SCRATCH, o + 2u, pp.k40 | (pp.k41 << 4));
+    wput(R_SCRATCH, o + 3u, asuint(float(pp.dir) * (pp.lb - pp.la)));
+  }
+  // the distinct tiles, in order
+  uint nt = 0u;
+  uint prev = 0xffffffffu;
+  for (uint c0 = 0u; c0 < pi.npt; c0 += 32u) {
+    uint i = c0 + lane;
+    uint tile = i < pi.npt ? wget(R_SCRATCH, pi.tbase + i) >> 16 : 0u;
+    uint before = i > 0u && i < pi.npt ? wget(R_SCRATCH, pi.tbase + i - 1u) >> 16 : 0xffffffffu;
+    bool head = i < pi.npt && tile != before;
+    uint at = nt + WavePrefixCountBits(head);
+    if (head) {
+      wput(R_SCRATCH, pi.tlist + 2u * at, tile);
+      wput(R_SCRATCH, pi.tlist + 2u * at + 1u, i);
+    }
+    nt += WaveActiveCountBits(head);
+  }
+  if (lane == 0u) {
+    wput(R_PAIRS, pi.q + 13u, nt);
+    wput(R_TCNT, p, nt);
+  }
+}
+
+// ---------------------------------------------------------------- winding at a column, from the delta records
+struct Wind {
+  uint lane, drec, nd, di;
   int wmA[4], wmB[4];  // winding of samples lane and lane + 32 per pixel row (production's Wm)
   int w4[4][4];        // the 3D positions' winding per pixel row (production's W4), in every lane
   float wa[4];         // production's Wa, in every lane
-  // span being built (production's s.spans.back()), and what has been flushed
-  bool hs;
-  int sx0, sx1;
-  uint sop, soff, nsp, span_base;
 
+  [mutating] void init(uint l, uint d, uint n) {
+    lane = l;
+    drec = d;
+    nd = n;
+    di = 0u;
+    [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
+      wmA[r] = 0;
+      wmB[r] = 0;
+      wa[r] = 0.0f;
+      [ForceUnroll] for (uint j = 0u; j < 4u; ++j) w4[r][j] = 0;
+    }
+  }
   [mutating] void apply_deltas(int upto) {
     while (di < nd) {
-      uint key = wget(R_SCRATCH, dbase + di);
-      if (int(key >> 16) > upto) break;
-      Piece p = load_piece(poff + (key & 0xffffu));
+      uint o = drec + 4u * di;
+      if (int(wget(R_SCRATCH, o)) > upto) break;
+      uint f = wget(R_SCRATCH, o + 1u), f4 = wget(R_SCRATCH, o + 2u);
+      float add = asfloat(wget(R_SCRATCH, o + 3u));
+      uint pr = f & 3u, k0 = (f >> 8) & 255u, k1 = (f >> 16) & 255u, k40 = f4 & 15u, k41 = (f4 >> 4) & 15u;
+      int dir = int((f >> 2) & 3u) - 1;
       uint sA = lane, sB = lane + 32u;
-      bool inA = p.k0 <= sA && sA < p.k1, inB = p.k0 <= sB && sB < p.k1;
-      float add = float(p.dir) * (p.lb - p.la);
+      bool inA = k0 <= sA && sA < k1, inB = k0 <= sB && sB < k1;
       [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-        if (r == p.r) {
-          if (inA) wmA[r] += p.dir;
-          if (inB) wmB[r] += p.dir;
+        if (r == pr) {
+          if (inA) wmA[r] += dir;
+          if (inB) wmB[r] += dir;
           wa[r] = wa[r] + add;
           [ForceUnroll] for (uint j = 0u; j < 4u; ++j)
-            if (p.k40 <= j && j < p.k41) w4[r][j] += p.dir;
+            if (k40 <= j && j < k41) w4[r][j] += dir;
         }
       di += 1u;
     }
   }
-  bool gap_filled() { return WaveReadLaneFirst(cover(wmA[0], rule) ? 1u : 0u) != 0u; }
+};
+
+// the pair holding global tile g (R_TCNT scanned; a pair without tiles shares its base with the next pair)
+uint pair_of_tile(uint g) {
+  uint lo = 0u, hi = gCtr[K_NPAIRS] - 1u;
+  while (lo < hi) {
+    uint mid = (lo + hi + 1u) >> 1;
+    if (wget(R_TCNT, mid) <= g) lo = mid;
+    else hi = mid - 1u;
+  }
+  return lo;
+}
+
+// one tile per subgroup, 2 per group of 64
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void sw_tile(uint3 tid : SV_DispatchThreadID) {
+  uint g = tid.x / 32u, lane = tid.x % 32u;
+  if (g >= gCtr[K_NTILES]) return;
+  uint p = pair_of_tile(g);
+  PairInfo pi;
+  pi.load(p);
+  uint k = g - wget(R_TCNT, p), nt = wget(R_PAIRS, pi.q + 13u);
+  uint tile = wget(R_SCRATCH, pi.tlist + 2u * k), ti = wget(R_SCRATCH, pi.tlist + 2u * k + 1u);
+  uint te = k + 1u < nt ? wget(R_SCRATCH, pi.tlist + 2u * k + 3u) : pi.npt;
+  int cur = k == 0u ? 0 : int(wget(R_SCRATCH, pi.tlist + 2u * k - 2u)) * 4 + 4;
+  int xt = int(tile) * 4;
+  int y0 = 4 * pi.R;
+  uint rule = pi.rule, poff = pi.poff;
+  Wind s;
+  s.init(lane, pi.drec, pi.nd);
+  float sxA = cF(C_SX + lane), syA = cF(C_SY + lane), sxB = cF(C_SX + lane + 32u), syB = cF(C_SY + lane + 32u);
+  float p4x[4], p4y[4];
+  uint ord[4];
+  [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) {
+    p4x[kk] = cF(C_P4X + kk);
+    p4y[kk] = cF(C_P4Y + kk);
+    ord[kk] = cU(C_ORDER4 + kk);
+  }
+  uint myr = lane & 3u, myjj = (lane >> 2) & 3u;  // the pixel of lanes 0..15 in an analytic tile
+
+  s.apply_deltas(cur);
+  bool gap = xt > cur && WaveReadLaneFirst(cover(s.wmA[0], rule) ? 1u : 0u) != 0u;
+  uint slot = pi.dub + 32u * k;
+  uint op = 0u, words = 0u;
+  bool cplx = (wget(R_OWNER, uint(pi.R) * cU(C_NT4) + tile) & 0x80000000u) != 0u;
+  bool tmask = cplx;
+  if (!tmask) {  // analytic_exact: lanes 0..15 each take one pixel
+    uint segs[8];
+    uint n = 0u;
+    bool over = false;
+    int myj = xt + int(myjj);
+    if (lane < 16u)
+      for (uint e = ti; e < te; ++e) {
+        Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+        if (pp.r == myr && myj >= max(pp.j0, xt) && myj <= min(pp.j1, xt + 3)) {
+          if (n == 8u) over = true;
+          else { segs[n] = pp.seg; n += 1u; }
+        }
+      }
+    bool exact;
+    if (WaveActiveAnyTrue(over)) exact = false;
+    else if (!WaveActiveAnyTrue(n > 1u)) exact = true;
+    else {
+      bool ok = n <= 1u || single_arc(segs, n, float(myj), float(y0 + int(myr)), pi.seg_base, pi.nseg, pi.cont_base, pi.ncont);
+      exact = WaveActiveAllTrue(ok);
+    }
+    tmask = !exact;
+  }
+  if (tmask) {
+    int aA[16], aB[16];
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      s.apply_deltas(xt + int(jj));
+      [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
+        aA[r * 4u + jj] = s.wmA[r];
+        aB[r * 4u + jj] = s.wmB[r];
+      }
+    }
+    for (uint e = ti; e < te; ++e) {
+      Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+      if (pp.k0 >= pp.k1) continue;
+      float tA = edge_t(pp, sxA, syA), tB = edge_t(pp, sxB, syB);
+      bool inA = pp.k0 <= lane && lane < pp.k1, inB = pp.k0 <= lane + 32u && lane + 32u < pp.k1;
+      int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
+      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+        int j = xt + int(jj);
+        if (j < ja || j > jb) continue;
+        [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
+          if (r == pp.r) {
+            if (inA && tA < float(j)) aA[r * 4u + jj] += pp.dir;
+            if (inB && tB < float(j)) aB[r * 4u + jj] += pp.dir;
+          }
+      }
+    }
+    uint lo[16], hi[16];
+    bool full = true, empty = true;
+    [ForceUnroll] for (uint x = 0u; x < 16u; ++x) {
+      lo[x] = WaveActiveBallot(cover(aA[x], rule)).x;
+      hi[x] = WaveActiveBallot(cover(aB[x], rule)).x;
+      full = full && lo[x] == 0xffffffffu && hi[x] == 0xffffffffu;
+      empty = empty && lo[x] == 0u && hi[x] == 0u;
+    }
+    if (full) {
+      op = kOpFill;
+    } else if (!empty) {
+      // word w = (jj * 4 + r) * 2 + half: production writes column-major, low word first
+      uint jj = lane >> 3, r = (lane >> 1) & 3u, half = lane & 1u;
+      uint v = 0u;
+      [ForceUnroll] for (uint x = 0u; x < 16u; ++x)
+        if (x == r * 4u + jj) v = half != 0u ? hi[x] : lo[x];
+      wput(R_DATAUB, slot + lane, v);
+      op = kOpMask;
+      words = 32u;
+    }
+  } else {
+    float myacc = 0.0f;
+    int my4[4] = {0, 0, 0, 0};
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      s.apply_deltas(xt + int(jj));
+      if (myjj == jj) {
+        [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
+          if (r == myr) {
+            myacc = s.wa[r];
+            [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) my4[kk] = s.w4[r][kk];
+          }
+      }
+    }
+    int myj = xt + int(myjj);
+    if (lane < 16u)
+      for (uint e = ti; e < te; ++e) {
+        Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
+        if (pp.r != myr) continue;
+        int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
+        if (myj < ja || myj > jb) continue;
+        float h = pp.lb - pp.la;
+        myacc = myacc + (float(pp.dir) * h) * area_right(pp.xa, pp.xb, float(myj));
+        if (pp.k40 < pp.k41) {
+          [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) {
+            float t4 = edge_t(pp, p4x[kk], p4y[kk]);
+            if (t4 < float(myj) && pp.k40 <= kk && kk < pp.k41) my4[kk] += pp.dir;
+          }
+        }
+      }
+    float a = myacc, c;
+    if (rule != 0u) {
+      a = abs(a);
+      a = a - 2.0f * floor(a * 0.5f);
+      c = a > 1.0f ? 2.0f - a : a;
+    } else {
+      float fa = abs(a);
+      c = fa < 1.0f ? fa : 1.0f;
+    }
+    uint q8 = uint(lround_pos(c * 255.0f));
+    uint bits = 0u;
+    [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk)
+      if (cover(my4[kk], rule)) bits |= 1u << ord[kk];
+    bool act = lane < 16u;
+    bool full = WaveActiveAllTrue(!act || (q8 == 255u && bits == 15u));
+    bool empty = WaveActiveAllTrue(!act || (q8 == 0u && bits == 0u));
+    uint aw[4], bw[4];
+    [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
+      aw[jj] = WaveActiveBitOr(act && myjj == jj ? q8 << (8u * myr) : 0u);
+      bw[jj] = WaveActiveBitOr(act && myjj == jj ? bits << (4u * myr) : 0u);
+    }
+    if (full) {
+      op = kOpFill;
+    } else if (!empty) {
+      if (lane < 8u) {
+        uint jj = lane >> 1;
+        uint v = 0u;
+        [ForceUnroll] for (uint x = 0u; x < 4u; ++x)
+          if (x == jj) v = (lane & 1u) != 0u ? bw[x] : aw[x];
+        wput(R_DATAUB, slot + lane, v);
+      }
+      op = kOpAlpha;
+      words = 8u;
+    }
+  }
+  if (lane == 0u) wput(R_TRES, g, op | ((gap ? 1u : 0u) << 4) | (words << 8));
+}
+
+// ---------------------------------------------------------------- spans (production's push_span)
+struct Spans {
+  uint lane, nsp, span_base;
+  bool hs;
+  int sx0, sx1;
+  uint sop, soff;
+
   [mutating] void flush() {
     if (!hs) return;
     uint o = (span_base + nsp) * 4u;
@@ -224,235 +528,51 @@ struct Sweep {
 
 [shader("compute")]
 [numthreads(32, 1, 1)]
-void sweep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+void sw_spans(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   uint p = gid.x;
   if (p >= gCtr[K_NPAIRS]) return;
-  uint q = p * G1_PAIR_WORDS;
-  uint it = wget(R_PAIRS, q + P_ITEM);
-  int R = int(wget(R_PAIRS, q + P_ROW));
-  uint poff = wget(R_PAIRS, q + P_POFF), pn = wget(R_PAIRS, q + P_PN);
-  uint npt = wget(R_PAIRS, q + P_PT), nd = wget(R_PAIRS, q + P_ND);
-  uint scr = wget(R_PSIZE, 3u * p), dub = wget(R_PSIZE, 3u * p + 1u), spb = wget(R_PSIZE, 3u * p + 2u);
-  uint ib = it * G1_ITEM_WORDS;
-  uint rule = wget(R_ITEMS, ib + 2u), seg_base = wget(R_ITEMS, ib + 3u), nseg = wget(R_ITEMS, ib + 4u);
-  uint cont_base = wget(R_ITEMS, ib + 5u), ncont = wget(R_ITEMS, ib + 6u);
-  int WA = int(cU(C_WA)), thi = int(cU(C_NT4)) - 1;
-  int y0 = 4 * R;
+  PairInfo pi;
+  pi.load(p);
   uint lane = lid;
-  uint ndp = nd <= 1u ? nd : 1u << (firstbithigh(nd - 1u) + 1u);
-  uint ntp = npt <= 1u ? npt : 1u << (firstbithigh(npt - 1u) + 1u);
-  uint dbase = scr, tbase = scr + ndp;
-
-  // the keys: deltas (column, piece) and (tile, piece) entries, in piece order, then sorted
-  uint dpos = 0u, tpos = 0u;
-  for (uint c0 = 0u; c0 < pn; c0 += 32u) {
-    uint i = c0 + lane;
-    bool have = i < pn;
-    Piece pp;
-    int a = 0, b = -1;
-    bool dl = false;
-    if (have) {
-      pp = load_piece(poff + i);
-      if (pp.j0 < WA) {
-        a = max(pp.j0 >> 2, 0);
-        b = min(pp.j1 >> 2, thi);
-        dl = pp.dir != 0;
-      }
-    }
-    uint nt = b >= a ? uint(b - a + 1) : 0u;
-    uint dp = dpos + WavePrefixCountBits(dl), tp = tpos + WavePrefixSum(nt);
-    if (dl) wput(R_SCRATCH, dbase + dp, (uint(pp.j1 + 1) << 16) | i);
-    for (int t = a; t <= b; ++t) wput(R_SCRATCH, tbase + tp + uint(t - a), (uint(t) << 16) | i);
-    dpos += WaveActiveCountBits(dl);
-    tpos += WaveActiveSum(nt);
-  }
-  for (uint i = nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, dbase + i, 0xffffffffu);
-  for (uint i = npt + lane; i < ntp; i += 32u) wput(R_SCRATCH, tbase + i, 0xffffffffu);
-  AllMemoryBarrierWithGroupSync();
-  bitonic(dbase, ndp, lane);
-  bitonic(tbase, ntp, lane);
-
-  Sweep s;
-  s.lane = lane;
-  s.rule = rule;
-  s.poff = poff;
-  s.dbase = dbase;
-  s.nd = nd;
-  s.di = 0u;
-  s.sxA = cF(C_SX + lane);
-  s.syA = cF(C_SY + lane);
-  s.sxB = cF(C_SX + lane + 32u);
-  s.syB = cF(C_SY + lane + 32u);
-  [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
-    s.wmA[r] = 0;
-    s.wmB[r] = 0;
-    s.wa[r] = 0.0f;
-    [ForceUnroll] for (uint j = 0u; j < 4u; ++j) s.w4[r][j] = 0;
-  }
-  s.hs = false;
-  s.nsp = 0u;
-  s.span_base = spb;
+  int WA = int(cU(C_WA));
+  uint nt = wget(R_PAIRS, pi.q + 13u), tb = wget(R_TCNT, p);
+  Spans sp;
+  sp.lane = lane;
+  sp.nsp = 0u;
+  sp.span_base = pi.spb;
+  sp.hs = false;
   uint data_n = 0u;
-  float p4x[4], p4y[4];
-  uint ord[4];
-  [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-    p4x[k] = cF(C_P4X + k);
-    p4y[k] = cF(C_P4Y + k);
-    ord[k] = cU(C_ORDER4 + k);
-  }
-  uint owner_base = uint(R) * cU(C_NT4);
-  uint myr = lane & 3u, myjj = (lane >> 2) & 3u;  // the pixel of lanes 0..15 in an analytic tile
-
   int cur = 0;
-  uint ti = 0u;
-  for (uint guard = 0u; ti < npt && guard < 0x1000000u; ++guard) {
-    uint tile = wget(R_SCRATCH, tbase + ti) >> 16;
-    uint te = ti + 1u;
-    while (te < npt && (wget(R_SCRATCH, tbase + te) >> 16) == tile) te += 1u;
-    int xt = int(tile) * 4;
-    s.apply_deltas(cur);
-    if (xt > cur && s.gap_filled()) s.push_span(cur, xt, kOpFill, 0u);
-    bool cplx = (wget(R_OWNER, owner_base + tile) & 0x80000000u) != 0u;
-    bool tmask = cplx;
-    if (!tmask) {  // analytic_exact: lanes 0..15 each take one pixel
-      uint segs[8];
-      uint n = 0u;
-      bool over = false;
-      int myj = xt + int(myjj);
-      if (lane < 16u)
-        for (uint e = ti; e < te; ++e) {
-          Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-          if (pp.r == myr && myj >= max(pp.j0, xt) && myj <= min(pp.j1, xt + 3)) {
-            if (n == 8u) over = true;
-            else { segs[n] = pp.seg; n += 1u; }
-          }
-        }
-      bool exact;
-      if (WaveActiveAnyTrue(over)) exact = false;
-      else if (!WaveActiveAnyTrue(n > 1u)) exact = true;
-      else {
-        bool ok = n <= 1u || single_arc(segs, n, float(myj), float(y0 + int(myr)), seg_base, nseg, cont_base, ncont);
-        exact = WaveActiveAllTrue(ok);
-      }
-      tmask = !exact;
-    }
-    if (tmask) {
-      int aA[16], aB[16];
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        s.apply_deltas(xt + int(jj));
-        [ForceUnroll] for (uint r = 0u; r < 4u; ++r) {
-          aA[r * 4u + jj] = s.wmA[r];
-          aB[r * 4u + jj] = s.wmB[r];
-        }
-      }
-      for (uint e = ti; e < te; ++e) {
-        Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-        if (pp.k0 >= pp.k1) continue;
-        float tA = edge_t(pp, s.sxA, s.syA), tB = edge_t(pp, s.sxB, s.syB);
-        bool inA = pp.k0 <= lane && lane < pp.k1, inB = pp.k0 <= lane + 32u && lane + 32u < pp.k1;
-        int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
-        [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-          int j = xt + int(jj);
-          if (j < ja || j > jb) continue;
-          [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-            if (r == pp.r) {
-              if (inA && tA < float(j)) aA[r * 4u + jj] += pp.dir;
-              if (inB && tB < float(j)) aB[r * 4u + jj] += pp.dir;
-            }
-        }
-      }
-      uint lo[16], hi[16];
-      bool full = true, empty = true;
-      [ForceUnroll] for (uint x = 0u; x < 16u; ++x) {
-        lo[x] = WaveActiveBallot(cover(aA[x], rule)).x;
-        hi[x] = WaveActiveBallot(cover(aB[x], rule)).x;
-        full = full && lo[x] == 0xffffffffu && hi[x] == 0xffffffffu;
-        empty = empty && lo[x] == 0u && hi[x] == 0u;
-      }
-      if (full) {
-        s.push_span(xt, xt + 4, kOpFill, 0u);
-      } else if (!empty) {
-        // word w = (jj * 4 + r) * 2 + half: production writes column-major, low word first
-        uint jj = lane >> 3, r = (lane >> 1) & 3u, half = lane & 1u;
-        uint v = 0u;
-        [ForceUnroll] for (uint x = 0u; x < 16u; ++x)
-          if (x == r * 4u + jj) v = half != 0u ? hi[x] : lo[x];
-        wput(R_DATAUB, dub + data_n + lane, v);
-        s.push_span(xt, xt + 4, kOpMask, data_n);
-        data_n += 32u;
-      }
-    } else {
-      float myacc = 0.0f;
-      int my4[4] = {0, 0, 0, 0};
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        s.apply_deltas(xt + int(jj));
-        if (myjj == jj) {
-          [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
-            if (r == myr) {
-              myacc = s.wa[r];
-              [ForceUnroll] for (uint k = 0u; k < 4u; ++k) my4[k] = s.w4[r][k];
-            }
-        }
-      }
-      int myj = xt + int(myjj);
-      if (lane < 16u)
-        for (uint e = ti; e < te; ++e) {
-          Piece pp = load_piece(poff + (wget(R_SCRATCH, tbase + e) & 0xffffu));
-          if (pp.r != myr) continue;
-          int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
-          if (myj < ja || myj > jb) continue;
-          float h = pp.lb - pp.la;
-          myacc = myacc + (float(pp.dir) * h) * area_right(pp.xa, pp.xb, float(myj));
-          if (pp.k40 < pp.k41) {
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-              float t4 = edge_t(pp, p4x[k], p4y[k]);
-              if (t4 < float(myj) && pp.k40 <= k && k < pp.k41) my4[k] += pp.dir;
-            }
-          }
-        }
-      float a = myacc, c;
-      if (rule != 0u) {
-        a = abs(a);
-        a = a - 2.0f * floor(a * 0.5f);
-        c = a > 1.0f ? 2.0f - a : a;
-      } else {
-        float fa = abs(a);
-        c = fa < 1.0f ? fa : 1.0f;
-      }
-      uint q8 = uint(lround_pos(c * 255.0f));
-      uint bits = 0u;
-      [ForceUnroll] for (uint k = 0u; k < 4u; ++k)
-        if (cover(my4[k], rule)) bits |= 1u << ord[k];
-      bool act = lane < 16u;
-      bool full = WaveActiveAllTrue(!act || (q8 == 255u && bits == 15u));
-      bool empty = WaveActiveAllTrue(!act || (q8 == 0u && bits == 0u));
-      uint aw[4], bw[4];
-      [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
-        aw[jj] = WaveActiveBitOr(act && myjj == jj ? q8 << (8u * myr) : 0u);
-        bw[jj] = WaveActiveBitOr(act && myjj == jj ? bits << (4u * myr) : 0u);
-      }
-      if (full) {
-        s.push_span(xt, xt + 4, kOpFill, 0u);
-      } else if (!empty) {
-        if (lane < 8u) {
-          uint jj = lane >> 1;
-          uint v = 0u;
-          [ForceUnroll] for (uint x = 0u; x < 4u; ++x)
-            if (x == jj) v = (lane & 1u) != 0u ? bw[x] : aw[x];
-          wput(R_DATAUB, dub + data_n + lane, v);
-        }
-        s.push_span(xt, xt + 4, kOpAlpha, data_n);
-        data_n += 8u;
-      }
+  for (uint k = 0u; k < nt; ++k) {
+    int xt = int(wget(R_SCRATCH, pi.tlist + 2u * k)) * 4;
+    uint res = wget(R_TRES, tb + k);
+    uint op = res & 15u, words = res >> 8;
+    if (((res >> 4) & 1u) != 0u) sp.push_span(cur, xt, kOpFill, 0u);
+    if (op == kOpFill) {
+      sp.push_span(xt, xt + 4, kOpFill, 0u);
+    } else if (op != 0u) {
+      // the tile's words from its slot to the next place (never past a later slot)
+      uint v = lane < words ? wget(R_DATAUB, pi.dub + 32u * k + lane) : 0u;
+      AllMemoryBarrierWithGroupSync();
+      if (lane < words) wput(R_DATAUB, pi.dub + data_n + lane, v);
+      AllMemoryBarrierWithGroupSync();
+      sp.push_span(xt, xt + 4, op, data_n);
+      data_n += words;
     }
     cur = xt + 4;
-    ti = te;
   }
-  s.apply_deltas(cur);
-  if (WA > cur && s.gap_filled()) s.push_span(cur, WA, kOpFill, 0u);
-  s.flush();
+  // the gap after the last tile: sample 0 of pixel row 0 after every delta at or left of cur
+  int w = 0;
+  for (uint i = 0u; i < pi.nd; ++i) {
+    uint o = pi.drec + 4u * i;
+    if (int(wget(R_SCRATCH, o)) > cur) break;
+    uint f = wget(R_SCRATCH, o + 1u);
+    if ((f & 3u) == 0u && ((f >> 8) & 255u) == 0u && 0u < ((f >> 16) & 255u)) w += int((f >> 2) & 3u) - 1;
+  }
+  if (WA > cur && cover(w, pi.rule)) sp.push_span(cur, WA, kOpFill, 0u);
+  sp.flush();
   if (lane == 0u) {
-    wput(R_PAIRS, q + P_DATAN, data_n);
-    wput(R_PAIRS, q + P_SPANN, s.nsp);
+    wput(R_PAIRS, pi.q + P_DATAN, data_n);
+    wput(R_PAIRS, pi.q + P_SPANN, sp.nsp);
   }
 }
