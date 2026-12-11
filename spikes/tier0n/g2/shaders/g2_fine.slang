@@ -1538,3 +1538,77 @@ void g2_compose_c(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   if (px < W && py < H) write_pixel(py * W + px, k.fr.mean(), k.tr);
 }
+
+// The complex pixels again with one subgroup a tile (32 threads, no barrier): the tile's complex pixels in batches of
+// 32, lane i taking the batch's i-th in pixel order; this frame's draw per entry looked up as it walks (vis_of). The
+// checks are g2_compose_s's (a stale frame is refused whatever this writes); an entry whose draw is not drawn stops
+// the tile here (nothing written).
+uint nth_set_bit(uint w, uint k) {  // the position of the k-th (from 0) set bit of w; k < countbits(w)
+  uint pos = 0u;
+  [ForceUnroll] for (uint half = 16u; half >= 1u; half >>= 1u) {
+    const uint lo = countbits(w & ((1u << half) - 1u));
+    if (k >= lo) {
+      k -= lo;
+      w >>= half;
+      pos += half;
+    }
+  }
+  return pos;
+}
+
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void g2_compose_c32(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
+  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  const uint rb = rbank() < 2u ? rbank() : 0u, h0 = kc_bank0(rb);
+  bool ok = rbank() < 2u && gWork[kcw(h0 + 5u)] == G2_KC_MAGIC && gWork[kcw(h0 + 4u)] == cU(C_NDL);
+  [ForceUnroll] for (uint k = 0u; k < 4u; ++k) ok = ok && gWork[kcw(h0 + k)] == cU(C_GKEY + k);
+  const uint r = gWork[kci_at(rb, t, 0u)];
+  if (!ok || r == 0u || r == 0xFFFFFFFFu || r >= regCap(R_KC)) return;
+  const uint hdr = gWork[kcw(r)], n = hdr & 0xFFFFu;
+  if ((hdr & 0x10000u) == 0u || n == 0u || n > uint(FINE_ENT)) return;
+  uint cw[8], pre[9];
+  pre[0] = 0u;
+  [ForceUnroll] for (uint k = 0u; k < 8u; ++k) {
+    cw[k] = gWork[kcw(r + 1u + k)];
+    pre[k + 1u] = pre[k] + countbits(cw[k]);
+  }
+  const uint total = pre[8], e0 = r + 9u, tab0 = e0 + n;
+  for (uint b0 = 0u; b0 < total; b0 += 32u) {
+    const uint g = b0 + lid;
+    if (g >= total) break;
+    uint sg = 0u;
+    [ForceUnroll] for (uint k = 1u; k < 8u; ++k) sg = g >= pre[k] ? k : sg;
+    uint wsg = cw[0];
+    [ForceUnroll] for (uint k = 1u; k < 8u; ++k) wsg = sg == k ? cw[k] : wsg;
+    const uint q = nth_set_bit(wsg, g - pre[sg]), pl = 32u * sg + q;
+    KPix k;
+    k.init(pl, wsg);
+    uint er = 0u;
+    bool drawn = true;
+    for (uint j = 0u; j < n; ++j) {
+      const uint w = gWork[kcw(e0 + j)], i = w & 0x3FFFFFFFu;
+      const uint v = i < cU(C_NDL) ? vis_of(i) : 0xFFFFFFFFu;
+      if (v == 0xFFFFFFFFu) {
+        drawn = false;
+        break;
+      }
+      const uint db = v * G2_DRAW_WORDS;
+      const bool ed = (w & 0x80000000u) != 0u;
+      uint ch = 0u, r0 = 0u, r1 = 0u;
+      if (ed) {
+        ch = gWork[kcw(tab0 + 8u * er + sg)];
+        er += 1u;
+        if (ch != 0u) {
+          r0 = gWork[kcw(ch)];
+          r1 = gWork[kcw(ch + 1u)];
+        }
+      }
+      k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
+              asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
+    }
+    const uint px = tx * 16u + (pl & 15u), py = ty * 16u + (pl >> 4);
+    if (drawn && px < W && py < H) write_pixel(py * W + px, k.fr.mean(), k.tr);
+  }
+}
