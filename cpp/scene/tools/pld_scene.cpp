@@ -22,7 +22,10 @@
 //       realized). Exits non-zero when either count is off.
 //   pld-scene cost <package> [--steps n] [--frames a:b]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
-//       frames in one run, with N1's steps run and records made per frame. Untimed.
+//       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
+//       split (hash, list, walk) and its L2 groups hashed again; and the list hash's forms over the
+//       last frame's lists, interleaved: the flat form against L2 at group sizes 128, 512 and
+//       2,048, from scratch and with one group hashed again. Untimed.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -35,7 +38,9 @@
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/verify.h"
 
 namespace {
@@ -327,7 +332,9 @@ int cost(const Args& a) {
   t = Clock::now();
   double first_ms = 0;  // the worker's first frame: its scene copies and every varying record
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
+  std::uint64_t groups_hashed = 0, groups_all = 0;
   double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
+  double flat_ms = 0, l2_ms[3] = {}, one_ms[3] = {};  // the list hash's forms, per overlay step
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
@@ -340,6 +347,8 @@ int cost(const Args& a) {
     const scene::WorkerCounts after = w.counts();
     overlay_ns += after.overlay_ns - before.overlay_ns;
     hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
+    groups_hashed += after.overlay_groups_hashed - before.overlay_groups_hashed;
+    groups_all += after.overlay_groups - before.overlay_groups;
     if (desc) {
       overlay_steps += desc->overlay.size();
       for (const auto& step : desc->overlay) draws += step->draws.size();
@@ -361,6 +370,46 @@ int cost(const Args& a) {
           sink += list.size();
         }
       list_ns = ms(t0) * 1e6 / (reps * double(desc->overlay.size()));
+      // The list hash over the same lists, variants interleaved within each repetition: the flat
+      // form of M1 and M2 (L, as 368e4c462 hashed it) against L2 from scratch at group sizes 128,
+      // 512 (the contract's) and 2,048, and L2 with one group hashed again (one record written in
+      // place) at each. For the group size, on a host other than this one.
+      constexpr std::size_t sizes[] = {128, scene::kLeafGroup, 2048};
+      std::vector<scene::Hash> groups;
+      const auto t_flat = [&](const scene::OverlayStep& st) {
+        scene::Encoder e("palladion.scene.overlay-step.v1");
+        e.count(st.draws);
+        for (const scene::Draw2* d : st.draws) e.hash(d->leaf);
+        sink += e.done().bytes[0];
+      };
+      const auto t_l2 = [&](const scene::OverlayStep& st, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
+        sink += scene::list2_hash(scene::kOverlayStepDomain, st.draws.size(), leaf, nullptr, g).bytes[0];
+      };
+      const auto t_one = [&](const scene::OverlayStep& st, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
+        groups.assign(scene::leaf_groups(st.draws.size(), g), scene::Hash{});
+        const auto t = Clock::now();
+        if (!groups.empty()) groups[0] = scene::leaf_group_hash(0, std::min(g, st.draws.size()), leaf);
+        sink += scene::list_root(scene::kOverlayStepDomain, st.draws.size(), groups).bytes[0];
+        return ms(t);
+      };
+      const int hreps = 10;
+      for (int r = 0; r < hreps; ++r)
+        for (const auto& step : desc->overlay) {
+          auto t1 = Clock::now();
+          t_flat(*step);
+          flat_ms += ms(t1);
+          for (std::size_t v = 0; v < 3; ++v) {
+            t1 = Clock::now();
+            t_l2(*step, sizes[v]);
+            l2_ms[v] += ms(t1);
+            one_ms[v] += t_one(*step, sizes[v]);
+          }
+        }
+      const double per = hreps * double(desc->overlay.size());
+      flat_ms /= per;
+      for (std::size_t v = 0; v < 3; ++v) l2_ms[v] /= per, one_ms[v] /= per;
     }
   }
   std::printf(
@@ -368,7 +417,9 @@ int cost(const Args& a) {
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
       "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f}, \"n1_scene_copies\": %llu, "
       "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
-      "\"walk\": %.4f, \"draws\": %.0f}, \"sink\": %llu}\n",
+      "\"walk\": %.4f, \"draws\": %.0f, \"groups_hashed\": %.1f, \"groups\": %.1f}, "
+      "\"list_hash_ms\": {\"flat\": %.4f, \"l2_128\": %.4f, \"l2_512\": %.4f, \"l2_2048\": %.4f, "
+      "\"one_group_128\": %.4f, \"one_group_512\": %.4f, \"one_group_2048\": %.4f}, \"sink\": %llu}\n",
       a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
       frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0,
       double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
@@ -376,7 +427,10 @@ int cost(const Args& a) {
       overlay_steps ? overlay_ns * 1e-6 / double(overlay_steps) : 0.0,
       overlay_steps ? hash_ns * 1e-6 / double(overlay_steps) : 0.0, list_ns * 1e-6,
       overlay_steps ? (double(overlay_ns - hash_ns) - list_ns * double(overlay_steps)) * 1e-6 / double(overlay_steps) : 0.0,
-      overlay_steps ? double(draws) / double(overlay_steps) : 0.0, static_cast<unsigned long long>(sink % 7));
+      overlay_steps ? double(draws) / double(overlay_steps) : 0.0,
+      overlay_steps ? double(groups_hashed) / double(overlay_steps) : 0.0,
+      overlay_steps ? double(groups_all) / double(overlay_steps) : 0.0, flat_ms, l2_ms[0], l2_ms[1], l2_ms[2],
+      one_ms[0], one_ms[1], one_ms[2], static_cast<unsigned long long>(sink % 7));
   return 0;
 }
 

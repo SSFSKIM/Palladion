@@ -65,6 +65,13 @@ struct Kept {
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   std::vector<char> dirty;          // by draw_slot
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
+  // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
+  // list in order (a node's records or a run of resident nodes: its id, then its size), and the
+  // group hashes. When the pieces are the same, a position holds the same node's record as then,
+  // and only a group holding a record written again is hashed again.
+  std::vector<std::uint64_t> pieces;
+  std::vector<ir::Hash> groups;
+  bool has_list = false;
 };
 
 /// What the worker lends one frame's writer.

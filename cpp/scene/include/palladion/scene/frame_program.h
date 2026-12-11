@@ -157,6 +157,8 @@ struct WorkerCounts {
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   std::uint64_t overlay_ns = 0;       // steady-clock time making overlay steps (walk, list and hash), untimed figures
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
+  std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
+  std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts lattice;   // a lattice's lines for a view

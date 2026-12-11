@@ -12,6 +12,7 @@
 
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -430,6 +431,58 @@ TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
 }
 
 // -- the resident slots under their control -----------------------------------------------------------
+
+/// L2's incremental path (the plan's Contracts, Hashes): 701 still paths (1,402 records, three
+/// groups), one in the middle blinking, so that a draw enters and leaves the middle of the list and
+/// every later group shifts, and one near the end whose colour moves in every frame, so that its
+/// group is hashed again in place. Each frame's overlay hash is the one made from scratch; a frame
+/// whose list keeps its pieces hashes again only the groups holding records written again, a frame
+/// where the blinker enters or leaves hashes every group; and every mode is the oracle's bytes, with the self-check comparing each
+/// incremental hash with one made from scratch.
+TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup) {
+  Package s;
+  Spans span{s, {}};
+  std::uint32_t late = 0;
+  for (int k = 0; k < 701; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({(k % 40) * 0.2 - 4, (k / 40) * 0.2 - 2, 0}));
+    if (k == 300) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+    if (k == 690) late = n;
+  }
+  s.tween(late, P::FillColor, span(0, 24), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::size_t previous = 0, in_place = 0, shifted = 0;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const WorkerCounts before = w.counts();
+    const auto desc = w.describe(f, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const OverlayStep& step = *desc->overlay[0];
+    EXPECT_EQ(step.hash, overlay_step_hash(step.draws)) << "frame " << f;
+    const std::uint64_t hashed = w.counts().overlay_groups_hashed - before.overlay_groups_hashed;
+    const std::size_t size = step.draws.size();
+    ASSERT_GT(size, 1024u);
+    if (f > 0 && size == previous) {
+      // The coloured path's group, and the blinker's while it shows (its paint step reads time, so
+      // its records are written again in every frame).
+      EXPECT_EQ(hashed, size == 1402 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      ++in_place;
+    } else {
+      EXPECT_EQ(hashed, leaf_groups(size)) << "frame " << f;
+      shifted += f > 0;
+    }
+    previous = size;
+  }
+  EXPECT_GT(in_place, 0u);
+  EXPECT_GT(shifted, 0u) << "the blinker never entered or left";
+  expect_same("draw-enters-the-middle", *b);
+}
 
 TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {
   // Resident records (the still content), a resident overlay (a package in which nothing varies),

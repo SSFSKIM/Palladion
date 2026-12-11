@@ -66,7 +66,7 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
     Worker w(o);
     std::uint64_t made = 0, frames_with_draws = 0;
     for (std::int64_t f = 0; f < kFrames; ++f) {
-      const std::uint64_t before = w.counts().records_made;
+      const std::uint64_t before = w.counts().records_made, hashed = w.counts().overlay_groups_hashed;
       ir::Diagnostics x;
       const auto desc = w.describe(f, steps, x);
       ASSERT_TRUE(desc) << messages(x);
@@ -74,6 +74,9 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
       // The glyph is filled (one record) in each overlay step evaluated: the frame moves at every
       // step, so the overlay keeps the preset's count.
       EXPECT_EQ(now, desc->overlay.size()) << "frame " << f << " at " << steps << " steps";
+      // L2: after a scene's first instant, one group of its overlay step is hashed again.
+      if (f > 0)
+        EXPECT_EQ(w.counts().overlay_groups_hashed - hashed, desc->overlay.size()) << "frame " << f;
       made += now;
       frames_with_draws += desc->overlay[0]->draws.size() > 10000;
     }

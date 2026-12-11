@@ -6,6 +6,7 @@
 // PLD_SCENE_WRITE_GOLDENS=<file> writes the goldens this build computes, for a new kind only.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -210,11 +211,28 @@ Pre draw3_pre(const Draw3& d) {
   return p;
 }
 
+/// L2's root: the leaves cut into groups of 512 by position, each group's hash
+/// H("palladion.scene.leaf-group.v1", vec(leaf)), then H(domain, u64 leaf count, vec(group hash)).
 Pre leaves_pre(std::string_view domain, const std::vector<Hash>& leaves) {
+  std::vector<Hash> groups;
+  for (std::size_t at = 0; at < leaves.size(); at += 512) {
+    const std::size_t n = std::min<std::size_t>(512, leaves.size() - at);
+    Pre g("palladion.scene.leaf-group.v1");
+    g.u64(n);
+    for (std::size_t i = at; i < at + n; ++i) g.hash(leaves[i]);
+    groups.push_back(ir::blake3(g.bytes()));
+  }
   Pre p(domain);
-  p.u64(leaves.size());
-  for (const Hash& h : leaves) p.hash(h);
+  p.u64(leaves.size()).u64(groups.size());
+  for (const Hash& h : groups) p.hash(h);
   return p;
+}
+
+/// `n` distinct leaves, for the lists' goldens.
+std::vector<Hash> numbered(std::size_t n) {
+  std::vector<Hash> out;
+  for (std::size_t i = 0; i < n; ++i) out.push_back(ir::blake3(Pre("leaf").u64(i).bytes()));
+  return out;
 }
 
 Pre card_pre(const Card& c) {
@@ -234,13 +252,15 @@ Pre view_pre(const View& v) {
 }
 
 Pre scene3_pre(const Scene3& s) {
-  Pre p("palladion.scene.scene3.v1");
+  Pre p("palladion.scene.scene3.v2");
   p.u64(s.lights.size());
   for (const Light& l : s.lights) p.f32s(l.direction).f32s(l.color).f32(l.illuminance);
-  p.f32s(s.environment).u64(s.draws.size());
-  for (const Draw3& d : s.draws) p.hash(d.leaf);
-  p.u64(s.cards.size());
-  for (const Card& c : s.cards) p.hash(c.leaf);
+  p.f32s(s.environment);
+  std::vector<Hash> draws, cards;
+  for (const Draw3& d : s.draws) draws.push_back(d.leaf);
+  for (const Card& c : s.cards) cards.push_back(c.leaf);
+  p.hash(ir::blake3(leaves_pre("palladion.scene.draw3-list.v1", draws).bytes()));
+  p.hash(ir::blake3(leaves_pre("palladion.scene.card-list.v1", cards).bytes()));
   return p;
 }
 
@@ -263,14 +283,30 @@ std::map<std::string, Computed> computed(const World& w, std::map<std::string, B
   put("draw2-generated", draw2_pre(w.b), [&](Bytes* b) { return draw2_leaf(w.b, b); });
   put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
   put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
-  put("card-content", leaves_pre("palladion.scene.card-content.v1", {w.a.leaf, w.b.leaf}),
+  put("card-content-v2", leaves_pre("palladion.scene.card-content.v2", {w.a.leaf, w.b.leaf}),
       [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
   put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
   put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
-  put("scene3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
+  put("scene3-v2", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
   const std::vector<const Draw2*> step = {&w.b, &w.a};
-  put("overlay-step", leaves_pre("palladion.scene.overlay-step.v1", {w.b.leaf, w.a.leaf}),
+  put("overlay-step-v2", leaves_pre("palladion.scene.overlay-step.v2", {w.b.leaf, w.a.leaf}),
       [&](Bytes* b) { return overlay_step_hash(step, b); });
+  // L2 at the edges of its groups: none, one leaf, one whole group, one leaf past it, two groups
+  // and one leaf past them.
+  for (std::size_t n : {0, 1, 512, 513, 1025}) {
+    const auto leaves = numbered(n);
+    put("list-" + std::to_string(n), leaves_pre("palladion.scene.overlay-step.v2", leaves), [&](Bytes* b) {
+      return list2_hash(kOverlayStepDomain, n, [&](std::size_t i) -> const Hash& { return leaves[i]; }, b);
+    });
+  }
+  {
+    const auto leaves = numbered(2);
+    Pre g("palladion.scene.leaf-group.v1");
+    g.u64(2).hash(leaves[0]).hash(leaves[1]);
+    put("leaf-group", g, [&](Bytes* b) {
+      return leaf_group_hash(0, 2, [&](std::size_t i) -> const Hash& { return leaves[i]; }, b);
+    });
+  }
   const std::vector<Hash> steps = {filled(1), filled(2)};
   Pre sections("palladion.scene.sections.v1");
   sections.hash(w.v.hash).hash(w.s.hash).u64(2).hash(steps[0]).hash(steps[1]);

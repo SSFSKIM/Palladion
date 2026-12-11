@@ -513,6 +513,10 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
   bool resident = false;
+  // The list's pieces in order (Kept::pieces), and where records were written again.
+  std::vector<std::uint64_t> pieces;
+  std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
+  auto piece = [&](std::uint64_t id, std::size_t size) { pieces.push_back(id << 32 | std::uint64_t(size)); };
   auto emit = [&](std::uint32_t i) {
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
@@ -520,6 +524,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       const NodeRecords& r = resident_records(i);
       if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
       finite_ = finite_ && r.finite;
+      piece(i, r.draws.size());
       for (const Draw2& d : r.draws) list.push_back(&d);
       resident = true;
       return;
@@ -542,10 +547,12 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.written = true;
       kept.dirty[slot] = 0;
       ctx_.counts->records_made += block->size();
+      if (!block->empty()) written.emplace_back(list.size(), block->size());
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
+    piece(i, kn.block ? kn.block->size() : 0);
     if (kn.block) {
       for (const Draw2& d : *kn.block) list.push_back(&d);
       blocks.push_back(kn.block);
@@ -562,6 +569,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         const RunRecords& r = resident_run(item.index);
         for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
         finite_ = finite_ && r.finite;
+        piece(std::uint64_t(1) << 31 | item.index, r.draws.size());
         list.insert(list.end(), r.draws.begin(), r.draws.end());
         resident = true;
       } else if (item.kind == W::Check && !node(sc, item.index).visible) {
@@ -577,7 +585,38 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   }
   if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
   const auto t1 = std::chrono::steady_clock::now();
-  auto out = make_overlay_step(std::move(list), std::move(blocks));
+  // L2 over the list: when its pieces are the previous instant's, only the groups holding a record
+  // written again are hashed again (a position holds the same node's record as then, and a record
+  // kept or resident is the same bytes); else every group.
+  const std::size_t groups = leaf_groups(list.size());
+  const auto leaf = [&](std::size_t i) -> const Hash& { return list[i]->leaf; };
+  const auto group_at = [&](std::size_t g) {
+    return leaf_group_hash(g * kLeafGroup, std::min(kLeafGroup, list.size() - g * kLeafGroup), leaf);
+  };
+  ctx_.counts->overlay_groups += groups;
+  if (kept.has_list && pieces == kept.pieces) {
+    std::size_t done = 0;  // groups below this one are hashed already
+    for (const auto& [at, n] : written)
+      for (std::size_t g = std::max(done, at / kLeafGroup); g <= (at + n - 1) / kLeafGroup; ++g, done = g) {
+        kept.groups[g] = group_at(g);
+        ++ctx_.counts->overlay_groups_hashed;
+      }
+  } else {
+    kept.groups.resize(groups);
+    for (std::size_t g = 0; g < groups; ++g) kept.groups[g] = group_at(g);
+    ctx_.counts->overlay_groups_hashed += groups;
+    kept.pieces = std::move(pieces);
+    kept.has_list = true;
+  }
+  const Hash hash = list_root(kOverlayStepDomain, list.size(), kept.groups);
+  if (ctx_.check && hash != overlay_step_hash(list)) {
+    std::fprintf(stderr,
+                 "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's hash differs from the one made "
+                 "from scratch (a group not hashed again)\n",
+                 static_cast<long long>(ctx_.frame), ctx_.steps, k);
+    std::abort();
+  }
+  auto out = make_overlay_step(std::move(list), std::move(blocks), hash);
   const auto t2 = std::chrono::steady_clock::now();
   ctx_.counts->overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
   ctx_.counts->overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
