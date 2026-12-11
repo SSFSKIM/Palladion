@@ -138,13 +138,33 @@ def identity(args, builders):
     return 1 if failed else 0
 
 
+def failed_identity(path):
+    """The row labels an identity log failed, and the inputs whose reference failed (every row of those is skipped)."""
+    rows_bad, inputs_bad = set(), set()
+    for l in open(path):
+        if not l.startswith("{"):
+            continue
+        j = json.loads(l)
+        if j.get("check") == "layer == reference" and not j.get("ok"):
+            rows_bad.add(j["row"])
+        if j.get("check") == "reference" and (not j.get("frames") or j.get("error")):
+            inputs_bad.add(j["input"])
+    return rows_bad, inputs_bad
+
+
 def timed(args, builders):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     log = out / "rows.jsonl"
     failed = 0
+    rows_bad, inputs_bad = failed_identity(args.skip_failed) if args.skip_failed else (set(), set())
     with open(log, "a") as f:
         for r in rows(args, builders):
+            if label(r) in rows_bad or f"{r['input']}@{r['scale']}" in inputs_bad:
+                line = json.dumps({"label": label(r), "skipped": "failed identity (untimed pass)"})
+                f.write(line + "\n")
+                print(line, file=sys.stderr, flush=True)
+                continue
             for delivery in ("none", "copy"):
                 count = 2 if args.dry else r["count"]
                 cmd = [args.bin, "--label", label(r, delivery)] + r["args"] + ["--count", str(count), "--delivery", delivery]
@@ -177,6 +197,7 @@ def main():
     ap.add_argument("--builders", default="prod,fast")
     ap.add_argument("--cores", type=int, default=0, help="the host's cores (default: os.cpu_count())")
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--skip-failed", default="", help="timed: an identity log; rows it failed are not run")
     args = ap.parse_args()
     builders = args.builders.split(",")
     if "fast" in builders and not has_fast(args.bin):

@@ -4,7 +4,8 @@
 # proves every row's frames equal production's first).
 #   L4:   tools/on l4 --no-sync 'spikes/gpulayer/frame/percore_timed.sh ~/.local/share/tier0n/data <out dir>'
 #   mini: tools/gate hold mac --timed --timeout 20 -- 'spikes/gpulayer/frame/percore_timed.sh ~/.local/share/tier0n/data <out dir>'
-# Refuses to start (exit 75) unless the one-minute load falls to 3 or below within 120 s of taking the lock. Every row
+# Refuses to start (exit 75) unless the one-minute load falls to 3 or below within 300 s of taking the lock. Rows the
+# untimed pass's identity log failed are skipped (recorded as skipped). Every row
 # records the load at its start and end and the uptime token (Linux: the kernel's boot id; macOS: kern.boottime); on
 # Linux the GPU's compute processes are recorded before and after the batch, inside the lock (as l4_wrap.sh does).
 # Further arguments go to percore.py (--inputs, --builders, --dry).
@@ -27,12 +28,16 @@ else
   load1() { cut -d' ' -f1 /proc/loadavg; }
   token=$(cat /proc/sys/kernel/random/boot_id)
 fi
-for i in $(seq 13); do
+# Up to 300 s: the untimed pass just before leaves the one-minute load near the core count (28 on the L4), and it
+# decays by e every minute.
+for i in $(seq 31); do
   l=$(load1)
   awk -v l="$l" 'BEGIN{exit !(l <= 3)}' && break
-  [[ $i == 13 ]] && { echo "percore_timed.sh: one-minute load $l stayed above 3 for 120 s; not starting" >&2; exit 75; }
+  [[ $i == 31 ]] && { echo "percore_timed.sh: one-minute load $l stayed above 3 for 300 s; not starting" >&2; exit 75; }
   sleep 10
 done
+skip=build/pgl-scratch/percore/identity.jsonl
+[[ -f "$skip" ]] || { echo "percore_timed.sh: no $skip (run percore_untimed.sh first)" >&2; exit 2; }
 export PGL_UPTIME_TOKEN="$token"
 mkdir -p "$out"
 host() {  # host <when>: one JSON line with the load, the token and (Linux) the GPU's compute processes
@@ -46,7 +51,7 @@ host start
 echo "percore_timed.sh: starting at load $(load1)" >&2
 t0=$(date +%s)
 rc=0
-python3 spikes/gpulayer/frame/percore.py timed --bin "$bin" --data "$data" --out "$out" "$@" || rc=$?
+python3 spikes/gpulayer/frame/percore.py timed --bin "$bin" --data "$data" --out "$out" --skip-failed "$skip" "$@" || rc=$?
 host end
 echo "percore_timed.sh: done in $(( $(date +%s) - t0 )) s, rc $rc, $(grep -c . "$out/rows.jsonl") lines in $out/rows.jsonl" >&2
 exit $rc
