@@ -33,6 +33,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <sys/resource.h>
+#include <unistd.h>
+#include <fstream>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
+
 namespace pdl = palladion::perf::pdl;
 namespace t0 = palladion::render::tier0;
 namespace jd = tier0n::judge;
@@ -92,6 +99,48 @@ std::vector<uint32_t> frames_of(const Opts& o, const pdl::File& f) {
   return fr;
 }
 std::string name_of(const std::string& p) { return p.substr(p.find_last_of('/') + 1); }
+// CPU seconds: every process's busy time on the machine (all CPUs), and this process's (every thread). Their
+// difference over a row, per wall second, is the CPU other processes used meanwhile, in cores ("foreign").
+double machine_busy_s() {
+  const double tck = double(sysconf(_SC_CLK_TCK));
+#if defined(__APPLE__)
+  natural_t n = 0;
+  processor_info_array_t info = nullptr;
+  mach_msg_type_number_t cnt = 0;
+  if (host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &n, &info, &cnt) != KERN_SUCCESS) return 0;
+  double busy = 0;
+  for (natural_t i = 0; i < n; ++i) {
+    const integer_t* t = info + CPU_STATE_MAX * i;
+    busy += double(uint32_t(t[CPU_STATE_USER])) + double(uint32_t(t[CPU_STATE_SYSTEM])) + double(uint32_t(t[CPU_STATE_NICE]));
+  }
+  vm_deallocate(mach_task_self(), vm_address_t(info), vm_size_t(cnt * sizeof(integer_t)));
+  return busy / tck;
+#else
+  std::ifstream f("/proc/stat");
+  std::string cpu;
+  double v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  f >> cpu >> v[0] >> v[1] >> v[2] >> v[3] >> v[4] >> v[5] >> v[6] >> v[7];  // user nice system idle iowait irq softirq steal
+  return (v[0] + v[1] + v[2] + v[5] + v[6] + v[7]) / tck;
+#endif
+}
+double self_cpu_s() {
+  rusage u{};
+  getrusage(RUSAGE_SELF, &u);
+  return double(u.ru_utime.tv_sec) + double(u.ru_stime.tv_sec) + 1e-6 * double(u.ru_utime.tv_usec + u.ru_stime.tv_usec);
+}
+struct CpuSpan {
+  double wall0 = 0, busy0 = 0, self0 = 0;
+  void start() { wall0 = now_ms() * 1e-3, busy0 = machine_busy_s(), self0 = self_cpu_s(); }
+  // "foreign_cores": other processes' CPU over the span, in cores; "self_cores": ours; "ncpu"
+  std::string json() const {
+    const double wall = now_ms() * 1e-3 - wall0, busy = machine_busy_s() - busy0, self = self_cpu_s() - self0;
+    char b[160];
+    std::snprintf(b, sizeof b, "\"foreign_cores\": %.3f, \"self_cores\": %.3f, \"ncpu\": %ld, \"span_s\": %.2f",
+                  wall > 0 ? std::max(0.0, busy - self) / wall : 0.0, wall > 0 ? self / wall : 0.0,
+                  sysconf(_SC_NPROCESSORS_ONLN), wall);
+    return b;
+  }
+};
 std::string load() {
   double l[3] = {0, 0, 0};
   if (getloadavg(l, 3) != 3) return "[]";
@@ -165,6 +214,8 @@ int cmd_time(const Opts& o) {
       const float scale = std::stof(ss);
       std::map<std::string, std::vector<double>> m;
       const std::string load0 = load();
+      CpuSpan span;
+      span.start();
       int W = 0, H = 0;
       for (uint32_t fr : frames) {
         const t0::DisplayList dl = pdl::frame(f, fr, scale);
@@ -217,8 +268,9 @@ int cmd_time(const Opts& o) {
         ms += b;
       }
       std::printf("{\"ws\": \"cpux\", \"tool\": \"time\", \"workload\": \"%s\", \"width\": %d, \"height\": %d, \"frames\": %zu, "
-                  "\"threads\": %d, \"repeat\": %d, \"ms\": {%s}, \"load_start\": %s, \"load\": %s}\n",
-                  name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load0.c_str(), load().c_str());
+                  "\"threads\": %d, \"repeat\": %d, \"ms\": {%s}, \"load_start\": %s, \"load\": %s, %s}\n",
+                  name_of(path).c_str(), W, H, frames.size(), ex.threads(), repeat, ms.c_str(), load0.c_str(), load().c_str(),
+                  span.json().c_str());
       std::fflush(stdout);
     }
   }

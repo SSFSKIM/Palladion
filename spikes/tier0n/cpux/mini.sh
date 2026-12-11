@@ -5,7 +5,8 @@
 # on W-math, W-illus-flat and S-60k. One tools/measure call inside one timed gate hold, from the checkout root:
 #   tools/gate hold mac --timed --timeout 20 -- 'spikes/tier0n/cpux/mini.sh ~/.local/share/tier0n/data <out.jsonl> <commit>'
 # Refuses to start (exit 75) unless the one-minute load falls to 3 or below within 120 s. Every JSON line carries the
-# host, the commit, the boot session, the tool's one-minute loads at the row's start and end (load_start, load) and
+# host, the commit, the boot session, the tool's one-minute loads at the row's start and end (load_start, load), the CPU
+# other processes used over the row in cores (foreign_cores: the machine's busy CPU time less ours; self_cores, ncpu) and
 # the load when the line was written (load_1m). After the timing, an untimed check that the stored form equals G2's
 # model's on sampled frames. Binary: build/release/bin/tier0n-cpux, built on the mini (gate hold, -j 4).
 set -euo pipefail

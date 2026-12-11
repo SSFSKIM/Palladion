@@ -4,7 +4,8 @@
 # for, from the checkout root inside tools/env:
 #   tools/on l4 --no-sync 'spikes/tier0n/cpux/wmath.sh <data dir> <out.jsonl> <commit>'
 # One tools/measure call holds the measurement lock for the whole batch. Every line carries the host alias, the
-# uptime token (the kernel's boot id), the commit, and the one-minute load at the row's end (the tool's "load").
+# uptime token (the kernel's boot id), the commit, the one-minute loads at the row's start and end (load_start,
+# load), and the CPU other processes used over the row, in cores (foreign_cores: the machine's busy CPU time less ours).
 set -euo pipefail
 data="${1:?usage: wmath.sh <data dir> <out.jsonl> <commit>}"
 out="${2:?usage: wmath.sh <data dir> <out.jsonl> <commit>}"
