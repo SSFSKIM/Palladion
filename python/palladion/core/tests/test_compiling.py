@@ -495,7 +495,9 @@ def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
     A loop on one line counts once per pass, and a search of a list made inside C (`remove`,
     `in`, `index`) runs the line of `Kid.__eq__` for each element it passes. Eight times the
     children may run at most eight times the lines; a pass over the children for each child
-    runs sixty-four times."""
+    runs sixty-four times. No collection runs while the lines are counted: one would run the
+    finalizers of whatever the suite left behind, and their lines are not the enroll's."""
+    import gc
     import sys
 
     class Kid(Group):
@@ -517,12 +519,15 @@ def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
         with s.compiling():
             s.enroll(*kids)
             parent = Group(*kids)
-            before = sys.gettrace()
+            before, collecting = sys.gettrace(), gc.isenabled()
+            gc.disable()
             sys.settrace(lambda frame, event, arg: line)  # each frame entered from here on
             try:
                 s.enroll(parent)
             finally:
                 sys.settrace(before)
+                if collecting:
+                    gc.enable()
         return ran
 
     small, large = lines(200), lines(1600)
