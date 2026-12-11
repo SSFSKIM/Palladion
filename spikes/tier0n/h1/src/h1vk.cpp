@@ -149,7 +149,8 @@ int cmd_check(const Args& a) {
         }
         r.submit(0, pass == 0, reused ? 8u : 31u);
         r.wait(0);
-        std::vector<uint32_t> y5;
+        std::vector<uint32_t> dbg, y5;
+        if (pass == 0) r.read_debug(dbg);  // before read_y5, which reuses the readback buffer
         r.read_y5(y5);
         const uint64_t h = fnv(y5.data(), y5.size());
         if (pass == 0) {
@@ -160,8 +161,6 @@ int cmd_check(const Args& a) {
           builder.build(dl, cfg, sb);
           t0::Overlay exp;
           t0::resolve(sb, pool, exp);
-          std::vector<uint32_t> dbg;
-          r.read_debug(dbg);
           t0::Overlay got;
           got.width = g.W;
           got.height = g.H;
@@ -184,6 +183,23 @@ int cmd_check(const Args& a) {
             y5_diff += std::memcmp(e, &y5[4 * q], 16) != 0;
           }
           std::string d = tier0n::compare(exp, got);
+          uint64_t d_rgba = 0, d_bs = 0, d_ent = 0;
+          for (size_t q = 0; q < n; ++q) {
+            const bool dr = std::memcmp(&got.rgba[4 * q], &exp.rgba[4 * q], 16) != 0;
+            const bool db = std::memcmp(&got.alpha_at[4 * q], &exp.alpha_at[4 * q], 16) != 0;
+            const bool de = got.entity[q] != exp.entity[q];
+            if ((dr || db || de) && d_rgba + d_bs + d_ent == 0)
+              std::fprintf(stderr, "first diff px %zu: rgba %g %g %g %g / %g %g %g %g; bs %g / %g; entity %u / %u\n", q,
+                           exp.rgba[4 * q], exp.rgba[4 * q + 1], exp.rgba[4 * q + 2], exp.rgba[4 * q + 3], got.rgba[4 * q],
+                           got.rgba[4 * q + 1], got.rgba[4 * q + 2], got.rgba[4 * q + 3], exp.alpha_at[4 * q],
+                           got.alpha_at[4 * q], exp.entity[q], got.entity[q]);
+            d_rgba += dr;
+            d_bs += db;
+            d_ent += de;
+          }
+          if (d_rgba + d_bs + d_ent)
+            std::fprintf(stderr, "differing pixels: rgba %llu, b_s %llu, entity %llu\n", (unsigned long long)d_rgba,
+                         (unsigned long long)d_bs, (unsigned long long)d_ent);
           const bool ok = d.empty() && y5_diff == 0;
           bad += !ok;
           std::printf("{\"frame\": %u, \"scale\": %s, \"geometry\": \"%s\", \"rows\": %u, \"pieces\": %u, \"overlay\": \"%s\", \"diff_px\": %llu, "
