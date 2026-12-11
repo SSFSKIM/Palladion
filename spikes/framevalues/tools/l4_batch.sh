@@ -19,7 +19,7 @@ row() {  # row <name> <command...>
   "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
   echo "$name after $(cat /proc/loadavg) rc=$?" >> "$OUT/load.txt"
 }
-SCENES="circle_area vertex_form expr_surface foundation_seams morph_algebra w_math static_paths glyph_tiling_715_glyph glyph_tiling_7143_glyph"
+SCENES="circle_area vertex_form expr_surface foundation_seams morph_algebra camera_grid w_math static_paths glyph_tiling_715_glyph glyph_tiling_7143_glyph"
 for s in $SCENES; do
   x=""
   case $s in w_math) x="--frames 0:600";; glyph_tiling_715_glyph) x="--frames 0:120";; glyph_tiling_7143_glyph) x="--frames 0:24";; esac
