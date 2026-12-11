@@ -262,6 +262,7 @@ def main() -> int:
             continue
         pid = int(m.group(1))
         stream = out / f"{tag}.{row}.mp4"
+        row_start = time.monotonic()
         try:
             order = [f] + [x for x in measured if x != f] if row == "replay" else measured
             warm = spread(n, a.warm_frames)
@@ -282,6 +283,7 @@ def main() -> int:
                                         for ln in lg.read_text(errors="replace").splitlines()
                                         if f"[{pid}]: spike knock-out" in ln), "")
             line = row_line(stats, meta)
+            line["row_wall_s"] = round(time.monotonic() - row_start, 1)  # daemon start to the last run
             print(json.dumps(line), flush=True)
             with open(out / "rows.jsonl", "a") as fh:
                 fh.write(json.dumps(line) + "\n")
