@@ -1,14 +1,32 @@
 # Architecture revision, spike B: the GPU layer shaped from the native APIs (findings)
 
-DRAFT: the measured sections are pending the timed windows.
-
 The question (architecture revision, 2026-12-10): how fast do today's rendering algorithms go when the layer under them is shaped from Metal 4 and Vulkan 1.4 as they are, and the frame is executed as an offline renderer can; and what interface is that. Algorithms stay as they are (faster 2D algorithms are spike A's). The design this answers to is the revision's text, sections 4.6 (v3) and 4.12 (as rewritten after the critic's third round).
 
 Everything here is on the local branch `spike/gpu-layer` (never pushed), under `spikes/gpulayer/`. Nothing on `main` changed. Machines: `mini` (Apple M2 Pro, Apple8, macOS 27.0, Metal 4), `palladion-l4` (NVIDIA L4, driver 615.71.10, Vulkan 1.4.351), the MacBook (M1 Max, Apple7: compile only, no GPU work), `palladion-cpu` (builds).
 
 ## 1. Verdict
 
-PENDING the timed windows.
+**How fast.** Production's 2D algorithms, unchanged and bit for bit, on a layer shaped from Metal 4 and Vulkan 1.4 and run as an offline renderer can (no CPU wait per frame, a worker per core with each frame on one core, the resolve fused into the output), on W-math against production's frame loop:
+
+| Machine | Resolution | Workload | Production's frame loop | The layer, frame delivered to the CPU | The layer, consumer on the GPU (RGBA8 / NV12) | Bound after the changes | Commit | Uptime token |
+|---|---|---|---|---|---|---|---|---|
+| mini (Metal 4) | 1080p | W-math, 120 frames x 5 | 433 fps | 3,012 fps (7.0x) | 3,084 / 1,983 fps | neither saturated: GPU 85% busy, CPU strip build next (1.8 ms a frame per worker) | `spike/gpu-layer-frames` sources at `1d8f71eb` (with the layer at `2dd40125`; later commits add scripts and notes only) | macOS: none (timed gate hold) |
+| mini (Metal 4) | 4K | W-math | 146 fps | 928 fps (6.4x) | 967 / 558 fps | GPU (0.97 ms a frame) | the same | the same |
+| L4 (Vulkan) | 1080p | W-math | 425 fps | 1,567 fps (3.7x) | 2,237 / 3,304 fps | delivered: the CPU's memcpy of the frame; on the GPU: GPU 84% busy, CPU strip build next (2.5 ms) | the same | `cae81ee8-9fda-46d2-a59b-af998dfb9945` |
+| L4 (Vulkan) | 4K | W-math | 119 fps | 388 fps (3.3x) | 649 / 1,143 fps | delivered: the memcpy (2.4 ms a frame); on the GPU: GPU (1.44 ms RGBA8, 0.75 NV12) | the same | the same |
+
+Every figure is timed (section 5) and every frame of every configuration equals production's bits (section 4). Where the gain comes from, in order: no CPU wait per frame (1.4x to 2.2x alone), a worker per core (1.5x to 3.1x alone), fusion (halves the frame's GPU time). The interface's own changes, the root pointer with a global table and direct mapped writes, are neutral for speed (within 1%); their worth is what they remove (bind groups, layouts, staging, upload ordering) and that synchronisation stays provable.
+
+**What bounds a finished file is elsewhere.** Production's encode job on the example scenes is bound by the mini's hardware encoder (192 fps at 1080p, 52 at 4K, on every scene, against render ceilings of 533 to 2,782 and 145 to 845) and, on the L4, by the CPU's strip build for 2D at 1080p and by the GPU for 3D at 4K (5.1). So on the mini the layer's gains reach a file only with spike D's encoder work; on the L4 they reach it for 2D directly.
+
+**Choices, each against the alternative a reader of `cpp/rhi` expects** (section 2 holds the full table):
+- Mapped arenas, a pushed block with a root pointer, a global texture table, one binding path (descriptor indexing; the heap is absent on KosmicKrisp): kept. Neutral for speed, simpler, and run on both GPUs.
+- Many recorders, one submitter, frames in parallel each on one core: kept; the largest gain.
+- Packs of frames recorded phase by phase: not a default. They pay each barrier once, but barriers were not the cost, and on the L4 they raised the GPU time per frame (likely L2 locality of the Y5 intermediate).
+- The frame target straight into host-visible memory: per backend. A gain on the unified mini, a loss on the L4 across PCIe. CPU writes into the L4's BAR are free; GPU writes into host memory are not.
+- Synchronisation by ownership class with derived global barriers and a join at submit: kept; proved on both GPUs by bit identity against an oracle over random graphs, single and multi-list, with negative controls (section 3).
+- Fusion: kept, with contraction pinned off at build time (Metal pragma, SPIR-V `NoContraction`), which costs nothing measurable and makes the fused output's identity a guarantee (section 4).
+- A package paint: the resolve specialised over the paint's type (form (ii)) costs 0 to 20% of the fused frame's GPU time; a separate kernel with a frame-sized product (form (i)) costs 16% on the L4 and 128% on the mini (section 6).
 
 ## 2. The interface (`spikes/gpulayer/include/palladion/gpu/gpu.h`)
 
@@ -91,11 +109,11 @@ The rule that came out of it: **a negative control is safe on an Apple GPU only 
 - **`MTLMathModeSafe` does not forbid contraction.** MSL specification 4.1 (2026-06-04), section 1.6.3, p.16: "If you set the option to safe, it disables unsafe floating-point optimizations … This sets the FP contract to on"; p.16-17: "on allows contractions with[in a] statement". The front end shows it (`xcrun metal -fmetal-math-mode=safe -S -emit-llvm`): `a*b+c` becomes `llvm.fmuladd`, which the GPU's compiler fuses on every input. With the pragma under safe math the front end emits plain `fmul` and `fadd` with no fast-math flags. The pragma with the default fast mode is not enough (it keeps `reassoc`).
 - **Emitted SPIR-V is contracted by NVIDIA on every input**, as issue #261 suspected; `NoContraction` on every float operation gives one rounding per operation.
 - Slang's `precise` emits `NoContraction` on SPIR-V and is dropped on Metal (warning E56005); there is no module-wide switch. The spike's shader tool (`pgl_shader(... NO_CONTRACT)`) post-processes the SPIR-V (decorates every `OpFAdd`, `OpFSub`, `OpFMul`, `OpFDiv`, `OpFNegate`, vector-times-scalar, matrix and dot result) and prepends the pragma to the MSL.
-- So condition (d) can be met on both backends at build time instead of refusing fusion there; what it costs is §5's row. Transcendental functions and division keep implementation-defined precision, but the same instruction in two kernels compiled under the same mode is not covered by contraction and was not seen to differ (PENDING the fused-versus-unfused comparison).
+- So condition (d) can be met on both backends at build time instead of refusing fusion there; what it costs is §5's row. Transcendental functions and division keep implementation-defined precision, but the same instruction in two kernels compiled under the same mode is not covered by contraction; the fused-versus-unfused comparison above found no difference on either machine.
 
 ## 5. Measurements
 
-All timed, under `tools/measure`, on 2026-12-11: the mini through `tools/gate hold mac --timed`; the L4 with uptime token `cae81ee8-9fda-46d2-a59b-af998dfb9945` on every row (unchanged before and after), no other GPU process inside the measurement lock before or after a batch (`nvidia-smi --query-compute-apps`), load 1.9 / 1.2 / 1.4 at the start. Raw rows: `spikes/gpulayer/results/*.jsonl`; harness commit `1d8f71eb` (`spike/gpu-layer-frames`), knock-outs `dc0c1151` (`spike/gpu-layer-ko`). Every layer row ran W-math's 120 frames five times (600 frames) and delivered each frame to the CPU (a memcpy of the tight frame out of Readback memory, what a CPU consumer pays); every repeat of a frame hashed the same, and no row had an error.
+All timed, under `tools/measure`, on 2026-12-11: the mini through `tools/gate hold mac --timed`; the L4 with uptime token `cae81ee8-9fda-46d2-a59b-af998dfb9945` on every row (unchanged before and after), no other GPU process inside the measurement lock before or after a batch (`nvidia-smi --query-compute-apps`), load 1.9 / 1.2 / 1.4 at the start. Raw rows: `spikes/gpulayer/results/*.jsonl`; harness sources at `1d8f71eb` on `spike/gpu-layer-frames` (later commits add only the supplementary scripts and notes), knock-outs `dc0c1151` (`spike/gpu-layer-ko`). Every layer row ran W-math's 120 frames five times (600 frames) and delivered each frame to the CPU (a memcpy of the tight frame out of Readback memory, what a CPU consumer pays); every repeat of a frame hashed the same, and no row had an error.
 
 ### 5.1 Production's encode job, knocked out part by part (example scenes)
 
@@ -179,7 +197,19 @@ The "all of them" configuration came out slower on the L4 than a worker per core
 
 ### 5.4 Supplementary rows: the frame target in device memory, and no CPU delivery
 
-PENDING (granted for both hosts, running).
+Granted after 5.3, same records (the L4's batch started at a load of 11.2 left by the batch before it; token unchanged; no other GPU process inside the lock). Every change on, one-thread strip pools, a worker per core; frames per second and GPU ms per frame:
+
+| Row | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---|---|---|---|
+| every change on, the frame target in device memory (mini: Readback, unified), 1 frame per list, 2 in flight per worker, delivered to the CPU | 1493 (0.59) | 420 (2.16) | 1548 (0.46) | 385 (2.50) |
+| the same, 2 frames per list, 1 in flight | 1567 (0.55) | 427 (2.10) | 1483 (0.60) | 387 (2.48) |
+| the same as the first, fused, delivered to the CPU | 3012 (0.27) | 928 (0.97) | 1567 (0.37) | 388 (1.41) |
+| fused, no CPU delivery (a consumer on the GPU) | 3084 (0.28) | 967 (0.97) | 2237 (0.38) | 649 (1.44) |
+| fused to NV12 (texture target), no CPU delivery | 1983 (0.46) | 558 (1.72) | 3304 (0.19) | 1143 (0.75) |
+
+- With the target in device memory and one frame per list, every change on beats a worker per core alone on the L4 at 4K (385 against 378) and nearly at 1080p (1,548 against 1,799, where the single-change row kept its CPU wait; the frame's memcpy is the limit either way). Packs of 2 again raised the L4's GPU time per frame (0.60 against 0.46 ms at 1080p).
+- **The GPU-consumer ceiling** (fused, no CPU delivery): 3,084 / 967 fps on the mini and 2,237 / 649 on the L4. At 4K both are GPU-bound (0.97 of 1.03 ms; 1.44 of 1.54). At 1080p the L4's GPU is busy 84% of the wall time and the mini's 85%; the next bound is the CPU's strip build (1.8 ms a frame per worker on the mini, 2.5 on the L4).
+- **NV12, fused, is the L4's best output** (3,304 / 1,143 fps; GPU 0.19 / 0.75 ms: it writes 1.5 bytes a pixel instead of 4), and **the mini's worst fused one** (1,983 / 558; GPU 0.46 / 1.72 ms, 1.7x the RGBA8 fused kernel). The cause on Metal is not found. The other lane's note (Metal expression kernels slowing 10 to 44% after a small source change, with lost occupancy from register pressure as one hypothesis) is the same kind of observation; the two kernels' MSL is what the build generates (`build/release/spikes/gpulayer/frame/pgl_shaders/fused2d.metal` and `fused_nv12.metal`, from `spike/gpu-layer-frames` at `5cf82dbb`), not committed.
 
 ## 6. A package paint: separate kernel or specialised resolve (4.12, "What generality costs")
 
@@ -233,4 +263,10 @@ The key (`spikes/gpulayer/tools/pgl_reuse.cpp`): a strip buffer depends, apart f
 
 ## 10. Provisional
 
-PENDING.
+- The interface itself (section 2), including the Metal full barrier at every later encoder (unprobed alternative: a fence per list), pins released at recycle, and the gaps named there.
+- Single timed runs per row (each row five passes over 120 frames); the L4's 4K fused row with contraction off (1.44 against 1.26 ms of GPU time) was not repeated.
+- Mechanisms not established: the L2 locality of Y5 behind packing's cost on the L4; the Metal NV12 fused kernel's cost.
+- Metal's "first" pipeline-creation times probably came from its own compiled-shader cache.
+- Identity is over a pairwise-covering set of configurations, not the full product, and over W-math and three example scenes.
+- Coverage reuse was counted, not timed in a renderer.
+- No 3D: Tier 1 was not ported (Vulkan render pipelines not built), so W-3d is unmeasured and the layer's 3D speed is the knock-outs' ceilings only.
