@@ -118,8 +118,8 @@ GPU, per piece (a segment within one pixel row) and per sample test, counted fro
 - Production: per piece about 12 binary64 operations with one division (crossing, slope, the row's two
   crossings, narrowing); per sample 4 float32 operations (no contraction) once per piece, then one compare per
   column; far or near-horizontal pieces evaluate every sample in binary64.
-  - L4: binary64 runs at 1/64 of float32. W-illus-flat 4K has 1.85 M pieces a frame, W-math 4K 20 k (FXP's counts,
-    production's are within snapping of them): about 37 M binary64 operations, about 0.15-0.2 ms a 4K W-illus frame
+  - L4: binary64 runs at 1/64 of float32. W-illus-flat 4K has 1.85 M pieces a frame, W-math 4K 20 k (counted in FXP; production's were not counted
+    but differ only by snapping): about 37 M binary64 operations, about 0.15-0.2 ms a 4K W-illus frame
     if one thread sets up one piece (much more if a subgroup repeats it per piece).
   - Apple: no binary64; a softfloat binary64 costs roughly 60-300 integer instructions an operation, about
     1,000-2,000 a piece: about 2-4 G instructions a 4K W-illus frame, very roughly 1-2 ms on an M2 Pro.
