@@ -883,8 +883,8 @@ REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, ste
 
 FOLLOWED = (r"^the updater move steps <Dot key='d'>'s translation, whose authored value follows an expression "
             r"\(.*\): a step clip carries the value from frame to frame, so the expression would be read once, at the "
-            r"clip's start, and dropped after it\. Set <Dot key='d'>'s translation to a value at "
-            r"test_updater_emit\.py:\d+, not an expression, before the updater move is attached\.$")
+            r"clip's start, and dropped after it\. Set <Dot key='d'>'s translation to a value, not an expression, "
+            r"before the updater move is attached at test_updater_emit\.py:\d+\.$")
 
 
 def test_an_updater_stepping_a_followed_property_is_refused_and_the_remedy_builds(emitting):

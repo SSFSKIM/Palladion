@@ -291,8 +291,8 @@ def _refuse_followed(w: Write, upd: str, site) -> None:
     raise UpdaterRefused(
         f"{upd} steps {h!r}'s {w.prop}, whose authored value follows an expression ({expr._shown()}): a step clip "
         "carries the value from frame to frame, so the expression would be read once, at the clip's start, and "
-        f"dropped after it. Set {h!r}'s {w.prop} to a value at {_where(site)}, not an expression, before {upd} is "
-        "attached.")
+        f"dropped after it. Set {h!r}'s {w.prop} to a value, not an expression, before {upd} is attached at "
+        f"{_where(site)}.")
 
 
 def _declare_live(compiler, item, node, prop) -> None:
