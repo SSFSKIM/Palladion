@@ -102,6 +102,11 @@ What the numbers say, in order of weight:
     73.2, as with FXP's rule.
   - Bleed is 0, the anchor band is 0, every pixel is written, and 60 renders over threads, repeats and shuffles are
     identical.
+  - By cause (section 14), most of the change is G2 being nearer the exact image: per-pixel complexity and exact area
+    where production masks a whole 4 x 4 tile. Where the renders differ, G2 is nearer exact on S-60k and
+    W-illus-flat, and its whole-frame error is lower on all three frames checked. The exception is the integer edge
+    rule on mathematics: it shifts edges by up to 1/512 px, and there production is nearer at most of the pixels it
+    moves (W-math f0: 3,248 of 3,485).
 
 **Round one's answer, byte identity kept** (Part I; the design's CPU default). Strips are byte-identical to
 production's throughout.
@@ -741,16 +746,80 @@ of what moves is G2's resolve, not its edge rule:
 `b_s` differs only through the edge rule, at sample points the two rules place on opposite sides of an edge, by up to
 the full value (a sample inside or outside an opaque draw).
 
-**The differences by cause** [pending]. The study under way assigns every differing pixel to a cause and gives
-each cause the buckets above:
-- the edge rule;
-- per-pixel against per-4 x 4-tile complexity;
-- the fixed-point composite and coverage precision;
-- the analytic rule;
-- the fragment merge.
+**The differences by cause** [untimed; MacBook CPU; `spikes/tier0n/g2diff/`, `tier0n-g2-diff attr`, figures under
+the study's scratch]. A chain of functions runs from G2's model to production's resolve, changing one ingredient a
+step:
+1. G2's fragments without the KF = 6 merge;
+2. production's 4 x 4-tile complexity class;
+3. production's float composite;
+4. byte coverage;
+5. production's analytic-or-mask choice;
+6. production's area arithmetic;
+7. production's binary64 edge rule;
+8. production's merge;
+9. production's draw lists.
 
-It also places the worst pixel of each workload and size against the box-filtered exact truth, and builds a viewing
-set for the owner.
+A pixel's causes are the steps that change it. The chain is exact at both ends: its first step equals G2's model at
+every pixel, and its replica of production's resolve equals production's mirror at every pixel. Every differing pixel
+has at least one cause, and the rows sum to the totals above. Each cell is the count of pixels with that cause alone,
+with its share of the differing pixels:
+
+| cause | W-math 1080p | W-math 4K | W-illus-flat 1080p | W-illus-flat 4K | S-60k 1080p | S-60k 4K |
+|---|---|---|---|---|---|---|
+| edge rule (binary64 against FXP's 2^-8 grid) | 40,377 (65%) | 14,110 (30%) | 104,591 (33%) | 215,245 (33%) | 188,851 (7.5%) | 428,780 (7.8%) |
+| complexity (per pixel against per 4 x 4 tile) | 1,652 (2.7%) | 3,721 (7.8%) | 176,952 (56%) | 336,950 (52%) | 1,980,395 (79%) | 3,814,927 (69%) |
+| analytic rule (exact area against `single_arc` or masks) | 8,215 (13%) | 7,706 (16%) | 4,530 (1.4%) | 9,154 (1.4%) | 107,659 (4.3%) | 278,452 (5.1%) |
+| coverage precision (2^-16 against a byte; always 1 code) | 6,835 (11%) | 15,715 (33%) | 21,706 (6.8%) | 67,108 (10%) | 135,679 (5.4%) | 711,460 (13%) |
+| fixed-point composite | 0 | 0 | 1 | 9 | 88 | 190 |
+| fragment merge | 0 | 0 | 105 | 67 | 33 | 8 |
+| area arithmetic | 48 | 127 | 45 | 199 | 213 | 2,004 |
+| draw lists | 0 | 0 | 0 | 0 | 0 | 0 |
+| two or more causes | 4,678 (7.6%) | 6,368 (13%) | 10,499 (3.3%) | 19,625 (3.0%) | 107,449 (4.3%) | 265,738 (4.8%) |
+
+What the split says:
+- **Complexity and the analytic rule** carry most of the change on illustration and S-60k. Production's 4 x 4-tile
+  class forces 64-sample masks on pixels G2 resolves as exact area.
+- **The edge rule** dominates only on W-math.
+- **The fixed-point composite** is neutral.
+- **The merge rule**, the same on both sides, only amplifies an upstream change. It is behind 3 of the 4 pixels above
+  13 codes.
+
+The split depends on the chain's order only for the 3-13% of pixels with two or more causes, which are reported apart.
+
+**Against the exact answer** (the box-filtered exact value from `pld-exact`'s renderer at 1e-5 px chords; a binary64
+supersample of the same paths agrees within 0.01 code):
+
+| worst pixel | the two sides | cause | distance from exact (codes) |
+|---|---|---|---|
+| W-illus-flat 1080p f54, 26 codes | 27 draws, half translucent; complex on both sides, fragments merged on both | the edge rule moves one sample of a translucent draw (12 against 13 of 64), then production's merge folds a green fragment into the wrong colour; without the merge the two are 1 code apart | G2 4.5, production 21.5 |
+| W-math 1080p f0, 11 | one opaque glyph draw; G2 exact area 0.272, production a 20/64 mask | analytic rule | G2 5.9 (the flatten tolerance both share), production 16.9 |
+| W-math 4K f0, 11 | the same: G2 area 0.864, production 58/64 | analytic rule | G2 0.24, production 10.8 |
+| W-illus-flat 4K f0, 9 | two opaque draws, complex on both sides, masks 17/64 against 20/64 | edge rule | **G2 9.3, production 0.35** |
+| S-60k 1080p f1, 11 | one draw at alpha 0.95; G2 area, production's tile complex (44/64) | complexity and edge rule | G2 0.35, production 11.3 |
+| S-60k 4K f0, 13 | one draw at alpha 0.99; G2 area, production 22/64 | complexity | G2 0.40, production 12.6 |
+
+Whole frames against the exact image (1e-3 px chords), RMS error in codes and, at the pixels where the renders differ,
+which is nearer:
+
+| frame | RMS error, G2 / production | nearer exact: G2 / production / equal |
+|---|---|---|
+| S-60k f0 1080p | 1.03 / 1.14 | 214,169 / 93,553 / 11,950 |
+| W-illus-flat f54 1080p | 0.453 / 0.459 | 19,007 / 10,558 / 1,455 |
+| W-math f0 1080p | 0.170 / 0.176 | 1,032 / 3,594 / 75 |
+
+Pixels changed by complexity or the analytic rule go G2's way 70-90% of the time, and precision is a wash. **The one
+cause that moves pixels away from exact is the edge rule on mathematics content.** On W-math f0, production is nearer
+at 3,248 of the 3,485 pixels the edge rule chiefly moves. FXP's 2^-8 grid shifts an edge by up to 1/512 px: up to half
+a code on a full-contrast edge in area pixels, a few samples in masked ones. A finer snap grid is the lever, unmeasured.
+int64 has room for it; its cost would fall on the CPU executor's int32 lanes, which fall back on shorter edges as the
+grid gets finer.
+
+**A viewing set for the owner** is kept outside the repository (`view-2d/` in the design session's scratch; its
+README describes each file). It holds three 1080p frames (W-illus-flat f54, S-60k f0, W-math f0), each with:
+- production's render and G2's;
+- the difference at gain 32;
+- a cause map;
+- 8x crops at the worst pixels.
 
 **The float boundary** (ruled into the function's definition, 2026-12-11). Apple GPUs flush float32 denormals, inputs
 and results alike; the CPU model and Vulkan on the L4 keep them. Two rules make every executor agree:
@@ -1236,6 +1305,6 @@ So G2 can carry the compositor without giving up a property. The work is:
 - Untimed, from shared hosts: G2 after mul32, every reuse and composite-only figure, and every round-two Metal figure.
 - The mixed row: untimed first rows; its ceiling and longer passes are being measured.
 - The CPU executor's palladion-cpu rows: they ran under foreign load. Its mini retake waits for a timed slot.
-- The function's distance from production: measured on the model, which the GPU equals. The per-cause split is in
-  section 14.
+- The function's distance from production: measured on the model, which the GPU equals. The whole-frame comparison
+  with the exact image covers eight frames, not every frame judged.
 - The float boundary: argued, with the tests the ruling requires being built.
