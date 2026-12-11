@@ -17,10 +17,11 @@
 //   a node before its children): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
-//   outlines) goes out as PathGeometry, by its hash; a path evaluated for the frame (a curve,
-//   or a resource trimmed or dashed) inline, its verbs kept. A resource under path operations
-//   goes out by its hash only when they are the identity at every shutter step of the frame
-//   (path_ops.h draws_as_source), else inline at every step, cut or not.
+//   outlines) goes out as PathGeometry, by its hash (a re-based draw excepted, below); a path
+//   evaluated for the frame (a curve, or a resource trimmed or dashed) inline, its verbs kept.
+//   A resource under path operations goes out by its hash only when they are the identity at
+//   every shutter step of the frame (path_ops.h draws_as_source), else inline at every step,
+//   cut or not.
 // - An overlay draw of a node under the view group (Composition.view_group) carries its
 //   scene map at every step, whatever its value: the locals below the group composed as a
 //   framed read composes them (Impl::relative), in double, narrowed once. Its `transform`
@@ -42,8 +43,14 @@
 //   anchor step as a lattice's are, q0 clamped into the cut's bounds; a draw whose bounds
 //   miss its box is left out (rebased_draws). A draw whose fill cut refuses anything (a
 //   crossing it does not place, curve_clip.h) keeps the plain form whole, its stroke too.
-//   Every other draw, and every draw of an
-//   ordinary scene, is written as before: the switch is a pure function of the step's values.
+//   So a draw past the switch is written inline, cut and re-based at every shutter step: it
+//   no longer draws by its resource's hash, and while the view moves it shares no path bytes
+//   between steps or frames; one whose box test fails is absent, so a frame's key changes
+//   where a far draw crosses that box (twice the frame about its centre, grown by the
+//   stroke's reach), not where it crosses the frame's edge; and the switch is decided per
+//   draw and per step, so one frame may hold a node re-based at one step and plain at another.
+//   Every other draw, and every draw of an ordinary scene, is written as before: the switch
+//   is a pure function of the step's values.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
