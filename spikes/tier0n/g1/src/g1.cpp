@@ -11,18 +11,16 @@
 #include "g1_layout.h"
 #include "palladion/render/tier0/pattern.h"
 
-#define G1_SPV(name)                     \
-  extern const uint32_t tier0n_spv_##name[]; \
-  extern const size_t tier0n_spv_##name##_words;
-G1_SPV(g1_util)
-G1_SPV(g1_flatten)
-G1_SPV(g1_rows)
-G1_SPV(g1_sweep)
-G1_SPV(g1_assemble)
-G1_SPV(g1_v1_flatten)
-G1_SPV(g1_v1_rows)
-G1_SPV(g1_v1_sweep)
-G1_SPV(g1_v1_assemble)
+#define G1_MOD(name) tier0n::gpu::Module tier0n_mod_##name();
+G1_MOD(g1_util)
+G1_MOD(g1_flatten)
+G1_MOD(g1_rows)
+G1_MOD(g1_sweep)
+G1_MOD(g1_assemble)
+G1_MOD(g1_v1_flatten)
+G1_MOD(g1_v1_rows)
+G1_MOD(g1_v1_sweep)
+G1_MOD(g1_v1_assemble)
 
 namespace tier0n::g1 {
 
@@ -30,7 +28,6 @@ const char* name(Class c) { return c == Class::Geometry ? "geometry" : c == Clas
 
 namespace {
 
-std::span<const uint32_t> spv(const uint32_t* w, size_t n) { return {w, n}; }
 
 static_assert(K_OVER + R_COUNT + 3 <= K_ARGS, "the overflow needs overlap the indirect arguments");
 struct Push {
@@ -105,7 +102,7 @@ struct Builder::Impl {
   uint32_t prod_ctr[CTR_WORDS] = {};
 
   Impl(gpu::Device& d, const Options& o) : dev(d), opt(o) {
-    auto u = spv(tier0n_spv_g1_util, tier0n_spv_g1_util_words);
+    auto u = tier0n_mod_g1_util();
     k_set_args = dev.kernel(u, "set_args");
     k_scan_reduce = dev.kernel(u, "scan_reduce");
     k_scan_top = dev.kernel(u, "scan_top");
@@ -114,7 +111,7 @@ struct Builder::Impl {
     k_prep_flags = dev.kernel(u, "prep_flags");
     k_prep_items = dev.kernel(u, "prep_items");
     k_prep_paints = dev.kernel(u, "prep_paints");
-    auto fl = spv(tier0n_spv_g1_flatten, tier0n_spv_g1_flatten_words);
+    auto fl = tier0n_mod_g1_flatten();
     k_fl_items = dev.kernel(fl, "fl_items");
     k_fl_points = dev.kernel(fl, "fl_points");
     k_fl_count = dev.kernel(fl, "fl_count");
@@ -123,7 +120,7 @@ struct Builder::Impl {
     k_fl_records = dev.kernel(fl, "fl_records");
     k_fl_emit = dev.kernel(fl, "fl_emit");
     k_fl_finish = dev.kernel(fl, "fl_finish");
-    auto r = spv(tier0n_spv_g1_rows, tier0n_spv_g1_rows_words);
+    auto r = tier0n_mod_g1_rows();
     k_bk_items = dev.kernel(r, "bk_items");
     k_bk_pairinit = dev.kernel(r, "bk_pairinit");
     k_bk_span = dev.kernel(r, "bk_span");
@@ -131,13 +128,13 @@ struct Builder::Impl {
     k_bk_pairs = dev.kernel(r, "bk_pairs");
     k_bk_pieces = dev.kernel(r, "bk_pieces");
     k_pair_sizes = dev.kernel(r, "pair_sizes");
-    auto sw = spv(tier0n_spv_g1_sweep, tier0n_spv_g1_sweep_words);
+    auto sw = tier0n_mod_g1_sweep();
     k_sw_prep = dev.kernel(sw, "sw_prep");
     k_sw_big = dev.kernel(sw, "sw_big");
     k_sw_tmap = dev.kernel(sw, "sw_tmap");
     k_sw_tile = dev.kernel(sw, "sw_tile");
     k_sw_spans = dev.kernel(sw, "sw_spans");
-    auto a = spv(tier0n_spv_g1_assemble, tier0n_spv_g1_assemble_words);
+    auto a = tier0n_mod_g1_assemble();
     k_set_div = dev.kernel(u, "set_div");
     k_rw_span = dev.kernel(a, "rw_span");
     k_rw_count = dev.kernel(a, "rw_count");
@@ -151,12 +148,12 @@ struct Builder::Impl {
     k_rowdata = dev.kernel(a, "rowdata");
     k_data_copy = dev.kernel(a, "data_copy");
     k_lists = dev.kernel(a, "lists");
-    k_flatten_v1 = dev.kernel(spv(tier0n_spv_g1_v1_flatten, tier0n_spv_g1_v1_flatten_words), "flatten_v1");
-    auto r1 = spv(tier0n_spv_g1_v1_rows, tier0n_spv_g1_v1_rows_words);
+    k_flatten_v1 = dev.kernel(tier0n_mod_g1_v1_flatten(), "flatten_v1");
+    auto r1 = tier0n_mod_g1_v1_rows();
     k_bucket_v1 = dev.kernel(r1, "bucket_v1");
     k_pieces_v1 = dev.kernel(r1, "pieces_v1");
-    k_sweep_v1 = dev.kernel(spv(tier0n_spv_g1_v1_sweep, tier0n_spv_g1_v1_sweep_words), "sweep_v1");
-    auto a1 = spv(tier0n_spv_g1_v1_assemble, tier0n_spv_g1_v1_assemble_words);
+    k_sweep_v1 = dev.kernel(tier0n_mod_g1_v1_sweep(), "sweep_v1");
+    auto a1 = tier0n_mod_g1_v1_assemble();
     k_rows_v1 = dev.kernel(a1, "rows_v1");
     k_assemble_v1 = dev.kernel(a1, "assemble_v1");
     if (const char* v = std::getenv("G1_V1")) {

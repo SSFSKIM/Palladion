@@ -39,6 +39,20 @@ struct Kernel {
   void* impl = nullptr;
 };
 
+// One kernel module as tier0n_kernels() builds it (`tier0n_mod_<module><suffix>()`): SPIR-V for Vulkan and, when
+// the module was also built for Metal, its MSL source with each entry point's threadgroup size and the buffer index
+// of its push constants (from Slang's reflection).
+struct Entry {
+  const char* name;
+  uint32_t x, y, z;  // threadgroup size
+  uint32_t push;     // buffer index of the push constants
+};
+struct Module {
+  std::span<const uint32_t> spirv;
+  const char* msl = nullptr;  // null: not built for Metal
+  std::span<const Entry> entries;
+};
+
 struct Info {
   std::string backend, adapter, driver;
   uint32_t subgroup = 0;
@@ -73,8 +87,9 @@ class Device {
   virtual const Info& info() const = 0;
   virtual Buffer* create(uint64_t bytes, Mem mem) = 0;
   virtual void destroy(Buffer* b) = 0;
-  // `spirv`: a module from tier0n_kernels(); `entry`: its entry point's name
-  virtual Kernel* kernel(std::span<const uint32_t> spirv, const char* entry) = 0;
+  // `m`: a module from tier0n_kernels(); `entry`: its entry point's name
+  virtual Kernel* kernel(const Module& m, const char* entry) = 0;
+  Kernel* kernel(std::span<const uint32_t> spirv, const char* entry) { return kernel(Module{spirv}, entry); }
   // Sets table slot `slot` for encoders begun after this call.
   virtual void bind(uint32_t slot, Buffer* b) = 0;
   virtual Encoder* begin() = 0;

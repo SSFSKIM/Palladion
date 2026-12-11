@@ -328,7 +328,9 @@ class VkDev final : public Device {
     delete b;
   }
 
-  Kernel* kernel(std::span<const uint32_t> spirv, const char* entry) override {
+  Kernel* kernel(const Module& m, const char* entry) override {
+    std::span<const uint32_t> spirv = m.spirv;
+    if (spirv.empty()) throw std::runtime_error(std::string("vulkan: no SPIR-V for ") + entry);
     auto* k = new VkKern;
     VkShaderModuleCreateInfo smi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = spirv.size() * 4;
