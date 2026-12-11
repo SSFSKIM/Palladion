@@ -34,8 +34,8 @@ inline uint64_t tick() { return __rdtsc(); }
 #else
 inline uint64_t tick() { return 0; }
 #endif
-enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPSlots };
-const char* kPNames[kPSlots] = {"gather", "row_edges", "centre", "records", "complex"};
+enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPSlots };
+const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin"};
 thread_local uint64_t tl_prof[kPSlots];
 thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
 std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
@@ -290,7 +290,7 @@ struct Executor::Impl {
   std::vector<DrawW> draws;
   std::vector<std::vector<curve::Point>> fbuf;
   std::vector<Scratch> scratch;
-  std::vector<uint32_t> band_first, band_draws, tile_first, tile_cnt;
+  std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cnt, tile_cost;
   std::vector<Entry> entries;
   std::vector<TileCoverage> tiles;
   std::vector<std::pair<uint64_t, int>> order;
@@ -362,8 +362,13 @@ struct Executor::Impl {
     }
     w.raw.clear();
     curve::Bounds bb;
+    uint64_t g0 = tick();
     cpu::fl::flatten(*d.path, d.transform, tolerance, w.raw, {&bb, &view, nullptr}, fb);
+    PT(kPFlatten, g0);
+    g0 = tick();
     for (const auto& s : w.raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, w.segs);
+    PT(kPSnap, g0);
+    g0 = tick();
     const int bw = w.tx1 - w.tx0 + 1, bh = w.ty1 - w.ty0 + 1;
     w.bw = bw;
     const size_t npt = size_t(bw) * size_t(bh);
@@ -415,6 +420,7 @@ struct Executor::Impl {
       for (const auto& [pt, si] : w.pairs) w.inc[at[pt]++] = si;
       for (size_t pt = 0; pt < npt; ++pt) at[pt] -= w.first[pt];
     }
+    PT(kPBin, g0);
   }
 
   // ---- the coverage of one tile
@@ -900,22 +906,48 @@ struct Executor::Impl {
     constexpr int kChunk = 8;
     pool.run(int((ND + kChunk - 1) / kChunk), [&](int ch, int tid) {
       const size_t b = size_t(ch) * kChunk, e = std::min(ND, b + kChunk);
+#ifdef CPUX_PROF
+      for (auto& x : tl_prof) x = 0;
+#endif
       for (size_t i = b; i < e; ++i) geometry(dl.draws[i], draws[i], grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
+#ifdef CPUX_PROF
+      for (int k = kPFlatten; k <= kPBin; ++k) g_prof[k] += tl_prof[k];
+#endif
     });
     const double t1 = now_ms();
-    // per tile row the draws reaching it, in order; per tile its entries in paint order
-    band_first.assign(size_t(TY) + 1, 0);
-    for (size_t i = 0; i < ND; ++i)
-      if (draws[i].visible)
-        for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) ++band_first[size_t(r) + 1];
-    for (int r = 0; r < TY; ++r) band_first[size_t(r) + 1] += band_first[size_t(r)];
-    band_draws.resize(band_first[size_t(TY)]);
-    {
-      std::vector<uint32_t> at(band_first.begin(), band_first.end() - 1);
-      for (size_t i = 0; i < ND; ++i)
+    // per tile row the draws reaching it, in paint order (chunks of draws counted and scattered in parallel); per
+    // tile its entries in paint order and its cost (in-list segments), built in parallel by tile row
+    const int nch = std::max(1, std::min(int((ND + 255) / 256), pool.size() * 4));
+    band_cnt.assign(size_t(nch) * size_t(TY), 0);
+    pool.run(nch, [&](int ch, int) {
+      const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
+      uint32_t* cnt = band_cnt.data() + size_t(ch) * size_t(TY);
+      for (size_t i = b; i < e; ++i)
         if (draws[i].visible)
-          for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) band_draws[at[size_t(r)]++] = uint32_t(i);
+          for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) ++cnt[r];
+    });
+    band_first.assign(size_t(TY) + 1, 0);
+    {
+      uint32_t a = 0;
+      for (int r = 0; r < TY; ++r) {
+        band_first[size_t(r)] = a;
+        for (int ch = 0; ch < nch; ++ch) {
+          uint32_t& x = band_cnt[size_t(ch) * size_t(TY) + size_t(r)];
+          const uint32_t v = x;
+          x = a;  // the chunk's cursor in band r
+          a += v;
+        }
+      }
+      band_first[size_t(TY)] = a;
+      band_draws.resize(a);
     }
+    pool.run(nch, [&](int ch, int) {
+      const size_t b = ND * size_t(ch) / size_t(nch), e = ND * size_t(ch + 1) / size_t(nch);
+      uint32_t* at = band_cnt.data() + size_t(ch) * size_t(TY);
+      for (size_t i = b; i < e; ++i)
+        if (draws[i].visible)
+          for (int r = draws[i].ty0; r <= draws[i].ty1; ++r) band_draws[at[r]++] = uint32_t(i);
+    });
     const size_t NT = size_t(TX) * size_t(TY);
     tile_cnt.assign(NT, 0);
     auto is_entry = [&](const DrawW& w, uint32_t pt) { return w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule); };
@@ -929,6 +961,7 @@ struct Executor::Impl {
     tile_first.assign(NT + 1, 0);
     for (size_t t = 0; t < NT; ++t) tile_first[t + 1] = tile_first[t] + tile_cnt[t];
     entries.resize(tile_first[NT]);
+    tile_cost.assign(NT, 0);
     pool.run(TY, [&](int r, int) {
       std::vector<uint32_t> at(static_cast<size_t>(TX));
       for (int c = 0; c < TX; ++c) at[size_t(c)] = tile_first[size_t(r) * size_t(TX) + size_t(c)];
@@ -937,18 +970,25 @@ struct Executor::Impl {
         const DrawW& w = draws[di];
         for (int c = w.tx0; c <= w.tx1; ++c) {
           const uint32_t pt = uint32_t((r - w.ty0) * w.bw + (c - w.tx0));
-          if (is_entry(w, pt)) entries[at[size_t(c)]++] = {di, pt, w.cnt[pt] > 0};
+          if (!is_entry(w, pt)) continue;
+          entries[at[size_t(c)]++] = {di, pt, w.cnt[pt] > 0};
+          tile_cost[size_t(r) * size_t(TX) + size_t(c)] += 4 + w.cnt[pt];
         }
       }
     });
-    // heaviest tiles first
+    // heaviest tiles first: a counting sort on the cost's bit width, descending, stable in tile order
     order.resize(NT);
-    for (size_t t = 0; t < NT; ++t) {
-      uint64_t cost = 0;
-      for (uint32_t k = tile_first[t]; k < tile_first[t + 1]; ++k) cost += 4 + draws[entries[k].draw].cnt[entries[k].pt];
-      order[t] = {cost, int(t)};
+    {
+      uint32_t bucket[34] = {};
+      for (size_t t = 0; t < NT; ++t) ++bucket[33 - std::bit_width(tile_cost[t])];
+      uint32_t a = 0;
+      for (int k = 0; k < 34; ++k) {
+        const uint32_t v = bucket[k];
+        bucket[k] = a;
+        a += v;
+      }
+      for (size_t t = 0; t < NT; ++t) order[bucket[33 - std::bit_width(tile_cost[t])]++] = {tile_cost[t], int(t)};
     }
-    std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first || (a.first == b.first && a.second < b.second); });
     const double t2 = now_ms();
     tiles.resize(NT);
     pool.run(int(NT), [&](int k, int tid) {
