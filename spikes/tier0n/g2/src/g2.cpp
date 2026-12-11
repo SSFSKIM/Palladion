@@ -69,6 +69,7 @@ struct Gpu::Impl {
   const std::vector<curve::Path>* path_list = nullptr;
   gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine, *k_compose;
   gpu::Kernel* k_fine_e = nullptr;     // tile_list: the empty tiles' kernel
+  gpu::Kernel* k_probe_bar = nullptr;  // knob 0x800000: the barrier microprobe after P6
   gpu::Kernel* k_compose_c = nullptr;  // compose 3 (split): the complex pixels' kernel, after k_compose's simple ones
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
               *ctr = nullptr;
@@ -95,6 +96,7 @@ struct Gpu::Impl {
     k_place = dev.kernel(geom, "g2_place");
     k_fine = dev.kernel(fine, "g2_fine");
     if (o.tile_list) k_fine_e = dev.kernel(fine, "g2_fine_e");
+    if (o.knob & 0x800000u) k_probe_bar = dev.kernel(fine, "g2_probe_bar");
     k_compose = dev.kernel(fine, o.compose == 1   ? "g2_compose_lanes"
                                  : o.compose == 2 ? "g2_compose_tg"
                                  : o.compose == 3 ? "g2_compose_s"
@@ -435,6 +437,11 @@ struct Gpu::Impl {
     }
     e->barrier();
     stamp("fine");
+    if (k_probe_bar) {
+      e->dispatch(k_probe_bar, s.tiles);
+      e->barrier();
+      stamp("probe_bar");
+    }
     e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);
     if (opt.capture) {
       const uint64_t px = uint64_t(s.W) * uint64_t(s.H);

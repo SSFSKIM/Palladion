@@ -1602,3 +1602,37 @@ void g2_fine_e(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
   }
 }
+
+// ---------------------------------------------------------------- the barrier microprobe (C_KNOB 0x800000)
+// P6's barrier sequence with no work: per tile, for each of its entries, the four group barriers an edged entry
+// passes in g2_fine (after phase A, after B1, after B2's queue, at the entry's end), and with C_KNOB 0x400000 the
+// threadgroup atomics around them (a scattered add a thread, as phase A's winding deltas; one counter, as B1's queue).
+// Run after the frame's passes, on its R_TOFF: the fine pass's floor from barriers (and atomics) alone.
+groupshared int bAcc[256];
+groupshared uint bQ;
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_probe_bar(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  const uint t = gid.x;
+  const uint n = min(gWork[at(R_TOFF, 1u, t + 1u, 0u)] - gWork[at(R_TOFF, 1u, t, 0u)], uint(FINE_ENT));
+  const bool atom = (cU(C_KNOB) & 0x400000u) != 0u;
+  bAcc[lid] = 0;
+  if (lid == 0u) bQ = 0u;
+  GroupMemoryBarrierWithGroupSync();
+  uint acc = 0u;
+  for (uint s = 0u; s < n; ++s) {
+    if (atom) InterlockedAdd(bAcc[(lid * 7u + s) & 255u], 1);
+    GroupMemoryBarrierWithGroupSync();
+    acc += uint(bAcc[lid]);
+    if (atom && (lid & 3u) == 0u) {
+      uint q;
+      InterlockedAdd(bQ, 1u, q);
+      acc += q;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    acc ^= bQ;
+    GroupMemoryBarrierWithGroupSync();
+    GroupMemoryBarrierWithGroupSync();
+  }
+  if (acc == 0xFFFFFFFFu) gCtr[K_STAT + 15u] = acc;  // keeps the loop
+}
