@@ -1,0 +1,28 @@
+vertex_form s1 before 1.69 1.67 1.56 1/498 318196
+vertex_form s1 after 1.69 1.67 1.56 2/499 318560 rc=0
+vertex_form s8 before 1.69 1.67 1.56 1/497 318561
+vertex_form s8 after 1.96 1.73 1.57 1/497 318971 rc=0
+foundation_seams s1 before 1.96 1.73 1.57 1/497 318972
+foundation_seams s1 after 1.96 1.73 1.57 1/499 319330 rc=0
+foundation_seams s8 before 1.96 1.73 1.57 1/499 319331
+foundation_seams s8 after 1.96 1.73 1.57 1/496 319704 rc=0
+morph_algebra s1 before 1.96 1.73 1.57 1/496 319705
+morph_algebra s1 after 1.96 1.74 1.58 1/496 320061 rc=0
+morph_algebra s8 before 1.96 1.74 1.58 1/496 320062
+morph_algebra s8 after 2.77 1.91 1.63 1/496 320529 rc=0
+camera_grid s1 before 2.77 1.91 1.63 1/496 320530
+camera_grid s1 after 2.77 1.91 1.63 1/496 320941 rc=0
+camera_grid s8 before 2.77 1.91 1.63 1/496 320942
+camera_grid s8 after 2.62 1.93 1.65 1/502 321981 rc=0
+w_math s1 before 2.62 1.93 1.65 1/502 321982
+w_math s1 after 2.50 1.94 1.65 1/506 322521 rc=0
+w_math s8 before 2.50 1.94 1.65 1/506 322522
+w_math s8 after 4.87 2.41 1.83 1/512 324133 rc=0
+static_paths s1 before 4.87 2.41 1.83 1/512 324134
+static_paths s1 after 3.79 2.39 1.85 1/510 324715 rc=0
+static_paths s8 before 3.79 2.39 1.85 1/510 324716
+static_paths s8 after 3.99 2.54 1.92 1/510 325284 rc=0
+glyph_tiling_715_glyph s1 before 3.99 2.54 1.92 1/510 325285
+glyph_tiling_715_glyph s1 after 3.41 2.48 1.91 1/509 325724 rc=0
+glyph_tiling_715_glyph s8 before 3.41 2.48 1.91 1/509 325725
+glyph_tiling_715_glyph s8 after 3.12 2.47 1.91 1/506 326170 rc=0

@@ -1,0 +1,18 @@
+{
+  "package": "fv-out/pk/glyph_tiling_715_glyph.pldn", "steps": 8, "memo": 1, "mode": "incremental", "frames": 120, "reps": 3, "threads_hw": 28,
+  "nodes": 10726, "steps": 278876, "maybe_steps": 0, "dynamic_nodes": 0, "generated_nodes": 0,
+  "slots_static": 10010, "slots_dynamic": 0, "order_dynamic": 0, "s3d_dynamic": 0,
+  "geometry_kinds": {"none": 716, "path_resource": 10010, "path": 0, "mesh": 0, "kernel": 0},
+  "production_plan_off": 0,
+  "open_ms": {"parse_verify": 32.117, "create": 75.944, "path_ids": 0.603, "resident_eval": 5.735, "sections3d": 1.854, "slots_records": 3.442, "variance": 2.949},
+  "production_us_per_frame": {"evaluate": 6171.46, "realize_serialize_check": 4063.23, "key": 1762.75, "total": 11997.44, "snapshot_bytes": 1081408},
+  "prototype_us_per_frame": {"evaluate": 1.74, "generate": 0.00, "values": 0.17, "sections3d": 0.00, "key": 1.37, "total": 3.28, "reused_frames": 119},
+  "threads": [
+    {"threads": 1, "production_fps": 86.1, "prototype_fps": 256053.0},
+    {"threads": 2, "production_fps": 168.3, "prototype_fps": 224004.7},
+    {"threads": 4, "production_fps": 307.7, "prototype_fps": 224410.6},
+    {"threads": 8, "production_fps": 549.3, "prototype_fps": 175076.7},
+    {"threads": 16, "production_fps": 802.2, "prototype_fps": 138569.1},
+    {"threads": 28, "production_fps": 1059.5, "prototype_fps": 88499.5}
+  ]
+}

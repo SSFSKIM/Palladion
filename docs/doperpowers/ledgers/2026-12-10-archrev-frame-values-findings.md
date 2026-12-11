@@ -246,36 +246,53 @@ thread are many and the scene animated, the prototype stays ahead at every threa
 8.7× at 28 threads at one step and 6.3× at eight; `camera_grid` 2.2×). A pool keeps its workers, and
 a real implementation shares the resident part instead of copying it (section 9, case 7).
 
-To separate the model's scaling from that setup, the same rows were run with each worker built before
-the clock starts (`cost --warm-workers`, `tools/warm_threads.sh`). These are **development figures**
-from `palladion-cpu` (32 cores, a quiet stretch: one-minute load 0.2 to 4.3, `notes/warm-dev/`), not the
-L4's. Production / prototype, frames per second:
+To separate the model's scaling from that setup, the same rows were run again with each worker built
+before the clock starts, as a pool's would be (`cost --warm-workers`, `tools/warm_threads.sh`). This
+second L4 run went under `tools/measure` on 2026-12-11 from 13:35:16 to 13:40:28Z, on the same boot
+as the batch above (uptime token `cae81ee8-9fda-46d2-a59b-af998dfb9945`). The one-minute load was
+1.7 before and 3.1 after, and 1.7–4.9 across the rows (`notes/warm-l4/load.txt`). The table gives
+production / prototype frames per second:
 
-| package | steps | 1 thr | 2 thr | 4 thr | 8 thr | 16 thr | 32 thr |
-|---|---|---|---|---|---|---|---|
-| vertex_form | 1 | 17,147 / 186,740 | 33,767 / 276,569 | 67,085 / 448,309 | 127,529 / 555,509 | 233,208 / 534,270 | 266,114 / 499,011 |
-|  | 8 | 2,830 / 24,992 | 5,572 / 39,098 | 10,918 / 61,104 | 21,404 / 76,936 | 40,991 / 73,778 | 51,878 / 71,522 |
-| foundation_seams | 1 | 22,195 / 744,272 | 35,821 / 937,891 | 68,070 / 1,163,544 | 133,696 / 1,309,720 | 253,414 / 1,852,736 | 340,383 / 1,967,328 |
-|  | 8 | 10,192 / 174,264 | 13,392 / 216,425 | 18,451 / 248,757 | 23,567 / 293,155 | 44,786 / 516,324 | 79,314 / 807,015 |
-| morph_algebra | 1 | 14,701 / 91,461 | 16,514 / 143,976 | 34,840 / 219,873 | 71,856 / 286,455 | 125,127 / 254,512 | 161,080 / 249,774 |
-|  | 8 | 2,030 / 13,205 | 3,184 / 19,788 | 5,614 / 29,684 | 10,530 / 34,405 | 16,621 / 30,570 | 23,243 / 30,892 |
-| camera_grid | 1 | 1,634 / 5,136 | 3,240 / 9,950 | 6,463 / 15,857 | 12,733 / 22,672 | 24,564 / 39,522 | 32,494 / 61,543 |
-|  | 8 | 328 / 630 | 650 / 1,245 | 1,071 / 1,980 | 1,564 / 2,834 | 2,766 / 5,119 | 3,723 / 6,704 |
-| W-math | 1 | 620 / 5,854 | 1,234 / 11,464 | 2,444 / 22,174 | 4,592 / 42,207 | 6,675 / 75,272 | 7,102 / 90,211 |
-|  | 8 | 91.5 / 732 | 181 / 1,406 | 305 / 2,684 | 539 / 3,932 | 863 / 5,727 | 909 / 6,586 |
-| static_paths 10⁴ | 1 | 69.3 / 751,148 | 136 / 513,209 | 248 / 605,316 | 466 / 508,584 | 770 / 377,547 | 832 / 221,360 |
-|  | 8 | 68.8 / 583,424 | 136 / 486,042 | 249 / 543,239 | 466 / 473,908 | 760 / 416,528 | 838 / 215,710 |
-| glyph tiling 10⁴ | 1 | 110 / 758,783 | 217 / 573,740 | 370 / 619,864 | 656 / 459,168 | 1,038 / 282,202 | 1,254 / 162,035 |
-|  | 8 | 109 / 575,421 | 218 / 519,985 | 363 / 615,757 | 661 / 474,140 | 1,030 / 286,945 | 1,261 / 156,132 |
+| package | steps | 1 thr | 2 thr | 4 thr | 8 thr | 16 thr | 28 thr | ahead at 28 | scaling 1→28, production / prototype |
+|---|---|---|---|---|---|---|---|---|---|
+| vertex_form | 1 | 12,591 / 160,979 | 24,715 / 268,982 | 48,695 / 338,515 | 91,724 / 380,270 | 148,549 / 329,987 | 140,535 / 337,103 | 2.4× | 11.2× / 2.1× |
+|  | 8 | 1,940 / 23,699 | 3,805 / 35,989 | 7,357 / 41,458 | 14,579 / 49,866 | 27,992 / 43,590 | 44,071 / 44,999 | 1.0× | 22.7× / 1.9× |
+| foundation_seams | 1 | 18,930 / 724,043 | 30,914 / 879,235 | 58,610 / 1,119,726 | 111,859 / 1,206,089 | 209,260 / 1,396,463 | 273,674 / 1,171,718 | 4.3× | 14.5× / 1.6× |
+|  | 8 | 7,741 / 175,604 | 10,018 / 221,698 | 13,522 / 258,617 | 15,994 / 293,891 | 30,285 / 449,990 | 44,394 / 547,193 | 12.3× | 5.7× / 3.1× |
+| morph_algebra | 1 | 11,835 / 74,116 | 13,250 / 114,151 | 26,823 / 176,661 | 52,002 / 202,155 | 94,643 / 185,993 | 102,330 / 151,270 | 1.5× | 8.6× / 2.0× |
+|  | 8 | 1,678 / 10,267 | 2,974 / 15,646 | 4,467 / 22,962 | 7,797 / 25,052 | 14,070 / 22,209 | 19,556 / 21,200 | 1.1× | 11.7× / 2.1× |
+| camera_grid | 1 | 1,391 / 5,104 | 2,764 / 9,994 | 5,508 / 15,862 | 10,736 / 22,884 | 20,442 / 42,119 | 29,759 / 67,609 | 2.3× | 21.4× / 13.2× |
+|  | 8 | 238 / 619 | 468 / 1,249 | 797 / 1,982 | 1,094 / 2,749 | 1,992 / 4,929 | 2,869 / 7,240 | 2.5× | 12.1× / 11.7× |
+| W-math | 1 | 500 / 5,338 | 1,006 / 10,542 | 1,989 / 20,245 | 3,844 / 38,540 | 6,206 / 66,560 | 8,993 / 92,267 | 10.3× | 18.0× / 17.3× |
+|  | 8 | 73.3 / 647 | 148 / 1,292 | 292 / 2,431 | 478 / 3,653 | 755 / 5,625 | 873 / 6,931 | 7.9× | 11.9× / 10.7× |
+| static_paths 10⁴ | 1 | 57.2 / 382,436 | 109 / 302,639 | 210 / 325,175 | 396 / 253,584 | 645 / 199,034 | 821 / 107,184 | 130.5× | 14.4× / 0.3× |
+|  | 8 | 56.8 / 328,024 | 113 / 211,695 | 220 / 248,073 | 401 / 219,856 | 630 / 201,852 | 768 / 107,647 | 140.1× | 13.5× / 0.3× |
+| glyph tiling 10⁴ | 1 | 84.9 / 277,065 | 169 / 426,164 | 317 / 229,015 | 547 / 186,700 | 817 / 138,636 | 1,032 / 87,695 | 84.9× | 12.2× / 0.3× |
+|  | 8 | 86.1 / 256,053 | 168 / 224,005 | 308 / 224,411 | 549 / 175,077 | 802 / 138,569 | 1,060 / 88,500 | 83.5× | 12.3× / 0.3× |
 
-With workers kept, the animated scenes scale as production does or better: W-math gains 15× from 1
-to 32 threads (production 11×) and stays 12.7× ahead at 32 threads; `camera_grid` gains 12× and
-stays 1.9× ahead. The short scenes saturate at about eight threads. There each worker's first frame
-in its chunk evaluates every varying step, and at 2–5 µs a frame, starting threads costs as much as
-the frames. The static workloads, at about a microsecond a frame, measure only thread start and
-each worker's first full description. None of these rates bounds a render: the design puts today's
-2D GPU passes at about 760–1,040 frames a second at 1080p (its section 5), one to two orders of
-magnitude below the prototype's rates at one shutter step.
+- **Scenes that generate no geometry scale as production does.** From 1 to 28 threads, W-math scales
+  17.3× at one step and 10.7× at eight; production scales 18.0× and 11.9×. The prototype stays 10.3×
+  and 7.9× ahead. `camera_grid` scales 13.2× and 11.7× and stays 2.3–2.5× ahead.
+- **Scenes that generate or look up geometry every frame stop scaling after 4 to 8 threads.**
+  - `vertex_form`, the morph scene and `foundation_seams` peak at 150,000 to 1.4 million frames a
+    second.
+  - With 28 threads, production catches up on `vertex_form` and the morph scene at eight steps
+    (1.0× and 1.1×).
+  - The cause is not isolated. With about 19 frames per thread, each worker's first frame of its
+    chunk evaluates every varying step. The prototype's generator memos are one shared table each,
+    behind one mutex with shared counters, so they are the suspect.
+  - A development test on `palladion-cpu` (under load) does not settle it. Without the memos, scaling
+    improves relatively (`vertex_form` at eight steps: 11.7× instead of 3.2× from 1 to 32 threads),
+    but throughput is lower at every thread count.
+  - The design should not count on one shared generator memo. Per-worker front memos or a sharded
+    table whose reads take no lock are the cheap forms of rule 1 in 4.3.
+- **The static workloads measure only thread start and each worker's first full description.** That
+  description is about 0.1 ms of key over every leaf. They still run 83–140× ahead of production at
+  28 threads.
+
+None of these rates bounds a render. With the L4's 28 threads, the prototype makes frames 7× faster
+(`camera_grid` at eight steps) to several hundred times faster than the design's estimate for today's
+2D GPU passes. That estimate is about 760–1,040 frames a second at 1080p and one step (its section 5).
 
 ## 4. The key contract
 
@@ -750,10 +767,11 @@ None of these is a correctness defect on `main`; each is something the redesign 
 
 ## 12. What remains provisional
 
-- **Thread scaling of the model is a lower bound.** Each prototype worker copies the whole resident
-  scene per shutter step when it starts, and that setup is inside the frames-per-second figures; a
-  real implementation shares the resident part read-only and holds only the dynamic nodes per worker
-  (section 9, case 7).
+- **Why scenes that generate geometry stop scaling after 4 to 8 threads** is not isolated (section 3).
+  The shared memo is the suspect, the per-chunk first frame is the alternative, and profiling was not
+  permitted on the development host. A real implementation also shares the resident part rather
+  than copying it per worker (section 9, case 7). That copy is outside the clock in the warm-worker
+  rows and inside it in the first table.
 - **Incremental and lazy opening are argued, not built.** The open measured is production's creation
   plus the model's stages, cold; the reuse after an edit is measured as what is shared by hash, not
   as a faster open.

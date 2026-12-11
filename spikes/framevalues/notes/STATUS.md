@@ -42,9 +42,10 @@ Lead's running notes; the findings report will be `docs/doperpowers/ledgers/2026
   (`notes/warm-dev/`).
 - Findings report complete: `docs/doperpowers/ledgers/2026-12-10-archrev-frame-values-findings.md`.
 
+- Warm-worker thread rows on the L4 (13:35-13:40Z, same boot): `notes/warm-l4/`, report section 3.
+
 ## Next round (when asked)
 
 - Once the nineteenth landing and K5.d are on main: rebase, drop `variance.cpp`'s morph change for
   trunk's (#260), make `reconstruct()` emit the anchored form, re-run `tools/verify_all.sh`.
-- If wanted: the warm-worker thread rows on the L4 (about 6 min timed; `tools/warm_threads.sh`).
 - Remote checkouts keep `fv-out/pk` (and the edits on palladion-cpu) for that re-run.
