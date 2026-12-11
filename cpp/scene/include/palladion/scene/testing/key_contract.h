@@ -29,8 +29,15 @@ struct KeyCase {
   std::function<void(const KeyFn& key)> run;
 };
 
-/// Every case of the contract, in a fixed order.
+/// Every case of the contract, in a fixed order: those over hand-built snapshots, then those built
+/// from packages (package_key_cases).
 const std::vector<KeyCase>& key_contract_cases();
+
+/// The cases built from packages with cpp/eval/tests/'s kit (the plan's M2): a hold, a shifted
+/// beat, a frame inserted and deleted, a solve change, a colour, a position, a late animation on a
+/// constant node, ranks renumbered without reordering, a constant plot made to read a tracker that
+/// moves late; and one digest with nodes resident and with every step varying.
+std::vector<KeyCase> package_key_cases();
 
 /// Registers each case as the test `<suite>.<case name>`.
 void register_key_contract(std::string_view suite, KeyFn key);

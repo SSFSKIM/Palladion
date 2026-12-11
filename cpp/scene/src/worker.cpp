@@ -23,6 +23,11 @@ namespace {
 
 using detail::EvaluatedScene;
 
+/// Node i of a scene a worker holds: the one accessor of a worker's scene's nodes outside the
+/// evaluator's run_step (the writer has the other, writer.h), so that a scene holding only the nodes
+/// that can vary is a change at these two places and in the steps the evaluator runs.
+const eval::EvaluatedNode& node(const EvaluatedScene& sc, std::size_t i) { return sc.nodes[i]; }
+
 [[noreturn]] void defect(std::int64_t frame, std::uint32_t steps, const std::string& what) {
   std::fprintf(stderr, "palladion: N1 frame %lld at %u shutter steps: %s\n", static_cast<long long>(frame), steps,
                what.c_str());
@@ -31,14 +36,16 @@ using detail::EvaluatedScene;
 
 /// The first difference between a scene a worker ran steps in (`a`) and the scene evaluated in
 /// full at its instant (`b`), every value by its bits (read_varies_test.cpp's scene_difference,
-/// with every read the full evaluation took compared, taken again or not: a kernel reads them).
-std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b) {
+/// with every read the full evaluation took compared, taken again or not: a kernel reads them). The
+/// resident scene, which a worker of a package where nothing varies uses at every instant, holds
+/// the first instant's time.
+std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b, bool resident) {
   auto bits = [](const auto& x, const auto& y) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
   };
   auto same = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
   auto same_bounds = [&](const eval::Bounds& x, const eval::Bounds& y) { return bits(x.min, y.min) && bits(x.max, y.max); };
-  if (a.time != b.time) return "time";
+  if (a.time != b.time && !resident) return "time";  // the resident scene serves every instant
   if (a.nodes.size() != b.nodes.size()) return "node count";
   for (std::size_t i = 0; i < a.nodes.size(); ++i) {
     const eval::EvaluatedNode &x = a.nodes[i], &y = b.nodes[i];
@@ -136,8 +143,8 @@ std::size_t Worker::state_bytes() const {
            sc->reads.capacity() * sizeof(double) + sc->has_read.capacity() +
            sc->in_frame.size() * (sizeof(eval::Mat4) + 32);
     for (std::size_t i = 0; i < sc->nodes.size(); ++i) {
-      const auto& p = sc->nodes[i].geometry.path;
-      if (p && p != resident.nodes[i].geometry.path)
+      const auto& p = node(*sc, i).geometry.path;
+      if (p && p != node(resident, std::uint32_t(i)).geometry.path)
         out += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
     }
   }
@@ -170,7 +177,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     for (std::size_t k = 0; k < m; ++k) scenes.push_back(&s.advance(k, times[k]));
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k)
-        if (const std::string d = scene_difference(*scenes[k], o.e->evaluate(times[k])); !d.empty())
+        if (const std::string d = scene_difference(*scenes[k], o.e->evaluate(times[k]), scenes[k] == &o.resident);
+            !d.empty())
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
                      std::to_string(times[k]) + " Flicks: " + d);

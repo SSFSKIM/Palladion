@@ -95,7 +95,7 @@ float miter_of(const eval::NodePrep& p) {
 Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times)
     : o_(o), e_(*o.e), scenes_(scenes), times_(times) {
   if (e_.camera >= 0) {
-    const eval::Mat4& cam = scenes_[0]->nodes[std::size_t(e_.camera)].world;
+    const eval::Mat4& cam = node(*scenes_[0], std::uint32_t(e_.camera)).world;
     origin_ = {cam[12], cam[13], cam[14]};
   }
   // A resource under path operations goes out by its hash only when every step draws it so;
@@ -103,7 +103,7 @@ Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scen
   if (scenes_.size() > 1)
     for (std::uint32_t i : e_.ops_on_resources)
       if (std::any_of(scenes_.begin(), scenes_.end(), [&](const EvaluatedScene* sc) {
-            return sc->nodes[i].geometry.kind == NodeGeometry::Kind::Path;
+            return node(*sc, i).geometry.kind == NodeGeometry::Kind::Path;
           }))
         inline_.push_back(i);
 }
@@ -132,7 +132,7 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 
 std::vector<Mat4> Writer::per_step(std::uint32_t node) const {
   std::vector<Mat4> out;
-  for (const EvaluatedScene* sc : scenes_) out.push_back(mat4f(relative(sc->nodes[node].world)));
+  for (const EvaluatedScene* sc : scenes_) out.push_back(mat4f(relative(node(*sc, node).world)));
   collapse(out);
   return out;
 }
@@ -143,12 +143,12 @@ template <class Emit>
 void Writer::paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
   std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
   const auto key = [&](std::uint32_t i) {
-    const EvaluatedNode& n = sc.nodes[i];
+    const EvaluatedNode& n = node(sc, i);
     return std::pair{z_order(n[P::ZIndex][0]), z_order(n[P::PaintRank][0])};
   };
   std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
   for (std::uint32_t i : order) {
-    if (!sc.nodes[i].visible) continue;
+    if (!node(sc, i).visible) continue;
     emit(i);
     paint(sc, prep(i).children, emit);
   }
@@ -187,13 +187,13 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
   for (std::int32_t x = std::int32_t(i); x >= 0; x = prep(std::uint32_t(x)).parent) chain.push_back(std::uint32_t(x));
   double scale = 1;
   for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-    if (*it != e_.view_group) scale *= scene->nodes[*it][P::StrokeScale][0];
+    if (*it != e_.view_group) scale *= node(*scene, *it)[P::StrokeScale][0];
   const double width = n[P::StrokeWidth][0] * scale;
   const double alpha = n[P::StrokeOpacity][0];
   if (!eval::stroke_shows(width, alpha)) return;
   double z = 1;
   if (e_.view_group != eval::kWorldFrame) {
-    const eval::Mat4& v = scene->nodes[e_.view_group].world;
+    const eval::Mat4& v = node(*scene, e_.view_group).world;
     z = std::hypot(v[0], v[1]);
   }
   const eval::Mat4& world = n.world;
@@ -276,7 +276,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
 }
 
 void Writer::overlay_draws(EvaluatedScene& sc, std::uint32_t i, std::vector<Draw2>& out) {
-  draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, out, &sc);
+  draws(node(sc, i), i, sc.time, node(sc, i).world, out, &sc);
 }
 
 std::shared_ptr<const OverlayStep> Writer::overlay_step(EvaluatedScene& sc) {
@@ -305,7 +305,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(EvaluatedScene& sc) {
     const auto& list = o_.paint_list;
     for (std::size_t k = 0; k < list.size();) {
       const std::uint32_t i = list[k].node;
-      if (!sc.nodes[i].visible) {
+      if (!node(sc, i).visible) {
         k = list[k].end;
         continue;
       }
@@ -328,8 +328,9 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
   std::vector<std::shared_ptr<const OverlayStep>> steps;
   const std::size_t first = unresolved_.size();
   if (o_.resident_overlay) {
-    for (EvaluatedScene* sc : scenes_)
-      for (std::uint32_t i : o_.resident_overlay_unresolved) unresolved_.emplace_back(i, sc->time);
+    // By the frame's instants: the scene may be the resident one, which holds the first instant's.
+    for (std::size_t k = 0; k < scenes_.size(); ++k)
+      for (std::uint32_t i : o_.resident_overlay_unresolved) unresolved_.emplace_back(i, times_[k]);
     steps.push_back(o_.resident_overlay);
   } else {
     for (EvaluatedScene* sc : scenes_) steps.push_back(overlay_step(*sc));
@@ -354,7 +355,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   const EvaluatedScene& s0 = *scenes_[0];
   for (std::uint32_t i : o_.tier1_nodes) {  // node order: a Surface, a card's root, or both
     const eval::NodePrep& p = prep(i);
-    if (!s0.nodes[i].visible) continue;
+    if (!node(s0, i).visible) continue;
     if (p.kind == S::NodeKind::Surface)
       if (auto d = draw3d(i)) t->draws.push_back(std::move(*d));
     if (p.card == std::int32_t(i))
@@ -363,7 +364,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
   if (!t->draws.empty() || !t->cards.empty()) {
     double env[3] = {0, 0, 0};
     for (std::uint32_t i : o_.lights) {
-      const EvaluatedNode& n = s0.nodes[i];
+      const EvaluatedNode& n = node(s0, i);
       if (!n.visible) continue;
       const auto& color = n[P::LightColor];
       const double strength = n[P::Illuminance][0];
@@ -387,7 +388,7 @@ std::shared_ptr<const Scene3> Writer::tier1() {
 
 std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
   const eval::NodePrep& p = prep(i);
-  const EvaluatedNode& n = scenes_[0]->nodes[i];
+  const EvaluatedNode& n = node(*scenes_[0], i);
   const float alpha = f32(clamp01(n.opacity));
   if (!(alpha > 0)) return std::nullopt;
   Draw3 d;
@@ -444,14 +445,14 @@ std::optional<Card> Writer::card(std::uint32_t root) {
   // composed (the identity for the root), never an inverse.
   auto in_card_frame = [&](std::uint32_t i) {
     eval::Mat4 m = kIdentity;
-    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = eval::multiply(s0.nodes[j].local, m);
+    for (std::uint32_t j = i; j != root; j = std::uint32_t(prep(j).parent)) m = eval::multiply(node(s0, j).local, m);
     return m;
   };
   auto content = std::make_shared<CardContent>();
   const std::uint32_t self[1] = {root};
   paint(s0, self, [&](std::uint32_t i) {
     if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-      draws(s0.nodes[i], i, s0.time, in_card_frame(i), content->draws, nullptr);
+      draws(node(s0, i), i, s0.time, in_card_frame(i), content->draws, nullptr);
   });
   if (content->draws.empty()) return std::nullopt;
   content->hash = card_content_hash(content->draws);
@@ -481,9 +482,9 @@ std::shared_ptr<const View> Writer::view(bool tier1_empty) const {
   }
   const std::uint32_t cam = std::uint32_t(e_.camera);
   const eval::NodePrep& p = prep(cam);
-  v->exposure_ev100 = f32(scenes_[0]->nodes[cam][P::ExposureEv100][0]);
+  v->exposure_ev100 = f32(node(*scenes_[0], cam)[P::ExposureEv100][0]);
   for (const EvaluatedScene* sc : scenes_) {
-    const EvaluatedNode& n = sc->nodes[cam];
+    const EvaluatedNode& n = node(*sc, cam);
     CameraStep step;
     step.view_from_world = mat4f(eval::inverse(relative(n.world)));
     step.projection = p.projection;

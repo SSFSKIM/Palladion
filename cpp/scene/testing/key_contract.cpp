@@ -406,13 +406,18 @@ void bookkeeping_never_enters_the_key(const KeyFn& key) {
 }  // namespace
 
 const std::vector<KeyCase>& key_contract_cases() {
-  static const std::vector<KeyCase> cases = {
+  static std::vector<KeyCase> cases = {
       {"EverySemanticSnapshotFieldChangesTheKeyAndEntityIdsDoNot", every_semantic_field_changes_the_key},
       {"PaintOrderChangesTheKey", paint_order_changes_the_key},
       {"SectionBoundariesChangeTheKey", section_boundaries_change_the_key},
       {"GeometryCountsByContentAndKind", geometry_counts_by_content},
       {"BookkeepingNeverEntersTheKey", bookkeeping_never_enters_the_key},
   };
+  static const bool with_packages = [] {
+    for (KeyCase& c : package_key_cases()) cases.push_back(std::move(c));
+    return true;
+  }();
+  (void)with_packages;
   return cases;
 }
 

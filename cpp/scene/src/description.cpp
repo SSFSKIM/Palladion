@@ -1,5 +1,6 @@
 #include "palladion/scene/description.h"
 
+#include <algorithm>
 #include <string>
 
 #include "palladion/ir/snapshot.h"
@@ -36,6 +37,15 @@ std::vector<Section> sections(const FrameDescription& d) {
     for (const Card& c : d.scene3->cards) out.push_back({SectionKind::CardContent, c.content ? c.content->hash : Hash{}});
   for (const auto& s : d.overlay) out.push_back({SectionKind::Overlay, s ? s->hash : Hash{}});
   return out;
+}
+
+std::size_t scene3_steps(const FrameDescription& d) {
+  std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
+  if (d.scene3) {
+    for (const Draw3& x : d.scene3->draws) n = std::max(n, x.model.size());
+    for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
+  }
+  return n;
 }
 
 // ---- DescriptionBuilder ------------------------------------------------------------------------

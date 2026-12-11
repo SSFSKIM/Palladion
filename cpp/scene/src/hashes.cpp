@@ -1,73 +1,10 @@
 #include "palladion/scene/hashes.h"
 
-#include <bit>
-#include <cstring>
-
-#include <blake3.h>
+#include "palladion/scene/encoder.h"
 
 namespace palladion::scene {
 
-namespace {
-
-static_assert(std::endian::native == std::endian::little, "the parts are written as the host stores them");
-static_assert(sizeof(float) == 4 && sizeof(Vec2) == 8 && sizeof(Mat4) == 64);
-
-/// H(domain, parts...): the parts go through a small buffer into BLAKE3, and into `tap` when
-/// one is given.
-class Encoder {
- public:
-  Encoder(std::string_view domain, Bytes* tap) : tap_(tap) {
-    if (tap_) tap_->clear();
-    blake3_hasher_init(&h_);
-    u64(domain.size());
-    raw(domain.data(), domain.size());
-  }
-  Encoder& u8(std::uint8_t v) { return raw(&v, 1); }
-  Encoder& u32(std::uint32_t v) { return raw(&v, 4); }
-  Encoder& u64(std::uint64_t v) { return raw(&v, 8); }
-  Encoder& f32(float v) { return raw(&v, 4); }
-  template <std::size_t N>
-  Encoder& f32s(const std::array<float, N>& v) {
-    return raw(v.data(), 4 * N);
-  }
-  Encoder& hash(const Hash& v) { return raw(v.bytes.data(), v.bytes.size()); }
-  Encoder& present(bool p) { return u8(p ? 1 : 0); }
-  template <class T>
-  Encoder& count(const T& v) {
-    return u64(std::uint64_t(v.size()));
-  }
-  Encoder& raw(const void* p, std::size_t n) {
-    if (n == 0) return *this;  // an empty vector's data may be null
-    if (tap_) tap_->insert(tap_->end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n);
-    if (n >= sizeof buffer_) {
-      flush();
-      blake3_hasher_update(&h_, p, n);
-      return *this;
-    }
-    if (used_ + n > sizeof buffer_) flush();
-    std::memcpy(buffer_ + used_, p, n);
-    used_ += n;
-    return *this;
-  }
-  Hash done() {
-    flush();
-    Hash out;
-    blake3_hasher_finalize(&h_, out.bytes.data(), out.bytes.size());
-    return out;
-  }
-
- private:
-  void flush() {
-    blake3_hasher_update(&h_, buffer_, used_);
-    used_ = 0;
-  }
-  blake3_hasher h_;
-  std::uint8_t buffer_[512];
-  std::size_t used_ = 0;
-  Bytes* tap_;
-};
-
-}  // namespace
+static_assert(sizeof(Vec2) == 8 && sizeof(Mat4) == 64, "points and matrices are hashed as stored");
 
 Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage) {
   Encoder e(kPath32Domain, preimage);

@@ -129,5 +129,40 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   EXPECT_TRUE(names(y, "digest: its stored sections digest")) << messages(y);
 }
 
+TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Mat4 moved = identity;
+  moved[12] = 1;
+  {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    EXPECT_EQ(scene3_steps(*b.finish()), 1u);
+  }
+  {  // a camera that moves over the frame's 4 steps
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    for (int k = 0; k < 3; ++k) v.steps.push_back(v.steps[0]);
+    v.steps[3].view_from_world = moved;
+    b.view(v);
+    EXPECT_EQ(scene3_steps(*b.finish()), 4u);
+  }
+  {  // a still camera, one Draw3 that moves
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.model = {identity, moved};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 2u);
+  }
+  {  // a card that moves
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.card({identity, moved, identity}, S::RadiometricDomain::DisplayReferred, {});
+    EXPECT_EQ(scene3_steps(*b.finish()), 3u);
+  }
+  // The rich snapshot holds two steps everywhere.
+  EXPECT_EQ(scene3_steps(*rich()), 2u);
+}
+
 }  // namespace
 }  // namespace palladion::scene

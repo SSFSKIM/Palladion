@@ -73,16 +73,17 @@ std::vector<VerifyMode> all_modes() {
 }
 
 std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const VerifyMode& mode, std::int64_t first,
-                                   std::int64_t last, ir::Diagnostics& diagnostics) {
+                                   std::int64_t last, ir::Diagnostics& diagnostics, std::span<const double> inputs) {
   OpenOptions options;
   options.every_step_varies = mode.every_step_varies;
+  options.inputs.assign(inputs.begin(), inputs.end());
   const auto opened = OpenedScene::open(std::vector<std::uint8_t>(package.begin(), package.end()), diagnostics, options);
   if (!opened) return std::nullopt;
   // The oracle: the bytes parsed a second time, a second evaluator.
   const std::vector<std::uint8_t> copy(package.begin(), package.end());
   auto container = ir::parse_container(copy, ir::Verify::Full, diagnostics);
   if (!container) return std::nullopt;
-  auto oracle = eval::SceneEvaluator::create(*container, diagnostics);
+  auto oracle = eval::SceneEvaluator::create(*container, diagnostics, inputs);
   if (!oracle) return std::nullopt;
 
   if (last < 0) last = std::max(opened->duration(), first + 1);  // a scene of no length still has frame 0

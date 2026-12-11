@@ -14,6 +14,9 @@
 //       The opening, stage by stage, beside production's (read and verify, SceneEvaluator::create;
 //       N1's analysis, resident evaluation, records), and one worker's state after describing the
 //       frames in order at each step count. Untimed figures from a steady clock.
+//   pld-scene cost <package> [--steps n] [--frames a:b]
+//       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
+//       frames in one run, with N1's steps run and records made per frame. Untimed.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -264,11 +267,68 @@ int open_table(const Args& a) {
   return 0;
 }
 
+/// Production beside N1 over the same frames, in order, one thread, in one run: snapshot alone,
+/// snapshot with ir::frame_key, and N1's describe on a fresh worker (its steps run and records made
+/// from the worker's counters). Untimed figures from a steady clock.
+int cost(const Args& a) {
+  using Clock = std::chrono::steady_clock;
+  auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  if (a.pos.empty()) return 2;
+  ir::Diagnostics d;
+  const auto opened = scene::OpenedScene::open_file(a.pos[0], d);
+  if (!opened) {
+    std::fprintf(stderr, "pld-scene: %s", messages(d).c_str());
+    return 1;
+  }
+  const auto [first, last0] = frames_of(a);
+  const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
+  const double frames = double(last - first);
+  const std::uint32_t steps = std::uint32_t(std::stoul(a.get("--steps", "1")));
+  // Production on a second evaluator of its own, so neither side warms the other's caches.
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  auto c = ir::parse_container(*bytes, ir::Verify::Full, d);
+  if (!c) return 1;
+  auto prod = eval::SceneEvaluator::create(*c, d);
+  if (!prod) return 1;
+  std::uint64_t sink = 0;
+  auto t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto s = prod->snapshot(f, steps, x);
+    sink += s ? s->size() : 0;
+  }
+  const double snapshot_ms = ms(t);
+  t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto s = prod->snapshot(f, steps, x);
+    if (s) sink += ir::frame_key(std::span<const std::uint8_t>(*s))->bytes[0];
+  }
+  const double keyed_ms = ms(t);
+  scene::Worker w(opened);
+  t = Clock::now();
+  for (std::int64_t f = first; f < last; ++f) {
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, steps, x);
+    sink += desc ? desc->digest.bytes[0] : 0;
+  }
+  const double n1_ms = ms(t);
+  std::printf(
+      "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
+      "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f}, \"n1_per_frame\": {\"steps_run\": %.1f, "
+      "\"records_made\": %.1f}, \"n1_scene_copies\": %llu, \"sink\": %llu}\n",
+      a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames,
+      double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
+      static_cast<unsigned long long>(w.counts().scene_copies), static_cast<unsigned long long>(sink % 7));
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -278,6 +338,7 @@ int main(int argc, char** argv) {
   else if (cmd == "keys") rc = keys(a);
   else if (cmd == "edit") rc = edit(a);
   else if (cmd == "open") rc = open_table(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open <package> ...\n");
+  else if (cmd == "cost") rc = cost(a);
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost <package> ...\n");
   return rc;
 }

@@ -13,8 +13,7 @@ endfunction()
 pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp
           src/varies.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp
-  DEPS BLAKE3::blake3
-  PUBLIC_DEPS pld_ir pld_eval)
+  PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 
 # The tool for the gate and for measurement (frame_program.h, verify.h).
@@ -25,7 +24,10 @@ set_target_properties(pld-scene PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BIN
 
 # The key's contract: cases that take the key as a function from a description to a hash
 # (palladion/scene/testing/key_contract.h).
-pld_library(pld_scene_key_contract SOURCES testing/key_contract.cpp PUBLIC_DEPS pld_scene GTest::gtest)
+pld_library(pld_scene_key_contract SOURCES testing/key_contract.cpp testing/package_cases.cpp
+  DEPS pld_ir_build PUBLIC_DEPS pld_scene GTest::gtest)
+# The package cases build with cpp/eval/tests/'s kit, included from where it is (never edited).
+target_include_directories(pld_scene_key_contract PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 # Records, hashes and their goldens, the bridge over K4's closed-form fixtures (S3's and K6's, by
 # their OBJECT libraries; nothing under tests/reference/ is edited), and validation.
@@ -37,3 +39,12 @@ target_compile_definitions(pld_scene_test PRIVATE PLD_SCENE_GOLDENS="${CMAKE_CUR
 # The key's contract with N1's key, sections_digest.
 pld_test(pld_scene_key_contract_test SOURCES tests/key_contract_test.cpp DEPS pld_scene_key_contract)
 pld_scene_private_eval(pld_scene_key_contract_test)
+
+# N1's corpus (the plan's D9): packages built with cpp/eval/tests/'s kit, included from where it
+# is and never edited, each compared with the present evaluator in every mode (corpus.h).
+function(pld_scene_kit target)
+  pld_scene_private_eval(${target})
+  target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+endfunction()
+pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp DEPS pld_scene pld_ir_build)
+pld_scene_kit(pld_scene_corpus_test)

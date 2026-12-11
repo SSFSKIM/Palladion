@@ -39,6 +39,9 @@ class Writer {
 
  private:
   const eval::NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
+  /// Node i of a scene the writer reads: the one accessor of every node it reads (worker.cpp has
+  /// the other), so that a scene holding only the nodes that can vary is a change here alone.
+  static const EvaluatedNode& node(const EvaluatedScene& sc, std::uint32_t i) { return sc.nodes[i]; }
   eval::Mat4 relative(const eval::Mat4& m) const;
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
