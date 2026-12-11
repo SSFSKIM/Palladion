@@ -218,49 +218,47 @@ def suspended(compiler, item) -> list:
                                "Compiler.suspended (AD7)")
 
 
-# The scene-list model's read: V3's types (`palladion.timeline.listpresence` at c3/v3-suspenders
-# 108bac95), stood in here, in this one place, until V3's head lands and its import replaces them.
-class ModelStops(Exception):
-    """Where the scene-list model stops (`OnLists.stop`): `fact` the stop as a clause, no
-    remedy and no final period, for a refusal to quote."""
+# The scene-list model's read: V3's types (`palladion.timeline.listpresence`, c3/v3-suspenders),
+# taken from there where they exist, and stood in for here, in this one place, until they do.
+try:
+    from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span
+except ImportError:  # V3's head not here yet
+    class ModelStops(Exception):
+        """Where the scene-list model stops (`OnLists.stop`): `fact` the stop as a clause, no
+        remedy and no final period, for a refusal to quote."""
 
-    def __init__(self, fact: str, reason: str):
-        super().__init__(reason)
-        self.fact = fact
+        def __init__(self, fact: str, reason: str):
+            super().__init__(reason)
+            self.fact = fact
 
+    class Edge(NamedTuple):
+        """An instant the model names: `at` ("begin", "setup" for a `Succession` member's
+        set-up mid-play, "end") of the timeline item `item`, inside the root child `child`; the
+        root item's "begin" is the scene's start, for what is listed before the timeline."""
 
-class Edge(NamedTuple):
-    """An instant the model names: `at` ("begin", "setup" for a `Succession` member's
-    set-up mid-play, "end") of the timeline item `item`, inside the root child `child`; the
-    root item's "begin" is the scene's start, for what is listed before the timeline."""
+        child: object
+        item: object
+        at: str
 
-    child: object
-    item: object
-    at: str
+    class _Stopped:
+        def __repr__(self) -> str:
+            return "STOPPED"
 
+    STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
 
-class _Stopped:
-    def __repr__(self) -> str:
-        return "STOPPED"
+    class Span(NamedTuple):
+        """One stretch over which Manim's lists hold the handle: `on` to `off`, each an `Edge`;
+        `off` None to the scene's end, `STOPPED` where the model stopped while it was open."""
 
+        on: Edge
+        off: object
 
-STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
+    class OnLists(NamedTuple):
+        """V3's `Compiler.on_lists(handle)`: every `Span` up to the model's stop, in time order,
+        and `stop`, the `ModelStops` where it stopped (None where it played the whole timeline)."""
 
-
-class Span(NamedTuple):
-    """One stretch over which Manim's lists hold the handle: `on` to `off`, each an `Edge`;
-    `off` None to the scene's end, `STOPPED` where the model stopped while it was open."""
-
-    on: Edge
-    off: object
-
-
-class OnLists(NamedTuple):
-    """V3's `Compiler.on_lists(handle)`: every `Span` up to the model's stop, in time order,
-    and `stop`, the `ModelStops` where it stopped (None where it played the whole timeline)."""
-
-    spans: tuple
-    stop: object
+        spans: tuple
+        stop: object
 
 
 def on_lists(compiler, handle) -> OnLists:
@@ -1752,8 +1750,7 @@ def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
     stop runs to the window's end, and an object that left before the stop is off from its
     exit (the named difference past a stop)."""
     got = on_lists(compiler, h)
-    spans = [(_edge_pt(compiler, x.on), END if x.off is None or x.off is STOPPED else _edge_pt(compiler, x.off), x)
-             for x in got.spans]
+    spans = [(_edge_pt(compiler, x.on), _edge_pt(compiler, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
     out = []
     for key, fn, a, b, site, by_item in windows:
         met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
@@ -1771,6 +1768,12 @@ def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
                 _refuse_stopped(h, fn, site, got.stop)
             out.append((key, fn, a, b, site, by_item))
     return out
+
+
+def _is_edge(off) -> bool:
+    """Whether a span's `off` is an edge: None is the scene's end, and anything else that is
+    not an `Edge` (`STOPPED`, whoever's) a span open at the model's stop."""
+    return off is not None and hasattr(off, "item") and hasattr(off, "at")
 
 
 def _edge_pt(compiler, e: Edge) -> _Pt:

@@ -703,6 +703,21 @@ def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, ente
     assert set(placed) == {(0, 2)}
 
 
+def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering, placed):
+    """V3's read has its own `STOPPED`: any `off` that is not None and not an `Edge` is a
+    span open at the stop, stepped on."""
+    class Elsewhere:
+        pass
+
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    _driving(d, e)
+    root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
+    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), Elsewhere()),),
+                                   updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
+    scene(d, e, timeline=root).to_wire()
+    assert set(placed) == {(0, 2)}
+
+
 @pending("on_lists")
 def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
     d = dot("d")
