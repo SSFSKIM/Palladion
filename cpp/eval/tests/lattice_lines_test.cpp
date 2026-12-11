@@ -3574,11 +3574,11 @@ Job run_job(double z, int d, std::int64_t every, const RigOpts& o = {}, std::int
     std::optional<std::vector<std::uint8_t>> plain_form, rebased_form;
     if (forms) {
       ir::Diagnostics d2;
-      set_rebase_form(RebaseForm::Plain);
+      set_rebase_form(*r.e, RebaseForm::Plain);
       plain_form = r.e->snapshot(i, 1, d2);
-      set_rebase_form(RebaseForm::Rebased);
+      set_rebase_form(*r.e, RebaseForm::Rebased);
       rebased_form = r.e->snapshot(i, 1, d2);
-      set_rebase_form(RebaseForm::Switch);
+      set_rebase_form(*r.e, RebaseForm::Switch);
     }
     if (!snap) {
       ++j.refused;
@@ -4394,14 +4394,14 @@ TEST(K5dWriter, AReBasedDrawOffTheViewIsLeftOutAndAPlainOneIsNot) {
   const std::uint32_t shown = circle(0, 0), far = circle(10, 0), near = circle(3, 0);
   Evaluated ev = evaluate(st.s);
   ASSERT_TRUE(ev.e);
-  const std::uint64_t culled = culled_draws();
+  const std::uint64_t culled = culled_draws(*ev.e);
   const auto bytes = snapshot_of(*ev.e, 0);
   EXPECT_EQ(draws_of(bytes, ev.entity.at(shown)).size(), 2u);
   EXPECT_EQ(draws_of(bytes, ev.entity.at(far)).size(), 0u) << "off the view and re-based: left out";
   const auto plain = draws_of(bytes, ev.entity.at(near));
   ASSERT_EQ(plain.size(), 2u) << "off the view and plain: written as before";
   for (const S::Draw2D* d : plain) EXPECT_NE(d->geometry_as_PathGeometry(), nullptr);
-  EXPECT_GE(culled_draws() - culled, 2u);
+  EXPECT_EQ(culled_draws(*ev.e) - culled, 2u);  // the far circle's fill and stroke
 }
 
 /// Three quarters of a circle as three cubics, open at the bottom, its chord's ends at angles 225
@@ -4535,12 +4535,13 @@ TEST(K5dWriter, ASnapshotIsAPureFunctionOfItsInstantInEitherForm) {
   const std::vector<Case> cases{{1e3, 6, {}}, {1e3, 6, RigOpts{.border = true}}, {1e3, 4, RigOpts{.disc = true}},
                                 {1, 0, RigOpts{.crossing = true, .cam = Kind::Z}}, {1e3, 0, RigOpts{.crossing = true, .cam = Kind::Pc}}};
   for (RebaseForm form : {RebaseForm::Switch, RebaseForm::Rebased}) {
-    set_rebase_form(form);
     for (const Case& c : cases) {
       const std::vector<std::int64_t> at = c.o.cam == Kind::Z ? std::vector<std::int64_t>{0, 2000, 3000, 6000}
                                                                : std::vector<std::int64_t>{0, 41, 500, 999};
       Rigged a = rig(c.z, std::pow(10.0, c.d) / c.z, c.o), b = rig(c.z, std::pow(10.0, c.d) / c.z, c.o);
       ASSERT_TRUE(a.e && b.e);
+      set_rebase_form(*a.e, form);
+      set_rebase_form(*b.e, form);
       std::vector<std::vector<std::uint8_t>> fwd, rev(at.size()), fresh;
       for (std::int64_t i : at) fwd.push_back(snapshot_of(*a.e, i));
       for (std::size_t k = at.size(); k-- > 0;) rev[k] = snapshot_of(*a.e, at[k]);
@@ -4551,7 +4552,6 @@ TEST(K5dWriter, ASnapshotIsAPureFunctionOfItsInstantInEitherForm) {
       }
     }
   }
-  set_rebase_form(RebaseForm::Switch);
 }
 
 /// The registration's bound cases, criterion 1 (and criterion 4's camera rows): each bound case's
@@ -4707,10 +4707,10 @@ TEST(K5dCriteria, TheSupportedExamplesStayPlain) {
     const std::int64_t frames = frame_count(*c->package());
     std::size_t over = 0;
     for (std::int64_t i = 0; i < frames; ++i) {
-      const std::uint64_t before = rebased_draws();
+      const std::uint64_t before = rebased_draws(*e);
       ir::Diagnostics d2;
       ASSERT_TRUE(e->snapshot(i, 1, d2)) << messages(d2);
-      over += rebased_draws() - before;
+      over += rebased_draws(*e) - before;
     }
     EXPECT_EQ(over, 0u) << name << ": draws re-based over " << frames << " frames";
     std::printf("K5d %s: %lld frames, %zu draws re-based\n", name.c_str(), static_cast<long long>(frames), over);

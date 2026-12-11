@@ -70,9 +70,6 @@ float f32(double v) { return static_cast<float>(v); }
 
 std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
 std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
-thread_local RebaseForm g_rebase_form = RebaseForm::Switch;  // set_rebase_form, the calling thread's
-std::atomic<std::uint64_t> g_rebased{0};                      // rebased_draws
-std::atomic<std::uint64_t> g_culled{0};                       // culled_draws
 
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
 
@@ -255,6 +252,8 @@ class Realizer {
 
   /// The curves a draw of run() read while they were incomplete: (node, Flicks).
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
+  /// K5.d's counts for the frame run() wrote: draws re-based, and left out as off the view.
+  std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
 
   std::unique_ptr<S::FrameSnapshotT> run() const {
     auto s = std::make_unique<S::FrameSnapshotT>();
@@ -410,7 +409,7 @@ class Realizer {
       return false;
     }
     const std::array<double, 6> a = affine2(transform);
-    if (g_rebase_form == RebaseForm::Switch && !(overlay_magnitude(a, b) > kRebaseM0)) return false;  // NaN: plain
+    if (form_ == RebaseForm::Switch && !(overlay_magnitude(a, b) > kRebaseM0)) return false;  // NaN: plain
     const std::array<double, 2> h = frame_half(e_.frame_size);
     const double r = stroke ? stroke_reach(e_, n, i) : 0;
     const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
@@ -418,7 +417,7 @@ class Realizer {
     // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel.
     const bool fill_in = fill && !misses(a, b, fill_box), stroke_in = stroke && !misses(a, b, stroke_box);
     const std::uint64_t culled = std::uint64_t(fill && !fill_in) + std::uint64_t(stroke && !stroke_in);
-    if (culled) g_culled.fetch_add(culled, std::memory_order_relaxed);
+    culled_ += culled;
     if (!fill_in && !stroke_in) return true;
     EvaluatedPath owned;
     const EvaluatedPath* src = path.get();
@@ -457,7 +456,7 @@ class Realizer {
           d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
       }
       out.push_back(std::move(d));
-      g_rebased.fetch_add(1, std::memory_order_relaxed);
+      ++rebased_;
     };
     if (fill_in) write(ViewCut::Fill, fill_box, S::PropertyId::FillColor, *fill);
     if (stroke_in) write(ViewCut::Stroke, stroke_box, S::PropertyId::StrokeColor, *stroke);
@@ -482,7 +481,7 @@ class Realizer {
       unresolved_.emplace_back(i, time);
       return;
     }
-    if (scene && prep(i).in_view && g_rebase_form != RebaseForm::Plain &&
+    if (scene && prep(i).in_view && form_ != RebaseForm::Plain &&
         rebased_draws(n, i, transform, out, *scene, fills ? std::optional<float>(fill) : std::nullopt,
                       strokes ? std::optional<float>(stroke) : std::nullopt, width, opacity))
       return;
@@ -749,6 +748,9 @@ class Realizer {
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
+  const RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);  // read once a frame
+  // K5.d's counts for this frame (Impl::rebase), added to the evaluator's once, by snapshot().
+  mutable std::uint64_t rebased_ = 0, culled_ = 0;
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const EvaluatedPath* source = nullptr;
     Mat4 world{};
@@ -774,6 +776,7 @@ bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || fram
 struct Realized {
   std::vector<std::uint8_t> bytes;
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved;
+  std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
 };
 
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
@@ -781,6 +784,7 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   const auto snapshot = realizer.run();
   Realized out;
   out.unresolved = realizer.unresolved();
+  out.rebase = realizer.rebase_counts();
   if (!out.unresolved.empty()) return out;
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);
@@ -963,9 +967,6 @@ double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
   const double my = std::abs(a[1]) * px + std::abs(a[3]) * py + std::abs(a[5]);
   return std::isnan(mx) || std::isnan(my) ? std::numeric_limits<double>::quiet_NaN() : std::max(mx, my);
 }
-void set_rebase_form(RebaseForm form) { g_rebase_form = form; }
-std::uint64_t rebased_draws() { return g_rebased.load(std::memory_order_relaxed); }
-std::uint64_t culled_draws() { return g_culled.load(std::memory_order_relaxed); }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                                   ir::Diagnostics& diagnostics) const {
@@ -983,6 +984,9 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
   const bool fast = g_static_path.load(std::memory_order_relaxed);
   Realized r = realize(*impl_, times, !fast);
+  // K5.d's counts, for tests (Impl::rebase): this frame's, once; the self-check's run below is not counted.
+  if (r.rebase.first) impl_->rebase.rebased.fetch_add(r.rebase.first, std::memory_order_relaxed);
+  if (r.rebase.second) impl_->rebase.culled.fetch_add(r.rebase.second, std::memory_order_relaxed);
   // The reference path gives the same bytes and the same curves unresolved: checked
   // where a defect would be found (ir/self_check.h).
   if (fast && ir::self_check() && reference_checked(frame)) {

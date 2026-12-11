@@ -289,6 +289,12 @@ struct NodePrep {
   }
 };
 
+/// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
+/// for tests, force one for every draw the switch reaches). An evaluator's own
+/// (SceneEvaluator::Impl::rebase), never ambient: a frame is a function of the package, the
+/// instant and the settings.
+enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -380,6 +386,17 @@ struct SceneEvaluator::Impl {
     std::vector<std::pair<std::pair<std::int64_t, bool>, std::shared_ptr<SharedState>>> kept;  // latest first
   };
   mutable SharedStates states;
+
+  /// K5.d's writer (frame_snapshot.cpp rebased_draws), for tests: the form it takes, set between
+  /// snapshots (Switch by default), and the draws its snapshots wrote re-based and left out as off
+  /// the view. A snapshot counts in locals and adds them here once, when not zero (one evaluator
+  /// takes snapshots from several threads, scene.h, so these are atomic; the cull path itself
+  /// touches no atomic). The reference path under the self-check (snapshot()) is not counted.
+  struct Rebase {
+    std::atomic<RebaseForm> form{RebaseForm::Switch};
+    std::atomic<std::uint64_t> rebased{0}, culled{0};
+  };
+  mutable Rebase rebase;
 
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
@@ -543,14 +560,6 @@ std::uint64_t clip_entries();
 /// empty or a term is NaN (the comparison then keeps the plain form).
 inline constexpr double kRebaseM0 = 0x1p10;
 double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b);
-/// For tests: the form the writer takes on the calling thread (Switch, the default, decides by
-/// the magnitude; Plain and Rebased force one for every draw the switch reaches), and the number of draws
-/// written re-based and of re-based draws left out as off the view (the cull), in any
-/// evaluator of the process.
-enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
-void set_rebase_form(RebaseForm form);
-std::uint64_t rebased_draws();
-std::uint64_t culled_draws();
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
@@ -563,6 +572,14 @@ std::uint64_t curve_samplings();
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
+/// For tests: K5.d's form for `e`'s snapshots, and its counts (Impl::rebase).
+inline void set_rebase_form(const SceneEvaluator& e, RebaseForm form) {
+  impl_of(e).rebase.form.store(form, std::memory_order_relaxed);
+}
+inline std::uint64_t rebased_draws(const SceneEvaluator& e) {
+  return impl_of(e).rebase.rebased.load(std::memory_order_relaxed);
+}
+inline std::uint64_t culled_draws(const SceneEvaluator& e) { return impl_of(e).rebase.culled.load(std::memory_order_relaxed); }
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
