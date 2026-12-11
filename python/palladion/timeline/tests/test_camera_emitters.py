@@ -11,8 +11,8 @@ node that holds the group; (c) under the group only groups, trackers and Screen 
 nothing placed by avoidance; (d) the group and its holders are not laid out; (e) a Morph
 and both its endpoints on one side of the group, no endpoint holding it; (f) no Rotation on
 the group or a holder but the constant identity. Layout containers under the group (c, d)
-arrive with `V8`'s Head 2: those scenes are strict xfails here, and the SDK refuses nothing
-for them.
+are `V8`'s Flex and Grid: their scenes here build and draw what the scene with no camera
+draws, as the others do.
 
 Each case also names the read sites it reaches (`SITES`), recorded as it builds, so the
 audit's claim that a site is covered rests on the site having run."""
