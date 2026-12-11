@@ -313,14 +313,12 @@ struct DrawW {
   bool opaque = false;
   int rule = 0;
   int tx0 = 0, tx1 = -1, ty0 = 0, ty1 = -1, bw = 0;
-  struct Tmp {  // what geometry needs only while it runs (per draw, or one per thread: CPUX_GSCR)
-    std::vector<curve::Segment> raw;
-    std::vector<Seg> segs;
-    std::vector<uint32_t> cnt, first;  // per path tile: in-list count and first incidence
-    std::vector<int32_t> backdrop;     // per path tile, after the prefix
-    std::vector<std::pair<uint32_t, uint32_t>> pairs;
-  } own;
+  std::vector<curve::Segment> raw;
+  std::vector<Seg> segs;
+  std::vector<uint32_t> cnt, first;  // per path tile: in-list count and first incidence
   std::vector<Seg> pseg;              // the incidences' segments, by path tile (copies: a tile's are contiguous)
+  std::vector<int32_t> backdrop;          // per path tile, after the prefix
+  std::vector<std::pair<uint32_t, uint32_t>> pairs;
   struct Ent {
     uint32_t col, pt, cnt, first;  // tile column, path tile, in-list segments (0: solid), the first in pseg
     int32_t bd;                    // the backdrop at the tile's corner
@@ -391,12 +389,6 @@ struct Executor::Impl {
     const char* v = std::getenv("CPUX_LEFT");
     return !(v && v[0] == '0');
   }();
-  // CPUX_GSCR=0: geometry's temporaries (raw and snapped segments, pairs, per path tile counts) in each draw's own
-  // vectors (the A/B's reference); otherwise in one set per thread, reused draw after draw while cache-hot
-  const bool geom_tmp_ = [] {
-    const char* v = std::getenv("CPUX_GSCR");
-    return !(v && v[0] == '0');
-  }();
   // CPUX_ROWS=0: each edge's row span computed twice and the touched columns gathered in a pass of their own (the
   // A/B's reference); otherwise the span kept from the count and the columns gathered while placing
   const bool row_merge_ = [] {
@@ -409,7 +401,6 @@ struct Executor::Impl {
     return !(v && v[0] == '0');
   }();
   std::vector<std::vector<curve::Point>> fbuf;
-  std::vector<DrawW::Tmp> gtmp;  // per thread (geom_tmp_)
   std::vector<Scratch> scratch;
   std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cost;
   std::vector<std::vector<Entry>> band_ents;  // per tile row: its tiles' entries, in tile then paint order
@@ -434,7 +425,6 @@ struct Executor::Impl {
 
   explicit Impl(int threads) : pool(threads) {
     fbuf.resize(size_t(pool.size()));
-    gtmp.resize(size_t(pool.size()));
     scratch.resize(size_t(pool.size()));
     const t0::SamplePattern& pat = t0::standard_pattern();
     for (int k = 0; k < 64; ++k) {
@@ -452,9 +442,9 @@ struct Executor::Impl {
 
   // ---- geometry of one draw: the model's steps 1-3
   void geometry(const t0::Draw& d, DrawW& w, const Grid& grid, const curve::Bounds& view, int TX, int TY,
-                float tolerance, std::vector<curve::Point>& fb, DrawW::Tmp& g) {
+                float tolerance, std::vector<curve::Point>& fb) {
     w.visible = !(d.color[3] == 0.f || d.path->empty());
-    g.segs.clear();
+    w.segs.clear();
     if (!w.visible) return;
     const uint64_t gb0 = tick();
     for (int k = 0; k < 4; ++k) w.fixed[size_t(k)] = t0::to_fixed(d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)]);
@@ -495,24 +485,24 @@ struct Executor::Impl {
       return;
     }
     PT(kPBounds, gb0);
-    g.raw.clear();
+    w.raw.clear();
     curve::Bounds bb;
     uint64_t g0 = tick();
-    fl::flatten(*d.path, d.transform, tolerance, g.raw, {&bb, &view, nullptr}, fb);
+    fl::flatten(*d.path, d.transform, tolerance, w.raw, {&bb, &view, nullptr}, fb);
     PT(kPFlatten, g0);
     g0 = tick();
-    for (const auto& s : g.raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, g.segs);
+    for (const auto& s : w.raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, w.segs);
     PT(kPSnap, g0);
     g0 = tick();
     const int bw = w.tx1 - w.tx0 + 1, bh = w.ty1 - w.ty0 + 1;
     w.bw = bw;
     const size_t npt = size_t(bw) * size_t(bh);
-    g.cnt.assign(npt, 0);
-    g.backdrop.assign(npt, 0);
-    g.pairs.clear();
+    w.cnt.assign(npt, 0);
+    w.backdrop.assign(npt, 0);
+    w.pairs.clear();
     const int64_t X0 = int64_t(w.tx0) * kTileGrid, X1 = X0 + kTileGrid;  // the one column's sides, when bw is 1
-    for (uint32_t si = 0; si < g.segs.size(); ++si) {
-      const Edge e = edge_of(g.segs[si]);
+    for (uint32_t si = 0; si < w.segs.size(); ++si) {
+      const Edge e = edge_of(w.segs[si]);
       const int64_t ymin = e.yt, ymax = e.yt + e.dy;
       int r0 = int(std::max<int64_t>(fdiv(ymin, kTileGrid), w.ty0)), r1 = int(std::min<int64_t>(fdiv(ymax, kTileGrid), w.ty1));
       for (int r = r0; r <= r1; ++r) {
@@ -521,8 +511,8 @@ struct Executor::Impl {
         if (bw == 1) {  // one column: c0 <= c1 exactly when floor(lo / (den T)) <= tx0 <= floor(hi / (den T)), by products
           if (xr.lo < X1 * xr.den && xr.hi >= X0 * xr.den) {
             const uint32_t pt = uint32_t(r - w.ty0);
-            g.cnt[pt] += 1;
-            g.pairs.push_back({pt, si});
+            w.cnt[pt] += 1;
+            w.pairs.push_back({pt, si});
           }
           continue;
         }
@@ -530,8 +520,8 @@ struct Executor::Impl {
         int c1 = int(std::min<int64_t>(fdiv(xr.hi, xr.den * kTileGrid), w.tx1));
         for (int c = c0; c <= c1; ++c) {
           uint32_t pt = uint32_t((r - w.ty0) * bw + (c - w.tx0));
-          g.cnt[pt] += 1;
-          g.pairs.push_back({pt, si});
+          w.cnt[pt] += 1;
+          w.pairs.push_back({pt, si});
         }
       }
       if (e.dy > 0) {
@@ -543,30 +533,30 @@ struct Executor::Impl {
           int64_t t = fdiv(Q, e.dy * kTileGrid) + 1;
           if (t < w.tx0) t = w.tx0;
           if (t > w.tx1) continue;
-          g.backdrop[size_t((r - w.ty0) * bw + (int(t) - w.tx0))] += e.dir;
+          w.backdrop[size_t((r - w.ty0) * bw + (int(t) - w.tx0))] += e.dir;
         }
       }
     }
     for (int r = 0; r < bh; ++r) {
       int32_t acc = 0;
       for (int c = 0; c < bw; ++c) {
-        acc += g.backdrop[size_t(r * bw + c)];
-        g.backdrop[size_t(r * bw + c)] = acc;
+        acc += w.backdrop[size_t(r * bw + c)];
+        w.backdrop[size_t(r * bw + c)] = acc;
       }
     }
     PT(kPBin, g0);
     g0 = tick();
     // incidences by path tile, each tile's in segment order (a stable counting sort of the pairs)
-    g.first.assign(npt + 1, 0);
-    for (size_t pt = 0; pt < npt; ++pt) g.first[pt + 1] = g.first[pt] + g.cnt[pt];
-    w.pseg.resize(g.pairs.size());
+    w.first.assign(npt + 1, 0);
+    for (size_t pt = 0; pt < npt; ++pt) w.first[pt + 1] = w.first[pt] + w.cnt[pt];
+    w.pseg.resize(w.pairs.size());
     if (npt == 1) {  // one path tile: the pairs are already in segment order
-      for (size_t k = 0; k < g.pairs.size(); ++k) w.pseg[k] = g.segs[g.pairs[k].second];
+      for (size_t k = 0; k < w.pairs.size(); ++k) w.pseg[k] = w.segs[w.pairs[k].second];
     } else {
-      std::vector<uint32_t>& at = g.cnt;  // reused as cursors, then restored
-      for (size_t pt = 0; pt < npt; ++pt) at[pt] = g.first[pt];
-      for (const auto& [pt, si] : g.pairs) w.pseg[at[pt]++] = g.segs[si];
-      for (size_t pt = 0; pt < npt; ++pt) at[pt] -= g.first[pt];
+      std::vector<uint32_t>& at = w.cnt;  // reused as cursors, then restored
+      for (size_t pt = 0; pt < npt; ++pt) at[pt] = w.first[pt];
+      for (const auto& [pt, si] : w.pairs) w.pseg[at[pt]++] = w.segs[si];
+      for (size_t pt = 0; pt < npt; ++pt) at[pt] -= w.first[pt];
     }
     // the path tiles that make entries, row by row
     w.ents.clear();
@@ -574,8 +564,8 @@ struct Executor::Impl {
     for (int r = 0; r < bh; ++r) {
       for (int cc = 0; cc < bw; ++cc) {
         const uint32_t pt = uint32_t(r * bw + cc);
-        if (g.cnt[pt] > 0 || cover(g.backdrop[pt], w.rule))
-          w.ents.push_back({uint32_t(w.tx0 + cc), pt, g.cnt[pt], g.first[pt], g.backdrop[pt]});
+        if (w.cnt[pt] > 0 || cover(w.backdrop[pt], w.rule))
+          w.ents.push_back({uint32_t(w.tx0 + cc), pt, w.cnt[pt], w.first[pt], w.backdrop[pt]});
       }
       w.ent_row[size_t(r) + 1] = uint32_t(w.ents.size());
     }
@@ -1464,7 +1454,7 @@ struct Executor::Impl {
     // the draws that can show (alpha above 0, a path) in parallel, a draw or 8 at a time; the others marked here
     vis.clear();
     for (size_t i = 0; i < ND; ++i)
-      if (dl.draws[i].color[3] == 0.f || dl.draws[i].path->empty()) draws[i].visible = false;
+      if (dl.draws[i].color[3] == 0.f || dl.draws[i].path->empty()) draws[i].visible = false, draws[i].segs.clear();
       else vis.push_back(uint32_t(i));
     const int kChunk = vis.size() >= size_t(pool.size()) * 64 ? 8 : 1;
     pool.run(int((vis.size() + size_t(kChunk) - 1) / size_t(kChunk)), [&](int ch, int tid) {
@@ -1475,7 +1465,7 @@ struct Executor::Impl {
 #endif
       for (size_t k = b; k < e; ++k) {
         DrawW& w = draws[vis[k]];
-        geometry(dl.draws[vis[k]], w, grid, view, TX, TY, tolerance, fbuf[size_t(tid)], geom_tmp_ ? gtmp[size_t(tid)] : w.own);
+        geometry(dl.draws[vis[k]], w, grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
         heads[vis[k]] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
       }
 #ifdef CPUX_PROF
