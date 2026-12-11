@@ -923,6 +923,10 @@ void SceneEvaluator::Impl::make_start(const TrackEval& tr, const ClipEval& c) co
 }
 
 void SceneEvaluator::Impl::make_end(const TrackEval& tr, const ClipEval& c) const {
+  if (c.store >= 0) {  // a StepClip in the step stage: its sample N, once written
+    step_value(tr, c, c.end - c.start, std::span<double>(c.memo->end.data(), tr.components));
+    return;
+  }
   // At the clip's end, from its start and captures, its own live reads taken in
   // state 1 there (a step's in state 2).
   const Vec4 start = c.starts_current ? start_of(tr, c) : Vec4{};

@@ -590,7 +590,7 @@ bool Preparer::run(std::span<const double> inputs) {
   }
   for (std::uint32_t i = 0; i < graph->unplaced.size(); ++i) e_.nodes[i].unplaced = graph->unplaced[i] != 0;
   // Captures (captures.h): what a clip computes once runs a part of the scene.
-  if (!graph->waits.empty()) {
+  if (!graph->waits.empty() || e_.step_stage) {  // the step stage computes starts and captures
     std::vector<Predecessor> preds;
     for (const auto& [at, pred] : resolved_) preds.push_back({at.first, at.second, pred});
     const auto* sv = baked ? baked->solved() : nullptr;
@@ -1118,6 +1118,20 @@ bool Preparer::tracks() {
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});
+          if (it == bakes_.end() && e_.step_stage) {
+            // The step stage's own (step_bake.h): read from the samples it writes, its step
+            // compiled for it (progress, the previous sample, elapsed seconds, the frame period).
+            const S::ExprRef* step = clip.content_as_StepClip()->step();
+            const auto* o = step ? step->outputs() : nullptr;
+            const std::vector<std::uint32_t> outputs =
+                o ? std::vector<std::uint32_t>(o->begin(), o->end()) : std::vector<std::uint32_t>{};
+            if (outputs.size() != out.components) return invalid(what + ": component count", std::int32_t(tr.node()));
+            ce.expr = compile(outputs, 3 + out.components, what, std::int32_t(tr.node()));
+            if (!ce.expr) return false;
+            ce.store = std::int32_t(e_.step_samples.size());
+            e_.step_samples.emplace_back();
+            break;
+          }
           if (it == bakes_.end() && e_.defer_missing_bakes) {
             // Nothing stands in for the bake (EvaluatorOptions): NaN, refused where reached, as a Spring's.
             const std::vector<double> nan(out.components, std::numeric_limits<double>::quiet_NaN()), none;
@@ -1288,8 +1302,9 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
       state[c] = 2;
       return true;
     }
-    // A Spring's start is in its bake: its values need none.
-    ce.starts_current = ce.from_current || ce.kind == S::ClipContent::ProgressClip;
+    // A Spring's start is in its bake: its values need none; so is a StepClip's, but in the
+    // step stage (ClipEval::store), where its samples are being written.
+    ce.starts_current = ce.from_current || ce.kind == S::ClipContent::ProgressClip || ce.store >= 0;
     const bool starts_from_current = ce.starts_current;
     if (starts_from_current) {
       ce.pred = preds.count(c) ? preds.at(c) : -1;
@@ -1308,7 +1323,9 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
         ce.memo = std::make_shared<ClipMemo>();
       }
     }
-    if (ce.reads) ce.memo = std::make_shared<ClipMemo>();
+    if (ce.reads || ce.store >= 0) ce.memo = std::make_shared<ClipMemo>();
+    if (ce.kind == S::ClipContent::StepClip && ce.baked)  // its start is its sample 0 (clip_memo)
+      for (std::uint32_t j = 0; j < dims; ++j) ce.start_value[j] = ce.baked->values()->Get(j);
     if (!ce.memo) {
       if (starts_from_current) {
         if (ce.pred >= 0)
@@ -1372,7 +1389,10 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
       sample_baked(*c.baked, local, std::span<double>(out.data(), dims));
       return;
     case S::ClipContent::StepClip:  // C3 AD13: sample i at a frame; held, or mixed as a tween between
-      sample_step(*c.baked, tr.property, local, std::span<double>(out.data(), dims));
+      if (c.store >= 0)
+        e.step_value(tr, c, local, std::span<double>(out.data(), dims));
+      else
+        sample_step(*c.baked, tr.property, local, std::span<double>(out.data(), dims));
       return;
     default:
       return;
@@ -1416,6 +1436,32 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_
 }
 
 }  // namespace
+
+void SceneEvaluator::Impl::step_value(const TrackEval& tr, const ClipEval& c, std::int64_t local,
+                                      std::span<double> out) const {
+  const std::uint32_t dims = tr.components;
+  const std::int64_t F = grid.frame_start(1);
+  local = std::clamp<std::int64_t>(local, 0, c.end - c.start);
+  const std::int64_t i = local / F, r = local - i * F;
+  const PropertyInfo* info = property_info(tr.property);
+  const std::int64_t need = r == 0 || (info && info->discrete) ? i : i + 1;  // the last sample it reads
+  const StepSamples& s = step_samples[std::size_t(c.store)];
+  const std::int64_t written = std::int64_t(s.values.size() / dims);
+  if (need < written) {
+    sample_step(s.values, dims, F, tr.property, local, out);
+    return;
+  }
+  if (need == 0) {  // sample 0, its start, before the stage wrote it there
+    const Vec4& v = start_of(tr, c);
+    for (std::uint32_t j = 0; j < dims; ++j) out[j] = v[j];
+    return;
+  }
+  if (!step_defect.set) {
+    const std::uint32_t t = std::uint32_t(&tr - tracks.data());
+    step_defect = {true, t, std::uint32_t(&c - tr.clips.data()), need};
+  }
+  std::fill(out.begin(), out.begin() + dims, std::numeric_limits<double>::quiet_NaN());
+}
 
 void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const {
   take_reads(step.reads, scene, activation);
@@ -1803,6 +1849,7 @@ std::optional<SceneEvaluator> SceneEvaluator::create(const ir::Container& packag
   auto impl = std::make_unique<Impl>();
   impl->container = &package;
   impl->defer_missing_bakes = options.defer_missing_bakes;
+  impl->step_stage = options.step_stage && options.defer_missing_bakes;
   // Keys name resources by digest, so the bytes evaluated must be the bytes named:
   // a package not yet verified in full is verified here, once.
   if (package.verified != ir::Verify::Full && package.built()) {
