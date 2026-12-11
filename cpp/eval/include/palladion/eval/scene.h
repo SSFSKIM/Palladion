@@ -224,6 +224,11 @@ struct EvaluatorOptions {
   /// of `evaluate` asks `bakes_available` for the nodes it reads before it trusts their
   /// values.
   bool defer_missing_bakes = false;
+  /// For the step stage alone (step_bake.h), with `defer_missing_bakes`: a StepClip without
+  /// its bake is neither deferred nor masked; its value is read from the samples the stage
+  /// writes as it goes, and its start and end are computed on first need, as a clip that
+  /// reads is.
+  bool step_stage = false;
 };
 
 class SceneEvaluator {

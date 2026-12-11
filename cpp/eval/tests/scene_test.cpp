@@ -688,7 +688,10 @@ TEST(SceneEvaluation, AStepClipNotBakedYetIsDeferredAsASpringIs) {
   S::ClipContentUnion u;
   u.Set(std::move(pc));
   s.clip(c, P::Translation, iv, std::move(u));  // track 2
-  auto built = build(s);
+  // The package as a stage before the step stage sees it: the step clip's row taken out.
+  auto built = build(s, [](ir::PackageBuild& pb) {
+    std::erase_if(pb.object().baked->tracks, [](const auto& row) { return row->track == 1; });
+  });
   ASSERT_TRUE(built);
   {
     ir::Diagnostics d;

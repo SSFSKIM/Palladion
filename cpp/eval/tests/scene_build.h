@@ -264,8 +264,9 @@ inline std::unique_ptr<Built> build(Package& p, const std::function<void(ir::Pac
   return out->container ? std::move(out) : nullptr;
 }
 
-/// A bake row written by hand (C3 AD13: a StepClip's, until the bake stage makes them):
-/// a BakedTrackData resource for (track, clip), the package's rows kept sorted.
+/// A bake row written by hand (C3 AD13: a StepClip's samples chosen by the test): a
+/// BakedTrackData resource for (track, clip), in place of any row the bake stage wrote for it,
+/// the package's rows kept sorted.
 struct HandBake {
   std::uint32_t track = 0, clip = 0;
   std::int64_t step = 0;  // Flicks between samples
@@ -278,6 +279,8 @@ inline void add_bakes(ir::PackageBuild& pb, const std::vector<HandBake>& rows) {
     fbb.ForceDefaults(true);
     auto bytes = finish(fbb, S::CreateBakedTrackDataDirect(fbb, r.step, r.dims, &r.values, &r.derivatives));
     const std::uint32_t index = pb.add_resource(std::move(bytes));
+    auto& rows_now = pb.object().baked->tracks;
+    std::erase_if(rows_now, [&](const auto& x) { return x->track == r.track && x->clip == r.clip; });
     auto row = std::make_unique<S::BakedTrackT>();
     row->track = r.track;
     row->clip = r.clip;

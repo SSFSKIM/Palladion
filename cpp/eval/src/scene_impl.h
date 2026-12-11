@@ -93,6 +93,10 @@ struct ClipEval {
   bool warp_fixed = false;
   // Spring, StepClip (C3 AD13): the bake (a StepClip's read by sample_step).
   const S::BakedTrackData* baked = nullptr;
+  // A StepClip in the step stage (EvaluatorOptions::step_stage): its samples so far, in
+  // Impl::step_samples, and its step (`expr`: progress, the previous sample, elapsed seconds,
+  // the frame period). Its start and end are then its memo's (Impl::step_value).
+  std::int32_t store = -1;
   // Fixed for the evaluator: the start of a clip that starts from the current value,
   // and every clip's end value; or, when `memo` is set, the evaluator's to compute
   // (SceneEvaluator::Impl::start_of, end_of), with the clip's captures.
@@ -325,6 +329,36 @@ struct SceneEvaluator::Impl {
   std::vector<char> masked;  // per node: it reaches an unbaked spring or morph, so its values are NaN (run_step)
   std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
   std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
+
+  // The step stage (EvaluatorOptions::step_stage, step_bake.h): each StepClip without its bake
+  // reads the samples the stage has written of it (ClipEval::store), never one not yet
+  // written. Only the stage appends to them, a whole order group at a time, on one thread.
+  bool step_stage = false;
+  struct StepSamples {
+    std::vector<double> values;  // samples 0.. written so far, `components` each
+  };
+  mutable std::vector<StepSamples> step_samples;
+  /// The first read of a sample not yet written (a defect of the stage: its rule takes no
+  /// such read), or none: its clip and the sample's index. The read gives NaN.
+  struct StepDefect {
+    bool set = false;
+    std::uint32_t track = 0, clip = 0;
+    std::int64_t sample = 0;
+  };
+  mutable StepDefect step_defect;
+  /// For tests (step_bake_test.cpp, through impl_of): the stage takes read `read` of the step
+  /// of Composition.tracks[`track`] clip `clip` at frame `frame` in the other frame from the
+  /// one its rule gives (step_bake.h). Off unless set.
+  struct StepMisread {
+    bool on = false;
+    std::uint32_t track = 0, clip = 0, read = 0;
+    std::int64_t frame = 0;
+  };
+  mutable StepMisread step_misread;
+  /// A StepClip's value at clip-local `local` from its samples in the step stage, by
+  /// sample_step's rule: sample 0 is its start (start_of); a sample not yet written records
+  /// `step_defect` and gives NaN.
+  void step_value(const TrackEval& tr, const ClipEval& c, std::int64_t local, std::span<double> out) const;
   /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
   /// naming the chain (one traversal); with `all`, `from` is every node and each is
   /// reached from its own. True when none is reached.

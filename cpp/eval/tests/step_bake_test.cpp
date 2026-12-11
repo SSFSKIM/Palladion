@@ -1,0 +1,824 @@
+// The step stage (C3 AD13, step_bake.h) on packages built through K1's stages: C1's
+// properties 1 (every sample equals what evaluation of the finished package gives where the
+// rule takes its reads), 2 (the bytes do not depend on the thread count nor on the order a
+// group's clips run in), 3 (a) (the stage's evaluation steps are frames times the plan, not the
+// scene), 5 (a value that is not finite is refused at its clip's first such frame) and 6 (the
+// arithmetic-only fixture of the cross-host statement); the defect a misread makes; and the
+// refusals around the stage (5, 6, 7).
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "../src/scene_impl.h"
+#include "hand_glyphs.h"
+#include "palladion/eval/expr_program.h"
+#include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
+#include "palladion/eval/step_bake.h"
+#include "palladion/ir/hash.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+
+/// A scene of step clips: spans placed by their first frame, trackers and reads.
+struct Steps {
+  Package s;
+  std::vector<std::uint32_t> roots;
+  std::optional<HandEquation> glyphs;  // typeset by hand when set
+
+  std::uint32_t span(std::int64_t from, std::int64_t length) {
+    const std::uint32_t iv = length == 0 ? s.elastic(0) : s.frames(length);
+    roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
+    return iv;
+  }
+  void finish(std::int64_t total) {
+    roots.push_back(s.frames(total));
+    s.t().root = s.par(roots);
+  }
+  std::uint32_t tracker(double v = 0) {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto n = s.add(std::move(k), 0, "Tracker");
+    s.base(n, P::Value, constant({v, 0}));
+    return n;
+  }
+  std::uint32_t read_index(std::uint32_t node, P property = P::Value, std::uint32_t component = 0,
+                           bool captured = false) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node;
+    r->channel = S::ReadChannel::Property;
+    r->property = property;
+    r->component = component;
+    r->captured = captured;
+    s.pkg->composition->reads.push_back(std::move(r));
+    return std::uint32_t(s.pkg->composition->reads.size() - 1);
+  }
+  E read(std::uint32_t index) { return s.b.read(index); }
+  /// A tracker's value set to `v` (its first component; the second 0), in place of its own.
+  void value(std::uint32_t node, E v) {
+    auto& props = s.pkg->composition->nodes[node]->properties;
+    std::erase_if(props, [](const auto& p) { return p->id == P::Value; });
+    s.base(node, P::Value, expr({v.id, c(0).id}));
+  }
+  E p(std::uint32_t i) { return s.b.param(i); }
+  E c(double v) { return s.b.constant(v); }
+  std::uint32_t track(std::uint32_t node, P property) {
+    auto& tracks = s.pkg->composition->tracks;
+    for (std::uint32_t t = 0; t < tracks.size(); ++t)
+      if (tracks[t]->node == node && tracks[t]->property == property) return t;
+    ADD_FAILURE() << "no track";
+    return 0;
+  }
+  /// A tracker's value stepped: its first component `f`, its second kept.
+  std::uint32_t value_step(std::uint32_t node, std::uint32_t iv, E f, std::uint32_t order) {
+    return s.step(node, P::Value, iv, {f.id, p(2).id}, order);
+  }
+};
+
+/// The stages up to the bakes, then `rest` (the build's or a test's), as the daemon orders
+/// them: a hand typeset after validation.
+std::optional<ir::PackageBuild> staged(Steps& f, const std::vector<std::uint8_t>& wire, ir::Diagnostics& d) {
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb || !ir::validate_stage(*pb, d)) return std::nullopt;
+  if (f.glyphs) f.glyphs->typeset(*pb);
+  if (!ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d)) return std::nullopt;
+  return pb;
+}
+
+/// The whole build at `threads`; nothing, with the diagnostics, when it refuses.
+std::optional<ir::BuiltPackage> build_steps(Steps& f, ir::Diagnostics& d, unsigned threads = 0) {
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = staged(f, wire, d);
+  if (!pb || !ir::bake_stage(*pb, d, threads) || !ir::entity_stage(*pb, d)) return std::nullopt;
+  return pb->finish(d);
+}
+
+std::unique_ptr<Built> built_of(ir::BuiltPackage b) {
+  ir::Diagnostics d;
+  auto out = std::make_unique<Built>();
+  out->file = std::move(b.file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  EXPECT_TRUE(out->container) << messages(d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+std::unique_ptr<Built> must_build(Steps& f) {
+  ir::Diagnostics d;
+  auto b = build_steps(f, d);
+  EXPECT_TRUE(b) << messages(d);
+  return b ? built_of(std::move(*b)) : nullptr;
+}
+
+/// The package as the step stage sees it: the springs baked, no StepClip yet.
+std::unique_ptr<Built> before_steps(Steps& f) {
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = staged(f, wire, d);
+  EXPECT_TRUE(pb) << messages(d);
+  if (!pb) return nullptr;
+  auto so_far = pb->closed_so_far(d);
+  EXPECT_TRUE(so_far) << messages(d);
+  return so_far ? built_of(std::move(*so_far)) : nullptr;
+}
+
+std::optional<SceneEvaluator> stage_evaluator(const Built& b) {
+  ir::Diagnostics d;
+  EvaluatorOptions o;
+  o.defer_missing_bakes = true;
+  o.step_stage = true;
+  auto e = SceneEvaluator::create(*b.container, d, {}, o);
+  EXPECT_TRUE(e) << messages(d);
+  return e;
+}
+
+bool same_bits(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
+/// A step clip's samples in a built package.
+std::vector<double> samples_of(const Built& b, std::uint32_t track, std::uint32_t clip) {
+  const S::ScenePackage& pkg = *b.container->package();
+  for (const S::BakedTrack* row : *pkg.baked()->tracks())
+    if (row->track() == track && row->clip() == clip) {
+      const auto bytes = b.container->resource(row->data()->index());
+      const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
+      EXPECT_EQ(data->derivatives() ? data->derivatives()->size() : 0u, 0u);
+      return {data->values()->begin(), data->values()->end()};
+    }
+  ADD_FAILURE() << "no bake for track " << track << " clip " << clip;
+  return {};
+}
+
+/// What a scene states of one step clip: each live read of its step, and whether the rule
+/// (step_bake.h) takes it at the previous frame.
+struct Expect {
+  std::uint32_t track = 0, clip = 0;
+  std::vector<std::pair<std::uint32_t, bool>> reads;
+};
+
+/// C1's property 1 for one clip: every sample s_j, j = 1..N, recomputed by a public
+/// SceneEvaluator on the finished package, its step evaluated on s_{j-1} with each live read
+/// taken where `x` says (evaluate() at frame k or k - 1; at the clip's end, evaluate_in(end,
+/// LeftLimit) for a read taken there) and its captured reads from evaluate_in(start,
+/// StepsApplied), bit for bit; and evaluation itself gives s_j at frame f0 + j for j < N and
+/// s_N in the left limit of the clip's end (a Rotation at unit length, as evaluation applies it).
+void samples_equal_evaluation(const Built& b, const Expect& x) {
+  SCOPED_TRACE("track " + std::to_string(x.track) + " clip " + std::to_string(x.clip));
+  auto e = evaluator(b);
+  ASSERT_TRUE(e);
+  const S::ScenePackage& pkg = *b.container->package();
+  const S::Composition& comp = *pkg.composition();
+  const S::Track& tr = *comp.tracks()->Get(x.track);
+  const S::Clip& cl = *tr.clips()->Get(x.clip);
+  const S::SolvedInterval& span = *pkg.baked()->solved()->Get(cl.interval());
+  const std::int64_t f0 = span.start(), f1 = span.end(), n = f1 - f0;
+  const std::uint32_t dims = property_info(tr.property())->components;
+  const std::vector<double> v = samples_of(b, x.track, x.clip);
+  ASSERT_EQ(v.size(), std::size_t(n + 1) * dims);
+  const Graph graph = from_schema(comp.expr());
+  const auto* outs = cl.content_as_StepClip()->step()->outputs();
+  const std::vector<std::uint32_t> outputs(outs->begin(), outs->end());
+  std::string error;
+  const auto program = Program::compile(graph, outputs, 3 + dims, std::uint32_t(e->inputs().size()), error);
+  ASSERT_TRUE(program) << error;
+  const auto& grid = e->grid();
+  const std::int64_t F = grid.frame_start(1);
+  const auto* reads = comp.reads();
+  auto value = [&](const EvaluatedScene& sc, std::uint32_t r) {
+    const S::Read& rd = *reads->Get(r);
+    return sc.nodes[rd.node()].properties[std::size_t(rd.property())][rd.component()];
+  };
+  std::vector<double> taken(reads ? reads->size() : 0, 0.0);
+  ir::Diagnostics quiet;
+  const EvaluatedScene at_start = e->evaluate_in(grid.frame_start(f0), InstantState::StepsApplied, quiet);
+  std::size_t live = 0;
+  for (std::uint32_t r : reads_of(graph, outputs)) {
+    if (reads->Get(r)->captured()) {
+      taken[r] = value(at_start, r);
+      continue;
+    }
+    ++live;
+    ASSERT_TRUE(std::any_of(x.reads.begin(), x.reads.end(), [&](const auto& q) { return q.first == r; }))
+        << "read " << r << " is not stated";
+  }
+  ASSERT_EQ(live, x.reads.size());
+  for (std::int64_t j = 1; j <= n; ++j) {
+    const std::int64_t k = f0 + j;
+    const EvaluatedScene now = j < n ? e->evaluate(grid.frame_start(k))
+                                     : e->evaluate_in(grid.frame_start(k), InstantState::LeftLimit, quiet);
+    const EvaluatedScene before = e->evaluate(grid.frame_start(k - 1));
+    for (const auto& [r, previous] : x.reads) taken[r] = value(previous ? before : now, r);
+    const std::int64_t local = grid.frame_start(k) - grid.frame_start(f0);
+    double params[7] = {double(local) / double(grid.frame_start(f1) - grid.frame_start(f0))};
+    for (std::uint32_t c = 0; c < dims; ++c) params[1 + c] = v[std::size_t(j - 1) * dims + c];
+    params[1 + dims] = FrameGrid::seconds(local);
+    params[2 + dims] = FrameGrid::seconds(F);
+    std::array<double, 4> out{};
+    program->evaluate(Point{FrameGrid::seconds(grid.frame_start(k)), e->inputs(),
+                            std::span<const double>(params, 3 + dims), taken},
+                      std::span<double>(out.data(), dims));
+    for (std::uint32_t c = 0; c < dims; ++c)
+      EXPECT_TRUE(same_bits(out[c], v[std::size_t(j) * dims + c]))
+          << "sample " << j << " component " << c << ": recomputed " << out[c] << ", baked "
+          << v[std::size_t(j) * dims + c];
+  }
+  auto shown = [&](std::int64_t j) {
+    std::array<double, 4> s{};
+    for (std::uint32_t c = 0; c < dims; ++c) s[c] = v[std::size_t(j) * dims + c];
+    return tr.property() == P::Rotation ? unit_quaternion(s) : s;
+  };
+  for (std::int64_t j = 0; j <= n; ++j) {
+    const EvaluatedScene sc = j < n ? e->evaluate(grid.frame_start(f0 + j))
+                                    : e->evaluate_in(grid.frame_start(f1), InstantState::LeftLimit, quiet);
+    const auto want = shown(j);
+    for (std::uint32_t c = 0; c < dims; ++c)
+      EXPECT_TRUE(same_bits(sc.nodes[tr.node()].properties[std::size_t(tr.property())][c], want[c]))
+          << "evaluated at sample " << j << " component " << c;
+  }
+  EXPECT_TRUE(quiet.items().empty()) << messages(quiet);
+}
+
+// ------------------------------------------------------------------ the scenes of property 1
+
+struct StepScene {
+  std::string name;
+  std::function<std::vector<Expect>(Steps&)> make;
+  /// After the build: what the scene states besides property 1 (a start's value).
+  std::function<void(Steps&, const Built&)> also = {};
+};
+
+std::vector<StepScene> scenes() {
+  std::vector<StepScene> out;
+  out.push_back({"a step reading a tweened tracker", [](Steps& f) {
+                   const auto t = f.tracker(), x = f.tracker(0.5);
+                   f.s.tween(t, P::Value, f.span(0, 24), constant({0, 0}), constant({3, 0}));
+                   const auto r = f.read_index(t);
+                   const auto c = f.value_step(x, f.span(2, 12), f.p(1) + f.read(r) * f.p(4), 0);
+                   f.finish(30);
+                   return std::vector<Expect>{{f.track(x, P::Value), c, {{r, false}}}};
+                 }});
+  // Two clips that read each other: as one updater's writes (a tie, the mutual update), and
+  // at different orders both ways.
+  for (const auto& [name, oa, ob] : {std::tuple("a tie group of two: the mutual update", 5u, 5u),
+                                     std::tuple("the two at different orders, the first earlier", 1u, 2u),
+                                     std::tuple("the two at different orders, the second earlier", 2u, 1u)}) {
+    out.push_back({name, [oa = oa, ob = ob](Steps& f) {
+                     const auto a = f.tracker(1), b = f.tracker(0);
+                     const auto ra = f.read_index(a), rb = f.read_index(b);
+                     const auto iv = f.span(1, 16);
+                     const auto ca = f.value_step(a, iv, f.p(1) + f.read(rb) * f.p(4) * 3.0, oa);
+                     const auto cb = f.value_step(b, iv, f.p(1) - f.read(ra) * f.p(4) * 3.0, ob);
+                     f.finish(20);
+                     return std::vector<Expect>{{f.track(a, P::Value), ca, {{rb, !(ob < oa)}}},
+                                                {f.track(b, P::Value), cb, {{ra, !(oa < ob)}}}};
+                   }});
+  }
+  out.push_back({"the shadow copy: a copy of the old value beside the new one", [](Steps& f) {
+                   const auto s = f.tracker(1), t = f.tracker(0), copy = f.tracker(), x = f.tracker();
+                   const auto rs = f.read_index(s), rt = f.read_index(t), rc = f.read_index(copy);
+                   const auto iv = f.span(0, 14);
+                   const auto cs = f.value_step(s, iv, f.p(1) + f.read(rt) * f.p(4), 2);
+                   const auto ct = f.value_step(t, iv, f.p(1) - f.read(rs) * f.p(4), 2);
+                   const auto cc = f.value_step(copy, iv, f.read(rs), 1);  // the old s
+                   const auto cx = f.value_step(x, iv, f.p(1) + (f.read(rs) - f.read(rc)), 3);
+                   f.finish(16);
+                   return std::vector<Expect>{{f.track(s, P::Value), cs, {{rt, true}}},
+                                              {f.track(t, P::Value), ct, {{rs, true}}},
+                                              {f.track(copy, P::Value), cc, {{rs, true}}},
+                                              {f.track(x, P::Value), cx, {{rs, false}, {rc, false}}}};
+                 }});
+  // Reads of untracked properties computed from stepped values: from an earlier one (this
+  // frame), from a later one (the previous), from one earlier and one later (whole, at the
+  // previous), and through a `where` whose untaken branch reaches a later one (the previous).
+  out.push_back({"a read of an untracked value computed from an earlier, and from a later, stepped value",
+                 [](Steps& f) {
+                   const auto a = f.tracker(), late = f.tracker(), u = f.tracker(), u2 = f.tracker(), b = f.tracker();
+                   const auto iv = f.span(2, 10);
+                   const auto ra = f.read_index(a), rl = f.read_index(late);
+                   const auto ca = f.value_step(a, iv, f.p(1) + f.p(4), 0);
+                   const auto cl = f.value_step(late, iv, f.p(1) + f.p(4) * 2.0, 3);
+                   f.value(u, f.read(ra) * 2.0);
+                   f.value(u2, f.read(rl) * 2.0);
+                   const auto ru = f.read_index(u), ru2 = f.read_index(u2);
+                   const auto cb = f.value_step(b, iv, f.p(1) + f.read(ru) - f.read(ru2), 1);
+                   f.finish(14);
+                   return std::vector<Expect>{{f.track(a, P::Value), ca, {}},
+                                              {f.track(late, P::Value), cl, {}},
+                                              {f.track(b, P::Value), cb, {{ru, false}, {ru2, true}}}};
+                 }});
+  out.push_back({"a read computed from one earlier and one later stepped value, taken whole at the previous frame",
+                 [](Steps& f) {
+                   const auto a = f.tracker(), late = f.tracker(), u = f.tracker(), b = f.tracker();
+                   const auto iv = f.span(2, 10);
+                   const auto ra = f.read_index(a), rl = f.read_index(late);
+                   const auto ca = f.value_step(a, iv, f.p(1) + f.p(4), 0);
+                   const auto cl = f.value_step(late, iv, f.p(1) + f.p(4) * 2.0, 3);
+                   f.value(u, f.read(ra) + f.read(rl));
+                   const auto ru = f.read_index(u);
+                   const auto cb = f.value_step(b, iv, f.p(1) + f.read(ru), 1);
+                   f.finish(14);
+                   return std::vector<Expect>{{f.track(a, P::Value), ca, {}},
+                                              {f.track(late, P::Value), cl, {}},
+                                              {f.track(b, P::Value), cb, {{ru, true}}}};
+                 }});
+  out.push_back({"a read whose untaken where branch reaches a later clip, taken at the previous frame by reach",
+                 [](Steps& f) {
+                   const auto a = f.tracker(), late = f.tracker(), u = f.tracker(), b = f.tracker();
+                   const auto iv = f.span(2, 10);
+                   const auto ra = f.read_index(a), rl = f.read_index(late);
+                   const auto ca = f.value_step(a, iv, f.p(1) + f.p(4), 0);
+                   const auto cl = f.value_step(late, iv, f.p(1) + f.p(4) * 2.0, 3);
+                   const E never = lt(f.s.b.time(), f.c(-1));
+                   f.value(u, select(never, f.read(rl), f.read(ra)));
+                   const auto ru = f.read_index(u);
+                   const auto cb = f.value_step(b, iv, f.p(1) + f.read(ru), 1);
+                   f.finish(14);
+                   return std::vector<Expect>{{f.track(a, P::Value), ca, {}},
+                                              {f.track(late, P::Value), cl, {}},
+                                              {f.track(b, P::Value), cb, {{ru, true}}}};
+                 }});
+  out.push_back({"a seam of two step clips, read across it",
+                 [](Steps& f) {
+                   const auto x = f.tracker(0.25), y = f.tracker();
+                   const auto rx = f.read_index(x);
+                   const auto c1 = f.value_step(x, f.span(0, 10), f.p(1) + f.p(4), 0);
+                   const auto c2 = f.value_step(x, f.span(10, 10), f.p(1) * 0.5 + f.p(4), 0);
+                   const auto cy = f.value_step(y, f.span(5, 10), f.p(1) + f.read(rx), 1);
+                   f.finish(24);
+                   return std::vector<Expect>{{f.track(x, P::Value), c1, {}},
+                                              {f.track(x, P::Value), c2, {}},
+                                              {f.track(y, P::Value), cy, {{rx, false}}}};
+                 },
+                 [](Steps& f, const Built& b) {
+                   const auto t = f.track(1, P::Value);
+                   const auto first = samples_of(b, t, 0), second = samples_of(b, t, 1);
+                   EXPECT_TRUE(same_bits(second[0], first[first.size() - 2]));  // starts from v[N]
+                 }});
+  out.push_back({"a capture at the start",
+                 [](Steps& f) {
+                   const auto t = f.tracker(), x = f.tracker();
+                   f.s.tween(t, P::Value, f.span(0, 24), constant({0, 0}), constant({3, 0}));
+                   const auto cap = f.read_index(t, P::Value, 0, true);
+                   const auto cx = f.value_step(x, f.span(5, 10), f.p(1) + f.read(cap) * f.p(4), 0);
+                   f.finish(26);
+                   return std::vector<Expect>{{f.track(x, P::Value), cx, {}}};
+                 }});
+  out.push_back({"a Visible, a Choice and a Rotation clip",
+                 [](Steps& f) {
+                   f.glyphs = three_items(f.s, false);
+                   S::GlyphT g;
+                   g.source_start = 0;
+                   g.source_end = 1;
+                   for (std::uint32_t k = 1; k < 3; ++k) g.alternates.emplace_back(k, k + 1, 0, 0xFFFFFFFFu);
+                   S::NodeKindUnion u;
+                   u.Set(std::move(g));
+                   const auto slot = f.s.add(std::move(u), f.glyphs->node, "Glyph");
+                   f.s.pkg->composition->nodes[slot]->key = "slot";
+                   f.s.base(slot, P::FillOpacity, constant({1}));
+                   f.glyphs->glyphs = {slot};
+                   const auto blink = f.s.path(0, unit_square());
+                   const auto spin = f.s.path(0, unit_square());
+                   const auto iv = f.span(1, 12);
+                   const auto cv = f.s.step(blink, P::Visible, iv, {(1.0 - f.p(1)).id});
+                   const auto cc =
+                       f.s.step(slot, P::Choice, iv, {select(lt(f.p(1), f.c(1.5)), f.p(1) + 1.0, f.c(0)).id});
+                   const double s = std::sin(0.3), c = std::cos(0.3);  // a turn about z, by arithmetic
+                   const E x = f.p(1), y = f.p(2), z = f.p(3), w = f.p(4);
+                   const auto cr = f.s.step(spin, P::Rotation, iv,
+                                            {(x * c + y * s).id, (y * c - x * s).id, (z * c + w * s).id,
+                                             (w * c - z * s).id});
+                   f.finish(16);
+                   return std::vector<Expect>{{f.track(blink, P::Visible), cv, {}},
+                                              {f.track(slot, P::Choice), cc, {}},
+                                              {f.track(spin, P::Rotation), cr, {}}};
+                 }});
+  // Section 6's start fixtures: what the second step starts from.
+  enum class Between { Tween, Released, Set, Gap };
+  for (const auto& [name, between] : {std::pair("step, tween, step", Between::Tween),
+                                      std::pair("step, released clip, step", Between::Released),
+                                      std::pair("step, an instant set at the boundary, step", Between::Set),
+                                      std::pair("step, a gap, step", Between::Gap)}) {
+    out.push_back({std::string("start fixture: ") + name,
+                   [between = between](Steps& f) {
+                     const auto x = f.tracker(1);
+                     const auto c1 = f.value_step(x, f.span(0, 6), f.p(1) + f.p(4), 0);
+                     std::int64_t second = 10;
+                     if (between == Between::Tween) {
+                       f.s.tween(x, P::Value, f.span(6, 4), constant({2, 0}), constant({5, 0}));
+                     } else if (between == Between::Released) {
+                       f.s.tween(x, P::Value, f.span(6, 4), constant({2, 0}), constant({7, 0}));
+                       f.s.pkg->composition->tracks.back()->clips.back()->release = true;
+                     } else if (between == Between::Set) {
+                       f.s.tween(x, P::Value, f.span(6, 0), constant({9, 0}), constant({9, 0}));
+                       second = 6;
+                     }
+                     const auto c2 = f.value_step(x, f.span(second, 6), f.p(1) * 2.0, 0);
+                     f.finish(20);
+                     return std::vector<Expect>{{f.track(x, P::Value), c1, {}}, {f.track(x, P::Value), c2, {}}};
+                   },
+                   [between = between](Steps& f, const Built& b) {
+                     const auto t = f.track(1, P::Value);
+                     const std::vector<double> first = samples_of(b, t, 0);
+                     const double end = first[first.size() - 2];
+                     const std::uint32_t c2 = between == Between::Tween || between == Between::Released ? 2 : 1;
+                     const double start = samples_of(b, t, between == Between::Set ? 2 : c2)[0];
+                     const double want = between == Between::Tween ? 5 : between == Between::Set ? 9 : end;
+                     EXPECT_TRUE(same_bits(start, want)) << start << " " << want;
+                   }});
+  }
+  return out;
+}
+
+TEST(StepBake, SamplesEqualEvaluation) {
+  for (const StepScene& scene : scenes()) {
+    SCOPED_TRACE(scene.name);
+    Steps f;
+    const std::vector<Expect> expects = scene.make(f);
+    auto b = must_build(f);
+    if (!b) continue;  // must_build reported it; the other scenes still run
+    for (const Expect& x : expects) samples_equal_evaluation(*b, x);
+    if (scene.also) scene.also(f, *b);
+  }
+}
+
+TEST(StepBake, ATieGroupReadsEachOthersOldValues) {
+  // The mutual update by hand: a += 3 b dt and b -= 3 a dt from the same old pair, as the tie
+  // states; at different orders the later one reads the earlier one's new value.
+  for (const auto& [oa, ob] : {std::pair(5u, 5u), std::pair(1u, 2u)}) {
+    Steps f;
+    const auto a = f.tracker(1), b = f.tracker(0);
+    const auto ra = f.read_index(a), rb = f.read_index(b);
+    const auto iv = f.span(0, 8);
+    f.value_step(a, iv, f.p(1) + f.read(rb) * f.p(4) * 3.0, oa);
+    f.value_step(b, iv, f.p(1) - f.read(ra) * f.p(4) * 3.0, ob);
+    f.finish(10);
+    auto built = must_build(f);
+    ASSERT_TRUE(built);
+    const auto va = samples_of(*built, 0, 0), vb = samples_of(*built, 1, 0);
+    double x = 1, y = 0;
+    const double dt = FrameGrid::seconds(f.s.frame);
+    for (int j = 1; j <= 8; ++j) {
+      const double nx = x + y * dt * 3.0;
+      const double ny = y - (oa == ob ? x : nx) * dt * 3.0;
+      x = nx;
+      y = ny;
+      EXPECT_TRUE(same_bits(va[std::size_t(j) * 2], x)) << j;
+      EXPECT_TRUE(same_bits(vb[std::size_t(j) * 2], y)) << j;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ the defect
+
+TEST(StepBake, UncommittedReadIsDefect) {
+  // C1's condition 2: a read the rule takes at the previous frame (a tie's), misclassified by
+  // the evaluator's switch to this frame, reaches the other clip's sample before its group is
+  // written: the stage fails with row 10's diagnostic, naming the stage, the clip and the frame,
+  // and writes nothing. Without the switch the same package bakes.
+  auto make = [](Steps& f) {
+    const auto a = f.tracker(1), b = f.tracker(0);
+    const auto ra = f.read_index(a), rb = f.read_index(b);
+    const auto iv = f.span(0, 8);
+    f.value_step(a, iv, f.p(1) + f.read(rb) * f.p(4), 5);
+    f.value_step(b, iv, f.p(1) - f.read(ra) * f.p(4), 5);
+    f.finish(10);
+    return rb;
+  };
+  Steps f;
+  const auto rb = make(f);
+  auto b = before_steps(f);
+  ASSERT_TRUE(b);
+  const auto plan = plan_steps(*b->container->package());
+  ASSERT_EQ(plan.size(), 2u);
+  {
+    auto e = stage_evaluator(*b);
+    ASSERT_TRUE(e);
+    ir::Diagnostics d;
+    EXPECT_TRUE(run_step_bakes(*e, plan, d)) << messages(d);
+  }
+  auto e = stage_evaluator(*b);
+  ASSERT_TRUE(e);
+  impl_of(*e).step_misread = {true, 0, 0, rb, 3};
+  ir::Diagnostics d;
+  EXPECT_FALSE(run_step_bakes(*e, plan, d));
+  ASSERT_EQ(d.items().size(), 1u) << messages(d);
+  const ir::Diagnostic& x = d.items()[0];
+  EXPECT_EQ(std::string(x.code->code), "BUILD_INTERNAL");
+  EXPECT_EQ(x.message, "Tracker.value (the node at scene.py:11): the step bake read Tracker (node 2).value at "
+                       "frame 3 before the StepClip at scene.py:200 (order 5) had written it: a defect of the engine, "
+                       "not of the scene.");
+  EXPECT_EQ(x.file, "scene.py");
+  EXPECT_EQ(x.line, 200u);
+  EXPECT_EQ(x.time_start, f.s.frame * 3);
+}
+
+// ------------------------------------------------------------------ property 2
+
+TEST(Build, StepBakeThreads) {
+  // C1's property 2: build_package's bytes at 1 and 8 threads, and with each order group run
+  // in reverse, over property 1's scenes and one scene of springs, step clips and a morph whose
+  // source follows a stepped value: the .pldn files are byte-equal.
+  const std::vector<StepScene> all = scenes();
+  std::vector<std::function<void(Steps&)>> makes;
+  for (const StepScene& scene : all) makes.push_back([&scene](Steps& f) { (void)scene.make(f); });
+  makes.push_back([](Steps& f) {
+    const auto x = f.tracker(), y = f.tracker();
+    const auto rx = f.read_index(x);
+    f.value_step(x, f.span(0, 12), f.p(1) + f.p(4), 0);
+    f.value_step(y, f.span(0, 12), f.p(1) + f.read(rx), 0);  // a tie: x at the previous frame
+    f.s.spring(f.tracker(), P::Value, f.span(0, 12), constant({1, 0}), 120, 8);
+    const auto from = f.s.path(0, unit_square()), to = f.s.path(0, unit_square());
+    f.s.step(from, P::Translation, f.span(0, 6), {(f.p(1) + f.p(5)).id, f.p(2).id, f.p(3).id});
+    const auto iv = f.span(6, 6);
+    S::MorphT m;
+    m.source = from;
+    m.target = to;
+    m.interval = iv;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const auto morph = f.s.add(std::move(k), 0, "Morph");
+    f.s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+    f.finish(14);
+  });
+  for (std::size_t i = 0; i < makes.size(); ++i) {
+    SCOPED_TRACE(i);
+    std::vector<std::vector<std::uint8_t>> files;
+    for (const auto& [threads, reversed] : {std::pair(1u, false), std::pair(8u, false), std::pair(8u, true)}) {
+      Steps f;
+      makes[i](f);
+      set_step_groups_reversed(reversed);
+      ir::Diagnostics d;
+      auto b = build_steps(f, d, threads);
+      set_step_groups_reversed(false);
+      ASSERT_TRUE(b) << messages(d);
+      files.push_back(std::move(b->file));
+    }
+    EXPECT_EQ(files[0], files[1]);
+    EXPECT_EQ(files[0], files[2]);
+  }
+}
+
+// ------------------------------------------------------------------ property 3 (a)
+
+/// One clip of `frames` reading, through a chain of `chain` untracked values, a tweened
+/// tracker, among `unrelated` nodes of their own (tweened trackers): the evaluation steps the
+/// stage runs.
+std::uint64_t steps_for(std::int64_t frames, std::uint32_t chain, std::uint32_t unrelated) {
+  Steps f;
+  const auto t = f.tracker();
+  f.s.tween(t, P::Value, f.span(0, frames + 2), constant({0, 0}), constant({1, 0}));
+  std::uint32_t last = t;
+  for (std::uint32_t k = 0; k < chain; ++k) {
+    const auto n = f.tracker();
+    f.value(n, f.read(f.read_index(last)) + 1.0);
+    last = n;
+  }
+  const auto iv = f.span(1, frames);
+  const auto other = f.span(0, frames + 2);
+  for (std::uint32_t k = 0; k < unrelated; ++k)
+    f.s.tween(f.tracker(), P::Value, other, constant({0, 0}), constant({double(k), 0}));
+  const auto x = f.tracker();
+  f.value_step(x, iv, f.p(1) + f.read(f.read_index(last)) * f.p(4), 0);
+  f.finish(frames + 2);
+  auto b = before_steps(f);
+  EXPECT_TRUE(b);
+  if (!b) return 0;
+  StepBakeStats stats;
+  ir::Diagnostics d;
+  EXPECT_TRUE(bake_steps(*b->container, 1, d, &stats)) << messages(d);
+  return stats.steps_run;
+}
+
+TEST(StepBake, CostIsFramesTimesThePlan) {
+  // C1's property 3 (a): the count is the same among 10 unrelated nodes and among 10^4, and is
+  // a + b N over N = 100, 200, 400 with b <= 2 (P + 1).
+  constexpr std::uint32_t kChain = 4;
+  EXPECT_EQ(steps_for(100, kChain, 10), steps_for(100, kChain, 10000));
+  const std::uint64_t c100 = steps_for(100, kChain, 10), c200 = steps_for(200, kChain, 10),
+                      c400 = steps_for(400, kChain, 10);
+  ASSERT_GT(c200, c100);
+  const std::uint64_t b = (c200 - c100) / 100;
+  EXPECT_EQ(c200 - c100, b * 100);
+  EXPECT_EQ(c400 - c200, b * 200);
+  EXPECT_LE(b, 2 * (kChain + 1));
+  RecordProperty("steps_per_frame", std::to_string(b));
+  RecordProperty("steps_fixed", std::to_string(c100 - 100 * b));
+}
+
+// ------------------------------------------------------------------ property 5: refusal 2
+
+TEST(StepBake, NotFinite) {
+  // One diagnostic per clip, at its first bad frame: the code, the clip's file and line,
+  // time_start and the frame in the message; no bake written. Each case rebuilt with the fix
+  // (the recurrence bounded) bakes.
+  struct Case {
+    std::string name;
+    std::function<void(Steps&, bool)> make;
+    std::string message;
+    std::int64_t frame;
+  };
+  const std::vector<Case> cases = {
+      {"v * v from 2",
+       [](Steps& f, bool fixed) {
+         const auto x = f.tracker(2);
+         const E sq = f.p(1) * f.p(1);
+         f.value_step(x, f.span(3, 12), fixed ? min(sq, f.c(1e300)) : sq, 0);
+         f.finish(16);
+       },
+       "Tracker.value (the node at scene.py:11): the StepClip at scene.py:200 [3, 15) is not finite at "
+       "frame 13 (step 10 of 12): component 0 is inf; the value before it was 1.3407807929942597e+154.",
+       13},
+      {"a division by a tracker a tween takes through 0",
+       [](Steps& f, bool fixed) {
+         const auto t = f.tracker(), x = f.tracker();
+         f.s.tween(t, P::Value, f.span(0, 20), constant({-1, 0}), constant({1, 0}));
+         const E d = f.read(f.read_index(t));
+         f.value_step(x, f.span(2, 14), f.p(1) + f.p(4) / (fixed ? d + 3.0 : d), 0);
+         f.finish(22);
+       },
+       "Tracker.value (the node at scene.py:12): the StepClip at scene.py:200 [2, 16) is not finite at "
+       "frame 10 (step 8 of 14): component 0 is inf; the value before it was -0.43214285714285716.",
+       10},
+      {"a neighbouring difference that overflows",
+       [](Steps& f, bool fixed) {
+         const auto x = f.tracker(1);
+         const double big = fixed ? 1e307 : 1.5e308;
+         f.value_step(x, f.span(0, 6), select(lt(f.p(1), f.c(0)), f.c(big), f.c(-big)), 0);
+         f.finish(8);
+       },
+       "Tracker.value (the node at scene.py:11): the StepClip at scene.py:200 [0, 6) is not finite at "
+       "frame 2 (step 2 of 6): component 0 is 1.5e+308; the value before it was -1.5e+308, and the change "
+       "between them overflows.",
+       2},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    {
+      Steps f;
+      c.make(f, false);
+      ir::Diagnostics d;
+      EXPECT_FALSE(build_steps(f, d));
+      ASSERT_EQ(d.items().size(), 1u) << messages(d);
+      const ir::Diagnostic& x = d.items()[0];
+      EXPECT_EQ(std::string(x.code->code), "STEP_NOT_FINITE");
+      EXPECT_EQ(x.message, c.message);
+      EXPECT_EQ(x.file, "scene.py");
+      EXPECT_EQ(x.line, 200u);
+      EXPECT_EQ(x.time_start, f.s.frame * c.frame);
+    }
+    Steps f;
+    c.make(f, true);
+    ir::Diagnostics d;
+    EXPECT_TRUE(build_steps(f, d)) << messages(d);
+  }
+}
+
+// ------------------------------------------------------------------ refusals around the stage
+
+TEST(StepBake, ASpringThatReadsASteppedValueIsRefused) {
+  // Refusal 5, at validation, static over every instant: a spring's target that reads a
+  // tracker stepped by a StepClip, or a value that depends on one. (A spring that reads at all
+  // is refused beside it until the spring lift; without the step clip only that one remains.)
+  for (const bool through : {false, true}) {
+    for (const bool stepped : {true, false}) {
+      Steps f;
+      const auto x = f.tracker(), u = f.tracker(), sp = f.tracker();
+      if (stepped) f.value_step(x, f.span(0, 8), f.p(1) + f.p(4), 0);
+      f.value(u, f.read(f.read_index(x)) * 2.0);
+      const auto r = f.read_index(through ? u : x);
+      f.s.spring(sp, P::Value, f.span(0, 8), expr({f.read(r).id, f.c(0).id}), 100, 10);
+      f.finish(10);
+      ir::Diagnostics d;
+      EXPECT_FALSE(build_steps(f, d));
+      const std::string want = through ? "track " + std::to_string(stepped ? 1 : 0) +
+                                             ", clip 0: the Spring on Tracker (node 3)'s value reads Tracker (node 2), "
+                                             "which depends on Tracker (node 1), stepped by a StepClip; springs are "
+                                             "baked before step clips, so the spring cannot read it"
+                                       : "track " + std::to_string(stepped ? 1 : 0) +
+                                             ", clip 0: the Spring on Tracker (node 3)'s value reads Tracker (node 1), "
+                                             "stepped by a StepClip; springs are baked before step clips, so the "
+                                             "spring cannot read it";
+      EXPECT_EQ(messages(d).find(want) != std::string::npos, stepped) << messages(d);
+      EXPECT_TRUE(d.contains("SCHEMA_MEMBER_UNIMPLEMENTED")) << messages(d);
+    }
+  }
+}
+
+TEST(StepBake, ASpringThatStartsFromAStepClipsEndIsRefused) {
+  // Refusal 6, at the track stage: directly, and through a clip that starts from the current
+  // value. With the fix the message names (a set between them) it builds.
+  for (const int how : {0, 1, 2}) {  // directly, through a from_current() tween, fixed by a set
+    Steps f;
+    const auto x = f.tracker(1);
+    f.value_step(x, f.span(0, 6), f.p(1) + f.p(4), 0);
+    std::int64_t at = 6;
+    if (how == 1) {
+      f.s.tween(x, P::Value, f.span(6, 4), from_current(), constant({3, 0}));
+      at = 10;
+    } else if (how == 2) {
+      f.s.tween(x, P::Value, f.span(6, 0), constant({2, 0}), constant({2, 0}));
+    }
+    f.s.spring(x, P::Value, f.span(at, 8), constant({0, 0}), 100, 10);
+    f.finish(20);
+    ir::Diagnostics d;
+    const bool ok = bool(build_steps(f, d));
+    if (how == 2) {
+      EXPECT_TRUE(ok) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    const std::string want =
+        how == 0 ? "BAKE_INPUT_UNAVAILABLE: Tracker.value (the node at scene.py:11): the clip at scene.py:201 "
+                   "[6, 14), a Spring, starts from the end of the clip at scene.py:200 [0, 6), a StepClip; springs "
+                   "are baked before step clips. Set the property between them, or write the motion after the step "
+                   "clip as a step clip.\n"
+                 : "BAKE_INPUT_UNAVAILABLE: Tracker.value (the node at scene.py:11): the clip at scene.py:202 "
+                   "[10, 18), a Spring, starts from the end of the clip at scene.py:200 [0, 6), a StepClip, through "
+                   "the clip at scene.py:201 [6, 10); springs are baked before step clips. Set the property between "
+                   "them, or write the motion after the step clip as a step clip.\n";
+    EXPECT_EQ(messages(d), want);
+  }
+}
+
+TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
+  // Refusal 7: a step whose step reads a Morph (whose bake is made after this stage), and a
+  // step clip on a node that reaches one; named with the chain. With the fix (reading the
+  // morph's source instead) it builds.
+  for (const int how : {0, 1, 2}) {  // reads the morph; on a node that reads it; reads its source
+    Steps f;
+    const auto from = f.s.path(0, unit_square()), to = f.s.path(0, unit_square());
+    const auto iv = f.span(0, 6);
+    S::MorphT m;
+    m.source = from;
+    m.target = to;
+    m.interval = iv;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const auto morph = f.s.add(std::move(k), 0, "Morph");
+    f.s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+    const auto x = f.tracker();
+    const auto r = f.read_index(how == 2 ? from : morph, P::Translation, 0);
+    if (how == 1) f.value(x, f.read(r));  // its start reads the morph
+    const E step = how == 1 ? f.p(1) + f.p(4) : f.p(1) + f.read(r);
+    f.value_step(x, f.span(0, 6), step, 0);
+    f.finish(8);
+    ir::Diagnostics d;
+    const bool ok = bool(build_steps(f, d));
+    if (how == 2) {
+      EXPECT_TRUE(ok) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    const std::string morph_says = "Morph (node 3) draws a Morph (its Path2D source) that is not baked yet: morphs are "
+                                   "baked after this stage\n";
+    EXPECT_EQ(messages(d),
+              how == 0 ? "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on Tracker (node 4).value reads Morph "
+                         "(node 3): " + morph_says
+                       : "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on Tracker (node 4).value: Tracker "
+                         "(node 4) reaches a value not baked yet, through Tracker (node 4) -> Morph (node 3): " +
+                             morph_says);
+  }
+}
+
+// ------------------------------------------------------------------ property 6's fixture
+
+TEST(StepBake, ArithmeticOnlyFixture) {
+  // C1's property 6: the test-fixture package of the cross-host statement (step_bake.h), an
+  // arithmetic-only step over a linearly tweened tracker. Its package hash is what the gate's
+  // cross job compares between hosts; here it is printed, and the build is repeated in the
+  // process and must give the same bytes.
+  auto make = [](Steps& f) {
+    const auto t = f.tracker(), x = f.tracker(0.125);
+    f.s.tween(t, P::Value, f.span(0, 120), constant({0, 0}), constant({7, 0}));
+    const E v = f.p(1), r = f.read(f.read_index(t)), dt = f.p(4);
+    // A damped follower: v + (r - v) dt 6 - v dt dt, with a division and a square root.
+    f.value_step(x, f.span(0, 120), v + (r - v) * dt * 6.0 - v * dt * dt + sqrt(abs(r)) * dt / (1.0 + f.p(0)), 0);
+    f.finish(120);
+  };
+  Steps a, b;
+  make(a);
+  make(b);
+  ir::Diagnostics d;
+  auto x = build_steps(a, d), y = build_steps(b, d);
+  ASSERT_TRUE(x && y) << messages(d);
+  EXPECT_EQ(x->file, y->file);
+  auto built = built_of(std::move(*x));
+  ASSERT_TRUE(built);
+  std::printf("step-clip cross-host fixture: package %s\n", built->container->package_hash.hex().c_str());
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
