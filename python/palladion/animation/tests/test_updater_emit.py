@@ -232,14 +232,30 @@ def test_a_group_member_through_the_seam(emitting):
 
 
 def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, steps, pld_ir, tmp_path):
+    """The golden's "incremental write through the captured name under Indicate": the
+    interpolation overwrites what the updater writes of the suspended object, so it holds
+    through the play and resumes from where it stood."""
     d = dot("d")
-    s, _ = _fading(d, lambda m, dt: d.shift(C.RIGHT * 4 * dt))
+    d.add_updater(lambda m, dt: d.shift(C.RIGHT * 4 * dt))
+    s = scene(d, timeline=Sequential(Wait(0.5), Indicate(d), Wait(0.5)))
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, d.node)) == 2
     assert all(x(ev, "d", k) == pytest.approx(2.0, abs=1e-12) for k in range(5, 16))
+    assert x(ev, "d", 20) == pytest.approx(4.0, abs=1e-12)
+
+
+def test_a_captured_write_under_fadeout_ends_with_the_object(suspending, steps):
+    """FadeOut takes its object off the scene at its end, and Manim updates only what is on
+    the scene: the frozen clip does not resume."""
+    d = dot("d")
+    s, _ = _fading(d, lambda m, dt: d.shift(C.RIGHT * 4 * dt))
+    s.to_wire()
+    assert len(on(steps, d.node)) == 1
 
 
 def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp_path):
+    """It lands each frame through the carrier's play, and stops with the carrier, which
+    FadeOut takes off the scene."""
     e, lab, inc = dot("e"), dot("lab", (0.0, 1.0, 0.0)), dot("inc", (0.0, -1.0, 0.0))
 
     def upd(m, dt):
@@ -250,7 +266,7 @@ def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, inc.node)) == 1
     for k in range(0, 21):
-        assert x(ev, "inc", k) == pytest.approx(0.4 * k, abs=1e-12)
+        assert x(ev, "inc", k) == pytest.approx(0.4 * min(k, 15), abs=1e-12)
 
 
 # -- the three refusals, each with its remedy applied as worded ---------------------------
