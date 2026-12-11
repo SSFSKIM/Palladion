@@ -425,15 +425,15 @@ def causes(bounds: list, holders: list) -> list:
     return sorted(out)
 
 
-def reading(case: dict, build=None) -> dict | None:
+def reading(case: dict, build=None, arm=None) -> dict | None:
     """The ratchet's entry for a case, None where it matches at every boundary:
     `{"refused": type}` (the SDK refuses it), `{"rejected": True}` (`build(wire)`, given,
     returns False: the engine rejects the wire), `{"unsolved": True}` (`solve` does not lay
     it out), else the boundaries that differ, `presence` and `order` counted apart, and
-    their `causes`."""
+    their `causes`. `arm`: the presence that draws the case (`arms.py`; None, the default)."""
     try:
         scene = scene_of(case)
-        wire = scene.to_wire()
+        wire = scene._to_wire(arm)
     except Exception as e:  # noqa: BLE001 (a refusal of any kind is the case's reading)
         return {"refused": type(e).__name__}
     if build is not None and not build(wire):
