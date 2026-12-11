@@ -204,10 +204,11 @@ def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
 
 
 def _declare_live(compiler, item, node, prop) -> None:
-    """Tells the compile that the updater writes `node`'s `prop` through its argument while
-    live copies of `item` play: its own change there does not show (V3's proposed
-    `Compiler.live(node, prop, item)`). Without that read the clash shows only once the
-    animations' clips are written (`_live_rule`)."""
+    """Tells the compile that the updater sets `node`'s `prop` outright through its argument
+    while live copies of `item` play: its own change there does not show (V3's
+    `Compiler.live(node, prop, item)`). Declared for an absolute write only: Manim adds an
+    increment to the play's change, which is refused (`_check_writers`). Without that read
+    the clash shows only once the animations' clips are written (`_live_rule`)."""
     read = getattr(compiler, "live", None)
     if read is not None:
         read(node, prop, item)
@@ -1478,7 +1479,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         splits = list(frozen) + (live if w.path == "captured" and mine else [])
         across = [it for it, _ in sus if not any(it is g for g, _ in splits)] if mine else []
         _declare_stepped(compiler, w.node, w.prop, across, upd)
-        if mine and w.path == "argument":
+        if mine and w.path == "argument" and not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in live:
                 _declare_live(compiler, it, w.node, w.prop)
         out.append(_Planned(w, h, s0, s1, rank, fns, splits, live, mine))

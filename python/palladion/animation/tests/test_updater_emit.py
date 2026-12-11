@@ -446,6 +446,25 @@ def test_an_updater_on_a_replaced_source_after_its_play_is_refused_and_the_remed
     scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
 
 
+def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspending, monkeypatch):
+    """V3's `Compiler.live(node, prop, item)` drops the play's own clip of the property: an
+    absolute write through the argument overrides it in Manim, an increment adds to it
+    (refused, not declared)."""
+    from palladion.timeline import compile as K
+
+    told = []
+    monkeypatch.setattr(K.Compiler, "live", lambda self, node, prop, item: told.append((node, prop, item)),
+                        raising=False)
+    d = dot("d")
+    s, a = _fading(d)
+    s.to_wire()
+    assert told == []
+    e = dot("e")
+    s, a = _fading(e, lambda m: m.set_x(1.0))
+    s.to_wire()
+    assert told == [(e.node, "translation", a)]
+
+
 @pending("live", "the animation's own change of what the updater sets through its argument does not show (AD7)")
 def test_an_absolute_writer_under_an_animation_of_that_property(suspending):
     tr = ValueTracker(0.0)
