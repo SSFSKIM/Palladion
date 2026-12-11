@@ -69,7 +69,7 @@ __all__ = [
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
     "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
     "mod", "floor_divide", "SampledTable",
-    "sampled", "sampled_function_bytes",
+    "sampled", "held", "sampled_function_bytes",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -539,6 +539,37 @@ def sampled(table: SampledTable, x, component: int = 0) -> Expr:
     if not 0 <= c < table.dims:
         raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
     return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
+
+
+# The held read's bias, in cells: an argument at a sample may arrive a few ulps low (a
+# frame's instant, Flicks to seconds), far below this at any frame count a scene reaches
+# (2^18 frames at 60 fps are 2^-34 of a cell), and far below a shutter step (1/8 of a
+# cell at 8 steps).
+_HELD_BIAS = 2.0 ** -20
+
+
+def held(table: SampledTable, x, component: int = 0, *, integer: bool) -> Expr:
+    """Component `component` of `table` at the last sample at or before `x` on the
+    table's own grid, never a value between two samples (C3 AD13): the read for a
+    discrete property (Visible, a Glyph's Choice) whose value is baked on a grid, so a
+    shutter step inside a frame takes the frame's sample. `x` is snapped down to the grid
+    with a bias of 2^-20 of a cell (an argument a few ulps below a sample lands on it),
+    then the table is read there; before the domain it is the first sample, after it the
+    last, NaN at a NaN `x`. The table's linear read at a sample's own argument can be an
+    ulp from the sample, so `integer=True`, for a target whose values are integers (a
+    Choice; a Visible baked as 0 and 1), rounds it to the sample itself; the caller says
+    which, since an ulp off 0 shows a hidden node.
+
+    Composed of existing operations (Sub, Div, Add, Floor, Mul, Sampled): the snap reads
+    the table's domain and count, constants, so the read keeps `x`'s binding time, and its
+    Floor marks it as one that may jump. Evaluated on the CPU only, as `sampled` is."""
+    if not isinstance(table, SampledTable):
+        raise TypeError(f"held() reads a SampledTable, not {type(table).__name__}")
+    lo = table.domain_min
+    cell = (table.domain_max - lo) / (table.values.shape[0] - 1)
+    k = floor((_f64(x) - lo) / cell + _HELD_BIAS)
+    v = sampled(table, lo + k * cell, component)
+    return floor(v + 0.5) if integer else v
 
 
 def runtime_input(slot: int, owner: object = None) -> Expr:
