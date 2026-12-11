@@ -170,7 +170,7 @@ Per the Frontier rule, this root divides one level into five phases. `P1` is at 
 - **Contracts:** establishes and freezes `X1`–`X6` at Phase 1 close.
 - **Design inheritance:** `I1`–`I6`, all binding clauses.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (decomposed in the Phase 1 composite). On 2026-12-11 the owner approved the below-package design (`docs/doperpowers/specs/2026-12-11-below-package-design.md`): Phase 1's unbuilt children are built on its foundation, which enters the Phase 1 composite as a child of its own.
+- **Status:** `in-flight` (decomposed in the Phase 1 composite). On 2026-12-11 the owner approved the below-package design (`docs/doperpowers/specs/2026-12-11-below-package-design.md`): Phase 1's unbuilt children are built on its foundation, which enters the Phase 1 composite as a child of its own, `C12`, whose cut the owner approved the same day.
 
 ### P2: Phase 2 — Cinematic 3D, Full Audio and Generative Post — `decomposing`
 

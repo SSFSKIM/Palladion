@@ -25,7 +25,7 @@ This ledger coordinates; what is on trunk is the contract. It records every shar
 
 ## Entries
 
-Rows and sentences marked for `C12` come from its cut (2026-12-11, the below-package design at 07102fdd2) and wait for the owner's approval of that cut.
+Rows and sentences marked for `C12` come from its cut (the below-package design, revised at c9df13096), which the owner approved on 2026-12-11; each stays `proposed` until the child that lands it is on trunk.
 
 | Name | Kind | Owner | Consumers | Lands in | Status |
 |---|---|---|---|---|---|
@@ -118,7 +118,7 @@ Rows and sentences marked for `C12` come from its cut (2026-12-11, the below-pac
 
 ## Shared files and landing order
 
-Rows and sentences marked for `C12` are proposed with its cut and wait for the owner's approval of it.
+Rows and sentences marked for `C12` come with its cut, approved by the owner on 2026-12-11.
 
 | File or directory | Owner | Order |
 |---|---|---|
