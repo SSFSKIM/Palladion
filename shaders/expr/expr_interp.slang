@@ -377,11 +377,13 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     }
 
     // The seam's decision (abi.h): one thread for each pair decides it, the threads i < gridV the u pairs (row i) and
-    // the next gridU the v pairs (column i - gridV), so the deciding threads are contiguous and every lane of their
-    // SIMD groups decides (any thread may: positions and flags are read only in this pass). A SIMD group's deciding
-    // threads combine their bits (ballots: the subgroup operations the device manifest requires) and its first one
-    // raises them in the step's seam word with an atomic OR, whose returned value is discarded: one write to the word
-    // per SIMD group, not per pair, since writes to one address are serialised.
+    // the next gridU the v pairs (column i - gridV), so the deciding threads are contiguous (any thread may decide:
+    // positions and flags are read only in this pass). Writes to one address are serialised, so not every decider
+    // writes: for each bit, the lowest lane holding it among the lanes of that bit's own wave operation raises it in
+    // the step's seam word with an atomic OR, whose returned value is discarded. A wave operation counts its active
+    // lanes only, so a SIMD group only partly made of deciding threads combines those alone; and each bit is decided by
+    // one operation with no separate election, so however a target splits the lanes, each set raises its own bits and
+    // none is lost. At most four ORs a group, usually one or two.
     uint sw = gExpr.job[kJobOutS];
     if (sw != kNoRegion && grid && surface && gv > 1u && i < gv + gu) {
         uint bits = 0u;
@@ -390,12 +392,17 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         } else {
             if (gv >= 3u) bits = seamPair(a, f, gu, gv, false, i - gv);
         }
-        uint group = 0u;
+        uint raise = 0u, lane = WaveGetLaneIndex();
         for (uint b = 0u; b < 4u; ++b) {
-            uint4 m = WaveActiveBallot((bits & (1u << b)) != 0u);
-            if ((m.x | m.y | m.z | m.w) != 0u) group |= 1u << b;
+            bool has = (bits & (1u << b)) != 0u;
+            uint4 m = WaveActiveBallot(has);  // the lanes of this operation that hold bit b
+            uint lowest = m.x != 0u ? firstbitlow(m.x)
+                        : m.y != 0u ? 32u + firstbitlow(m.y)
+                        : m.z != 0u ? 64u + firstbitlow(m.z)
+                                    : 96u + firstbitlow(m.w);
+            if (has && lane == lowest) raise |= 1u << b;
         }
-        if (WaveIsFirstLane() && group != 0u) InterlockedOr(gExpr.outw[sw + step], group);
+        if (raise != 0u) InterlockedOr(gExpr.outw[sw + step], raise);
     }
 
     // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.

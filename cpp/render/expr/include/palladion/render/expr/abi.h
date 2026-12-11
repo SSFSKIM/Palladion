@@ -77,8 +77,9 @@
 // where the pair does not coincide, kSeamExtentU or V where an edge beside it has length)
 // reach it by atomic ORs, the deciding threads of a SIMD group combining theirs first; and
 // in the flags pass one thread for each last-column and each last-row sample reads it and,
-// where that sample's range closes, writes the sample's position from its source's. The
-// bound, for each coordinate k:
+// where that sample's range closes, writes the sample's position from its source's (the
+// corner's writer is the last column's thread where u closes, the last row's where v alone
+// does). The bound, for each coordinate k:
 //   |a_k - b_k| <= 2^-14 (n - 1) c + 2^-18 max(|a_k|, |b_k|),
 // n the samples along the range and c the longest grid edge (its largest coordinate
 // difference) along it at either end in
