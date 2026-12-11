@@ -19,6 +19,7 @@ exactly where Manim's members of it are not what was authored.
 
 from __future__ import annotations
 
+import collections
 import json
 import runpy
 import sys
@@ -1124,7 +1125,14 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
                for x in errs), built.stderr
 
 
-@pytest.mark.parametrize("name, entry", [("own0687", "x3"), ("gen0538", "g2")])
+# an alignment met in its play, or a matching, records the families it may change (`scenelist._guard`): each
+# scene now stops at a step through one before its foreground remedy (`BLOCKED`)
+_PADDING_FIRST = pytest.mark.xfail(strict=True, raises=AssertionError,
+                                   reason="the remedied scene stops at the padding guard (BLOCKED)")
+
+
+@pytest.mark.parametrize("name, entry", [pytest.param("own0687", "x3", marks=_PADDING_FIRST),
+                                         pytest.param("gen0538", "g2", marks=_PADDING_FIRST)])
 def test_a_foreground_remedy_draws_as_manim_does_in_any_order(name, entry, tmp_path):
     """The remedied scene (the entry taken out of the foreground, and the order remedies it
     then meets) in the pinned Manim (`remedied_*`): taking the entry out leaves it on
@@ -2539,7 +2547,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
     order: the play's items in a Sequential, the one the property has first leading; the
     foreground entries out; Manim's structure named in the call): the script's names, the
     refusals met, and another refusal a remedied scene met (a limit of the SDK elsewhere
-    that the picture Manim draws reaches), else None."""
+    that the picture Manim draws reaches, or a step the model does not port), else None."""
     import linecache
 
     met = []
@@ -2567,6 +2575,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         assert err.site[0] == str(path) and err.item is not None, f"{name}: {err}"
         label = at_line[err.site[1]]
         _no_source(str(err), *(k for k, v in ns.items() if not isinstance(v, type) and hasattr(v, "_submobjects")))
+        if isinstance(err, O.ModelStopped) and err.kind == "unported":
+            return ns, met, err  # a step the model does not port (a named limit: `BLOCKED`)
         if isinstance(err, O.ModelStopped):
             assert err.kind in ("neighbour", "foreground"), f"{name}: {err}"
             if err.kind == "foreground":  # every entry the property names, taken out
@@ -2698,11 +2708,17 @@ def _compiled_states(case, tmp_path, fps: int = 30):
 def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
     """`lagged.json`: a `LaggedStart` with its lag ratio set and members of unequal length,
     one of which brings an owner on, then a replacement that writes into that owner. The
-    compile's model leaves the pinned Manim's lists after every play (`_compiled_as_in_manim`;
-    Manim's edits are made at the group's set-up and clean-up, so lengths move none)."""
-    plays = sum(_compiled_as_in_manim(case, tmp_path) for case in LAGGED["cases"])
+    model leaves the pinned Manim's lists after every play (unguarded, in the replay; Manim's
+    edits are made at the group's set-up and clean-up, so lengths move none), and the
+    compile's, guards on, stops (an alignment beside another animation of its family,
+    `scenelist._guard`) or leaves them."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    plays = sum(Replay(case).run() for case in LAGGED["cases"])
+    compiled = collections.Counter(_stops_or_matches(case, _compiled_states(case, tmp_path)) for case in LAGGED["cases"])
     wrote = sum(case["after"][-1]["members"]["g"] != ["p", "r"] for case in LAGGED["cases"])
     assert len(LAGGED["cases"]) >= 100 and plays >= 300 and wrote == len(LAGGED["cases"]), (plays, wrote)
+    assert compiled["matched"] >= 70 and set(compiled) <= {"matched", "stopped"}, compiled
 
 
 def test_a_transform_whose_padding_reaches_only_copies_leaves_manims_lists(tmp_path):
@@ -2846,13 +2862,15 @@ def _strip(members: list) -> list:
     return [x for x in members if x != "?"]
 
 
-def _stops_or_matches(case, states) -> str:
+def _stops_or_matches(case, states, refused: bool = False) -> str:
     """The guards' property on one case (`guarded.json`): with the guards on, at every play
     the model has stopped (`Unported`), or its lists and members are the record's, a member
     list's faded copies (Manim's "?") left out; and a play in which Manim edits a member
     list that holds a copy (or held one at the play's start), or puts a copy on a scene
     list, is one the model stopped at or before. Where Manim raises, the model raises or
-    stops. Returns "matched", "stopped" or "raised"."""
+    stops. Returns "matched", "stopped" or "raised"; with `refused`, "refused" where the
+    model refuses (`Unmodelled`) at a step it does not port without what the compile does
+    not know (a `TransformMatchingShapes`' keys)."""
     authored = {n: list(m) for n, _, m in case.get("parents", ())} | {n: list(m) for n, m in case["groups"]}
     before = dict(authored)
     states = iter(states)
@@ -2861,6 +2879,8 @@ def _stops_or_matches(case, states) -> str:
             got = next(states)
         except SL.Unmodelled as e:  # the run's stop carries the guard's `Unported`
             if not isinstance(e, SL.Unported) and getattr(e, "unported", None) is None:
+                if refused:
+                    return "refused"
                 raise
             return "stopped"
         except SL.ManimRaises:
@@ -2897,7 +2917,9 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
         got = _stops_or_matches(case, Replay(case).states(guard=True))
         outcomes.setdefault(got, []).append(case["name"])
         if _writable(case) and _plays_as_in_manim(case):
-            assert _stops_or_matches(case, _compiled_states(case, tmp_path, fps=60)) == got, case["name"]
+            out = _stops_or_matches(case, _compiled_states(case, tmp_path, fps=60), refused=True)
+            matching = any(a["a"] == "TransformMatchingShapes" for s, arg in case["steps"] if s == "play" for a in arg)
+            assert out == got or (out == "refused" and matching and got != "raised"), (case["name"], out, got)
             compiled += 1
     stopped = set(outcomes.get("stopped", ()))
     assert {"read_unwrite_replace", "read_unwrite_split", "read_nested_padding", "read_pieces_padding",
@@ -3171,9 +3193,36 @@ def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_m
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
 # refusal's words: every other remedy builds as worded.
+_MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
     "own0081": "whose node opacities differ when it starts, or are not proved equal",
+    # an alignment met in its play by another animation of either side's family, or a matching, records
+    # those families (`scenelist._guard`), and a later step through one stops the model
+    "gen0158": _MET,
+    "gen0372": _MET,
+    "gen0467": _MET,
+    "gen0501": _MET,
+    "gen0538": _MET,
+    "own0035": _MET,
+    "own0063": _MET,
+    "own0108": _MET,
+    "own0173": _MET,
+    "own0223": _MET,
+    "own0290": _MET,
+    "own0330": _MET,
+    "own0446": _MET,
+    "own0453": _MET,
+    "own0457": _MET,
+    "own0609": _MET,
+    "own0644": _MET,
+    "own0687": _MET,
+    "own0780": _MET,
+    "own0813": _MET,
+    "own0827": _MET,
+    "own0844": _MET,
+    "own0868": _MET,
+    "own0893": _MET,
 }
 
 
