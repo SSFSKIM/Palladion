@@ -214,7 +214,9 @@ def test_removing_a_listed_groups_member_compiles_to_manims_lists(monkeypatch):
     monkeypatch.setattr(Remove, "_plan", asking)
     _scene(g, timeline=root).to_wire()
     stops = {name: str(x.stop) for name, x in got.items() if x.stop is not None}
-    if stops:
+    if stops:  # only the stop this test waits on; any other stop fails it
+        assert all("Remove is not a class the model plays" in s for s in stops.values()), \
+            f"the scene-list model stops for another cause: {stops}"
         raise _ModelStops(stops)
     kids = [played(k) for k in root.items]
     assert {name for name, x in got.items() if _on_during(x, kids, 0)} == {"g", "a", "b"}
