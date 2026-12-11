@@ -138,7 +138,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> b
     auto block = std::make_shared<std::vector<Draw2>>();
     detail::EvaluatedScene* scenes[1] = {&o.resident};
     const std::int64_t times[1] = {o.resident_time};
-    detail::Writer w(o, scenes, times);
+    detail::Writer w(o, scenes, times, false);
     for (std::uint32_t i = 0; i < count; ++i) {
       if (!o.record_resident[i]) continue;
       Impl::NodeRecords& r = o.node_records[i];
@@ -163,7 +163,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> b
   if (overlay_resident) {
     detail::EvaluatedScene* scenes[1] = {&o.resident};
     const std::int64_t times[1] = {o.resident_time};
-    detail::Writer w(o, scenes, times);
+    detail::Writer w(o, scenes, times, false);
     o.resident_overlay = w.overlay_step(o.resident);
     for (const auto& [node, time] : w.unresolved()) o.resident_overlay_unresolved.push_back(node);
   }

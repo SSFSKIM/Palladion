@@ -21,7 +21,10 @@ class Writer {
  public:
   /// `scenes`: the frame's evaluated shutter steps (one when the frame holds), each written
   /// into only by Impl::relative's framed products; `times`: every shutter step's instant.
-  Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times);
+  /// `published`: the opened scene is shared, so its resident scene, which a worker of a package
+  /// where nothing varies passes as its one scene, is never written (D6): a write would abort.
+  Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times,
+         bool published);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
   /// resolved. `pin` is held by the description (the opened scene).
@@ -51,6 +54,9 @@ class Writer {
   void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, EvaluatedScene* scene);
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
              std::vector<Draw2>& out, EvaluatedScene* scene);
+  /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
+  /// the writer's one write into a scene.
+  const eval::Mat4& to_view_group(EvaluatedScene& sc, std::uint32_t i);
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
   std::optional<Card> card(std::uint32_t root);
@@ -61,6 +67,7 @@ class Writer {
   const EvalImpl& e_;
   std::span<EvaluatedScene* const> scenes_;
   std::span<const std::int64_t> times_;
+  bool published_ = false;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;

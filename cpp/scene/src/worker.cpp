@@ -100,8 +100,8 @@ struct Worker::State {
   /// moved from its previous instant by the steps that can vary between the two.
   EvaluatedScene& advance(std::size_t k, std::int64_t t) {
     // Nothing can vary: every record and the whole overlay were made at open, so nothing writes
-    // into the scene (the framed products are written only for a node that can vary) and the
-    // resident scene serves every frame uncopied.
+    // into the scene (the framed products are written only for a node that can vary; the writer
+    // aborts on a write to the shared resident scene) and it serves every frame uncopied.
     if (o.varies->ever().empty()) return const_cast<EvaluatedScene&>(o.resident);
     if (scenes.size() <= k) scenes.resize(k + 1);
     std::unique_ptr<EvaluatedScene>& sc = scenes[k];
@@ -182,7 +182,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
                      std::to_string(times[k]) + " Flicks: " + d);
-    detail::Writer w(o, scenes, times);
+    detail::Writer w(o, scenes, times, true);
     auto d = w.run(s.scene);
     s.counts.records_made += w.records_made();
     for (const auto& [node, time] : w.unresolved())

@@ -72,7 +72,7 @@ TEST(SceneCorpus, AGlyphThatChooses) {
   S::GlyphT g;
   g.source_start = 0;
   g.source_end = 1;
-  g.alternates = {S::GlyphAlt(1, 2, 0, 0), S::GlyphAlt(2, 3, 0, 0)};
+  g.alternates = {S::GlyphAlt(1, 2, 0, 0xFFFFFFFFu), S::GlyphAlt(2, 3, 0, 0xFFFFFFFFu)};  // the item unbound: the build binds it
   S::NodeKindUnion gu;
   gu.Set(std::move(g));
   const auto glyph = s.add(std::move(gu), h.node, "Glyph");

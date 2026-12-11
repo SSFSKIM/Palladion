@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -92,8 +94,9 @@ float miter_of(const eval::NodePrep& p) {
 
 }  // namespace
 
-Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times)
-    : o_(o), e_(*o.e), scenes_(scenes), times_(times) {
+Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times,
+               bool published)
+    : o_(o), e_(*o.e), scenes_(scenes), times_(times), published_(published) {
   if (e_.camera >= 0) {
     const eval::Mat4& cam = node(*scenes_[0], std::uint32_t(e_.camera)).world;
     origin_ = {cam[12], cam[13], cam[14]};
@@ -130,9 +133,9 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
   return r;
 }
 
-std::vector<Mat4> Writer::per_step(std::uint32_t node) const {
+std::vector<Mat4> Writer::per_step(std::uint32_t i) const {
   std::vector<Mat4> out;
-  for (const EvaluatedScene* sc : scenes_) out.push_back(mat4f(relative(node(*sc, node).world)));
+  for (const EvaluatedScene* sc : scenes_) out.push_back(mat4f(relative(node(*sc, i).world)));
   collapse(out);
   return out;
 }
@@ -199,7 +202,7 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
   const eval::Mat4& world = n.world;
   const std::array<double, 2> q0 = anchor(world);
   std::optional<std::array<double, 6>> to_scene;
-  if (prep(i).in_view) to_scene = eval::affine2(e_.relative(*scene, i, e_.view_group, eval::Activation{}));
+  if (prep(i).in_view) to_scene = eval::affine2(to_view_group(*scene, i));
   for (const eval::LatticeDraw& ld : eval::lattice_draws(*prep(i).lattice, world, z, e_.frame_size)) {
     const double w = width * ld.weight, a = alpha * ld.weight;
     if (!eval::stroke_shows(w, a)) continue;
@@ -245,7 +248,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // Under the view group, by structure: the locals below it composed in double as the world
   // transform composes them (relative), narrowed once; the identity included.
   std::optional<Affine2> to_scene;
-  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(e_.relative(*scene, i, e_.view_group, eval::Activation{})));
+  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(to_view_group(*scene, i)));
   auto make = [&](P color, float alpha) {
     Draw2 d;
     d.entity = prep(i).entity;
@@ -273,6 +276,14 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
     out.push_back(std::move(d));
     ++records_made_;
   }
+}
+
+const eval::Mat4& Writer::to_view_group(EvaluatedScene& sc, std::uint32_t i) {
+  if (published_ && &sc == &o_.resident) {
+    std::fprintf(stderr, "palladion: N1 wrote into the shared resident scene (node %u)\n", i);
+    std::abort();
+  }
+  return e_.relative(sc, i, e_.view_group, eval::Activation{});
 }
 
 void Writer::overlay_draws(EvaluatedScene& sc, std::uint32_t i, std::vector<Draw2>& out) {
