@@ -15,14 +15,14 @@ using P = schema::PropertyId;
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
-// draws its own item, choice 0 (C3 AD9).
+// draws its own item, choice 0 (C3 AD9). Visible and Choice are discrete (C3 AD13).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
     {P::Angle, "angle", 1, {0}},
     {P::Scale, "scale", 3, {1, 1, 1}},
     {P::Opacity, "opacity", 1, {1}},
-    {P::Visible, "visible", 1, {1}},
+    {P::Visible, "visible", 1, {1}, true},
     {P::ZIndex, "z_index", 1, {0}},
     {P::FillColor, "fill_color", 3, {1, 1, 1}},
     {P::FillOpacity, "fill_opacity", 1, {0}},
@@ -47,7 +47,7 @@ constexpr PropertyInfo kRows[] = {
     {P::DashOffset, "dash_offset", 1, {0}},
     {P::MorphProgress, "morph_progress", 1, {0}},
     {P::Geometry, "geometry", 0, {}},
-    {P::Choice, "choice", 1, {0}},
+    {P::Choice, "choice", 1, {0}, true},
 };
 
 constexpr bool in_order() {

@@ -429,7 +429,7 @@ int main(int argc, char** argv) {
   if (cmd == "ops" && argc == 2) return ops();
   if (cmd == "properties" && argc == 2) {
     // The property table evaluation uses: one JSON line per PropertyId, the unset
-    // value's components exactly (%.17g round-trips a double).
+    // value's components exactly (%.17g round-trips a double), and whether it is discrete.
     for (const ev::PropertyInfo& p : ev::properties()) {
       std::string unset;
       for (std::uint32_t k = 0; k < p.components; ++k) {
@@ -437,8 +437,9 @@ int main(int argc, char** argv) {
         std::snprintf(buf, sizeof buf, "%s%.17g", k ? "," : "", p.unset[k]);
         unset += buf;
       }
-      std::printf("{\"id\":%d,\"name\":\"%.*s\",\"components\":%u,\"unset\":[%s]}\n", int(p.id),
-                  int(p.name.size()), p.name.data(), p.components, unset.c_str());
+      std::printf("{\"id\":%d,\"name\":\"%.*s\",\"components\":%u,\"unset\":[%s],\"discrete\":%s}\n",
+                  int(p.id), int(p.name.size()), p.name.data(), p.components, unset.c_str(),
+                  p.discrete ? "true" : "false");
     }
     return 0;
   }

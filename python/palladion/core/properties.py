@@ -1,6 +1,6 @@
 """The animatable properties' unset values: what a property holds where its node
-sets none, the same table as the evaluator's (cpp/eval properties.cpp; a test
-compares the two through `pld-ir properties`)."""
+sets none, and which are discrete, the same table as the evaluator's (cpp/eval
+properties.cpp; a test compares the two through `pld-ir properties`)."""
 
 from __future__ import annotations
 
@@ -48,3 +48,7 @@ UNSET: dict[int, tuple[float, ...]] = {
     P.Geometry: (),
     P.Choice: (0.0,),
 }
+
+# The discrete properties (C3 AD13): a step clip's samples of them are held for the
+# whole frame, never interpolated.
+DISCRETE: frozenset[int] = frozenset({P.Visible, P.Choice})
