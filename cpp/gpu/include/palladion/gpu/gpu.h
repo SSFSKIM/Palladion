@@ -385,7 +385,11 @@ struct ShaderEntry {
     std::string name;
     EntryStage stage = EntryStage::Compute;
     uint32_t threads[3] = {1, 1, 1};  // compute: its threads per group
-    uint32_t pushIndex = 0;           // Metal: the buffer index of its pushed block
+    uint32_t pushIndex = 0;           // Metal: the buffer index of the pushed block it reads
+    // Metal: bit i set when its function takes buffer i, each a pushed block of the module (Slang's Metal text gives an
+    // entry function every pushed block of its module, at the block's place in declaration order). The backend binds
+    // the pushed block's bytes at each, so the block the entry reads is bound whichever it is. Zero: pushIndex alone.
+    uint32_t pushMask = 0;
 };
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
