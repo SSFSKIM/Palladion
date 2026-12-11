@@ -74,7 +74,9 @@ class Replay:
             anim = SL.Wait(label=label, **kw)
             self._name(label, anim.mobject)
             return anim
-        if kind in ("FadeIn", "FadeOut"):
+        if kind == "animate":  # Manim's `_MethodAnimation` (a MoveToTarget): the base Animation's list effects
+            return SL.Animation(self.objs[a["m"]], label=label, **kw)
+        if kind in ("FadeIn", "FadeOut", "Add"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             anim = getattr(SL, kind)(*(self.objs[x] for x in ms), label=label, **kw)
             if len(ms) > 1:

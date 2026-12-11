@@ -44,6 +44,7 @@ from palladion.timeline import scenelist as SL
 from palladion.timeline.compile import Compiler
 from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENERATED
 
+ROWS = json.loads((Path(__file__).parent / "scenelist_gen" / "rows.json").read_text())
 MANIM = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())
 LAGGED = json.loads((Path(__file__).parent / "scenelist_gen" / "lagged.json").read_text())
 PADDING = json.loads((Path(__file__).parent / "scenelist_gen" / "padding.json").read_text())
@@ -2514,9 +2515,12 @@ class Script:
             call = f"ChangeSpeed({held}, {{{', '.join(f'{float(k)}: {v}' for k, v in a['speedinfo'].items())}}})"
         elif kind == "Wait":
             call = f"Wait({a.get('run_time', 1)})"
-        elif kind in ("FadeIn", "FadeOut", "Indicate", "ShowSubmobjectsOneByOne"):
+        elif kind in ("FadeIn", "FadeOut", "Indicate", "ShowSubmobjectsOneByOne", "Add"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             call = f"{kind}({', '.join(ms)}{timing})"
+        elif kind == "animate":  # its timing given to `.animate(...)`, then its methods (vectors as lists)
+            chain = "".join(f".{m}({', '.join(repr(x) for x in args)})" for m, args in a["methods"])
+            call = f"{a['m']}.animate{f'({timing[2:]})' if timing else ''}{chain}"
         elif kind in ("Write", "Unwrite"):
             call = f"{kind}({a['m']}{''.join(f', {k}={a[k]}' for k in ('reverse', 'remover') if k in a)}{timing})"
         else:
@@ -2560,7 +2564,7 @@ def _sdk_length(a) -> float:
 
         return _segments({float(k): v for k, v in a["speedinfo"].items()})[1] * _sdk_length(a["anims"][0])
     if kind not in ("AnimationGroup", "LaggedStart", "Succession"):
-        return float(a.get("run_time", 1.0))
+        return float(a.get("run_time", 0.0 if kind == "Add" else 1.0))
     lag = a.get("lag_ratio", {"AnimationGroup": 0.0, "LaggedStart": 0.05, "Succession": 1.0}[kind])
     end, start = 0.0, 0.0
     for x in a["anims"]:
@@ -2923,6 +2927,30 @@ def test_the_ported_kinds_leave_manims_lists_in_the_replay_and_the_compile(tmp_p
                      "key_map", "AnimationGroup", "LaggedStart", "Succession"}, kinds
     assert min(writes[o] for o in "ghk") >= 20, writes  # each owner first on the list in some races
     assert len(PORTED["cases"]) >= 220 and plays >= 650 and compiled >= 500, (plays, compiled)
+
+
+def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path):
+    """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`) and
+    `Add` where their list effects show: on an object not yet on the scene, a group's
+    member listed or not, an object already on, several at once, beside another animation
+    in one play, inside an `AnimationGroup`, a `LaggedStart` and a `Succession`, each
+    followed by a replacement that reads where the play left its subject. The model, guards
+    on and off, leaves the pinned Manim's lists and members at every play's start and after
+    every play in the replay of each, and guards on in the compile of each (the SDK writes
+    every one as one play per Manim play)."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    plays = compiled = 0
+    kinds: set = set()
+    for case in ROWS["cases"]:
+        plays += Replay(case).run(guard=True)
+        Replay(case).run()
+        assert _writable(case) and _plays_as_in_manim(case), case["name"]
+        compiled += _compiled_as_in_manim(case, tmp_path)
+        kinds |= _kinds(case)
+    assert kinds >= {"animate", "Add", "AnimationGroup", "LaggedStart", "Succession", "FadeOut",
+                     "ReplacementTransform"}, kinds
+    assert len(ROWS["cases"]) >= 28 and compiled == plays >= 86, (plays, compiled)
 
 
 def _from_record(case, tmp_path, fps: int = 60):
