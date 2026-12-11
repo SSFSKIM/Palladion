@@ -36,7 +36,8 @@ presence's tree logic, `presence.py`, as before the model ran):
   presence's tree logic takes them;
 - an owner whose members the author edited where Manim's replace had kept them
   (`_ManimLists.unfollowed`);
-- a timeline longer than `FRAME_LIMIT` frames (an implementation limit).
+- plays holding a group that run longer than `FRAME_LIMIT` frames in all (an
+  implementation limit).
 
 Nothing here changes the scene, its handles or the compile: on the default path the
 verdicts are computed and not read (stage A).
@@ -52,8 +53,9 @@ DECLARATIONS = ("introduces", "introduces_at_end", "removes", "replaces", "place
 
 
 # An implementation limit, not part of the rule: the model plays Manim's frame loop over every
-# frame of every play (`scenelist._frame_activations`), so a longer timeline (here an hour at
-# 60 fps) is a stop, drawn by the tree, rather than a compile that pays for every frame.
+# frame of every play that holds a group (`scenelist._frame_activations`), so such plays longer
+# than this in all (an hour at 60 fps) are a stop, drawn by the tree, rather than a compile that
+# pays for every frame.
 FRAME_LIMIT = 216_000
 
 
@@ -134,7 +136,13 @@ def _verdicts(compiler) -> Verdicts:
         _name(out, out.initial)
         return out
     fps = float(scene.frame_rate)
-    frames = sum(p.run_time for p in _plays(plays)) * fps
+    looped = []
+    for p in _plays(plays):
+        if any(isinstance(a, (SL.AnimationGroup, SL.ChangeSpeed)) for a in SL._all_animations(p.animations)):
+            looped.append(p)
+        else:  # no group to step: Manim's frame loop sets nothing up (`_frame_activations` gives none)
+            p._frames.setdefault(fps, ([], set()))
+    frames = sum(p.run_time for p in looped) * fps
     if frames > FRAME_LIMIT:
         out.stop = (f"the timeline's plays run {frames:.0f} frames, over the {FRAME_LIMIT} the model's port of "
                     "Manim's frame loop plays in a compile")
