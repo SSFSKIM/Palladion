@@ -486,7 +486,7 @@ def test_a_source_drawn_inside_an_owner_with_a_node_is_refused_and_a_replacement
     """A part of an owner (here a rigid owner's member, as a part of an equation is) is
     drawn by its owner's node, which would not parent the results, so a later move of the
     owner would leave them behind. A member of a plain group is the scene's, and builds."""
-    from palladion import RIGHT, Circle, ReplacementTransform, Square, VGroup
+    from palladion import Circle, ReplacementTransform, Square, VGroup
     from palladion.morph import Transform
 
     from .golden import Owned
@@ -495,7 +495,7 @@ def test_a_source_drawn_inside_an_owner_with_a_node_is_refused_and_a_replacement
     owner = Owned(p, q)
     with pytest.raises(NotImplementedError, match=r"of its source .* is drawn inside .*an owner with a node of its "
                                                   r"own .*Write ReplacementTransform\(a, b\)\.$"):
-        _scene(Transform(p, Circle()), owner.animate.shift(RIGHT), adds=[owner]).to_wire()
+        _scene(Transform(p, Circle()), adds=[owner]).to_wire()
     p, q = Square(), Circle(0.3)
     owner = Owned(p, q)
     built(ReplacementTransform(p, Circle()), adds=[owner])
