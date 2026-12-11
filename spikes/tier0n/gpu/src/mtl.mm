@@ -330,6 +330,10 @@ class MtlDev final : public Device {
     MTLCompileOptions* opt = [MTLCompileOptions new];
     opt.mathMode = MTLMathModeSafe;  // with the source's pragmas: no fast math, no contraction
     opt.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+    if (std::strstr(msl, "#pragma METAL fp math_mode(fast)")) {  // a measurement variant (spv_tool.py msl-fast)
+      opt.mathMode = MTLMathModeFast;
+      opt.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsFast;
+    }
     NSError* err = nil;
     id<MTLLibrary> lib = [device newLibraryWithSource:@(msl) options:opt error:&err];
     if (!lib) throw std::runtime_error("metal: compiling a module's MSL: " + str(err));

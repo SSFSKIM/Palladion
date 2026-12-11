@@ -19,7 +19,11 @@ tier0n_kernels(tier0n_g2_prof SOURCES shaders/g2_fine.slang
 tier0n_kernels(tier0n_g2_lite SOURCES shaders/g2_fine.slang
   INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/spikes/tier0n/gpu/src"
   DEFINES G2_LITE=1 SUFFIX _lite METAL)
-pld_library(tier0n_g2 SOURCES src/g2.cpp DEPS tier0n_g2_kernels tier0n_g2_prof tier0n_g2_lite tier0n_judge PUBLIC_DEPS tier0n_gpu pld_render_tier0)
+# G2_FLOAT: the float32 measurement variant (not G2's function; `--float`), both passes, fast math on Metal
+tier0n_kernels(tier0n_g2_float SOURCES shaders/g2_geom.slang shaders/g2_fine.slang
+  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shaders" "${CMAKE_SOURCE_DIR}/spikes/tier0n/gpu/src"
+  DEFINES G2_FLOAT=1 SUFFIX _float METAL FASTMATH)
+pld_library(tier0n_g2 SOURCES src/g2.cpp DEPS tier0n_g2_kernels tier0n_g2_prof tier0n_g2_lite tier0n_g2_float tier0n_judge PUBLIC_DEPS tier0n_gpu pld_render_tier0)
 target_include_directories(tier0n_g2 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 add_executable(tier0n-g2 src/main.cpp)
 target_compile_options(tier0n-g2 PRIVATE -Wall -Wextra)

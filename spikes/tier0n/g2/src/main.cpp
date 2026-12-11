@@ -5,9 +5,11 @@
 //       Per (frame, scale): the GPU's RGBA8 and b_s (halves) against the model's (model.h, on this host's CPU),
 //       byte for byte. Passes after the first (--repeat, each in a --shuffle'd order, --batch frames a submission)
 //       compare with the first pass's output. --judge adds the judge's distribution against the FXP and production
-//       oracles (first pass). The last line: "N of N frames identical (...)".
+//       oracles (first pass). Per scale a JSON line: the colour against the model's render (the judge's compare).
+//       The last line: "N of N frames identical (...)". --float (check and time): the G2_FLOAT measurement variant,
+//       float32 coverage arithmetic, NOT G2's function (shaders/g2_common.slang).
 //   tier0n-g2 time FILE.pdl [--scales 1,2] [--frames LIST] [--batch B] [--sustain 20] [--cpu-reps 5] [--empty]
-//                  [--no-bs] [--workload NAME] [--commit C] [--token T] [--backend B]
+//                  [--no-bs] [--workload NAME] [--commit C] [--token T] [--backend B] [--float] [--knob K]
 //       One JSON line per scale: the CPU's part (pack, record, submit, finish: median over frames of each frame's
 //       median), GPU passes at a sustained clock (each frame submitted --sustain times back to back, median of the
 //       second half), the pipelined rate, dispatches and barriers, counts and bytes each pass writes.
@@ -148,6 +150,7 @@ struct Args {
   int dbg_x = -1, dbg_y = -1;
   uint32_t knob = 0;
   bool lite = false;
+  bool fp = false;  // --float: the G2_FLOAT measurement variant (bytes differ from the model by design)
   bool keep = false;          // the kept-coverage form written (check: compared with the model's; time: its cost)
   uint32_t keep_mb = 128;
   int ref = 0;                // compose: the frame whose kept coverage the others are composited from
@@ -257,12 +260,14 @@ int cmd_check(const Args& a) {
   go.debug_y = a.dbg_y;
   go.reuse = a.reuse;
   go.lite = a.lite;
+  go.fp = a.fp;
   go.tile_list = a.tile_list;
   go.keep = a.keep;
   go.keep_mb = a.keep_mb;
   go.denorm_rules = a.denorm_rules;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
+  std::map<size_t, jd::Result> vs_model;  // per scale: the colour against the model's render (the judge's compare)
   g2::Model model(pool);
   model.debug_pixel(a.dbg_x, a.dbg_y);
   model.keep(a.keep);
@@ -353,6 +358,14 @@ int cmd_check(const Args& a) {
           g2::Output mo;
           g2::Stats ms;
           model.render(dls[i], bg_of(k), mo, &ms);
+          {
+            jd::Reference mref;
+            mref.width = fs[i].width;
+            mref.height = fs[i].height;
+            mref.rgba8 = mo.rgba8;
+            jd::accumulate(vs_model[k.si], jd::compare(mref, jd::Frame{fs[i].width, fs[i].height, rgba.data(), nullptr,
+                                                                       jd::BsFormat::None}));
+          }
           uint64_t px_diff = 0, bs_diff = 0;
           int max_code = 0;
           long where = -1;
@@ -411,6 +424,9 @@ int cmd_check(const Args& a) {
     std::printf("kept records: %llu of %llu tiles equal to the model's (canonical form; %llu without a record)\n",
                 (unsigned long long)(kc_tiles - kc_bad - kc_none), (unsigned long long)(kc_tiles - kc_none),
                 (unsigned long long)kc_none);
+  for (auto& [si, r] : vs_model)  // the colour against the model per scale, every frame of pass 0 (RGBA8)
+    std::printf("{\"vs_model\":\"%s s%s\",\"variant\":\"%s\",\"result\":%s}\n", name.c_str(), st[si].c_str(),
+                a.fp ? "g2-float" : "g2", jd::to_json(r, false).c_str());
   std::printf("%llu of %llu frames identical (%llu overflow retries, %llu tiles kept in pass 0)\n", (unsigned long long)same,
               (unsigned long long)total, (unsigned long long)retries, (unsigned long long)kept);
   return same == total ? 0 : 1;
@@ -491,6 +507,7 @@ int cmd_time(const Args& a) {
     g2::GpuOptions go;
     go.bs = a.bs;
     go.slots = uint32_t(2 * B);
+    go.fp = a.fp;
     // geometry (default): every timed frame computed in full (reuse off: the sustained loop repeats one frame);
     // --sequence: the frames in order, each after its predecessor, with the tile keys on (a scene playing)
     go.reuse = a.seq;
@@ -696,9 +713,9 @@ int cmd_time(const Args& a) {
     };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
                 "\"batch\":%d,\"cpu_ms\":{",
-                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", a.tile_list ? "-tlist" : "",
+                a.fp ? "-float" : "", a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", a.tile_list ? "-tlist" : "",
                 jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool firstk = true;
     for (auto& [k, v] : cpu_f) {
@@ -1217,6 +1234,7 @@ int main(int argc, char** argv) {
       else if (s == "--token") a.token = next();
       else if (s == "--knob") a.knob = uint32_t(std::stoul(next(), nullptr, 0));
       else if (s == "--fine") a.lite = next() == "lite";
+      else if (s == "--float") a.fp = true;
       else if (s == "--keep") a.keep = true;
       else if (s == "--no-denorm-rules") a.denorm_rules = false;
       else if (s == "--tile-list") a.tile_list = true;

@@ -24,7 +24,11 @@ set(TIER0N_SPV_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/spv_tool.py" CACHE INTERNAL "")
 # each entry point's threadgroup size and push-constant buffer index (slangc's reflection), so the Module's `msl` and
 # `entries` are set. The build stops if a buffer's Metal index differs from its Vulkan binding (spv_tool.py embed).
 function(tier0n_kernels target)
-  cmake_parse_arguments(A "METAL" "SUFFIX" "SOURCES;INCLUDES;DEFINES" ${ARGN})
+  cmake_parse_arguments(A "METAL;FASTMATH" "SUFFIX" "SOURCES;INCLUDES;DEFINES" ${ARGN})
+  set(msl_mode msl)
+  if(A_FASTMATH)  # a measurement variant: its MSL compiled with fast math (spv_tool.py msl-fast)
+    set(msl_mode msl-fast)
+  endif()
   set(defs "")
   foreach(d IN LISTS A_DEFINES)
     list(APPEND defs "-D${d}")
@@ -48,7 +52,7 @@ function(tier0n_kernels target)
       set(metal_steps
         COMMAND "${PLD_SLANGC}" "${abs}" -O2 -fvk-use-entrypoint-name -target metal ${defs} ${incs}
                 -o "${out}/${name}.raw.metal" -reflection-json "${out}/${name}.metal.json"
-        COMMAND "${PLD_PYTHON}" "${TIER0N_SPV_TOOL}" msl "${out}/${name}.raw.metal" "${out}/${name}.metal"
+        COMMAND "${PLD_PYTHON}" "${TIER0N_SPV_TOOL}" ${msl_mode} "${out}/${name}.raw.metal" "${out}/${name}.metal"
         COMMAND "${TIER0N_XCRUN}" -sdk macosx metal -Wno-unused-variable -c "${out}/${name}.metal" -o "${out}/${name}.air")
       set(metal_embed "${out}/${name}.metal" "${out}/${name}.metal.json" "${out}/${name}.spv.json")
     endif()

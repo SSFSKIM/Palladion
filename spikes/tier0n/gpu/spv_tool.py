@@ -13,7 +13,7 @@
       Metal target). SPIRV.json (the same for SPIR-V) is the check of the binding rule the Metal backend relies on:
       every buffer at [[vk::binding(i, 0)]] sits at Metal [[buffer(i)]] (Slang numbers Metal buffers in declaration
       order unless a buffer carries `register(u<i>)`, so a gap or another order breaks the rule: the build stops).
-  spv_tool.py msl IN.metal OUT.metal
+  spv_tool.py msl IN.metal OUT.metal   (msl-fast: fast math and contraction, for a measurement variant)
       Prepends `#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)` to slangc's MSL: with
       MTLMathModeSafe (or -fno-fast-math) alone the Metal compiler still contracts a*b+c into llvm.fmuladd; only the
       two pragmas give plain fmul and fadd (checked with `xcrun metal -S -emit-llvm`).
@@ -77,12 +77,15 @@ def nocontract(src, dst):
 
 
 MSL_PRAGMAS = "#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n"
+# msl-fast: a measurement variant's MSL (G2_FLOAT), fast math and contraction allowed; the Metal backend sees the pragma
+# and compiles that module with MTLMathModeFast and fast math functions
+MSL_FAST_PRAGMAS = "#pragma METAL fp math_mode(fast)\n#pragma METAL fp contract(fast)\n"
 METAL_BUFFERS = 31  # Metal buffer argument indices 0..30
 NO_PUSH = 0xFFFFFFFF  # an entry without push constants
 
 
-def msl(src, dst):
-    open(dst, "w").write(MSL_PRAGMAS + open(src).read())
+def msl(src, dst, fast=False):
+    open(dst, "w").write((MSL_FAST_PRAGMAS if fast else MSL_PRAGMAS) + open(src).read())
 
 
 def _binding(p, kind):
@@ -173,5 +176,7 @@ if __name__ == "__main__":
         embed(*sys.argv[2:])
     elif cmd == "msl":
         msl(sys.argv[2], sys.argv[3])
+    elif cmd == "msl-fast":
+        msl(sys.argv[2], sys.argv[3], fast=True)
     else:
         raise SystemExit(__doc__)
