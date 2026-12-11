@@ -27,10 +27,14 @@ log="$out/rows.jsonl"
 frames=(--repeat 5)
 [ "$dry" = 1 ] && frames=(--frames 0-1 --repeat 1)
 has() { [[ ",$rows," == *",$1,"* ]]; }
+# Frame memory a row may take: a third of the machine's memory on macOS (unified: the GPU's is the system's; the
+# mini failed a submission at ~12.7 GB of slots at 4K, notes/harness.md), 14 GB on Linux (the L4's 24 GB card).
+if [ "$(uname)" = Darwin ]; then memgb=$(( $(sysctl -n hw.memsize) / 3 / 1073741824 )); else memgb=14; fi
+memgb="${PGL_MEM_GB:-$memgb}"
 
 row() {  # row <label> <args...>
   local label="$1"; shift
-  "$bin" --label "$label" "$@" "${frames[@]}" --mem-gb 14 >> "$log" || echo "{\"label\": \"$label\", \"failed\": $?}" >> "$log"
+  "$bin" --label "$label" "$@" "${frames[@]}" --mem-gb "$memgb" >> "$log" || echo "{\"label\": \"$label\", \"failed\": $?}" >> "$log"
 }
 
 for s in ${scales//,/ }; do

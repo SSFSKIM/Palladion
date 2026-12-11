@@ -117,3 +117,22 @@ emitted and `--no-contract`; NV12 with the table), and the package-paint forms. 
 (production baseline, `pld-tier0-gpu replay` for hybrid64 width 64, today's shape on the layer, each change on its
 own, all on, fused, NV12 unfused and fused), B (package paints), C (`--no-contract`), D (thread sweep; on Linux the
 host-memory Stream rows), P (pipeline creation times). Run only in a window the dispatcher gives.
+
+## Untimed findings (identity runs, 2026-12-11)
+
+- The chain holds on both backends: `FrameRenderer` == reference == layer on every 2D frame of the examples run, and
+  layer == reference on every W-math frame at 1080p and 4K over the pairwise matrix (results: the dispatcher's
+  findings report).
+- Fused == unfused bit for bit on W-math at both sizes on Metal (M2 Pro) and Vulkan (L4), RGBA8 and NV12, as emitted
+  and with contraction pinned off; the device's unorm round trip equals the CPU's `code / 255.0f` on both, so the
+  NV12 table changes nothing there.
+- Frame memory on the mini: one worker with 64 slots at 4K (about 12.7 GB of Y5, targets and readbacks) failed its
+  submission (`MTL4CommandQueueErrorDomain` error 1), reported by the device as a failed submission (`wait` threw;
+  the run stopped with the message), not a crash. Metal commits memory at first use, so a slot budget that fits at
+  creation can fail at submission: `--mem-gb` and `timed.sh` keep runs well under the machine's memory.
+- Mutations on real frames are weak evidence: `drop-pass` changed one frame render in 360 at 1080p on the L4 (a
+  repeat whose hash differed, pack 1, 28 workers) and nothing at 4K or on the mini; phase-by-phase packs put a
+  frame's composite many resolves after its resolve, hiding the race. `drop-join` changes nothing by construction:
+  these lists touch only FrameLocal memory (dead after `acquire`) and Stream memory, so there is nothing to join
+  (with `--serialize` the token's join orders lists, it carries no data). The proof of joins is the graph test
+  (`tests/graph_test.cpp`) on both GPUs.
