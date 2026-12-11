@@ -60,6 +60,7 @@
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 extern "C" void* objc_autoreleasePoolPush(void);

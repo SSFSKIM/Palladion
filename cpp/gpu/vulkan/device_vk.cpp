@@ -54,6 +54,7 @@
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu::detail {
