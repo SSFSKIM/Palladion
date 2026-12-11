@@ -1667,10 +1667,10 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     windows = _windows(clock, timed)
     if not windows:
         return []
-    _refuse_after_replacement(compiler, clock, h, windows)
     windows = _on_scene(compiler, clock, h, windows)
     if not windows:
         return []
+    _refuse_after_replacement(compiler, clock, h, windows)
     # Every point is the scene's start or end or an edge of a child of the root Sequential
     # (`_placed`), which the tree orders: a point it does not is this module's error.
     pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
@@ -1913,8 +1913,12 @@ def _refuse_transform(it, h, upd: str, site, fn) -> None:
 
 
 def _refuse_after_replacement(compiler, clock: _Clock, h, windows: list) -> None:
-    """An updater attached to a `ReplacementTransform`'s source after its play. Told by the
-    tree: the updater's span starts at or after the play's end (`clock.le`)."""
+    """An updater attached to a `ReplacementTransform`'s source after its play, its window
+    already cut to the source's spans on the lists (`_on_scene`): where the read knows the
+    source left at the play's end the window is gone and nothing is refused (Manim never
+    calls it); where its span is open at a stop, the window runs on and is refused here,
+    so the engine's message on a step clip of a morph's result never reaches an author.
+    Told by the tree: the window starts at or after the play's end (`clock.le`)."""
     from palladion.morph import ReplacementTransform
 
     for it in compiler.items:

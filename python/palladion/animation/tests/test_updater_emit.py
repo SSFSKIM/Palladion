@@ -910,12 +910,32 @@ def test_an_updater_on_a_replaced_source_across_its_play_is_refused_and_the_reme
     scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
 
 
-def test_an_updater_on_a_replaced_source_after_its_play_is_refused_and_the_remedy_builds(suspending):
+def test_an_updater_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
+    """The read knows the source left at the replacement's end: Manim never calls an updater
+    attached to it after the play, and nothing is emitted."""
+    d, sq = dot("d"), Square(0.5)
+    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
+    assert steps == []
+
+
+def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refused_and_the_remedy_builds(
+        suspending, entering):
+    """Where the source's span is open at the model's stop, its window runs on past the
+    play, and the refusal stands."""
+    def stopped(entering, d, sq, attach):
+        stop = updaters.ModelStops("the model does not port Thing at x.py:1", "stopped")
+        root = Sequential(Wait(0.5), ReplacementTransform(d, sq), attach, Wait(0.5))
+        entering.clear()
+        entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), updaters.STOPPED),),
+                                       stop)
+        entering[sq] = updaters.OnLists((), stop)
+        return scene(d, timeline=root)
+
     d, sq = dot("d"), Square(0.5)
     with pytest.raises(UpdaterRefused, match=REPLACED):
-        scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
+        stopped(entering, d, sq, AddUpdater(d, mover())).to_wire()
     d, sq = dot("d"), Square(0.5)
-    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
+    stopped(entering, d, sq, AddUpdater(sq, mover())).to_wire()
 
 
 def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspending, monkeypatch):
