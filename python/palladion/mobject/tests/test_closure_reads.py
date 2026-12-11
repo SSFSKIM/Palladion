@@ -38,9 +38,38 @@ CASES = C.cases()
 # pinned Manim's `_calculate_num_dashes()` gives 4).
 EMITTED = {("dashed line near, counted from its chord", 0, "dashes"): (2, 4)}
 
+# Digest reads are compared only in the recorder's float environment (`C.float_env`); on the
+# recorder itself they must be. Structural reads are compared everywhere.
+ENV = C.float_env()
+SAME_ENV = FIXTURE.get("float_env") == ENV
+ON_RECORDER = FIXTURE.get("recorder") is not None and C.recorder_id() == FIXTURE["recorder"]
+
+
+def _compared(read: str, got, want):
+    """The part of a read compared on this machine: all of it in the recorder's float
+    environment; elsewhere nothing of a digest read, and close_path's point count alone."""
+    if SAME_ENV or isinstance(got, str) or isinstance(want, str):
+        return got, want
+    if read in C.DIGESTS:
+        return None, None
+    if read == "close_path":
+        return got[0], want[0]
+    return got, want
+
+
+def test_digests_are_compared_in_the_recorders_float_environment() -> None:
+    differs = sorted(k for k in set(ENV) | set(FIXTURE.get("float_env", {}))
+                     if ENV.get(k) != FIXTURE.get("float_env", {}).get(k))
+    if ON_RECORDER:
+        assert SAME_ENV, f"the recorder no longer has its record's float environment ({', '.join(differs)})"
+    elif not SAME_ENV:
+        pytest.skip(f"digest reads ({', '.join(C.DIGESTS)}, close_path's points) not compared: this machine's "
+                    f"float environment differs from the recorder's in {', '.join(differs)}")
+
 
 def test_the_fixture_is_trunks_record_of_these_cases() -> None:
     assert FIXTURE["values"] == list(C.VALUES) and FIXTURE["platform"] == C.PLATFORM
+    assert FIXTURE["float_env"]["platform"] == C.PLATFORM and FIXTURE["recorder"]
     assert sorted(FIXTURE["cases"]) == sorted(CASES)
 
 
@@ -56,7 +85,8 @@ def test_every_closure_read_answers_as_trunk(name) -> None:
                 if (name, i, read) in EMITTED:
                     assert (w.get(read), g.get(read)) == EMITTED[(name, i, read)]
                 else:
-                    assert g.get(read) == w.get(read), f"{name}: path {i}, {read}"
+                    got_read, want_read = _compared(read, g.get(read), w.get(read))
+                    assert got_read == want_read, f"{name}: path {i}, {read}"
     else:
         assert got == want
 
