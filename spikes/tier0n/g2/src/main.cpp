@@ -31,6 +31,13 @@
 #include "palladion/perf/pdl.h"
 #include "tier0n/judge.h"
 
+#define G2_PROBE(c) tier0n::gpu::Module tier0n_mod_g2_fine_c##c();
+G2_PROBE(1)
+G2_PROBE(2)
+G2_PROBE(6)
+tier0n::gpu::Module tier0n_mod_g2_fine();
+tier0n::gpu::Module tier0n_mod_g2_geom();
+
 namespace pdl = palladion::perf::pdl;
 namespace jd = tier0n::judge;
 namespace g2 = tier0n::g2;
@@ -237,6 +244,24 @@ int cmd_check(const Args& a) {
   std::printf("%llu of %llu frames identical (%llu overflow retries)\n", (unsigned long long)same,
               (unsigned long long)total, (unsigned long long)retries);
   return same == total ? 0 : 1;
+}
+
+int cmd_probe(const Args& a) {  // which kernels the driver builds
+  auto dev = make_device(a.backend);
+  std::printf("%s %s %s\n", dev->info().backend.c_str(), dev->info().adapter.c_str(), dev->info().driver.c_str());
+  std::pair<const char*, tier0n::gpu::Module (*)()> mods[] = {
+      {"fine", tier0n_mod_g2_fine}, {"c1 no single_arc", tier0n_mod_g2_fine_c1}, {"c2 no part", tier0n_mod_g2_fine_c2},
+      {"c6 no pixel loop", tier0n_mod_g2_fine_c6}};
+  for (auto& [name, m] : mods) {
+    try {
+      dev->kernel(m(), "g2_fine");
+      std::printf("%s: ok\n", name);
+    } catch (const std::exception& e) {
+      std::printf("%s: %s\n", name, e.what());
+    }
+    std::fflush(stdout);
+  }
+  return 0;
 }
 
 int cmd_render(const Args& a) {
@@ -484,6 +509,7 @@ int main(int argc, char** argv) {
     if (a.cmd == "check") return cmd_check(a);
     if (a.cmd == "time") return cmd_time(a);
     if (a.cmd == "render") return cmd_render(a);
+    if (a.cmd == "probe") return cmd_probe(a);
     throw std::runtime_error("unknown command " + a.cmd);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-g2: %s\n", e.what());

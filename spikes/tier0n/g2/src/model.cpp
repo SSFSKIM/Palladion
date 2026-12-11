@@ -527,9 +527,9 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
           } else {
             const Ed& ed = eds[i];
             ts.edge_evals += ed.edges.size();
-            // analytic area is exact when the draw's edges in the pixel are one simple arc (single_arc's rule,
-            // stated on the snapped segments themselves: a chain linked end to start, joints in the pixel, no fold
-            // back, no other contact); otherwise, and in complex pixels, the 64-sample mask
+            // analytic area is exact when the draw's edges in the pixel are one simple arc (production's single_arc,
+            // stated on the snapped segments themselves and made cheap: one open chain linked end to start, joints
+            // in the pixel, no fold back, monotone in x or y); otherwise, and in complex pixels, the 64-sample mask
             bool analytic = false;
             if (!complex) {
               in.clear();
@@ -576,27 +576,15 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
                   int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
                   if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
                 }
-                // no contact between segments not adjacent in the chain
-                auto orient = [](int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t cx, int64_t cy) {
-                  int64_t o = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-                  return o > 0 ? 1 : (o < 0 ? -1 : 0);
-                };
-                auto in_box = [](const Edge& s, int64_t x, int64_t y) {
-                  return std::min(s.sx, s.ex) <= x && x <= std::max(s.sx, s.ex) && std::min(s.sy, s.ey) <= y &&
-                         y <= std::max(s.sy, s.ey);
-                };
-                auto touch = [&](const Edge& a, const Edge& b) {
-                  int o1 = orient(a.sx, a.sy, a.ex, a.ey, b.sx, b.sy), o2 = orient(a.sx, a.sy, a.ex, a.ey, b.ex, b.ey);
-                  int o3 = orient(b.sx, b.sy, b.ex, b.ey, a.sx, a.sy), o4 = orient(b.sx, b.sy, b.ex, b.ey, a.ex, a.ey);
-                  if (o1 * o2 < 0 && o3 * o4 < 0) return true;
-                  return (o1 == 0 && in_box(a, b.sx, b.sy)) || (o2 == 0 && in_box(a, b.ex, b.ey)) ||
-                         (o3 == 0 && in_box(b, a.sx, a.sy)) || (o4 == 0 && in_box(b, a.ex, a.ey));
-                };
-                for (int k = 0; analytic && k < n; ++k)
-                  for (int l = k + 2; analytic && l < n; ++l) {
-                    if (closed && k == 0 && l == n - 1) continue;
-                    if (touch(*in[size_t(order[k])], *in[size_t(order[l])])) analytic = false;
-                  }
+                // no contact between segments not adjacent in it: an open chain weakly monotone in x or in y (with
+                // no fold back) is simple; a closed one, or one turning both ways, takes the mask
+                if (analytic && closed) analytic = false;
+                bool xp = true, xn = true, yp = true, yn = true;
+                for (int k = 0; analytic && k < n; ++k) {
+                  const Edge& a = *in[size_t(k)];
+                  xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
+                }
+                if (analytic && !(xp || xn || yp || yn)) analytic = false;
               }
             }
             if (analytic) {

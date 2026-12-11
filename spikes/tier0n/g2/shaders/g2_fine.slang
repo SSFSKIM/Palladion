@@ -9,6 +9,10 @@
 // same per-segment parts). A pixel is complex when two edged entries meet it: the loop starts simple and, at the
 // second such entry, starts again in complex form (the model decides the same from all entries).
 #include "g2_common.slang"
+// G2_CUT (a probe of which construct a driver refuses): 0 the kernel; n > 0 a part left out
+#ifndef G2_CUT
+#define G2_CUT 0
+#endif
 
 static const uint kTileGrid = 4096u;
 static const uint kFixedOne = 1u << 24;
@@ -152,7 +156,7 @@ float area_right(float xa, float xb, float j) {
 uint cov_of(int64_t a, uint rule) {
   if (a < 0) a = -a;
   if (rule != 0u) {
-    a = a % 131072;
+    a = a & 131071;
     return uint(a > 65536 ? 131072 - a : a);
   }
   return uint(min(a, int64_t(65536)));
@@ -184,37 +188,23 @@ int64_t part(Edge e, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
   } else if (lo >= Xp1 * e.dy) {
     p = 0;
   } else {
-    float sl = div_rn(float(e.dx), float(e.dy));
+    // every integer here is below 2^24 in magnitude (the grid's band), so the conversions through int32 are exact
+    float sl = div_rn(float(int(e.dx)), float(int(e.dy)));
     float xa, xb;
     if (ya - e.yt <= e.yt + e.dy - yb) {
-      float x0 = float(e.xt - Xp0);
-      xa = x0 + float(ya - e.yt) * sl;
-      xb = x0 + float(yb - e.yt) * sl;
+      float x0 = float(int(e.xt - Xp0));
+      xa = x0 + float(int(ya - e.yt)) * sl;
+      xb = x0 + float(int(yb - e.yt)) * sl;
     } else {
-      float x1 = float(e.xt + e.dx - Xp0);
-      xa = x1 - float(e.yt + e.dy - ya) * sl;
-      xb = x1 - float(e.yt + e.dy - yb) * sl;
+      float x1 = float(int(e.xt + e.dx - Xp0));
+      xa = x1 - float(int(e.yt + e.dy - ya)) * sl;
+      xb = x1 - float(int(e.yt + e.dy - yb)) * sl;
     }
-    float h = float(yb - ya) * 0.00390625f;
+    float h = float(int(yb - ya)) * 0.00390625f;
     float v = h * area_right(xa * 0.00390625f, xb * 0.00390625f, 0.0f);
-    p = int64_t(floor(v * 65536.0f + 0.5f));
+    p = int64_t(int(floor(v * 65536.0f + 0.5f)));
   }
   return int64_t(e.dir) * p;
-}
-
-int orient(int64_t ax, int64_t ay, int64_t bx, int64_t by, int64_t cx, int64_t cy) {
-  int64_t o = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-  return o > 0 ? 1 : (o < 0 ? -1 : 0);
-}
-bool in_box(Edge s, int64_t x, int64_t y) {
-  return min(s.sx, s.ex) <= x && x <= max(s.sx, s.ex) && min(s.sy, s.ey) <= y && y <= max(s.sy, s.ey);
-}
-bool touch(Edge a, Edge b) {
-  int o1 = orient(a.sx, a.sy, a.ex, a.ey, b.sx, b.sy), o2 = orient(a.sx, a.sy, a.ex, a.ey, b.ex, b.ey);
-  int o3 = orient(b.sx, b.sy, b.ex, b.ey, a.sx, a.sy), o4 = orient(b.sx, b.sy, b.ex, b.ey, a.ex, a.ey);
-  if (o1 * o2 < 0 && o3 * o4 < 0) return true;
-  return (o1 == 0 && in_box(a, b.sx, b.sy)) || (o2 == 0 && in_box(a, b.ex, b.ey)) ||
-         (o3 == 0 && in_box(b, a.sx, a.sy)) || (o4 == 0 && in_box(b, a.ex, a.ey));
 }
 
 int4 raw_at(uint slot) {
@@ -231,55 +221,74 @@ struct Touch {
 
 // single_arc on the snapped segments (model.cpp): one chain linked end to start, joints in the closed pixel, no fold
 // back, no contact between segments not adjacent in it
-bool single_arc(Touch t, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
+bool single_arc(inout Touch t, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
+  // written with fixed trip counts and a flag (no return from inside a loop)
   const int n = int(t.n);
   if (n < 2) return true;
-  int next[8], prevc[8];
+  bool ok = true;
+  int next[8], prevc[8], order[8];
   for (int a = 0; a < 8; ++a) {
     next[a] = -1;
     prevc[a] = 0;
+    order[a] = 0;
   }
-  for (int a = 0; a < n; ++a) {
-    for (int b = 0; b < n; ++b)
-      if (b != a && t.s[b].x == t.s[a].z && t.s[b].y == t.s[a].w) {
-        if (next[a] >= 0) return false;
-        next[a] = b;
+  int heads = 0, head = 0, len = 0;
+  for (int a = 0; a < 8; ++a) {
+    if (a >= n) continue;
+    int nx = -1;
+    for (int b = 0; b < 8; ++b) {
+      if (b >= n || b == a) continue;
+      if (t.s[b].x == t.s[a].z && t.s[b].y == t.s[a].w) {
+        if (nx >= 0) ok = false;
+        nx = b;
       }
-    if (next[a] >= 0) prevc[next[a]] += 1;
+    }
+    next[a] = nx;
   }
-  int heads = 0, head = 0;
-  for (int a = 0; a < n; ++a) {
-    if (prevc[a] > 1) return false;
+  for (int a = 0; a < 8; ++a)
+    if (a < n && next[a] >= 0) prevc[next[a]] += 1;
+  for (int a = 0; a < 8; ++a) {
+    if (a >= n) continue;
+    if (prevc[a] > 1) ok = false;
     if (prevc[a] == 0) {
       heads += 1;
       head = a;
     }
   }
-  if (heads > 1) return false;
-  int order[8], len = 0;
+  if (heads > 1) ok = false;
   {
     int a = heads == 1 ? head : 0;
-    for (int k = 0; k < n && a >= 0; ++k) {
+    bool walking = ok;
+    for (int k = 0; k < 8; ++k) {
+      if (!walking || k >= n || a < 0) continue;
       order[len] = a;
       len += 1;
       a = next[a];
-      if (a == order[0]) break;
+      if (a == order[0]) walking = false;
     }
   }
-  if (len != n) return false;
+  if (len != n) ok = false;
   const bool closed = heads == 0;
-  for (int k = 0; k + (closed ? 0 : 1) < n; ++k) {
-    Edge a = edge_of(t.s[order[k]]), b = edge_of(t.s[order[(k + 1) % n]]);
-    if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) return false;
-    int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
-    if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) return false;
+  for (int k = 0; k < 8; ++k) {
+    if (!ok || k + (closed ? 0 : 1) >= n) continue;
+    Edge ea = edge_of(t.s[order[k]]), eb = edge_of(t.s[order[k + 1 < n ? k + 1 : 0]]);
+    if (ea.ex < Xp0 || ea.ex > Xp1 || ea.ey < Yp0 || ea.ey > Yp1) ok = false;
+    int64_t ux = ea.ex - ea.sx, uy = ea.ey - ea.sy, vx = eb.ex - eb.sx, vy = eb.ey - eb.sy;
+    if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) ok = false;
   }
-  for (int k = 0; k < n; ++k)
-    for (int l = k + 2; l < n; ++l) {
-      if (closed && k == 0 && l == n - 1) continue;
-      if (touch(edge_of(t.s[order[k]]), edge_of(t.s[order[l]]))) return false;
-    }
-  return true;
+  // no contact between segments not adjacent in it (model.cpp): open, and weakly monotone in x or in y
+  if (closed) ok = false;
+  bool xp = true, xn = true, yp = true, yn = true;
+  for (int k = 0; k < 8; ++k) {
+    if (k >= n) continue;
+    int4 q = t.s[k];
+    xp = xp && q.z >= q.x;
+    xn = xn && q.z <= q.x;
+    yp = yp && q.w >= q.y;
+    yn = yn && q.w <= q.y;
+  }
+  if (!(xp || xn || yp || yn)) ok = false;
+  return ok;
 }
 
 uint to_half(float f) {
@@ -390,7 +399,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   fr.overflows = 0u;
   float tr[4] = {1.0f, 1.0f, 1.0f, 1.0f};
   uint s = cut;
-  for (uint guard = 0u; guard < 2u * uint(G2_MAX_ENT) + 2u && s < n; ++guard) {
+  for (uint guard = 0u; guard < 2u * uint(G2_MAX_ENT) + 2u && s < n && G2_CUT != 6; ++guard) {
     const uint d = sDraw[s], db = d * G2_DRAW_WORDS;
     const uint flags = gDraws[db + 11u], rule = flags & 1u;
     const bool opaque = (flags & 2u) != 0u;
@@ -434,55 +443,59 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         cov = c ? 65536u : 0u;
         bits = c ? 15u : 0u;
         M = c ? uint2(0xffffffffu, 0xffffffffu) : uint2(0u, 0u);
-      } else if (tc.n <= 8u) {
-        // the pixel form: K_p, then the touching segments alone
-        int64_t Kp = Wc;
-        for (uint i = 0u; i < tc.n; ++i) {
-          Edge e = edge_of(tc.s[i]);
-          if (e.dir != 0 && in_rows(e, Yp0) && right_of(e, Xp0, Yp0)) Kp -= e.dir;
-        }
-        bool analytic = !complex && single_arc(tc, Xp0, Yp0, Xp1, Yp1);
-        if (analytic) {
-          int64_t A = Kp * 65536;
+      } else {
+        // At most 8 segments meet the pixel: the pixel form (K_p and the corrections at the pixel's left side) over
+        // them alone. More: the tile form over all the entry's segments. Analytic area only in the first case, in a
+        // simple pixel, for one simple arc; then the samples are the four 3D positions, else all 64.
+        const bool tile_form = tc.n > 8u;
+        int64_t K0 = K, Lx = L, Ty = top;
+        uint nsrc = cnt;
+        bool analytic = false;
+        if (!tile_form) {
+          K0 = Wc;
+          Lx = Xp0;
+          Ty = Yp0;
+          nsrc = tc.n;
           for (uint i = 0u; i < tc.n; ++i) {
             Edge e = edge_of(tc.s[i]);
+            if (e.dir != 0 && in_rows(e, Yp0) && right_of(e, Xp0, Yp0)) K0 -= e.dir;
+          }
+#if G2_CUT == 1
+          analytic = !complex;
+#else
+          analytic = !complex && single_arc(tc, Xp0, Yp0, Xp1, Yp1);
+#endif
+        }
+        if (analytic) {
+          int64_t A = K0 * 65536;
+          [loop] for (uint i = 0u; i < tc.n; ++i) {
+            Edge e = edge_of(tc.s[i]);
+#if G2_CUT == 2
+            A += corr_area(e, Xp0, Yp0, Yp1);
+#else
             A += corr_area(e, Xp0, Yp0, Yp1) + part(e, Xp0, Yp0, Xp1, Yp1);
+#endif
           }
           cov = cov_of(A, rule);
-          bits = 0u;
-          for (uint j = 0u; j < 4u; ++j) {
-            int64_t X = Xp0 + sSX[pos[j]], Y = Yp0 + sSY[pos[j]], w = Kp;
-            for (uint i = 0u; i < tc.n; ++i) {
-              Edge e = edge_of(tc.s[i]);
-              if (e.dir != 0 && in_rows(e, Y) && right_of(e, X, Y)) w += e.dir;
-              w += corr(e, Xp0, Yp0, Y);
-            }
-            if (cover(w, rule)) bits |= 1u << j;
-          }
         } else {
           mask = true;
-          M = uint2(0u, 0u);
-          for (uint k = 0u; k < 64u; ++k) {
-            int64_t X = Xp0 + sSX[k], Y = Yp0 + sSY[k], w = Kp;
-            for (uint i = 0u; i < tc.n; ++i) {
-              Edge e = edge_of(tc.s[i]);
-              if (e.dir != 0 && in_rows(e, Y) && right_of(e, X, Y)) w += e.dir;
-              w += corr(e, Xp0, Yp0, Y);
-            }
-            if (cover(w, rule)) M[k >> 5] |= 1u << (k & 31u);
-          }
         }
-      } else {  // more than 8 segments meet the pixel: every sample over all the entry's segments (the tile form)
-        mask = true;
+        const uint nsamp = analytic ? 4u : 64u;
+        bits = 0u;
         M = uint2(0u, 0u);
-        for (uint k = 0u; k < 64u; ++k) {
-          int64_t X = Xp0 + sSX[k], Y = Yp0 + sSY[k], w = K;
-          for (uint j = 0u; j < cnt; ++j) {
-            Edge e = seg_at(sBase[s] + j);
+        [loop] for (uint k = 0u; k < nsamp; ++k) {
+          const uint si = analytic ? pos[k] : k;
+          const int64_t X = Xp0 + sSX[si], Y = Yp0 + sSY[si];
+          int64_t w = K0;
+          [loop] for (uint i = 0u; i < nsrc; ++i) {
+            Edge e = edge_of(tile_form ? raw_at(sBase[s] + i) : tc.s[i]);
             if (e.dir != 0 && in_rows(e, Y) && right_of(e, X, Y)) w += e.dir;
-            w += corr(e, L, top, Y);
+            w += corr(e, Lx, Ty, Y);
           }
-          if (cover(w, rule)) M[k >> 5] |= 1u << (k & 31u);
+          if (cover(w, rule)) {
+            if (analytic) bits |= 1u << k;
+            else M[k >> 5] |= 1u << (k & 31u);
+          }
         }
       }
       if (mask) {
