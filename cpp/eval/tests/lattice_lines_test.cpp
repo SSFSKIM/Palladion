@@ -4701,6 +4701,7 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
   const std::vector<double> angles{0, 0.1, 0.29, 0.3, 0.31, 0.785, 1.08, 1.6, 2.5, 3.0};
   const int W = 480, H = 270;
   std::map<int, std::array<std::size_t, 3>> by_decade;  // re-based, plain, unchecked
+  std::map<int, std::vector<std::size_t>> rebased_by_kind;  // by decade, then kind
   std::size_t checked = 0;
   for (int dec = 12; dec <= 20; ++dec) {
     const double R = std::pow(10.0, dec);
@@ -4724,6 +4725,8 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
           const std::string what = std::string(kd.name) + ", R 1e" + std::to_string(dec) + ", angle " + std::to_string(angle) +
                                    (beside ? ", beside" : ", about");
           auto& tally = by_decade[dec];
+          auto& per_kind = rebased_by_kind[dec];
+          per_kind.resize(kinds.size());
           if (same_draws(got, plain, ent)) {
             ++tally[1];
             continue;
@@ -4752,6 +4755,7 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
             else if (beyond[0] || beyond[1] || beyond[2] || beyond[3]) want = 0;
           }
           ++tally[0];
+          ++per_kind[std::size_t(&kd - kinds.data())];
           if (want < 0) {
             ++tally[2];
             continue;
@@ -4761,8 +4765,14 @@ TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
           EXPECT_EQ(cover, want ? double(W) * H : 0.0) << what << ": re-based, covering " << cover << " of " << double(W) * H;
         }
   }
-  for (const auto& [dec, t] : by_decade)
-    std::printf("K5d far fill, R 1e%d frame units: %zu re-based (%zu of them unchecked), %zu plain\n", dec, t[0], t[2], t[1]);
+  const std::size_t per = angles.size() * 2;
+  for (const auto& [dec, t] : by_decade) {
+    std::string kinds_s;
+    for (std::size_t k = 0; k < kinds.size(); ++k)
+      kinds_s += fmt("%s%s %zu/%zu", k ? ", " : "", kinds[k].name, rebased_by_kind[dec][k], per);
+    std::printf("K5d far fill, R 1e%d frame units: %zu re-based (%zu of them unchecked), %zu plain; re-based by kind: %s\n",
+                dec, t[0], t[2], t[1], kinds_s.c_str());
+  }
   EXPECT_GT(checked, 100u);
 }
 
