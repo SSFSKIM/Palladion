@@ -131,8 +131,8 @@ Production defects found, all of performance:
 - The mixed row's first rows are untimed, and their G2 side ran with too few frames in flight; a retake is under way.
 - The CPU executor's palladion-cpu rows ran under foreign load. Its timed mini retake after the overhead fix waits for
   a slot.
-- The float boundary is ruled into the function, and its tests pass on the model, the L4 and the CPU executor. The
-  Metal run, where the rules must matter, is pending.
+- The float boundary rests on an argument plus tests that pass on every executor: the model, the CPU executor, the
+  L4 and Metal, where the rules are shown to matter.
 - From round one: the mini's CPU rows (both takes loaded), the composed frames, the wide-tile cache (designed only),
   and S1's compositor figures.
 
@@ -891,7 +891,9 @@ in place, the hashes of 60 frame-scales of the workloads did not move. The rulin
      does.
    - The CPU executor (d9e5bed9b, with the rules) equals the model on both files at 1080p and 4K, at 1 and 28
      threads. Against the model with the rules off, 4 of 4 and 90 of 96 runs differ.
-   - Metal, where the rules must matter on the GPU, is pending.
+   - Metal equals the model with the rules on, on both files. With the rules off it differs, as it must: G2-denorm
+     0 of 2 renders identical (up to 220 codes; `b_s` on 1,874 and 2,626 pixels), the fuzz file 1 of 48. So the rules
+     are what make Metal equal the model, and the test reaches the cases. This ran at 2^-10, the function as ruled.
 2. **A standing fuzz arm** (`gen_denorm.py fuzz`: 40 groups a frame, about 75% in the band, fresh magnitudes each
    frame). `checks.sh` now runs both files; the L4 gave 48/48 identical.
 3. **The CPU executor's floating-point mode** (`notes/cpux.md`). Nothing sets MXCSR or FPCR; flush-to-zero and
