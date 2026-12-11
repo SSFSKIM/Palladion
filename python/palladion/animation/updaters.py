@@ -120,7 +120,9 @@ component's previous value other than by passing it through (`_growing`), whatev
 methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() + dt)`
 advance it.
 
-**Limits.** A read the tracer does not rebind (a path through a library's own objects)
+**Limits.** The refusal of an animation beside a step that advances from its own old
+value counts a rotation or a scale about the object's own centre as a step of translation,
+though Manim's sum is then exact. A read the tracer does not rebind (a path through a library's own objects)
 is taken as a constant, its value at the compile, and a change the updater makes to a
 library object's attributes (other than a container's or a `SimpleNamespace`'s) is not
 seen: it is made once, at the compile, on the author's object.
