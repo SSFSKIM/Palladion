@@ -24,7 +24,8 @@ class Add(ManimAnimation):
 
     def __init__(self, *mobjects, run_time=0.0, **kwargs):
         if not mobjects:
-            raise TypeError("Add takes at least one mobject")
+            raise TypeError("Add() names nothing, where Manim's Add() puts an empty Group on the scene, which draws "
+                            "nothing. Name the mobjects to put on: Add(m).")
         _handles_only(mobjects, "Add")
         self._subjects_given = tuple(mobjects)  # as written, in order: V3's model reads them
         if len(mobjects) == 1:

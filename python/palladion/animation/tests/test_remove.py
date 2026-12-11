@@ -2,7 +2,9 @@
 length 0 standing between two children of the scene's root `Sequential` that takes its
 subjects off the scene's lists and suspends nothing. Pinned against Manim 0.20.1 through
 a real `Scene`: after `self.remove(d)` between two waits, `d` is off `Scene.mobjects`
-and its updater is not called; removing an object that is not on changes nothing."""
+and its updater is not called; removing an object neither on the lists nor inside an
+entry of them changes nothing. Presence is read off the wire (`wiremodel`): each frame,
+whether the node and its ancestors are visible."""
 
 from __future__ import annotations
 
@@ -10,10 +12,17 @@ from fractions import Fraction
 
 import pytest
 
-from palladion import Add, AddUpdater, Dot, Remove
+from palladion import Add, AddUpdater, Dot, Remove, VGroup
+from palladion.animation import updaters
+from palladion.animation.updaters import WAITING
+from palladion.core.properties import UNSET
+from palladion.ir import schema_fb as fb
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion.timeline import scenelist as SL
+from palladion.timeline.animation import played
+from palladion.timeline.tests.wiremodel import Model
 
+from .test_typeset_reveals import _in_succession, _spans
 from .test_updater_emit import mover, placed, steps  # noqa: F401  (fixtures)
 from .updater_seams import classing, emitting, hooks, suspending  # noqa: F401  (fixtures and theirs)
 
@@ -32,14 +41,73 @@ def _lists(listed, root) -> list:
             for r in SL.run(SL.SceneList().add(*listed), SL.from_timeline(root))]
 
 
+def _drawn(listed, made, *keys) -> dict:
+    """Whether each of `keys`' nodes is drawn at each of ten frames (fps 10) of
+    `Sequential(Wait(0.5), made, Wait(0.5))` with `listed` added: the node and each of its
+    ancestors visible on the wire. `made` is keyed "r"."""
+    s = _scene(*listed, timeline=Sequential(Wait(0.5, key="before"), made, Wait(0.5, key="after")))
+    model = Model(s.to_wire())
+    spans = _spans(model, 10, _in_succession(model, 10, ("before", "r", "after")))
+    P = fb.PropertyId
+
+    def on(n, k) -> bool:
+        while n >= 0:
+            if model.value(n, P.Visible, k, spans, unset=UNSET[P.Visible])[0] <= 0:
+                return False
+            n = model.parents[n]
+        return True
+
+    return {key: [on(model.node(key), k) for k in range(10)] for key in keys}
+
+
+def _keyed(key):
+    d = Dot()
+    d.node.key = key
+    return d
+
+
+UP_TO_THE_REMOVE = [True] * 5 + [False] * 5
+
+
 def test_remove_takes_its_subjects_off_and_puts_nothing_on():
     a, b = Dot(), Dot()
     r = Remove(a, b)
     assert tuple(r.removes()) == (a, b) and tuple(r.introduces()) == ()
     assert r.run_time == 0 and r.suspend_mobject_updating is False and r.changes() == []
     assert not getattr(type(r), "_no_play", False)
-    with pytest.raises(TypeError, match="Remove takes at least one mobject"):
-        Remove()
+
+
+EMPTY = {
+    Remove: r"^Remove\(\) names nothing, where Manim's scene\.remove\(\) is a no-op\. Name the mobjects to take "
+            r"off: Remove\(m\)\.$",
+    Add: r"^Add\(\) names nothing, where Manim's Add\(\) puts an empty Group on the scene, which draws nothing\. "
+         r"Name the mobjects to put on: Add\(m\)\.$",
+}
+
+
+@pytest.mark.parametrize("cls", [Add, Remove])
+def test_a_call_that_names_nothing_is_refused_and_the_remedy_builds(cls):
+    """Manim 0.20.1, through a real `Scene`: `scene.remove()` changes nothing; `Add()` is an
+    `Add` of an empty `Group`, which `self.play` puts on the scene (with a run time; of
+    none, `play` raises for the zero run time)."""
+    with pytest.raises(TypeError, match=EMPTY[cls]):
+        cls()
+    m = Dot()
+    _scene(*([m] if cls is Remove else []), timeline=Sequential(Wait(0.5), cls(m), Wait(0.5))).to_wire()
+
+
+def test_the_camera_frame_is_passed_over_as_scene_remove_passes_it():
+    """`Scene.remove`'s rule: Manim's frame draws nothing, so a `Remove` of it takes
+    nothing off; of it alone, the item does nothing."""
+    s, d = Scene(fps=10), _keyed("d")
+    frame = s.camera.frame
+    alone = Remove(frame)
+    assert alone.mobjects == () and tuple(alone.removes()) == () and alone._subjects_given == ()
+    both = Remove(frame, d)
+    assert both.mobject is d and both._subjects_given == (d,) and tuple(both.removes()) == (d,)
+    assert _drawn([d], Remove(frame, key="r"), "d") == {"d": [True] * 10}
+    e = _keyed("e")
+    assert _drawn([e], Remove(frame, e, key="r"), "e") == {"e": UP_TO_THE_REMOVE}
 
 
 @pytest.mark.parametrize("cls", [Add, Remove])
@@ -58,11 +126,24 @@ def test_the_lists_after_a_remove():
     assert after[-1] == [b]
 
 
+def test_the_subject_is_drawn_up_to_the_remove_and_not_after():
+    a, b = _keyed("a"), _keyed("b")
+    assert _drawn([a, b], Remove(a, key="r"), "a", "b") == {"a": UP_TO_THE_REMOVE, "b": [True] * 10}
+
+
 def test_removing_an_object_not_on_changes_nothing(emitting):
-    a, e = Dot(), Dot()
+    a, e = _keyed("a"), _keyed("e")
     root = Sequential(Wait(0.5), Remove(e), Wait(0.5))
     assert _lists([a], root)[-1] == [a]
-    _scene(a, timeline=root).to_wire()
+    assert _drawn([a], Remove(e, key="r"), "a", "e") == {"a": [True] * 10, "e": [False] * 10}
+
+
+def test_named_difference_a_group_not_on_the_lists_is_taken_off_with_its_members():
+    """Manim 0.20.1, through a real `Scene`: with `f` added alone, `self.remove(VGroup(f))`
+    leaves `[f]` (the group is neither on the lists nor inside an entry of them). Here the
+    group is taken off with its family, `f` with it, until presence reads the lists."""
+    f = _keyed("f")
+    assert _drawn([f], Remove(VGroup(f), key="r"), "f") == {"f": UP_TO_THE_REMOVE}
 
 
 REFUSED = (r"^Remove\(<Dot>\) at test_remove\.py:\d+ stands inside Parallel at test_remove\.py:\d+\. Put "
@@ -83,3 +164,54 @@ def test_an_updater_on_a_removed_object_is_cut_at_the_remove(suspending, placed,
     root = Sequential(Wait(0.5), AddUpdater(d, mover()), Wait(0.5), Remove(d), Wait(0.5))
     _scene(d, timeline=root).to_wire()
     assert placed == [(Fraction(1, 2), 1)]
+
+
+# -- with V3's scene-list model -----------------------------------------------------------
+
+class _ModelStops(Exception):
+    """V3's model stops on the scene: its table does not play `Remove` yet."""
+
+
+def _on_during(got, kids, i) -> bool:
+    """Whether a `Compiler.on_lists` answer `got` has its handle on the lists while the
+    root's child `kids[i]` plays."""
+    def at(edge):
+        return next(j for j, k in enumerate(kids) if k is edge.child), edge.at
+
+    for span in got.spans:
+        j, w = at(span.on)
+        if j > i or (j == i and w != "begin"):
+            continue
+        if span.off is None:
+            return True
+        j, w = at(span.off)
+        if j > i or (j == i and w == "end"):
+            return True
+    return False
+
+
+@pytest.mark.xfail(strict=True, raises=(WAITING["on_lists"], _ModelStops),
+                   reason="waits for c3/v3-model-table on trunk: Remove on the scene-list model's table, read "
+                          "through V3's Compiler.on_lists")
+def test_removing_a_listed_groups_member_compiles_to_manims_lists(monkeypatch):
+    """Manim 0.20.1, through a real `Scene`: with `g = VGroup(a, b)` added, `self.remove(a)`
+    between two waits leaves `[b]`, `g` dissolved into its other member. The compile's
+    read of the lists (`on_lists`, asked at the `Remove`'s plan) says the same: `g`, `a`
+    and `b` on while the first wait plays, only `b` while the last does."""
+    a, b = Dot(), Dot()
+    g = VGroup(a, b)
+    root = Sequential(Wait(0.5), Remove(a), Wait(0.5))
+    got, plan = {}, Remove._plan
+
+    def asking(self, compiler):
+        got.update((name, updaters.on_lists(compiler, h)) for name, h in (("g", g), ("a", a), ("b", b)))
+        plan(self, compiler)
+
+    monkeypatch.setattr(Remove, "_plan", asking)
+    _scene(g, timeline=root).to_wire()
+    stops = {name: str(x.stop) for name, x in got.items() if x.stop is not None}
+    if stops:
+        raise _ModelStops(stops)
+    kids = [played(k) for k in root.items]
+    assert {name for name, x in got.items() if _on_during(x, kids, 0)} == {"g", "a", "b"}
+    assert {name for name, x in got.items() if _on_during(x, kids, 2)} == {"b"}
