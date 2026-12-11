@@ -13,8 +13,8 @@
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
 //   position at step 0. A frame with no Tier-1 draw and no card holds the empty
 //   section, a zero exposure and the sentinel camera.
-// - 2D draws, in paint order (siblings by z_index, ties in node order; a node before
-//   its children): a fill when its alpha is above zero, then a stroke when its width
+// - 2D draws, in paint order (siblings by z_index, then by paint_rank, ties in node order;
+//   a node before its children): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
 //   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
 //   outlines) goes out as PathGeometry, by its hash; a path evaluated for the frame (a curve,
@@ -55,6 +55,7 @@
 #include <cstring>
 #include <limits>
 #include <unordered_map>
+#include <utility>
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/ir/hash.h"
@@ -288,9 +289,11 @@ class Realizer {
   template <class Emit>
   void paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
     std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) {
-      return z_order(sc.nodes[a][S::PropertyId::ZIndex][0]) < z_order(sc.nodes[b][S::PropertyId::ZIndex][0]);
-    });
+    const auto key = [&](std::uint32_t i) {
+      const EvaluatedNode& n = sc.nodes[i];
+      return std::pair{z_order(n[S::PropertyId::ZIndex][0]), z_order(n[S::PropertyId::PaintRank][0])};
+    };
+    std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
     for (std::uint32_t i : order) {
       if (!sc.nodes[i].visible) continue;
       emit(i);

@@ -36,7 +36,7 @@ enum PropertyId : ushort {
   Scale = 3,          // 3
   Opacity = 4,        // 1: multiplies the subtree's alpha
   Visible = 5,        // 1: 0 hides the subtree, any other value shows it
-  ZIndex = 6,         // 1: 2D paint order among siblings; ties keep node order
+  ZIndex = 6,         // 1: 2D paint order among siblings; ties go by PaintRank, then node order
   FillColor = 7,      // 3: sRGB-encoded, display-referred 2D colour
   FillOpacity = 8,    // 1
   StrokeColor = 9,    // 3: sRGB-encoded
@@ -71,6 +71,9 @@ enum PropertyId : ushort {
                       // binding time is Time on a Glyph whose Geometry track has a Warp clip (the
                       // clip's geometry holds after it); a constant that is not such an integer is
                       // refused at build.
+  PaintRank = 31,     // 1: 2D paint order among siblings of equal ZIndex (NaN as 0, as ZIndex reads
+                      // it); ties keep node order. Base 0. Only the SDK's presence pass writes it
+                      // (Manim's place in the scene list); it is not an authoring name.
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -313,8 +316,9 @@ enum TrimMode : ubyte {
 /// with a Close, or its first point (x0, y0) and last point (x1, y1), in the path's
 /// local units as the source gives them (before any transform), satisfy
 /// |x0 - x1| <= 1e-6 + 1e-5 |x1| and |y0 - y1| <= 1e-6 + 1e-5 |y1| (Manim's
-/// consider_points_equals_2d with its default tolerance, as the SDK decided before it
-/// stopped writing Close), compared in binary64 on the source's own values. The decision
+/// consider_points_equals_2d with its default tolerance, the test the SDK applied to
+/// constant paths before it stopped writing Close), compared in binary64 on the
+/// source's own values. The decision
 /// reads the path's points at each instant and never the node's transform. It decides
 /// only where the dashes join: no Close is written for it, so it never closes a stroke,
 /// which closes a subpath by its own test on scene units (C1 K5.c).

@@ -494,12 +494,17 @@ def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
 def test_enrolling_a_parent_after_many_enrolled_children_is_linear(monkeypatch) -> None:
     """Counts the work and not the time, which is the machine's load as much as the code's: the
     lines Python runs while a parent is enrolled whose children the transaction holds already.
-    A loop on one line counts once per pass, and a search of a list made inside C (`remove`,
-    `in`, `index`) runs the line of the `__eq__` given to `Group` here for each element it
-    passes. Eight times the children may run at most eight times the lines; a pass over the
+    A loop on one line counts once per pass, and a search of a list of nodes made inside C
+    (`remove`, `in`, `index`) runs the line of the `__eq__` given to `Group` here for each
+    node it passes that is not the one sought (C tries identity first, so a hit runs none).
+    Eight times the children may run at most eight times the lines; a pass over the
     children for each child runs sixty-four times. No collection runs while the lines are
     counted: one would run the finalizers of whatever the suite left behind, and their lines
-    are not the enroll's."""
+    are not the enroll's.
+
+    What the count cannot see is a pass made inside C over values with no Python `__eq__`:
+    the children's ids kept in a list, a `tuple` or `set` of the children built for each
+    child. The test below measures those."""
     import gc
     import sys
 
@@ -532,5 +537,47 @@ def test_enrolling_a_parent_after_many_enrolled_children_is_linear(monkeypatch) 
         return ran
 
     small, large = lines(200), lines(1600)
-    assert small > 200, small  # the count saw the walk over the children
+    # The count saw the walk over the children. A walk made wholly inside C would fail this
+    # line and be no fault: it would then want another floor.
+    assert small > 200, small
     assert large <= 8 * small, (small, large)
+
+
+def test_enrolling_a_parent_after_many_enrolled_children_takes_linear_time() -> None:
+    """The passes the count above cannot see, by the processor time of this thread, which a
+    loaded machine stretches far less than it stretches the clock: the least of five enrolls
+    of a parent at 400 held children and at 6,400. Sixteen times the children take about
+    sixteen times the time (17 measured at K1); with the children's ids kept in a list, or
+    a `tuple` of the children built for each child, about two hundred times. The bound is
+    four times linear, so far from both that load decides neither.
+
+    One class of quadratic walk passes both tests: a removal from the front of the saved
+    children for each held child (`remove` in list order, `pop(0)`, `del [0]`). Its only
+    work inside C is the `memmove` that closes the list up, about 30 times the time for
+    sixteen times the children."""
+    import gc
+    import time
+
+    def least(k: int) -> int:
+        best = None
+        for _ in range(5):
+            s = scene()
+            kids = [Group() for _ in range(k)]
+            with s.compiling():
+                s.enroll(*kids)
+                parent = Group(*kids)
+                collecting = gc.isenabled()
+                gc.disable()
+                try:
+                    start = time.thread_time_ns()
+                    s.enroll(parent)
+                    took = time.thread_time_ns() - start
+                finally:
+                    if collecting:
+                        gc.enable()
+            best = took if best is None else min(best, took)
+        return best
+
+    small, large = least(400), least(6400)
+    assert small > 0, small  # the clock resolved the smaller enroll
+    assert large <= 4 * 16 * small, (small, large)

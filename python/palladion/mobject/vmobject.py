@@ -24,9 +24,10 @@ expression), reads reduce to expressions, and a read that needs a number raises 
 I1's guard. Its points take live reads only: a captured read is a clip's.
 
 The node's verbs and 2D points are written from the control points on every edit: a
-move to each subpath's start, a cubic per curve, and a close where a subpath ends
-where it began, as Cairo is told. The structure is a resource fixed at build, so it is
-decided without evaluating an expression, and without moving a point, by each reader
+move to each subpath's start and a cubic per curve, as Cairo is told. No close is
+written: the engine's stroke joins a subpath whose ends coincide by Manim's test on its
+points in scene units (C3 AD4; C1's K5.c). The structure is a resource fixed at build,
+so it is decided without evaluating an expression, and without moving a point, by each reader
 with its own rule from the points as they are: two components are the same where they
 are two numbers equal by that rule (Manim's), one expression object (equal expressions
 are one object), or two values the path knows as one (`_alias`). An affine map sends
@@ -473,10 +474,10 @@ class VMobject(VectorFamily, Mobject):
         else:
             node.verbs, node.points = verbs, points.astype(float)
 
-    def _structure(self, P: np.ndarray) -> tuple[list, list]:
-        """The subpaths Cairo is told, as (start, end) index pairs of whole curves, and
-        whether each closes: a curve continues the last where its first point is the
-        last's end, and a subpath closes where it ends at its start (2D, `_same`)."""
+    def _structure(self, P: np.ndarray) -> list:
+        """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
+        continues the last where its first point is the last's end (2D, `_same`). Whether a
+        stroked subpath closes is the engine's, in scene units (C3 AD4)."""
         tol, alias = self.tolerance_for_point_equality, self._alias
         idx = np.arange(4, len(P), 4)
         if P.dtype != object:
@@ -484,14 +485,8 @@ class VMobject(VectorFamily, Mobject):
         else:
             cut = [i for i in idx if not _same(P[i - 1], P[i], 2, tol, alias=alias)]
         bounds = [0, *[int(i) for i in cut], len(P)]
-        spans, closes = [], []
-        for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True):
-            if i2 - i1 < 4:
-                continue
-            spans.append((i1, i1 + 4 * ((i2 - i1) // 4)))
-            closes.append(bool(_equal_2d(P[i1:i1 + 1], P[i2 - 1:i2], tol)[0]) if P.dtype != object
-                          else _same(P[i1], P[i2 - 1], 2, tol, alias=alias))
-        return spans, closes
+        return [(i1, i1 + 4 * ((i2 - i1) // 4)) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True)
+                if i2 - i1 >= 4]
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
         """For `new`, an affine image of the path's own points index for index: each pair of
@@ -507,7 +502,7 @@ class VMobject(VectorFamily, Mobject):
         n = len(P) - len(P) % 4
         spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
-        pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)[0]}
+        pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)}
         pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
 
         def undecided(a: int, b: int, dims: int) -> set:
@@ -547,14 +542,12 @@ class VMobject(VectorFamily, Mobject):
         if len(P) == 0:
             return np.zeros(0, dtype=np.uint8), np.zeros(0, dtype=P.dtype)
         verbs, out = [], []
-        for (i1, i2), closed in zip(*self._structure(P), strict=True):
+        for i1, i2 in self._structure(P):
             m = (i2 - i1) // 4
             quads = P[i1:i2].reshape(m, 4, 3)
             verbs.append([V.MoveTo] + [V.CubicTo] * m)
             out.append(P[i1:i1 + 1, :2])
             out.append(quads[:, 1:, :2].reshape(-1, 2))
-            if closed:
-                verbs.append([V.Close])
         return (np.array([v for vs in verbs for v in vs], dtype=np.uint8),
                 np.concatenate(out).reshape(-1) if out else np.zeros(0, dtype=P.dtype))
 

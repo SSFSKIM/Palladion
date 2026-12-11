@@ -3,7 +3,9 @@ snapshot, its check and the frame key, per frame, on two scenes at 1 and 8 shutt
 steps, for one or more builds of pld-ir side by side.
 
 Scenes: static_paths.py's 10^4 static paths (V1's stand-in for W-illus, nothing
-moves) and bench_builder.py's W-math-sized scene (2,337 paths, a tween per group).
+moves), bench_builder.py's W-math-sized scene (2,337 paths, a tween per group), and
+that scene with one Transform (w_math_morph: a glyph morphs into a square over the
+first beat, frames 0 to 60 of the 120 timed). --scene picks some of them.
 Per frame is (time of frames 0..1+F) - (time of frame 0 alone), over F, the median
 of the runs; builds alternate within each run, so load drifts alike on all of them.
 The script runs under the machine's measurement lock (tools/measure) and the load average is
@@ -43,13 +45,42 @@ def load(path: Path, name: str):
     return module
 
 
-def scenes(out: Path, pld_ir: str) -> dict[str, Path]:
+def w_math_morph(bench):
+    """W-math with one Transform: the first group's first glyph morphs into a square over
+    the first beat, its progress tweened 0 to 1; the square, its target, below the groups."""
+    import numpy as np
+    from palladion.core import Morph, Path as Shape
+
+    s = bench.scene()
+    beat = s.timeline.children[0]
+    source = s.root.children[0].children[0]
+    target = Shape(np.array([0, 1, 1, 1, 4], dtype=np.uint8),
+                   np.array([[-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]]), type_name="Square")
+    target.translation = (0.0, -3.0, 0.0)
+    target.fill_color, target.fill_opacity = (0.2, 0.6, 1.0), 1.0
+    target.stroke_color, target.stroke_width = (1.0, 1.0, 1.0), 0.04
+    morph = Morph(source, target, during=beat, type_name="Transform")
+    morph.tween("morph_progress", start=0.0, to=1.0, during=beat)
+    s.add(target, morph)
+    return s
+
+
+SCENES = ("static_paths_1e4", "w_math", "w_math_morph")
+
+
+def scenes(out: Path, pld_ir: str, names=SCENES) -> dict[str, Path]:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "python"))
-    subprocess.run([sys.executable, str(Path(__file__).with_name("static_paths.py")), str(out), "10000"],
-                   check=True, env=env)
-    load(ROOT / "cpp/ir/tests/py/bench_builder.py", "bench_builder").scene().write_wire(out / "w_math.wire")
+    if "static_paths_1e4" in names:
+        subprocess.run([sys.executable, str(Path(__file__).with_name("static_paths.py")), str(out), "10000"],
+                       check=True, env=env)
+    bench = load(ROOT / "cpp/ir/tests/py/bench_builder.py", "bench_builder")
+    if "w_math" in names:
+        bench.scene().write_wire(out / "w_math.wire")
+    if "w_math_morph" in names:
+        w_math_morph(bench).write_wire(out / "w_math_morph.wire")
     built = {}
-    for name, wire in (("static_paths_1e4", out / "static_paths.wire"), ("w_math", out / "w_math.wire")):
+    for name in names:
+        wire = out / ("static_paths.wire" if name == "static_paths_1e4" else f"{name}.wire")
         built[name] = out / f"{name}.pldn"
         subprocess.run([pld_ir, "build", str(wire), "-o", str(built[name])], check=True, capture_output=True)
     return built
@@ -93,6 +124,7 @@ def main() -> int:
     ap.add_argument("--pld-ir", action="append", required=True, help="label=path, repeatable")
     ap.add_argument("--frames", type=int, default=0, help="F (default: 40 at 8 steps on 10^4 paths, else 120)")
     ap.add_argument("--runs", type=int, default=5)
+    ap.add_argument("--scene", action="append", choices=SCENES, help="repeatable (default: all)")
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--timed", action="store_true", help="the inner entry, which tools/measure runs; not for direct use")
     a = ap.parse_args()
@@ -102,7 +134,7 @@ def main() -> int:
     builds = dict(x.split("=", 1) for x in a.pld_ir)
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d)
-        built = scenes(tmp, next(iter(builds.values())))
+        built = scenes(tmp, next(iter(builds.values())), tuple(a.scene or SCENES))
         load_before = os.getloadavg()
         rows = []
         for scene, pldn in built.items():
@@ -117,7 +149,11 @@ def main() -> int:
                 for label, exe in builds.items():
                     row = {"scene": scene, "steps": steps, "build": label, "frames": frames, "runs": a.runs,
                            "per_frame_ms": round((statistics.median(many[label]) - statistics.median(one[label]))
-                                                 / frames * 1000, 2)}
+                                                 / frames * 1000, 2),
+                           # each run's own figure and the raw seconds, so the medians and the
+                           # run-to-run spread can be recomputed from the row alone
+                           "per_run_ms": [round((m - o) / frames * 1000, 3) for o, m in zip(one[label], many[label])],
+                           "one_s": [round(x, 6) for x in one[label]], "many_s": [round(x, 6) for x in many[label]]}
                     if a.profile:
                         row.update(profile(exe, pldn, steps, frames, tmp))
                         row["loop_ms"] = {k: round(v * row["per_frame_ms"] / 100, 2) for k, v in row["loop_pct"].items()}

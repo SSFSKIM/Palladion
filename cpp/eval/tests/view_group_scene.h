@@ -89,7 +89,8 @@ inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t f
     u.Set(std::move(w));
     s.clip(c.warped, P::Geometry, c.b, std::move(u));
   }
-  // A morph from a square to a triangle over the first interval; its endpoints hidden.
+  // A morph from a square to a triangle over the first interval; its endpoints hidden. Left out for
+  // a caller whose evaluator does not take a morph (the range evaluator refuses its points).
   if (with_morph) {
     c.source = s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
                                        {1, 1, 2, 1, 2, 2, 1, 2}));
