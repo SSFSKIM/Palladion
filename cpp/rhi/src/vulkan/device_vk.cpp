@@ -557,7 +557,7 @@ public:
     // Records, in place of a submission's work, what a submission that runs nothing holds: one barrier ordering
     // everything earlier on its queue, and what its waits waited for, before everything later, with the layout changes
     // of `relayouts` in turn (an image in both, the first's then the second's); then the ownership transfers, each in
-    // the order the work recorded them.
+    // the order the work recorded them; into `cmd` begun, which it ends.
     void recordNothingRun(VkCommandBuffer, std::span<const std::span<const Relayout>> relayouts,
                           std::span<const VkBufferMemoryBarrier2> ownership);
     bool allocStaging(StagingChunk&, uint64_t request);
@@ -2448,9 +2448,6 @@ void VkDev::refuseUpload(const char* fmt, ...) {
 
 void VkDev::recordNothingRun(VkCommandBuffer cmd, std::span<const std::span<const Relayout>> relayouts,
                              std::span<const VkBufferMemoryBarrier2> ownership) {
-    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
     VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     m.srcStageMask = m.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -2695,6 +2692,9 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     const bool nothingRun = refusedUpload.has_value();
     if (nothingRun) {
         VK_CHECK(vkResetCommandPool(dev, e->pool.pool, 0));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VK_CHECK(vkBeginCommandBuffer(e->cmd, &bi));
         // On the main queue the uploads' layout changes are this submission's too; a copy-queue encoder's uploads run
         // in a main-queue submission of their own, which makes them (below).
         const std::span<const Relayout> both[] = {uploadRelaid, relaid}, own[] = {relaid};
@@ -2726,7 +2726,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     if (nothingRun) {
         uploaded = !uploads.empty();
         if (uploaded && e->queue == 1) {  // their submission holds the barrier alone
-            uploadPool = takePool(0);
+            uploadPool = takePool(0);  // begun
             const std::span<const Relayout> theirs[] = {uploadRelaid};
             recordNothingRun(uploadPool.cmd, theirs, {});
         }
