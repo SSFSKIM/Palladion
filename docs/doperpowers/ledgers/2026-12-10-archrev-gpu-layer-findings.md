@@ -211,6 +211,38 @@ Granted after 5.3, same records (the L4's batch started at a load of 11.2 left b
 - **The GPU-consumer ceiling** (fused, no CPU delivery): 3,084 / 967 fps on the mini and 2,237 / 649 on the L4. At 4K both are GPU-bound (0.97 of 1.03 ms; 1.44 of 1.54). At 1080p the L4's GPU is busy 84% of the wall time and the mini's 85%; the next bound is the CPU's strip build (1.8 ms a frame per worker on the mini, 2.5 on the L4).
 - **NV12, fused, is the L4's best output** (3,304 / 1,143 fps; GPU 0.19 / 0.75 ms: it writes 1.5 bytes a pixel instead of 4), and **the mini's worst fused one** (1,983 / 558; GPU 0.46 / 1.72 ms, 1.7x the RGBA8 fused kernel). The cause on Metal is not found. The other lane's note (Metal expression kernels slowing 10 to 44% after a small source change, with lost occupancy from register pressure as one hypothesis) is the same kind of observation; the two kernels' MSL is what the build generates (`build/release/spikes/gpulayer/frame/pgl_shaders/fused2d.metal` and `fused_nv12.metal`, from `spike/gpu-layer-frames` at `5cf82dbb`), not committed.
 
+### 5.5 Heavy 2D frames: a worker per core against threading inside one frame
+
+Asked after the verdict, because the design had computed "about 120 to 156 fps with a frame per core" on the L4 from spike A's parts (W-illus-flat's strip build 179 ms on one core, 9.8 ms with 28 threads inside one frame; production's builder 209 / 13.2), against 26 fps for production as built. Inputs are spike A's (W-illus-flat: 10,055 draws a frame, 60 frames; S-60k: 60,000 draws, 8 frames), built with production's strip builder and with spike A's C0+ (`spike/tier0-native`, linked into the harness; its strips equal production's). Every row: fused output, frame target in device memory, direct uploads, root binding, one frame per list and at most two in flight per worker. Rows: (a) one worker whose strip pool has every core (today's threading inside a frame); (b) a worker per core, each building on one thread; and the sweep of (b) over workers. Each worker builds about 8 frames, so the whole-run rate includes start-up and tail; "steady" counts between the 10th and 90th percentile of delivery times. Every row's frames equal production's, frame for frame (identity on 42 rows on the L4, 36 on the mini, untimed, before timing). Timed: the L4 15:06-15:10Z (token `cae81ee8-9fda-46d2-a59b-af998dfb9945`, load 2.6 at the start, no other GPU process inside the lock), the mini 15:56-15:59Z (load 2.0 at the start, after a minute under 3). Raw rows: `spikes/gpulayer/results/*-percore-timed.jsonl`; harness `spike/gpu-layer-frames` at `bb8d7c60`.
+
+**L4 (28 cores)**
+
+| Input, size, builder | (a) one worker, full pool: fps GPU consumer / to CPU | (b) worker per core: fps GPU consumer (steady) / to CPU | strips CPU ms per frame per worker at 1, 2, 4, 8, 16, 28 workers | (a) strips wall ms | GPU ms per frame (a) / (b) | GPU busy (a) / (b) | process cores (a) / (b) |
+|---|---|---|---|---|---|---|---|
+| W-illus-flat 1080p, production | 57.8 / 59.2 | 93.9 (131.2) / 93.0 | 187 / 190 / 195 / 199 / 203 / 208 | 14.6 | 1.06 / 1.12 | 6% / 11% | 19.3 / 20.0 |
+| W-illus-flat 1080p, C0+ | 81.0 / 88.3 | 101.1 (149.8) / 99.8 | 153 / 158 / 162 / 167 / 173 / 184 | 9.6 | 1.06 / 1.13 | 9% / 11% | 24.6 / 19.4 |
+| W-illus-flat 4K, production | 36.5 / 35.0 | 56.6 (77.3) / 51.9 | 318 / 322 / 325 / 334 / 344 / 357 | 22.2 | 3.47 / 3.40 | 13% / 19% | 19.2 / 21.0 |
+| W-illus-flat 4K, C0+ | 52.1 / 50.4 | 59.5 (85.2) / 58.0 | 264 / 272 / 274 / 283 / 296 / 320 | 14.0 | 3.38 / 3.41 | 18% / 20% | 22.0 / 20.0 |
+| S-60k 1080p, production | 30.6 / 30.9 | 73.1 (96.7) / 72.7 | 237 / 242 / 245 / 254 / 259 / 274 | 29.3 | 1.17 / 1.05 | 4% / 8% | 16.3 / 20.7 |
+| S-60k 1080p, C0+ | 69.2 / 70.1 | 69.0 (100.5) / 57.7 | 210 / 213 / 223 / 238 / 249 / 269 | 11.0 | 0.90 / 0.95 | 6% / 7% | 23.6 / 19.0 |
+
+**mini (10 cores: 6 P + 4 E)**
+
+| Input, size, builder | (a) one worker, full pool: fps GPU consumer / to CPU | (b) worker per core: fps GPU consumer (steady) / to CPU | strips CPU ms per frame per worker at 1, 2, 4, 8, 10 workers | (a) strips wall ms | GPU ms per frame (a) / (b) | GPU busy (a) / (b) | process cores (a) / (b) |
+|---|---|---|---|---|---|---|---|
+| W-illus-flat 1080p, production | 47.5 / 47.8 | 50.2 (55.8) / 51.4 | 119 / 125 / 131 / 155 / 165 | 20.1 | 9.32 / 10.17 | 44% / 51% | 8.5 / 8.4 |
+| W-illus-flat 1080p, C0+ | 57.0 / 56.6 | 58.1 (67.5) / 57.5 | 103 / 106 / 112 / 136 / 144 | 16.3 | 9.17 / 10.71 | 52% / 62% | 8.8 / 8.5 |
+| W-illus-flat 4K, production | 28.7 / 29.3 | 28.5 (32.0) / 31.3 | 194 / 213 / 209 / 267 / 280 | 33.1 | 23.30 / 26.29 | 67% / 75% | 8.4 / 8.1 |
+| W-illus-flat 4K, C0+ | 34.2 / 34.7 | 31.0 (35.9) / 32.0 | 177 / 181 / 189 / 233 / 250 | 27.4 | 23.31 / 25.81 | 80% / 80% | 8.7 / 7.9 |
+| S-60k 1080p, production | 29.5 / 30.1 | 40.0 (43.8) / 40.2 | 141 / 156 / 163 / 197 / 210 | 32.8 | 9.85 / 10.87 | 29% / 43% | 7.9 / 8.5 |
+| S-60k 1080p, C0+ | 43.2 / 42.4 | 39.9 (44.5) / 40.2 | 134 / 140 / 155 / 196 / 211 | 21.9 | 8.49 / 10.95 | 37% / 44% | 8.9 / 8.5 |
+
+- **On the L4 the estimate holds for a long render.** W-illus-flat at 1080p with production's builder: a worker per core gives 131 fps steady (138 in an untimed 24-frames-a-worker run, 116 over that whole run) against 58 for one worker with the full pool, and inside the design's 120 to 156. Over the short timed run it is 94: each worker's first frame and the tail weigh on 8 frames a worker.
+- **Memory bandwidth costs the one-thread build 11 to 16% at 28 workers** on the L4 (W-illus-flat 1080p 187 to 208 ms, 4K 318 to 357, S-60k 237 to 274): a real effect, too small to break the estimate.
+- **The idle cores in the short rows were start-up, not a lock** (untimed profile, L4): 24 of 28 cores busy over the longer run against 20 in the short one; each build 13% off a CPU against 27%; voluntary context switches the same per run whatever its length (a fixed start-up cost); no hypervisor steal (0.03%), no SMT (28 single-thread cores), and keeping large buffers out of their own mappings changed nothing. About 4,000 minor page faults a frame (16 MB of freshly touched memory) remain, not chased.
+- **C0+ narrows the gap** (one worker with the pool 81 fps, a worker per core 150 steady at 1080p), because its build parallelises better inside a frame (9.6 ms with 28 threads).
+- **On the mini a worker per core gains little, because the GPU becomes the limit.** The fused resolve of a W-illus-flat frame takes 9 to 11 ms of the M2 Pro's GPU at 1080p and 23 to 26 ms at 4K (1.1 and 3.4 ms on the L4), so the GPU is 50 to 80% busy; and the one-thread build costs 38 to 44% more at 10 workers than alone (119 to 165 ms), as the last four of its ten cores are efficiency cores and the GPU shares the memory. A heavy frame's resolve on Apple GPUs is spike A's question as much as this one.
+
 ## 6. A package paint: separate kernel or specialised resolve (4.12, "What generality costs")
 
 Built (`spikes/gpulayer/frame/shaders/paint*.slang`): the test paint is a two-octave value noise between two colours (`Grain`, an `IPaint` with `Params` and `eval`), modulated by each draw's colour. Form (i): a package kernel (its block by value, a table index, no pointer) writes a frame-sized RGBA16Float product rounded with Y5's own half cast, so the store is exact whatever the device's conversion rounding; the resolve reads it where a command's paint is the package paint. Form (ii): the resolve specialised over the paint's type at build time, evaluating it only where a command covers the pixel, with the same rounding. Both on the unfused chain and the fused output.
