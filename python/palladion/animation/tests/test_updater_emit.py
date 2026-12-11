@@ -718,6 +718,97 @@ def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering
     assert set(placed) == {(0, 2)}
 
 
+# Membership per write: a stateful write (its step reads its old value or the frame period,
+# or it advances state kept in Python) or a foreign one (outside the carrier's family) is cut
+# to the lists; a stateless write of the carrier's own family is emitted over its whole window.
+STOP = updaters.ModelStops("the model does not port Thing at x.py:1", "stopped")
+
+
+def _out_and_back():
+    """`d` faded out, then in again; the read knows the exit and stops before the return."""
+    d = dot("d")
+    w, fo = Wait(0.5), FadeOut(d)
+    root = Sequential(w, fo, Wait(0.5), FadeIn(d), Wait(0.5))
+    E = updaters.Edge
+    return d, root, updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
+
+
+def _clock():
+    t = ValueTracker(0.0)
+    t.node.key = "t"
+    t.add_updater(lambda m, dt: m.increment_value(dt))
+    return t
+
+
+def _clip(steps_, node, placed_, prop="translation"):
+    """The interval of `node`'s one clip of `prop`, in seconds, from `placed`."""
+    k = [i for i, s_ in enumerate(steps_) if s_[0] is node and s_[1] == prop]
+    assert len(k) == 1, k
+    return placed_[k[0]]
+
+
+def test_a_follower_out_and_back_past_a_stop_is_emitted_over_its_whole_window(suspending, entering, placed, steps):
+    t = _clock()
+    d, root, lists = _out_and_back()
+    d.add_updater(lambda m, dt: m.set_x(t.get_value()))
+    entering[d] = lists
+    scene(t, d, timeline=root).to_wire()
+    assert _clip(steps, d.node, placed) == (0, Fraction(7, 2))
+
+
+def test_a_follower_out_and_back_past_a_stop_is_right_on_its_return(suspending, entering, pld_ir, tmp_path):
+    t = _clock()
+    d, root, lists = _out_and_back()
+    d.add_updater(lambda m, dt: m.set_x(t.get_value()))
+    entering[d] = lists
+    ev = golden.Evaluated(pld_ir, scene(t, d, timeline=root), tmp_path)
+    for k in (20, 25, 30, 35):
+        assert x(ev, "d", k) == pytest.approx(ev.prop("t", "value", k)[0], abs=1e-12)
+
+
+def test_a_follower_of_an_object_entering_after_a_stop_builds_over_its_whole_window(suspending, entering, placed,
+                                                                                     steps):
+    t = _clock()
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(t.get_value()))
+    entering[d] = updaters.OnLists((), STOP)
+    scene(t, timeline=Sequential(Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    assert _clip(steps, d.node, placed) == (0, 2)
+
+
+def test_a_dt_holder_that_left_before_a_stop_does_not_step_after_it(suspending, entering, placed):
+    d, root, lists = _out_and_back()
+    d.add_updater(mover())
+    entering[d] = lists
+    scene(d, timeline=root).to_wire()
+    assert placed == [(0, Fraction(3, 2))]
+
+
+def test_a_follower_writing_another_object_is_cut_to_the_lists(suspending, placed, steps):
+    t = _clock()
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    d.add_updater(lambda m: e.set_x(t.get_value()))
+    scene(t, d, e, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+    assert _clip(steps, e.node, placed) == (0, Fraction(3, 2))
+
+
+def test_one_updater_gets_a_window_per_property_under_one_updater(suspending, entering, placed, steps):
+    """One updater with a stateful write (`a`'s shift) and a follower (`b`'s x): the first is
+    cut at the exit the read knows, the second runs over the whole window, two clips over two
+    intervals under one `Updater`."""
+    t = _clock()
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    g = VGroup(a, b)
+    w, fo = Wait(0.5), FadeOut(g)
+    root = Sequential(w, fo, Wait(0.5), FadeIn(g), Wait(0.5))
+    E = updaters.Edge
+    g.add_updater(lambda m, dt: (m[0].shift(C.RIGHT * dt), m[1].set_x(t.get_value())))
+    entering[g] = updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
+    scene(t, g, timeline=root).to_wire()
+    assert _clip(steps, a.node, placed) == (0, Fraction(3, 2)) and _clip(steps, b.node, placed) == (0, Fraction(7, 2))
+    assert next(s_ for s_ in steps if s_[0] is a.node)[3] is next(s_ for s_ in steps if s_[0] is b.node)[3]
+
+
 @pending("on_lists")
 def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
     d = dot("d")
@@ -730,6 +821,12 @@ def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
     """An empty animation group stops the model where Manim raises, and the scene builds;
     an object first faded in after it, with an updater set up at the start, is refused
     quoting the stop's own fact: a clause with no remedy of its own."""
+    from palladion.timeline import compile as K
+
+    from .updater_seams import suspenders_as_v3
+
+    if not hasattr(K.Compiler, "suspenders"):  # the read this test is not about
+        monkeypatch.setattr(updaters, "suspenders", suspenders_as_v3)
     seen = []
     real = updaters.on_lists
 

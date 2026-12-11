@@ -20,13 +20,19 @@ it. Where it is attached on the timeline (C3's ruling):
   `ResumeUpdating`) are a later head's.
 
 An attachment's window runs from the scene's start or an `AddUpdater` to a removal or the
-scene's end, and is cut to where its object is on Manim's scene lists (Manim calls no
-updater of an object off them), as V3's scene-list model gives it (`on_lists`, every edge
-taken from the read): a window that meets no span the model knows emits and declares
-nothing (an object never on, an attachment wholly while it is off); one that meets one
-steps over the two's intersection; one that covers a return (two spans) is refused. Where
-the model stops before the object first comes on, a call on the handle is refused and an
-`AddUpdater` item is taken where it stands.
+scene's end. Manim calls no updater of an object off its scene lists, which shows only in a
+write that membership can change: a stateful one (its step reads its own previous value or
+the frame period, or it advances state kept in Python) or a foreign one (outside the
+carrier's family: another object, a value kept in Python). Each such write, per property,
+is cut to where its object is on the lists, as V3's scene-list model gives it (`on_lists`,
+every edge taken from the read): a window that meets no span the model knows emits and
+declares nothing for it (an object never on, an attachment wholly while it is off); one
+that meets one steps over the two's intersection; one that covers a return (two spans) is
+refused. Where the model stops before the object first comes on, a call on the handle is
+refused and an `AddUpdater` item is taken where it stands. A stateless write of the
+carrier's own family, a follower, is the same whenever it is made: it is emitted over the
+whole window, with no read of the lists, whether its object enters late, leaves, returns
+or the model stops; while the object is off it is not drawn.
 
 **Two phases**, one per hook of the compile's (`Mobject._plan_updaters` and
 `Mobject._emit_updaters`, each handed the scene's reached handles in update order).
@@ -100,11 +106,14 @@ animation that plays on it, and the animation's copies may run them):
   first write (an absolute follower attached away from its target). Head 2 removes it
   under `frame_clock="manim"`.
 
-**Named difference past a model stop.** Where the scene-list model stops while the object
-is on (a span still open at the stop), no exit past it is seen: the updater steps to its
-removal or the scene's end, through a removal Manim would stop it at. An object that left
-before a stop and may come back after it is taken as off from its exit (an object with a
-`dt` updater returning: none in V10's population of Manim scenes).
+**Named differences past a model stop**, in a stateful or foreign write only:
+
+- Where the scene-list model stops while the object is on (a span still open at the
+  stop), no exit past it is seen: the write steps to its removal or the scene's end,
+  through a removal Manim would stop it at.
+- An object that left before a stop and comes back after it is taken as off from its exit,
+  so the write does not resume on its return (returns of a `dt` holder are 0 in V10's
+  population of Manim scenes).
 
 **Incremental**, per component of a written property: its traced step reads that
 component's previous value other than by passing it through (`_growing`), whatever
@@ -1609,9 +1618,11 @@ def plan(compiler, handles) -> None:
         events = timed.get(id(h))
         if not events:
             continue
-        for seg_start, seg_end, entries in _segments(compiler, clock, h, events):
+        segments, windows = _segments(compiler, clock, h, events)
+        lists = _Lists(compiler, clock, h, windows)
+        for seg_start, seg_end, entries in segments:
             ranks.setdefault(id(h), len(ranks))
-            _plan_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, state, tops,
+            _plan_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, state, tops, lists,
                           out.planned)
     _PLANS[compiler] = out
 
@@ -1711,14 +1722,11 @@ def _timed(clock: _Clock, handles) -> dict:
 
 def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     """`(start, end, entries)`: the spans over which one set of `h`'s updaters runs, in
-    order, each set in Manim's list order (`entries`: `(key, fn, the attachment's site)`)."""
+    order, each set in Manim's list order (`entries`: `(key, fn, the attachment's site)`),
+    and the attachment windows they are cut from (`_windows`)."""
     windows = _windows(clock, timed)
     if not windows:
-        return []
-    windows = _on_scene(compiler, clock, h, windows)
-    if not windows:
-        return []
-    _refuse_after_replacement(compiler, clock, h, windows)
+        return [], []
     # Every point is the scene's start or end or an edge of a child of the root Sequential
     # (`_placed`), which the tree orders: a point it does not is this module's error.
     pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
@@ -1738,21 +1746,46 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
             out[-1] = (out[-1][0], pts[k + 1], entries)
         else:
             out.append((pts[k], pts[k + 1], entries))
-    return out
+    return out, windows
 
 
-def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
-    """Each attachment window cut to where `h` is on Manim's scene lists (`on_lists`): one
-    that meets no known span emits nothing (never on, or attached wholly while off); one
-    that meets one steps over the two's intersection; one that meets two spans covers a
-    return, refused. Where the model stops before `h` first comes on, a call on the handle
-    is refused and an `AddUpdater` item is taken where it stands; a span still open at the
-    stop runs to the window's end, and an object that left before the stop is off from its
-    exit (the named difference past a stop)."""
-    got = on_lists(compiler, h)
-    spans = [(_edge_pt(compiler, x.on), _edge_pt(compiler, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
-    out = []
-    for key, fn, a, b, site, by_item in windows:
+class _Lists:
+    """Where `h` is on Manim's scene lists (`on_lists`, asked once, and only for a write the
+    lists can show: `_shown`), as each of its attachment windows is cut to them: one that
+    meets no known span emits nothing (never on, or attached wholly while off); one that
+    meets one steps over the two's intersection; one that meets two covers a return,
+    refused. Where the model stops before `h` first comes on, a call on the handle is
+    refused and an `AddUpdater` item is taken where it stands; a span still open at the stop
+    runs to the window's end, and an object that left before the stop is off from its exit
+    (the named differences past a stop)."""
+
+    def __init__(self, compiler, clock: _Clock, h, windows: list):
+        self.c, self.clock, self.h, self.windows = compiler, clock, h, windows
+        self.got = None
+        self.cuts: dict = {}
+
+    def cut(self, fn, s0: _Pt, s1: _Pt):
+        """[s0, s1), a segment of `fn`'s window, cut to the lists: `(start, end)`, or None."""
+        clock = self.clock
+        w = next((w for w in self.windows if w[1] is fn and clock.le(w[2], s0) and clock.le(s1, w[3])), None)
+        if w is None:
+            return s0, s1
+        if id(w) not in self.cuts:
+            self.cuts[id(w)] = self._window(w)
+        got = self.cuts[id(w)]
+        if got is None:
+            return None
+        start = got[0] if clock.le(s0, got[0]) else s0
+        end = got[1] if clock.le(got[1], s1) else s1
+        return None if clock.le(end, start) else (start, end)
+
+    def _window(self, w):
+        clock, h = self.clock, self.h
+        if self.got is None:
+            self.got = on_lists(self.c, h)
+        got = self.got
+        _, fn, a, b, site, by_item = w
+        spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
         met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
         if len(met) >= 2:
             _refuse_return(h, fn, site, by_item, met[0][2], met[1][2])
@@ -1760,14 +1793,12 @@ def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
             on, off, _ = met[0]
             start = on if clock.le(a, on) else a
             end = off if clock.le(off, b) else b
-            if not clock.same(start, end):
-                out.append((key, fn, start, end, site, by_item))
-            continue
+            return None if clock.same(start, end) else (start, end)
         if got.stop is not None and not spans:  # the model stops before `h` first comes on
             if not by_item:
                 _refuse_stopped(h, fn, site, got.stop)
-            out.append((key, fn, a, b, site, by_item))
-    return out
+            return a, b
+        return None
 
 
 def _is_edge(off) -> bool:
@@ -1857,10 +1888,10 @@ def _windows(clock: _Clock, timed: list) -> list:
 
 
 def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float, state,
-                  tops: set, out: list) -> None:
-    """Traces `h`'s updaters in force over [s0, s1), classes each write by the animations
-    that suspend `h` there (this module's docstring), declares it to the compile and adds
-    it to `out`."""
+                  tops: set, lists: _Lists, out: list) -> None:
+    """Traces `h`'s updaters in force over [s0, s1), cuts each write the lists can show to
+    them (`_shown`, `_Lists`), classes it by the animations that suspend `h` there (this
+    module's docstring), declares it to the compile and adds it to `out`."""
     fns = [fn for _, fn, _ in entries]
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
@@ -1891,9 +1922,20 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
                 f"plays on {h!r}: the two traces part at {parted}. Write the updater to do the same with a copy of "
                 f"{h!r} as its first parameter as with {h!r} itself.")
     animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
+    own = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
+    timed = _timed_by_dt(fns, h, dt, state, bool(live), t, own)
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
+        fn = w.origin if w.origin is not None else fns[0]
+        site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
+        p0, p1 = s0, s1
+        if _shown(w, own, timed):
+            got = lists.cut(fn, s0, s1)
+            if got is None:
+                continue
+            p0, p1 = got
+        _refuse_after_replacement(compiler, clock, h, p0, fn, site)
         # the path rule (this module's docstring), per live play: through the argument or a
         # bound self, the play's copy where the node is in its animated family (live) and a
         # clone whose changes are dropped elsewhere (split around the play); through a
@@ -1907,15 +1949,35 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
                 held.append((it, iv))
         splits = list(frozen) + held
         if _follows(w.node, w.prop):
-            fn = w.origin if w.origin is not None else fns[0]
-            _refuse_followed(w, _updater_name(fn), next((e[2] for e in entries if e[1] is fn), entries[0][2]))
+            _refuse_followed(w, _updater_name(fn), site)
         _declare_stepped(compiler, w.node, w.prop)
         if not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
-        out.append(_Planned(w, h, s0, s1, rank, fns, splits, dropped, live))
+        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
+
+
+def _shown(w: Write, own: set, timed: set) -> bool:
+    """Whether the lists can show write `w` (C3's membership, per write): a stateful one,
+    whose step reads its own previous value (`incremental`) or the frame period (`timed`),
+    or advances state kept in Python; or a foreign one, outside the carrier's own family
+    (`own`). A stateless write of the carrier's family, a follower, is the same whenever
+    it is made, and is emitted over its whole window."""
+    return w.incremental or w.fn is not None or id(w.node) not in own or (id(w.node), w.prop) in timed
+
+
+def _timed_by_dt(fns, h, dt: float, state, split: bool, t: Trace, own: set) -> set:
+    """`(id(node), prop)` of each write of the carrier's family, not incremental, whose
+    step reads the frame period: told by tracing again at twice the period (an updater
+    that takes `dt` and never uses it in a write is stateless for that write)."""
+    keys = [k for k, w in t.writes.items() if id(w.node) in own and not w.incremental and w.fn is None
+            and w.origin is not None and _takes_dt(w.origin)]
+    if not keys:
+        return set()
+    again = trace(fns, h, dt=2 * dt, split=split, state=state)
+    return {k for k in keys if k not in again.writes or _shape_of(again.writes[k]) != _shape_of(t.writes[k])}
 
 
 def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
@@ -1969,21 +2031,19 @@ def _refuse_transform(it, h, upd: str, site, fn) -> None:
         f"{ITEMS['add']}({target!r}, {_code_name(fn)}) after the {cls} at {_where(it.site)}.")
 
 
-def _refuse_after_replacement(compiler, clock: _Clock, h, windows: list) -> None:
-    """An updater attached to a `ReplacementTransform`'s source after its play, its window
-    already cut to the source's spans on the lists (`_on_scene`): where the read knows the
-    source left at the play's end the window is gone and nothing is refused (Manim never
-    calls it); where its span is open at a stop, the window runs on and is refused here,
-    so the engine's message on a step clip of a morph's result never reaches an author.
-    Told by the tree: the window starts at or after the play's end (`clock.le`)."""
+def _refuse_after_replacement(compiler, clock: _Clock, h, start: _Pt, fn, site) -> None:
+    """A write of an updater attached to a `ReplacementTransform`'s source that runs after
+    its play, from `start`, already cut to the source's spans where the lists can show it
+    (`_Lists`): where the read knows the source left at the play's end such a write is gone
+    and nothing is refused (Manim never calls it); where its span is open at a stop, or the
+    write is a follower of the source's own (emitted over its whole window), it is refused
+    here, so the engine's message on a step clip of a morph's result never reaches an
+    author. Told by the tree: the write starts at or after the play's end (`clock.le`)."""
     from palladion.morph import ReplacementTransform
 
     for it in compiler.items:
-        if not isinstance(it, ReplacementTransform) or it.mobject is not h:
-            continue
-        for _, fn, start, _, site, _ in windows:
-            if clock.le(_Pt(it, "end"), start):
-                _refuse_transform(it, h, _updater_name(fn), site, fn)
+        if isinstance(it, ReplacementTransform) and it.mobject is h and clock.le(_Pt(it, "end"), start):
+            _refuse_transform(it, h, _updater_name(fn), site, fn)
 
 
 class _State:
