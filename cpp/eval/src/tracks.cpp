@@ -609,11 +609,21 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
   if (std::any_of(out.begin(), out.end(), [&](const Predecessor& p) {
         return clip(p.track, p.clip).content_type() == S::ClipContent::StepClip;
       })) {
-    ir::Diagnostics scratch;  // validation refused any cycle of reads already
-    if (auto through = facts_through_reads(pkg_, graph_, facts_, scratch)) {
-      facts_ = std::move(*through);
-      taint_.clear();
+    // Validation refused any malformed read or cycle of reads already, so a refusal here is a
+    // defect: the check fails rather than take facts without reads, which would let a runtime
+    // input reach the start through a read unseen.
+    ir::Diagnostics why;
+    auto through = facts_through_reads(pkg_, graph_, facts_, why);
+    if (!through) {
+      std::string what;
+      for (const ir::Diagnostic& x : why.items()) what += (what.empty() ? "" : "; ") + x.message;
+      d_.add(ir::code("BUILD_INTERNAL"),
+             "track stage: a step clip's start could not take binding times through the scene's reads, which "
+             "validation accepted: " + what + ": a defect of the engine, not of the scene.");
+      return std::nullopt;
     }
+    facts_ = std::move(*through);
+    taint_.clear();
     baked_starts(out, S::ClipContent::StepClip, "step clip");
     if (d_.items().size() != before) return std::nullopt;
   }
