@@ -700,3 +700,31 @@ flight the nearest completed frame still serves 94-96% of W-illus-flat's tiles. 
 row re-measured quietly: 2.82 ms (load 3.4-3.5, no other GPU process; the earlier 5.65 was contention), with a
 composite variant that is about 20% slower on the L4 than the plain one, so about 2.3 ms is expected from the plain
 kernel.
+
+**The CPU executor on the mini, timed** [mini (M2 Pro, 10 cores), 18:36:01-18:37:30Z, one `tools/measure` call in one
+timed gate hold, commit 5095b5e05, start load 2.55; arms interleaved frame by frame, median of 5;
+`results/tier0n-cpux-mini-1836Z.jsonl`. These rows predate the foreign-CPU column: the load rule applies at a run's
+start, and each row's one-minute load (rising to 5.5) mostly counts the run's own threads; from the next timed run on,
+every row records the CPU time of processes other than ours]. Core-ms a frame at 1 thread (a frame-per-core render's
+cost) / wall ms at 10 (one frame's latency); "kept" is the executor up to the join with the kept form written:
+
+| workload | C0+ | kept | vs C0+ | of which coverage | kept form |
+|---|---|---|---|---|---|
+| W-math 1080p / 4K | 1.29 / 0.38; 2.12 / 0.66 | 1.52 / 0.50; 2.38 / 0.95 | +18% / +32%; +12% / +44% | 1.24 / 0.28; 1.86 / 0.49 | 0.1 / 0.2 MB |
+| W-illus-flat 1080p / 4K | 101.7 / 15.7; 170.7 / 26.0 | 91.2 / 15.9; 149.8 / 27.4 | -10% / +2%; -12% / +5% | 69.3 / 11.2; 118.1 / 20.7 | 9.1 / 16.9 MB |
+| S-60k 1080p / 4K | 126.8 / 21.2; 223.9 / 35.9 | 171.6 / 28.9; 271.4 / 46.3 | +35% / +36%; +21% / +29% | 138.9 / 21.9; 224.9 / 36.8 | 17.4 / 31.0 MB |
+
+The stored form equals G2's model's on the mini (NEON path). Heavy illustration, the case the Mac's mixed mode turns
+on, is level or better on ARM; S-60k's per-entry setup (110 k entries) and W-math's serial per-tile passes are the
+executor's overheads, being cut.
+
+**The key's quality, as evidence** [untimed; palladion-cpu; every tile of every frame of the nine workload files at
+1080p and 4K, 10.87 M tiles]. Truncated to b bits, the key's collisions between distinct inputs (each with different
+coverage) against the birthday expectation N(N-1)/2^(b+1): over the global pool with absolute ends (1.61 M distinct
+inputs) 294 against 302 at 32 bits, 0 against 1.18 at 40, 0 at 48, 64 and 128; with tile-relative ends and the tile's
+extent (1.69 M) 317 against 332 at 32 bits, 3 against 1.3 at 40 (a 14% Poisson tail), 0 beyond; per tile, the design's
+comparison (1.78 M), 0 at every width. The lanes behave as a random function on this structured content. A false keep
+then has probability 2^-b per changed comparison: over a ten-minute 4K60 video (1.2e9 comparisons) about 0.3 at 32 bits,
+1e-3 at 40 and 7e-11 at 64, so at least 64 bits are stored (128 cost 8 bytes a tile more). Equal key inputs with
+different coverage: 0 per tile in either form; 50,639 across tiles with absolute ends (a segment shared by neighbouring
+tiles has the same ends in both): the absolute key is right for the design's per-position comparison.
