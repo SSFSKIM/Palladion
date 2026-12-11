@@ -10,9 +10,10 @@
 //       --classes prints each frame's class. Exit 0 when every frame is identical.
 //
 //   tier0n-g1 time FILE.pdl --scales 1,2 [--frames LIST] [--regime resident|frame] [--class geometry|paint|none]
-//                  [--batch B] [--slots N] [--sustain 20] [--pipelined N] [--workload NAME] [--commit C]
+//                  [--batch B] [--slots N] [--sustain 20] [--cpu-reps 5] [--pipelined N] [--workload NAME] [--commit C]
 //                  [--token T]
-//       One JSON line per scale (BRIEF-COMMON's fields): CPU stages (median over frames of each frame's median),
+//       One JSON line per scale (BRIEF-COMMON's fields): CPU stages (median over frames of each frame's median over
+//       --cpu-reps runs, one frame at a time),
 //       upload bytes, GPU stages at a sustained clock (each frame submitted --sustain times back to back, median of
 //       the second half), and the pipelined rate over --pipelined frames in batches of B with N slots. --class:
 //       geometry (every frame built in full: the workload as captured), paint (frame 0 builds, every timed frame
@@ -130,7 +131,7 @@ uint64_t digest(const Overlay& o) {
 struct Args {
   std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", workload, commit = "unknown",
                          token = "unknown";
-  int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0;
+  int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5;
   long shuffle = -1;
   bool resolve = false, validation = false, reuse = true, classes = false;
 };
@@ -321,7 +322,7 @@ int cmd_time(const Args& a) {
         }
       };
       // CPU: set_frame, record, submit, wait, finish, one frame at a time
-      for (int r = 0; r < a.sustain; ++r) {
+      for (int r = 0; r < a.cpu_reps; ++r) {
         prime();
         auto t0 = Clock::now();
         auto f = g1.set_frame(dl, cfg);
@@ -485,6 +486,7 @@ int main(int argc, char** argv) {
       else if (s == "--slots") a.slots = std::stoi(next());
       else if (s == "--sustain") a.sustain = std::stoi(next());
       else if (s == "--pipelined") a.pipelined = std::stoi(next());
+      else if (s == "--cpu-reps") a.cpu_reps = std::max(1, std::stoi(next()));
       else if (s == "--workload") a.workload = next();
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();
