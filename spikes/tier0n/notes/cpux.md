@@ -6,7 +6,9 @@ CPU and the GPU executor frame by frame (or tile by tile) with no pixel moving, 
 State: `spikes/tier0n/cpux/` computes G2's function (g2/src/model.h, the oracle) on CPU cores, byte for byte equal
 to G2's model (RGBA8 and `b_s`, `jd::frame_hash`), in C0+'s manner: no allocation per frame, a spin pool, everything
 parallel, work proportional to what is touched. Its output stops at the join (`TileCoverage`, per 16 x 16 tile), from
-which a composite with G2's arithmetic makes the final frame; the CPU composite is there for the check.
+which a composite with G2's arithmetic makes the final frame; the CPU composite is there for the check. The join the
+coordinator settled is G2's kept-coverage form (g2.md, "Kept coverage"): the executor emits it (`Executor::emit`),
+equal word for word to G2's model's, so a GPU composite of the kept form can consume the CPU's coverage.
 
 ## How it computes G2's function
 
@@ -22,15 +24,122 @@ the cut up, its draw, solid or not, per pixel row the pixels a uniform winding c
 and one record per touched pixel: a simple pixel's coverage at 2^-16 with its four `b_s` bits, or a complex pixel's
 64-sample mask (two words).
 
+## The kept form
+
+`Executor::emit(Kept&)` writes the frame's coverage as G2 stores it: per tile the offset of its record (0: none),
+the records joined in tile order after a pad word, per edged entry 8 chunk offsets (absolute), a chunk being two row
+words and that row pair's payloads. Two parallel passes (sizes per tile, then words) into one buffer that keeps its
+capacity across frames, as a shared GPU buffer would. Its cost (palladion-cpu, shared, untimed): 5.8 / 12 ms at 1
+thread and 0.7 / 1.7 ms at 10 on W-illus-flat (1080p / 4K), 9.8 / 26 and 2.6 / 6.0 on S-60k; 3-6% of the arm.
+`canonical(tile)` gives one tile's record in the canonical serialisation (the G1 worker's), for comparisons.
+
+## The coverage key
+
+`coverage_key(tile)` computes the key as G2's fine kernel does (g2_fine.slang): four murmur3 lanes, each a wrapping
+sum of a header term (hash_lane(l, 0xFFFFFFFE) stepped through W, H, the tolerance's bits, the 64 sample x, the 64
+sample y and the 4 `b_s` positions), a term per entry from the cut (seeded by its rank: rule, backdrop at the tile's
+corner before the in-list segments are subtracted, edged) and a term per in-list segment of an edged entry (seeded by
+rank | 1 << 31: the snapped ends). The segment ends are absolute frame-grid units, as the kernel reads them.
+
+**What it must hold, by reading the function.** A record is a function of: per entry from the cut, edged or not, the
+fill rule, the backdrop and the in-list segments (every coverage, touch bit, complexity bit and payload derives from
+these and the pattern); which entries lie above the cut (the ranks); the pattern; and, for tiles at the frame's
+edge, which pixels lie outside it (zero). The key holds each. Two things in a record are not in it and need not be:
+draw indices (paints are taken from the current frame by rank) and the opaque-solid flag of a solid entry at rank 0
+with nothing below (it changes no coverage; the record's flag is refreshed from the current paints, as the fade test
+shows). The tolerance is redundant beside the snapped segments, and harmless.
+
+**Absolute ends are sound only per tile.** Equal key inputs at two tiles can cover differently (a segment shared by
+neighbouring tiles has the same absolute ends in both). G2's cache compares a tile with its own past, where this
+cannot arise. A cache that matches across tiles (content that scrolls by whole tiles) needs the ends relative to the
+tile's corner and the tile's in-frame width and height in the key (`coverage_key(tile, true)`).
+
+**Clips and groups (not built).** A clip entry would add a term like an edged entry's (its rule, backdrop and in-list
+segments of the clip path) under a tag of its own, and each clipped entry's term would include its clip's rank, since
+the same coverage under another clip is another record; a clip that covers the tile wholly or not at all reduces to a
+flag in its clipped entries' terms. A group entry (g2.md, "Groups") would add one term seeded by its rank and holding
+the group's own coverage key, computed from the group's entries from its own cut; the group's opacity stays out (it
+is paint) as long as groups never form the parent's cut. A filter whose footprint crosses tiles (blur, offset shadow)
+makes a tile depend on its neighbours: the key would need the footprint's inputs, or such groups' tiles are not kept.
+
+**Collisions** (`tier0n-cpux keys`, palladion-cpu, untimed): every tile of every frame of W-math, W-illus-flat, S-60k
+and their -paint and -move files, at 1080p and 4K, 10.87M tiles. A key input is identified by a 128-bit hash of its
+canonical words (segments sorted), and its coverage is the canonical record less draw indices and opaque flags.
+
+| pool | distinct inputs | equal input, other coverage | 32 bits: pairs / birthday | 40 bits | 48 bits | 64, 128 bits |
+|---|---|---|---|---|---|---|
+| global, absolute ends | 1,609,976 | 50,639 (across tiles, as above) | 294 / 302 | 0 / 1.18 | 0 / 0.005 | 0 / ~0 |
+| global, relative ends + extent | 1,687,628 | 0 | 317 / 332 | 3 / 1.3 | 0 / 0.005 | 0 / ~0 |
+| per tile (either) | 1,777,209 | 0 | 0 / 0.012 | 0 / 4.6e-5 | 0 / 1.8e-7 | 0 / ~0 |
+
+Every colliding pair had different coverage. The truncated key collides at the birthday rate: its lanes mix like a
+random function on this content, so no further mixing is needed, and the width is arithmetic. Per tile, a changed
+input falsely matches with probability 2^-b: over a ten-minute 4K60 video (1.2·10^9 tile comparisons) about 0.3 false
+keeps at 32 bits, 10^-3 at 40, 7·10^-11 at 64; over 10^9 frames (3·10^13) about 7,000, 27 and 2·10^-6. A stored key
+of 64 bits (two lanes) is the narrowest that stays negligible at that scale; 128 costs 8 B a tile more.
+
+## The fade
+
+`tools/fade.py SRC F OUT [DRAW]` keeps frame F and moves one draw into a group of its own, fading it 1, 0.95 .. 0.55
+.. 0.95, 1 over 16 frames; `tier0n-cpux fade OUT` reports per frame the tiles re-keyed (coverage key changed), the
+tiles where the draw moved the cut, and tiles whose key held while an opaque flag changed (Mac, untimed):
+
+| fixture | tiles under the draw (1080p / 4K) | re-keyed at the crossings (frames 4, 12) | re-keyed inside the fade | flag only |
+|---|---|---|---|---|
+| F-fade-illus: W-illus-flat's largest opaque solid above other content | 413 / 1,055 | 298 / 866, exactly the tiles where it was the cut | 0 | 0 |
+| F-fade-math: an edged draw of W-math | 77 / 185 | 0 | 0 | 0 |
+| F-fade-bottom: W-illus-flat's first draw (rank 0, nothing below) | 3,696 / 13,351 | 0 | 0 | all, at the crossings |
+
+An opacity crossing 1 re-keys only the tiles where the draw is the cut over entries below it, once per crossing;
+where it is edged nothing changes; where it is the bottom solid only the paint-derived flag changes.
+
 ## Checks (all untimed)
 
 `tier0n-cpux check FILE --scales 1,2 --threads LIST` (G2's model and the executor, frame hashes compared): 0
 mismatches on F-abut-white, F-abut-color, F-axis, F-coverage, W-math (every 10th frame, 1080p and 4K), W-math-move,
 W-math-paint-zero (Mac); W-illus-flat (every 6th), S-60k (all frames), W-illus-flat-move, S-60k-move,
-W-illus-flat-paint-zero, 1080p and 4K, at 1 and 28 threads (palladion-cpu).
+W-illus-flat-paint-zero, 1080p and 4K, at 1 and 28 threads (palladion-cpu; W-math, W-illus-flat and S-60k again
+after the band-local lists, 6c4404c35).
+
+`tier0n-cpux kept FILE` (the model with `keep(true)`): per tile the canonical records, and per frame the whole stored
+buffer (offsets and words), equal: 0 mismatches on the F-* fixtures (Mac), W-math, W-illus-flat, S-60k (every 6th
+frame, 1080p and 4K, 1 and 28 threads), W-math-move, W-illus-flat-move, S-60k-move, W-math-paint-zero and
+W-illus-flat-paint-zero (every 3rd, 28 threads) (palladion-cpu).
+
+## Figures
+
+C0+'s units: core-ms per frame at 1 thread, wall ms at the host's full count. Arms interleaved frame by frame,
+medians. All rows so far are on shared hosts, untimed.
+
+palladion-cpu (EPYC 9B45, 16 cores / 32 threads, shared, untimed; t28): C0+ / cpux to the join (`TileCoverage`) /
+cpux with the CPU composite / G2's model, ms; one-minute load.
+
+| workload | threads | C0+ | cpux | + composite | model | load |
+|---|---|---|---|---|---|---|
+| W-illus-flat 1080p | 1 | 122.7 | 106.2 | 206.9 | 1317 | 18.0 |
+| W-illus-flat 1080p | 28 | 10.7 | 9.2 | 16.4 | 108 | 17.7 |
+| W-illus-flat 4K | 1 | 213.3 | 173.6 | 461.0 | 1962 | 17.7 |
+| W-illus-flat 4K | 28 | 16.8 | 13.7 | 40.4 | 194 | 17.7 |
+| S-60k 1080p (disturbed) | 1 | 189.8 | 206.3 | 327.8 | 1355 | 16.5 |
+| S-60k 1080p (disturbed) | 28 | 13.8 | 16.1 | 21.9 | 134 | 17.2 |
+| S-60k 4K (disturbed) | 1 | 361.6 | 330.8 | 622.1 | 2052 | 15.3 |
+| S-60k 4K (disturbed) | 28 | 23.6 | 24.5 | 48.6 | 190 | 17.2 |
+
+The S-60k rows overlapped another lane's build and are to be retaken. MacBook (M1 Max, load 38-44, loaded; 10
+threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at 1 thread and 0.53 / 0.70 / 5.4 /
+11.7 at 10; 4K 2.70 / 2.85 / 65.3 / 198.7 and 1.38 / 1.64 / 20.2 / 30.1.
 
 ## Run
 
-`tier0n-cpux check|time FILE.pdl [--frames LIST | --every N] [--scales 1,2] [--threads LIST] [--repeat R]
-[--arms model,c0,cov,full]` (`time`: arms interleaved frame by frame; `c0` C0+'s builder, `cov` the executor to the
-join, `full` with the CPU composite, `model` G2's model). `tier0n-cpux-prof` adds cycle counters (x86).
+- `tier0n-cpux check|kept|time FILE.pdl [--frames LIST | --every N] [--scales 1,2] [--threads LIST] [--repeat R]
+  [--arms model,c0,cov,kept,full]`. `time`: arms interleaved frame by frame; `c0` C0+'s builder, `cov` the executor
+  to the join, `kept` the join then the stored kept form, `full` with the CPU composite, `model` G2's model; every
+  row has the one-minute loads at its start and end.
+- `tier0n-cpux keys FILE.pdl... [--scales] [--every] [--relative 1]`; `tier0n-cpux fade FILE.pdl [--scale]`.
+- `tier0n-cpux-prof`: cycle counters (x86).
+- `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
+- `cpux/mini.sh`: the mini row sizing the Mac's mixed mode (C0+ beside the executor to the stored kept form, 1 and
+  10 threads, W-math, W-illus-flat, S-60k at 1080p and 4K), one tools/measure call in one timed gate hold, refusing to
+  start above a load of 3: `tools/gate hold mac --timed --timeout 20 -- 'spikes/tier0n/cpux/mini.sh
+  ~/.local/share/tier0n/data <out.jsonl> <commit>'`. About 2-2.5 min of measuring (from the same commands on
+  palladion-cpu: 148 s), 4-6 min with the hold's settle and the load wait. Binary built on the mini through the gate.
