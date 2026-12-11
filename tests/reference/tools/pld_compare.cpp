@@ -43,7 +43,10 @@ image options:
   --deltae-threshold X  count pixels with dE00 above X (default 1.0)
   --heatmap OUT.png
 checks (any number):
-  --profile within-1|xbackend-3d|psnr-48|f-abut-white   (C1 FD15)
+  --profile within-1|xbackend-3d|psnr-48|f-abut-white   (C1 FD15; xbackend-3d excepts an isolated
+                      pixel from "none beyond 8": no in-image neighbour beyond 1 code; every pixel
+                      beyond 8 is listed under "isolated_pixels" or "clustered_pixels"; compare.h
+                      states the trade)
   --max-code N  --min-psnr X  --max-fraction-over T:X   (pixels beyond T codes / all <= X)
 common: --json OUT (the report; it is always printed to stdout)
 )";
@@ -163,9 +166,30 @@ Verdict compare_image(const std::string& ref, const std::string& cand, const Opt
     j.key("entity").obj().kv("pixels", en->pixels).kv("differing", en->differing).kv("fraction", en->fraction()).end();
   }
   if (!o.heatmap.empty()) write_png(o.heatmap, diff_heatmap(a, b));
+  // xbackend-3d's isolated pixels: every pixel beyond 8 codes, with its values and whether it is
+  // isolated, so a reader sees what the profile let through.
+  std::optional<std::vector<IsolatedPixel>> beyond8;
+  if (std::find(o.profiles.begin(), o.profiles.end(), "xbackend-3d") != o.profiles.end()) {
+    beyond8 = pixels_beyond(a, b);
+    j.key("isolated_pixels").arr();
+    for (const IsolatedPixel& p : *beyond8) {
+      if (!p.isolated) continue;
+      j.obj().key("at").arr().val(p.x).val(p.y).end().kv("code", p.code);
+      j.key("ref").arr();
+      for (int c = 0; c < d.channels; ++c) j.val(p.ref[size_t(c)]);
+      j.end().key("cand").arr();
+      for (int c = 0; c < d.channels; ++c) j.val(p.cand[size_t(c)]);
+      j.end().end();
+    }
+    j.end();
+    j.key("clustered_pixels").arr();
+    for (const IsolatedPixel& p : *beyond8)
+      if (!p.isolated) j.obj().key("at").arr().val(p.x).val(p.y).end().kv("code", p.code).end();
+    j.end();
+  }
   Verdict v;
   for (const auto& p : o.profiles)
-    if (!apply_image_profile(p, d, bl, en, v)) throw std::runtime_error("unknown image profile " + p);
+    if (!apply_image_profile(p, d, bl, en, v, beyond8 ? &*beyond8 : nullptr)) throw std::runtime_error("unknown image profile " + p);
   add_generic_checks(o, d, v);
   write_verdict(j, v);
   return v;

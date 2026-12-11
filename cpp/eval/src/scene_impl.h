@@ -22,6 +22,7 @@
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -268,6 +269,10 @@ struct NodePrep {
   /// Its geometry step does not wait for its transform (ReadGraph::unplaced): the
   /// transform step places its bounds too, whichever of the two runs last.
   bool unplaced = false;
+  /// A LatticeLines path (C3 V7, lattice_lines.h): its constants. Its geometry is the
+  /// constant read path; the snapshot writer draws its lines for the view at each shutter
+  /// step (frame_snapshot.cpp draws()).
+  std::shared_ptr<const LatticeSpec> lattice;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -380,10 +385,8 @@ struct SceneEvaluator::Impl {
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
 
   // The static path (K1.e, static_path.cpp): the steps of `order` that may vary
-  // within a frame, found at creation; `off` when a later shutter step cannot start
-  // from the first step's scene.
+  // within a frame, found at creation.
   struct StaticPlan {
-    bool off = false;
     std::vector<std::uint32_t> maybe;  // positions in `order`, ascending
     struct Track {                     // parallel to `tracks`
       std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
@@ -395,11 +398,10 @@ struct SceneEvaluator::Impl {
   void plan_static_path();
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
-  /// Not for a plan that is off.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
   /// The scene at each of a frame's shutter step `times`: the first in full, each
   /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it). Each in full when the plan is off.
+  /// no step varies (the others would equal it).
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;

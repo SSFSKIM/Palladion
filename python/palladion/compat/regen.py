@@ -289,6 +289,8 @@ def render(rows: list[Row]) -> str:
         out.append(f"        {r.form!r},")
         out.append(f"        {r.where!r}),")
     out += [")", ""]
+    for name, text in O.TEXTS.items():  # texts exported beside the rows (owners.TEXTS)
+        out += ["", f"{name} = {text!r}", ""]
     return "\n".join(out)
 
 

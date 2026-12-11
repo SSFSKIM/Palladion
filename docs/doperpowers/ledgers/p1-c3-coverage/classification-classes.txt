@@ -10,7 +10,7 @@
 # -- base types and grouping
 Mobject | general | C3 | group | the base of everything on screen; a bare Mobject used as a container is `Group`
 Group | same | C3 | Group | a collection that owns nothing; placement reduces every point of its members, as Manim's `Mobject` does (a `VGroup` reduces anchors). Style setters (`set_fill`, `set_stroke`, `set_opacity`) distribute to the members here; Manim's `Group` has none
-VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation; an expression path that collapses to one point has no Close (a point draws the same either way)
+VMobject | same | C3 | VMobject | a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation
 VGroup | same | C3 | VGroup |
 VDict | same | C3 | VDict | a collection whose members are reached by key
 VectorizedPoint | same | C3 | VectorizedPoint | an invisible anchor

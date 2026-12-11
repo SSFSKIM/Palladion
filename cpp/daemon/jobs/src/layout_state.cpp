@@ -169,7 +169,7 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
   std::vector<std::uint32_t>& outputs = out.outputs;
   std::vector<std::pair<std::uint32_t, const char*>>& owner = out.owner;
   std::map<const void*, int> slot_of;
-  auto input = [&](S::Value type, const void* value, std::uint32_t node, const char* member) -> Input {
+  auto input = [&](S::Value type, const void* value, std::uint32_t node, const char* member, int pose) -> Input {
     Input in;
     if (type == S::Value::Constant) {
       in.present = true;
@@ -183,6 +183,7 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
         if (fresh) {
           outputs.push_back(o->Get(0));
           owner.emplace_back(node, member);
+          out.owner_pose.push_back(pose);
         }
         in.slot = at->second;
       }
@@ -208,8 +209,8 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
     L.member.resize(ni);
     L.width_pose.assign(ni, -1);
     L.flow_pose.assign(ni, -1);
-    auto size = [&](S::Value type, const void* value, std::uint32_t node, const char* member) -> Input {
-      const Input in = input(type, value, node, member);
+    auto size = [&](S::Value type, const void* value, std::uint32_t node, const char* member, int pose) -> Input {
+      const Input in = input(type, value, node, member, pose);
       if (in.present) L.sizes.push_back({in, node, member});
       return in;
     };
@@ -221,29 +222,36 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
       c.node = i;
       if (nodes->Get(i)->kind_as_FlexContainer()) {
         const auto F = [&](flatbuffers::voffset_t vt) -> const S::FlexContainer& { return lp::flex(k[lp::field(vt)]); };
+        const auto by = [&](flatbuffers::voffset_t vt) { return k[lp::field(vt)].pose; };
         c.direction = F(S::FlexContainer::VT_DIRECTION).direction();
         c.wrap = F(S::FlexContainer::VT_WRAP).wrap();
         c.align = F(S::FlexContainer::VT_ALIGN).align();
         c.justify = F(S::FlexContainer::VT_JUSTIFY).justify();
         const S::FlexContainer &gap = F(S::FlexContainer::VT_GAP), &padding = F(S::FlexContainer::VT_PADDING),
                                &width = F(S::FlexContainer::VT_WIDTH), &height = F(S::FlexContainer::VT_HEIGHT);
-        c.a = input(gap.gap_type(), gap.gap(), i, "FlexContainer.gap");
-        c.b = input(padding.padding_type(), padding.padding(), i, "FlexContainer.padding");
-        c.width = size(width.width_type(), width.width(), i, "FlexContainer.width");
-        c.height = size(height.height_type(), height.height(), i, "FlexContainer.height");
+        c.a = input(gap.gap_type(), gap.gap(), i, "FlexContainer.gap", by(S::FlexContainer::VT_GAP));
+        c.b = input(padding.padding_type(), padding.padding(), i, "FlexContainer.padding",
+                    by(S::FlexContainer::VT_PADDING));
+        c.width = size(width.width_type(), width.width(), i, "FlexContainer.width", by(S::FlexContainer::VT_WIDTH));
+        c.height = size(height.height_type(), height.height(), i, "FlexContainer.height",
+                        by(S::FlexContainer::VT_HEIGHT));
       } else {
         const auto G = [&](flatbuffers::voffset_t vt) -> const S::GridContainer& { return lp::grid(k[lp::field(vt)]); };
+        const auto by = [&](flatbuffers::voffset_t vt) { return k[lp::field(vt)].pose; };
         c.grid = true;
         c.columns = std::max<std::uint32_t>(1, G(S::GridContainer::VT_COLUMNS).columns());
         c.rows = G(S::GridContainer::VT_ROWS).rows();
         const S::GridContainer &cg = G(S::GridContainer::VT_COLUMN_GAP), &rg = G(S::GridContainer::VT_ROW_GAP),
                                &width = G(S::GridContainer::VT_WIDTH), &height = G(S::GridContainer::VT_HEIGHT),
                                &padding = G(S::GridContainer::VT_PADDING);
-        c.a = input(cg.column_gap_type(), cg.column_gap(), i, "GridContainer.column_gap");
-        c.b = input(rg.row_gap_type(), rg.row_gap(), i, "GridContainer.row_gap");
-        c.width = size(width.width_type(), width.width(), i, "GridContainer.width");
-        c.height = size(height.height_type(), height.height(), i, "GridContainer.height");
-        c.padding = size(padding.padding_type(), padding.padding(), i, "GridContainer.padding");
+        c.a = input(cg.column_gap_type(), cg.column_gap(), i, "GridContainer.column_gap",
+                    by(S::GridContainer::VT_COLUMN_GAP));
+        c.b = input(rg.row_gap_type(), rg.row_gap(), i, "GridContainer.row_gap", by(S::GridContainer::VT_ROW_GAP));
+        c.width = size(width.width_type(), width.width(), i, "GridContainer.width", by(S::GridContainer::VT_WIDTH));
+        c.height = size(height.height_type(), height.height(), i, "GridContainer.height",
+                        by(S::GridContainer::VT_HEIGHT));
+        c.padding = size(padding.padding_type(), padding.padding(), i, "GridContainer.padding",
+                         by(S::GridContainer::VT_PADDING));
         c.column_tracks = G(S::GridContainer::VT_COLUMN_TRACKS).column_tracks();
         c.row_tracks = G(S::GridContainer::VT_ROW_TRACKS).row_tracks();
         c.align = G(S::GridContainer::VT_ALIGN).align();
@@ -310,15 +318,16 @@ bool plan_states(const S::ScenePackage& pkg, const Index& index, const Poses& de
         const auto I = [&](flatbuffers::voffset_t vt) -> const S::LayoutItem& {
           return lp::item(src[i].item[lp::field(vt)]);
         };
+        const auto by = [&](flatbuffers::voffset_t vt) { return src[i].item[lp::field(vt)].pose; };
         Member& m = L.member[std::size_t(item_of[i])];
         if (!c.grid) {
           const S::LayoutItem& b = I(S::LayoutItem::VT_BASIS);
-          m.basis = size(b.basis_type(), b.basis(), i, "LayoutItem.basis");
+          m.basis = size(b.basis_type(), b.basis(), i, "LayoutItem.basis", by(S::LayoutItem::VT_BASIS));
         }
         if (container_of[i] < 0) {
           const S::LayoutItem &w = I(S::LayoutItem::VT_WIDTH), &h = I(S::LayoutItem::VT_HEIGHT);
-          m.width = size(w.width_type(), w.width(), i, "LayoutItem.width");
-          m.height = size(h.height_type(), h.height(), i, "LayoutItem.height");
+          m.width = size(w.width_type(), w.width(), i, "LayoutItem.width", by(S::LayoutItem::VT_WIDTH));
+          m.height = size(h.height_type(), h.height(), i, "LayoutItem.height", by(S::LayoutItem::VT_HEIGHT));
         }
         const auto* area = I(S::LayoutItem::VT_AREA).area();
         if (c.grid && area && !areas_refused[ci]) {
@@ -532,13 +541,22 @@ bool bake_travels(const Poses& declared, std::uint32_t count,
       if (s.rate == lp::kLinear) return progress;
       auto [it, fresh] = rates.try_emplace(s.rate);
       if (fresh) {
-        std::string error;
         const std::uint32_t out[1] = {s.rate};
-        it->second = eval::Program::compile(graph(), out, 1, 0, error);
-        if (!it->second) {
+        if (const std::optional<std::string> read = read_reached(*declared.pkg, graph(), out)) {
+          // Evaluated here with no scene to read: refused before it is.
           at_pose(s.pose, ir::code("LAYOUT_UNSUPPORTED"), poses[s.pose].node,
-                  pose_name(s.pose) + ": its rate does not compile: " + error);
+                  pose_name(s.pose) + ": its rate reads " + *read +
+                      ", and the layout does not evaluate a read of another node yet: write its rate "
+                      "without reading another node");
           ok = false;
+        } else {
+          std::string error;
+          it->second = eval::Program::compile(graph(), out, 1, 0, error);
+          if (!it->second) {
+            at_pose(s.pose, ir::code("LAYOUT_UNSUPPORTED"), poses[s.pose].node,
+                    pose_name(s.pose) + ": its rate does not compile: " + error);
+            ok = false;
+          }
         }
       }
       if (!it->second) return progress;
