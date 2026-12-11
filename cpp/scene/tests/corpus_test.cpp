@@ -352,20 +352,21 @@ TEST(SceneCorpus, RuntimeInputs) {
 }
 
 TEST(SceneCorpus, RefusedFrames) {
-  // A plot unresolved from frame 6 on (PLOT_UNRESOLVED), and a scale past float32's range from
-  // frame 16 (a transform that is not finite: SNAPSHOT_INVALID). Every mode refuses the same
-  // frames with the same messages.
+  // A plot no sampling resolves (an oscillation past the budget: PLOT_UNRESOLVED), shown from frame
+  // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
+  // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
+  // Every mode refuses the same frames with the same messages.
   Package s;
   Spans span{s, {}};
   const double f = std::ldexp(std::numbers::pi, 20);
   const E t = s.b.param(0);
-  const E on = max(floor(s.b.time() * 60.0 + 0.5) - 5.0, s.b.constant(0.0));
-  const auto plot = s.curve(0, t, sin(t * f) * on, 0, 1);
+  const auto plot = s.curve(0, t, sin(t * f), 0, 1);
   styled(s, plot, 0.02, 0);
+  s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
   const auto big = s.path(0, unit_square());
   styled(s, big);
-  s.tween(big, P::Scale, span(16, 1), constant({1, 1, 1}), constant({1e200, 1, 1}));
-  span.finish(24);
+  s.tween(big, P::Scale, span(9, 1), constant({1, 1, 1}), constant({1e200, 1, 1}));
+  span.finish(12);
   auto built = build(s);
   ASSERT_TRUE(built);
   const auto results = expect_same("refused", *built);
