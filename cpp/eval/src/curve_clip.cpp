@@ -556,11 +556,13 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
     auto img = [&](const Pt& p) { return axis == 0 ? m.x(p[0], p[1]) : m.y(p[0], p[1]); };
     auto in = [&](const Pt& p) { return side % 2 ? img(p) <= lim : img(p) >= lim; };
     // The edge's crossing, as clip_curve places a cut (span_in_box, at): solved once in
-    // double-double from the end nearer the edge. Both ends far, or either extreme, and the
-    // crossing is not held to the bound: the subpath is left out (curve_clip.h).
+    // double-double from the end nearer the edge. Either end extreme and the parameter can
+    // lose its bits: the subpath is left out. Both ends far is solved all the same (a fill's
+    // far corners are its ordinary case, a rectangle past the view): the crossing is then held
+    // to float64's own limit, not the bound, and the grown-box check below keeps a crossing the
+    // arithmetic put beyond the box out of what is written (curve_clip.h).
     auto cross = [&](const Pt& a, const Pt& b) {
-      if ((far(m.x(a[0], a[1]), m.y(a[0], a[1]), half) && far(m.x(b[0], b[1]), m.y(b[0], b[1]), half)) ||
-          extreme(m.x(a[0], a[1]), m.y(a[0], a[1]), half) || extreme(m.x(b[0], b[1]), m.y(b[0], b[1]), half)) {
+      if (extreme(m.x(a[0], a[1]), m.y(a[0], a[1]), half) || extreme(m.x(b[0], b[1]), m.y(b[0], b[1]), half)) {
         ok = false;
         return a;
       }
