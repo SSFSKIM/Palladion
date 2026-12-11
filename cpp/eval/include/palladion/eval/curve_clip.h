@@ -203,6 +203,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include "palladion/eval/scene.h"
@@ -233,5 +234,47 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half,
                                                 std::size_t* grown_box_drops = nullptr);
+
+// -- The view cut of a re-based overlay draw (C3 V7, K5.d) ------------------------------
+// A draw under the view group whose magnitude passes the switch (frame_snapshot.cpp, the
+// re-based form) is cut to a box about the view in double, then re-based and narrowed. Its
+// fill and its stroke are cut apart: a fill closes each subpath and a stroke does not, so one
+// shared cut would stroke a closing chord across the view or leave a fill open.
+//
+// - Stroke: each line segment is decided and cut as clip_curve decides and cuts a polyline's
+//   (the same function, the same domain and bounds). A curve (QuadTo, CubicTo) is split by de
+//   Casteljau in double: a piece whose control points' images all lie beyond one edge is
+//   dropped and ends the run; one whose images all lie in the box is kept as it is; one whose
+//   images span no more than a quarter of the box's half extent on each axis is kept as it is
+//   (so it reaches at most a quarter past the box); any other is split at its middle. A closed
+//   subpath cut anywhere becomes open runs whose ends lie beyond the box, its closing line cut
+//   as a segment; the run that ends at the close and the run that starts at its first point
+//   are welded into one, so a first point in the box keeps its join (no two caps there). A
+//   closed subpath nothing of which is cut keeps its verbs and its Close.
+// - Fill: each subpath is closed; a curve piece is split as above, a piece wholly beyond an
+//   edge or small and spanning an edge replaced by its chord, a piece wholly inside kept;
+//   then Sutherland-Hodgman against the box, the four half-planes in turn, tested on images.
+//   Replacing a run outside a half-plane by the segment of its edge between its exit and its
+//   entry adds a loop lying wholly outside, of winding 0 about any point inside, so the
+//   winding number of every point inside the box is unchanged, nonzero and even-odd alike.
+//   A subpath with a point or image that is not finite is left out whole.
+// - Total: for any doubles, infinities and NaN included, it terminates. A coordinate or image
+//   that is not finite is decided before any comparison that steers the split (a NaN hull
+//   fails every comparison); a stroke's segment with one is dropped, as clip_curve drops one.
+//   A curve segment's split visits at most kViewCutPieces pieces and goes no deeper than
+//   kViewCutDepth; a piece at either limit is written as its chord, cut as a line. Every point
+//   written is finite in binary64 and its image lies within the box grown by a quarter of its
+//   half extents (and 2^-10 of them for a line's cut); float32 is the narrowing's to enforce.
+//   An incomplete path comes back empty.
+enum class ViewCut : std::uint8_t { Fill, Stroke };
+inline constexpr std::size_t kViewCutPieces = std::size_t(1) << 16;
+inline constexpr int kViewCutDepth = 2100;
+/// What one cut did, for tests: the pieces its curves' splits visited, and the most any one
+/// curve segment visited.
+struct ViewCutStats {
+  std::size_t pieces = 0, most = 0;
+};
+EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
+                       ViewCutStats* stats = nullptr);
 
 }  // namespace palladion::eval

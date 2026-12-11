@@ -278,4 +278,8 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   return out;
 }
 
+EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4&, const std::array<double, 2>&, ViewCut, ViewCutStats*) {
+  return path;  // K5.d: not written yet (the failing tests come first)
+}
+
 }  // namespace palladion::eval

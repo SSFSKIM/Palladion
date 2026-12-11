@@ -530,6 +530,25 @@ std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const Ev
 void set_clip_reuse(bool on);
 std::uint64_t clip_entries();
 
+/// K5.d (C3 V7): an overlay draw of a node under the view group is written in its plain form
+/// (as before K5.d) or re-based (frame_snapshot.cpp draws(): cut to a box about the view in
+/// double, its points written less q0 and its maps composed with T(q0)), by whether its
+/// magnitude exceeds kRebaseM0 frame units. The magnitude of a draw whose 2D world is `a`
+/// (affine2's order) and whose plain geometry has local bounds `b`:
+/// max over frame axes i of (sum_k |A_ik| P_k + |t_i|), P_k the largest |coordinate k| of `b`:
+/// the largest magnitude float32 carries for that draw on a frame axis. NaN where `b` is
+/// empty or a term is NaN (the comparison then keeps the plain form).
+inline constexpr double kRebaseM0 = 0x1p10;
+double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b);
+/// For tests: the form the writer takes (Switch, the default, decides by the magnitude;
+/// Plain and Rebased force one for every draw the switch reaches), and the number of draws
+/// written re-based and of re-based draws left out as off the view (the cull), in any
+/// evaluator of the process.
+enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
+void set_rebase_form(RebaseForm form);
+std::uint64_t rebased_draws();
+std::uint64_t culled_draws();
+
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
 /// on by default), or samples at every instant, as before it. The same bytes either

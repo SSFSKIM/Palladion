@@ -806,6 +806,18 @@ void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxe
 void set_clip_reuse(bool on) { g_clip_reuse.store(on, std::memory_order_relaxed); }
 std::uint64_t clip_entries() { return g_clip_entries.load(std::memory_order_relaxed); }
 
+double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
+  if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
+  const double px = std::max(std::abs(b.min[0]), std::abs(b.max[0]));
+  const double py = std::max(std::abs(b.min[1]), std::abs(b.max[1]));
+  const double mx = std::abs(a[0]) * px + std::abs(a[2]) * py + std::abs(a[4]);
+  const double my = std::abs(a[1]) * px + std::abs(a[3]) * py + std::abs(a[5]);
+  return std::isnan(mx) || std::isnan(my) ? std::numeric_limits<double>::quiet_NaN() : std::max(mx, my);
+}
+void set_rebase_form(RebaseForm) {}           // K5.d: not written yet
+std::uint64_t rebased_draws() { return 0; }  // K5.d: not written yet
+std::uint64_t culled_draws() { return 0; }   // K5.d: not written yet
+
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                                   ir::Diagnostics& diagnostics) const {
   if (shutter_steps == 0) {

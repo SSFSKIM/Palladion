@@ -9,6 +9,7 @@
 #include <numbers>
 #include <cstdio>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -2207,6 +2208,321 @@ TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
     }
     std::printf("CLIP %-26s %7zu segments in, %6zu out, best %9.1f us a call (of 50); not a timing\n", r.name,
                 line_tos(*n.geometry.path), line_tos(*cut), best);
+  }
+}
+
+
+// -- K5.d's view cut (curve_clip.h view_cut): a re-based draw's fill and stroke, cut apart ----
+
+EvaluatedPath vc_path(std::initializer_list<V> vs, std::initializer_list<double> pts) {
+  EvaluatedPath p;
+  for (V v : vs) p.verbs.push_back(std::uint8_t(v));
+  p.points.assign(pts.begin(), pts.end());
+  return p;
+}
+
+std::size_t vc_count(std::uint8_t v) {
+  return v == std::uint8_t(V::Close) ? 0 : v == std::uint8_t(V::QuadTo) ? 2 : v == std::uint8_t(V::CubicTo) ? 3 : 1;
+}
+
+std::array<double, 2> vc_image(const Mat4& w, double x, double y) {
+  return {w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13]};
+}
+
+/// Each subpath's images, a curve taken by its end only (the cases that use it hold lines,
+/// or curves whose ends alone decide the winding asked).
+std::vector<std::vector<std::array<double, 2>>> vc_polygons(const EvaluatedPath& p, const Mat4& w) {
+  std::vector<std::vector<std::array<double, 2>>> out;
+  std::size_t at = 0;
+  for (std::uint8_t v : p.verbs) {
+    const std::size_t n = vc_count(v);
+    if (v == std::uint8_t(V::MoveTo)) out.emplace_back();
+    if (n) {
+      if (out.empty()) out.emplace_back();
+      const std::size_t e = at + n - 1;
+      out.back().push_back(vc_image(w, p.points[2 * e], p.points[2 * e + 1]));
+    }
+    at += n;
+  }
+  return out;
+}
+
+/// The winding number of (x, y) about the polygons (each closed), as a fill reads it.
+int vc_winding(const std::vector<std::vector<std::array<double, 2>>>& polys, double x, double y) {
+  int w = 0;
+  for (const auto& poly : polys)
+    for (std::size_t k = 0; k < poly.size(); ++k) {
+      const auto& a = poly[k];
+      const auto& b = poly[(k + 1) % poly.size()];
+      const double side = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+      if (a[1] <= y && b[1] > y && side > 0) ++w;
+      if (a[1] > y && b[1] <= y && side < 0) --w;
+    }
+  return w;
+}
+
+/// The distance from q to the segment a -> b.
+double vc_distance(const std::array<double, 2>& q, const std::array<double, 2>& a, const std::array<double, 2>& b) {
+  const double dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const double t = l2 > 0 ? std::clamp(((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2, 0.0, 1.0) : 0.0;
+  return std::hypot(q[0] - (a[0] + t * dx), q[1] - (a[1] + t * dy));
+}
+
+/// The output's line segments, as images (a curve taken by its chord).
+std::vector<std::array<std::array<double, 2>, 2>> vc_segments(const EvaluatedPath& p, const Mat4& w) {
+  std::vector<std::array<std::array<double, 2>, 2>> out;
+  std::optional<std::array<double, 2>> pen, start;
+  std::size_t at = 0;
+  for (std::uint8_t v : p.verbs) {
+    const std::size_t n = vc_count(v);
+    if (v == std::uint8_t(V::Close)) {
+      if (pen && start) out.push_back({*pen, *start});
+      pen = start;
+      continue;
+    }
+    const std::size_t e = at + n - 1;
+    const auto q = vc_image(w, p.points[2 * e], p.points[2 * e + 1]);
+    if (v == std::uint8_t(V::MoveTo)) {
+      start = q;
+    } else if (pen) {
+      out.push_back({*pen, q});
+    }
+    pen = q;
+    at += n;
+  }
+  return out;
+}
+
+TEST(ViewCut, AClosedSubpathWhollyInsideKeepsItsVerbsAndItsClose) {
+  const EvaluatedPath sq = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 1, 1, -1, 1});
+  for (ViewCut what : {ViewCut::Fill, ViewCut::Stroke}) {
+    const EvaluatedPath out = view_cut(sq, kIdentity, {10, 10}, what);
+    EXPECT_EQ(out.verbs, sq.verbs);
+    EXPECT_EQ(out.points, sq.points);
+  }
+}
+
+TEST(ViewCut, AClosedStrokeCutAcrossTheBoxIsWeldedAtItsStart) {
+  // The first point (0, 0) is in the box; the square runs out past it. The run that ends at the
+  // close (in along x = 0) and the one that starts at the first point (out along y = 0) are one:
+  // the first point keeps its join.
+  const EvaluatedPath sq = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 100, 0, 100, 100, 0, 100});
+  const EvaluatedPath out = view_cut(sq, kIdentity, {10, 10}, ViewCut::Stroke);
+  EXPECT_EQ(out.verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+  EXPECT_EQ(out.points, (std::vector<double>{0, 10, 0, 0, 10, 0}));
+}
+
+TEST(ViewCut, AFillIsClosedAlongTheBoxAndKeepsItsWindingInside) {
+  const EvaluatedPath sq = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 100, 0, 100, 100, 0, 100});
+  const EvaluatedPath out = view_cut(sq, kIdentity, {10, 10}, ViewCut::Fill);
+  ASSERT_FALSE(out.verbs.empty());
+  EXPECT_EQ(out.verbs.back(), std::uint8_t(V::Close));
+  for (std::size_t k = 0; k < out.points.size(); ++k) EXPECT_LE(std::abs(out.points[k]), 10 * (1 + 0x1p-10)) << k;
+  const auto in = vc_polygons(sq, kIdentity), cut = vc_polygons(out, kIdentity);
+  for (const auto& q : std::vector<std::array<double, 2>>{{5, 5}, {9.9, 0.1}, {0.1, 9.9}, {-5, 5}, {5, -5}, {-9, -9}})
+    EXPECT_EQ(vc_winding(cut, q[0], q[1]), vc_winding(in, q[0], q[1])) << q[0] << ", " << q[1];
+}
+
+/// Three quarters of a circle of radius 30 about (0, 30 / sqrt 2), open at the bottom, as three
+/// cubics: its chord, from (-30 / sqrt 2, 0) to (30 / sqrt 2, 0), crosses the box; the arc does not.
+EvaluatedPath vc_arc(double r, std::array<double, 2> c) {
+  EvaluatedPath p;
+  const double k = 4.0 / 3 * std::tan(std::numbers::pi / 8);
+  auto pt = [&](double a, double s) { return std::array<double, 2>{c[0] + s * r * std::cos(a), c[1] + s * r * std::sin(a)}; };
+  double a = -std::numbers::pi / 4;
+  const auto p0 = pt(a, 1);
+  p.verbs.push_back(std::uint8_t(V::MoveTo));
+  p.points.insert(p.points.end(), {p0[0], p0[1]});
+  for (int q = 0; q < 3; ++q, a += std::numbers::pi / 2) {
+    const double b = a + std::numbers::pi / 2;
+    const auto e0 = pt(a, 1), e1 = pt(b, 1);
+    const std::array<double, 2> c1{e0[0] - k * r * std::sin(a), e0[1] + k * r * std::cos(a)};
+    const std::array<double, 2> c2{e1[0] + k * r * std::sin(b), e1[1] - k * r * std::cos(b)};
+    p.verbs.push_back(std::uint8_t(V::CubicTo));
+    p.points.insert(p.points.end(), {c1[0], c1[1], c2[0], c2[1], e1[0], e1[1]});
+  }
+  return p;
+}
+
+TEST(ViewCut, AnOpenArcsFillClosesAlongItsChordAndItsStrokeDoesNot) {
+  const double r = 30, h = r / std::sqrt(2.0);
+  const EvaluatedPath arc = vc_arc(r, {0, h});
+  const std::array<double, 2> half{16, 9};
+  const EvaluatedPath stroke = view_cut(arc, kIdentity, half, ViewCut::Stroke);
+  for (const auto& sg : vc_segments(stroke, kIdentity))  // nothing of the stroke near the chord in the box
+    for (double t = 0; t <= 1; t += 1.0 / 64) {
+      const double x = sg[0][0] + t * (sg[1][0] - sg[0][0]), y = sg[0][1] + t * (sg[1][1] - sg[0][1]);
+      EXPECT_FALSE(std::abs(x) < half[0] && std::abs(y) < 1) << x << ", " << y;
+    }
+  const EvaluatedPath fill = view_cut(arc, kIdentity, half, ViewCut::Fill);
+  ASSERT_FALSE(fill.verbs.empty());
+  EXPECT_EQ(fill.verbs.back(), std::uint8_t(V::Close));
+  const auto cut = vc_polygons(fill, kIdentity);
+  EXPECT_NE(vc_winding(cut, 0, 0.5), 0);  // above the chord: the region the arc bounds
+  EXPECT_EQ(vc_winding(cut, 0, -0.5), 0);
+  for (double v : fill.points) EXPECT_LE(std::abs(v), 16 * 1.25);
+}
+
+TEST(ViewCut, ACurveCrossingTheBoxIsSplitThereAndKeptAsCurves) {
+  EvaluatedPath circle = vc_arc(20, {0, 0});  // three quarters, then the fourth
+  {
+    const double k = 4.0 / 3 * std::tan(std::numbers::pi / 8), r = 20, a = 5 * std::numbers::pi / 4, b = 7 * std::numbers::pi / 4;
+    circle.verbs.push_back(std::uint8_t(V::CubicTo));
+    circle.points.insert(circle.points.end(), {r * std::cos(a) - k * r * std::sin(a), r * std::sin(a) + k * r * std::cos(a),
+                                               r * std::cos(b) + k * r * std::sin(b), r * std::sin(b) - k * r * std::cos(b),
+                                               r * std::cos(b), r * std::sin(b)});
+    circle.verbs.push_back(std::uint8_t(V::Close));
+  }
+  const std::array<double, 2> half{16, 9};
+  for (ViewCut what : {ViewCut::Fill, ViewCut::Stroke}) {
+    ViewCutStats st;
+    const EvaluatedPath out = view_cut(circle, kIdentity, half, what, &st);
+    EXPECT_NE(std::find(out.verbs.begin(), out.verbs.end(), std::uint8_t(V::CubicTo)), out.verbs.end());
+    EXPECT_GT(st.pieces, 0u);
+    for (std::size_t k = 0; k + 1 < out.points.size(); k += 2) {
+      EXPECT_LE(std::abs(out.points[k]), 1.25 * half[0] * (1 + 0x1p-10));
+      EXPECT_LE(std::abs(out.points[k + 1]), 1.25 * half[1] * (1 + 0x1p-10));
+    }
+  }
+}
+
+TEST(ViewCut, APointThatIsNotFiniteEndsTheStrokeAndLeavesTheFillsSubpathOut) {
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  for (double bad : {nan, inf, -inf}) {
+    const EvaluatedPath p = vc_path({V::MoveTo, V::CubicTo, V::LineTo, V::Close}, {0, 0, 1, bad, 2, 1, 3, 0, 3, 3});
+    ViewCutStats st;
+    const EvaluatedPath stroke = view_cut(p, kIdentity, {10, 10}, ViewCut::Stroke, &st);
+    for (double v : stroke.points) EXPECT_TRUE(std::isfinite(v));
+    EXPECT_EQ(view_cut(p, kIdentity, {10, 10}, ViewCut::Fill).verbs.size(), 0u);
+    EXPECT_LE(st.most, kViewCutPieces);
+  }
+}
+
+/// The property sweep: for any doubles, the cut terminates within its stated work, writes only
+/// finite points whose images lie within the box grown by a quarter (and 2^-10), closes every
+/// fill subpath, keeps the winding number of every point inside the box for a fill, and keeps
+/// every point of a stroke's line that lies inside the box.
+TEST(ViewCut, TheSweepHoldsEveryProperty) {
+  std::mt19937_64 rng(20261211);
+  std::uniform_real_distribution<double> u(-1, 1);
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  std::size_t winding_checked = 0, kept_checked = 0, failures = 0;
+  for (int c = 0; c < 20000 && failures < 20; ++c) {
+    // The world: identity, a zoom, turned and sheared, singular, or with an extreme coefficient.
+    Mat4 w = kIdentity;
+    const int kind = int(rng() % 6);
+    const double zoom = std::pow(2.0, double(int(rng() % 81) - 40));
+    if (kind >= 1) w[0] = w[5] = zoom;
+    if (kind >= 2) w[1] = zoom * u(rng), w[4] = zoom * u(rng);
+    if (kind == 3) w[4] = w[0] * 2, w[5] = w[1] * 2;  // rows dependent: singular
+    if (kind == 4) w[1] = 0, w[5] = 0;                 // a scale of 0 on y
+    if (kind == 5) w[0] = 0x1p100 * u(rng), w[5] = 0x1p-100 * u(rng);
+    w[12] = std::pow(10.0, double(rng() % 13)) * u(rng);
+    w[13] = std::pow(10.0, double(rng() % 13)) * u(rng);
+    const double hs = std::pow(2.0, double(int(rng() % 120) - 20));
+    const std::array<double, 2> half{hs * (1 + std::abs(u(rng))), hs * (1 + std::abs(u(rng)))};
+    // The path, in local units near the box's preimage or far off, with a point that is not
+    // finite now and then.
+    const bool ordinary = kind <= 2 && rng() % 2 == 0;
+    const double reach = ordinary ? hs / zoom * 4 : std::pow(10.0, double(int(rng() % 600) - 300));
+    std::array<double, 2> centre{0, 0};
+    if (!ordinary) centre = {reach * u(rng), reach * u(rng)};
+    else if (w[0] * w[5] - w[1] * w[4] != 0) {  // about the preimage of the box's centre
+      const double det = w[0] * w[5] - w[1] * w[4];
+      centre = {(-w[5] * w[12] + w[4] * w[13]) / det, (w[1] * w[12] - w[0] * w[13]) / det};
+    }
+    EvaluatedPath p;
+    bool lines_only = true, finite_in = true;
+    auto coord = [&](int axis) {
+      const std::uint64_t roll = rng() % 200;
+      if (!ordinary && roll == 0) return finite_in = false, nan;
+      if (!ordinary && roll == 1) return finite_in = false, (rng() % 2 ? inf : -inf);
+      return centre[std::size_t(axis)] + reach * u(rng);
+    };
+    const int subpaths = 1 + int(rng() % 3);
+    for (int sp = 0; sp < subpaths; ++sp) {
+      p.verbs.push_back(std::uint8_t(V::MoveTo));
+      p.points.insert(p.points.end(), {coord(0), coord(1)});
+      const int segs = 1 + int(rng() % 6);
+      for (int k = 0; k < segs; ++k) {
+        const std::uint64_t r = rng() % 4;
+        const V v = r == 0 || ordinary ? V::LineTo : r == 1 ? V::QuadTo : V::CubicTo;
+        if (v != V::LineTo) lines_only = false;
+        p.verbs.push_back(std::uint8_t(v));
+        for (std::size_t q = 0; q < vc_count(std::uint8_t(v)); ++q) p.points.insert(p.points.end(), {coord(0), coord(1)});
+      }
+      if (rng() % 2) p.verbs.push_back(std::uint8_t(V::Close));
+    }
+    for (ViewCut what : {ViewCut::Fill, ViewCut::Stroke}) {
+      ViewCutStats st;
+      const EvaluatedPath out = view_cut(p, w, half, what, &st);
+      bool ok = st.most <= kViewCutPieces;
+      std::size_t need = 0;
+      for (std::uint8_t v : out.verbs) need += vc_count(v);
+      ok = ok && need * 2 == out.points.size();
+      for (std::size_t k = 0; ok && k + 1 < out.points.size(); k += 2) {
+        const double x = out.points[k], y = out.points[k + 1];
+        if (!std::isfinite(x) || !std::isfinite(y)) ok = false;
+        const auto q = vc_image(w, x, y);
+        const double ex = 0x1p-40 * (std::abs(w[0] * x) + std::abs(w[4] * y) + std::abs(w[12]));
+        const double ey = 0x1p-40 * (std::abs(w[1] * x) + std::abs(w[5] * y) + std::abs(w[13]));
+        if (!(std::abs(q[0]) <= 1.25 * half[0] * (1 + 0x1p-10) + ex && std::abs(q[1]) <= 1.25 * half[1] * (1 + 0x1p-10) + ey))
+          ok = false;
+      }
+      if (what == ViewCut::Fill && ok) {  // every subpath closed
+        for (std::size_t k = 0; k < out.verbs.size(); ++k)
+          if (out.verbs[k] == std::uint8_t(V::MoveTo) && k > 0 && out.verbs[k - 1] != std::uint8_t(V::Close)) ok = false;
+        if (!out.verbs.empty() && out.verbs.back() != std::uint8_t(V::Close)) ok = false;
+      }
+      if (ok && ordinary && lines_only && finite_in && what == ViewCut::Fill) {
+        const auto in = vc_polygons(p, w), cut = vc_polygons(out, w);
+        for (int k = 0; k < 16; ++k) {
+          const double x = 0.99 * half[0] * u(rng), y = 0.99 * half[1] * u(rng);
+          bool near_edge = false;  // the winding of a point on an edge, to its rounding, is either side's
+          for (const auto& poly : in)
+            for (std::size_t e = 0; e < poly.size(); ++e)
+              near_edge = near_edge || vc_distance({x, y}, poly[e], poly[(e + 1) % poly.size()]) < 1e-6 * hs;
+          if (near_edge) continue;
+          ++winding_checked;
+          if (vc_winding(in, x, y) != vc_winding(cut, x, y)) ok = false;
+        }
+      }
+      if (ok && ordinary && lines_only && finite_in && what == ViewCut::Stroke) {
+        const auto got = vc_segments(out, w);
+        for (const auto& sg : vc_segments(p, w))
+          for (double t = 0.05; t < 1; t += 0.1) {
+            const std::array<double, 2> q{sg[0][0] + t * (sg[1][0] - sg[0][0]), sg[0][1] + t * (sg[1][1] - sg[0][1])};
+            if (!(std::abs(q[0]) < 0.99 * half[0] && std::abs(q[1]) < 0.99 * half[1])) continue;
+            ++kept_checked;
+            double best = 1e300;
+            for (const auto& g : got) best = std::min(best, vc_distance(q, g[0], g[1]));
+            if (!(best <= 1e-6 * hs)) ok = false;
+          }
+      }
+      if (!ok) {
+        ++failures;
+        ADD_FAILURE() << "case " << c << " (" << (what == ViewCut::Fill ? "fill" : "stroke") << "), kind " << kind
+                      << ", half " << half[0] << " x " << half[1] << ", pieces " << st.most;
+      }
+    }
+  }
+  std::printf("ViewCut sweep: %zu windings and %zu kept points checked\n", winding_checked, kept_checked);
+  EXPECT_GT(winding_checked, 1000u);
+  EXPECT_GT(kept_checked, 1000u);
+}
+
+TEST(ViewCut, AHugeCurveIsSplitWithinItsBudget) {
+  // Control points at 1e300 and a box of half extent 1: the split runs about a thousand levels
+  // deep along the box and stops within its stated work.
+  const EvaluatedPath p = vc_path({V::MoveTo, V::CubicTo}, {-1e300, -0.5, 1e300, 1e300, -1e300, -1e300, 1e300, 0.5});
+  for (ViewCut what : {ViewCut::Fill, ViewCut::Stroke}) {
+    ViewCutStats st;
+    const auto t0 = std::chrono::steady_clock::now();
+    const EvaluatedPath out = view_cut(p, kIdentity, {1, 1}, what, &st);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    EXPECT_LE(st.most, kViewCutPieces);
+    EXPECT_LT(secs, 1.0);
+    for (double v : out.points) EXPECT_LE(std::abs(v), 1.25 * (1 + 0x1p-10));
   }
 }
 
