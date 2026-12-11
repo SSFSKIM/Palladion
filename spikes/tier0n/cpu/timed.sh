@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # C0+'s timed batch (the CPU control): run by the lead in a window it requested.
 # From the checkout root, inside tools/env:
-#   L4:   tools/on l4 --no-sync 'spikes/tier0n/cpu/timed.sh <data dir> <out.jsonl>'
+#   L4:   tools/on l4 --no-sync 'spikes/tier0n/cpu/timed.sh <data dir> <out.jsonl> <commit>'
 #   mini: the same through tools/on mini; the upload variants are Vulkan-only and are skipped there
 # Holds the measurement lock for the whole batch (one tools/measure call); every line carries the uptime token
-# (Linux: the kernel's boot id; macOS: kern.boottime) and the commit. Binaries: build/release/bin/{pld-tier0-gpu,
+# (Linux: the kernel's boot id; macOS: kern.boottime) and the commit (the third argument: tools/on records only
+# "worktree" for a sync). Binaries: build/release/bin/{pld-tier0-gpu,
 # tier0n-cpu-bench, tier0n-cpu-upload, tier0n-cpu-frames}, built from this commit.
 #
 # What it records (BRIEF-COMMON's JSON lines, one per row):
@@ -18,8 +19,9 @@
 set -euo pipefail
 data="${1:?usage: timed.sh <data dir> <out.jsonl>}"
 out="${2:?usage: timed.sh <data dir> <out.jsonl>}"
+commit="${3:-$(cat .pld-sync-commit 2>/dev/null || echo unknown)}"
 if [[ "${CPU_TIMED_INNER:-}" != 1 ]]; then
-  CPU_TIMED_INNER=1 exec tools/measure "$0" "$data" "$out"
+  CPU_TIMED_INNER=1 exec tools/measure "$0" "$data" "$out" "$commit"
 fi
 bin=build/release/bin
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -30,7 +32,6 @@ else
   full=$(nproc)
   nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.max.sm,temperature.gpu --format=csv,noheader >&2 || true
 fi
-commit=$(cat .pld-sync-commit 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo unknown)
 uptime >&2
 
 # Every JSON line gets ws, section, commit and token; other lines go to stderr.
@@ -64,7 +65,7 @@ done
   --builders prof,fast --check 2>&1 | tag stages
 "$bin/tier0n-cpu-bench" "$data/W-illus-flat.pdl" --name W-illus-flat --scales 1,2 --threads "1,8,$full" --every 8 \
   --repeat 3 --builders prof,fast --check 2>&1 | tag stages
-"$bin/tier0n-cpu-bench" "$data/S-60k.pdl" --name S-60k --scales 1 --threads "1,8,$full" --every 8 --repeat 3 \
+"$bin/tier0n-cpu-bench" "$data/S-60k.pdl" --name S-60k --scales 1 --threads "1,8,$full" --every 2 --repeat 3 \
   --builders prof,fast --check 2>&1 | tag stages
 
 # 3 upload variants with production's resolve shader (Vulkan; once, all threads): staging is production's packing
