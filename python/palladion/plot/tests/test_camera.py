@@ -366,6 +366,57 @@ def test_clear_updaters_when_nothing_follows_does_nothing(before, pld_ir_build) 
     assert pld_ir_build(s).returncode == 0
 
 
+FOLLOWED_STILL = {
+    "shift": lambda f, x: f.shift(C.RIGHT),
+    "set_y, the centre followed in x": lambda f, x: f.set_y(1.0),
+    "scale about a point": lambda f, x: f.scale(0.5, about_point=(1.0, 1.0, 0.0)),
+    "move_to an expression": lambda f, x: f.move_to([x.value * 2, 0, 0]),
+}
+
+
+@pytest.mark.parametrize("edit", list(FOLLOWED_STILL))
+def test_a_stated_centre_that_still_follows_keeps_clear_updaters_refused(edit) -> None:
+    """After a following updater, a stated centre built from the followed one (or another
+    expression) still follows, so `clear_updaters` is still refused."""
+    s = TL.Scene(fps=10)
+    x = ValueTracker(0.0)
+    frame = s.camera.frame
+    frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
+    FOLLOWED_STILL[edit](frame, x)
+    assert V._followed(V.view_group(s))
+    with pytest.raises(NotImplementedError, match=r"Drop the call, and the camera follows its value to the scene's "
+                                                  r"end\.$"):
+        frame.clear_updaters()
+
+
+@pytest.mark.parametrize("edit", ["move_to a point", "set_x, the centre followed in x only"])
+def test_a_stated_centre_of_numbers_ends_the_following(edit, pld_ir_build) -> None:
+    s = TL.Scene(fps=10)
+    s.add(square())
+    x = ValueTracker(0.0)
+    frame = s.camera.frame
+    frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
+    if edit == "move_to a point":
+        frame.move_to([1.0, 0.5, 0])
+    else:
+        frame.set_x(2.0)
+    assert not V._followed(V.view_group(s))
+    assert frame.clear_updaters() is frame
+    s.timeline = TL.Sequential(x.animate(run_time=1).set_value(2.0), TL.Wait(0.1))
+    assert pld_ir_build(s).returncode == 0
+
+
+def test_a_centre_stated_as_an_expression_with_no_updater_clears_nothing() -> None:
+    """Fix 5's case: no updater, so `clear_updaters` has nothing to stop, though the frame
+    follows the value it was given."""
+    s = TL.Scene(fps=10)
+    x = ValueTracker(0.0)
+    frame = s.camera.frame
+    frame.move_to([x.value, 0, 0])
+    assert V._followed(V.view_group(s))
+    assert frame.clear_updaters() is frame
+
+
 def test_after_the_dropped_clear_the_camera_still_follows(pld_ir_build) -> None:
     """The named difference, as a fact: where Manim's camera stops at x = 1, this one follows
     the value to the scene's end, so the square (at x 0..1) is drawn 3 units left at the end."""
