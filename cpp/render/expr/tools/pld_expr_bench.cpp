@@ -227,7 +227,7 @@ int main(int argc, char** argv) {
     const auto s0 = sb.param(0), a0 = sb.param(1), t = sb.time();
     const auto sr = 2.4 * s0, a = 6.283185307179586 * a0;
     const auto x = sr * pe::cos(a), y = sr * pe::sin(a), r2 = x * x + y * y;
-    const auto z = 0.75 * pe::min(t / 2.0, 0.0 * t + 1.0) * pe::exp(-r2 / 4.0) * pe::cos(3.0 * pe::sqrt(r2 + 0.25) - 2.4 * t);
+    const auto z = 0.75 * pe::min(t / 2.0, sb.constant(1.0)) * pe::exp(-r2 / 4.0) * pe::cos(3.0 * pe::sqrt(r2 + 0.25) - 2.4 * t);
     const std::uint32_t outs[3] = {x.id, y.id, z.id};
     const Grid g{64, 96, 0, 1, 0, 1};
     const std::vector<float> leaves = {3.0f};
