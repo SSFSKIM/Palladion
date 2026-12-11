@@ -598,3 +598,42 @@ G2 can carry C2's compositor without giving up a property; the work is a target 
 fragment-carrying group entry, a clip push, a `b_s` accumulator per depth and per-depth fine levels. (S1's strip
 compositor flattened a group to one colour per pixel; whether that bled at group edges is a question for C2 either
 way.)
+
+**A CPU executor of G2's function** (keeping identity between executors in the other direction: the function is defined
+once, shaped for the GPU, and a CPU computes it exactly, so one render may mix executors frame by frame or tile by
+tile with no pixel moving). Built by the C0+ worker on `spike/tier0-native-cpux` (ce8fbf839, `spikes/tier0n/cpux/`,
+`notes/cpux.md`): geometry per draw in parallel (flatten, FXP's snap, G2's bins); tile lists in paint order by
+construction (no sort); coverage per busy tile, heaviest first, per pixel row (uniform pixels by one winding, analytic
+pixels by an integer area sweep, mask pixels with 64 int32 lanes in AVX2 or NEON). Frame hashes (RGBA8 and `b_s`)
+equal G2's CPU model on every frame checked (the four fixtures, W-math every 10th, W-illus-flat every 6th, S-60k all,
+the `-move` and `-paint-zero` files; 1080p and 4K; 1 and 28 threads).
+
+[untimed; shared hosts; arms interleaved frame by frame in one run, median of 3; "cpux" up to the join (per-tile
+coverage), "+composite" also compositing to RGBA8 on the CPU, "model" G2's CPU model as it stands (a run right after);
+t1 core-ms a frame on one thread, full wall ms at the host's count]
+
+| host, load | workload | threads | C0+ | cpux | vs C0+ | +composite | model |
+|---|---|---|---|---|---|---|---|
+| palladion-cpu, 15-18 | W-illus-flat 1080p | 1 / 28 | 122.7 / 10.7 | 106.2 / 9.2 | -13% / -14% | 206.9 / 16.4 | 1317 / 108 |
+| | W-illus-flat 4K | 1 / 28 | 213.3 / 16.8 | 173.6 / 13.7 | -19% / -18% | 461 / 40.4 | 1962 / 194 |
+| | S-60k 1080p | 1 / 28 | 189.8 / 13.8 | 206.3 / 16.1 | +9% / +16% | 328 / 21.9 | 1355 / 134 |
+| | S-60k 4K | 1 / 28 | 361.6 / 23.6 | 330.8 / 24.5 | -9% / +4% | 622 / 48.6 | 2052 / 190 |
+| MacBook CPU, 38-44 | W-math 1080p | 1 / 10 | 1.48 / 0.53 | 1.65 / 0.70 | +11% / +32% | 15.7 / 5.4 | 34.8 / 11.7 |
+| | W-math 4K | 1 / 10 | 2.70 / 1.38 | 2.85 / 1.64 | +6% / +19% | 65.3 / 20.2 | 199 / 30.1 |
+
+So a CPU executor of G2's function costs about what C0+ costs: 13-19% less on W-illus-flat, within 4-16% on S-60k, and
+within 6-11% on W-math at one thread (its 10-thread rows are sub-millisecond on a heavily loaded host; a clean row is
+pending). What is dear on a core, measured: FXP's snap pass is about 4% of the frame up to the join; int64 side tests
+cost a scalar core nothing (64-bit multiply and add cost what 32-bit ones do), and the 64-sample SIMD lanes already run
+in int32 exactly without changing the function (f = F + G_k with G_k fitting 32 bits while an edge spans under 8192
+px; longer edges fall back lane by lane); the per-tile sort is free (paint order falls out of scanning draws in order);
+per-pixel complexity masks fewer pairs than production's per-4x4 rule (647 k against 3.38 M on W-illus-flat); the
+64-sample masks are about half the tile work, as in C0+. The one thing dear on a core and cheap on a GPU is the
+composite (+100-290 ms on one thread on the heavy workloads). So no change to G2's function is needed for the CPU's
+sake, and the join belongs at coverage: the CPU executor hands the GPU per-tile coverage and the GPU only composites.
+The form the executor emits naturally: per 16 x 16 tile, its complex pixels (16 rows of 16 bits); per entry in paint
+order from the opaque cut up, the draw index and a solid flag, per pixel row the pixels a uniform winding covers and
+those its edges touch (16 + 16 bits), and per touched pixel either a simple pixel's coverage at 2^-16 with its four
+`b_s` bits (one word) or a complex pixel's 64-sample mask (two words). Plainly packed, a frame is 0.43 / 1.5 MB (W-math
+1080p / 4K), 10.3 / 22.6 MB (W-illus-flat) and 18.9 / 32.3 MB (S-60k), against production's strip buffers of 0.36 /
+1.07, 34 / 68 and 32 MB.
