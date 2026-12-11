@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <atomic>
 
-#include "../../cpu/src/flat.h"
+#include "flat.h"
 #include "palladion/curve/flatten.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
@@ -395,7 +395,7 @@ struct Executor::Impl {
     w.raw.clear();
     curve::Bounds bb;
     uint64_t g0 = tick();
-    cpu::fl::flatten(*d.path, d.transform, tolerance, w.raw, {&bb, &view, nullptr}, fb);
+    fl::flatten(*d.path, d.transform, tolerance, w.raw, {&bb, &view, nullptr}, fb);
     PT(kPFlatten, g0);
     g0 = tick();
     for (const auto& s : w.raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, w.segs);
