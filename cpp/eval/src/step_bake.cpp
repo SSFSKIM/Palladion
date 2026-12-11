@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 
@@ -357,6 +358,9 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       }
       g = h;
     }
+    // A refusal ends the loop with its frame: clips refused in it keep their own diagnostics,
+    // and nothing after it is stepped, so no later clip reads the value refused.
+    if (refused) break;
   }
   if (stats) stats->steps_run += steps_run;
   if (refused) return std::nullopt;
@@ -396,28 +400,37 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   const SceneEvaluator::Impl& e = impl_of(*evaluator);
   const S::Composition& comp = *e.pkg->composition();
   // Refusal 7: a step clip on a node that reaches a bake made after this stage (a Morph), or
-  // whose step reads such a node, before any step is taken.
+  // whose step reads such a node, before any step is taken. A node is taken with what it
+  // reaches (its ancestors and its values' reads: NodeReach), not its children: a step clip on
+  // a group never reads its morph child. A box read takes its target's subtree, as
+  // check_springs_before_steps does.
   bool ok = true;
   for (const StepClipPlan& p : plan) {
-    auto refuse = [&](std::uint32_t node, const std::string& how) {
+    if (e.unbaked.empty()) break;
+    auto refuse = [&](std::uint32_t node, bool subtree, const std::string& how) {
       ir::Diagnostics why;
       const std::uint32_t one[1] = {node};
-      if (evaluator->bakes_available(one, why)) return;
+      if (subtree ? evaluator->bakes_available(one, why) : e.missing_bakes(one, why)) return;
       ok = false;
       for (const ir::Diagnostic& x : why.items())
         at_clip(d, *x.code, comp, p,
                 "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) + ": the StepClip on " +
                     node_name(comp, p.node) + "." + property_name(p.property) + how + ": " + x.message);
     };
-    refuse(p.node, "");
+    refuse(p.node, false, "");
     const ClipGraph::Clip& gc = e.clip_graph->clip(p.track, p.clip);
-    std::vector<std::uint32_t> targets;
+    std::map<std::uint32_t, bool> targets;  // node -> whether a box read takes its subtree
+    std::set<std::uint32_t> frames;        // the nodes a read answers in
     for (const auto* list : {&gc.step_live, &gc.captured})
-      for (std::uint32_t r : *list) targets.push_back(e.read_entries[r].node);
-    std::sort(targets.begin(), targets.end());
-    targets.erase(std::unique(targets.begin(), targets.end()), targets.end());
-    for (std::uint32_t x : targets)
-      if (x != p.node) refuse(x, " reads " + node_name(comp, x));
+      for (std::uint32_t r : *list) {
+        const auto& re = e.read_entries[r];
+        targets[re.node] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
+        if (re.frame != kWorldFrame) frames.insert(re.frame);
+      }
+    for (const auto& [x, box] : targets)
+      if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));
+    for (std::uint32_t x : frames)
+      if (x != p.node && !targets.contains(x)) refuse(x, false, " reads in the frame of " + node_name(comp, x));
   }
   if (!ok) return std::nullopt;
   return run_step_bakes(*evaluator, plan, d, stats);
