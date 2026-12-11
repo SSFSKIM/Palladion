@@ -107,7 +107,7 @@ struct HardwareSinkOptions {
     // frame delay and the ring of NVENC's exported buffers are sized from it. VideoToolbox's HEVC encoder holds more
     // than 8 frames before it returns one: at 8 it had to be flushed every ten frames or so, a quarter of the mini's
     // 1080p rate; at 16 never (K7's report, at Quality 0.8 without speed priority; at 16 still never with both
-    // settings of the ruling above, K7.b's rate rows).
+    // settings of the ruling above, in K7.b's rate rows).
     uint32_t depth = 16;
     SinkFault fault = SinkFault::None;
     // With a fault: its control's structure (one surface or buffer for the reuse controls; every frame read by the

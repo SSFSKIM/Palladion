@@ -193,8 +193,9 @@ Result measure(rhi::Device& d, const std::string& path, const VideoFormat& f, ui
         o.format = f;
         o.output = file + (path == "readback-ffv1" ? ".mkv" : ".mp4");
         if (path == "readback-hevc")
-            o.codecArgs = metal ? std::vector<std::string>{"-c:v", "hevc_videotoolbox", "-allow_sw", "0", "-q:v", "80",
-                                                           "-profile:v", "main", "-f", "mp4"}
+            // The hardware sink's master settings (sink.h): speed priority, Quality 0.9; NVENC P1, constant QP 20.
+            o.codecArgs = metal ? std::vector<std::string>{"-c:v", "hevc_videotoolbox", "-allow_sw", "0", "-prio_speed",
+                                                           "1", "-q:v", "90", "-profile:v", "main", "-f", "mp4"}
                                 : std::vector<std::string>{"-c:v", "hevc_nvenc", "-preset", "p1", "-tune", "hq", "-rc",
                                                            "constqp", "-qp", "20", "-bf", "0", "-f", "mp4"};
         sink = createReadbackSink(d, o, &r.error);
@@ -304,7 +305,8 @@ int main(int argc, char** argv) {
                     line += ", \"cpu_frame_bytes\": " + std::to_string(r.cpuFrameBytes) +
                             ", \"surfaces\": " + std::to_string(r.stats.surfaces) +
                             ", \"encoder_flushes\": " + std::to_string(r.stats.encoderFlushes) +
-                            ", \"bitstream_bytes\": " + std::to_string(r.stats.bitstreamBytes) +
+                            ", \"bitstream_bytes\": " +
+                            (path == "hardware" ? std::to_string(r.stats.bitstreamBytes) : "null") +
                             ", \"pcie_tx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieTxMB / frames, 3) : "null") +
                             ", \"pcie_rx_mb_per_frame\": " + (r.pcieOk && timed ? number(r.pcieRxMB / frames, 3) : "null") +
                             ", \"load_before\": " + load0 + ", \"load_after\": " + loadAverage() +

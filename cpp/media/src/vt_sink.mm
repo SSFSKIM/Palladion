@@ -69,11 +69,13 @@ public:
             CFTypeRef value;
         } props[] = {
             // A master encode prioritises encoding speed, at the Quality HardwareSinkOptions sets (the owner's ruling
-            // of 2026-12-11, "Fast mode + higher quality": speed priority on, Quality 0.9, real-time off). On the
-            // mini's M2 Pro it runs about 1.9 times the rate without it at 4K and 1.84 times at 1080p, at Quality 0.8
-            // or 0.9 alike. At 0.8 it cost 5.5 to 6.4 dB of mean luma PSNR on two scenes at 1080p; at 0.9 luma is at
-            // or above the 0.8 encode's without it, for more bytes (K7.b's rows). Real-time mode changed neither rate
-            // nor bytes there, and stays off.
+            // of 2026-12-11, "Fast mode + higher quality": speed priority on, Quality 0.9, real-time off). Measured on
+            // the mini's M2 Pro against the earlier setting (no speed priority, Quality 0.8), in K7.b's pull request:
+            // the sink's rate on the synthetic hand-off sequence is about 1.9 times at 4K and 1.84 times at 1080p,
+            // with Quality 0.8 or 0.9 alike. Speed priority at 0.8 lost 5.5 to 6.4 dB of mean luma PSNR on two scenes
+            // at 1080p; at 0.9 luma is 0.4 to 0.85 dB above the earlier setting's, for about 1.9 times its bytes on
+            // those scenes and 4.2 to 4.4 times on the synthetic sequence. In those 1080p rows real-time mode changed
+            // neither the bytes nor any frame's decoded PSNR (its rate was not measured); it stays off.
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},
@@ -94,8 +96,8 @@ public:
             keys_.push_back(p.key);
         }
         VTCompressionSessionPrepareToEncodeFrames(session_);
-        // An encoder may take a hint it does not act on; this one is read back, so a session that does not report it
-        // set never encodes a master.
+        // Read back, so a session that silently drops the property never encodes a master. (That it is stored does not
+        // show the encoder acts on it; the rate does.)
         CFTypeRef speed = nullptr;
         const OSStatus e = VTSessionCopyProperty(session_, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
                                                  kCFAllocatorDefault, &speed);
