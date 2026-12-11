@@ -34,6 +34,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -158,6 +159,15 @@ constexpr VkAccessFlags2 kAllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_
 constexpr uint32_t kQueries = 4096;
 constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array binding
 constexpr uint64_t kStagingChunk = 4ull << 20;
+}  // namespace (reopened below)
+}  // namespace palladion::rhi::detail (K5.e probe counters, evidence only)
+namespace palladion::k5e {
+double stage_ms = 0, memcpy_ms = 0, alloc_ms = 0, upload_rec_ms = 0, queue_submit_ms = 0;
+uint64_t allocs = 0;
+static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}
+namespace palladion::rhi::detail {
+namespace {
 
 VkPipelineStageFlags2 vkStages(uint32_t s) {
     if (s & kUseAllCommands) return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -2113,6 +2123,7 @@ uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
             c = *it;
             freeChunks.erase(it);
         } else {
+            const double k5e_t0 = k5e::now();
             c.size = std::max(kStagingChunk, size);
             VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             ci.size = c.size;
@@ -2130,6 +2141,8 @@ uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
             VK_CHECK(vkMapMemory(dev, c.memory, 0, VK_WHOLE_SIZE, 0, &p));
             c.mapped = static_cast<uint8_t*>(p);
             tally([](SyncCounters& k) { ++k.stagingChunks; });
+            k5e::alloc_ms += k5e::now() - k5e_t0;
+            ++k5e::allocs;
         }
         c.used = 0;
         chunks.push_back(c);
@@ -2174,7 +2187,12 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     if (!checkUploadTarget(errors, x->sync, b->desc.label)) return;
     VkBuffer src;
     uint64_t srcOffset;
-    std::memcpy(stage(size, src, srcOffset), data, size);
+    const double k5e_t0 = k5e::now();
+    uint8_t* k5e_dst = stage(size, src, srcOffset);
+    const double k5e_t1 = k5e::now();
+    std::memcpy(k5e_dst, data, size);
+    k5e::stage_ms += k5e_t1 - k5e_t0;
+    k5e::memcpy_ms += k5e::now() - k5e_t1;
     if (x->desc.usage & kBufReadback) {
         produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
         if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
@@ -2525,7 +2543,9 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
     si.pCommandBufferInfos = cb;
     si.signalSemaphoreInfoCount = 1;
     si.pSignalSemaphoreInfos = &signal;
+    const double k5e_t0 = k5e::now();
     VK_CHECK(vkQueueSubmit2(queues[q].queue, 1, &si, VK_NULL_HANDLE));
+    k5e::queue_submit_ms += k5e::now() - k5e_t0;
     if (nWaits) tally([](SyncCounters& k) { ++k.queueWaits; });
     return serial;
 }
@@ -2562,7 +2582,9 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     // The uploads run ahead of the encoder, on the main queue: in the same submission, or (for a copy-queue encoder)
     // in one of their own that the copy queue waits for.
     CmdPool uploadPool;
+    const double k5e_t0 = k5e::now();
     const bool uploaded = recordUploads(uploadPool);
+    k5e::upload_rec_ms += k5e::now() - k5e_t0;
     auto uploadsSubmitted = [&](SubmitSerial s) {
         for (Chunk& c : chunks) {
             c.serial = s;

@@ -41,3 +41,6 @@ set_tests_properties(pld_tier0_gpu_inputs PROPERTIES ENVIRONMENT "PLD_TIER0_GPU=
 add_executable(k5e-probe k5e/k5e_probe.cpp)
 target_link_libraries(k5e-probe PRIVATE pld_perf_pdl)
 set_target_properties(k5e-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(k5e-pipe k5e/k5e_pipe.cpp)
+target_link_libraries(k5e-pipe PRIVATE pld_perf_pdl pld_render_tier0_gpu)
+set_target_properties(k5e-pipe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
