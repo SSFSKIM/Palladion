@@ -529,31 +529,37 @@ public:
     // A refused upload (C1 K2.i; rhi.h, writeBuffer): the next submit's submissions run nothing and fail. Its message.
     std::optional<std::string> refusedUpload;
     void refuseUpload(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
-    // The images whose layout the work recorded since the last submit changes (the encoder's and the uploads'), each
-    // with its layout before that work and its tracked one after it: a submission that runs nothing still moves each
-    // image to where its tracking says (recordNothingRun), keeping its contents.
+    // The images whose layout the work recorded since the last submit changes, the uploads' and the encoder's apart
+    // (their tracking credits each to its own queue's batch), each with its layout before that work and its tracked one
+    // after it: a submission that runs nothing still moves each image to where its tracking says (recordNothingRun),
+    // keeping its contents, on the queue the tracking credits.
     struct Relayout {
         VkImage image;
         VkImageSubresourceRange range;
         VkImageLayout before, after;
     };
-    std::vector<Relayout> relaid;  // cleared at each submit, keeping its room: nothing allocated once warm
-    void noteLayout(VkImage image, const VkImageSubresourceRange& range, VkImageLayout before, VkImageLayout after) {
-        for (Relayout& r : relaid)
+    // Cleared at each submit, keeping their room: nothing allocated once warm.
+    std::vector<Relayout> relaid, uploadRelaid;
+    static void noteLayout(std::vector<Relayout>& into, VkImage image, const VkImageSubresourceRange& range,
+                           VkImageLayout before, VkImageLayout after) {
+        for (Relayout& r : into)
             if (r.image == image) {
                 r.after = after;
                 return;
             }
-        relaid.push_back({image, range, before, after});
+        into.push_back({image, range, before, after});
     }
-    void noteLayout(const Transition& t) {
+    static void noteLayout(std::vector<Relayout>& into, const Transition& t) {
         auto* x = static_cast<VkTex*>(t.texture);
-        noteLayout(x->image, x->all(), t.initialized ? layoutFor(t.from) : VK_IMAGE_LAYOUT_UNDEFINED, layoutFor(t.to));
+        noteLayout(into, x->image, x->all(), t.initialized ? layoutFor(t.from) : VK_IMAGE_LAYOUT_UNDEFINED,
+                   layoutFor(t.to));
     }
-    // Records, in place of a submission's work, the one barrier a submission that runs nothing holds: everything
-    // earlier on its queue, and what its waits waited for, before everything later; with `relayout`, the layout changes
-    // and ownership transfers the work would have made.
-    void recordNothingRun(VkCommandBuffer, bool relayout, std::span<const VkBufferMemoryBarrier2> ownership);
+    // Records, in place of a submission's work, what a submission that runs nothing holds: one barrier ordering
+    // everything earlier on its queue, and what its waits waited for, before everything later, with the layout changes
+    // of `relayouts` in turn (an image in both, the first's then the second's); then the ownership transfers, each in
+    // the order the work recorded them.
+    void recordNothingRun(VkCommandBuffer, std::span<const std::span<const Relayout>> relayouts,
+                          std::span<const VkBufferMemoryBarrier2> ownership);
     bool allocStaging(StagingChunk&, uint64_t request);
     void releaseStaging(StagingChunk&);
 
@@ -2213,7 +2219,7 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
         for (const Transition& t : one.leading.transitions) {
             uploadImages.push_back(imageBarrier(t));
-            noteLayout(t);
+            noteLayout(uploadRelaid, t);
         }
         mergeWaits(uploadSync.leading.waits, one.leading.waits);
         uploadSync.trailing.merge(one.trailing);
@@ -2270,7 +2276,7 @@ void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
                bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, {},
                v->whole() ? VK_IMAGE_LAYOUT_UNDEFINED : x->layout},
               uploadUse(t), x->sync);
-    if (oracle()) noteLayout(x->image, x->all(), x->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (oracle()) noteLayout(uploadRelaid, x->image, x->all(), x->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     x->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
@@ -2356,7 +2362,7 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
         }
     for (const Transition& t : d.transitions) {
         images.push_back(imageBarrier(t));
-        noteLayout(t);
+        noteLayout(relaid, t);
     }
     images.insert(images.end(), extraImages.begin(), extraImages.end());
     k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
@@ -2440,7 +2446,8 @@ void VkDev::refuseUpload(const char* fmt, ...) {
     if (!refusedUpload) refusedUpload = text;
 }
 
-void VkDev::recordNothingRun(VkCommandBuffer cmd, bool relayout, std::span<const VkBufferMemoryBarrier2> ownership) {
+void VkDev::recordNothingRun(VkCommandBuffer cmd, std::span<const std::span<const Relayout>> relayouts,
+                             std::span<const VkBufferMemoryBarrier2> ownership) {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VK_CHECK(vkBeginCommandBuffer(cmd, &bi));
@@ -2449,40 +2456,50 @@ void VkDev::recordNothingRun(VkCommandBuffer cmd, bool relayout, std::span<const
     m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
     m.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     // Each image from the layout it is really in (the work before this submission left it there) to the one its
-    // tracking holds after the work recorded: its contents kept, unless it never had any.
+    // tracking holds after the work recorded: its contents kept, unless it never had any. An image in more than one
+    // list moves once, from the first's before to the last's after.
+    std::vector<Relayout> merged;
+    for (std::span<const Relayout> list : relayouts)
+        for (const Relayout& r : list) {
+            auto it = std::find_if(merged.begin(), merged.end(), [&](const Relayout& x) { return x.image == r.image; });
+            if (it == merged.end())
+                merged.push_back(r);
+            else
+                it->after = r.after;
+        }
     std::vector<VkImageMemoryBarrier2> images;
-    std::vector<VkBufferMemoryBarrier2> buffers;
-    if (relayout) {
-        for (const Relayout& r : relaid) {
-            if (r.before == r.after) continue;
-            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-            b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-            b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-            b.oldLayout = r.before;
-            b.newLayout = r.after;
-            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = r.image;
-            b.subresourceRange = r.range;
-            images.push_back(b);
-        }
-        // The exported buffers' ownership passes as the work would have passed it (handOff, takeBack).
-        for (VkBufferMemoryBarrier2 b : ownership) {
-            if (b.dstQueueFamilyIndex == VK_QUEUE_FAMILY_EXTERNAL) {
-                b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-                b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-            }
-            buffers.push_back(b);
-        }
+    for (const Relayout& r : merged) {
+        if (r.before == r.after) continue;
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.oldLayout = r.before;
+        b.newLayout = r.after;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = r.image;
+        b.subresourceRange = r.range;
+        images.push_back(b);
     }
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &m;
     di.imageMemoryBarrierCount = uint32_t(images.size());
     di.pImageMemoryBarriers = images.data();
-    di.bufferMemoryBarrierCount = uint32_t(buffers.size());
-    di.pBufferMemoryBarriers = buffers.data();
     vkCmdPipelineBarrier2(cmd, &di);
+    // The exported buffers' ownership passes as the work would have passed it (handOff, takeBack), one barrier each
+    // in recorded order: barriers of one dependency are unordered, and a take-back and a hand-off of one buffer in one
+    // encoder (a sink's slots wrapping) must stay in that order.
+    for (VkBufferMemoryBarrier2 b : ownership) {
+        if (b.dstQueueFamilyIndex == VK_QUEUE_FAMILY_EXTERNAL) {
+            b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
+        VkDependencyInfo bd{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        bd.bufferMemoryBarrierCount = 1;
+        bd.pBufferMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &bd);
+    }
     VK_CHECK(vkEndCommandBuffer(cmd));
 }
 
@@ -2678,7 +2695,12 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     const bool nothingRun = refusedUpload.has_value();
     if (nothingRun) {
         VK_CHECK(vkResetCommandPool(dev, e->pool.pool, 0));
-        recordNothingRun(e->cmd, true, e->ownership);
+        // On the main queue the uploads' layout changes are this submission's too; a copy-queue encoder's uploads run
+        // in a main-queue submission of their own, which makes them (below).
+        const std::span<const Relayout> both[] = {uploadRelaid, relaid}, own[] = {relaid};
+        recordNothingRun(e->cmd, e->queue == 1 ? std::span<const std::span<const Relayout>>(own)
+                                               : std::span<const std::span<const Relayout>>(both),
+                         e->ownership);
         // Its timestamps are never written: free now, never read (collect would wait on them for good).
         freeQueries.insert(freeQueries.end(), e->queries.begin(), e->queries.end());
         e->queries.clear();
@@ -2705,7 +2727,8 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         uploaded = !uploads.empty();
         if (uploaded && e->queue == 1) {  // their submission holds the barrier alone
             uploadPool = takePool(0);
-            recordNothingRun(uploadPool.cmd, false, {});
+            const std::span<const Relayout> theirs[] = {uploadRelaid};
+            recordNothingRun(uploadPool.cmd, theirs, {});
         }
         uploads.clear();
         uploadImages.clear();
@@ -2753,6 +2776,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     if (nothingRun) failNothingRun(serial);
     refusedUpload.reset();
     relaid.clear();
+    uploadRelaid.clear();
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
@@ -2872,7 +2896,7 @@ void VkEnc::oracleBarrier(const char* what) {
         b.image = w.texture->image;
         b.subresourceRange = w.texture->all();
         images.push_back(b);
-        dev->noteLayout(w.texture->image, w.texture->all(), w.texture->layout, w.layout);
+        VkDev::noteLayout(dev->relaid, w.texture->image, w.texture->all(), w.texture->layout, w.layout);
         w.texture->layout = w.layout;
     }
     VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};

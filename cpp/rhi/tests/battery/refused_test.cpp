@@ -131,10 +131,11 @@ protected:
     }
     // A small texture upload, staged on both backends (Metal writes a buffer in place only with no upload queued and
     // nothing in flight), so the uploads after it are staged too.
-    void stageOne() {
-        Texture* t = keep(d->createTexture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst, "refused.staged"}));
+    Texture* stageOne() {
+        Texture* t = keep(d->createTexture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst | kTexCopySrc, "refused.staged"}));
         const std::vector<uint8_t> texels(64, 1);
         d->writeTexture(t, texels.data(), 16);
+        return t;
     }
 };
 
@@ -251,7 +252,7 @@ TEST_F(Refused, AnUploadRefusedBeforeACopyQueueEncoderFailsBothItsSubmissions) {
     ASSERT_NE(large, nullptr);
     const std::vector<uint8_t> bytes(kLarge, 7);
     const SubmitSerial before = d->lastSubmitted();
-    stageOne();
+    Texture* queued = stageOne();  // its layout change is the uploads' submission's, on the main queue
     hook::failStagingAllocations(*d, 2);
     d->writeBuffer(large, 0, bytes.data(), kLarge);
     EXPECT_EQ(messages("writeBuffer: buffer 'refused.large'"), 1u);
@@ -263,6 +264,15 @@ TEST_F(Refused, AnUploadRefusedBeforeACopyQueueEncoderFailsBothItsSubmissions) {
     EXPECT_EQ(marked(), 0u) << "the copy ran";
     EXPECT_EQ(d->errorCount(), uint32_t(1 + (s - before))) << "the refusal and each failed submission";
     const uint32_t errors = d->errorCount();
+    // The main queue uses the texture whose upload was dropped, the copy queue's encoder never having touched it: its
+    // layout is where the tracking says, moved by the main queue's own submission (validation sees any mismatch).
+    {
+        Buffer* rb = keep(d->createBuffer({256 * 4, kBufReadback | kBufCopyDst, "refused.staged-back"}));
+        CommandEncoder* e1 = d->beginCommands();
+        e1->copyTextureToBuffer(queued, rb, 0, 256);
+        EXPECT_FALSE(failed(d->submit(e1)));
+        EXPECT_EQ(d->errorCount(), errors) << "an error using the texture whose upload was dropped";
+    }
 
     CommandEncoder* e2 = d->beginCommands(Queue::Copy);
     stageOne();
