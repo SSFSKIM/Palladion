@@ -13,7 +13,7 @@ never a margin), or **[code]** (read from source).
 |---|---|---|---|---|
 | Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt: W-math 2.9x at 1080p (0.39 vs 1.11 ms a frame), 2.1x at 4K (0.59 vs 1.22); W-illus-flat 4.3x (8.9 vs 38.6 ms), 3.8x (13.6 vs 51.1). Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
 | Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 38.6 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
-| Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal are the open lever: G1 with the fixed-point edge rule and a Metal backend is written and compiles, not run on a GPU | **provisional**: only the mini measures Metal, and it was loaded (5.5-10) |
+| Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal are the open lever: G1 with the fixed-point edge rule and a Metal backend is written and compiles, not run on a GPU | resolve rows timed and reproduced (retake within 0-4%); the CPU side **provisional**: only the mini measures Metal, and both takes of its CPU rows ran loaded (5.5-10, then 43-48) |
 | lost | H1-vk (hardware raster, ordered interlock): 2-2.5x production's resolve on W-math, 15x on W-illus-flat. H1-mtl's tile-memory and fragment resolves: 1.2-2.1x slower than the compute pass above. | | | timed |
 
 What the numbers say, in order of weight:
@@ -44,7 +44,7 @@ What the numbers say, in order of weight:
   2e-4 to 2.5e-2 of pixels (worst 18 codes, within FD15) and Metal then differs from Vulkan unless Vulkan adopts it
   too. The anchor form changes output only where today's float32 form is wrong (deep zoom, section 4).
 
-Provisional, and why: every Metal figure (one machine, loaded); G1's whole frame and the Metal frame, each composed
+Provisional, and why: the Metal CPU figures (one machine, both takes loaded; the GPU figures reproduced); G1's whole frame and the Metal frame, each composed
 from separately measured parts; the wide-tile cache (designed, not built); S1's compositor figures (S1's
 prototype, not exactness-checked here).
 
@@ -167,6 +167,7 @@ production's rule kept on Vulkan so the bit-identity proof stands. Details: `spi
 | L4 | S1's prototype (`spike/s1` at 5197ba0, built outside the repository), script at d87c6175a | d87c6175a | `cae81ee8…` | 2.3 |
 | mini (Apple M2 Pro, 10 threads) | H1-mtl variants and production's Metal resolve | 9c178d53f | boot session `29CB8E2C…` | 5.5-10.1 |
 | mini | production as built, C0+ (stages, classes) | e022514c5 | boot time `1793222846` | 7.5-8.3 |
+| mini, retake (15:18-15:21Z) | production's Metal resolve and replay, cs8b / y5b / tile, C0+ stages and classes, same binaries; script at 06842a110 | 9c178d53f, e022514c5 | boot session `29CB8E2C…` | 2.75 at start; 7 in the resolves; 43-48 from macOS daemons (Spotlight indexing a fresh checkout) through the CPU sections |
 
 All taken 2026-12-11 between 13:40 and 14:03Z, each section under one `tools/measure` call; on the L4 the GPU held no
 other process before or after each section (a first G1 attempt that overlapped another spike's process was stopped and
@@ -266,7 +267,7 @@ moving shape has edges in every 4-px row. The bound by counting (C0+, untimed: t
 previous frame's / the share of row-pass words they hold): rows 55-57% / 25-40%; wide tiles (64 x 4 px) 89-98% / 72-78%
 on W-math-move and W-illus-flat-move, 13% / 11% on S-60k-move; 4 x 4 tiles 96-99.5% / 76-90%, 72% / 62% on S-60k-move.
 
-### mini: Metal [timed, provisional]
+### mini: Metal [timed; GPU rows reproduced, CPU rows provisional]
 
 Production as built (pld-tier0-gpu, hybrid64, wide 64, 10 threads):
 
@@ -284,6 +285,11 @@ Resolves of production's strips, GPU ms a frame (throughput), wide-tile width 64
 | W-illus-flat 1080p | 12.0 (4.48) | **4.14 (3.68)** | 4.70 | 4.91 | 8.61 | 8.78 |
 | W-illus-flat 4K | 28.9 (11.1) | **10.5 (9.52)** | 12.0 | 12.9 | 17.3 | 21.2 |
 | S-60k 1080p | 10.0 (3.64) | **2.39 (1.98)** | 2.70 | 2.91 | 4.87 | 4.80 |
+
+The retake reproduces the GPU columns: `cs8b` and `y5b` within 0-4% everywhere (y5b W-math 1080p at width 8: -10%),
+production's resolve within 0-3% (W-math 1080p at width 8: +37%, 0.20 to 0.28 ms); `tile` moves -32% to +25% and still
+loses to `cs8b` by 1.3-2.1x. Its CPU rows ran at load 43-48 and confirm nothing; the CPU figures below are the first
+take's (load 7.5-8.3).
 
 A second tile-shader form (`tile2`, SIMD groups on 8 x 4 blocks) is slower than `tile` everywhere (0.58-35 ms). With
 coverage reused (paint only), `cs8b` costs the same GPU time; the CPU side is C0+'s paint-only cost below.
@@ -417,7 +423,7 @@ layer targets, clips, filters and gradients, against the same scene flattened:
   form, which round three made dearer on S-60k; one add per subgroup in place of two atomics per piece), the FXP
   rule as a kernel variant, and the Metal backend. The Mac build passes at the head; the Linux build was last run
   one commit earlier.
-- Provisional: every Metal figure (one machine, loaded 5.5-10); G1's whole-frame cost with the resolve (composed from
+- Provisional: the Metal CPU figures (one machine; both takes loaded); G1's whole-frame cost with the resolve (composed from
   its strips and the resolve, not run as one pipeline); the Metal frame composed from separately measured strips and
   resolve; the wide-tile cache (designed); S1's compositor figures (S1's prototype); ReBAR's slow resolve on the L4
   (not traced).
