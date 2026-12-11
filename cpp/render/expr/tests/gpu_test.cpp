@@ -1261,6 +1261,52 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
   }
 }
 
+/// One pair decides a range: a range closed but for one pair of end samples, displaced far past the bound, stays open,
+/// with its lone open pair decided by a lane of a partly filled SIMD group. A group's combine or election that dropped
+/// one lane's bit would close a range that must stay open, and no other fixture has an open range resting on one lane.
+/// At 10 x 40 the deciders are threads 0-49: SIMD group 0 (lanes 0-31: u pairs 0-31) is full and group 1 is not (its
+/// lanes 0-17: u pairs 32-39, then v pairs 0-9). The lone pair: u pair 32 (thread 32, group 1's first lane), u pair 39
+/// (thread 39, its lane 7), v pair 9 (thread 49, its last deciding lane), and, as a control, u pair 5 (thread 5, the
+/// full group's lane 5). The other range is open in each, so nothing is welded and every word is the reference's.
+TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
+  using namespace seam;
+  Prepasses pp = prepasses(dev(), GetParam());
+  ASSERT_TRUE(pp.on && pp.off);
+  const std::vector<float> steps = {0.0f, 0.4f, 1.3f, 2.9f};
+  constexpr std::uint32_t kU = 10, kV = 40;
+  const Grid g{kU, kV, 0, 1, 0, 1};
+  // 1 at the grid's sample `at` along p in [0, 1] (n samples), 0 at every other sample.
+  auto spike = [](pe::E p, double at, std::uint32_t n, pe::E zero) {
+    return pe::max(1.0 - 2.0 * double(n - 1) * pe::abs(p - at), zero);
+  };
+  struct Case {
+    std::string name;
+    std::uint32_t pair;  // the lone open pair: a row (u) or a column (v)
+    bool along_u;
+  };
+  for (const Case& c : {Case{"u pair 32 (group 1, lane 0)", 32, true}, Case{"u pair 39 (group 1, lane 7)", 39, true},
+                        Case{"v pair 9 (group 1, lane 17, its last decider)", 9, false},
+                        Case{"u pair 5 (group 0, full: the control)", 5, true}}) {
+    const double at = double(c.pair) / double((c.along_u ? kV : kU) - 1);
+    const Fixture fx = fixture(
+        "lone open " + c.name, g, steps, [&](auto u, auto v, auto t, auto) {
+          const auto zero = 0.0 * t;
+          if (c.along_u) {  // a cylinder closed in u, its last column displaced in one row
+            const auto d = 0.5 * spike(u, 1.0, kU, zero) * spike(v, at, kV, zero);
+            return std::array{pe::cos(kTau * u) + d, pe::sin(kTau * u), 2.0 * v - 1.0 + zero};
+          }
+          const auto d = 0.5 * spike(v, 1.0, kV, zero) * spike(u, at, kU, zero);  // closed in v, its last row's
+          return std::array{2.0 * u - 1.0 + zero, pe::cos(kTau * v) + d, pe::sin(kTau * v)};
+        });
+    const Recorded on = record(dev(), *pp.on, fx), off = record(dev(), *pp.off, fx);
+    ASSERT_TRUE(on.o.buffer && off.o.buffer) << fx.name;
+    expect_weld(on, off, fx, always(false, false));
+    // The displacement took: the lone pair's ends are apart in the reference.
+    const std::uint32_t j0 = c.along_u ? c.pair * kU : c.pair, jl = j0 + (c.along_u ? kU - 1 : (kV - 1) * kU);
+    EXPECT_GT(std::fabs(f(off.p(0, jl)[c.along_u ? 0 : 1]) - f(off.p(0, j0)[c.along_u ? 0 : 1])), 0.25) << fx.name;
+  }
+}
+
 /// Every flag word is written, the outer columns and rows the seam reads included, at every size: a surface outside
 /// its domain everywhere, with a derivative that is not finite anywhere, has every normal fall back undetermined, so
 /// every flag word carries kFlagNormalUndetermined, which only the flags pass sets.
