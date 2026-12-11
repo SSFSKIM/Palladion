@@ -311,6 +311,9 @@ class LaggedStartMap(LaggedStart):
         key = anim_kwargs.pop("key", None)
         animations = [animation_class(*args, **anim_kwargs) for args in args_list]
         super().__init__(*animations, run_time=run_time, lag_ratio=lag_ratio, key=key)
+        # what the author mapped over, which the members' handles are made from when this
+        # is written (the owners' refusal reads it: `owners._operands`)
+        self._authored_args = {"mobject": mobject}
 
 
 class Succession(AnimationGroup):

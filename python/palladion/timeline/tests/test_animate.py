@@ -259,6 +259,24 @@ def test_animated_membership_of_a_plain_collection_names_add_and_fadein() -> Non
         g.animate.remove(g[0])
 
 
+def test_animated_removal_from_a_collection_names_a_remedy_that_builds() -> None:
+    """The first remedy `.animate.remove(x)`'s refusal words, applied as worded, builds."""
+    import re
+
+    from palladion.animation import FadeOut
+
+    x, y = square(), square(at=(2.0, 0.0))
+    g = M.VGroup(x, y)
+    with pytest.raises(TypeError) as e:
+        g.animate.remove(x)
+    remedy = re.search(r"`(FadeOut\(x[^`]*)`", str(e.value)).group(1)
+    assert remedy == "FadeOut(x, run_time=0)"
+    s = TL.Scene(fps=30)
+    s.add(g)
+    s.timeline = TL.Sequential(TL.Wait(1), eval(remedy))
+    s.to_wire()
+
+
 def test_a_base_edit_after_the_timeline_names_the_animate_form() -> None:
     sq = square()
     s = TL.Scene(fps=30)

@@ -130,6 +130,7 @@ Only the **six cross-phase invariants (`I1`–`I6`)** below are locked across ch
 
 ### I6. Native Stack and GPU Backends
 
+- **Revision pending (2026-12-11).** The owner approved the below-package design (`docs/doperpowers/specs/2026-12-11-below-package-design.md`): a new GPU layer replaces the RHI, frames are described by value from a resident scene, and package shaders are raw Slang with their checker. This section's RHI shape and shader clauses, and `I4`'s parts below the package, are rewritten from that design's proposed wording, and the bit-identity clause after the owner's separate ruling on 2D's identities. Until then, where this section and that design differ, the design governs work below the package. The languages, the two native backends, the platform scope and native-first speed stand.
 - **`[binding — native stack, platform scope, native-first rendering]`**
   - **Languages:** C++23 across IR, evaluator, rendering, solvers and the RHI, linking the VFX libraries directly (OpenColorIO, OpenUSD, OpenVDB, OpenSubdiv, MaterialX, Manifold, Jolt, OIDN, FFmpeg), with the Rust typesetting library linked into the daemon.
   - **Platforms and backends:** Linux on Vulkan 1.3/1.4 and macOS Apple Silicon on Metal 4, both hand-written backends behind Palladion's own RHI interface from Phase 1 (owner's ruling, 2026-12-06: the highest native ceiling from the start, accepted with its cost). DirectX 12 and Windows are permanently excluded.
@@ -169,7 +170,7 @@ Per the Frontier rule, this root divides one level into five phases. `P1` is at 
 - **Contracts:** establishes and freezes `X1`–`X6` at Phase 1 close.
 - **Design inheritance:** `I1`–`I6`, all binding clauses.
 - **Required:** required for parent acceptance.
-- **Status:** `in-flight` (decomposed in the Phase 1 composite; awaiting the owner's gate).
+- **Status:** `in-flight` (decomposed in the Phase 1 composite). On 2026-12-11 the owner approved the below-package design (`docs/doperpowers/specs/2026-12-11-below-package-design.md`): Phase 1's unbuilt children are built on its foundation, which enters the Phase 1 composite as a child of its own, `C12`, whose cut the owner approved the same day.
 
 ### P2: Phase 2 — Cinematic 3D, Full Audio and Generative Post — `decomposing`
 
