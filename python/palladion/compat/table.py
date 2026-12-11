@@ -15,7 +15,7 @@ ROWS = (
         'classification-classes.txt:12'),
     Row('VMobject', 'mobjects', 'base types and grouping', 'same', 'VMobject', 'construct',
         'top', 'call', 'V3',
-        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation; an expression path that collapses to one point has no Close (a point draws the same either way)",
+        "a path node; built from points with the path API (`set_points_as_corners`, `set_points_smoothly`, `add_line_to`, ...), which keeps Manim's curve segmentation",
         'classification-classes.txt:13'),
     Row('VGroup', 'mobjects', 'base types and grouping', 'same', 'VGroup', 'construct',
         'top', 'call', 'V3',
