@@ -209,6 +209,18 @@ KEPT = {
     ("hooks", "scene-construct", "scene.finish"): ("V3", "ordinary script code"),
     ("scenes", "ZoomedScene: body", None): ("V3", "set-up code is ordinary script code"),
     ("scenes", "LinearTransformationScene: body", None): ("V7", "the plane node's set-up"),
+    ("methods", "updaters", "add_updater"): (
+        "V5", "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a "
+              "frame from `at` (the scene's start by default); a form it does not build it refuses when the scene is "
+              "compiled, naming the updater"),
+    ("methods", "updaters", "remove_updater"): (
+        "V5", "the updater's step clips end at `at` (the scene's start by default): V5's emitter"),
+    ("methods", "updaters", "clear_updaters"): (
+        "V5", "the step clips of the handle's updaters, and with `recursive` its members', end at `at`: V5's emitter"),
+    ("methods", "updaters", "suspend_updating"): (
+        "V5", "the handle's updaters take no step from `at` until `resume_updating`: V5's emitter"),
+    ("methods", "updaters", "resume_updating"): (
+        "V5", "the handle's updaters step again from `at`: V5's emitter"),
 }
 
 # -- forms ---------------------------------------------------------------------------------

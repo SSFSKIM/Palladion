@@ -455,6 +455,39 @@ class Mobject(Placement, StyleMixin):
 
         return Always(self)
 
+    # -- Manim's updaters: step clips, V5's emitter (`animation/updaters.py`) ----------------
+    def add_updater(self, update_function, index=None, call_updater=False, *, at=None):
+        """Manim's `add_updater`: `update_function(m)` or `update_function(m, dt)` steps what
+        it writes once a frame from `at` (an item's `.start` or `.end`; the scene's start by
+        default). Returns this handle."""
+        from palladion.animation import updaters
+
+        return updaters.add_updater(self, update_function, index, call_updater, at=at)
+
+    def remove_updater(self, update_function, *, at=None):
+        """Manim's `remove_updater`, from `at`. Returns this handle."""
+        from palladion.animation import updaters
+
+        return updaters.remove_updater(self, update_function, at=at)
+
+    def clear_updaters(self, recursive=True, *, at=None):
+        """Manim's `clear_updaters`, from `at`. Returns this handle."""
+        from palladion.animation import updaters
+
+        return updaters.clear_updaters(self, recursive, at=at)
+
+    def suspend_updating(self, recursive=True, *, at=None):
+        """Manim's `suspend_updating`, from `at`. Returns this handle."""
+        from palladion.animation import updaters
+
+        return updaters.suspend_updating(self, recursive, at=at)
+
+    def resume_updating(self, recursive=True, *, at=None):
+        """Manim's `resume_updating`, from `at`. Returns this handle."""
+        from palladion.animation import updaters
+
+        return updaters.resume_updating(self, recursive, at=at)
+
     # -- Manim's `Mobject.set_default` (ported from Manim CE 0.20.1, `mobject/mobject.py`;
     # licences beside this file): changes the defaults of a class's constructor; called
     # with nothing, restores them.
