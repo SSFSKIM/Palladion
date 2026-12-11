@@ -108,6 +108,10 @@ What the numbers say, in order of weight:
     W-illus-flat, and its whole-frame error is lower on all three frames checked. The exception is the integer edge
     rule on mathematics: it shifts edges by up to 1/512 px, and there production is nearer at most of the pixels it
     moves (W-math f0: 3,248 of 3,485).
+    A snap grid of 2^-10 px in place of 2^-8 would remove most of that. Pixels moved more than half a code away from
+    exact on W-math 1080p fall from 37,655 to 427, and F-axis 4K returns to 73.04 dB against production's 73.16. The
+    exactness arguments are kept, and the CPU executor's 32-bit lanes are bounded at 512 px. It is proposed, not yet
+    ruled.
 
 **Round one's answer, byte identity kept** (Part I; the design's CPU default). Strips are byte-identical to
 production's throughout.
