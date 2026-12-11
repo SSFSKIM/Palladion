@@ -41,8 +41,15 @@
 #define C_P4X 144       // 4 floats: the 3D positions sorted by mask bit (production's pat4)
 #define C_P4Y 148
 #define C_ORDER4 152    // 4 words: pat4 slot j holds 3D position order4[j]
+// the FXP rule (G1_FXP builds): the pattern on the grid of 2^-8 px (ints), the guard bands (floats)
+#define C_SXQ 160       // 64 ints: floor(sample x * 256)
+#define C_SYQ 224       // 64 ints
+#define C_SXQ4 288      // 4 ints: the 3D positions in pat4 order
+#define C_SYQ4 292
+#define C_BANDO 296     // 4 floats: x0 y0 x1 y1 of the band O (segments cut beyond it)
+#define C_BANDI 300     // 4 floats: the frame grown by 1 px
 // region offsets (words into WORK) and capacities (elements), 2 words each: offset then capacity
-#define C_REG 160
+#define C_REG 320
 #define R_FLAGS 0       // per draw: visible flag, then its item index (scanned in place)
 #define R_ITEMS 1       // per item G1_ITEM_WORDS
 #define R_ICNT 2        // per item 2 words: segment bound, contour bound (scanned in place to bases)
@@ -76,7 +83,8 @@
 #define R_BSPAN 29      // per block 2 words: first and last strip row its segments reach (last < first: none)
 #define R_BSZ 30        // per block: rows in its span (scanned to its R_BROW base)
 #define R_BROW 31       // per (block, row of its span) 2 words: entries and pieces, then their offsets in the pair
-#define R_TCNT 32       // per pair: its distinct 4 x 4 tiles (scanned to its first tile's global index)
+#define R_TCNT 32       // per pair 2 words: its chunks of the sweep (kSweepChunk tiles each) and its distinct 4 x 4
+                        // tiles (scanned: its first chunk's and first tile's global index)
 #define R_TRES 33       // per tile (global): op | gap filled before it << 4 | data words << 8
 #define R_RBSPAN 34     // per block of 32 items 2 words: first and last strip row of its items
 #define R_RBSZ 35       // per item block: rows in its span (scanned to its R_RBROW base)
@@ -85,11 +93,16 @@
 #define R_ABSZ 38       // per pair block: wide tiles in its span (scanned to its R_ABROW base)
 #define R_ABROW 39      // per (pair block, wide tile of its span): commands, then their offset in the wide tile
 #define R_TCMD 40       // per wide tile: commands (scanned to its first command)
-#define R_TPAIR 41      // per tile (global): its pair
+#define R_TPAIR 41      // per sweep chunk (global): its pair
 #define R_BITEM 42      // per segment block: its item
 #define R_BIGLIST 43    // the sweep's big pairs (more than 1024 keys of a kind), in no particular order: each entry's
                         // work writes only its own pair's scratch, so the order reaches no output
-#define R_COUNT 44      // regions
+#define R_RAWSEG 44     // FXP: flatten's segments, 4 float words per segment-bound slot (snapped into R_SEGS)
+#define R_RAWCONT 45    // FXP: flatten's contour starts (item-relative), per contour-bound slot
+#define R_FXN 46        // FXP: per segment-bound slot, its snapped segments (scanned to their place in R_SEGS)
+#define R_FXCF 47       // FXP: per contour-bound slot, its first segment that snaps to any (~0 none; atomic min)
+#define R_FXCN 48       // FXP: per contour-bound slot, 1 if it keeps a start (scanned to its place in R_CONT)
+#define R_COUNT 49      // regions
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -114,17 +127,20 @@
 #define K_NREC 28       // contour starts recorded
 #define K_NBLOCKS 29    // segment blocks
 #define K_NBSPAN 30     // (block, row) records
-#define K_NTILES 31     // the sweep's tiles (distinct tiles of every pair)
+#define K_NCHUNKS 38    // the sweep's chunks (2 words with K_NTILES: one scan of R_TCNT)
+#define K_NTILES 39     // the sweep's tiles (distinct tiles of every pair)
 #define K_NIBLK 32      // blocks of 32 items
 #define K_NABLK 33      // blocks of 32 row-major pairs
 #define K_NRBROW 34     // (item block, row) records
 #define K_NABROW 35     // (pair block, wide tile) records
+#define K_NSNAP 36      // FXP: snapped segments
+#define K_NFXCONT 37    // FXP: contour starts kept
 #define K_ERROR 16      // bit flags: 1 overflow of a region (see K_OVER), 2 too many paints, 4 non-finite curve,
                         // 8 curve too long or too deep, 16 sweep with more than 8 segments in a pixel (impossible)
 #define K_OVER 64       // per region and output buffer: the words it needed when it overflowed (max), R_COUNT + 3
-#define K_ARGS 120      // indirect dispatch arguments, 4 words each (x, y, z, pad), 16 sets
+#define K_ARGS 120      // indirect dispatch arguments, 4 words each (x, y, z, pad), 20 sets
 #define A_BIG 13        // the argument set sw_prep counts big pairs into (y, z set to 1 when the frame begins)
-#define CTR_WORDS (K_ARGS + 64)
+#define CTR_WORDS (K_ARGS + 80)
 // output buffers checked like regions: their overflow index in K_OVER
 #define O_DATA (R_COUNT + 0)
 #define O_CMDS (R_COUNT + 1)

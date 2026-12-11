@@ -4,6 +4,11 @@
 // spv_tool.py decorates every float op NoContraction; division and sqrt through exact.slang).
 #pragma once
 #include "g1_layout.h"
+// G1_FXP=1 builds FXP's canonical-edge rule (spikes/tier0n/fxp, notes/fxp.md: segments snapped to 2^-8 px, the
+// side test in int64, no binary64) instead of production's binary64 rule; Metal has no binary64.
+#ifndef G1_FXP
+#define G1_FXP 0
+#endif
 #include "exact.slang"
 
 [[vk::binding(G1_B_CONST, 0)]] RWStructuredBuffer<uint> gConst;
@@ -53,9 +58,14 @@ void wputd(uint r, uint i, double v) {
 }
 bool wfits(uint r, uint i) { return i < regCap(r); }
 
+// WavePrefixCountBits / WaveActiveCountBits through the ballot (Slang has no Metal form of the two; the same bits)
+uint wave_prefix_count(bool b) { return countbits(WaveActiveBallot(b).x & ((1u << WaveGetLaneIndex()) - 1u)); }
+uint wave_count(bool b) { return countbits(WaveActiveBallot(b).x); }
+
 // the block holding record r, given the blocks' record counts scanned in `sizes` (a block without records shares
 // its base with the next one, so the largest base <= r is a block that holds r)
 uint record_block(uint r, uint sizes, uint nblocks) {
+  if (nblocks == 0u) return 0u;  // callers never ask then; without it, hi wraps and the search never ends
   uint lo = 0u, hi = nblocks - 1u;
   while (lo < hi) {
     uint mid = (lo + hi + 1u) >> 1;

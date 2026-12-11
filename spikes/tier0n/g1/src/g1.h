@@ -31,8 +31,14 @@ enum class Regime { Resident, PerFrame };
 enum class Class { Geometry, Paint, None };
 const char* name(Class c);
 
+// Production: production's binary64 canonical-edge rule (the strip buffer equals StripBuilder's). Fxp: FXP's rule
+// (spikes/tier0n/fxp: segments snapped to 2^-8 px, an int64 side test, no binary64; the strip buffer equals
+// FxpBuilder's with frac_bits 8 and float_setup), the rule a device without binary64 (Metal) runs.
+enum class Rule { Production, Fxp };
+
 struct Options {
   Regime regime = Regime::Resident;
+  Rule rule = Rule::Production;
   uint32_t slots = 2;   // frames in flight: each has its own upload buffers (draws, constants, per-frame geometry)
   bool reuse = true;    // class frames (false: every frame is Geometry)
   bool capture = false; // copy each frame's strip buffer to its slot's readback buffer, for read()
@@ -44,6 +50,7 @@ struct Counts {  // per frame, read back after it completes
   uint32_t scratch = 0, data_ub = 0, span_ub = 0;
   uint32_t verbs = 0, segs = 0, tiles = 0, blocks = 0;  // flatten's verbs and kept segments, sweep tiles, blocks
   uint32_t big = 0;  // pairs the sweep gave a group of 1024 (more than 1024 keys of a kind)
+  uint32_t snapped = 0;  // FXP: segments after the grid (cuts and drops included)
 };
 
 struct Frame {

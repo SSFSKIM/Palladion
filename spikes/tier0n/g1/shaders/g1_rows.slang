@@ -136,7 +136,7 @@ void bk_count(uint3 tid : SV_DispatchThreadID) {
   if (R < 0 || R >= int(cU(C_NROWS))) return;
   Lane x = lane_at(j, l, wget(R_BITEM, j));
   bool c = x.has && x.a <= R && R <= x.b;
-  uint e = WaveActiveCountBits(c);
+  uint e = wave_count(c);
   uint n = WaveActiveSum(c ? piece_count(x.g, R) : 0u);
   if (l == 0u) {
     wput(R_BROW, 2u * r, e);
@@ -191,9 +191,8 @@ void atomic_add_work(uint r, uint i, uint v) {
   }
 }
 
-void mark_tiles(uint it, int R, int j0, int j1) {
-  int thi = int(cU(C_NT4)) - 1;
-  int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
+// tiles [a, b] of row R marked as reached by item it (owner CAS; a second item makes the tile complex)
+void mark_range(uint it, int R, int a, int b) {
   uint base = uint(R) * cU(C_NT4);
   for (int t = a; t <= b; ++t) {
     uint idx = base + uint(t);
@@ -207,9 +206,7 @@ void mark_tiles(uint it, int R, int j0, int j1) {
   }
 }
 
-void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, double x0,
-                 double slope, float slopef) {
-  uint o = pos * G1_PIECE_WORDS;
+void write_head(uint o, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb) {
   wput(R_PIECES, o, flags);
   wput(R_PIECES, o + 1u, s);
   wput(R_PIECES, o + 2u, uint(j0));
@@ -218,23 +215,58 @@ void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float l
   wputf(R_PIECES, o + 5u, lb);
   wputf(R_PIECES, o + 6u, xa);
   wputf(R_PIECES, o + 7u, xb);
+}
+#if G1_FXP
+// words 8..11: the canonical edge on the grid (Xt, Yt, DX, DY), what FXP's side test reads
+void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, int4 e) {
+  uint o = pos * G1_PIECE_WORDS;
+  write_head(o, flags, s, j0, j1, la, lb, xa, xb);
+  wput(R_PIECES, o + 8u, uint(e.x));
+  wput(R_PIECES, o + 9u, uint(e.y));
+  wput(R_PIECES, o + 10u, uint(e.z));
+  wput(R_PIECES, o + 11u, uint(e.w));
+}
+#else
+void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, double x0,
+                 double slope, float slopef) {
+  uint o = pos * G1_PIECE_WORDS;
+  write_head(o, flags, s, j0, j1, la, lb, xa, xb);
   wputd(R_PIECES, o + 8u, x0);
   wputd(R_PIECES, o + 10u, slope);
   wputf(R_PIECES, o + 12u, slopef);
 }
+#endif
 
-// the (tile, piece) entries and the delta a piece gives the sweep (production's sweep skips pieces with j0 >= WA)
-void count_for_sweep(uint p, int j0, int j1, int dir) {
-  int WA = int(cU(C_WA));
-  if (j0 >= WA) return;
-  int thi = int(cU(C_NT4)) - 1;
-  int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
-  if (b >= a) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_PT, uint(b - a + 1));
-  if (dir != 0) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_ND, 1u);
-}
+// What a lane's pieces in one strip row give: (tile, piece) entries and deltas for the sweep (production's sweep
+// skips pieces with j0 >= WA), summed so the subgroup adds them to its pair once; and the tile range the lane has
+// marked so far, so a tile its next piece shares is not marked again (marking is idempotent: the same set of marks)
+struct Tally {
+  uint pt, nd;
+  int ma, mb;  // marked [ma, mb]; mb < ma: none
+  [mutating] void init() { pt = 0u; nd = 0u; ma = 0; mb = -1; }
+  [mutating] void piece(uint it, int R, int j0, int j1, int dir) {
+    int thi = int(cU(C_NT4)) - 1;
+    int a = max(j0 >> 2, 0), b = min(j1 >> 2, thi);
+    if (b >= a) {
+      if (mb < ma || b < ma - 1 || a > mb + 1) {  // apart from the marked range: mark it all, track it instead
+        mark_range(it, R, a, b);
+        ma = a;
+        mb = b;
+      } else {  // touching or overlapping: mark only what extends it
+        if (a < ma) mark_range(it, R, a, ma - 1);
+        if (b > mb) mark_range(it, R, mb + 1, b);
+        ma = min(ma, a);
+        mb = max(mb, b);
+      }
+    }
+    if (j0 >= int(cU(C_WA))) return;
+    if (b >= a) pt += uint(b - a + 1);
+    if (dir != 0) nd += 1u;
+  }
+};
 
 // make_pieces for segment s (g) of item it in strip row R (pair p), its first piece at position pos
-void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
+void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg, inout Tally t) {
   float gx0 = gg.x, gy0 = gg.y, gx1 = gg.z, gy1 = gg.w;
   int y0 = 4 * R;
   int WA = int(cU(C_WA));
@@ -242,14 +274,46 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     int r = floor_clamped(gy0, y0 - 1, y0 + 4) - y0;
     if (r < 0 || r > 3) return;
     int j0 = floor_clamped(fminp(gx0, gx1), -1, WA + 1), j1 = floor_clamped(fmaxp(gx0, gx1), -1, WA + 1);
+#if G1_FXP
+    write_piece(pos, uint(r) | (1u << 2), s, j0, j1, 0.0, 0.0, 0.0, 0.0, int4(0, 0, 0, 0));
+#else
     write_piece(pos, uint(r) | (1u << 2), s, j0, j1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    mark_tiles(it, R, j0, j1);
-    count_for_sweep(p, j0, j1, 0);
+#endif
+    t.piece(it, R, j0, j1, 0);
     return;
   }
   bool down = gy1 > gy0;
   float xt = down ? gx0 : gx1, yt = down ? gy0 : gy1;
   float xb = down ? gx1 : gx0, yb = down ? gy1 : gy0;
+#if G1_FXP
+  // FXP with its float32 setup (strips_fxp.cpp, float_setup): the canonical edge on the grid (the snapped floats
+  // times 2^8 are exact integers) for the side test; the crossings that place the columns and feed the analytic
+  // area in float32 from the canonical endpoint nearer the row, the columns padded to cover their error
+  int4 e = int4(int(xt * 256.0f), int(yt * 256.0f), 0, 0);
+  e.z = int(xb * 256.0f) - e.x;
+  e.w = int(yb * 256.0f) - e.y;
+  float dxf = xb - xt, sl = div_rn(dxf, yb - yt);
+  float pad = 1e-2f + (abs(xt) + abs(dxf)) * 9.5367431640625e-7f;  // 2^-20
+  int rb = max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
+  int re = min(3, -floor_clamped(-yb, -(y0 + 5), -(y0 - 1)) - 1 - y0);
+  for (int r = rb; r <= re; ++r) {
+    float py = float(y0 + r);
+    float ya = fmaxp(yt, py), yb2 = fminp(yb, py + 1.0f);
+    if (!(ya < yb2)) continue;
+    bool top = py <= 0.5f * yt + 0.5f * yb;
+    float axf = top ? xt : xb, ayf = top ? yt : yb;
+    float pxa = axf + (ya - ayf) * sl, pxb = axf + (yb2 - ayf) * sl;
+    float la = ya - py, lb = yb2 - py;
+    float mn = fminp(pxa, pxb), mx = fmaxp(pxa, pxb);
+    int j0 = floor_clamped(mn - pad, -1, WA + 1), j1 = floor_clamped(mx + pad, -1, WA + 1);
+    int dir = down ? 1 : -1;
+    uint k0 = uint(first64(la)), k1 = uint(first64(lb)), k40 = uint(first4(la)), k41 = uint(first4(lb));
+    uint flags = uint(r) | (uint(dir + 1) << 2) | (k40 << 5) | (k41 << 8) | (k0 << 16) | (k1 << 24);
+    write_piece(pos, flags, s, j0, j1, la, lb, pxa, pxb, e);
+    t.piece(it, R, j0, j1, dir);
+    pos += 1u;
+  }
+#else
   double dslope = (double(xb) - double(xt)) / (double(yb) - double(yt));
   double ymid = 0.5 * (double(yt) + double(yb));
   int rb = max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
@@ -271,10 +335,10 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     uint k0 = uint(first64(la)), k1 = uint(first64(lb)), k40 = uint(first4(la)), k41 = uint(first4(lb));
     uint flags = uint(r) | (uint(dir + 1) << 2) | ((near ? 1u : 0u) << 4) | (k40 << 5) | (k41 << 8) | (k0 << 16) | (k1 << 24);
     write_piece(pos, flags, s, j0, j1, la, lb, pxa, pxb, x0, dslope, float(dslope));
-    mark_tiles(it, R, j0, j1);
-    count_for_sweep(p, j0, j1, dir);
+    t.piece(it, R, j0, j1, dir);
     pos += 1u;
   }
+#endif
 }
 
 [shader("compute")]
@@ -290,10 +354,17 @@ void bk_pieces(uint3 tid : SV_DispatchThreadID) {
   bool c = x.has && x.a <= R && R <= x.b;
   uint n = c ? piece_count(x.g, R) : 0u;
   uint before = WavePrefixSum(n);
+  uint p = x.pb + uint(R - x.r0);  // the block's lanes share the item, so the pair
+  Tally t;
+  t.init();
   if (c) {
-    uint p = x.pb + uint(R - x.r0);
     uint pos = wget(R_BCNT, 2u * p + 1u) + wget(R_BROW, 2u * r + 1u) + before;
-    make_pieces(x.it, x.s, R, p, pos, x.g);
+    make_pieces(x.it, x.s, R, p, pos, x.g, t);
+  }
+  uint pt = WaveActiveSum(t.pt), nd = WaveActiveSum(t.nd);
+  if (l == 0u) {
+    if (pt != 0u) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_PT, pt);
+    if (nd != 0u) atomic_add_work(R_PAIRS, p * G1_PAIR_WORDS + P_ND, nd);
   }
 }
 
