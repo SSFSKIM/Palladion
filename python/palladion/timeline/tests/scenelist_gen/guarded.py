@@ -14,8 +14,9 @@ scene (which an earlier alignment may have reached), members shared between grou
 not, a reversed `Write` (kept on the scene or not), a `TransformMatchingShapes` of what
 earlier steps may have aligned, and beside an alignment in its play a replacement (a
 write) or a fade of a member (a split), a reversed `Write` of an object holding it, a
-second alignment that meets either side, or a `Succession` that begins it late; and a
-write or a split in a later play. Manim's copies are
+second alignment that meets either side, a `Succession` that begins it late, or an
+`Indicate`, `FadeIn` or `FadeOut` of either side's family; then a replacement in the
+partner's family; and a write or a split in a later play. Manim's copies are
 recorded wherever they land (`"copies": "all"`, named "?"). `test_owners.py` holds one
 property over all of them: with the guards on, the model stops, or its lists after every
 play are Manim's, where a member list's faded copies are left out until a play edits
@@ -223,15 +224,15 @@ def generated(rng: random.Random, n: int) -> dict:
         x = rng.choice(on)
         if r < 0.6:  # an alignment
             held = x
+            r2 = rng.random()  # what goes beside it (below)
             others = [y for y in dict.fromkeys(on) if y != held and y not in family(held) and held not in family(y)]
-            if others and rng.random() < 0.3:  # a partner on the scene, which an earlier alignment may have reached
-                other = rng.choice(others)
+            if others and rng.random() < (0.5 if r2 < 0.75 else 0.3):  # a partner on the scene, which an earlier
+                other = rng.choice(others)                               # alignment may have reached
             else:
                 other = node(rng.randint(0, 3), prefix="y")
             anim = aligner(held, other)
             kind = anim["a"]
             play = [anim]
-            r2 = rng.random()
             if r2 < 0.2:  # a step of its family beside it
                 play.append(write_or_split(held))
             elif r2 < 0.35:  # a reversed Write of an object whose family holds it
@@ -248,8 +249,14 @@ def generated(rng: random.Random, n: int) -> dict:
                     near = [y for y in family(held) + (family(other) if other in on else []) if y in on]
                     play.append(rng.choice([aligner(rng.choice(near), node(rng.randint(0, 2), prefix="y"),
                                                     "Transform"), write_or_split(held)]))
+            elif r2 < 0.75:  # a kind that never changes a member list, on either side's family
+                near = [y for y in family(held) + (family(other) if other in on else [])]
+                play.append(rng.choice([quiet(rng.choice(near)), fade("FadeOut", rng.choice(near), next(labels))]))
             rng.shuffle(play)
             steps.append(["play", play])
+            inner = [y for y in family(other) if y != other]
+            if len(play) > 1 and inner and rng.random() < 0.7:  # a later write into the partner's family
+                steps.append(["play", [rt(rng.choice(inner), leaf("t"), next(labels))]])
             if kind == "TransformFromCopy":
                 on += family(held)
             elif kind in ("ReplacementTransform", "FadeTransform", "FadeTransformPieces"):

@@ -1087,13 +1087,19 @@ def _stop(name: str, tmp_path) -> tuple:
     return e.value, script, path, at_line
 
 
-# an alignment met in its play, or a matching, records the families it may change (`scenelist._guard`): each
-# of these scenes now stops at a step through one, before or after its remedies (`BLOCKED`)
-_PADDING_FIRST = pytest.mark.xfail(strict=True, raises=AssertionError,
-                                   reason="the scene stops at the padding guard (BLOCKED)")
+# Scenes the padding guard (`scenelist._guard`) stops before the flow their tests follow (each in `BLOCKED`):
+# own0687's first matching records its parts' families (its own alignment, `scenelist._apply`), and its
+# second matching's source holds one; own0446's FadeTransform and own0844's replacement, each met in its play
+# by the matching beside it, record their sources' families, which that matching's source holds
+# (`SceneList._matched_edit`). The hand rows (`HAND_REMEDY`) keep each flow's end-to-end fixture.
+_MATCHED_PARTS = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "padding guard: a matching's own alignment records its parts, and a later matching's source holds one"))
+_MET_BESIDE_MATCHING = pytest.mark.xfail(strict=True, raises=AssertionError, reason=(
+    "padding guard: an alignment met by the matching beside it records its source, which the matching's "
+    "source holds"))
 
 
-@_PADDING_FIRST
+@_MATCHED_PARTS
 def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to_take_out(pld_ir, tmp_path):
     """own0687: `x3`, a member of both TransformMatchingShapes' sources, is in the
     foreground list, so each one's own start takes its groups apart (Manim's add puts the
@@ -1111,7 +1117,6 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     _package(pld_ir, ns["s"])
 
 
-@_PADDING_FIRST
 def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir, tmp_path):
     """gen0538: the source's member `x1` is in the foreground list through the entry `g2`
     that holds it: the remedy takes `g2` out. The remedied scene goes to the build, which
@@ -1133,8 +1138,7 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
                for x in errs), built.stderr
 
 
-@pytest.mark.parametrize("name, entry", [pytest.param("own0687", "x3", marks=_PADDING_FIRST),
-                                         pytest.param("gen0538", "g2", marks=_PADDING_FIRST)])
+@pytest.mark.parametrize("name, entry", [pytest.param("own0687", "x3", marks=_MATCHED_PARTS), ("gen0538", "g2")])
 def test_a_foreground_remedy_draws_as_manim_does_in_any_order(name, entry, tmp_path):
     """The remedied scene (the entry taken out of the foreground, and the order remedies it
     then meets) in the pinned Manim (`remedied_*`): taking the entry out leaves it on
@@ -1155,6 +1159,48 @@ def test_a_foreground_remedy_draws_as_manim_does_in_any_order(name, entry, tmp_p
     assert [named.get(id(m)) for m in s._manim_foreground] == rec["lists"]["foreground"]
     assert Replay({**rec["case"], "after": [rec["lists"], *rec["after"]]}).run() == len(rec["after"])
     assert _orders_agree(s)
+
+
+def _hand_remedy(name: str) -> dict:
+    """The hand rows of the foreground and the neighbour remedy flows, with no matching after
+    an alignment: own0687 without its second matching, and a matching beside an `Indicate`
+    whose start adds a group that holds a part of the matching's source (their remedied
+    forms in the pinned Manim: `remedied_fg_hand`, `remedied_nb_hand`)."""
+    if name == "fg_hand":
+        case = _recorded("own0687")
+        return {**case, "name": name, "steps": case["steps"][:-1], "after": case["after"][:-1]}
+    return {"name": name, "leaves": {"x0": "Dot", "x1": "Square", "x2": "Triangle", "y": "Circle", "t2": "Dot"},
+            "groups": [["g0", ["x2"]], ["t1", ["t2"]], ["k", ["x2", "y"]]],
+            "steps": [["add", ["x2", "y"]],
+                      ["play", [{"a": "ReplacementTransform", "m": "x1", "t": "x0", "label": "a1"}]],
+                      ["play", [{"a": "TransformMatchingShapes", "m": "g0", "t": "t1", "label": "a2"},
+                                {"a": "Indicate", "m": "k", "label": "a3"}]]]}
+
+
+@pytest.mark.parametrize("name, kind", [("fg_hand", "foreground"), ("nb_hand", "neighbour")])
+def test_each_remedy_flow_builds_and_draws_as_manim_does(name, kind, pld_ir, tmp_path):
+    """Each remedy flow end to end on its hand row (`_hand_remedy`): the scene stops with
+    the flow's refusal first, its remedies as worded build, the SDK's lists before the
+    timeline are the pinned Manim's for the remedied scene, the model plays it as Manim does
+    after every play, every order of its events the tree allows agrees, and it packages."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    rec = R3[f"remedied_{name}"]
+    script = Script(_hand_remedy(name))
+    path = tmp_path / f"{name}.py"
+    path.write_text(script.source()[0])
+    with pytest.raises(O.ModelStopped) as first:
+        runpy.run_path(str(path))["s"].to_wire()
+    assert first.value.kind == kind, str(first.value)
+    ns, met, other = _remedied(script, path, name)
+    assert other is None and met[0][1].kind == kind
+    s = ns["s"]
+    named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
+    assert [named.get(id(m)) for m in s._manim_list] == rec["lists"]["mobjects"]
+    assert [named.get(id(m)) for m in s._manim_foreground] == rec["lists"]["foreground"]
+    assert Replay({**rec["case"], "after": [rec["lists"], *rec["after"]]}).run() == len(rec["after"])
+    assert _orders_agree(s)
+    _package(pld_ir, s)
 
 
 def _orders_agree(s) -> bool:
@@ -1213,7 +1259,7 @@ def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
     assert "the two kinds this refusal states a condition for" not in str(got)
 
 
-@_PADDING_FIRST
+@_MET_BESIDE_MATCHING
 def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     """own0446: the start of the FadeTransform beside the TransformMatchingShapes adds a
     member of its source, taking its groups apart. The property: the FadeTransform begins
@@ -2711,17 +2757,17 @@ def _compiled_states(case, tmp_path, fps: int = 30):
 def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
     """`lagged.json`: a `LaggedStart` with its lag ratio set and members of unequal length,
     one of which brings an owner on, then a replacement that writes into that owner. The
-    model leaves the pinned Manim's lists after every play (unguarded, in the replay; Manim's
-    edits are made at the group's set-up and clean-up, so lengths move none), and the
-    compile's, guards on, stops (an alignment beside another animation of its family,
-    `scenelist._guard`) or leaves them."""
+    model leaves the pinned Manim's lists after every play (Manim's edits are made at the
+    group's set-up and clean-up, so lengths move none), unguarded in the replay and guards on
+    in the compile (an `Indicate` beside an alignment of its family never changes a member
+    list: `scenelist._never_edits`)."""
     from palladion.timeline.tests.test_scenelist import Replay
 
     plays = sum(Replay(case).run() for case in LAGGED["cases"])
     compiled = collections.Counter(_stops_or_matches(case, _compiled_states(case, tmp_path)) for case in LAGGED["cases"])
     wrote = sum(case["after"][-1]["members"]["g"] != ["p", "r"] for case in LAGGED["cases"])
     assert len(LAGGED["cases"]) >= 100 and plays >= 300 and wrote == len(LAGGED["cases"]), (plays, wrote)
-    assert compiled["matched"] >= 70 and set(compiled) <= {"matched", "stopped"}, compiled
+    assert set(compiled) == {"matched"}, compiled  # an Indicate beside an alignment of its family counts for none
 
 
 def test_a_transform_whose_padding_reaches_only_copies_leaves_manims_lists(tmp_path):
@@ -2901,6 +2947,42 @@ def _stops_or_matches(case, states, refused: bool = False) -> str:
     return "matched"
 
 
+def _met_shapes(case) -> tuple[bool, bool]:
+    """Whether `case` (`guarded.json`) has an `Indicate`, `FadeIn` or `FadeOut` beside an
+    alignment in its play whose operands' families meet either side's family, and whether a
+    later play replaces a member of the partner's family of an alignment that another kind
+    of its play meets (groups looked through)."""
+    align = {"Transform", "ReplacementTransform", "TransformFromCopy", "FadeTransformPieces", "FadeTransform"}
+    never = {"Indicate", "FadeIn", "FadeOut"}
+    kids = {n: m for n, _, m in case.get("parents", ())} | {n: m for n, m in case["groups"]}
+
+    def leaves(a):
+        if a["a"] in ("AnimationGroup", "LaggedStart", "Succession", "ChangeSpeed"):
+            for x in a["anims"]:
+                yield from leaves(x)
+        else:
+            yield a
+
+    def fam(x) -> set:
+        return {x}.union(*(fam(m) for m in kids.get(x, ())))
+
+    def ops(a) -> set:
+        ms = a["m"] if isinstance(a.get("m"), list) else [a.get("m")]
+        return set().union(*(fam(x) for x in [*ms, a.get("t")] if isinstance(x, str)))
+
+    plays = [[x for a in arg for x in leaves(a)] for s, arg in case["steps"] if s == "play"]
+    beside = later = False
+    for k, anims in enumerate(plays):
+        for a in (a for a in anims if a["a"] in align):
+            met = [b for b in anims if b is not a and ops(b) & (fam(a["m"]) | fam(a["t"]))]
+            beside |= any(b["a"] in never for b in met)
+            if any(b["a"] not in never for b in met):
+                partner = a["m"] if a["a"] == "TransformFromCopy" else a["t"]
+                inner = fam(partner) - {partner}
+                later |= any(b["a"] == "ReplacementTransform" and b["m"] in inner for p in plays[k + 1:] for b in p)
+    return beside, later
+
+
 def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
     """`guarded.json` (`scenelist_gen/guarded.py`): the read's repros, by name, and
     generated timelines over subjects with points of their own and without, nesting of
@@ -2924,6 +3006,12 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
             matching = any(a["a"] == "TransformMatchingShapes" for s, arg in case["steps"] if s == "play" for a in arg)
             assert out == got or (out == "refused" and matching and got != "raised"), (case["name"], out, got)
             compiled += 1
+    # the population holds the shapes the record's cut turns on: a kind that never changes a member list
+    # beside an alignment in its play, meeting its families, and a later write into the partner's family
+    # of an alignment met in its play
+    shapes = [_met_shapes(case) for case in GUARDED["cases"]]
+    assert sum(a for a, _ in shapes) >= 150 and sum(b for _, b in shapes) >= 60, \
+        (sum(a for a, _ in shapes), sum(b for _, b in shapes))
     stopped = set(outcomes.get("stopped", ()))
     assert {"read_unwrite_replace", "read_unwrite_split", "read_nested_padding", "read_pieces_padding",
             "read_same_play_padding", "read2_unwrite_aligner", "read2_succession_aligner",
@@ -3177,7 +3265,7 @@ def test_the_reversal_guard_is_keyed_on_reverse(reverse):
         assert getattr(Compiler(s).owners.stopped, "unported", None) is None
 
 
-@_PADDING_FIRST
+@_MET_BESIDE_MATCHING
 def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_manims_picture(pld_ir, tmp_path):
     """own0844: its replacement's source is in the matching's source family under groups
     with no points of their own. It builds, and what is on the scene at the end is the
@@ -3201,28 +3289,18 @@ _MET = "and Manim's alignment in that play can change the members of"
 BLOCKED: dict[str, str] = {
     # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
     "own0081": "whose node opacities differ when it starts, or are not proved equal",
-    # an alignment met in its play by another animation of either side's family, or a matching, records
-    # those families (`scenelist._guard`), and a later step through one stops the model
+    # an alignment met in its play by another animation of either side's family (`scenelist._never_edits`
+    # aside) records its held side's family, and a matching its parts' (`scenelist._guard`); a later step
+    # through one stops the model
     "gen0158": _MET,
     "gen0372": _MET,
-    "gen0467": _MET,
-    "gen0501": _MET,
-    "gen0538": _MET,
-    "own0035": _MET,
-    "own0063": _MET,
-    "own0108": _MET,
     "own0173": _MET,
     "own0223": _MET,
-    "own0290": _MET,
-    "own0330": _MET,
     "own0446": _MET,
-    "own0453": _MET,
     "own0457": _MET,
     "own0609": _MET,
     "own0644": _MET,
     "own0687": _MET,
-    "own0780": _MET,
-    "own0813": _MET,
     "own0827": _MET,
     "own0844": _MET,
     "own0868": _MET,
