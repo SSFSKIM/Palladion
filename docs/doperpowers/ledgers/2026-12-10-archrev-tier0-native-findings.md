@@ -530,3 +530,29 @@ W-illus-flat 1080p). A design shaped by the output reaches the whole CPU path's 
 behind the rule: under the CPU path the GPU is 80-89% idle on heavy frames, so both executors together could approach
 the sum of their rates (about 1.8x on W-illus-flat 1080p), which needs bit identity between the executors (or
 accepting a one-code difference at edges between neighbouring frames) because a render would mix them frame by frame.
+
+**G2, timed** [L4, 17:39-17:41Z, one `tools/measure` call after production's retake, load 0.07 at start and under 2.2
+throughout, no other GPU process; commit 977eec4fc (kernels equal to 504eb0a34's, whose only change is the timing
+tool's pass list), binary sha256 `af423914326f5c45…`, uptime token `cae81ee8…`; `results/tier0n-g2-timed-l4-1739Z.jsonl`].
+GPU ms a frame, batch 1 (batch 8 within 0.05 ms):
+
+| workload | G2, 1080p / 4K | fine pass | CPU core-ms | the CPU path's bound | G2 against it (fps) |
+|---|---|---|---|---|---|
+| empty frame | 0.083 / 0.248 | 0.05 / 0.19 | 0.01 | | |
+| W-math | 0.385 / 0.758 | 0.13 / 0.31 | 0.015 | 0.38 / 1.44 (GPU) | level / 1.9x |
+| W-illus-flat | 4.14 / 7.91 | 3.19 / 6.14 | 0.20 / 0.21 | 6.7 / 11.8 (cores) | 1.6x / 1.5x |
+| S-60k | 8.41 / 16.2 | 7.18 / 14.6 | 1.4 / 1.7 | 10 (cores) / — | 1.2x |
+
+Writing `b_s` as well: W-math 0.394 / 0.93, W-illus-flat 4.27 / 8.46. Frame classes played in sequence (this binary's
+tile key over indices kept nothing on illustration; the key over values, measured on the model since, keeps 117,269
+of the 117,702 output-identical W-illus-flat-move tiles and never a changed one): paint only W-math 0.37 / 0.70,
+W-illus-flat 5.56 / 11.9, S-60k 8.49 / 16.4; 10% move 0.37 / 0.68, 4.18 / 8.21, 6.92 / 9.55; a wholly unchanged frame
+never reaches G2 (the frame key repeats the picture upstream). Coverage kept across frames (one stored form for reuse,
+the CPU executor's output and a composite-only entry) is being designed.
+
+**G2 on Metal** [untimed; mini, 2941c3790, shared, 17:37-17:41Z]: byte-identical to G2's CPU model on every check; 4-12x
+over the mini's targets (W-illus-flat 1080p 66.9 ms against 14; S-60k 173 against 22; W-math 1.84 against 0.28), every
+phase 10-20x its L4 time. Suspects: int64 products (emulated on Apple GPUs) and occupancy (31.3 KB of threadgroup
+memory). Apple flushes denormals (Metal selftest of div_rn, sqrt_rn and unfused multiply-add fails; no checked output
+reached a denormal): a latent difference from the CPU model, to be closed by the function (flush in the model too, or
+avoid denormals in the kernels).
