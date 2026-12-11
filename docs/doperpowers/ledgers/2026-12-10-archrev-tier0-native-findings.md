@@ -36,6 +36,14 @@ Claims are marked:
 
 ## Verdict
 
+**The owner's ruling (2026-12-11, about 21:00Z): "Replace it."** The integer function at 2^-10, with the two denormal
+rules, replaces today's 2D coverage function. Identity with production's bytes is dropped. The other identities are
+kept: one machine from run to run, and between executors. The visual rules are kept. What this report still carries
+after the ruling is evidence for the work that builds it (N5), not for a decision:
+- the timed L4 rows at 2^-10;
+- the executor's coverage phase on ARM (S-60k);
+- the form for frames with 3D (section 19, designed and not built).
+
 **The owner's question: no. The arithmetic identity needs was not what made the GPU builder slow; copying the CPU's
 shape was.**
 - **R1 isolated the arithmetic** [timed]. G1 is production's function in Vulkan compute. Under FXP's integer edge rule,
@@ -1310,7 +1318,7 @@ frames.
 - **The bottom solid's crossing** re-keys nothing, since nothing lies below it to cut. It changes only the record's
   opaque flag, which the composite's validity check catches, so the tile is recomputed once.
 
-## 18. The mixed mode: both executors on one render [untimed; its ceiling pending]
+## 18. The mixed mode: both executors on one render [untimed]
 
 Under the CPU path the L4's GPU sits 80-89% idle on heavy frames, and under G2 the CPU sits idle. With one function and
 a join at kept coverage, a render can give each frame to whichever executor is free:
