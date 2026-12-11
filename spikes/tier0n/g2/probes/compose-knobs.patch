@@ -1,0 +1,116 @@
+diff --git a/spikes/tier0n/g2/shaders/g2_fine.slang b/spikes/tier0n/g2/shaders/g2_fine.slang
+index 6f3d345a4..a45f26aa1 100644
+--- a/spikes/tier0n/g2/shaders/g2_fine.slang
++++ b/spikes/tier0n/g2/shaders/g2_fine.slang
+@@ -86,6 +86,8 @@ uint mul_fixed(uint a, uint b) {
+   uint low = al * bl + (1u << 23), mid = ah * bl + al * bh;
+   return ah * bh + ((mid + (low >> 12)) >> 12);
+ }
++// mul_fixed's value through one 64-bit product (a, b below 2^25: the same bits; the composite's knob 32)
++uint mul_fixed64(uint a, uint b) { return uint((uint64_t(a) * uint64_t(b) + 8388608ull) >> 24); }
+ uint4 over(uint4 dst, uint4 c) {
+   uint k = kFixedOne - c.w;
+   return uint4(c.x + mul_fixed(k, dst.x), c.y + mul_fixed(k, dst.y), c.z + mul_fixed(k, dst.z), c.w + mul_fixed(k, dst.w));
+@@ -460,9 +462,11 @@ struct KPix {
+   float4 tr;
+   bool complex;
+   uint q, cx32;
++  uint kn;  // C_KNOB's composite bits (timing probes; the output is then not the function)
+   [mutating] void init(uint lid, uint cxw) {
+     q = lid & 31u;
+     cx32 = cxw;
++    kn = cU(C_KNOB) >> 16;
+     complex = ((cx32 >> q) & 1u) != 0u;
+     sc = uint4(0u, 0u, 0u, 0u);
+     fr.overflows = 0u;
+@@ -480,7 +484,12 @@ struct KPix {
+       bits = 0u;
+       M = uint2(0u, 0u);
+       const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
+-      if (((met >> q) & 1u) != 0u) {
++      if (((met >> q) & 1u) != 0u && (kn & 8u) != 0u) {  // knob 8: no payload loads (a fixed coverage)
++        cov = 32768u;
++        bits = 5u;
++        M = uint2(0x55555555u, 0x55555555u);
++        mask = complex;
++      } else if (((met >> q) & 1u) != 0u) {
+         const uint before = met & ((1u << q) - 1u);
+         const uint a = chi + 2u + countbits(before) + countbits(before & cx32);
+         if (complex) {
+@@ -502,9 +511,30 @@ struct KPix {
+         M = uint2(0xffffffffu, 0xffffffffu);
+       }
+     }
+-    if (complex) {
++    if ((kn & 4u) != 0u) {  // knob 4: no composite (the inputs folded, so the loads stay)
++      sc ^= fx ^ uint4(cov, bits, M.x, M.y ^ fli ^ asuint(alpha));
++      return;
++    }
++    if (complex && (kn & 2u) == 0u) {  // knob 2: complex pixels composited as simple ones
+       if (mask) fr.apply_mask(M, fx, opaque);
+       else if (cov != 0u) fr.apply_all(fx, opaque);
++    } else if (cov != 0u && (kn & 1u) != 0u) {  // knob 1: no multiplies in the simple composite
++      const uint4 cc = cov >= 65536u ? fx : (fx >> 1);
++      sc = (opaque && cov >= 65536u) ? cc : cc + (sc >> 1);
++    } else if (cov != 0u && (kn & 32u) != 0u) {  // knob 32: the same products by 64-bit multiplies (the same bytes)
++      uint4 cc = fx;
++      if (cov < 65536u) {
++        const uint b = cov << 8;
++        cc = uint4(mul_fixed64(fx.x, b), mul_fixed64(fx.y, b), mul_fixed64(fx.z, b), mul_fixed64(fx.w, b));
++      }
++      if (!(opaque && cov >= 65536u)) {
++        const uint k = kFixedOne - cc.w;
++        cc += uint4(mul_fixed64(k, sc.x), mul_fixed64(k, sc.y), mul_fixed64(k, sc.z), mul_fixed64(k, sc.w));
++      }
++      sc = cc;
++    } else if (cov != 0u && (kn & 64u) != 0u) {  // knob 64: the simple composite in float (sc holds float bits)
++      const float4 cf = float4(fx) * (5.9604644775390625e-08f * float(cov) * 1.52587890625e-05f);
++      sc = asuint((opaque && cov >= 65536u) ? cf : cf + (1.0f - cf.w) * asfloat(sc));
+     } else if (cov != 0u) {
+       uint4 cc = scale_fixed(fx, cov);
+       sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
+@@ -516,7 +546,8 @@ struct KPix {
+     if ((bits & 8u) != 0u) tr.w = tr.w * om;
+   }
+   void write(bool inframe, uint p) {
+-    uint4 c = complex ? fr.mean() : sc;
++    uint4 c = (complex && (kn & 6u) == 0u) ? fr.mean() : sc;
++    if ((kn & 64u) != 0u && !(complex && (kn & 6u) == 0u)) c = uint4(asfloat(sc) * 16777216.0f);
+     if (!inframe) return;
+     const float k = 1.0f - float(c.w) * 5.9604644775390625e-08f;  // 2^-24
+     uint o = 0u;
+@@ -533,7 +564,7 @@ struct KPix {
+ };
+ 
+ void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {  // plain
+-  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
++  const uint hdr = gWork[kcw(r)], n = (cU(C_KNOB) & 0x100000u) != 0u ? 0u : min(hdr & 0xFFFFu, uint(FINE_ENT));
+   const bool cxf = (hdr & 0x10000u) != 0u;
+   const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+   KPix k;
+@@ -597,7 +628,7 @@ void compose_pixels_lanes(uint r, uint d0, uint lid, bool inframe, uint p) {
+ groupshared uint tEw[32], tFl[32], tAl[32], tRk[32], tFx[128], tCh[256], tR[512];
+ groupshared uint tTot;
+ void compose_pixels_tg(uint r, uint d0, uint lid, bool inframe, uint p) {
+-  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
++  const uint hdr = gWork[kcw(r)], n = (cU(C_KNOB) & 0x100000u) != 0u ? 0u : min(hdr & 0xFFFFu, uint(FINE_ENT));
+   const bool cxf = (hdr & 0x10000u) != 0u;
+   const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+   KPix k;
+diff --git a/spikes/tier0n/g2/shaders/g2_layout.h b/spikes/tier0n/g2/shaders/g2_layout.h
+index 1af121bf3..087a9c9cc 100644
+--- a/spikes/tier0n/g2/shaders/g2_layout.h
++++ b/spikes/tier0n/g2/shaders/g2_layout.h
+@@ -34,7 +34,11 @@
+ #define C_TOL 7       // flattening tolerance (float bits)
+ #define C_FLAGS 8
+ #define C_FZERO 9     // 0.0f (an operand the shader compiler cannot fold)
+-#define C_KNOB 11     // timing probes only (the output is not the function): bits name parts of P6 left out
++#define C_KNOB 11     // timing probes only (the output is not the function): bits 0-3 name parts of P6 left out;
++                      // bits 16-20 parts of the composite from kept coverage (KPix): 1 no multiplies in the simple
++                      // composite, 2 complex pixels as simple, 4 no composite, 8 no payload loads, 16 no entries,
++                      // 32 the simple composite's products by 64-bit multiplies (exact: the same bytes), 64 the
++                      // simple composite in float
+ #define C_BGPIX 10    // the background as an output pixel (RGBA8, the judge's q): a tile no draw reaches
+ #define F_BS 1u       // write b_s
+ #define F_KEYS 2u     // compute and record the tile keys (reuse on)
