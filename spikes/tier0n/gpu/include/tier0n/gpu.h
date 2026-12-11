@@ -82,7 +82,8 @@ class Device {
   virtual void wait(uint64_t serial) = 0;
   // Waits until every submission completed.
   virtual void idle() = 0;
-  // Nanoseconds of each timestamp the encoder of `serial` wrote, relative to its first; after wait().
+  // Nanoseconds of each timestamp the encoder of `serial` wrote, relative to its first; after wait() (kept for the
+  // last 4096 submissions).
   virtual std::vector<double> timestamps(uint64_t serial) = 0;
 };
 

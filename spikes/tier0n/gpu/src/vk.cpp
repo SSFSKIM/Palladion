@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -99,6 +100,7 @@ class VkDev final : public Device {
   Buffer* table[kMaxBindings] = {};
   Buffer* dummy = nullptr;
   std::deque<VkEnc*> encs;  // all encoders ever made (reused once complete)
+  std::map<uint64_t, std::vector<double>> retired;  // timestamps of completed submissions whose encoder was reused
   uint64_t next_serial = 1;
 
   explicit VkDev(const Options& o) {
@@ -379,6 +381,7 @@ class VkDev final : public Device {
     for (VkEnc* c : encs)
       if (!c->open && vkGetFenceStatus(device, c->fence) == VK_SUCCESS) {
         e = c;
+        retire(c);  // its submission completed: keep its timestamps readable by serial
         break;
       }
     if (!e) {
@@ -424,19 +427,19 @@ class VkDev final : public Device {
 
   VkEnc* find(uint64_t serial) {
     for (VkEnc* e : encs)
-      if (e->serial == serial) return e;
-    throw std::runtime_error("vulkan: unknown serial (its encoder was reused)");
+      if (e->serial == serial && !e->open) return e;
+    return nullptr;
   }
 
-  void wait(uint64_t serial) override {
-    VkEnc* e = find(serial);
-    check(vkWaitForFences(device, 1, &e->fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+  // An encoder about to be reused: its submission completed; its timestamps move to `retired` (the last 4096).
+  void retire(VkEnc* c) {
+    if (!c->serial) return;
+    retired[c->serial] = read_stamps(c);
+    while (retired.size() > 4096) retired.erase(retired.begin());
+    c->serial = 0;
   }
 
-  void idle() override { check(vkQueueWaitIdle(queue), "vkQueueWaitIdle"); }
-
-  std::vector<double> timestamps(uint64_t serial) override {
-    VkEnc* e = find(serial);
+  std::vector<double> read_stamps(VkEnc* e) {
     std::vector<uint64_t> t(e->nqueries);
     if (e->nqueries)
       check(vkGetQueryPoolResults(device, e->queries, 0, e->nqueries, t.size() * 8, t.data(), 8,
@@ -445,6 +448,24 @@ class VkDev final : public Device {
     std::vector<double> ns(t.size());
     for (size_t i = 0; i < t.size(); ++i) ns[i] = double(t[i] - t[0]) * inf.timestamp_ns;
     return ns;
+  }
+
+  void wait(uint64_t serial) override {
+    if (VkEnc* e = find(serial)) {
+      check(vkWaitForFences(device, 1, &e->fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+      return;
+    }
+    if (serial == 0 || serial >= next_serial) throw std::runtime_error("vulkan: wait on a serial never submitted");
+    // its encoder was reused, so it completed
+  }
+
+  void idle() override { check(vkQueueWaitIdle(queue), "vkQueueWaitIdle"); }
+
+  std::vector<double> timestamps(uint64_t serial) override {
+    if (VkEnc* e = find(serial)) return read_stamps(e);
+    auto it = retired.find(serial);
+    if (it == retired.end()) throw std::runtime_error("vulkan: timestamps of a serial too old or never submitted");
+    return it->second;
   }
 };
 
