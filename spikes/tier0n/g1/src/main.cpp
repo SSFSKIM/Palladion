@@ -5,7 +5,7 @@
 //       Per frame: G1's strip buffer against production's (same_content: every field, byte for byte); on a
 //       difference, the first one tier0n::compare names. --resolve also runs production's CPU mirror on both and
 //       requires identical overlays. --repeat runs the frame list N times (the first pass compares in full, later
-//       passes compare a digest of the bytes with the first pass's); --shuffle permutes the list in each pass;
+//       passes compare a digest of the strip bytes with the first pass's, and with --resolve-all of the overlay too); --shuffle permutes the list in each pass;
 //       --batch records B frames per submission. Frames are classed (geometry / paint / none) unless --no-reuse;
 //       --classes prints each frame's class. Exit 0 when every frame is identical.
 //
@@ -133,7 +133,7 @@ struct Args {
                          token = "unknown";
   int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5;
   long shuffle = -1;
-  bool resolve = false, validation = false, reuse = true, classes = false;
+  bool resolve = false, resolve_all = false, validation = false, reuse = true, classes = false;
 };
 
 tier0n::g1::Regime regime_of(const std::string& r) {
@@ -219,8 +219,10 @@ int cmd_check(const Args& a) {
             }
             w.seen = true;
           } else {
+            // the overlay is production's resolve of these bytes (a pure function), so equal bytes give the first
+            // pass's overlay; --resolve-all resolves them again anyway
             if (digest(got) != w.strips) why = "strip bytes differ from the first pass";
-            if (a.resolve) {
+            if (a.resolve && a.resolve_all) {
               Overlay og;
               resolve(got, pool, og);
               if (digest(og) != w.overlay) rv = "overlay bytes differ from the first pass";
@@ -476,6 +478,7 @@ int main(int argc, char** argv) {
       else if (s == "--scales") a.scales = next();
       else if (s == "--wide") a.wide = std::stoi(next());
       else if (s == "--resolve") a.resolve = true;
+      else if (s == "--resolve-all") a.resolve = a.resolve_all = true;
       else if (s == "--validation") a.validation = true;
       else if (s == "--regime") a.regime = next();
       else if (s == "--batch") a.batch = std::stoi(next());
