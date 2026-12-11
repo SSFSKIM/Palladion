@@ -1,6 +1,6 @@
 # spikes/tier0n/cpu/ — C0+: production's strip builder profiled, and a faster builder computing the same
 # function (spike/tier0-native; never landed). Compiled without contraction like production (root I3).
-pld_library(tier0n_cpu SOURCES src/coverage.cpp src/prof_strips.cpp src/fast_strips.cpp
+pld_library(tier0n_cpu SOURCES src/coverage.cpp src/prof_strips.cpp src/fast_strips.cpp src/pool.cpp src/flat.cpp
             PUBLIC_DEPS pld_render_tier0 tier0n_common)
 add_executable(tier0n-cpu-bench tools/bench.cpp)
 target_link_libraries(tier0n-cpu-bench PRIVATE tier0n_cpu pld_perf_pdl)

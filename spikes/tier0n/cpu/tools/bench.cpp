@@ -12,6 +12,7 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "palladion/perf/pdl.h"
@@ -119,7 +120,7 @@ int main(int argc, char** argv) {
       ThreadPool pool(std::stoi(ts));
       StripBuilder prod(pool);
       tier0n::cpu::ProfBuilder prof(pool);
-      tier0n::cpu::FastBuilder fast(pool);
+      tier0n::cpu::FastBuilder fast(std::stoi(ts));
       std::map<std::string, std::vector<double>> m;
       StripBuffer a, b, c;
       std::vector<uint32_t> words;
@@ -158,6 +159,10 @@ int main(int argc, char** argv) {
             m["prof_row_thread"].push_back(T.row_thread_ms);
             m["prof_row_max"].push_back(T.row_max_ms);
           }
+        }
+        // the fast builder's workers spin for a while after a build: keep them out of production's timing
+        if (has("fast")) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int r = 0; r < repeat; ++r) {
           if (has("fast")) {
             double t0 = now_ms();
             fast.build(dl, cfg, c);
