@@ -20,7 +20,7 @@ pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
-          tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp tests/lattice_lines_test.cpp
+          tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp
   DEPS pld_eval_testing)
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), and frame descriptors (frame_of, K9.c), on packages
@@ -73,8 +73,17 @@ set_tests_properties(pld_eval_sampled_package PROPERTIES
 add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
 set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
 
-# C3 V7's plane lattice under the 2D camera, end to end: snapshot, Tier 0's lists and the CPU mirror.
-pld_test(pld_eval_lattice_stability_test SOURCES tests/lattice_stability_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
+# C3 V7's plane lattice: the generator's unit tests, and under the 2D camera end to end (snapshot, Tier 0's
+# lists and the CPU mirror), M3's registered stability test among them; it reads the SDK's ladder from plane.py.
+pld_test(pld_eval_lattice_lines_test SOURCES tests/lattice_lines_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
+target_compile_definitions(pld_eval_lattice_lines_test PRIVATE
+  PALLADION_PLANE_PY="${CMAKE_SOURCE_DIR}/python/palladion/plot/plane.py")
+# Its bound: the build's defaults, stated (about 20 s release on palladion-cpu, eight threads).
+if(PALLADION_SANITIZE)
+  set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 1800)
+else()
+  set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 600)
+endif()
 
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
