@@ -22,6 +22,7 @@
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
+#include "palladion/eval/lattice_lines.h"
 #include "palladion/eval/morph_bake.h"
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
@@ -268,6 +269,10 @@ struct NodePrep {
   /// Its geometry step does not wait for its transform (ReadGraph::unplaced): the
   /// transform step places its bounds too, whichever of the two runs last.
   bool unplaced = false;
+  /// A LatticeLines path (C3 V7, lattice_lines.h): its constants. Its geometry is the
+  /// constant read path; the snapshot writer draws its lines for the view at each shutter
+  /// step (frame_snapshot.cpp draws()).
+  std::shared_ptr<const LatticeSpec> lattice;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.

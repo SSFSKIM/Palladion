@@ -47,6 +47,9 @@ emitted before the group existed.
   (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
   units through the transforms below it, and the engine checks what the group holds,
   where its reads are framed and that it and its holders are not laid out or turned.
+- **What the camera's calls write.** Only a uniform, positive, finite `scale` and a
+  `translation`, the relative forms (`frame_changes`' `factor=` and `by=`) included: they
+  write nothing else on the group.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the zoom read live into the group's `stroke_scale`. A
@@ -57,7 +60,9 @@ emitted before the group existed.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 
@@ -84,7 +89,7 @@ def view_group(scene) -> Node:
     """The scene's view group, made on first call (internal: the camera's calls make it)."""
     g = scene.__dict__.get("_view")
     if g is None:
-        g = scene._view = Group(type_name=VIEW_TYPE)
+        g = scene._view = _View(type_name=VIEW_TYPE)
         try:  # made by an animation during the compile: rolled back with it
             scene.core.enroll(g)
         except RuntimeError:  # no compile in progress (`Scene.enroll`'s refusal outside one)
@@ -113,29 +118,82 @@ def _marked(scene, v) -> bool:
     return _marks(scene).get(id(v)) is v
 
 
+def camera_written(scene) -> bool:
+    """Whether a camera call wrote this scene object's view group: `set_frame` was called,
+    or a change `frame_changes` returned was played (its changes mark what they write when
+    the compile evaluates them, so one never played does not count). A mark an earlier
+    compile of the scene left counts too: marks are never cleared. A read of the frame
+    alone (`frame_of`, `zoom_of`, the frame's sizes) does not count."""
+    return bool(scene.__dict__.get("_view_marks"))
+
+
 _CAMERA = ("translation", "scale")
-_ONLY_CAMERA = "move the camera with set_frame or frame_changes"
+# The camera's author surface is `V7`'s (`scene.camera`, a `Camera`; `scene.camera.frame`, a
+# `CameraFrame`, from `palladion.plot.camera.camera_of`): its placements reach `set_frame`, its
+# animations `frame_changes` and its reads `frame_of`. The refusals name that surface.
+_STATED = "set the camera through `scene.camera.frame`"
+_ANIMATED = "animate the camera through `scene.camera.frame.animate`"
+_PKG = Path(__file__).resolve().parents[1]
 
 
-def _camera_only(scene, g: Node) -> None:
+class _View(Group):
+    """The view group: a core `Group` that records, for each property stated on it, what
+    wrote it and where (`_placement`), so a refusal can name the placement."""
+
+    def __setattr__(self, name, value):
+        from palladion.core.nodes import Prop
+
+        if isinstance(getattr(type(self), name, None), Prop):
+            self.__dict__.setdefault("_written_by", {})[name] = _placement()
+        super().__setattr__(name, value)
+
+
+def _placement() -> str:
+    """What stated a value on the view group and where: the SDK method the author called
+    (the outermost frame inside the package, its tests counting as outside) at the author's
+    line, or an assignment there."""
+    f, who = sys._getframe(2), None
+    while f is not None:
+        path = Path(f.f_code.co_filename).resolve()
+        if _PKG not in path.parents or "tests" in path.relative_to(_PKG).parts:
+            break
+        if path != Path(__file__).resolve():
+            who = f.f_code.co_qualname
+        f = f.f_back
+    where = "<unknown>:0" if f is None else f"{f.f_code.co_filename}:{f.f_lineno}"
+    return f"{'an assignment' if who is None else who} at {where}"
+
+
+def _camera_only(scene, g: Node, compiler=None) -> None:
     """Refuses any value on the view group that the camera's calls did not write: a
     property stated by anything else (a handle's edit, an assignment), a clip that is not a
     change `frame_changes` returned (an animation's own, `follow`, a tween, `.animate`). A
     change composed by a group (a selection of its value at two progresses) is the
     change's."""
-    for name in g.stated_properties():
+    stated = sorted(g.stated_properties(), key=lambda n: n in _CAMERA)  # a channel not the camera's named first
+    for name in stated:
         if name not in _CAMERA or not _marked(scene, g.stored(name)):
-            raise NotImplementedError(
-                f"the 2D camera's view group has its {name} written by something other than the camera's calls: the "
-                f"camera is its frame's centre and height alone; {_ONLY_CAMERA}")
+            who = g.__dict__.get("_written_by", {}).get(name, "a value stated on it")
+            raise NotImplementedError(f"the 2D camera's view group has its {name} written by {who}: {_STATED}")
     for c in g.clips():
         slot = {"scale": 1.0, "translation": 0.0}.get(c.prop.name)
         if slot is None or c.kind != "progress" or len(c.expr) != 3 or not (
                 all(_ours(scene, e) for e in c.expr[:2]) and _ours(scene, c.expr[2], slot)):
             raise NotImplementedError(
-                f"the 2D camera's view group has a {c.kind} clip of its {c.prop.name} at {c.site[0]}:{c.site[1]} "
-                f"written by something other than the camera's calls: the camera is its frame's centre and height "
-                f"alone; {_ONLY_CAMERA}")
+                f"the 2D camera's view group has a {c.kind} clip of its {c.prop.name} written by "
+                f"{_animation_of(g, c, compiler)} at {c.site[0]}:{c.site[1]}: {_ANIMATED}")
+
+
+def _animation_of(g: Node, clip, compiler) -> str:
+    """The class of the animation whose clip `clip` is (the compile's record of the clips it
+    wrote on the group, in order, after any written before it), or what wrote it directly."""
+    clips = list(g.clips(clip.prop.name))
+    recs = [] if compiler is None else compiler.written.get((id(g), clip.prop.name), [])
+    i = clips.index(clip) - (len(clips) - len(recs))
+    if i < 0:
+        return "a clip written on the group itself"
+    leaf, authors = recs[i][0], recs[i][1]
+    return type(authors[0] if authors else leaf).__name__
 
 
 def _ours(scene, e, constant: float | None = None) -> bool:
@@ -172,8 +230,8 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
                 if (o.node is g and (o.channel, o.property, o.component) != zoom) or o.frame is g:
                     what = "framed at it" if o.node is not g else f"its {o.channel}"
                     raise NotImplementedError(
-                        f"{_name(n)} reads the 2D camera's view group ({what}): the group is the camera's own, and "
-                        f"its one read is the zoom (zoom_of); {_ONLY_CAMERA}, and read content, not the group")
+                        f"{_name(n)} reads the 2D camera's view group ({what}), which only the camera's own reads may "
+                        "do: the camera's reads are `scene.camera.frame`'s sizes and centre")
             stack.extend(e.args)
 
 
@@ -195,7 +253,7 @@ def _moved(g: Node | None) -> list[str]:
     return out
 
 
-def emit(scene) -> None:
+def emit(scene, compiler=None) -> None:
     """Puts the view group into the scene's tree, every child of the root under it, and
     has each read of camera content answer in its coordinates (the module's docstring).
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
@@ -205,7 +263,7 @@ def emit(scene) -> None:
     if g is None:
         return
     root = scene.core.root
-    _camera_only(scene, g)
+    _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
     moved = _moved(g)
     if not moved:
@@ -321,6 +379,15 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     _mark(scene, g.stored("scale"), g.stored("translation"))
 
 
+def _factor(f) -> float:
+    """A factor of the frame's height: a finite positive number whose inverse is finite."""
+    v = float(f)
+    if not (math.isfinite(v) and v > 0 and math.isfinite(1.0 / v)):
+        raise ValueError(f"the camera's frame is scaled by {f!r}, which is not a finite positive number with a finite "
+                         "inverse: give a factor that is a finite positive number, such as 0.5")
+    return v
+
+
 def _coupled(g: Node, c):
     return -g.read("scale", 0) * c
 
@@ -349,12 +416,15 @@ def _followed(g: Node) -> bool:
     return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
 
 
-def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
+def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate=None) -> list:
     """The changes that take the camera's frame from where it is when they start to
     centre `center` and height `height` (either kept where not given), as Manim's
     `camera.frame.animate.move_to(c).set(height=h)` does: Manim interpolates the frame's
     points, so the centre and the height are linear in the (rated) progress, and the
-    magnification `k = H / h` is not. `rate(p)` is that progress (linear when None), one
+    magnification `k = H / h` is not. `factor` gives the end height relative to the start
+    (`factor · h0`, Manim's `frame.animate.scale(factor)`), in place of `height`; `by` the
+    end centre relative to the start (`c0 + by`, `frame.animate.shift(by)`), in place of
+    `center`. `rate(p)` is that progress (linear when None), one
     of `palladion.rate`'s that stay in [0, 1] (`_IN_UNIT`, by identity), so the height
     `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
     and its translation `-k · c`, the start read from the group's current values (its
@@ -367,11 +437,20 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
 
     g, H = view_group(scene), frame_height(scene)
     r = (lambda p: p) if rate is None else rate
+    if height is not None and factor is not None:
+        raise ValueError("the camera's frame is given both a height and a factor of its height: give either "
+                         "`height=` or `factor=`")
+    if center is not None and by is not None:
+        raise ValueError("the camera's frame is given both a centre and a shift of its centre: give either "
+                         "`center=` or `by=`")
     h1 = None if height is None else float(height)
     c1 = None if center is None else (float(center[0]), float(center[1]))
+    f1 = None if factor is None else _factor(factor)
+    d1 = None if by is None else (float(by[0]), float(by[1]))
     if h1 is not None:
         _magnification(scene, h1)
-    if h1 is not None and rate is not None and not any(rate is f for f in _IN_UNIT):
+    zooms = h1 is not None or f1 is not None
+    if zooms and rate is not None and not any(rate is f for f in _IN_UNIT):
         raise ValueError(
             f"the camera's frame zooms by the rate {getattr(rate, '__name__', rate)!r}, which is not known to stay in "
             "[0, 1]: its height (1 - r(p)) h0 + r(p) h1 could overshoot through 0, which turns the picture over, and "
@@ -379,10 +458,10 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
             "`rate_func` (Manim's default, `smooth`)")
 
     def k_at(p, k0):
-        if h1 is None:
+        if not zooms:
             return k0
         h0, q = H / k0, r(p)
-        return H / ((1 - q) * h0 + q * h1)
+        return H / ((1 - q) * h0 + q * (h1 if h1 is not None else f1 * h0))
 
     def scale(p, cur):
         k = k_at(p, cur[0])
@@ -394,15 +473,18 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
         c = [-cur[0] / k0, -cur[1] / k0]
         if c1 is not None:
             c = [c[i] + r(p) * (c1[i] - c[i]) for i in range(2)]
+        elif d1 is not None:
+            c = [c[i] + r(p) * d1[i] for i in range(2)]
         k = k_at(p, k0)
         out = (-k * c[0], -k * c[1], 0.0)
         _mark(scene, *out[:2])
         return out
 
     out = []
-    if h1 is not None:
+    if zooms:
         out.append(Change(g, "scale", scale))
-    if c1 is not None or (h1 is not None and not _followed(g)):  # a followed centre follows the zoom itself
+    moves = c1 is not None or d1 is not None
+    if moves or (zooms and not _followed(g)):  # a followed centre follows the zoom itself
         out.append(Change(g, "translation", translation))
     return out
 

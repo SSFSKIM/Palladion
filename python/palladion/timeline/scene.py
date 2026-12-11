@@ -41,6 +41,9 @@ from .animation import Item
 _made: list = []
 
 
+_PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+
+
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
@@ -48,11 +51,18 @@ def scenes() -> list:
 
 class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None):
+                 key: str | None = None, plane_lines: str = "lattice"):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
-        another one is refused, naming how to set it on the theme."""
+        another one is refused, naming how to set it on the theme. `plane_lines` is how
+        the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
+        "lattice", lines generated for the camera's view where a plane can be, or "manim",
+        Manim's fixed lines for every plane."""
+        if plane_lines not in _PLANE_LINES:
+            raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
+                             f"{', '.join(repr(v) for v in _PLANE_LINES)}")
+        self.plane_lines = plane_lines
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -91,6 +101,12 @@ class Scene:
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
         _made.append(weakref.ref(self, _made.remove))
+
+    @property
+    def camera(self):
+        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
+        from palladion.plot.camera import camera_of
+        return camera_of(self)
 
     @property
     def lock_dir(self):
@@ -189,7 +205,9 @@ class Scene:
         The scene keeps the handles, so its root's children follow their families: now,
         and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
+        from palladion.plot.camera import CameraFrame
 
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
@@ -246,6 +264,9 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
+        from palladion.plot.camera import CameraFrame
+
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         gone = _families(mobjects)
         edits: list = []
 

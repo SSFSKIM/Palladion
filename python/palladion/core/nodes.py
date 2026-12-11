@@ -681,6 +681,42 @@ class ParametricCurve(_Path2D):
         self.t_range = (float(t_range[0]), float(t_range[1]))
 
 
+class LatticeLines(_Path2D):
+    """A NumberPlane's lines generated for the view (C3 V7; package.fbs LatticeLines, whose
+    comment is the contract): constants only. `part` is "grid", "x_axis" or "y_axis";
+    `first`/`last` are each family's outermost line index at level 0 (x then y), `domain_min`
+    /`domain_max` the declared ranges about `origin` in units of `step`, `ratios` the ladder."""
+
+    PARTS = {"grid": fb.LatticePart.Grid, "x_axis": fb.LatticePart.XAxis, "y_axis": fb.LatticePart.YAxis}
+
+    def __init__(self, *children: Node, origin=(0.0, 0.0), step=(1.0, 1.0), first=(0, 0), last=(0, 0),
+                 domain_min=(0.0, 0.0), domain_max=(0.0, 0.0), follows_view: bool = False, part: str = "grid",
+                 ratios=(), **kw):
+        super().__init__(*children, **kw)
+        pair = lambda v, what: tuple(float(x) for x in v) if len(v) == 2 else _bad(what)  # noqa: E731
+        self.origin, self.step = pair(origin, "origin"), pair(step, "step")
+        self.domain_min, self.domain_max = pair(domain_min, "domain_min"), pair(domain_max, "domain_max")
+        self.first, self.last = tuple(int(x) for x in first), tuple(int(x) for x in last)
+        if len(self.first) != 2 or len(self.last) != 2:
+            raise ValueError("first and last are an index per family (x, y)")
+        if not all(s > 0 and math.isfinite(s) for s in self.step):
+            raise ValueError("a lattice's step is finite and above 0")
+        if not all(f <= 0 <= l for f, l in zip(self.first, self.last, strict=True)):
+            raise ValueError("a lattice's span holds line 0 (first <= 0 <= last)")
+        if not all(math.isfinite(a) and math.isfinite(b) and a <= 0 <= b
+                   for a, b in zip(self.domain_min, self.domain_max, strict=True)):
+            raise ValueError("a lattice's domain is finite and holds 0")
+        self.follows_view = bool(follows_view)
+        self.part = self.PARTS[part]
+        self.ratios = tuple(int(r) for r in ratios)
+        if any(r < 2 for r in self.ratios):
+            raise ValueError("each of a lattice's ratios is at least 2")
+
+
+def _bad(what: str):
+    raise ValueError(f"a lattice's {what} is a pair (x, y)")
+
+
 class SampledCurve(_Path2D):
     """y = fn(x) for a function that cannot be traced: sampled here, in Python, at
     build time, into a resource (root I2 closure); `fn` itself is not kept."""

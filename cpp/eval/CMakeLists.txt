@@ -11,6 +11,7 @@ pld_library(pld_eval
           src/static_path.cpp
           src/curve_clip.cpp
           src/frame_of.cpp
+          src/lattice_lines.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -71,6 +72,18 @@ set_tests_properties(pld_eval_sampled_package PROPERTIES
   FIXTURES_SETUP sampled_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
 add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
 set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
+
+# C3 V7's plane lattice: the generator's unit tests, and under the 2D camera end to end (snapshot, Tier 0's
+# lists and the CPU mirror), M3's registered stability test among them; it reads the SDK's ladder from plane.py.
+pld_test(pld_eval_lattice_lines_test SOURCES tests/lattice_lines_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
+target_compile_definitions(pld_eval_lattice_lines_test PRIVATE
+  PALLADION_PLANE_PY="${CMAKE_SOURCE_DIR}/python/palladion/plot/plane.py")
+# Its bound: the build's defaults, stated (about 20 s release on palladion-cpu, eight threads).
+if(PALLADION_SANITIZE)
+  set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 1800)
+else()
+  set_tests_properties(pld_eval_lattice_lines_test PROPERTIES TIMEOUT 600)
+endif()
 
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
