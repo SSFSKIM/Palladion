@@ -51,16 +51,25 @@ def compare(a, b):
     return len(common), diff
 
 
+def pair_possible(a, va, b, vb):
+    """Whether some valid combination holds both values (--binding groups runs production's unfused texture path)."""
+    d = {a: va, b: vb}
+    if d.get("binding") == "groups" and (d.get("fused") is True or d.get("target") not in (None, "texture")):
+        return False
+    return True
+
+
 def pairwise(params, seed=7, extra=()):
-    """A greedy pairwise-covering set over `params` (name -> values), every pair of values of two switches present in
-    at least one combination, plus `extra` combinations."""
+    """A greedy pairwise-covering set over `params` (name -> values) of valid combinations: every pair of values of two
+    switches that a valid combination can hold is present in at least one, plus `extra` combinations."""
     names = list(params)
     uncovered = set()
     for i, a in enumerate(names):
         for b in names[i + 1:]:
             for va in params[a]:
                 for vb in params[b]:
-                    uncovered.add((a, va, b, vb))
+                    if pair_possible(a, va, b, vb):
+                        uncovered.add((a, va, b, vb))
     rng = random.Random(seed)
     combos = [dict(e) for e in extra]
     for c in combos:
@@ -69,13 +78,21 @@ def pairwise(params, seed=7, extra=()):
                 uncovered.discard((a, c[a], b, c[b]))
     while uncovered:
         best, gain = None, -1
-        for _ in range(64):
+        target = sorted(uncovered, key=str)[0]
+        for _ in range(256):
             c = {n: rng.choice(params[n]) for n in names}
-            a, va, b, vb = next(iter(uncovered))
+            a, va, b, vb = target
             c[a], c[b] = va, vb
+            if c["binding"] == "groups" and a != "binding" and b != "binding":
+                c["fused"], c["target"] = False, "texture"
+            if not valid(c):
+                continue
             g = sum(1 for i, x in enumerate(names) for y in names[i + 1:] if (x, c[x], y, c[y]) in uncovered)
             if g > gain:
                 best, gain = c, g
+        if best is None:
+            uncovered.discard(target)
+            continue
         combos.append(best)
         for i, a in enumerate(names):
             for b in names[i + 1:]:
@@ -187,8 +204,7 @@ def main():
                           upload="copy", binding="groups", sync="derived"),
                      dict(threads=cores, pack=32, shuffle=True, serialize=False, wait="none", fused=True,
                           target="buffer-readback", upload="direct", binding="root", sync="derived")]
-            combos = [c for c in pairwise(params, extra=extra) if valid(c)]
-            # groups pairs that the validity rule removed are covered with texture/unfused below
+            combos = pairwise(params, extra=extra)
             bad = 0
             for k, c in enumerate(combos):
                 j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "12"], out, f"{tag0}.m{k}")
