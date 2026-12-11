@@ -237,7 +237,11 @@ bool Dev::init(const DeviceOptions& opt) {
     app.apiVersion = VK_API_VERSION_1_4;
     // Synchronisation validation, and (as production rules) its shader-access heuristic, which takes a descriptor's
     // whole range as accessed by every shader that uses it; the per-message-id report limit off, so no hazard is lost.
-    VkValidationFeatureEnableEXT enables[] = {VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
+    // PGL_VK_GPUAV=1 (tests: vk_validation_test.cpp) runs GPU-assisted validation instead, with its buffer device
+    // address checking: an access through a pointer outside every live buffer is reported.
+    const bool gpuav = std::getenv("PGL_VK_GPUAV") && std::strcmp(std::getenv("PGL_VK_GPUAV"), "1") == 0;
+    VkValidationFeatureEnableEXT enables[] = {gpuav ? VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT
+                                                    : VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
     VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
     vf.enabledValidationFeatureCount = 1;
     vf.pEnabledValidationFeatures = enables;
@@ -246,9 +250,10 @@ bool Dev::init(const DeviceOptions& opt) {
     const VkLayerSettingEXT settings[] = {
         {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1,
          heuristic ? &on : &off},
-        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off}};
+        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off},
+        {"VK_LAYER_KHRONOS_validation", "gpuav_buffer_address_oob", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on}};
     VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
-    ls.settingCount = 2;
+    ls.settingCount = gpuav ? 3 : 2;
     ls.pSettings = settings;
     VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
@@ -480,7 +485,7 @@ bool Dev::init(const DeviceOptions& opt) {
     // Timestamps: two per submission (the head and the tail), so gpuTime brackets every command of it. KosmicKrisp's do
     // not bracket the work between them (cpp/rhi measured 0.07 ms for 100 ms of work): published as none.
     caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 &&
-                       f12.hostQueryReset && driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
+                       driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
     tsPeriod = props.limits.timestampPeriod;
     tsMask = qf[family].timestampValidBits >= 64 ? ~0ull : (1ull << qf[family].timestampValidBits) - 1;
     if (caps_.timestamps) {
@@ -488,7 +493,6 @@ bool Dev::init(const DeviceOptions& opt) {
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qpi.queryCount = 2 * kTimedSlots;
         VKC(vkCreateQueryPool(dev, &qpi, nullptr, &queryPool));
-        vkResetQueryPool(dev, queryPool, 0, 2 * kTimedSlots);
         timed.resize(kTimedSlots);
     }
 
@@ -887,7 +891,13 @@ Arena* Dev::createArena(const ArenaDesc& d) {
             return nullptr;
         }
     }
-    const VkDeviceSize size = req.memoryRequirements.size;
+    // PGL_VK_GUARD=<bytes> (tests only): each arena's memory runs that far past its buffer, so an access just past an
+    // arena's end lands in memory that is mapped on the GPU but inside no buffer (what GPU-assisted validation checks
+    // addresses against), instead of in another allocation or an unmapped page.
+    const char* guardEnv = std::getenv("PGL_VK_GUARD");
+    const VkDeviceSize guard =
+        guardEnv && !dedicated.requiresDedicatedAllocation ? VkDeviceSize(std::strtoull(guardEnv, nullptr, 10)) : 0;
+    const VkDeviceSize size = req.memoryRequirements.size + guard;
     if (size > maxAllocation || size > memProps.memoryHeaps[memProps.memoryTypes[type].heapIndex].size) {
         vkDestroyBuffer(dev, buffer, nullptr);
         report("createArena '%s': %" PRIu64 " bytes of %s memory is past what the device can allocate", d.label,
@@ -898,7 +908,7 @@ Arena* Dev::createArena(const ArenaDesc& d) {
     fi.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryDedicatedAllocateInfo di{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
     di.buffer = buffer;
-    if (dedicated.prefersDedicatedAllocation || dedicated.requiresDedicatedAllocation) fi.pNext = &di;
+    if ((dedicated.prefersDedicatedAllocation && !guard) || dedicated.requiresDedicatedAllocation) fi.pNext = &di;
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.pNext = &fi;
     mai.allocationSize = size;
@@ -1322,7 +1332,6 @@ SubmitSerial Dev::submit(std::span<CommandList* const> lists) {
             collect();
         }
         f.query = uint32_t(serial % kTimedSlots) * 2;
-        vkResetQueryPool(dev, queryPool, f.query, 2);
     }
     std::vector<VkCommandBufferSubmitInfo> cbs;
     cbs.reserve(2 * lists.size() + 2);
@@ -1343,7 +1352,12 @@ SubmitSerial Dev::submit(std::span<CommandList* const> lists) {
         cbs.push_back({VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, nullptr, open, 0});
         open = VK_NULL_HANDLE;
     };
-    if (queryPool) vkCmdWriteTimestamp2(aux(), VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, queryPool, f.query);
+    if (queryPool) {
+        // Reset on the queue, not the host: the reset orders itself after earlier and before later query commands on
+        // those queries (validation refuses a host reset of a pool any pending command buffer uses).
+        vkCmdResetQueryPool(aux(), queryPool, f.query, 2);
+        vkCmdWriteTimestamp2(aux(), VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, queryPool, f.query);
+    }
     if (!inits.empty()) {
         // Every image lives in GENERAL from here on (vk.h).
         std::vector<VkImageMemoryBarrier2> ib(inits.size(), {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2});

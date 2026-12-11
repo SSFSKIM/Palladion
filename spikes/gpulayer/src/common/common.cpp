@@ -21,7 +21,15 @@ uint32_t bytesPerTexel(Format f) {
 }
 
 std::unique_ptr<Device> createDevice(Backend b, const DeviceOptions& o) {
+#ifdef __APPLE__
     return b == Backend::Metal ? detail::createMetalDevice(o) : detail::createVulkanDevice(o);
+#else
+    if (b == Backend::Metal) {
+        std::fprintf(stderr, "gpu: Metal exists on macOS only\n");
+        return nullptr;
+    }
+    return detail::createVulkanDevice(o);
+#endif
 }
 
 namespace legacy {

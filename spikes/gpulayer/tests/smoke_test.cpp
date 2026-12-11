@@ -395,6 +395,54 @@ TEST_P(Layer, CompletionAndGpuTime) {
     }
 }
 
+// A staged upload (a copy from Stream bytes into a Resident region) in one list, then a read of that region by its
+// address in the next list: the join is the only barrier between the copy's transfer write and the shader's read.
+// Many rounds with changing data, half submitted together and half apart, every result checked (a third-party report
+// of stale data after an address-based copy on NVIDIA sits on this edge).
+TEST_P(Layer, StagedCopyThenReadByAddress) {
+    constexpr uint32_t n = 16384, rounds = 64;  // 64 KiB a round: the fixture's 4 MiB arenas hold every round's bytes
+    gpu::Arena* resident = dev->createArena({uint64_t(rounds) * n * 4, gpu::Memory::Resident, "staged.resident"});
+    ASSERT_NE(resident, nullptr);
+    auto copier = dev->createRecorder(), reader = dev->createRecorder();
+    std::vector<gpu::SubmitSerial> serials;
+    std::vector<gpu::Region*> rbs;
+    for (uint32_t r = 0; r < rounds; ++r) {
+        const uint64_t at = uint64_t(r) * n * 4;
+        auto* in = reinterpret_cast<uint32_t*>(stream->cpu + at);
+        for (uint32_t i = 0; i < n; ++i) in[i] = (i * 2654435761u) ^ (r * 40503u + 7u);
+        gpu::Region* res = dev->createRegion(resident, at, n * 4, "staged");
+        res->ownership = gpu::Ownership::Resident;  // written once (by this round's copy), then only read
+        gpu::Region* out = dev->createRegion(scratch, at, n * 4, "out");
+        gpu::Region* rb = dev->createRegion(readback, at, n * 4, "rb");
+        rbs.push_back(rb);
+        gpu::CommandList* up = copier->begin("upload");
+        up->copy(stream, at, res, 0, n * 4);
+        up->end();
+        gpu::CommandList* rd = reader->begin("read by address");
+        const gpu::Use u[] = {{res, nullptr, gpu::Access::Read}, {out, nullptr, gpu::Access::Overwrite}};
+        gpu::ComputePass* p = rd->beginCompute({u, "out = staged + r"});
+        AddPush pu{p->address(0), p->address(1), n, r};
+        p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
+        p->end();
+        rd->copy(out, 0, rb, 0, n * 4);
+        rd->end();
+        if (r % 2 == 0) {
+            gpu::CommandList* both[] = {up, rd};
+            serials.push_back(dev->submit(both));
+        } else {
+            gpu::CommandList* first[] = {up};
+            dev->submit(first);
+            gpu::CommandList* second[] = {rd};
+            serials.push_back(dev->submit(second));
+        }
+    }
+    dev->wait(serials.back());
+    for (uint32_t r = 0; r < rounds; ++r) {
+        const auto* got = reinterpret_cast<const uint32_t*>(rbs[r]->cpu());
+        for (uint32_t i = 0; i < n; ++i) ASSERT_EQ(got[i], ((i * 2654435761u) ^ (r * 40503u + 7u)) + r) << r << " " << i;
+    }
+}
+
 // Today's binding model on the layer (legacy.h): a ParameterBlock module, groups made per dispatch.
 TEST_P(Layer, LegacyGroups) {
     using namespace gpu::legacy;
