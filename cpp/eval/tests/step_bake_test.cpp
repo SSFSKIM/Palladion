@@ -54,10 +54,10 @@ struct Steps {
     return n;
   }
   std::uint32_t read_index(std::uint32_t node, P property = P::Value, std::uint32_t component = 0,
-                           bool captured = false) {
+                           bool captured = false, S::ReadChannel channel = S::ReadChannel::Property) {
     auto r = std::make_unique<S::ReadT>();
     r->node = node;
-    r->channel = S::ReadChannel::Property;
+    r->channel = channel;
     r->property = property;
     r->component = component;
     r->captured = captured;
@@ -65,6 +65,22 @@ struct Steps {
     return std::uint32_t(s.pkg->composition->reads.size() - 1);
   }
   E read(std::uint32_t index) { return s.b.read(index); }
+  /// A Morph under `parent` between two unit squares at the root (made first), its progress
+  /// tweened over `iv`: its bake is made after the step stage.
+  std::uint32_t morph(std::uint32_t parent, std::uint32_t iv) {
+    const auto from = s.path(0, unit_square()), to = s.path(0, unit_square());
+    S::MorphT m;
+    m.source = from;
+    m.target = to;
+    m.interval = iv;
+    S::Path2DT path;
+    path.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(path));
+    const auto n = s.add(std::move(k), parent, "Morph");
+    s.tween(n, P::MorphProgress, iv, constant({0}), constant({1}));
+    return n;
+  }
   /// A tracker's value set to `v` (its first component; the second 0), in place of its own.
   void value(std::uint32_t node, E v) {
     auto& props = s.pkg->composition->nodes[node]->properties;
@@ -196,6 +212,7 @@ void samples_equal_evaluation(const Built& b, const Expect& x) {
   const auto* reads = comp.reads();
   auto value = [&](const EvaluatedScene& sc, std::uint32_t r) {
     const S::Read& rd = *reads->Get(r);
+    if (rd.channel() == S::ReadChannel::World) return sc.nodes[rd.node()].world[rd.component()];
     return sc.nodes[rd.node()].properties[std::size_t(rd.property())][rd.component()];
   };
   std::vector<double> taken(reads ? reads->size() : 0, 0.0);
@@ -403,6 +420,20 @@ std::vector<StepScene> scenes() {
                                               {f.track(slot, P::Choice), cc, {}},
                                               {f.track(spin, P::Rotation), cr, {}}};
                  }});
+  // Refusal 7 reaches the stepped node and what its step reads, not a group's children: the
+  // group's samples never touch its morph child, whose bake is made after this stage.
+  out.push_back({"a step clip on a group that holds a morph",
+                 [](Steps& f) {
+                   const auto t = f.tracker();
+                   f.s.tween(t, P::Value, f.span(0, 16), constant({0, 0}), constant({2, 0}));
+                   const auto g = f.s.group(0);
+                   f.morph(g, f.span(0, 16));
+                   const auto r = f.read_index(t);
+                   const auto c = f.s.step(g, P::Translation, f.span(1, 12),
+                                           {(f.p(1) + f.read(r) * f.p(5)).id, (f.p(2) + f.p(5)).id, f.p(3).id});
+                   f.finish(18);
+                   return std::vector<Expect>{{f.track(g, P::Translation), c, {{r, false}}}};
+                 }});
   // Section 6's start fixtures: what the second step starts from.
   enum class Between { Tween, Released, Set, Gap };
   for (const auto& [name, between] : {std::pair("step, tween, step", Between::Tween),
@@ -532,7 +563,7 @@ TEST(StepBake, UncommittedReadIsDefect) {
 TEST(Build, StepBakeThreads) {
   // C1's property 2: build_package's bytes at 1 and 8 threads, and with each order group run
   // in reverse, over property 1's scenes and one scene of springs, step clips and a morph whose
-  // source follows a stepped value: the .pldn files are byte-equal.
+  // source follows a stepped value, under a stepped group: the .pldn files are byte-equal.
   const std::vector<StepScene> all = scenes();
   std::vector<std::function<void(Steps&)>> makes;
   for (const StepScene& scene : all) makes.push_back([&scene](Steps& f) { (void)scene.make(f); });
@@ -553,7 +584,9 @@ TEST(Build, StepBakeThreads) {
     path.source.Set(std::move(m));
     S::NodeKindUnion k;
     k.Set(std::move(path));
-    const auto morph = f.s.add(std::move(k), 0, "Morph");
+    const auto g = f.s.group(0);  // a stepped group that holds the morph
+    f.s.step(g, P::Translation, f.span(0, 12), {(f.p(1) + f.p(5)).id, f.p(2).id, f.p(3).id}, 1);
+    const auto morph = f.s.add(std::move(k), g, "Morph");
     f.s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
     f.finish(14);
   });
@@ -758,45 +791,103 @@ TEST(StepBake, ASpringThatStartsFromAStepClipsEndIsRefused) {
 }
 
 TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
-  // Refusal 7: a step whose step reads a Morph (whose bake is made after this stage), and a
-  // step clip on a node that reaches one; named with the chain. With the fix (reading the
-  // morph's source instead) it builds.
-  for (const int how : {0, 1, 2}) {  // reads the morph; on a node that reads it; reads its source
+  // Refusal 7: a step clip that would reach a Morph (whose bake is made after this stage), named
+  // with the chain. Each case on its own scene; with the fix (reading the morph's source
+  // instead) it builds.
+  enum class How { ReadsItsProperty, ReadsItsWorld, OnTheMorph, ReadsTheBoxOfItsGroup, OnANodeThatReadsIt, Fix };
+  for (const How how : {How::ReadsItsProperty, How::ReadsItsWorld, How::OnTheMorph, How::ReadsTheBoxOfItsGroup,
+                        How::OnANodeThatReadsIt, How::Fix}) {
+    SCOPED_TRACE(int(how));
     Steps f;
-    const auto from = f.s.path(0, unit_square()), to = f.s.path(0, unit_square());
+    const bool grouped = how == How::ReadsTheBoxOfItsGroup;
+    const auto g = grouped ? f.s.group(0) : 0u;
     const auto iv = f.span(0, 6);
-    S::MorphT m;
-    m.source = from;
-    m.target = to;
-    m.interval = iv;
-    S::Path2DT path;
-    path.source.Set(std::move(m));
-    S::NodeKindUnion k;
-    k.Set(std::move(path));
-    const auto morph = f.s.add(std::move(k), 0, "Morph");
-    f.s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+    const auto morph = f.morph(g, iv);
+    const auto from = morph - 2;
     const auto x = f.tracker();
-    const auto r = f.read_index(how == 2 ? from : morph, P::Translation, 0);
-    if (how == 1) f.value(x, f.read(r));  // its start reads the morph
-    const E step = how == 1 ? f.p(1) + f.p(4) : f.p(1) + f.read(r);
-    f.value_step(x, f.span(0, 6), step, 0);
+    const std::string at = "Morph (node " + std::to_string(morph) + ")";
+    const std::string morph_says = at + " draws a Morph (its Path2D source) that is not baked yet: morphs are "
+                                        "baked after this stage\n";
+    const std::string tracker = "Tracker (node " + std::to_string(x) + ")";
+    std::string want;
+    if (how == How::OnTheMorph) {
+      f.s.step(morph, P::Translation, f.span(0, 6), {(f.p(1) + f.p(5)).id, f.p(2).id, f.p(3).id});
+      want = "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on " + at + ".translation: " + morph_says;
+    } else {
+      const auto r = how == How::ReadsItsWorld ? f.read_index(morph, P::Translation, 12, false, S::ReadChannel::World)
+                     : grouped              ? f.read_index(g, P::Translation, 0, false, S::ReadChannel::AnchorBox)
+                     : how == How::Fix      ? f.read_index(from, P::Translation, 0)
+                                            : f.read_index(morph, P::Translation, 0);
+      if (how == How::OnANodeThatReadsIt) f.value(x, f.read(r));  // its start reads the morph
+      const E step = how == How::OnANodeThatReadsIt ? f.p(1) + f.p(4) : f.p(1) + f.read(r);
+      f.value_step(x, f.span(0, 6), step, 0);
+      const std::string head = "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on " + tracker + ".value";
+      want = how == How::OnANodeThatReadsIt
+                 ? head + ": " + tracker + " reaches a value not baked yet, through " + tracker + " -> " + at + ": " +
+                       morph_says
+             : grouped ? head + " reads Group (node " + std::to_string(g) + "): " + morph_says
+                       : head + " reads " + at + ": " + morph_says;
+    }
     f.finish(8);
     ir::Diagnostics d;
     const bool ok = bool(build_steps(f, d));
-    if (how == 2) {
+    if (how == How::Fix) {
       EXPECT_TRUE(ok) << messages(d);
       continue;
     }
     EXPECT_FALSE(ok);
-    const std::string morph_says = "Morph (node 3) draws a Morph (its Path2D source) that is not baked yet: morphs are "
-                                   "baked after this stage\n";
-    EXPECT_EQ(messages(d),
-              how == 0 ? "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on Tracker (node 4).value reads Morph "
-                         "(node 3): " + morph_says
-                       : "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on Tracker (node 4).value: Tracker "
-                         "(node 4) reaches a value not baked yet, through Tracker (node 4) -> Morph (node 3): " +
-                             morph_says);
+    EXPECT_EQ(messages(d), want);
   }
+}
+
+TEST(StepBake, AStepClipOnAGroupThatHoldsAMorphBuilds) {
+  // Refusal 7 takes a node's subtree only for a box read: a step clip on a group with a morph
+  // child, and a step that reads such a group's translation or its world, build, and their
+  // samples are what evaluation of the finished package gives (property 1).
+  enum class How { OnTheGroup, ReadsItsTranslation, ReadsItsWorld };
+  for (const How how : {How::OnTheGroup, How::ReadsItsTranslation, How::ReadsItsWorld}) {
+    SCOPED_TRACE(int(how));
+    Steps f;
+    const auto g = f.s.group(0);
+    if (how != How::OnTheGroup)  // what the step reads moves
+      f.s.tween(g, P::Translation, f.span(0, 16), constant({0, 0, 0}), constant({2, 1, 0}));
+    f.morph(g, f.span(0, 16));
+    Expect x;
+    if (how == How::OnTheGroup) {
+      x.clip = f.s.step(g, P::Translation, f.span(4, 8), {(f.p(1) * 0.5 + f.p(5)).id, f.p(2).id, f.p(3).id});
+      x.track = f.track(g, P::Translation);
+    } else {
+      const auto r = how == How::ReadsItsWorld ? f.read_index(g, P::Translation, 12, false, S::ReadChannel::World)
+                                               : f.read_index(g, P::Translation, 0);
+      const auto t = f.tracker();
+      x.clip = f.value_step(t, f.span(2, 10), f.p(1) + f.read(r) * f.p(4), 0);
+      x.track = f.track(t, P::Value);
+      x.reads = {{r, false}};
+    }
+    f.finish(18);
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    samples_equal_evaluation(*b, x);
+  }
+}
+
+TEST(StepBake, ADivergenceEndsTheLoopAtItsFrame) {
+  // Refusal 2 stops the loop at the end of the frame where it first happens: A diverges at frame
+  // 13, and B, which copies A from the frame before (a tie), would meet A's inf at frame 14. One
+  // STEP_NOT_FINITE, and it names A.
+  Steps f;
+  const auto a = f.tracker(2), b = f.tracker();
+  const auto ra = f.read_index(a);
+  const auto iv = f.span(3, 12);
+  f.value_step(a, iv, f.p(1) * f.p(1), 0);
+  f.value_step(b, iv, f.read(ra), 0);
+  f.finish(16);
+  ir::Diagnostics d;
+  EXPECT_FALSE(build_steps(f, d));
+  ASSERT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_EQ(std::string(d.items()[0].code->code), "STEP_NOT_FINITE");
+  EXPECT_EQ(d.items()[0].message.rfind("Tracker.value (the node at scene.py:11): ", 0), 0u) << messages(d);
+  EXPECT_NE(d.items()[0].message.find("is not finite at frame 13 (step 10 of 12)"), std::string::npos) << messages(d);
 }
 
 // ------------------------------------------------------------------ property 6's fixture
