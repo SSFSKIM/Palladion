@@ -53,3 +53,11 @@ where the draws differ, by both frames rendered on the CPU (`pld-overlay-pdl` an
 grid needs the release build's `bin/` as well as `pld-ir`); a cell at its place only in pixels reads
 `{builds = "pixels"}`. A head edits the line of a cell whose outcome it changes;
 everything else in `authoring/` is V10's.
+
+`camera/` is the 2D camera in pixels (V10). `examples/camera_pixels` is drawn by a renderer and
+read with `measure.py` at its registered frames (`camera/registered.py`). Its readings are
+compared with the pinned Manim's readings of the same scene written as a `MovingCameraScene`
+(`generators/v10_camera.py`, `goldens/v10_camera.json`), and with its no-camera twin
+(`camera/twin.py`), the camera folded into the content by hand. `camera/compare.py` does both:
+on the GPU hosts in the gate job `v10-camera-pixels`, and with Tier 0's CPU path in
+`test_camera.py`.

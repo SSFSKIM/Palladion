@@ -105,16 +105,21 @@ class _Place:
 def wire(scene) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
+    view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
         compiler = Compiler(scene)
         core = scene.core
-        try:
-            with core.compiling(also=compiler.outside()):
-                compiler.compile()
-                raise _Rollback(core.to_wire())
-        except _Rollback as done:
-            return done.wire
+        made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
+        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
+            compiler.compile()
+            from .view import emit
+
+            emit(scene, compiler)
+            raise _Rollback(core.to_wire())
+    except _Rollback as done:
+        return done.wire
     finally:
+        scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
 
@@ -184,7 +189,9 @@ class Compiler(PresenceMixin):
         for h in reachable(handles):
             if getattr(h, "node", None) is not None:
                 top_of(h.node)
-        k, trees, walked = 0, [root], set()  # an expression many trees share is walked once
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        k, trees, walked = 0, [root] + ([view] if view is not None else []), set()  # an expression many trees
+        # share is walked once
         while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
             tree = trees[k] if k < len(trees) else out[k - len(trees)]
             k += 1
