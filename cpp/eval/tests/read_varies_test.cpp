@@ -604,7 +604,10 @@ std::unique_ptr<Loaded> load() {
 /// the 8 times, and whether any changes within the frame ("moves"); F_ideal and R_ideal count
 /// a frame's read-driven steps only where one does (what a fix could reach at best, by value).
 /// And the share: the nodes holding a value whose time comes through a read alone, and the
-/// frames in which one of them is visible.
+/// frames in which one of them is visible. The replica follows the head the figure was first
+/// taken at (faf7a5ff); `replica_differs` counts the frames whose rerun list it does not give
+/// (0 there). After a change to the static path, F and R stay the evaluator's own; the
+/// read-driven columns are the replica's and are read against the before-figure only.
 TEST(ReadVariesMeasure, DISABLED_Counts) {
   auto l = load();
   ASSERT_TRUE(l);
@@ -623,18 +626,17 @@ TEST(ReadVariesMeasure, DISABLED_Counts) {
     }
   }
   std::int64_t F = 0, R = 0, R_read = 0, F_read = 0, F_ideal = 0, R_ideal = 0, F_moves = 0;
-  std::int64_t node_frames_visible = 0, frames_with_visible = 0;
+  std::int64_t node_frames_visible = 0, frames_with_visible = 0, replica_differs = 0;
   std::map<std::uint32_t, std::int64_t> read_driven_by_node;
   const std::int64_t frames = e.duration();
   for (std::int64_t f = 0; f < frames; ++f) {
     const auto times = e.step_times(f, 8);
     const Span span{times.front(), times.back()};
     const auto real = impl.varying_steps(span.first, span.second);
-    ASSERT_EQ(rep.steps(span, false), real) << "the replica differs from varying_steps at frame " << f;
+    replica_differs += rep.steps(span, false) != real;
     const auto own = rep.steps(span, true);
     std::vector<std::uint32_t> driven;
     std::set_difference(real.begin(), real.end(), own.begin(), own.end(), std::back_inserter(driven));
-    ASSERT_TRUE(std::includes(real.begin(), real.end(), own.begin(), own.end())) << f;
     F += !real.empty();
     R += std::int64_t(real.size());
     R_read += std::int64_t(driven.size());
@@ -662,10 +664,10 @@ TEST(ReadVariesMeasure, DISABLED_Counts) {
     frames_with_visible += visible > 0;
   }
   std::printf("readvar-counts %s frames=%lld F=%lld R=%lld R_read=%lld F_read=%lld F_moves=%lld F_ideal=%lld "
-              "R_ideal=%lld read_nodes=%zu node_frames_visible=%lld frames_with_visible=%lld\n",
+              "R_ideal=%lld read_nodes=%zu node_frames_visible=%lld frames_with_visible=%lld replica_differs=%lld\n",
               package_path(), (long long)frames, (long long)F, (long long)R, (long long)R_read, (long long)F_read,
               (long long)F_moves, (long long)F_ideal, (long long)R_ideal, read_nodes.size(),
-              (long long)node_frames_visible, (long long)frames_with_visible);
+              (long long)node_frames_visible, (long long)frames_with_visible, (long long)replica_differs);
   for (const auto& [k, n] : read_step_kinds)
     std::printf("readvar-step kind=%d property=%d steps=%d\n", int(k.first), int(k.second), n);
   for (const auto& [node, n] : read_driven_by_node) {
