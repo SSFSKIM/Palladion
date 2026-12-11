@@ -3023,6 +3023,7 @@ struct Res {
 constexpr Res kRes[] = {{"1080p", 1920, 1080}, {"4K", 3840, 2160}};
 constexpr LD kHalfW = LD(64) / 9, kHalfH = 4, kGrow = 1;  // the frame's half extents; the twin's cut grows them
 const LD kSin = 2 / std::sqrt(LD(5));                      // the sloped probes' angle to x: (1, 2)
+const LD kSin45 = 1 / std::sqrt(LD(2));                    // the diamond's edge
 
 std::vector<float> mirror(const std::vector<std::uint8_t>& bytes, int w, int h, const SceneEvaluator& e) {
   render::tier0::OverlayLists lists;
@@ -3161,7 +3162,7 @@ double coverage(const std::vector<float>& rgba, int w, int h, bool row, int fixe
   return sum;
 }
 
-enum class Shape { H, V, Slope, Left, Bottom };
+enum class Shape { H, V, Slope, Left, Bottom, Diag };  // Diag: a filled outline's edge at 45 degrees, read on a row
 
 struct Probe {
   std::string name;
@@ -3194,7 +3195,9 @@ struct Rigged {
 
 /// The package of one (zoom, decade). `label_only`: the label alone (no grid, no other probe), its node
 /// scaled by `label_scale` (1: as the SDK writes it; above 1: the label's control, authored that large).
-Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1) {
+/// `diamond`: the label's outline is the square (0.1, 0.175), (0.225, 0.05), (0.35, 0.175), (0.225, 0.3)
+/// instead of the box, its lower-left edge's midpoint (0.1625, 0.1125) at F: an edge no axis carries.
+Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1, bool diamond = false) {
   Rigged r;
   r.z = z;
   r.grid_on = !label_only;
@@ -3217,7 +3220,7 @@ Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1
   Builder& b = s.b;
   const E t = b.param(0);
   auto add = [&](Probe p) {
-    if (!label_only || p.shape == Shape::Left || p.shape == Shape::Bottom) r.probes.push_back(std::move(p));
+    if (!label_only || p.shape == Shape::Left || p.shape == Shape::Bottom || p.shape == Shape::Diag) r.probes.push_back(std::move(p));
   };
   if (!label_only) {  // the plots
     Probe h = named("plot h", Shape::H);
@@ -3283,20 +3286,22 @@ Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1
     s.base(label.node, P::FillOpacity, constant({1}));
     s.base(label.node, P::StrokeWidth, constant({0}));
     const double Sc = label_scale;
-    const std::array<double, 2> tr{F0 - Sc * 0.1, F1 - Sc * 0.05};
+    const std::array<double, 2> tr = diamond ? std::array<double, 2>{F0 - Sc * 0.1625, F1 - Sc * 0.1125}
+                                             : std::array<double, 2>{F0 - Sc * 0.1, F1 - Sc * 0.05};
     s.base(label.node, P::Translation, constant({tr[0], tr[1], 0}));
     if (Sc != 1) s.base(label.node, P::Scale, constant({Sc, Sc, 1}));
-    const std::vector<double> box{0.1, 0.05, 0.35, 0.05, 0.35, 0.3, 0.1, 0.3};
+    const std::vector<double> box = diamond ? std::vector<double>{0.1, 0.175, 0.225, 0.05, 0.35, 0.175, 0.225, 0.3}
+                                            : std::vector<double>{0.1, 0.05, 0.35, 0.05, 0.35, 0.3, 0.1, 0.3};
     label.outlines = {path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, box)};
     label.placements = {{1, 0, 0, 1, 0, 0}};
-    for (Shape sh : {Shape::Left, Shape::Bottom}) {
-      Probe p = named(sh == Shape::Left ? "label left" : "label bottom", sh);
+    for (Shape sh : diamond ? std::vector<Shape>{Shape::Diag} : std::vector<Shape>{Shape::Left, Shape::Bottom}) {
+      Probe p = named(sh == Shape::Left ? "label left" : sh == Shape::Bottom ? "label bottom" : "diamond edge", sh);
       p.node = label.node;
       p.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo),
                  std::uint8_t(V::Close)};
       p.pts = box;
       p.t = tr;
-      p.line = {0.1, 0.05, 0, 0};
+      p.line = diamond ? std::array<double, 4>{0.1, 0.175, 0.225, 0.05} : std::array<double, 4>{0.1, 0.05, 0, 0};
       p.scale = Sc;
       add(p);
     }
@@ -3360,13 +3365,13 @@ std::vector<Seg> drawn(const std::vector<std::uint8_t>& bytes, std::uint32_t ent
   return out;
 }
 
-Job run_job(double z, int d, std::int64_t every, bool label_only = false, double label_scale = 1) {
+Job run_job(double z, int d, std::int64_t every, bool label_only = false, double label_scale = 1, bool diamond = false) {
   Job j;
   j.z = z;
   j.d = d;
   j.scale = label_scale;
   const double mag = std::pow(10.0, d) / z;
-  Rigged r = rig(z, mag, label_only, label_scale);
+  Rigged r = rig(z, mag, label_only, label_scale, diamond);
   for (const Probe& p : r.probes) j.names.push_back(p.name);
   if (r.grid_on) {
     j.names.push_back("grid h (anchor)");
@@ -3430,8 +3435,8 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
       tl.zc_hi = std::max(tl.zc_hi, zc);
       const Aff w = of_world(sc.nodes[p.node].world);
       const Line ln = line_for(p.shape, p.scale);
-      const bool edge = p.shape == Shape::Left || p.shape == Shape::Bottom;
-      const LD factor = p.shape == Shape::Slope ? kSin : 1;
+      const bool diag = p.shape == Shape::Diag, edge = p.shape == Shape::Left || p.shape == Shape::Bottom || diag;
+      const LD factor = p.shape == Shape::Slope ? kSin : diag ? kSin45 : 1;
       // The twin: float64's placement.
       std::vector<Seg> twin;
       std::vector<std::array<LD, 2>> twin_corners;
@@ -3448,7 +3453,32 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
       std::vector<std::uint8_t> tv;
       std::vector<float> tp;
       std::optional<LD> p64;
-      if (edge) {
+      if (diag) {  // the outline cut to the grown frame (Sutherland-Hodgman), its edge read on the row
+        std::vector<std::array<LD, 2>> poly = twin_corners;
+        for (int side = 0; side < 4 && !poly.empty(); ++side) {
+          const int axis = side / 2;
+          const LD lim = (side % 2 ? 1 : -1) * (axis == 0 ? kHalfW + kGrow : kHalfH + kGrow);
+          auto in = [&](const std::array<LD, 2>& q) { return side % 2 ? q[std::size_t(axis)] <= lim : q[std::size_t(axis)] >= lim; };
+          std::vector<std::array<LD, 2>> out;
+          for (std::size_t k = 0; k < poly.size(); ++k) {
+            const auto& a = poly[k];
+            const auto& b = poly[(k + 1) % poly.size()];
+            if (in(a)) out.push_back(a);
+            if (in(a) != in(b)) {
+              const LD u = (lim - a[std::size_t(axis)]) / (b[std::size_t(axis)] - a[std::size_t(axis)]);
+              out.push_back({a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])});
+            }
+          }
+          poly = std::move(out);
+        }
+        for (std::size_t k = 0; k < poly.size(); ++k) {
+          tv.push_back(std::uint8_t(k == 0 ? V::MoveTo : V::LineTo));
+          tp.push_back(float(poly[k][0]));
+          tp.push_back(float(poly[k][1]));
+        }
+        if (!poly.empty()) tv.push_back(std::uint8_t(V::Close));
+        p64 = crossing(twin, true, ln.at, Ff[0]);
+      } else if (edge) {
         LD x0 = 1e300L, x1 = -1e300L, y0 = 1e300L, y1 = -1e300L;
         for (const auto& q : twin_corners) x0 = std::min(x0, q[0]), x1 = std::max(x1, q[0]), y0 = std::min(y0, q[1]), y1 = std::max(y1, q[1]);
         p64 = p.shape == Shape::Left ? x0 : y0;
@@ -3477,7 +3507,10 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
         auto edge_at = [&](double t, double x, int axis) {  // z (t + scale x) + the camera's
           return exact::approx(exact::add(exact::prod(z, t), exact::scale(exact::prod(z, x), p.scale))) + (axis == 0 ? tx : ty);
         };
-        pr = p.shape == Shape::Left ? edge_at(p.t[0], p.line[0], 0) : edge_at(p.t[1], p.line[1], 1);
+        pr = diag ? through(edge_at(p.t[0], p.line[0], 0), edge_at(p.t[1], p.line[1], 1), edge_at(p.t[0], p.line[2], 0),
+                            edge_at(p.t[1], p.line[3], 1), true, ln.at)
+             : p.shape == Shape::Left ? edge_at(p.t[0], p.line[0], 0)
+                                      : edge_at(p.t[1], p.line[1], 1);
       } else {
         const LD ax = real(p.t[0], p.line[0], 0), ay = real(p.t[1], p.line[1], 1), bx = real(p.t[0], p.line[2], 0),
                  by = real(p.t[1], p.line[3], 1);
@@ -3488,7 +3521,9 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
       std::vector<std::array<LD, 2>> corners;
       const std::vector<Seg> got = drawn(bytes, p.entity, *r.e, &corners);
       std::optional<LD> p32;
-      if (edge) {
+      if (diag) {
+        p32 = crossing(got, true, ln.at, *p64);
+      } else if (edge) {
         LD lo = 1e300L;
         for (const auto& q : corners) lo = std::min(lo, p.shape == Shape::Left ? q[0] : q[1]);
         if (!corners.empty()) p32 = lo;
@@ -3522,7 +3557,7 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
         const double at = double(ln.row ? LD(W) / 2 + s * *p64 : LD(H) / 2 - s * *p64);
         double e;
         if (edge) {
-          const double box = 0.25 * z * p.scale * double(s), half = std::min(40.0 * W / 1920, 0.45 * box);
+          const double box = (diag ? 0.125 : 0.25) * z * p.scale * double(s), half = std::min(40.0 * W / 1920, 0.45 * box);
           const int lo = int(std::floor(at - half)), hi = int(std::floor(at + half));
           e = std::fabs(coverage(a, W, H, ln.row, fixed, lo, hi) - coverage(t2, W, H, ln.row, fixed, lo, hi));
           if (coverage(a, W, H, ln.row, fixed, lo, hi) <= 0) e = NAN;
@@ -3661,6 +3696,54 @@ TEST(K5dPhaseA, LabelByMagnification) {
   std::printf("K5d label population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
               static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
   for (std::size_t p = 0; p < 2; ++p) {
+    std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t r = 0; r < rows.size(); ++r) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[r * kDecades + std::size_t(d)];
+          if (!j.why.empty()) std::printf("K5d %s d %d: %zu refused: %s\n", rows[r].name, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
+      }
+    }
+  }
+}
+
+
+/// The same rows with the label's outline the diamond (rig): an edge at 45 degrees, whose far
+/// vertices a cut or a re-basing must carry, where the box's edges lie along the axes.
+TEST(K5dPhaseA, DiamondLabelByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  struct Row {
+    const char* name;
+    double z, scale;
+  };
+  const std::vector<Row> rows{{"camera z 1", 1, 1},          {"camera z 1e3", 1e3, 1},      {"camera z 1e4", 1e4, 1},
+                              {"camera z 1e5", 1e5, 1},      {"camera z 1e6", 1e6, 1},      {"control M 1e3, z 1", 1, 1e3},
+                              {"control M 1e4, z 1", 1, 1e4}, {"control M 1e5, z 1", 1, 1e5}, {"control M 1e6, z 1", 1, 1e6}};
+  std::vector<std::pair<std::size_t, int>> jobs;
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(r, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    const Row& r = rows[jobs[k].first];
+    return run_job(r.z, jobs[k].second, every, true, r.scale, true);
+  });
+  std::printf("K5d diamond population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < 1; ++p) {
     std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
     for (int metric = 0; metric < 4; ++metric) {
       const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
