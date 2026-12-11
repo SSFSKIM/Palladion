@@ -42,7 +42,12 @@ struct StrokeStyle {
 // and Bevel and a half disc under Round; the cap plays no part, as for any closed subpath. That
 // outline is exactly the open subpath's stroke with butt caps, or with round caps under Round (C1
 // K5.f; the pinned Manim's Cairo 1.18.6, rendered). A closed centre line of three or more vertices
-// keeps its two loops. Throws
+// keeps its two loops. So does a straight curve whose float32 control points are collinear but
+// unevenly spaced, by a second difference beyond about two thirds of the tolerance: the flattener
+// takes it in several steps. A Manim Line's handles at thirds reach that once 135 px per unit times
+// the magnification times the float ulp of its coordinates passes about 0.03 px (about 460x for a
+// line 7 units out), and its two loops' coverage then differs from the open stroke's by up to 8
+// codes along its edges (Tier 0's Hybrid64, 4 px wide; C1 K5.f's named limit). Throws
 // std::invalid_argument for a negative or non-finite width or a tolerance that is not positive,
 // std::length_error for a curve that needs more than 2^22 segments, std::range_error for an
 // outline that leaves float's range; every vertex it returns is finite.
