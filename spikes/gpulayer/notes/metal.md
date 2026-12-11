@@ -15,6 +15,18 @@ tier 2; untimed, other lanes' jobs beside it, so no figures).
   barriers never differed from a fresh derivation); 10 repetitions pass under `MTL_DEBUG_LAYER=1
   MTL_SHADER_VALIDATION=1` with no Metal error. Lists are recycled: a recorder that submits and waits six times made
   one list and one push chunk over its life (`PGL_METAL_STATS=1`), and six submissions in flight took five lists.
+- `pgl_graph_test` (the lead's random frame graphs; Derived must equal Oracle bit for bit): passes 24, 300, and 60
+  under the debug layer and shader validation. The negative control (no barrier inside a list) changed 1 of 24, 13 of
+  300, and 41 of 60 under validation, whose slower kernels widen the races. So the control is real but weak at full
+  speed, and a few dozen graphs are needed for it to bite. On Metal every graph is one compute encoder per list (it
+  records compute passes, copies and fills only), so it does not exercise the full barrier at later encoders; only the
+  probe's render case below does.
+- `pgl_contract_test` (whether `a*b+c` is fused): with `MTLMathModeSafe` and the MSL as emitted, the GPU fuses every
+  time: `a * b + c` gave unfused 0, fused 146110, neither 0 of 146110 inputs where one rounding and two differ, and
+  `c + (1 - a) * b` gave unfused 0, fused 146819, neither 0. With `#pragma METAL fp contract(off)` prepended it never
+  fuses: unfused 146110, fused 0, neither 0, and unfused 146819, fused 0, neither 0. The GPU's compiler honours the
+  front end's `llvm.fmuladd` (safe mode sets the FP contract to on, MSL 4.1 §1.6.3) and the pragma alike, so
+  contraction is pinned off only by the pragma.
 - `pgl_metal_probe 20`: each barrier kind against a negative control that drops it, on a workload built to race.
   A control failing while Derived never fails shows the barrier is what orders the work on this GPU.
 
