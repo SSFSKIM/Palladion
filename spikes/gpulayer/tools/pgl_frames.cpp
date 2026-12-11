@@ -748,6 +748,14 @@ void Worker::loop() {
     R.qcv.notify_all();
 }
 
+// The device's last error message (a failed allocation names itself there; the run's own message adds it).
+std::mutex gLastErrorM;
+std::string gLastError;
+std::string lastDeviceError() {
+    std::lock_guard<std::mutex> g(gLastErrorM);
+    return gLastError.empty() ? "no device message" : gLastError;
+}
+
 std::unique_ptr<gpu::Device> makeLayerDevice(const Args& a, std::atomic<uint64_t>& errors) {
     gpu::DeviceOptions o;
     o.validation = a.validation;
@@ -755,6 +763,10 @@ std::unique_ptr<gpu::Device> makeLayerDevice(const Args& a, std::atomic<uint64_t
     const bool verbose = std::getenv("PGL_VERBOSE") && std::string(std::getenv("PGL_VERBOSE")) == "1";
     o.onError = [&errors, verbose](const char* m) {
         errors.fetch_add(1);
+        {
+            std::lock_guard<std::mutex> g(gLastErrorM);
+            gLastError = m;
+        }
         if (verbose) std::fprintf(stderr, "gpu: %s\n", m);
     };
     const bool metal = a.backend.empty() ? metalDefault() : a.backend == "metal";
@@ -765,6 +777,13 @@ std::unique_ptr<gpu::Device> makeLayerDevice(const Args& a, std::atomic<uint64_t
     auto dev = gpu::createDevice(metal ? gpu::Backend::Metal : gpu::Backend::Vulkan, o);
     if (!dev) throw std::runtime_error("no device");
     return dev;
+}
+
+// Where the backend put Stream memory (its probe's manifest), e.g. the Vulkan type and why.
+std::string streamPlacement(gpu::Device& dev) {
+    for (const auto& [k, v] : dev.caps().manifest)
+        if (k == "memory.stream") return v;
+    return "not stated by the backend";
 }
 
 std::string syncJson(const gpu::SyncCounters& s) {
@@ -799,10 +818,20 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
         auto wk = std::make_unique<Worker>(R, w, a.pool, a.builder == "fast", in);
         wk->rec = dev->createRecorder();
         wk->ringArena = dev->createArena({uint64_t(a.ringMb * 1024 * 1024), gpu::Memory::Stream, "worker.ring"});
-        if (!wk->ringArena || !wk->ringArena->cpu) throw std::runtime_error("the Stream ring");
+        // No fallback: a ring that does not fit stops the run, saying so (another memory would change what it measures).
+        if (!wk->ringArena || !wk->ringArena->cpu)
+            throw std::runtime_error("the Stream rings do not fit: worker " + std::to_string(w) + " of " +
+                                     std::to_string(a.threads) + " could not get its " + fmt(a.ringMb) + " MB ring (" +
+                                     fmt(a.ringMb * a.threads / 1024.0) + " GB of rings in all; Stream memory: " +
+                                     streamPlacement(*dev) + "; device: " + lastDeviceError() + ")");
         wk->ring = std::make_unique<pgl::TicketRing>(*dev, wk->ringArena);
         for (uint64_t s = 0; s < slotsPerWorker; ++s) {
             wk->slots.push_back(f2d.makeSlot());
+            if (!wk->slots.back()->complete())
+                throw std::runtime_error("the frame slots do not fit: worker " + std::to_string(w) + " of " +
+                                         std::to_string(a.threads) + ", slot " + std::to_string(s) + " of " +
+                                         std::to_string(slotsPerWorker) + " (" + fmt(gb) +
+                                         " GB of slots and rings in all; device: " + lastDeviceError() + ")");
             wk->free.push_back(int(slotsPerWorker - 1 - s));
         }
         wk->jobs.resize(slotsPerWorker);
@@ -865,7 +894,8 @@ void runLayer(const Args& a, const Input& in, Results& res, std::string& deviceJ
     const gpu::Caps& c = dev->caps();
     deviceJson = "\"backend\": \"" + std::string(gpu::backendName(c.backend)) + "\", \"adapter\": " + jsonStr(c.adapter) +
                  ", \"validation\": " + (c.validation ? "true" : "false") +
-                 ", \"device_local_mapped\": " + (c.deviceLocalMapped ? "true" : "false");
+                 ", \"device_local_mapped\": " + (c.deviceLocalMapped ? "true" : "false") +
+                 ", \"stream_memory\": " + jsonStr(streamPlacement(*dev));
     res.extra += ", \"threads\": " + std::to_string(a.threads) + ", \"pool\": " + std::to_string(a.pool) +
                  ", \"pack\": " + std::to_string(a.pack) + ", \"depth\": " + std::to_string(a.depth) +
                  ", \"slots_per_worker\": " + std::to_string(slotsPerWorker) +

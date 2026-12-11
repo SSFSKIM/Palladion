@@ -108,7 +108,7 @@ def identity(args, builders):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     cores = args.cores or os.cpu_count()
-    results, refs = [], {}
+    results, refs, unfit = [], {}, []
     for r in rows(args, builders):
         key = (r["input"], r["scale"])
         if key not in refs:
@@ -128,13 +128,21 @@ def identity(args, builders):
         n, diff = compare(ref, h)
         ok = not j.get("error") and n == r["frames"] and not diff and j.get("errors") == 0 and j.get("repeat_mismatches") == 0
         results.append(ok)
+        if "do not fit" in str(j.get("error")):
+            unfit.append({"row": label(r), "error": j.get("error")})
         print(json.dumps({"input": f"{r['input']}@{r['scale']}", "check": "layer == reference", "row": label(r),
                           "threads": r["threads"], "pool": r["pool"], "builder": r["builder"], "frames_run": count,
                           "frames_compared": n, "differing": diff[:20], "errors": j.get("errors"),
                           "repeat_mismatches": j.get("repeat_mismatches"), "ring_waits": j.get("ring_waits"),
-                          "frame_memory_gb": j.get("frame_memory_gb"), "ok": ok, "error": j.get("error")}), flush=True)
+                          "frame_memory_gb": j.get("frame_memory_gb"), "stream_memory": j.get("stream_memory"),
+                          "ok": ok, "error": j.get("error")}), flush=True)
     failed = results.count(False)
-    print(json.dumps({"summary": "percore identity", "checks": len(results), "failed": failed}), flush=True)
+    print(json.dumps({"summary": "percore identity", "checks": len(results), "failed": failed,
+                      "did_not_fit": [u["row"] for u in unfit]}), flush=True)
+    # Said plainly: rows whose slots or Stream rings did not fit. Nothing falls back to another memory (that would
+    # change what the timed row measures); the timed batch would fail the same rows.
+    for u in unfit:
+        print(f"DID NOT FIT: {u['row']}: {u['error']}", flush=True)
     return 1 if failed else 0
 
 
@@ -199,6 +207,9 @@ def main():
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--skip-failed", default="", help="timed: an identity log; rows it failed are not run")
     args = ap.parse_args()
+    if os.environ.get("PGL_VK_STREAM") and args.mode != "list":
+        # The rows measure the backend's default Stream memory (device-local and host-visible on the L4).
+        raise SystemExit("percore.py: PGL_VK_STREAM is set; the per-core rows run only with the default Stream memory")
     builders = args.builders.split(",")
     if "fast" in builders and not has_fast(args.bin):
         print(json.dumps({"note": "this pgl-frames has no C0+ builder: rows run with production's builder only"}), flush=True)

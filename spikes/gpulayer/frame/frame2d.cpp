@@ -288,6 +288,8 @@ Slot::Slot(gpu::Device& d, uint32_t W, uint32_t H, const Frame2DOptions& o)
     readback = fs_.readback(readbackBytesOf(W, H, o), "frame.readback");
     if (o.output == Output::Rgba8 && o.target == Target::Buffer) targetBuf = fs_.scratch(uint64_t(W) * H * 4, "frame.target");
     if (o.output == Output::Rgba8 && o.target == Target::BufferReadback) targetBuf = readback;
+    complete_ = (!needY5(o) || y5) && (!needTexture(o) || texture) && (o.paintForm != 1 || product) && readback &&
+                (o.output != Output::Rgba8 || o.target == Target::Texture || targetBuf);
 }
 
 Slot::~Slot() {

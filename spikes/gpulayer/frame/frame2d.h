@@ -157,6 +157,7 @@ public:
     const uint8_t* bytes() const;
     uint32_t pitch() const { return pitch_; }
     uint64_t byteSize() const;
+    bool complete() const { return complete_; }  // every region and texture the options need was created
 
     gpu::Region* y5 = nullptr;          // W x H x 16 (not under fused RGBA8)
     gpu::Texture* texture = nullptr;    // the rgba8unorm target (Target::Texture; NV12's unfused composite)
@@ -173,6 +174,7 @@ private:
     uint64_t upWordsCap_ = 0, upPaintsCap_ = 0;
     uint32_t width_, height_, pitch_;
     Output output_;
+    bool complete_ = false;
 };
 
 // One frame's packed work (Frame2D::pack), recorded later phase by phase.

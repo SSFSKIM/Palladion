@@ -154,7 +154,11 @@ MiB at 4K (W-illus-flat; S-60k 31.2 / 54.2; `--reuse-stats`), and each ring hold
 the ring a frame may skip): 112 MB at 1080p, 208 MB at 4K. At 28 workers and 4K on the L4 that is 3.7 GB of slots and
 5.7 GB of rings (the rings are device-local and host-visible: the resizable BAR), about 9.4 GB of the 24 GB card; the
 mini's 10 workers at 4K take about 2.7 GB. Each worker also keeps its strip buffer (up to 65 MiB) and its builder's
-scratch in host memory. `frames_in_flight_mean` and `_peak` record what the run held.
+scratch in host memory. `frames_in_flight_mean` and `_peak` record what the run held, and `stream_memory` where the
+backend put the rings. Nothing falls back to another memory when they do not fit (that would change what the row
+measures): the run stops with "the Stream rings do not fit" or "the frame slots do not fit", naming the worker, the
+total and the device's message; the identity pass prints those rows as `DID NOT FIT` lines; `percore.py` refuses to run
+with `PGL_VK_STREAM` set.
 
 - Identity (untimed): `percore_untimed.sh <data dir>` builds `pgl-frames`, records the host, then
   `percore.py identity`: per input and scale production's frames (`--path prod`), and every row's frames (every frame

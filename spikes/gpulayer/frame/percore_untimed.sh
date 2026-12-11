@@ -25,6 +25,11 @@ rc=0
 # The identity log is what percore_timed.sh --skip-failed reads: a row whose frames differ is not timed.
 python3 spikes/gpulayer/frame/percore.py identity --bin "$bin" --data "$data" --out "$s/id" "$@" | tee "$s/identity.jsonl"
 [[ ${PIPESTATUS[0]} == 0 ]] || rc=1
+# Rows whose frame slots or Stream rings did not fit are named plainly (DID NOT FIT lines above); nothing falls back to
+# another memory, which would change what the timed row measures.
+if grep -q '^DID NOT FIT' "$s/identity.jsonl"; then
+  echo "percore_untimed.sh: $(grep -c '^DID NOT FIT' "$s/identity.jsonl") rows did not fit in memory; nothing fell back to another memory"
+fi
 python3 spikes/gpulayer/frame/percore.py timed --dry --bin "$bin" --data "$data" --out "$s/dry" "$@" 2>/dev/null || rc=1
 echo "dry run: $(grep -c '"errors": 0' "$s/dry/rows.jsonl") of $(grep -c . "$s/dry/rows.jsonl") rows clean"
 grep -v '"errors": 0' "$s/dry/rows.jsonl" | cut -c1-300
