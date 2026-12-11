@@ -410,6 +410,7 @@ class Outline {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
       return dot_(poly.p[0], out);
     }
+    if (poly.closed && poly.p.size() == 2) return there_and_back(poly, out);
     Poly rev = reversed(poly);
     side(poly);
     if (poly.closed) flush(out);
@@ -418,6 +419,27 @@ class Outline {
   }
 
  private:
+  // A closed subpath whose centre line is two vertices: out along one segment and back over the
+  // same ground. Its two sides as loops would each cover the whole line, winding it twice; Cairo
+  // strokes it as one line whose ends are the joins of a half turn, which no miter limit lets
+  // through: flat at the end point for Miter and Bevel, a half disc for Round. That is the open
+  // line's one contour with those ends as its caps, from the open line's own vertices and true
+  // tangents (a straight curve's from its control points), so it is the open stroke of the same
+  // segment under Butt or Round caps exactly.
+  void there_and_back(const Poly& poly, Path& out) {
+    Poly line = poly;
+    line.closed = false;
+    line.t_in[0] = {};
+    line.t_out[1] = {};
+    const Cap cap = cap_;
+    cap_ = join_ == Join::Round ? Cap::Round : Cap::Butt;
+    Poly rev = reversed(line);
+    side(line);
+    side(rev);
+    flush(out);
+    cap_ = cap;
+  }
+
   static Poly reversed(const Poly& a) {
     Poly b;
     b.closed = a.closed;

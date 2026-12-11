@@ -6,7 +6,8 @@
 // other half; every outline point of a curve lies on a true normal, and caps and joins are built
 // on the true tangents. Arcs of round joins and caps are within half the tolerance. An open
 // subpath's outline is one contour (left side, end cap, right side back, start cap), a closed
-// one's two (each side as a loop). Every part winds the same way, so the non-zero fill of the
+// one's two (each side as a loop), but for a closed one whose centre line is two vertices
+// (below). Every part winds the same way, so the non-zero fill of the
 // outline is the union of the regions its normals sweep, the joins and the caps wherever they
 // overlap; where a curve turns tighter than the half width, the region beyond the centre of
 // curvature is wound the same way too. An inner join between lines is cut at the intersection of
@@ -33,7 +34,15 @@ struct StrokeStyle {
 // round caps; with square caps it draws an axis-aligned square when it is open (SVG's rule) and
 // nothing when it is closed, and with butt caps nothing. A closed one is what the pinned Manim's
 // Cairo camera strokes (it closes every such subpath, stroke_draw below), and Cairo draws a closed
-// degenerate subpath as a dot under round caps and not at all otherwise. Throws
+// degenerate subpath as a dot under round caps and not at all otherwise. A closed subpath whose
+// flattened centre line is exactly two distinct vertices (one line segment, a straight curve the
+// flattener takes in one step, or lines that come back to the same two points) runs out and back
+// over the same ground, and is stroked as Cairo strokes it: one contour, the segment's body with,
+// at each end, the join of a half turn, which is flat at the end point under Miter (at any limit)
+// and Bevel and a half disc under Round; the cap plays no part, as for any closed subpath. That
+// outline is exactly the open subpath's stroke with butt caps, or with round caps under Round (C1
+// K5.f; the pinned Manim's Cairo 1.18.6, rendered). A closed centre line of three or more vertices
+// keeps its two loops. Throws
 // std::invalid_argument for a negative or non-finite width or a tolerance that is not positive,
 // std::length_error for a curve that needs more than 2^22 segments, std::range_error for an
 // outline that leaves float's range; every vertex it returns is finite.
@@ -72,9 +81,12 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
 //
 // A piece the writer cut can pass the test where Manim's uncut line does not: once a
 // magnification times a coordinate's distance from the scene origin reaches about 1e6 (a plane's
-// lattice line cut to the view, C3 V7), the piece is stroked closed, and its edges differ from the
-// open stroke by up to 1.7 codes (measured at 1e6x about (707.1004, -707.1003); C1's named limit,
-// issue #257).
+// lattice line cut to the view, C3 V7), the piece is stroked closed. A piece whose centre line is
+// one segment, as a lattice line's is, then strokes as the open segment with its ends joined,
+// which is the open stroke wherever its ends are not, so inside the frame. A cut piece of several points that passes
+// the test gets a closing chord Manim never draws (about 2e8 out with today's clip box): C1's
+// named limit, issue #257, whose cure decides closure where the uncut source is known and carries
+// it with the draw.
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance);
 

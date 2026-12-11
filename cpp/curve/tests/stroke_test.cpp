@@ -481,6 +481,70 @@ namespace {
 
 bool same(const Path& a, const Path& b) { return a.verbs() == b.verbs() && a.points() == b.points(); }
 
+size_t contours(const Path& p) { return size_t(std::count(p.verbs().begin(), p.verbs().end(), Verb::Move)); }
+
+}  // namespace
+
+TEST(Stroke, AClosedSubpathOfOneLineIsTheLineWithItsEndsJoined) {
+  // Out along the segment and back: Cairo strokes it as one line whose ends are the joins of a
+  // half turn, flat at the end point under Miter (no limit lets a half turn's miter through) and
+  // Bevel, a half disc under Round, whatever the cap (the pinned Manim's Cairo 1.18.6, rendered).
+  // So it is the open segment's stroke with butt caps, or round caps under Round, to the byte:
+  // one contour that winds the line once, not two loops that each wind all of it.
+  struct Case {
+    Point a, b;
+  };
+  for (const Case& c : {Case{{0, 0}, {10, 0}}, Case{{2.5f, -1.25f}, {2.5f, 7.75f}}, Case{{1.1f, 2.3f}, {9.7f, 6.1f}},
+                        Case{{-3.3f, 4.4f}, {-3.1f, -5.9f}}})
+    for (Join j : {Join::Miter, Join::Bevel, Join::Round})
+      for (Cap cap : {Cap::Butt, Cap::Square, Cap::Round})
+        for (float limit : {1.f, 4.f, 1e3f}) {
+          const std::string what = std::to_string(c.a.x) + "," + std::to_string(c.a.y) + " join " +
+                                   std::to_string(int(j)) + " cap " + std::to_string(int(cap)) + " limit " +
+                                   std::to_string(limit);
+          const StrokeStyle st = style(1.5f, cap, j, limit);
+          const StrokeStyle ends = style(1.5f, j == Join::Round ? Cap::Round : Cap::Butt, j, limit);
+          const Path closed = stroke(line({c.a, c.b}, true), st, 1e-3f);
+          EXPECT_TRUE(same(closed, stroke(line({c.a, c.b}), ends, 1e-3f))) << what;
+          EXPECT_EQ(contours(closed), 1u) << what;
+          // In the other direction, and with the start drawn again before the close (Cairo skips a
+          // close that adds no length, as the flattener does): the same region.
+          const double len = std::hypot(double(c.b.x) - c.a.x, double(c.b.y) - c.a.y);
+          const double want = len * 1.5 + (j == Join::Round ? kPi * 0.75 * 0.75 : 0);
+          for (const Path& p : {line({c.b, c.a}, true), line({c.a, c.b, c.a}, true)}) {
+            curve_test::Fill f = nonzero_fill(stroke(p, st, 1e-3f), -12, 12, 24 * 2048);
+            EXPECT_NEAR(f.area, want, 2e-3) << what;
+            EXPECT_EQ(f.max_winding, 1) << what;
+            EXPECT_EQ(f.min_winding, 0) << what;
+          }
+        }
+}
+
+TEST(Stroke, AStraightCurveClosedIsTheLineWithItsEndsJoinedAndABentOneKeepsItsLoops) {
+  // A Manim Line reaches the stroker as a cubic with its handles at thirds: straight, flattened in
+  // one step, a centre line of two vertices, so it strokes as the line does, its tangents its
+  // control points' (the open cubic's stroke). A curve the flattener takes in several steps, and a
+  // closed polyline of three distinct points, keep a closed subpath's two contours.
+  Path straight;
+  straight.move_to({1, 2}).cubic_to({1 + 9.f / 3, 2 + 3.f / 3}, {1 + 18.f / 3, 2 + 6.f / 3}, {10, 5});
+  Path straight_closed = straight;
+  straight_closed.close();
+  Path bent;
+  bent.move_to({0, 0}).quad_to({5, 4}, {10, 0}).close();
+  Path loop;
+  loop.move_to({0, 0}).cubic_to({12, 8}, {-12, 8}, {0, 0}).close();
+  for (Join j : {Join::Miter, Join::Bevel, Join::Round}) {
+    const StrokeStyle st = style(1.5f, Cap::Square, j);
+    const StrokeStyle ends = style(1.5f, j == Join::Round ? Cap::Round : Cap::Butt, j);
+    EXPECT_TRUE(same(stroke(straight_closed, st, 1e-3f), stroke(straight, ends, 1e-3f))) << int(j);
+    EXPECT_EQ(contours(stroke(bent, st, 1e-3f)), 2u) << int(j);
+    EXPECT_EQ(contours(stroke(loop, st, 1e-3f)), 2u) << int(j);
+    EXPECT_EQ(contours(stroke(line({{0, 0}, {10, 0}, {5, 0.5f}}, true), st, 1e-3f)), 2u) << int(j);
+  }
+}
+
+namespace {
+
 // The draw's stroke with its path in scene units already (`to_scene` the identity) and device
 // units equal to them.
 Path drawn(const Path& p, const StrokeStyle& st) { return stroke_draw(p, Affine{}, p, st, 1e-3f); }
@@ -704,6 +768,27 @@ TEST(StrokeDraw, ASubpathAllOfOnePointIsADotWithRoundCapsAndNothingOtherwise) {
   Path lone;
   lone.move_to({1, 1});
   EXPECT_TRUE(drawn(lone, style(2, Cap::Round, Join::Round)).empty());
+}
+
+TEST(StrokeDraw, ALineTheTestClosesIsStrokedAsTheOpenLineWithJoinedEnds) {
+  // A lattice line's piece far out under a large magnification: about 707 units from the scene
+  // origin, where Manim's tolerance is about 7e-3, a piece 4e-3 long passes the test and is closed.
+  // In pixels its ends are far apart. It strokes as the open line with flat ends under Miter and
+  // Bevel and round ones under Round, whatever its cap (C1 K5.f, issue #257).
+  Path local;
+  local.move_to({707.1f, -707.1f}).line_to({707.104f, -707.1f});
+  Path device;
+  device.move_to({-200.25f, 540.5f}).line_to({1620.75f, 540.5f});
+  ASSERT_TRUE(manim_points_equal_2d(707.1f, -707.1f, 707.104f, -707.1f));
+  ASSERT_FALSE(local.points()[0] == local.points()[1]);
+  for (Join j : {Join::Miter, Join::Bevel, Join::Round})
+    for (Cap c : {Cap::Butt, Cap::Square, Cap::Round}) {
+      const StrokeStyle st = style(5.4f, c, j);
+      const StrokeStyle ends = style(5.4f, j == Join::Round ? Cap::Round : Cap::Butt, j);
+      const Path out = stroke_draw(local, Affine{}, device, st, 0.05f);
+      EXPECT_TRUE(same(out, stroke(device, ends, 0.05f))) << int(j) << " " << int(c);
+      EXPECT_EQ(contours(out), 1u);
+    }
 }
 
 TEST(StrokeDraw, RefusesADevicePathThatIsNotTheLocalOne) {
