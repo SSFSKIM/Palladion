@@ -678,40 +678,57 @@ TEST(ReadVariesMeasure, DISABLED_Counts) {
   }
 }
 
-/// Evaluation time of every frame's 8 shutter steps (Impl::evaluate_steps, the static path's
-/// evaluation that SceneEvaluator::snapshot runs) and, for context, of every frame's snapshot at
-/// 8 steps (evaluation, overlay comparison and serialization): one pass dropped, then 7; per
-/// pass the mean per frame. Prints the 7 and their median and range.
+/// Evaluation time of every frame's shutter steps (Impl::evaluate_steps, the static path's
+/// evaluation that SceneEvaluator::snapshot runs) and, for context, of every frame's snapshot
+/// (evaluation, overlay comparison and serialization): one pass dropped, then 7; per pass the
+/// mean per frame. Prints the 7 and their median and range. $PLD_READVAR_STEPS sets the shutter
+/// steps (8 when unset); $PLD_READVAR_HELD=1 times only the frames whose rerun list at 8 steps
+/// is empty (the same frames at any step count), so a held frame at 8 steps can be read
+/// against the same frame at 1.
 TEST(ReadVariesMeasure, DISABLED_Time) {
   auto l = load();
   ASSERT_TRUE(l);
   const SceneEvaluator& e = *l->e;
   const SceneEvaluator::Impl& impl = impl_of(e);
-  const std::int64_t frames = e.duration();
+  const char* steps_env = std::getenv("PLD_READVAR_STEPS");
+  const std::uint32_t steps = steps_env ? std::uint32_t(std::strtoul(steps_env, nullptr, 10)) : 8u;
+  ASSERT_GE(steps, 1u);
+  const char* held_env = std::getenv("PLD_READVAR_HELD");
+  const bool held_only = held_env && std::string(held_env) == "1";
+  std::vector<std::int64_t> frames;
+  for (std::int64_t f = 0; f < e.duration(); ++f) {
+    if (held_only) {
+      const auto times = e.step_times(f, 8);
+      if (!impl.varying_steps(times.front(), times.back()).empty()) continue;
+    }
+    frames.push_back(f);
+  }
+  ASSERT_FALSE(frames.empty());
   using Clock = std::chrono::steady_clock;
   auto passes = [&](const char* what, const std::function<void(std::int64_t)>& frame) {
     std::vector<double> us;
     for (int pass = 0; pass < 8; ++pass) {
       const auto t0 = Clock::now();
-      for (std::int64_t f = 0; f < frames; ++f) frame(f);
-      const double per = std::chrono::duration<double, std::micro>(Clock::now() - t0).count() / double(frames);
+      for (std::int64_t f : frames) frame(f);
+      const double per = std::chrono::duration<double, std::micro>(Clock::now() - t0).count() / double(frames.size());
       if (pass > 0) us.push_back(per);
     }
     std::string list;
     for (double x : us) list += (list.empty() ? "" : ",") + std::to_string(x);
     std::vector<double> sorted = us;
     std::sort(sorted.begin(), sorted.end());
-    std::printf("readvar-time %s %s frames=%lld median_us=%.1f min_us=%.1f max_us=%.1f passes=%s\n", package_path(),
-                what, (long long)frames, sorted[sorted.size() / 2], sorted.front(), sorted.back(), list.c_str());
+    std::printf("readvar-time %s %s steps=%u %s frames=%zu median_us=%.1f min_us=%.1f max_us=%.1f passes=%s\n",
+                package_path(), what, steps, held_only ? "held" : "all", frames.size(), sorted[sorted.size() / 2],
+                sorted.front(), sorted.back(), list.c_str());
   };
   std::vector<EvaluatedScene> out;
   passes("evaluate_steps", [&](std::int64_t f) {
-    const auto times = e.step_times(f, 8);
+    const auto times = e.step_times(f, steps);
     impl.evaluate_steps(times, out);
   });
   passes("snapshot", [&](std::int64_t f) {
     ir::Diagnostics d;
-    const auto s = e.snapshot(f, 8, d);
+    const auto s = e.snapshot(f, steps, d);
     ASSERT_TRUE(s) << messages(d);
   });
 }
