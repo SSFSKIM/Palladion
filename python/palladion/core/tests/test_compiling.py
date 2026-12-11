@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, Light, Morph,
-                            ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
+from palladion.core import (Camera, Dash, Equation, ExprPath, Flex, Glyph, Grid, Group, LatticeLines, Light,
+                            Morph, ParametricCurve, Path, SampledCurve, Scene, Surface, Text, Tracker)
 from palladion.core import nodes as N
 from palladion.core import timing as T
 from palladion.ir import container
@@ -114,6 +114,8 @@ def one_of(cls: type) -> N.Node:
         Text: lambda: Text("a"), Equation: lambda: Equation("x"), Glyph: lambda: Glyph((0, 1)),
         Tracker: lambda: Tracker(), Flex: lambda: Flex(), Grid: lambda: Grid(columns=2),
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
+        LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
+                                           follows_view=True, ratios=(2, 5)),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()
