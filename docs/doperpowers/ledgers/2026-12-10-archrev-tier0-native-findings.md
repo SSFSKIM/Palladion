@@ -703,27 +703,95 @@ byte (RGBA8 and `b_s`) on every frame checked. That covers:
 After pass 0 in order, later passes run shuffled and batched against pass 0's hashes. Every later change to the
 kernels was checked the same way before a figure was taken.
 
-**The properties, on the model** [untimed; MacBook CPU]:
-- **Bleed 0** on F-abut-white.
-- **The deep-zoom band** Z-V1: 0 px off.
-- **`b_s`** identical to FXP's oracle on every pixel of every frame judged (as built: FXP's snapped geometry is G2's).
+**The function as ruled: FXP's edge rule on a 2^-10 px grid** (the design's ruling, 2026-12-11, from the grid study
+below; model, kernels and judge at 776cc5e76, re-baselined at 72b2f51fc with 192 frame hashes). Earlier sections'
+G2 figures were taken at 2^-8. The grid changes no tile, complexity rule, coverage form or pass, and the CPU
+executor's cost is unchanged by it (section 16).
+
+**The properties at 2^-10, on the model** [untimed; CPU]:
+- **Bleed 0** on F-abut-white, all 8 frames.
+- **The deep-zoom band** Z-V1: 0 px off. V0a and V2 are also 0; V0b, the failing form the fixture keeps on purpose,
+  fails as before.
+- **`b_s`** identical to FXP's oracle at F = 10 on every pixel of every frame judged.
 - **Every pixel written**: 0 unwritten.
-- **Identity**: 60 renders over threads, repeats and shuffled order, 0 mismatched.
-- **FD15**: 32 of 32 renders pass. Side by side with production's and FXP's oracles through the same script and
-  RGBA8 form (1080p / 4K, the worst of frames 0-3):
+- **Identity**: each (frame, scale) hashes the same on every render.
+- **The same bytes on every executor**: the model, the CPU executor, Vulkan on the L4 and Metal on the mini, on every
+  check (sections 14-17), the denormal files included.
+- **FD15**: 32 of 32 renders pass. Side by side with production through the same script and RGBA8 form (1080p / 4K,
+  the worst of frames 0-3; "worst" codes are against the exact-area reference):
 
-| fixture, 1080p / 4K | production (binary64 rule, production's resolve) | FXP's oracle (FXP's rule, production's resolve) | G2 |
-|---|---|---|---|
-| F-abut-white | 62.93 / 66.34 dB; bleed 0 / 0; worst 16 / 14 codes | 62.73 / 66.23 dB; bleed 0 / 0; worst 16 / 16 codes | 62.95 / 66.33 dB; bleed 0 / 0; worst 12 / 13 codes |
-| F-abut-color | 56.91 / 59.92 dB; worst 18 / 19 codes | 56.91 / 59.91 dB; worst 18 / 18 codes | 56.92 / 59.91 dB; worst 18 / 18 codes |
-| F-axis | 66.79 / 73.16 dB; worst 9 / 8 codes | 66.98 / 70.97 dB; worst 8 / 8 codes | 67.07 / 71.00 dB; worst 8 / 7 codes |
-| F-coverage | 56.79 / 59.96 dB; error max 0.0795 / 0.0702, RMS 0.0112 / 0.0109; worst 20 / 18 codes | 56.76 / 59.91 dB; error max 0.0724 / 0.0730, RMS 0.0112 / 0.0110; worst 18 / 19 codes | 57.23 / 60.08 dB; error max 0.0712 / 0.0690, RMS 0.0106 / 0.0107; worst 18 / 18 codes |
+| fixture, 1080p / 4K | production (binary64 rule, production's resolve) | G2 at 2^-10 (as ruled) | G2 at 2^-8 (the study) | FXP's oracle at 2^-8 |
+|---|---|---|---|---|
+| F-abut-white | 62.93 / 66.34 dB; bleed 0 / 0; worst 16 / 14 | 63.19 / 66.46 dB; bleed 0 / 0; worst 12 / 13 | 62.95 / 66.33 dB; bleed 0 / 0; worst 12 / 13 | 62.73 / 66.23 dB; bleed 0 / 0; worst 16 / 16 |
+| F-abut-color | 56.91 / 59.92 dB; worst 18 / 19 | 56.94 / 59.93 dB; worst 18 / 19 | 56.92 / 59.91 dB; worst 18 / 18 | 56.91 / 59.91 dB; worst 18 / 18 |
+| F-axis | 66.79 / 73.16 dB; worst 9 / 8 | 66.79 / 73.04 dB; worst 8 / 8 | 67.07 / 71.00 dB; worst 8 / 7 | 66.98 / 70.97 dB; worst 8 / 8 |
+| F-coverage | 56.79 / 59.96 dB; error max 0.0795 / 0.0702, RMS 0.0112 / 0.0109 | 57.26 / 60.13 dB; error max 0.0712 / 0.0690, RMS 0.0106 / 0.0107 | 57.23 / 60.08 dB; error max 0.0712 / 0.0690, RMS 0.0106 / 0.0107 | 56.76 / 59.91 dB; error max 0.0724 / 0.0730, RMS 0.0112 / 0.0110 |
 
-G2 meets production's margins or better on every fixture except F-axis at 4K, where FXP's edge rule costs 2.2 dB
-under either resolve. Its F-coverage error is lower than production's (worst 0.0712 / 0.0690 against 0.0795 / 0.0702).
-The "worst" codes in this table are against the exact-area reference, not against another render.
+At 2^-10 G2 meets production's margins or better on every fixture. F-axis 4K, where 2^-8 lost 2.2 dB, is within
+0.12 dB.
 
-**How far G2's pixels are from production's** [untimed; the model, which the GPU equals; G2's model at bb1959ada].
+**How far G2's pixels are from production's, at 2^-10** [untimed; `tier0n-g2-diff` at grid 10, checked equal to the
+2^-10 model frame by frame; its replica of production's resolve equals production's mirror at every pixel]. The
+frames are W-math every 10th, W-illus-flat every 6th and S-60k all. Each differing pixel is counted by its largest
+channel difference in 8-bit codes:
+
+| workload | frames | share differing | 1 code | 2 | 3-5 | 6-13 | above 13 | worst |
+|---|---|---|---|---|---|---|---|---|
+| W-math 1080p | 12 | 9.2e-4 | 13,972 | 3,782 | 4,329 | 751 | 0 | 11 |
+| W-math 4K | 12 | 1.09e-3 | 97,967 | 3,159 | 6,041 | 1,023 | 0 | 11 |
+| W-illus-flat 1080p | 10 | 1.20e-2 | 212,672 | 26,671 | 9,001 | 199 | 0 | 9 |
+| W-illus-flat 4K | 10 | 6.10e-3 | 433,036 | 55,099 | 17,148 | 324 | 0 | 8 |
+| S-60k 1080p | 8 | 1.45e-1 | 1,562,053 | 504,077 | 327,651 | 15,163 | 0 | 12 |
+| S-60k 4K | 8 | 7.97e-2 | 3,805,470 | 905,341 | 555,627 | 23,054 | 0 | 13 |
+
+No pixel differs by more than 13 codes. W-math 4K's share is above 2^-8's because of one horizontal line whose exact
+value sits 0.012 code from a rounding boundary: the finer grid moves the edge toward exact and flips the line by one
+code (72,963 of its edge-rule pixels).
+
+By cause, the share of each workload's differing pixels (the chain and its checks as described below; full buckets
+per cause in the study's `g10/tables.md`):
+
+| cause | W-math 1080p | W-math 4K | W-illus-flat 1080p | W-illus-flat 4K | S-60k 1080p | S-60k 4K |
+|---|---|---|---|---|---|---|
+| edge rule | 1,186 (5.2%) | 74,458 (68.8%, the line) | 27,910 (11.2%) | 55,901 (11.1%) | 46,842 (1.9%) | 99,510 (1.9%) |
+| complexity (per pixel against per 4 x 4 tile) | 2,695 (11.8%) | 2,192 (2.0%) | 185,991 (74.8%) | 351,476 (69.5%) | 2,041,751 (84.8%) | 3,930,891 (74.3%) |
+| analytic rule | 8,553 (37.5%) | 8,159 (7.5%) | 4,687 (1.9%) | 9,339 (1.8%) | 110,935 (4.6%) | 287,628 (5.4%) |
+| coverage precision (always 1 code) | 7,394 (32.4%) | 19,083 (17.6%) | 26,215 (10.5%) | 81,714 (16.2%) | 161,139 (6.7%) | 846,652 (16.0%) |
+| fixed-point composite | 0 | 0 | 2 | 8 | 103 | 184 |
+| fragment merge | 0 | 0 | 25 | 14 | 9 | 1 |
+| area arithmetic | 38 | 145 | 45 | 203 | 213 | 2,074 |
+| two or more causes | 2,968 (13.0%) | 4,153 (3.8%) | 3,668 (1.5%) | 6,952 (1.4%) | 47,952 (2.0%) | 122,552 (2.3%) |
+
+**Against the exact answer, at 2^-10** (the box-filtered exact value from `pld-exact`'s renderer at 1e-5 px chords).
+At the worst pixel of every workload and size, G2 is nearer exact:
+
+| worst pixel | cause | distance from exact (codes): G2 / production |
+|---|---|---|
+| W-math 1080p f0, 11 codes | analytic rule: G2 exact area, production a 20/64 mask | 5.9 (the flatten tolerance both share) / 16.9 |
+| W-math 4K f0, 11 codes | analytic rule | 0.24 / 10.8 |
+| W-illus-flat 1080p f24, 9 codes | complexity: G2 simple, production's 4 x 4 tile complex | 5.4 / 14.4 |
+| W-illus-flat 4K f6, 8 codes | complexity and edge rule | 0.31 / 7.7 |
+| S-60k 1080p f4, 12 codes | complexity | 0.43 / 11.6 |
+| S-60k 4K f0, 13 codes | complexity | 0.40 / 12.6 |
+
+Whole frames against the exact image (1e-3 px chords), RMS error in codes, G2 / production. G2 is lower on all
+nine:
+
+| workload | frames | RMS, G2 / production |
+|---|---|---|
+| W-math | f0 1080p, f110 1080p, f0 4K | 0.167 / 0.176, 0.169 / 0.183, 0.126 / 0.129 |
+| W-illus-flat | f54 1080p, f0 1080p, f0 4K | 0.452 / 0.459, 0.454 / 0.461, 0.362 / 0.366 |
+| S-60k | f0 1080p, f1 1080p, f0 4K | 1.03 / 1.14, 1.03 / 1.13, 0.756 / 0.818 |
+
+The edge rule no longer pulls mathematics away from exact. On W-math f0 1080p it moves 122 pixels: 32 more than half
+a code away from exact, 46 toward it. At 2^-8 it moved 3,485, production nearer at 3,248.
+
+**The study that led to the grid ruling** (at 2^-8, the grid as first built). The tables below are the first
+measurement of G2's distance from production. Their edge-rule rows and the grid study after them are what the ruling
+rests on.
+
+**How far G2's pixels were from production's at 2^-8** [untimed; the model, which the GPU equals; G2's model at
+bb1959ada].
 The frames are W-math every 10th, W-illus-flat every 6th and S-60k all, at 1080p and 4K. Each pixel's difference is
 its largest channel difference in 8-bit codes. "Share" is the share of pixels that differ. The next columns split
 those differing pixels by the size of their difference:
@@ -754,7 +822,7 @@ of what moves is G2's resolve, not its edge rule:
 `b_s` differs only through the edge rule, at sample points the two rules place on opposite sides of an edge, by up to
 the full value (a sample inside or outside an opaque draw).
 
-**The differences by cause** [untimed; MacBook CPU; `spikes/tier0n/g2diff/`, `tier0n-g2-diff attr`, figures under
+**The differences by cause at 2^-8** [untimed; MacBook CPU; `spikes/tier0n/g2diff/`, `tier0n-g2-diff attr`, figures under
 the study's scratch]. A chain of functions runs from G2's model to production's resolve, changing one ingredient a
 step:
 1. G2's fragments without the KF = 6 merge;
@@ -794,7 +862,7 @@ What the split says:
 
 The split depends on the chain's order only for the 3-13% of pixels with two or more causes, which are reported apart.
 
-**Against the exact answer** (the box-filtered exact value from `pld-exact`'s renderer at 1e-5 px chords; a binary64
+**Against the exact answer at 2^-8** (the box-filtered exact value from `pld-exact`'s renderer at 1e-5 px chords; a binary64
 supersample of the same paths agrees within 0.01 code):
 
 | worst pixel | the two sides | cause | distance from exact (codes) |
@@ -849,12 +917,15 @@ What a finer grid costs:
 Nothing else in the function moves. The recommendation is 2^-10, a one-parameter change, put to the design session
 for a ruling.
 
-**A viewing set for the owner** is kept outside the repository (`view-2d/` in the design session's scratch; its
-README describes each file). It holds three 1080p frames (W-illus-flat f54, S-60k f0, W-math f0), each with:
+**A viewing set for the owner** is kept outside the repository (`view-2d/` in the design session's scratch, with a
+README in plain words). At its top level is the function as ruled (2^-10), and in `grid8/` the 2^-8 set, kept for
+comparison. Each frame has:
 - production's render and G2's;
-- the difference at gain 32;
-- a cause map;
+- the difference amplified 32x;
+- a map of causes;
 - 8x crops at the worst pixels.
+
+The frames are W-illus-flat f24 and f54, S-60k f0 and f4, and W-math f0, at 1080p.
 
 **The float boundary** (ruled into the function's definition, 2026-12-11). Apple GPUs flush float32 denormals, inputs
 and results alike; the CPU model and Vulkan on the L4 keep them. Two rules make every executor agree:
