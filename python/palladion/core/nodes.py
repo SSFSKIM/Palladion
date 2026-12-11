@@ -206,14 +206,28 @@ class StepState:
     progress: Expr
 
 
-class _Updater:
-    """Whose step clips write in one place of a frame's order (C3 AD13): made in order, so an
-    updater made later stands later. Every `Node.step` call makes its own."""
+class Updater:
+    """Whose step clips write in one place of a frame's order (C3 AD13). Updaters stand in the
+    order they were made; with `key` (a number or a tuple of numbers), by key instead, for an
+    order that is not the order of writing. A scene's updaters are all keyed or none, and two
+    with one key are refused when the scene is written. Step clips that name one updater are
+    its writes, which tie: each reads the others at the previous frame (the mutual update).
+    `Node.step(..., updater=None)` makes a new one."""
 
     _made = itertools.count()
 
-    def __init__(self):
-        self.seq = next(_Updater._made)
+    def __init__(self, key=None):
+        if key is not None:
+            parts = key if isinstance(key, tuple) else (key,)
+            if not parts or not all(isinstance(k, (int, float, np.integer, np.floating)) and not isinstance(k, bool)
+                                    and math.isfinite(k) for k in parts):
+                raise TypeError(f"Updater(key=...) is a finite number or a tuple of them, not {key!r}")
+            key = tuple(float(k) for k in parts)
+        self.key = key
+        self.seq = next(Updater._made)
+
+    def __repr__(self) -> str:
+        return f"Updater(key={self.key!r})" if self.key is not None else f"Updater(#{self.seq})"
 
 
 @dataclass(eq=False)
@@ -230,7 +244,7 @@ class Clip:
     additive: bool = False
     release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
-    updater: object = None  # step: its _Updater, which orders it among a frame's step clips
+    updater: object = None  # step: its Updater, which orders it among a frame's step clips
 
 
 def _copied_value(v):
@@ -541,7 +555,8 @@ class Node:
         return clip
 
     # -- a recurrence, iterated once per frame and baked (C3 AD13) -------------------
-    def step(self, prop: str, fn, *, during, release: bool = False, site=None) -> Clip:
+    def step(self, prop: str, fn, *, during, updater: Updater | None = None, release: bool = False,
+             site=None) -> Clip:
         """Steps `prop` once per frame over `during` by `fn(s)`, which returns the
         property's components from a `StepState`: `s.value` the value at the previous
         frame (the current value on the absolute layer at the clip's start), `s.dt` the
@@ -557,11 +572,11 @@ class Node:
         updaters of one property compose. Two step clips of one property over the same
         interval are refused here; pass their functions as one sequence.
 
-        Step clips that advance at the same frame run in the order they were written: each
-        call is an updater of its own, after every one made before it, so two never tie by
-        accident (the package numbers them densely per scene). Traced, never stored."""
-        # TODO(C3 AD13): the public form for one updater's writes (which tie on purpose) and
-        # for placing updaters by key goes to V5 first (the step-clip paper, section 6).
+        Step clips that advance at the same frame run in their updaters' order (`Updater`):
+        with `updater=None` the call makes a new one, after every one made before it, so two
+        never tie by accident; naming one `Updater` in several calls makes them one
+        updater's writes, which tie. The package numbers updaters densely per scene.
+        Traced, never stored."""
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if p.components == 0:
@@ -582,7 +597,10 @@ class Node:
             if len(out) != n:
                 raise ValueError(f"{prop}: expected {n} component(s), got {len(out)}")
             value = out
-        clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site), updater=_Updater())
+        if updater is not None and not isinstance(updater, Updater):
+            raise TypeError(f"{what}: updater is an Updater or None, not {type(updater).__name__}")
+        clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site),
+                    updater=Updater() if updater is None else updater)
         self._clips.append(clip)
         return clip
 
@@ -1223,6 +1241,6 @@ def _text(source) -> str:
     return source
 
 
-__all__ = ["Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
+__all__ = ["Updater", "Node", "Group", "Path", "ExprPath", "Morph", "Dash", "ParametricCurve", "SampledCurve", "Text",
            "Equation", "TextStyle", "Glyph", "Tracker", "Flex", "Grid", "GridTrack", "LayoutPose", "Surface", "Camera",
            "Light", "FROM_CURRENT", "Clip", "Prop", "ReadTarget"]

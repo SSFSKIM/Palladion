@@ -13,7 +13,7 @@ import pytest
 
 from palladion import expr as E
 from palladion.core import (FROM_CURRENT, Dash, Equation, Flicks, Group, ParametricCurve, Path, SampledCurve, Scene,
-                            Surface, Tracker)
+                            Surface, Tracker, Updater)
 from palladion.core.timing import INT64_MAX, to_flicks
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -603,6 +603,60 @@ def test_the_wire_carries_each_step_clip_with_its_step_and_a_dense_order() -> No
     assert clips == {(fb.PropertyId.Value, 0): (2, 0), (fb.PropertyId.Opacity, 0): (1, 1),
                      (fb.PropertyId.Translation, 1): (3, 2), (fb.PropertyId.Angle, 1): (1, 3)}
     assert s.to_wire() == scene(3).to_wire()
+
+
+def test_one_updaters_writes_tie_and_keys_place_updaters() -> None:
+    # The mutual update: two step clips naming one Updater share its order; with keys,
+    # updaters stand by key, not by the order they were made.
+    s = Scene(fps=30)
+    a, c = Tracker(key="a"), Tracker(key="c")
+    s.add(a, c)
+    b = s.beat(1)
+    s.timeline = b
+    u = Updater()
+    a.step("value", lambda st: (st.value[0] + c.read("value"), st.value[1]), during=b, updater=u)
+    c.step("value", lambda st: (st.value[0] - a.read("value"), st.value[1]), during=b, updater=u)
+    a.step("visible", lambda st: st.value, during=b)  # a new updater, after u
+    assert sorted(o for *_, o in _step_clips(s)) == [0, 0, 1]
+
+    s2 = Scene(fps=30)
+    x, y = Tracker(key="x"), Tracker(key="y")
+    s2.add(x, y)
+    b2 = s2.beat(1)
+    s2.timeline = b2
+    late, early = Updater(key=(2, 0)), Updater(key=(1, 5))
+    x.step("value", lambda st: st.value, during=b2, updater=late)
+    y.step("value", lambda st: st.value, during=b2, updater=early)
+    orders = {node: o for node, _, _, _, o in _step_clips(s2)}
+    assert orders == {s2_index(s2, x): 1, s2_index(s2, y): 0}
+
+    y.step("visible", lambda st: st.value, during=b2)  # unkeyed among keyed: refused at writing
+    with pytest.raises(ValueError, match="all keyed or none: 2 of 3 have a key"):
+        s2.to_wire()
+    s3 = Scene(fps=30)
+    p, q = Tracker(key="p"), Tracker(key="q")
+    s3.add(p, q)
+    b3 = s3.beat(1)
+    s3.timeline = b3
+    p.step("value", lambda st: st.value, during=b3, updater=Updater(key=3))
+    q.step("value", lambda st: st.value, during=b3, updater=Updater(key=3.0))
+    with pytest.raises(ValueError, match=r"two updaters of the scene have the key \(3.0,\)"):
+        s3.to_wire()
+    for bad in ("a", (1, "b"), float("nan"), True, ()):
+        with pytest.raises(TypeError, match="finite number or a tuple"):
+            Updater(key=bad)
+    with pytest.raises(TypeError, match="updater is an Updater or None"):
+        p.step("visible", lambda st: st.value, during=b3, updater=3)
+
+
+def s2_index(scene: Scene, node) -> int:
+    """The node's index in the wire's preorder (the scene root is 0)."""
+    order, stack = [], [scene.root]
+    while stack:
+        n = stack.pop()
+        order.append(n)
+        stack.extend(reversed(n.children))
+    return next(i for i, n in enumerate(order) if n is node)
 
 
 def test_a_one_component_value_is_indexable() -> None:

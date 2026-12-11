@@ -962,10 +962,18 @@ class _Emitter:
         for n, _ in order:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
-        # Step clips (C3 AD13): their updaters' order, numbered densely per scene; one
-        # updater's clips share it.
+        # Step clips (C3 AD13): their updaters' order (by key when keyed, else as made),
+        # numbered densely per scene; one updater's clips share it.
         ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}
-        ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].seq))}
+        keyed = [u for u in ups.values() if u.key is not None]
+        if keyed and len(keyed) != len(ups):
+            raise ValueError("a scene's step-clip updaters are all keyed or none: "
+                             f"{len(keyed)} of {len(ups)} have a key")
+        if len({u.key for u in keyed}) != len(keyed):
+            dup = sorted(u.key for u in keyed)
+            dup = next(a for a, b in zip(dup, dup[1:]) if a == b)
+            raise ValueError(f"two updaters of the scene have the key {dup}: an updater's place is its own")
+        ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].key if keyed else ups[u].seq))}
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
