@@ -426,6 +426,29 @@ TEST(Tracks, AStepClipsStartMayNotDependOnARuntimeInput) {
               std::string::npos)
         << messages(r.d);
   }
+  {  // reads the stage cannot take binding times through (validation refuses them first): a defect
+    Scene s;
+    const auto n = s.node();
+    const auto a = s.frames(30);
+    s.t().root = a;
+    s.slider("amplitude");
+    auto rd = std::make_unique<S::ReadT>();
+    rd->node = 99;  // no such node
+    rd->channel = S::ReadChannel::Property;
+    rd->property = P::Opacity;
+    s.pkg->composition->reads.push_back(std::move(rd));
+    s.base(n, P::Opacity, expr({(s.b.read(0) * 2.0).id}));
+    s.step(n, P::Opacity, a, previous(s, 1), 0, S::ClipMode::Absolute, 75);
+    Result r = resolve(s);
+    EXPECT_FALSE(r.from);
+    ASSERT_EQ(r.d.items().size(), 1u) << messages(r.d);
+    EXPECT_EQ(r.d.items()[0].code->code, "BUILD_INTERNAL");
+    EXPECT_EQ(r.d.items()[0].message.rfind("track stage: a step clip's start could not take binding times through "
+                                           "the scene's reads, which validation accepted: ",
+                                           0),
+              0u)
+        << messages(r.d);
+  }
   {  // time is fine: the loop evaluates it at each frame
     Scene s;
     const auto n = s.node();
