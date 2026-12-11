@@ -68,7 +68,8 @@ layer:   --threads N (workers; 0: one per core) --pool P (strip threads per work
          --output rgba8|nv12 --nv12-table --package-paint form=F every=K --no-contract
          --ring-mb M (Stream ring per worker; default 64) --mem-gb G (slot budget; default 8)
 prod:    --depth D (frames in flight; default 3) --pool P
-all:     --delivery none|copy|hash (default hash) --hashes FILE --wide W (wide tile width; default 64)
+all:     --delivery none|copy|hash (default hash) --hashes FILE --dump DIR (each frame's tight bytes, DIR/<frame>.raw)
+         --wide W (wide tile width; default 64)
          --pipeline-times (layer: time each kernel's pipeline creation, then exit)
          --reuse-stats (print each frame's geometry key stats: no device)
 )";
@@ -120,7 +121,7 @@ std::vector<std::string> split(const std::string& s, char sep = ',') {
 // ---------------------------------------------------------------------------------------------------------------------
 
 struct Args {
-    std::string path = "layer", pdl, package, frames, backend, sync = "derived", wait = "none", delivery = "hash", hashes;
+    std::string path = "layer", pdl, package, frames, backend, sync = "derived", wait = "none", delivery = "hash", hashes, dump;
     float scale = 1;
     uint32_t width = 0, height = 0;
     int repeat = 1, threads = 1, pool = 0, pack = 1, depth = 2, listsPerSubmit = 0, wide = 64;
@@ -204,6 +205,7 @@ Args parse(int argc, char** argv) {
         } else if (s == "--no-contract") a.opt.noContract = true;
         else if (s == "--delivery") a.delivery = next();
         else if (s == "--hashes") a.hashes = next();
+        else if (s == "--dump") a.dump = next();
         else if (s == "--wide") a.wide = std::stoi(next());
         else if (s == "--mem-gb") a.memGb = std::stod(next());
         else if (s == "--ring-mb") a.ringMb = std::stod(next());
@@ -416,8 +418,15 @@ struct Results {
 };
 
 // Delivers one frame's bytes: copy out (what a render job's consumer pays) or hash (identity).
-void deliver(const Args& a, const uint8_t* bytes, uint32_t rowBytes, uint32_t pitch, uint32_t rows, std::vector<uint8_t>& out,
-             std::string& hash) {
+void deliver(const Args& a, uint32_t frame, const uint8_t* bytes, uint32_t rowBytes, uint32_t pitch, uint32_t rows,
+             std::vector<uint8_t>& out, std::string& hash) {
+    if (!a.dump.empty()) {  // identity.py's first differing pixel: the frame's tight bytes
+        std::FILE* f = std::fopen((fs::path(a.dump) / (std::to_string(frame) + ".raw")).c_str(), "wb");
+        if (f) {
+            for (uint32_t y = 0; y < rows; ++y) std::fwrite(bytes + size_t(y) * pitch, 1, rowBytes, f);
+            std::fclose(f);
+        }
+    }
     if (a.delivery == "copy") {
         out.resize(size_t(rowBytes) * rows);
         if (pitch == rowBytes) std::memcpy(out.data(), bytes, out.size());
@@ -537,9 +546,9 @@ struct LayerRun {
             s.used(serial);
             std::string h;
             if (f2d.options().output == pgl::Output::Nv12)
-                deliver(a, s.bytes(), f2d.width(), f2d.width(), f2d.height() * 3 / 2, out, h);
+                deliver(a, order[j.index], s.bytes(), f2d.width(), f2d.width(), f2d.height() * 3 / 2, out, h);
             else
-                deliver(a, s.bytes(), f2d.width() * 4, s.pitch(), f2d.height(), out, h);
+                deliver(a, order[j.index], s.bytes(), f2d.width() * 4, s.pitch(), f2d.height(), out, h);
             if (!h.empty()) res.hashes[j.index] = h;
             w.giveSlot(si);
         }
@@ -834,7 +843,7 @@ void runProd(const Args& a, const Input& in, Results& res, std::string& deviceJs
         p.finish(slot);
         p.read(slot, rgba);
         std::string h;
-        deliver(a, rgba.data(), in.W * 4, in.W * 4, in.H, out, h);
+        deliver(a, res.order[i], rgba.data(), in.W * 4, in.W * 4, in.H, out, h);
         if (!h.empty()) res.hashes[i] = h;
         res.stages.delivery += threadCpuMs() - c0;
     };
@@ -893,7 +902,7 @@ void runRenderer(const Args& a, const Input& in, Results& res, std::string& devi
         res.stages.record += c2 - c1;
         render::frame::CpuFrame cf = fr.read(o);
         std::string h;
-        deliver(a, cf.rgba8.data(), in.W * 4, in.W * 4, in.H, out, h);
+        deliver(a, res.order[i], cf.rgba8.data(), in.W * 4, in.W * 4, in.H, out, h);
         if (!h.empty()) res.hashes[i] = h;
         res.stages.delivery += threadCpuMs() - c2;
         res.submissions += 2;
