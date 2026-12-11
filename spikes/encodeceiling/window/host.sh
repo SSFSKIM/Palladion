@@ -41,7 +41,7 @@ if [[ " $parts " == *" sw "* ]]; then
   sw() {  # label size clip frames codec args...
     local label=$1 size=$2 clip=$3 frames=$4; shift 4
     local t0 t1; t0=$(python3 -c 'import time;print(time.monotonic())')
-    "$FF" -v error -stream_loop ${SWLOOP:-0} -f rawvideo -pix_fmt yuv420p -s $size -r 60 -i "$RAW/$clip.yuv" -frames:v $frames "$@" -f null - 2>>"$R/sw.log"
+    "$FF" -v error -stream_loop ${SWLOOP:-0} -f rawvideo -pix_fmt yuv420p -s $size -r 60 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -i "$RAW/$clip.yuv" -frames:v $frames "$@" -f null - 2>>"$R/sw.log"
     local rc=$?; t1=$(python3 -c 'import time;print(time.monotonic())')
     python3 -c "import json,sys;f=$frames;w=$t1-$t0;print(json.dumps({'label':'$label','clip':'$clip','frames':f,'wall_s':round(w,3),'fps':round(f/w,2),'rc':$rc,'threads':$NCPU}))" | tee -a "$R/sw.jsonl"
   }

@@ -34,7 +34,7 @@ for clip in "$@"; do
       esac
       if [ ! -s "$f" ]; then
         t0=$(date +%s.%N)
-        nice "$FF" -v error -f rawvideo -pix_fmt yuv420p -s $size -r 60 -i "$src" -c:v $codec $rest $q "${extra[@]}" \
+        nice "$FF" -v error -f rawvideo -pix_fmt yuv420p -s $size -r 60 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -i "$src" -c:v $codec $rest $q "${extra[@]}" \
           -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv -y "$f"
         t1=$(date +%s.%N)
       else t0=0 t1=0; fi

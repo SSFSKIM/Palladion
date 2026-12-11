@@ -19,6 +19,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--ffmpeg", default=os.path.expanduser("~/.local/share/palladion-encodeceiling/linux-tools/bin/ffmpeg"))
     ap.add_argument("--threads", default="24")
+    ap.add_argument("--match", default="", help="only paths matching this regex")
     a = ap.parse_args()
     done = set()
     if os.path.exists(a.out):
@@ -29,7 +30,7 @@ def main():
                 continue
             path = os.path.join(root, f)
             rel = os.path.relpath(path, a.root)
-            if rel in done:
+            if rel in done or (a.match and not re.search(a.match, rel)):
                 continue
             m = CLIP.search(rel)
             if not m:
