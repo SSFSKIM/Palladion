@@ -12,6 +12,11 @@
 //   tier0n-g2-model kept FILE.pdl SCALE [--frames LIST|all]
 //       The kept-coverage form per frame: bytes by part, the frame from its records alone, and across consecutive
 //       frames the tiles whose coverage key holds and the check that the previous records give this frame there.
+//   tier0n-g2-model walk FILE.pdl SCALE [--frames LIST|all] [--wide 8,64]
+//       The composite's walk per in-frame pixel: G2's (every subgroup of 16 x 2 pixels walks its tile's entries from
+//       the cut; of those, the ones live for the subgroup: unedged, or edged with a chunk in its rows; the ones with
+//       work at the pixel: unedged, met or full) against production's strip buffer per wide-tile width (the commands
+//       of the pixel's wide tile; those whose columns hold it).
 //   tier0n-g2-model anchor DIR [--forms V0a,V0b,V1,V2]
 //       The deep-zoom band on Z-<form>.pdl frame 0 at scale 1 (the bar: V1 off = 0).
 #include <algorithm>
@@ -28,6 +33,7 @@
 
 #include "model.h"
 #include "palladion/perf/pdl.h"
+#include "palladion/render/tier0/strips.h"
 #include "tier0n/judge.h"
 
 namespace pdl = palladion::perf::pdl;
@@ -419,6 +425,123 @@ int cmd_judge(const Opts& o) {
   return mismatched ? 1 : 0;
 }
 
+int cmd_walk(const Opts& o) {
+  if (o.pos.size() != 2) throw std::runtime_error("walk FILE.pdl SCALE [--frames LIST|all] [--wide 8,64]");
+  const pdl::File f = pdl::read(o.pos[0]);
+  const std::string name = o.pos[0].substr(o.pos[0].find_last_of('/') + 1);
+  const float scale = std::stof(o.pos[1]);
+  std::vector<uint32_t> frames;
+  const std::string fs = get(o, "--frames", "0");
+  if (fs == "all")
+    for (uint32_t i = 0; i < f.frame_count; ++i) frames.push_back(i);
+  else
+    for (auto& t : split(fs)) frames.push_back(uint32_t(std::stoul(t)));
+  std::vector<int> wides;
+  for (auto& t : split(get(o, "--wide", "8,64"))) wides.push_back(std::stoi(t));
+  t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
+  g2::Model m(pool);
+  m.keep(true);
+  t0::StripBuilder sb(pool);
+  for (uint32_t fr : frames) {
+    const t0::DisplayList dl = pdl::frame(f, fr, scale);
+    g2::Output out;
+    m.render(dl, pdl::background(f), out, nullptr);
+    const int W = out.width, H = out.height, TX = (W + 15) / 16, TY = (H + 15) / 16;
+    // G2: sums over in-frame pixels
+    uint64_t px = 0, visit = 0, live = 0, work = 0, edged_visit = 0, idle_edged = 0, cx_px = 0, max_n = 0;
+    uint64_t tiles_n = 0, cx_tiles = 0, sgs_n = 0, cx_sgs = 0;  // tiles and 16 x 2 subgroups with entries; with a complex pixel
+    for (int ty = 0; ty < TY; ++ty)
+      for (int tx = 0; tx < TX; ++tx) {
+        const uint32_t t = uint32_t(ty * TX + tx), r = out.kc_off.at(t);
+        uint32_t n = 0, cxw[8] = {};
+        bool cxf = false;
+        if (r) {
+          n = out.kc[r] & 0xFFFFu;
+          cxf = (out.kc[r] >> 16) & 1u;
+          if (cxf)
+            for (int k = 0; k < 8; ++k) cxw[k] = out.kc[r + 1 + uint32_t(k)];
+        }
+        max_n = std::max<uint64_t>(max_n, n);
+        const uint32_t e0 = r + 1 + (cxf ? 8u : 0u);
+        bool any_cx = false;
+        for (int k = 0; k < 8; ++k) any_cx = any_cx || cxw[k] != 0;
+        if (n) ++tiles_n, cx_tiles += any_cx;
+        for (int sg = 0; sg < 8; ++sg) {
+          if (n) ++sgs_n, cx_sgs += cxw[sg] != 0;
+          for (int q = 0; q < 32; ++q) {
+            const int x = tx * 16 + (q & 15), y = ty * 16 + 2 * sg + (q >> 4);
+            if (x >= W || y >= H) continue;
+            ++px;
+            visit += n;
+            cx_px += (cxw[sg] >> q) & 1u;
+            uint32_t er = 0;
+            for (uint32_t j = 0; j < n; ++j) {
+              const bool ed = out.kc[e0 + j] >> 31;
+              if (!ed) {
+                ++live, ++work;
+                continue;
+              }
+              ++edged_visit;
+              const uint32_t ch = out.kc[e0 + n + 8 * er + uint32_t(sg)];
+              ++er;
+              if (!ch) {
+                ++idle_edged;
+                continue;
+              }
+              ++live;
+              const uint32_t r0 = out.kc[ch], r1 = out.kc[ch + 1];
+              const uint32_t met = (r0 >> 16) | (r1 & 0xFFFF0000u), full = (r0 & 0xFFFFu) | (r1 << 16);
+              if (((met | full) >> q) & 1u) ++work;
+              else ++idle_edged;
+            }
+          }
+        }
+      }
+    const double P = double(px);
+    std::printf("{\"key\":\"%s f%u s%s\",\"g2\":{\"pixels\":%llu,\"entries_walked\":%.2f,\"live_for_subgroup\":%.2f,"
+                "\"work\":%.2f,\"edged_walked\":%.2f,\"edged_no_work\":%.2f,\"complex_share\":%.4f,\"max_entries\":%llu,"
+                "\"tiles_with_entries\":%llu,\"of_them_complex\":%.4f,\"subgroups_with_entries\":%llu,\"of_them_complex_sg\":%.4f}",
+                name.c_str(), fr, o.pos[1].c_str(), (unsigned long long)px, visit / P, live / P, work / P,
+                edged_visit / P, idle_edged / P, cx_px / P, (unsigned long long)max_n, (unsigned long long)tiles_n,
+                double(cx_tiles) / double(std::max<uint64_t>(tiles_n, 1)), (unsigned long long)sgs_n,
+                double(cx_sgs) / double(std::max<uint64_t>(sgs_n, 1)));
+    for (int w : wides) {
+      t0::Config cfg;
+      cfg.wide_w = w;
+      t0::StripBuffer buf;
+      sb.build(dl, cfg, buf);
+      uint64_t cvisit = 0, capply = 0, ppx = 0, cmax = 0;
+      for (int wy = 0; wy < buf.tiles_y; ++wy)
+        for (int wx = 0; wx < buf.tiles_x; ++wx) {
+          const uint32_t* tw = &buf.tiles[size_t(wy * buf.tiles_x + wx) * t0::kTileWords];
+          const uint32_t c0 = tw[0], cn = tw[1];
+          cmax = std::max<uint64_t>(cmax, cn);
+          for (int col = 0; col < w; ++col) {
+            const int x = wx * w + col;
+            if (x >= W) continue;
+            uint64_t a = 0;
+            for (uint32_t c = 0; c < cn; ++c) {
+              const uint32_t w0 = buf.commands[2 * size_t(c0 + c)];
+              const int x0 = int((w0 >> 4) & 63u), x1 = int((w0 >> 10) & 63u);
+              a += x0 <= col && col <= x1;
+            }
+            for (int row = 0; row < t0::kTileRows; ++row) {
+              if (wy * t0::kTileRows + row >= H) continue;
+              ++ppx;
+              cvisit += cn;
+              capply += a;
+            }
+          }
+        }
+      std::printf(",\"prod_w%d\":{\"pixels\":%llu,\"commands_walked\":%.2f,\"commands_holding\":%.2f,\"max_commands\":%llu}",
+                  w, (unsigned long long)ppx, cvisit / double(ppx), capply / double(ppx), (unsigned long long)cmax);
+    }
+    std::printf("}\n");
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 int cmd_anchor(const Opts& o) {
   if (o.pos.size() != 1) throw std::runtime_error("anchor DIR [--forms LIST]");
   const std::string dir = o.pos[0];
@@ -449,6 +572,7 @@ int main(int argc, char** argv) {
     if (cmd == "kept") return cmd_kept(o);
     if (cmd == "judge") return cmd_judge(o);
     if (cmd == "anchor") return cmd_anchor(o);
+    if (cmd == "walk") return cmd_walk(o);
     throw std::runtime_error("unknown command " + cmd);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-g2-model: %s\n", e.what());

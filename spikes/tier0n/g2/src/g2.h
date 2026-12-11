@@ -72,6 +72,20 @@ class Gpu {
   // the composite-only entry reads it.
   void pin_reference(const GpuFrame& f);
   void clear_reference();
+  // The mixed row: kept coverage another executor wrote (the CPU's), in G2's stored form as the model writes it
+  // (model.h Output::kc and kc_off: kc[0] a pad word, offsets are indices into kc; per tile its record's offset, 0
+  // when the tile has no entries). `f` is set_frame() of the display list the records describe: the bank header
+  // takes its geometry key and draw count, which the composite-only entry checks against the frame it composites.
+  // Recorded into `e` (staged through f's slot, so the host writes only after that slot's previous frame completed,
+  // as set_frame() requires): the records go into the bank not pinned, which this pins for the composite-only entry
+  // alone (record() of a later frame uses no reference until pin_reference(); the uploaded index carries no coverage
+  // keys). Then record_compose(e, g) composites them with frame g's paints: g may be f itself, or a later frame
+  // with the same geometry (paint only); otherwise refused (E_STALE). A later record() that overflows re-lays the
+  // work buffer out and loses the upload (the composite-only entry then refuses or throws): upload again. Throws
+  // std::invalid_argument when kc_off is not f's tile count or a record does not parse; std::length_error when kc
+  // is beyond a bank (keep_mb / 2).
+  void upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
+                      const std::vector<uint32_t>& kc_off);
   // After the frame completed: its counts; true when it overflowed (regions grown: run it again).
   bool finish(const GpuFrame& f, GpuCounts& c);
   // The frame's output (capture), rows top to bottom: RGBA8 bytes and, with b_s, 4 halves a pixel.
