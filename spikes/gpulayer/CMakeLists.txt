@@ -42,7 +42,7 @@ endfunction()
 # The layer: the shared derivation and helpers, and both backends (Vulkan everywhere, Metal on macOS).
 set(_pgl_sources src/common/common.cpp src/common/sync.cpp src/common/stream_ring.cpp src/common/frame_slot.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
-  list(APPEND _pgl_sources src/metal/device_mtl.mm)
+  list(APPEND _pgl_sources src/metal/device_mtl.mm src/metal/list_mtl.mm)
 endif()
 add_library(pgl STATIC ${_pgl_sources})
 target_include_directories(pgl PUBLIC include PRIVATE src)
@@ -50,7 +50,7 @@ target_compile_options(pgl PRIVATE -Wall -Wextra "-fmacro-prefix-map=${CMAKE_SOU
 target_link_libraries(pgl PUBLIC Vulkan::Vulkan Threads::Threads)
 set_source_files_properties(src/vulkan/device_vk.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)
-  set_source_files_properties(src/metal/device_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  set_source_files_properties(src/metal/device_mtl.mm src/metal/list_mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(pgl PUBLIC "-framework Metal" "-framework Foundation")
 endif()
 

@@ -389,8 +389,10 @@ MtlDevice::~MtlDevice() {
     }
     collect();
     {
+        // Every submission has completed; what is left is pinned by a list never recycled (its recorder outlived the
+        // device, which is the caller's error): released all the same.
         std::lock_guard lock(garbageMutex);
-        for (Garbage& g : garbage)  // every submission has completed
+        for (Garbage& g : garbage)
             if (g.cpu) g.cpu();
         garbage.clear();
     }
@@ -441,10 +443,11 @@ void MtlDevice::track(id<MTLAllocation> a) {
     residencyDirty = true;
 }
 
-void MtlDevice::releaseLater(id<MTLAllocation> allocation, id object, std::function<void()> cpu) {
+void MtlDevice::releaseLater(id<MTLAllocation> allocation, id object, std::function<void()> cpu,
+                             const std::atomic<uint32_t>* pins) {
     {
         std::lock_guard lock(garbageMutex);
-        garbage.push_back({lastSerial.load(), allocation, object, std::move(cpu)});
+        garbage.push_back({lastSerial.load(), allocation, object, std::move(cpu), pins});
     }
     collect();
 }
@@ -455,10 +458,17 @@ void MtlDevice::collect() {
     std::vector<Garbage> ready;
     {
         std::lock_guard lock(garbageMutex);
-        while (!garbage.empty() && garbage.front().serial <= done) {
-            ready.push_back(std::move(garbage.front()));
-            garbage.pop_front();
+        size_t keep = 0;
+        for (size_t i = 0; i < garbage.size(); ++i) {
+            Garbage& g = garbage[i];
+            if (g.serial <= done && (!g.pins || g.pins->load(std::memory_order_acquire) == 0))
+                ready.push_back(std::move(g));
+            else if (keep != i)
+                garbage[keep++] = std::move(g);
+            else
+                ++keep;
         }
+        garbage.resize(keep);
     }
     if (ready.empty()) return;
     {
@@ -583,7 +593,9 @@ void MtlDevice::destroy(Arena* a) {
     releaseLater(b, b, [x] { delete x; });
 }
 void MtlDevice::destroy(Region* r) {
-    if (r) releaseLater(nil, nil, [r] { delete static_cast<RegionBase*>(r); });
+    if (!r) return;
+    auto* x = static_cast<RegionBase*>(r);
+    releaseLater(nil, nil, [x] { delete x; }, &x->sync.pins);
 }
 void MtlDevice::destroy(Texture* t) {
     if (!t) return;
@@ -593,7 +605,7 @@ void MtlDevice::destroy(Texture* t) {
         return;
     }
     id<MTLTexture> tex = x->tex;
-    releaseLater(tex, tex, [x] { delete x; });
+    releaseLater(tex, tex, [x] { delete x; }, &x->sync.pins);
 }
 void MtlDevice::destroy(Sampler* s) {
     if (!s) return;
@@ -821,7 +833,6 @@ SubmitSerial MtlDevice::submit(std::span<CommandList* const> lists) {
     const SubmitSerial serial = last + 1;
     const SubmitSerial done = std::min<SubmitSerial>(event.signaledValue, last);
     const bool publishing = !lists.empty() && publishPending.exchange(false);
-    constexpr Dep kFull{kUseAllStages, kAccAll & ~kAccHostRead, kUseAllStages, kAccAll & ~kAccHostRead};
     std::vector<id<MTL4CommandBuffer>> cmds;
     cmds.reserve(lists.size() * 2);
     id<MTL4CommandAllocator> joinAllocator = nil;
@@ -831,7 +842,7 @@ SubmitSerial MtlDevice::submit(std::span<CommandList* const> lists) {
     for (size_t i = 0; i < lists.size(); ++i) {
         auto* l = static_cast<MtlList*>(lists[i]);
         Dep d = l->sync.join(done);
-        if (i == 0 && publishing) d.merge(kFull);
+        if (i == 0 && publishing) d.merge(kFullDep);
         if (d.any()) {
             cmds.push_back(joinCommandBuffer(d, joinAllocator));
             ++joinsMade;

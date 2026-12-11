@@ -20,17 +20,15 @@ MtlRecorder::MtlRecorder(MtlDevice* d) : dev(d) {
         dev->errors.report("recorder: argument table: %s", err ? err.localizedDescription.UTF8String : "failed");
 }
 
-// A list may still be in flight: its command buffer, allocator, chunks and the table are released once the work
-// submitted so far completed (Device::destroy's rule), so destroying a recorder never blocks.
+// A list may still be in flight: it (its command buffer, allocator and pins), its chunks and the table are released
+// once the work submitted so far completed (Device::destroy's rule), so destroying a recorder never blocks.
 MtlRecorder::~MtlRecorder() {
     Pool pool;
     for (auto& l : lists) {
         l->abandon();
-        dev->releaseLater(nil, l->allocator);
-        dev->releaseLater(nil, l->cmd);
-        for (LegacyGroup* g : l->groups) delete g;  // the GPU reads the argument buffer in a chunk, not the group
-        l->groups.clear();
         giveChunks(l->chunks);
+        MtlList* list = l.release();
+        dev->releaseLater(nil, nil, [list] { delete list; });
     }
     lists.clear();
     for (Arena* a : allChunks) dev->destroy(a);
@@ -106,8 +104,8 @@ void MtlList::begin(const char* label) {
     serial.store(0, std::memory_order_relaxed);
     ce = nil;
     re = nil;
-    encStages = earlierStages = 0;
-    pendingQueue = {};
+    encStages = 0;
+    encoders = 0;
     boundCompute = nullptr;
     open = Open::None;
     chunkUsed = 0;
@@ -117,6 +115,7 @@ void MtlList::begin(const char* label) {
 }
 
 void MtlList::recycle() {
+    sync.release();  // the pins it took on Resident and SharedDerived resources
     rec->giveChunks(chunks);
     chunkUsed = 0;
     for (LegacyGroup* g : groups) delete g;
@@ -170,7 +169,7 @@ id<MTL4ComputeCommandEncoder> MtlList::computeEncoder() {
     ce = [cmd computeCommandEncoder];
     [ce setArgumentTable:rec->table];
     boundCompute = nullptr;
-    applyPendingQueue(ce, kComputeEncoderStages);
+    opened(ce, kComputeEncoderStages);
     return ce;
 }
 
@@ -179,55 +178,34 @@ void MtlList::closeEncoder() {
     if (re) [re endEncoding];
     ce = nil;
     re = nil;
-    earlierStages |= encStages;
     encStages = 0;
 }
 
-// The dependency `d` before the next command of `enc`: an intra-encoder barrier for the source stages this encoder has
-// run, a consumer queue barrier for those the list's earlier encoders ran (Metal says a queue barrier may sit
-// anywhere in an encoder: it holds back the encoder's later work at `before`). Work of earlier lists is ordered by the
-// join at submit, never here. Device visibility when the source wrote.
-void MtlList::barrier(id<MTL4CommandEncoder> enc, const Dep& d, MTLStages kind) {
-    if (!d.any()) return;
-    const MTLStages src = mtlStages(d.srcStages);
-    MTLStages dst = mtlStages(d.dstStages) & kind;
-    if (!dst) dst = kind;  // a consumer at stages this encoder lacks: hold all of it back
-    const MTL4VisibilityOptions vis = visibilityOf(d);
-    if (const MTLStages intra = src & encStages & kind) {
-        [enc barrierAfterEncoderStages:intra beforeEncoderStages:dst visibilityOptions:vis];
-        ++passBarriers;
-    }
-    if (const MTLStages queued = src & earlierStages) {
-        [enc barrierAfterQueueStages:queued beforeStages:dst visibilityOptions:vis];
-        ++passBarriers;
-    }
+// Every encoder after the list's first waits for everything before it on the queue, with device visibility (mtl.h:
+// the derivation's barriers are global over the list, Metal's intra-encoder barriers are not).
+void MtlList::opened(id<MTL4CommandEncoder> enc, MTLStages kind) {
+    if (encoders++ == 0) return;
+    [enc barrierAfterQueueStages:kEveryStage beforeStages:kind visibilityOptions:MTL4VisibilityOptionDevice];
+    ++passBarriers;
 }
 
-// A stamped barrier recorded while no compute encoder was open: a queue barrier at the start of the next encoder,
-// after every source stage of everything before it on the queue.
-void MtlList::applyPendingQueue(id<MTL4CommandEncoder> enc, MTLStages kind) {
-    if (!pendingQueue.any()) return;
-    MTLStages dst = mtlStages(pendingQueue.dstStages) & kind;
-    if (!dst) dst = kind;
-    [enc barrierAfterQueueStages:mtlStages(pendingQueue.srcStages) beforeStages:dst
-               visibilityOptions:visibilityOf(pendingQueue)];
+// The dependency `d` before the next command of `enc`: an intra-encoder barrier after the source stages this encoder
+// has run (earlier encoders of the list are complete: opened), before the consumer's stages. Work of earlier lists is
+// ordered by the join at submit, never here. Device visibility when the source wrote.
+void MtlList::barrier(id<MTL4CommandEncoder> enc, const Dep& d, MTLStages kind) {
+    if (!d.any()) return;
+    const MTLStages intra = mtlStages(d.srcStages) & encStages & kind;
+    if (!intra) return;
+    MTLStages dst = mtlStages(d.dstStages) & kind;
+    if (!dst) dst = kind;  // a consumer at stages this encoder lacks: hold all of it back
+    [enc barrierAfterEncoderStages:intra beforeEncoderStages:dst visibilityOptions:visibilityOf(d)];
     ++passBarriers;
-    pendingQueue = {};
 }
 
 Dep MtlList::derive(std::span<const Use> u) {
     mergeUses(u, recs, resourceOf);
     ++passes;
     return sync.pass(recs);
-}
-
-void MtlList::stampBarrier(const Dep& d) {
-    Pool pool;
-    if (!d.any()) return;
-    if (ce)
-        barrier(ce, d, kComputeEncoderStages);
-    else
-        pendingQueue.merge(d);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -283,17 +261,6 @@ ComputePass* MtlList::beginCompute(const PassDesc& d) {
     encStages |= MTLStageDispatch;
     fillAddresses(d, cp.addresses);
     names.add(d.label);
-    open = Open::Compute;
-    return &cp;
-}
-
-ComputePass* MtlList::beginComputeStamped(const char* label) {
-    Pool pool;
-    if (passOpen("beginComputeStamped")) return nullptr;
-    computeEncoder();
-    encStages |= MTLStageDispatch;
-    ++passes;
-    names.add(label);
     open = Open::Compute;
     return &cp;
 }
@@ -454,22 +421,6 @@ void MtlList::fill(Region* r, uint64_t offset, uint64_t size, uint32_t value) {
     names.add("fill");
 }
 
-void MtlList::copyStamped(Texture* src, Arena* dst, uint64_t dstOffset, uint32_t bytesPerRow) {
-    Pool pool;
-    if (passOpen("copyStamped")) return;
-    computeEncoder();
-    ++passes;
-    encodeCopy(static_cast<MtlTexture*>(src), static_cast<MtlArena*>(dst), dstOffset, bytesPerRow);
-}
-
-void MtlList::copyStamped(Arena* src, uint64_t srcOffset, Arena* dst, uint64_t dstOffset, uint64_t size) {
-    Pool pool;
-    if (passOpen("copyStamped") || !size) return;
-    computeEncoder();
-    ++passes;
-    encodeCopy(static_cast<MtlArena*>(src), srcOffset, static_cast<MtlArena*>(dst), dstOffset, size);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Render passes: an encoder each; vertices are pulled through pointers in the pushed block
 // ---------------------------------------------------------------------------------------------------------------------
@@ -532,8 +483,8 @@ RenderPass* MtlList::beginRender(const RenderPassDesc& d) {
         return nullptr;
     }
     if (dev->debugLayer && d.pass.label && *d.pass.label) re.label = str(d.pass.label);
-    applyPendingQueue(re, kRenderEncoderStages);
-    barrier(re, dep, kRenderEncoderStages);
+    opened(re, kRenderEncoderStages);
+    (void)dep;  // a render pass is its encoder's first pass: its dependencies are in earlier encoders (opened)
     [re setArgumentTable:rec->table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     encStages = kRenderEncoderStages;
     fillAddresses(d.pass, rp.addresses);
@@ -621,16 +572,14 @@ void MtlRenderPass::end() {
 NativePass* MtlList::beginNative(const PassDesc& d) {
     Pool pool;
     if (passOpen("beginNative")) return nullptr;
-    Dep dep = derive(d.uses);
+    const Dep dep = derive(d.uses);
     closeEncoder();
-    dep.merge(pendingQueue);
-    pendingQueue = {};
-    if (dep.any()) {
+    if (encoders++ > 0 || dep.any()) {
         // The pass makes its own encoders, so the barrier goes ahead of them: an encoder holding only a producer
-        // barrier, after the dependency's sources in everything before it, before every stage of later encoders.
+        // barrier, after every stage of everything before it (the list's earlier encoders included), before every
+        // stage of the encoders after it, with device visibility.
         id<MTL4ComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-        MTLStages after = mtlStages(dep.srcStages);
-        [enc barrierAfterStages:after ? after : kEveryStage beforeQueueStages:kEveryStage visibilityOptions:visibilityOf(dep)];
+        [enc barrierAfterStages:kEveryStage beforeQueueStages:kEveryStage visibilityOptions:MTL4VisibilityOptionDevice];
         [enc endEncoding];
         ++passBarriers;
     }
@@ -646,8 +595,7 @@ void MtlNativePass::end() {
         list->dev->errors.report("NativePass::end without an open native pass");
         return;
     }
-    list->open = MtlList::Open::None;
-    list->earlierStages |= kEveryStage;  // what the pass ran is its own: later dependencies wait on every stage
+    list->open = MtlList::Open::None;  // the next encoder waits for the pass's (opened)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -14,8 +14,11 @@
 //  * Recording: a list is one MTL4CommandBuffer with its own MTL4CommandAllocator, both pooled by the recorder and
 //    reused once the list's submission completed. Consecutive compute passes, copies and fills share one compute
 //    encoder (Metal 4 has no blit encoder); a render pass is an encoder of its own. A pass's dependency becomes an
-//    intra-encoder barrier for the stages the open encoder has run, and a consumer queue barrier for the stages earlier
-//    encoders of the list ran (a dependency can reach back past an encoder change: compute, render, compute).
+//    intra-encoder barrier for the stages the open encoder has run. The derivation takes a barrier as global (it covers
+//    every earlier write of its source stages in the list); an intra-encoder barrier covers only its own encoder, so
+//    every encoder after a list's first starts with a full queue barrier (after every stage, device visibility): all
+//    of the list's earlier encoders are then complete and visible, and a dependency never needs to reach past an
+//    encoder change. The 2D path records one compute encoder per list and never pays it (notes/metal.md: its cost).
 //  * Submission: one commit per submission. Ahead of a list whose join (ListSync::join) returns a dependency goes a
 //    small command buffer whose one compute encoder holds a producer barrier (barrierAfterStages:beforeQueueStages:):
 //    its first scope is everything encoded before it on the queue. The queue's MTLSharedEvent is signalled with the
@@ -77,6 +80,7 @@ MTLStages mtlStages(uint32_t stages);
 constexpr MTLStages kComputeEncoderStages = MTLStageDispatch | MTLStageBlit;
 constexpr MTLStages kRenderEncoderStages = MTLStageVertex | MTLStageFragment;
 constexpr MTLStages kEveryStage = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
+constexpr Dep kFullDep{kUseAllStages, kAccAll & ~kAccHostRead, kUseAllStages, kAccAll & ~kAccHostRead};
 inline MTL4VisibilityOptions visibilityOf(const Dep& d) {
     return (d.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
 }
@@ -167,7 +171,7 @@ struct LegacyGroup {
     uint64_t address = 0;
 };
 
-class MtlList final : public ListBase {
+class MtlList final : public CommandList {
 public:
     enum class State : uint8_t { Free, Recording, Ended, Submitted };
 
@@ -185,16 +189,10 @@ public:
     void handOff(Texture*) override;
     void takeBack(Texture*) override;
     void end() override;
-    // ListBase (template recording)
-    void stampBarrier(const Dep&) override;
-    ComputePass* beginComputeStamped(const char* label) override;
-    void copyStamped(Texture* src, Arena* dst, uint64_t dstOffset, uint32_t bytesPerRow) override;
-    void copyStamped(Arena* src, uint64_t srcOffset, Arena* dst, uint64_t dstOffset, uint64_t size) override;
-    void hostBarrier() override {}
 
     // Recorder side.
     void begin(const char* label);
-    void recycle();  // its submission completed: give back its push chunks and legacy groups
+    void recycle();  // its submission completed: give back its pins, push chunks and legacy groups
     void abandon();  // the recorder goes: end what is open
 
     // Pass side.
@@ -211,11 +209,11 @@ public:
     State state = State::Free;
     std::atomic<SubmitSerial> serial{0};  // set by the submitter; read by the recorder to recycle
 
-    // The open encoder (at most one), the Metal stages its commands run, and those of the list's earlier encoders.
+    // The open encoder (at most one), the Metal stages its commands run, and how many encoders the list has opened.
     id<MTL4ComputeCommandEncoder> ce;
     id<MTL4RenderCommandEncoder> re;
-    MTLStages encStages = 0, earlierStages = 0;
-    Dep pendingQueue;  // a stamped barrier with no compute encoder open: a queue barrier on the next encoder
+    MTLStages encStages = 0;
+    uint32_t encoders = 0;
     MtlComputePipeline* boundCompute = nullptr;  // the open compute encoder's pipeline
     enum class Open : uint8_t { None, Compute, Render, Native } open = Open::None;
 
@@ -238,9 +236,9 @@ public:
     id<MTL4ComputeCommandEncoder> computeEncoder();
     void closeEncoder();
     void barrier(id<MTL4CommandEncoder> enc, const Dep& d, MTLStages kind);
-    void applyPendingQueue(id<MTL4CommandEncoder> enc, MTLStages kind);
+    void opened(id<MTL4CommandEncoder> enc, MTLStages kind);  // an encoder after the list's first: the full barrier
     Dep derive(std::span<const Use> uses);
-    // The copy and fill bodies shared by the derived and stamped forms (the encoder is open, the barrier recorded).
+    // The copy bodies (the encoder is open, the barrier recorded).
     void encodeCopy(MtlArena* src, uint64_t srcOffset, MtlArena* dst, uint64_t dstOffset, uint64_t size);
     void encodeCopy(MtlTexture* src, MtlArena* dst, uint64_t dstOffset, uint32_t bytesPerRow);
 };
@@ -342,9 +340,10 @@ public:
     // Shared with list_mtl.mm.
     id<MTLLibrary> library(std::string_view msl, const char* label);
     MtlComputePipeline* makeComputePipeline(const ShaderCode&, const char* label);
-    // Releases `object` (and takes `allocation` out of the residency set) once the work submitted so far completed;
-    // `cpu` runs then too.
-    void releaseLater(id<MTLAllocation> allocation, id object, std::function<void()> cpu = {});
+    // Releases `object` (and takes `allocation` out of the residency set) once the work submitted so far completed and
+    // `pins` (a Region's or Texture's: lists that declared it and are recorded or in flight) is zero; `cpu` runs then.
+    void releaseLater(id<MTLAllocation> allocation, id object, std::function<void()> cpu = {},
+                      const std::atomic<uint32_t>* pins = nullptr);
     void collect();
     void track(id<MTLAllocation> a);
     bool oracle() const { return sync == SyncMode::Oracle; }
@@ -392,8 +391,9 @@ private:
         id<MTLAllocation> allocation;
         id object;
         std::function<void()> cpu;
+        const std::atomic<uint32_t>* pins;
     };
-    std::deque<Garbage> garbage;
+    std::vector<Garbage> garbage;
 
     std::mutex libraryMutex;
     std::unordered_map<std::string, id<MTLLibrary>> libraries;
