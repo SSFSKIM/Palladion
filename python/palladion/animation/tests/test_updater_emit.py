@@ -650,6 +650,26 @@ REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, ste
             r"test_updater_emit\.py:\d+\.$")
 
 
+FOLLOWED = (r"^the updater move steps <Dot key='d'>'s translation, whose authored value follows an expression "
+            r"\(.*\): a step clip carries the value from frame to frame, so the expression would be read once, at the "
+            r"clip's start, and dropped after it\. Set <Dot key='d'>'s translation to a value at "
+            r"test_updater_emit\.py:\d+, not an expression, before the updater move is attached\.$")
+
+
+def test_an_updater_stepping_a_followed_property_is_refused_and_the_remedy_builds(emitting):
+    t = ValueTracker(1.0)
+    d = dot("d")
+    d.move_to((t.value, 1.0, 0.0))
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused, match=FOLLOWED):
+        scene(t, d, timeline=Sequential(Wait(0.5))).to_wire()
+    t = ValueTracker(1.0)
+    d = dot("d")
+    d.move_to((1.0, 1.0, 0.0))
+    d.add_updater(mover())
+    scene(t, d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
 def test_an_updater_on_a_replaced_source_across_its_play_is_refused_and_the_remedy_builds(suspending):
     d, sq = dot("d"), Square(0.5)
     d.add_updater(mover())

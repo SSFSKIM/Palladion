@@ -121,12 +121,12 @@ raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node an
 what span, for classing them (`suspenders`); the spans over which Manim's suspension
 holds an object, clustered as the freeze clusters, which a step clip is split around
 (`suspension_spans`); the nodes a suspending item animates (`suspended`, which this base
-already answers); the live rule that
-drops an animation's own change of a property an updater writes through its argument
-(`live`); the compile leaving alone a property it would hold under a suspension where a
-step clip runs through it (`follows`, V3's `Compiler.stepped`). An animation beside an
-updater on another object that writes what the updater writes waits for the compile too
-(`beside`). The compile's two hooks are V3's too: until they land, nothing calls `plan`
+already answers); the live rule that drops an animation's own change of a property an
+updater writes through its argument (`live`). An animation beside an updater on another
+object that writes what the updater writes waits for the compile too (`beside`). The
+compile's leaving a stepped property to its clip under a suspension is V3's
+`Compiler.stepped`, needed by no build here: a step of a property whose authored value
+follows an expression is refused. The compile's two hooks are V3's too: until they land, nothing calls `plan`
 and `emit`.
 """
 
@@ -159,7 +159,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside", "follows")}
+           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside")}
 
 
 class UpdaterRefused(ValueError):
@@ -214,21 +214,27 @@ def suspended(compiler, item) -> list:
                                "Compiler.suspended (AD7)")
 
 
-def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
+def _declare_stepped(compiler, node, prop) -> None:
     """Tells the compile that `node`'s `prop` is stepped, so that its freeze leaves it to the
-    step clip (V3's `Compiler.stepped`, asked before the freeze plans). Without that read, a
-    followed property that a suspension in `across` holds while the clip runs through it
-    would be held and stepped at once."""
+    step clip (V3's `Compiler.stepped`, asked before the freeze plans). Without that read
+    nothing is lost here: a followed property, the one the freeze would hold, is refused
+    before it is stepped (`_refuse_followed`)."""
     read = getattr(compiler, "stepped", None)
     if read is not None:
         read(node, prop)
-        return
-    if across and _follows(node, prop):
-        it = across[0]
-        raise WAITING["follows"](
-            f"{_node_name(node)}'s {prop} follows an expression and {upd} steps it while {_play(it)} at "
-            f"{_where(it.site)} suspends it: the compile's hold of a followed property under a suspension (AD7) "
-            "overlaps the step clip; leaving a stepped property alone there waits for V3's Compiler.stepped")
+
+
+def _refuse_followed(w: Write, upd: str, site) -> None:
+    """A step clip on a property whose authored value follows an expression: the clip
+    carries the value from frame to frame, from the one in force at its start."""
+    v = w.node.stored(w.prop)
+    expr = next(c for c in (v if isinstance(v, (tuple, list)) else (v,)) if isinstance(c, Expr))
+    h = w.handle if w.handle is not None else _node_name(w.node)
+    raise UpdaterRefused(
+        f"{upd} steps {h!r}'s {w.prop}, whose authored value follows an expression ({expr._shown()}): a step clip "
+        "carries the value from frame to frame, so the expression would be read once, at the clip's start, and "
+        f"dropped after it. Set {h!r}'s {w.prop} to a value at {_where(site)}, not an expression, before {upd} is "
+        "attached.")
 
 
 def _declare_live(compiler, item, node, prop) -> None:
@@ -1702,7 +1708,10 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             elif ours:
                 held.append((it, iv))
         splits = list(frozen) + held
-        _declare_stepped(compiler, w.node, w.prop, [it for it, _ in through], _who(w, fns))
+        if _follows(w.node, w.prop):
+            fn = w.origin if w.origin is not None else fns[0]
+            _refuse_followed(w, _updater_name(fn), next((e[2] for e in entries if e[1] is fn), entries[0][2]))
+        _declare_stepped(compiler, w.node, w.prop)
         if not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
