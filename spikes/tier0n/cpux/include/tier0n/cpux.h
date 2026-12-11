@@ -89,7 +89,8 @@ class Executor {
   void emit(Kept& k);
   // The floating-point mode on every pool thread: bit 0 set when any thread flushes denormal results to zero (x86
   // MXCSR.FZ, arm64 FPCR.FZ), bit 1 when any treats denormal inputs as zero (MXCSR.DAZ). 0: IEEE, as the model's.
-  int fp_mode();
+  // `threads_read`: how many of the pool's threads took part (threads inherit the mode of the one that made them).
+  int fp_mode(int* threads_read = nullptr);
   // wall ms of the last render's phases: geometry, lists, coverage, composite
   const std::map<std::string, double>& stage_ms() const;
   const Counts& counts() const;

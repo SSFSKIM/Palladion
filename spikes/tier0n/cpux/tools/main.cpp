@@ -570,9 +570,11 @@ int main(int argc, char** argv) {
   try {
     if (argc >= 2 && std::string(argv[1]) == "fpmode" && argc == 2) {
       cpux::Executor ex(0);
-      const int m = ex.fp_mode();
-      std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"ftz\": %d, \"daz\": %d}\n", ex.threads(), m & 1,
-                  (m >> 1) & 1);
+      int nr = 0;
+      const int m = ex.fp_mode(&nr);
+      std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"threads_read\": %d, \"ftz\": %d, \"daz\": %d}\n",
+                  ex.threads(), nr, m & 1, (m >> 1) & 1);
+      std::fflush(stdout);
       return m ? 1 : 0;
     }
     if (argc >= 3) {
@@ -585,9 +587,11 @@ int main(int argc, char** argv) {
       if (cmd == "fade") return cmd_fade(o);
       if (cmd == "fpmode") {  // the executor's floating-point mode on every pool thread (0: IEEE, no FTZ or DAZ)
         cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
-        const int m = ex.fp_mode();
-        std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"ftz\": %d, \"daz\": %d}\n", ex.threads(),
-                    m & 1, (m >> 1) & 1);
+        int nr = 0;
+        const int m = ex.fp_mode(&nr);
+        std::printf("{\"ws\": \"cpux\", \"tool\": \"fpmode\", \"threads\": %d, \"threads_read\": %d, \"ftz\": %d, \"daz\": %d}\n",
+                    ex.threads(), nr, m & 1, (m >> 1) & 1);
+        std::fflush(stdout);
         return m ? 1 : 0;
       }
     }

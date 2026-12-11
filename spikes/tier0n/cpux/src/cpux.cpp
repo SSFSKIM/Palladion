@@ -11,6 +11,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <atomic>
+#include <thread>
 
 #include "flat.h"
 #include "palladion/curve/flatten.h"
@@ -1413,9 +1414,14 @@ void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->ca
 std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
 void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
 void Executor::emit(Kept& k) { impl_->emit(k); }
-int Executor::fp_mode() {
+int Executor::fp_mode(int* threads_read) {
   std::atomic<int> m{0};
-  impl_->pool.run(impl_->pool.size() * 4, [&](int, int) {
+  std::vector<std::atomic<int>> seen(size_t(impl_->pool.size()));
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));  // the workers started
+  impl_->pool.run(impl_->pool.size() * 16, [&](int, int tid) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);  // every thread takes some
+    while (std::chrono::steady_clock::now() < until) {
+    }
     int b = 0;
 #if defined(__x86_64__)
     const unsigned csr = __builtin_ia32_stmxcsr();
@@ -1426,7 +1432,12 @@ int Executor::fp_mode() {
     b = int((fpcr >> 24) & 1);
 #endif
     m |= b;
+    seen[size_t(tid)] = 1;
   });
+  if (threads_read) {
+    *threads_read = 0;
+    for (auto& s : seen) *threads_read += s.load();
+  }
   return m.load();
 }
 const std::map<std::string, double>& Executor::stage_ms() const { return impl_->stage; }

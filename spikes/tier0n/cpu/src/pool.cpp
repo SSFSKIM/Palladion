@@ -69,12 +69,15 @@ void SpinPool::loop(int id) {
     int spins = 0;
     uint32_t g;
     while ((g = gen_.load(std::memory_order_acquire)) == seen) {
+      // a worker that first runs after the destructor's last generation would wait for one that never comes:
+      // stop_ is stored before that generation, so a worker that reads it here, or before sleeping, leaves
+      if (stop_.load()) return;
       if (spins < 2048) relax();
       else std::this_thread::yield();
       if ((++spins & 255) == 0) {
         if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(spin_us_)) {
           sleepers_.fetch_add(1);
-          if (gen_.load() == seen) gen_.wait(seen);
+          if (gen_.load() == seen && !stop_.load()) gen_.wait(seen);
           sleepers_.fetch_sub(1);
           t0 = std::chrono::steady_clock::now();
           spins = 0;
