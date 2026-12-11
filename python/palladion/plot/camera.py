@@ -38,7 +38,10 @@ form. `clear_updaters`: a camera that follows a value follows it for the whole s
 **A frame updater** (`frame.add_updater(fn)`, `fn` without `dt`) is read once, at its line:
 what it sets is recorded. A centre is the frame's (a camera that follows the value, from the
 scene's start, where the centre is an expression of one: the pinned Manim's starts following
-at the updater's line); a size that follows a value is refused, its remedy an animation of the
+at the updater's line). `m.move_to(dot)` records the dot's live centre, so the camera follows
+the dot; `m.move_to(dot.get_center())` records the number `get_center()` returns at the line,
+so the camera stays where the dot was (Manim's calls it every frame and follows): write
+`m.move_to(dot)` or `dot.live.get_center()`. A size that follows a value is refused, its remedy an animation of the
 frame over the span in which the value changes. `scene.add(frame)` and `scene.remove(frame)`
 do nothing: Manim's frame draws nothing (`MovingCamera.default_frame_stroke_width` is 0).
 
@@ -350,7 +353,11 @@ class _Recorder:
         if aligned_edge is not None or coor_mask is not None:
             raise NotImplementedError("camera.frame.move_to centres the frame on the point: drop aligned_edge and "
                                       "coor_mask")
-        self._center = _center_of(point_or_mobject)
+        from palladion.mobject.handle import Mobject
+
+        # a mobject: its centre at each instant, as Manim's updater reads it every frame
+        target = point_or_mobject.live.get_center() if isinstance(point_or_mobject, Mobject) else point_or_mobject
+        self._center = _center_of(target)
         return self
 
     def shift(self, *vectors) -> _Recorder:

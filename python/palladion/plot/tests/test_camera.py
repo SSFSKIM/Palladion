@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import struct
 
+import numpy as np
 import pytest
 
 from palladion import mobject as M
@@ -293,6 +294,34 @@ def test_a_centre_that_follows_a_value_is_a_following_camera() -> None:
                                x.animate(run_time=2).set_value(3.0)])
     assert V._followed(V.view_group(s))
     s.to_wire()
+
+
+# Pinned Manim (0.20.1, `MovingCameraScene`, 10 fps): `frame.add_updater(lambda m: m.move_to(dot))`
+# and the frame added, a 0.2 square centred at (1.9, -0.1) shifted 2 right over 1 s (linear),
+# then a 0.3 s wait (`~/.local/share/palladion-c3/v7/m3/work/manim/follow/follow_dot.py`): the
+# frame's centre at each frame the camera captured, the dot's own, height 8 throughout.
+MANIM_FOLLOWS_DOT = [(1.9 + 0.2 * k, -0.1) for k in range(11)]
+
+
+def test_an_updater_moving_the_frame_to_a_mobject_follows_it_as_manims_does(pld_ir_build) -> None:
+    """`m.move_to(dot)` in a frame updater is the dot's live centre: the camera follows the dot
+    at every frame, as the pinned Manim's does (its updater runs after each frame's animation)."""
+    s = TL.Scene(fps=10)
+    s.add(square())  # (0, 0)..(1, 1), still
+    dot = square(0.2, at=(1.8, -0.2), key="dot")
+    s.add(dot)
+    s.camera.frame.add_updater(lambda m: m.move_to(dot))
+    s.timeline = TL.Sequential(dot.animate(run_time=1, rate_func=R.linear).shift(2 * C.RIGHT), TL.Wait(0.3))
+    assert pld_ir_build(s).returncode == 0
+    for k in range(14):
+        cx, cy = MANIM_FOLLOWS_DOT[min(k, 10)]
+        snap = pld_ir_build.snapshot_json(k)
+        draws = [d for step in snap["overlay"]["steps"] for d in step["draws"]]
+        moved = [tuple(struct.unpack(">f", bytes.fromhex(d["transform"]["m"][i].split(":")[1]))[0] for i in (4, 5))
+                 for d in draws]
+        # the still square is drawn at -centre, the dot (its shift 0.2 k) at its start's -1.9
+        want = sorted([(-cx, -cy), (0.2 * min(k, 10) - cx, -cy)])
+        np.testing.assert_allclose(sorted(moved), want, atol=1e-5, err_msg=f"frame {k}")
 
 
 def test_an_updater_with_dt_is_manims_per_frame_python() -> None:
