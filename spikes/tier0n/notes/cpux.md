@@ -192,6 +192,26 @@ are +0-5% at 1080p and -10-16% at 4K. The CPU path's composite captured too (t_c
 runs the check passes on capturing instances and the rate passes and calibration on instances without capture; the
 retake with that waits for the L4.
 
+The mini (results/tier0n-cpux-mixed-mini-g10-2029Z, binary 9e6c6a800 built in the hold, Metal, the CPU frames
+composited by the split form; M2 Pro, 6 + 4 cores; untimed, load 5-11, other processes 1-3 cores). Every frame
+checked equals the model (552). fps, in-place uploads (copies within 0-15% below):
+
+| workload | layout | G2 alone (t_g2) | CPU path | mixed | ceiling | round one: C0+ and `cs8b` |
+|---|---|---|---|---|---|---|
+| W-illus-flat 1080p | 1 x 9 / 3 x 3 | 17.1 (58 ms) | 58.0 / 62.0 | 31.0 / 32.0 | 72 / 75 | 63 (15.8 and 4.1 ms) |
+| W-illus-flat 4K | 1 x 9 / 3 x 3 | 8.8 (113 ms) | 34.2 / 37.4 | 16.1 / 16.6 | 41 / 44 | 37 (26.7 and 10.5 ms) |
+| S-60k 1080p | 1 x 9 / 3 x 3 | 6.3 (159 ms) | 33.1 / 33.6 | 11.6 / 12.1 | 38 / 39 | 46 (21.9 and 2.4 ms) |
+| S-60k 4K | 1 x 9 / 3 x 3 | 3.2 (311 ms) | 21.5 / 22.1 | 6.0 / 6.2 | 24 / 25 | 28 (35.6 ms CPU) |
+
+Round one's Mac path is C0+'s strips on 10 threads (the timed mini row of 2018Z) resolved by `cs8b` (the findings
+ledger's timed mini figure, wide-tile width 64), overlapped: a frame every max(CPU, GPU) ms.
+- **Mixed does not pay on the mini; it halves the CPU path.** G2 in full is 3.4-14x slower than the CPU path there,
+  and on one queue a CPU frame's composite (3.6-10 ms) waits behind every G2 frame in flight: the device thread is
+  busy 2-6% of the wall, waiting the rest. The ceiling assumes the composite could slip into the GPU's gaps; one
+  queue in order gives it none.
+- **The Mac's candidate is the CPU path alone** (the executor, then G2's split composite): equal to round one on
+  W-illus-flat (-2% / +1%), 22-27% below it on S-60k, the executor's ARM cost on that workload.
+
 ## Checks (all untimed)
 
 At 2^-10 (a276a1cae, G2's model of 776cc5e76; palladion-cpu, load 28-37, 1080p and 4K): `check` 0 mismatches on
