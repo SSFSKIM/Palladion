@@ -1,5 +1,6 @@
 // lattice_lines.h: the ladder, which lines exist, the read path and the draws (C3 V7, M3).
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/eval/frame_of.h"
 
 #include <gtest/gtest.h>
 
@@ -11,6 +12,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -3162,8 +3164,10 @@ double coverage(const std::vector<float>& rgba, int w, int h, bool row, int fixe
 }
 
 // Diag: a filled outline's edge at 45 degrees, read on a row; Disc: a filled and stroked circle's leftmost
-// point, read on the row through it.
-enum class Shape { H, V, Slope, Left, Bottom, Diag, Disc };
+// point, read on the row through it. BorderLine: a stroked line at (1, 2) crossing the view's edge;
+// BorderFill: a filled triangle whose edge along (1, 2) crosses it; each read on the frame's top or
+// bottom row of pixels (Probe::side).
+enum class Shape { H, V, Slope, Left, Bottom, Diag, Disc, BorderLine, BorderFill };
 
 struct Probe {
   std::string name;
@@ -3175,6 +3179,7 @@ struct Probe {
   std::array<double, 2> t{0, 0};      // the node's declared translation
   std::array<double, 4> line{};       // declared local points the feature passes through (a line's two; an edge's corner)
   double scale = 1;                   // the node's declared scale (the label's control: authored large)
+  int side = 0;                       // a border probe's row: +1 the frame's top row of pixels, -1 its bottom
 };
 
 Probe named(std::string name, Shape shape) {
@@ -3200,8 +3205,11 @@ struct Rigged {
 /// instead of the box, its lower-left edge's midpoint (0.1625, 0.1125) at F: an edge no axis carries.
 /// `disc`: the disc alone (C1, 2026-12-10): a Path2D resource, the circle of radius 0.25 about its own
 /// origin as four cubics (Manim's kappa), filled and stroked, translated so its leftmost point is at F.
+/// `border`: the border case alone (C3, 2026-12-10): a stroked line along (1, 2) through F, and a
+/// filled triangle whose edge along (1, 2) passes through F, both Path2D resources in absolute points
+/// (the far form), each reaching 20 frame units past F both ways, so both cross the view's edge.
 Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1, bool diamond = false,
-           bool disc = false) {
+           bool disc = false, bool border = false) {
   Rigged r;
   r.z = z;
   r.grid_on = !label_only;
@@ -3224,8 +3232,10 @@ Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1
   Builder& b = s.b;
   const E t = b.param(0);
   auto add = [&](Probe p) {
-    if (disc ? p.shape == Shape::Disc
-             : !label_only || p.shape == Shape::Left || p.shape == Shape::Bottom || p.shape == Shape::Diag)
+    const bool at_border = p.shape == Shape::BorderLine || p.shape == Shape::BorderFill;
+    if (border ? at_border
+        : disc ? p.shape == Shape::Disc
+               : !at_border && (!label_only || p.shape == Shape::Left || p.shape == Shape::Bottom || p.shape == Shape::Diag))
       r.probes.push_back(std::move(p));
   };
   if (disc) {
@@ -3244,6 +3254,33 @@ Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1
     p.pts = pts;
     p.line = {-rr, 0, 0, 0};
     add(p);
+  }
+  if (border) {
+    const double h = 20 / z;
+    const std::vector<double> ln{F0 - h * ux, F1 - h * uy, F0 + h * ux, F1 + h * uy};
+    const std::uint32_t line = s.path(r.view, path_data({V::MoveTo, V::LineTo}, ln));
+    stroke(line);
+    const std::vector<double> tri{ln[0], ln[1], ln[2], ln[3], ln[2] + 2 * h, ln[3]};
+    const std::uint32_t fill = s.path(r.view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, tri));
+    s.base(fill, P::FillColor, constant({1, 1, 0}));
+    s.base(fill, P::FillOpacity, constant({1}));
+    s.base(fill, P::StrokeWidth, constant({0}));
+    for (int side : {1, -1}) {
+      Probe p = named(std::string("border line ") + (side > 0 ? "top" : "bottom"), Shape::BorderLine);
+      p.node = line;
+      p.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)};
+      p.pts = ln;
+      p.line = {ln[0], ln[1], ln[2], ln[3]};
+      p.side = side;
+      add(p);
+      Probe q = named(std::string("border fill ") + (side > 0 ? "top" : "bottom"), Shape::BorderFill);
+      q.node = fill;
+      q.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::Close)};
+      q.pts = tri;
+      q.line = {ln[0], ln[1], ln[2], ln[3]};
+      q.side = side;
+      add(q);
+    }
   }
   if (!label_only) {  // the plots
     Probe h = named("plot h", Shape::H);
@@ -3389,13 +3426,13 @@ std::vector<Seg> drawn(const std::vector<std::uint8_t>& bytes, std::uint32_t ent
 }
 
 Job run_job(double z, int d, std::int64_t every, bool label_only = false, double label_scale = 1, bool diamond = false,
-            bool disc = false) {
+            bool disc = false, bool border = false) {
   Job j;
   j.z = z;
   j.d = d;
   j.scale = label_scale;
   const double mag = std::pow(10.0, d) / z;
-  Rigged r = rig(z, mag, label_only || disc, label_scale, diamond, disc);
+  Rigged r = rig(z, mag, label_only || disc || border, label_scale, diamond, disc, border);
   for (const Probe& p : r.probes) j.names.push_back(p.name);
   if (r.grid_on) {
     j.names.push_back("grid h (anchor)");
@@ -3458,10 +3495,12 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
       tl.zc_lo = std::min(tl.zc_lo, zc);
       tl.zc_hi = std::max(tl.zc_hi, zc);
       const Aff w = of_world(sc.nodes[p.node].world);
-      const Line ln = line_for(p.shape, p.scale);
-      const bool diag = p.shape == Shape::Diag, round = p.shape == Shape::Disc,
+      // a border probe: the frame's top (bottom) row of pixels at 1080p, its centre's frame position
+      const Line ln = p.side ? Line{true, p.side * (LD(kH) / 2 - LD(1.5)) / 135} : line_for(p.shape, p.scale);
+      const LD near = Ff[0] + (ln.at - Ff[1]) / 2;  // where a feature along (1, 2) through F meets that row
+      const bool diag = p.shape == Shape::Diag || p.shape == Shape::BorderFill, round = p.shape == Shape::Disc,
                  edge = p.shape == Shape::Left || p.shape == Shape::Bottom || diag || round;
-      const LD factor = p.shape == Shape::Slope ? kSin : diag ? kSin45 : 1;
+      const LD factor = p.shape == Shape::Slope || p.side ? kSin : diag ? kSin45 : 1;
       // The twin: float64's placement.
       std::vector<Seg> twin;
       std::vector<std::array<LD, 2>> twin_corners;
@@ -3531,7 +3570,7 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
           tp.push_back(float(poly[k][1]));
         }
         if (!poly.empty()) tv.push_back(std::uint8_t(V::Close));
-        p64 = crossing(twin, true, ln.at, Ff[0]);
+        p64 = crossing(twin, true, ln.at, p.side ? near : Ff[0]);
       } else if (edge) {
         LD x0 = 1e300L, x1 = -1e300L, y0 = 1e300L, y1 = -1e300L;
         for (const auto& q : twin_corners) x0 = std::min(x0, q[0]), x1 = std::max(x1, q[0]), y0 = std::min(y0, q[1]), y1 = std::max(y1, q[1]);
@@ -3543,7 +3582,7 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
           tp = {float(bx0), float(by0), float(bx1), float(by0), float(bx1), float(by1), float(bx0), float(by1)};
         }
       } else {
-        p64 = crossing(twin, ln.row, ln.at, ln.row ? Ff[0] : Ff[1]);
+        p64 = crossing(twin, ln.row, ln.at, p.side ? near : ln.row ? Ff[0] : Ff[1]);
         for (const Seg& sg : twin)
           if (const auto c = cut(sg)) {
             tv.push_back(std::uint8_t(V::MoveTo));
@@ -3608,13 +3647,16 @@ Job run_job(double z, int d, std::int64_t every, bool label_only = false, double
           continue;
         }
         // the measuring row or column at this resolution: the same frame position
-        const int fixed = ln.row ? int(std::floor(LD(H) / 2 - s * ln.at)) : int(std::floor(LD(W) / 2 + s * ln.at));
+        const int fixed = p.side ? (p.side > 0 ? 1 : H - 2)
+                          : ln.row ? int(std::floor(LD(H) / 2 - s * ln.at)) : int(std::floor(LD(W) / 2 + s * ln.at));
         const double at = double(ln.row ? LD(W) / 2 + s * *p64 : LD(H) / 2 - s * *p64);
         double e;
         if (edge) {
-          const double box = (diag ? 0.125 : 0.25) * z * p.scale * double(s), half = std::min(40.0 * W / 1920, 0.45 * box);
+          const double box = (diag ? 0.125 : 0.25) * z * p.scale * double(s),
+                       half = p.side ? 40.0 * W / 1920 : std::min(40.0 * W / 1920, 0.45 * box);
           const int lo = int(std::floor(at - half)), hi = int(std::floor(at + half));
-          e = std::fabs(coverage(a, W, H, ln.row, fixed, lo, hi) - coverage(t2, W, H, ln.row, fixed, lo, hi));
+          e = std::fabs(coverage(a, W, H, ln.row, fixed, lo, hi) - coverage(t2, W, H, ln.row, fixed, lo, hi)) *
+              (p.side ? double(kSin) : 1);  // the border fill: across its edge
           if (coverage(a, W, H, ln.row, fixed, lo, hi) <= 0) e = NAN;
         } else {
           const double half = 200.0 * W / 1920;
@@ -3863,6 +3905,131 @@ TEST(K5dPhaseA, DiamondLabelByMagnification) {
         }
         std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
       }
+    }
+  }
+}
+
+/// The border case (C3, 2026-12-10): a stroked sloped line and a filled shape crossing the view's
+/// edge, each read on the frame's top and bottom rows of pixels against its float64 twin; the
+/// population of the phase A run (zooms 1, 1e3, 1e6; decades 0..13).
+TEST(K5dPhaseA, BorderByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  const std::array<double, 3> zooms{1, 1e3, 1e6};
+  std::vector<std::pair<double, int>> jobs;
+  for (double z : zooms)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(z, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    return run_job(jobs[k].first, jobs[k].second, every, false, 1, false, false, true);
+  });
+  std::printf("K5d border population: zooms 1, 1e3, 1e6 x %d decades, every %lldth of 1000 instants; %.0f s\n", kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < outs.front().names.size(); ++p) {
+    std::printf("K5d %s, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names[p].c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t zi = 0; zi < zooms.size(); ++zi) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[zi * kDecades + std::size_t(d)];
+          if (!j.why.empty() && p == 0 && metric == 0)
+            std::printf("K5d z %g d %d: %zu refused: %s\n", j.z, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          if (metric == 0 && (t.no_twin || t.no_outline || !t.thrown.empty()))
+            std::printf("K5d   %s z %g d %d: no twin %zu, no outline %zu%s%s\n", j.names[p].c_str(), j.z, d, t.no_twin,
+                        t.no_outline, t.thrown.empty() ? "" : "; mirror refused: ", t.thrown.c_str());
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s z %-6g%s | worst %.3g\n", label, zooms[zi], line.c_str(), worst);
+      }
+    }
+  }
+}
+
+/// The census for the switch's byte side (C3, 2026-12-10): over every frame of each built example
+/// package (K5D_PACKAGES: a directory of <example>/scene.pldn), each overlay draw's magnitude
+/// m = |A|inf * max|p|inf + |t|inf on its snapshot transform (path-local -> frame units) and its points
+/// (inline, or the resource's PathData), the worst per entity and per example.
+TEST(K5dPhaseA, ExampleMagnitudes) {
+  const char* dir = std::getenv("K5D_PACKAGES");
+  if (!dir) GTEST_SKIP() << "a census for K5.d: run with K5D_PACKAGES=<dir of <example>/scene.pldn>";
+  std::vector<std::filesystem::path> files;
+  for (const auto& en : std::filesystem::directory_iterator(dir))
+    if (std::filesystem::exists(en.path() / "scene.pldn")) files.push_back(en.path() / "scene.pldn");
+  std::sort(files.begin(), files.end());
+  ASSERT_FALSE(files.empty());
+  for (const auto& f : files) {
+    std::ifstream in(f, std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ir::Diagnostics dg;
+    auto c = ir::parse_container(bytes, ir::Verify::Full, dg);
+    ASSERT_TRUE(c) << messages(dg);
+    auto e = SceneEvaluator::create(*c, dg, {});
+    ASSERT_TRUE(e) << messages(dg);
+    const std::int64_t frames = frame_count(*c->package());
+    const auto* nodes = c->package()->composition()->nodes();
+    const auto* ents = c->package()->entities();
+    struct Worst {
+      double m = 0, reach = 0, t = 0;
+      std::int64_t frame = 0;
+      bool inline_path = false;
+      std::size_t draws = 0;
+    };
+    std::map<std::uint32_t, Worst> by;
+    std::size_t draws = 0, over = 0;
+    for (std::int64_t i = 0; i < frames; ++i) {
+      ir::Diagnostics d2;
+      const auto snap = e->snapshot(i, 1, d2);
+      ASSERT_TRUE(snap) << messages(d2);
+      const auto* steps = root(*snap).overlay() ? root(*snap).overlay()->steps() : nullptr;
+      if (!steps) continue;
+      for (const S::OverlayStep* st : *steps) {
+        if (!st->draws()) continue;
+        for (const S::Draw2D* dr : *st->draws()) {
+          const auto* m = dr->transform()->m();
+          const double a = std::max(std::fabs(double(m->Get(0))) + std::fabs(double(m->Get(2))),
+                                    std::fabs(double(m->Get(1))) + std::fabs(double(m->Get(3))));
+          const double t = std::max(std::fabs(double(m->Get(4))), std::fabs(double(m->Get(5))));
+          double p = 0;
+          bool inl = false;
+          if (const S::InlinePath* g = dr->geometry_as_InlinePath()) {
+            inl = true;
+            for (const S::Vec2f* v : *g->points()) p = std::max({p, std::fabs(double(v->x())), std::fabs(double(v->y()))});
+          } else if (const S::PathGeometry* g = dr->geometry_as_PathGeometry()) {
+            ir::Hash x;
+            std::copy(g->path()->bytes()->begin(), g->path()->bytes()->end(), x.bytes.begin());
+            const auto* data = flatbuffers::GetRoot<S::PathData>(e->resource(x)->data());
+            for (double v : *data->points()) p = std::max(p, std::fabs(v));
+          }
+          const double mm = a * p + t;
+          ++draws;
+          if (mm > 1024) ++over;
+          Worst& w = by[dr->entity()];
+          ++w.draws;
+          if (mm > w.m) w = Worst{mm, a * p, t, i, inl, w.draws};
+        }
+      }
+    }
+    std::vector<std::pair<std::uint32_t, Worst>> v(by.begin(), by.end());
+    std::sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.second.m > y.second.m; });
+    std::printf("K5d census %s: %lld frames, %zu draws, %zu entities, %zu draws over 2^10; worst m %.4g\n",
+                f.parent_path().filename().c_str(), static_cast<long long>(frames), draws, by.size(), over,
+                v.empty() ? 0.0 : v.front().second.m);
+    for (std::size_t k = 0; k < std::min<std::size_t>(v.size(), 8); ++k) {
+      const auto& [ent, w] = v[k];
+      const std::uint32_t node = ents && ent < ents->size() ? ents->Get(ent)->node() : 0;
+      const auto* n = nodes && node < nodes->size() ? nodes->Get(node) : nullptr;
+      std::printf("K5d   entity %u node %u %-14s %-7s m %.4g (reach %.4g, |t| %.4g) at frame %lld\n", ent, node,
+                  n && n->type_name() ? n->type_name()->c_str() : "?", w.inline_path ? "inline" : "path", w.m, w.reach, w.t,
+                  static_cast<long long>(w.frame));
     }
   }
 }
