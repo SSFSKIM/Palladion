@@ -4,7 +4,9 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_ARB_fragment_shader_interlock : require
 #include "h1_common.glsl"
+#ifndef H1_NO_INTERLOCK
 layout(pixel_interlock_ordered) in;
+#endif
 layout(location = 0) flat in uint vRow;
 
 void main() {
@@ -53,10 +55,18 @@ void main() {
   uvec2 cov = pl[0];
   if (rule == 0u) for (uint k = 1u; k < P; ++k) cov |= pl[k];
   uint q = uint(y) * pc.W + uint(j);
+#ifndef H1_NO_INTERLOCK
   beginInvocationInterlockARB();
+#endif
   if ((cov.x | cov.y) != 0u) {
+#ifdef H1_NO_COMPOSITE
+    dirty[q] = cov.x ^ cov.y;  // diagnostic: coverage computed, nothing composited
+#else
     applyItem(q, item, uint(j), uint(y), cov);
     dirty[q] = 1u;
+#endif
   }
+#ifndef H1_NO_INTERLOCK
   endInvocationInterlockARB();
+#endif
 }

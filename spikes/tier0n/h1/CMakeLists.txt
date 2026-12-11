@@ -21,6 +21,18 @@ foreach(s h1_row.vert h1_row.frag h1_finish.comp h1_init.comp)
     VERBATIM)
   list(APPEND _h1_spv_headers "${_out}")
 endforeach()
+# Diagnostic builds of the row pass (wrong output by design; to split its cost): no interlock, no composite.
+foreach(v NO_INTERLOCK NO_COMPOSITE)
+  string(TOLOWER "${v}" _lv)
+  set(_out "${CMAKE_CURRENT_BINARY_DIR}/gen/h1_row_frag_${_lv}.h")
+  add_custom_command(OUTPUT "${_out}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/gen"
+    COMMAND "${H1_GLSLANG}" -V --target-env vulkan1.3 "-I${CMAKE_CURRENT_SOURCE_DIR}/shaders" -DH1_${v}=1
+            --vn "h1_row_frag_${_lv}" -o "${_out}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/h1_row.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/h1_row.frag" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/h1_common.glsl"
+    VERBATIM)
+  list(APPEND _h1_spv_headers "${_out}")
+endforeach()
 add_executable(h1vk src/h1vk.cpp src/renderer.cpp src/vk.cpp src/pack.cpp ${_h1_spv_headers})
 target_include_directories(h1vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_compile_options(h1vk PRIVATE -Wall -Wextra -Wno-missing-field-initializers)

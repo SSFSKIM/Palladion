@@ -2,11 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "h1_finish_comp.h"
 #include "h1_init_comp.h"
 #include "h1_row_frag.h"
+#include "h1_row_frag_no_composite.h"
+#include "h1_row_frag_no_interlock.h"
 #include "h1_row_vert.h"
 
 namespace tier0n::h1 {
@@ -72,7 +76,13 @@ Renderer::Renderer(vk::Context& c, uint32_t slots) : c_(c), slots_(slots) {
   finish_ = compute(h1_finish_comp, sizeof h1_finish_comp);
   init_ = compute(h1_init_comp, sizeof h1_init_comp);
   // the row pass: no attachments, ordered pixel interlock in the fragment stage
-  VkShaderModule vs = c.shader(h1_row_vert, sizeof h1_row_vert), fs = c.shader(h1_row_frag, sizeof h1_row_frag);
+  // H1_ROW_VARIANT=no_interlock|no_composite selects a diagnostic row pass (wrong output; cost split only).
+  const char* rv = std::getenv("H1_ROW_VARIANT");
+  const std::string variant = rv ? rv : "";
+  VkShaderModule vs = c.shader(h1_row_vert, sizeof h1_row_vert);
+  VkShaderModule fs = variant == "no_interlock"  ? c.shader(h1_row_frag_no_interlock, sizeof h1_row_frag_no_interlock)
+                      : variant == "no_composite" ? c.shader(h1_row_frag_no_composite, sizeof h1_row_frag_no_composite)
+                                                  : c.shader(h1_row_frag, sizeof h1_row_frag);
   VkPipelineShaderStageCreateInfo st[2] = {
       {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
       {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr}};
