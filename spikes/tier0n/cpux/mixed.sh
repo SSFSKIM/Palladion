@@ -25,7 +25,7 @@ for w in W-illus-flat S-60k; do
   for l in "${layouts[@]}"; do
     case "$w" in W-illus-flat) loops="${LOOPS:-20}" ;; *) loops="${LOOPS_S:-40}" ;; esac
     "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops "$loops" --modes gpu,cpu,mixed \
-      --workers "${l%x*}" --worker-threads "${l#*x}" --slots "${SLOTS:-2}" --check 1 |
+      --workers "${l%x*}" --worker-threads "${l#*x}" --slots "${SLOTS:-3}" --check 1 |
       python3 -c '
 import json, sys
 host, commit, token = sys.argv[1:4]

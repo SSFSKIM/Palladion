@@ -376,7 +376,7 @@ int main(int argc, char** argv) {
       }
       g2::GpuOptions gfo;
       gfo.bs = true, gfo.capture = check, gfo.reuse = false, gfo.keep = false;
-      gfo.slots = uint32_t(std::stoi(get("--slots", "2")));
+      gfo.slots = uint32_t(std::stoi(get("--slots", "3")));
       g2::GpuOptions gco = gfo;
       gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
       gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
@@ -395,6 +395,49 @@ int main(int argc, char** argv) {
             if (!g->finish(f, c)) break;
             if (k > 32) throw std::runtime_error("tier0n-mixed: still overflowing");
           }
+      // calibration: each kind of submission alone on the GPU (nothing else in flight), its span by timestamps:
+      // G2 in full, and a CPU frame's upload plus composite (the records emitted beforehand, outside the span)
+      std::vector<double> cal_g2, cal_cu, cal_up_host;
+      {
+        cpux::Executor ex(0);
+        cpux::Kept kept;
+        for (size_t i = 0; i < dls.size(); ++i) {
+          for (int rep = 0; rep < 3; ++rep) {
+            g2::GpuFrame f = gf.set_frame(dls[i], bg);
+            auto* e = dev->begin();
+            const uint32_t a = e->timestamp();
+            gf.record(e, f);
+            const uint32_t b = e->timestamp();
+            const uint64_t s = dev->submit(e);
+            dev->wait(s);
+            g2::GpuCounts cc;
+            gf.finish(f, cc);
+            const auto ns = dev->timestamps(s);
+            cal_g2.push_back((ns[b] - ns[a]) * 1e-6);
+          }
+          ex.render(dls[i], bg, nullptr);
+          ex.emit(kept);
+          for (int rep = 0; rep < 3; ++rep) {
+            g2::GpuFrame f = gc.set_frame(dls[i], bg);
+            auto* e = dev->begin();
+            const uint32_t a = e->timestamp();
+            const double h0 = now_s();
+            upload(gc, e, f, kept);
+            cal_up_host.push_back((now_s() - h0) * 1e3);
+            gc.record_compose(e, f);
+            const uint32_t b = e->timestamp();
+            const uint64_t s = dev->submit(e);
+            dev->wait(s);
+            g2::GpuCounts cc;
+            gc.finish(f, cc);
+            if (cc.stale || cc.error) throw std::runtime_error("tier0n-mixed: calibration composite refused");
+            const auto ns = dev->timestamps(s);
+            cal_cu.push_back((ns[b] - ns[a]) * 1e-6);
+          }
+        }
+      }
+      const double t_g2 = med(cal_g2), t_cu = med(cal_cu);
+      double fps_cpu = 0;  // the CPU path's rate (its own pass), for the ceiling
       std::vector<int> seq;
       for (int l = 0; l < loops; ++l)
         for (size_t i = 0; i < dls.size(); ++i) seq.push_back(int(i));
@@ -403,6 +446,9 @@ int main(int argc, char** argv) {
         if (check) chk = pass(*dev, gf, gc, &wk, dls, bg, std::vector<int>(seq.begin(), seq.begin() + long(dls.size())),
                               mode, &want);
         const Run r = pass(*dev, gf, gc, &wk, dls, bg, seq, mode, nullptr);
+        if (mode == "cpu") fps_cpu = double(seq.size()) / r.wall_s;
+        // the mixed ceiling: the CPU path's frames, and the GPU's time left over at G2's own cost a frame
+        const double ceiling = fps_cpu > 0 ? fps_cpu + std::max(0.0, 1.0 - fps_cpu * t_cu * 1e-3) / (t_g2 * 1e-3) : 0.0;
         std::vector<double> wm = r.worker_ms;
         std::sort(wm.begin(), wm.end());
         std::printf("{\"ws\": \"cpux\", \"tool\": \"mixed\", \"workload\": \"%s\", \"width\": %d, \"height\": %d, "
@@ -410,14 +456,16 @@ int main(int argc, char** argv) {
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
                     "\"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
-                    "\"set_frame_ms\": %.3f, \"compose_slots\": %u, "
+                    "\"set_frame_ms\": %.3f, \"compose_slots\": %u, \"t_g2_alone_ms\": %.3f, \"t_upload_compose_alone_ms\": %.3f, "
+                    "\"upload_host_alone_ms\": %.3f, \"fps_cpu_path\": %.2f, \"ceiling_fps\": %.2f, "
                     "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
                     "\"backend\": \"%s\", \"adapter\": \"%s\", \"load\": %s, \"untimed\": true}\n",
                     name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
                     chk.cpu_frames, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
-                    med(r.set_frame_ms), gc.slots(), r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
+                    med(r.set_frame_ms), gc.slots(), t_g2, t_cu, med(cal_up_host), fps_cpu, mode == "mixed" ? ceiling : 0.0,
+                    r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);
         if (check && chk.equal != chk.checked) return 1;
       }
