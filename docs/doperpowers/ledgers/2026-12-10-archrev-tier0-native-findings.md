@@ -74,7 +74,9 @@ What the numbers say, in order of weight:
 - **On the L4 the GPU path now wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's
   throughput on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x
   at 4K. Under the CPU path the GPU sits 80-89% idle on heavy frames, so running both executors at once could approach
-  the sum of their rates. The mixed row measures that (section 18, pending).
+  the sum of their rates. The first mixed rows (section 18; untimed) beat G2 alone by 2-33%: 266 fps on W-illus-flat
+  1080p, 1.8x spike B's CPU path, every frame byte-checked. They reach 70-79% of the summed rates, because a CPU frame
+  still costs the GPU its upload and composite.
 - **Reuse is the larger lever on the owner's kind of change.**
   - A frame where nothing changed never reaches G2: the frame key repeats the picture upstream.
   - A paint-only frame costs about 0.5 ms of GPU and no CPU.
@@ -116,7 +118,7 @@ Production defects found, all of performance:
 **Provisional, and why:**
 - G2's figures after the 32-bit product rework, every reuse and composite-only figure, and all of round two's Metal
   figures are untimed, taken on shared hosts.
-- The mixed row is not yet measured.
+- The mixed row's first rows are untimed, from a harness that runs G2 alone 20% below its timed rate.
 - The CPU executor's palladion-cpu S-60k rows ran beside another lane's build, and its overhead fixes are in progress.
 - Denormals on Metal are argued from the code (section 14), with one function change proposed and not yet ruled.
 - From round one: the mini's CPU rows (both takes loaded), the composed frames, the wide-tile cache (designed only),
@@ -1232,7 +1234,7 @@ So G2 can carry the compositor without giving up a property. The work is:
 
 **Provisional, and why.**
 - Untimed, from shared hosts: G2 after mul32, every reuse and composite-only figure, and every round-two Metal figure.
-- The mixed row: not yet measured.
+- The mixed row: untimed first rows; its ceiling and longer passes are being measured.
 - The CPU executor's palladion-cpu rows: they ran under foreign load. Its mini retake waits for a timed slot.
 - The function's distance from production: measured on the model, which the GPU equals. The per-cause split is in
   section 14.
