@@ -42,23 +42,32 @@ them (`Mobject.update`); handles step in Manim's update order (the scene's objec
 added, each family top down), one `Updater` per handle (`Updater(key=...)`).
 
 **Classified by path, per written property** (AD13, binding). A write reached from the
-first parameter (its members, its family, a verb's returned `self`) is the argument's;
-any other, the same object through a closure included, is a captured name's. Only an
-updater attached while its object is under an animation whose copies are live is
-classified; one never under such an animation is traced with its first parameter and its
-captured names one object, and its writes are taken whichever way they reach it.
+first parameter or a bound method's `self` (their members, their families, their handle
+attributes, a verb's returned `self`) is the argument's; any other, the same object
+through a closure or a global included, is a captured name's. Only an updater attached
+while its object is under an animation whose copies are live is classified; one never
+under such an animation is traced with its first parameter and its captured names one
+object, and its writes are taken whichever way they reach it. The path rule, judged
+against the live play's animated family (`suspended`: the nodes it suspends and what they
+draw): through the argument, a handle in that family is the play's copy (the write is
+live) and anything else is Manim's clone, whose changes the play's end drops (the write
+is split around the play, and a number kept on the object or `self` is refused); through
+a captured name, the object itself, frozen where the play animates it.
 
 **Under an animation on its object** (AD7; Manim suspends an object's updaters for an
 animation that plays on it, and the animation's copies may run them):
 
-- Live copies (a top-level animation, a `Succession`'s member): what the updater writes
-  through its argument steps on through the play, unsplit, one step a frame; what it
-  writes of the object or its family through a captured name is frozen (the
+- Live copies (a top-level animation, a `Succession`'s member, a group whose every member
+  holding the object introduces it, no `group=` given): what the updater writes through
+  its argument of the play's animated family steps on through the play, unsplit, one step
+  a frame, and its writes through the argument of anything else are split around the
+  play; what it writes of the animated family through a captured name is frozen (the
   interpolation overwrites it each frame): its clip is split around the play and resumes
   from the play's end; a captured write of another object lands, one step a frame.
 - Frozen copies (a member of `AnimationGroup`, `LaggedStart`, `LaggedStartMap`, which
-  suspend their members' objects for the group's whole span): every clip of the updater
-  is split around the group's span and resumes from its end value.
+  suspend their members' objects for the group's whole span, an introducer's object left
+  out where no `group=` is given): every clip of the updater is split around the group's
+  span and resumes from its end value.
 - Refused, only under live copies, each ending with its one remedy: a property of one
   node written both through the argument and through a captured name in one call; a
   trace that differs between the argument as the object and as a copy (an identity test,
@@ -111,7 +120,8 @@ is taken as a constant, its value at the compile.
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
 what span, for classing them (`suspenders`); the spans over which Manim's suspension
 holds an object, clustered as the freeze clusters, which a step clip is split around
-(`suspension_spans`); the live rule that
+(`suspension_spans`); the nodes a suspending item animates (`suspended`, which this base
+already answers); the live rule that
 drops an animation's own change of a property an updater writes through its argument
 (`live`); the compile leaving alone a property it would hold under a suspension where a
 step clip runs through it (`follows`, V3's `Compiler.stepped`). An animation beside an
@@ -149,7 +159,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("suspenders", "suspension_spans", "live", "beside", "follows")}
+           for name in ("suspenders", "suspension_spans", "suspended", "live", "beside", "follows")}
 
 
 class UpdaterRefused(ValueError):
@@ -190,6 +200,18 @@ def suspension_spans(compiler, node, prop=None) -> list:
     raise WAITING["suspension_spans"](f"the spans over which Manim's suspension holds {_node_name(node)}, which "
                                       f"its step clip of {prop} is split around, wait for V3's "
                                       "Compiler.suspension_spans (AD7)")
+
+
+def suspended(compiler, item) -> list:
+    """Every node `item` suspends and what those draw: V3's `Compiler.suspended(item)`, for
+    a group the whole group's family less every `Succession`'s members. Asked only of an
+    item `suspenders` or `suspension_spans` gave (a lagged group, never its member): the
+    animated family against which a write under a live play is told live or frozen."""
+    read = getattr(compiler, "suspended", None)
+    if read is not None:
+        return list(read(item))
+    raise WAITING["suspended"](f"which nodes {_play(item)} at {_where(item.site)} suspends waits for V3's "
+                               "Compiler.suspended (AD7)")
 
 
 def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
@@ -1418,9 +1440,9 @@ class _Planned:
     end: _Pt
     rank: int
     fns: list
-    splits: list  # (item, interval): the suspensions the clip is split around
+    splits: list  # (item, interval): the suspensions the clip is split around, over their spans
+    dropped: list  # (item, interval): live plays whose clone's write is dropped: split over the item's own
     live: list  # (item, interval): the live plays on `h` over the segment
-    mine: bool  # whether it writes `h`'s family, whose properties the compile's freeze holds
 
 
 @dataclass
@@ -1641,8 +1663,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if _is_transform(it):
             fn = _writer_of(fns, h, dt, state)
             _refuse_transform(it, h, _updater_name(fn), next(e[2] for e in entries if e[1] is fn), fn)
-    live = [(it, iv) for it, iv in sus if _kind(it) == "live"]
-    frozen = [(it, iv) for it, iv in sus if _kind(it) == "frozen"]
+    live = [(it, iv) for it, iv in sus if _kind(it, h.node) == "live"]
+    frozen = [(it, iv) for it, iv in sus if _kind(it, h.node) == "frozen"]
     plain = trace(fns, h, dt=dt, state=state)
     t = plain
     if live:
@@ -1660,45 +1682,65 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if parted is not None:
             parted, fn = parted
             raise UpdaterRefused(
-                f"{_updater_name(fn or fns[0])} does not do the same when its first parameter is {h!r} and when it is a copy of it, as it "
-                f"is for each copy {_play(under)} at {_where(under.site)} makes while it plays on {h!r}: "
-                f"the two traces part at {parted}. Write the updater so that it does the same whether its first "
-                f"parameter is {h!r} or a copy of it.")
-    family = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
+                f"{_updater_name(fn or fns[0])} does not do the same when its first parameter is {h!r} and when it "
+                f"is a copy of it, as it is for each copy {_play(under)} at {_where(under.site)} makes while it "
+                f"plays on {h!r}: the two traces part at {parted}. Write the updater so that it does the same "
+                f"whether its first parameter is {h!r} or a copy of it.")
+    animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
-        mine = id(w.node) in family
-        splits = list(frozen) + (live if w.path == "captured" and mine else [])
-        across = [it for it, _ in sus if not any(it is g for g, _ in splits)] if mine else []
-        _declare_stepped(compiler, w.node, w.prop, across, _who(w, fns))
-        if mine and w.path == "argument" and not w.incremental:  # an increment Manim adds to the play's: refused
-            for it, _ in live:
+        # the path rule (this module's docstring), per live play: through the argument or a
+        # bound self, the play's copy where the node is in its animated family (live) and a
+        # clone whose changes are dropped elsewhere (split around the play); through a
+        # captured name, the object itself, frozen where the play animates it
+        through, held, dropped = [], [], []
+        for it, iv in live:
+            ours = id(w.node) in animated[id(it)]
+            if w.path == "argument":
+                (through if ours else dropped).append((it, iv))
+            elif ours:
+                held.append((it, iv))
+        splits = list(frozen) + held
+        _declare_stepped(compiler, w.node, w.prop, [it for it, _ in through], _who(w, fns))
+        if not w.incremental:  # an increment Manim adds to the play's: refused
+            for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
-        out.append(_Planned(w, h, s0, s1, rank, fns, splits, live, mine))
+        out.append(_Planned(w, h, s0, s1, rank, fns, splits, dropped, live))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
 
 
 def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
-    """The spans `pw`'s clip is split around, as `(start, end, items)`. A write of the
-    suspended object's family: the object's suspension spans (`suspension_spans`: a tuple
-    of items clustered together and its interval) that meet a suspension splitting this
-    write (`_Planned.splits`: an increment through the argument under live copies steps
-    through them). Any other write (another object's, a value kept in Python) stops while
-    the updater does: over the carrier's suspension spans (`suspension_spans(node, None)`),
-    which leave out the plays declared live for it."""
-    if not pw.splits:
-        return []
+    """The spans `pw`'s clip is split around, as `(start, end, items)`, in order. Around a
+    suspension that holds the written node (`_Planned.splits`): the node's suspension spans
+    (`suspension_spans`: a tuple of items clustered together and its interval) that meet
+    it. Around one that does not (the carrier frozen, another object's write, a value kept
+    in Python): the write stops while the updater does, over the carrier's suspension spans
+    (`suspension_spans(node, None)`, which leave out the plays declared live for it) that
+    meet it. Around a live play whose clone's write is dropped (`_Planned.dropped`): the
+    play's own interval."""
     w = pw.write
-    if not pw.mine:
-        return [(_Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv), items)
-                for items, iv in suspension_spans(compiler, pw.h.node, None)]
     out = []
-    for items, iv in suspension_spans(compiler, w.node, w.prop):
-        a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
-        if any(not (clock.le(_Pt(g, "end", giv), a) or clock.le(b, _Pt(g, "start", giv))) for g, giv in pw.splits):
-            out.append((a, b, items))
+
+    def meets(a, b, its) -> bool:
+        return any(not (clock.le(_Pt(g, "end", giv), a) or clock.le(b, _Pt(g, "start", giv))) for g, giv in its)
+
+    holding = [(g, giv) for g, giv in pw.splits if any(n is w.node for n in suspended(compiler, g))]
+    other = [(g, giv) for g, giv in pw.splits if not any(g is x for x, _ in holding)]
+    if holding:
+        for items, iv in suspension_spans(compiler, w.node, w.prop):
+            a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
+            if meets(a, b, holding):
+                out.append((a, b, items))
+    if other:
+        for items, iv in suspension_spans(compiler, pw.h.node, None):
+            a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
+            if meets(a, b, other):
+                out.append((a, b, items))
+    out += [(_Pt(it, "start", iv), _Pt(it, "end", iv), (it,)) for it, iv in pw.dropped]
+    out.sort(key=functools.cmp_to_key(lambda x, y: -1 if clock.le(x[0], y[0]) and not clock.same(x[0], y[0])
+                                      else (1 if clock.le(y[0], x[0]) and not clock.same(x[0], y[0]) else 0)))
     return out
 
 
@@ -1759,12 +1801,30 @@ def _follows(node, prop: str) -> bool:
     return any(isinstance(c, Expr) for c in (v if isinstance(v, (tuple, list)) else (v,)))
 
 
-def _kind(item) -> str:
+def _kind(item, node) -> str:
+    """How `item` suspends `node`: "frozen" for an animation group (not a `Succession`),
+    which suspends its members' objects before any member copies them, unless every member
+    that holds `node` introduces it and no `group=` is given (Manim leaves an introducer's
+    object out of the group it suspends); "live" otherwise, the copies running the updaters."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     if isinstance(item, AnimationGroup) and not isinstance(item, Succession):
-        return "frozen"  # it suspends its members' objects before any member copies them
+        if item.group is None:
+            holding = [a for a in item.animations if _holds(a, node)]
+            if holding and all(getattr(a, "introducer", False) for a in holding):
+                return "live"
+        return "frozen"
     return "live"
+
+
+def _holds(anim, node) -> bool:
+    """Whether `node` is in the family of one of `anim`'s objects."""
+    chain = set()
+    n = node
+    while n is not None:
+        chain.add(id(n))
+        n = n.parent
+    return any(m.node is not None and id(m.node) in chain for m in anim.mobjects)
 
 
 def _is_transform(item) -> bool:
@@ -1783,7 +1843,8 @@ def _between(clock: _Clock, s0: _Pt, s1: _Pt, gaps: list) -> list:
             continue
         if not clock.le(a, at):
             out.append((at, a))
-        at = b
+        if not clock.le(b, at):
+            at = b
         if clock.le(s1, at):
             return out
     if not clock.same(at, s1):

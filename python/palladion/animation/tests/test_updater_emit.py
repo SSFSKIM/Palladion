@@ -483,6 +483,79 @@ def test_a_captured_write_of_another_object_lands(suspending, steps, pld_ir, tmp
         assert x(ev, "inc", k) == pytest.approx(0.4 * k, abs=1e-12)
 
 
+def _shifting_a_member():
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    g = VGroup(a, b)
+    a.add_updater(lambda m, dt: b.shift(C.RIGHT * 4 * dt))
+    return a, b, scene(g, timeline=Sequential(Wait(0.5), Indicate(g), Wait(0.5)))
+
+
+def test_a_captured_write_of_the_plays_animated_family_is_frozen(suspending, steps):
+    """Frozen is told against the live play's animated family, not the carrier's: `b`,
+    shifted through a captured name by its sibling's updater, is what `Indicate(g)`
+    animates, so its clip is split around the play and the play's own change of it shows."""
+    _, b, s = _shifting_a_member()
+    s.to_wire()
+    assert len(on(steps, b.node)) == 2
+
+
+def test_a_captured_write_of_the_plays_animated_family_holds_through_it(suspending, pld_ir, tmp_path):
+    _, b, s = _shifting_a_member()
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "b", 5) == pytest.approx(2.0, abs=1e-12)
+    assert x(ev, "b", 20) == pytest.approx(4.0, abs=1e-12)
+
+
+def _shifting_through_the_argument():
+    """`a`'s updater shifts `b` through its argument (`m.other`): under `FadeOut(a)`,
+    Manim's copy of `a` holds a clone of `b`, whose changes the play's end drops."""
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    a.other = b
+    a.add_updater(lambda m, dt: m.other.shift(C.RIGHT * 4 * dt))
+    return a, b, scene(a, b, timeline=Sequential(Wait(0.5), FadeOut(a), Wait(0.5)))
+
+
+def test_an_argument_write_outside_the_plays_family_is_split_around_the_play(suspending, steps):
+    _, b, s = _shifting_through_the_argument()
+    s.to_wire()
+    assert len(on(steps, b.node)) == 2
+
+
+def test_an_argument_write_outside_the_plays_family_holds_through_it(suspending, pld_ir, tmp_path):
+    _, b, s = _shifting_through_the_argument()
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert all(x(ev, "b", k) == pytest.approx(2.0, abs=1e-12) for k in range(5, 16))
+    assert x(ev, "b", 20) == pytest.approx(4.0, abs=1e-12)
+
+
+def test_an_introducer_member_of_a_group_is_live_and_declared(suspending, steps, monkeypatch):
+    """Manim leaves an introducer's object out of the group it suspends: where every member
+    holding the object introduces it and no `group=` is given, its updaters run through the
+    member's copies. A member that does not introduce it, or a given `group=`, freezes it."""
+    from palladion.timeline import compile as K
+
+    told = []
+    live = K.Compiler.live
+
+    def record(self, node, prop, item):
+        told.append((node, prop, item))
+        live(self, node, prop, item)
+
+    monkeypatch.setattr(K.Compiler, "live", record)
+    d, o = dot("d"), dot("o", (0.0, -1.0, 0.0))
+    d.add_updater(mover())
+    g = AnimationGroup(FadeIn(d), Indicate(o))
+    scene(o, timeline=Sequential(Wait(0.5), g, Wait(0.5))).to_wire()
+    assert len(on(steps, d.node)) == 1 and told == [(d.node, None, g)]
+    for make in (lambda d: AnimationGroup(FadeIn(d), Indicate(d)), lambda d: AnimationGroup(FadeIn(d), group=d)):
+        steps.clear()
+        told.clear()
+        d = dot("d")
+        d.add_updater(mover())
+        scene(timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
+        assert len(on(steps, d.node)) == 2 and told == []
+
+
 def test_an_object_faded_out_and_back_in_steps_while_off_the_scene(suspending, pld_ir, tmp_path):
     """An accumulating step advances through the frames its object is off the scene, which
     Manim's does not; an absolute follower's picture on its return is the expression's value
@@ -688,6 +761,7 @@ HEAD_ONE = [
     "argument writer under a top-level FadeOut: x follows, the animation shows on what it does not write",
     "argument writer, FadeOut member of an AnimationGroup: frozen",
     "argument writer, Indicate member of a LaggedStart: frozen",
+    "argument writer, FadeIn member of an AnimationGroup, the object not yet on the scene: an introducer, live",
     "argument writer, FadeOut member of a Succession: live",
     "time step in the mobject under a top-level FadeOut: the ordinary rate",
     "time step in the mobject on an Indicate member of an AnimationGroup beside a FadeIn, then a wait: frozen for "
