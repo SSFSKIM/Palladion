@@ -1313,8 +1313,26 @@ of its time, and packing G2's frame (`set_frame`) 3.1-5.9 ms. On W-illus-flat th
 entry that lets the executor emit straight into mapped staging, at offsets relative to a base G2 gives, would remove
 the copy and the relocation.
 
-On the mini this is the likely answer for Metal: the CPU path's cores plus a GPU composite, once the composite is
-near `cs8b`'s cost (section 15.4).
+**The mini row** [untimed; gate hold 20:29-20:39Z, Metal, split composite, 2^-10, load 5-11, foreign CPU 1-3 cores;
+`results/tier0n-cpux-mixed-mini-g10-2029Z.jsonl` on `spike/tier0-native-cpux`]. Every checked frame equals the model
+(552 frames). "CPU path" is the executor's coverage composited on the GPU by G2's split entry; its two figures are for
+worker layouts 1 x 9 / 3 x 3. Frames per second of a whole render:
+
+| workload | G2 alone (GPU frame) | CPU path | mixed | ceiling | round one: C0+ with `cs8b`, composed | production as built (timed, section 5) |
+|---|---|---|---|---|---|---|
+| W-illus-flat 1080p | 17.1 (58 ms) | 58 / 62 | 31 / 32 | 72 / 75 | 63 | 46 |
+| W-illus-flat 4K | 8.8 (113 ms) | 34 / 37 | 16 / 17 | 41 / 44 | 37 | 22 |
+| S-60k 1080p | 6.3 (159 ms) | 33 / 34 | 11.6 / 12.1 | 38 / 39 | 46 | |
+| S-60k 4K | 3.2 (311 ms) | 21.5 / 22 | 6.0 / 6.2 | 24 / 25 | 28 | |
+
+On the mini, mixing halves the CPU path. G2's full frame costs 3.4-14x the CPU path's frame time, and with one
+in-order queue each CPU frame's composite (3.6-10 ms) waits behind G2's frames in flight. The device thread is busy
+only 2-6% of the time. A second queue for composites, unbuilt, would be worth at most the ceiling.
+
+**The Mac's form is the CPU path alone**: the executor, then G2's split composite. It is level with round one's C0+
+and `cs8b` on W-illus-flat, and 22-27% below it on S-60k, the executor's remaining ARM cost there. On illustration it
+renders 1.3x / 1.7x production as built (46 / 22 fps at 1080p / 4K), with frames byte-identical to the L4's. The
+mixed rows are untimed and production's are timed, so the ratio is indicative.
 
 ## 19. How the rest of 2D rides on G2: 3D and the compositor [reasoned; not built]
 
