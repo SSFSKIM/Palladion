@@ -1733,7 +1733,16 @@ std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size
     const uint64_t aligned = (size + 15) & ~uint64_t(15);
     if (!staging.fits(aligned)) collect();
     const auto slice = staging.take(
-        aligned, [&](StagingChunk& c, uint64_t request) { return allocStaging(c, request); },
+        aligned,
+        [&](StagingChunk& c, uint64_t request, bool retry) {
+            // The chunks just released leave the residency set only when it is committed: commit it before trying
+            // again, so their memory can back the new chunk. Every chunk removed was read only by completed work.
+            if (retry && residencyDirty) {
+                [residency commit];
+                residencyDirty = false;
+            }
+            return allocStaging(c, request);
+        },
         [&](StagingChunk& c) { releaseStaging(c); });
     if (!slice.chunk) return {nil, 0};
     std::memcpy(slice.chunk->mapped + slice.offset, data, size);

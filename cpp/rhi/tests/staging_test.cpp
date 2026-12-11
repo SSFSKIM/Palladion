@@ -27,7 +27,8 @@ struct Sim {
     uint32_t failNext = 0;  // allocations that fail
     int nextId = 0;
     SubmitSerial last = 0, done = 0;
-    std::function<bool(StagingPool<int>::Chunk&, uint64_t)> alloc = [this](StagingPool<int>::Chunk& c, uint64_t) {
+    std::function<bool(StagingPool<int>::Chunk&, uint64_t, bool)> alloc = [this](StagingPool<int>::Chunk& c, uint64_t,
+                                                                                bool) {
         if (failNext) return --failNext, false;
         c.native = ++nextId;
         c.bytes = c.size;

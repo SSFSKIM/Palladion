@@ -61,9 +61,10 @@ public:
 
     // Room for `size` bytes (a multiple of 16): in the open chunk, else the best-fitting free chunk within kFitLimit
     // (the smallest; on a tie the one read most recently, so the surplus stays idle and is given back), else a new
-    // chunk. alloc(Chunk&, uint64_t request) -> bool makes one of chunk.size bytes (it may lower size to no less than
-    // the request, to meet a device limit) and fills native, mapped and bytes; on failure the idle free chunks are
-    // released (release(Chunk&)) and it is tried once more.
+    // chunk. alloc(Chunk&, uint64_t request, bool retry) -> bool makes one of chunk.size bytes (it may lower size to no
+    // less than the request, to meet a device limit) and fills native, mapped and bytes; on failure the idle free
+    // chunks are released (release(Chunk&)) and it is tried once more, with retry true (a backend that releases memory
+    // lazily makes those releases take effect first).
     template <class Alloc, class Release>
     Slice take(uint64_t size, Alloc&& alloc, Release&& release) {
         if (!fits(size)) {
@@ -80,13 +81,13 @@ public:
                 free_.erase(free_.begin() + std::ptrdiff_t(best));
             } else {
                 c.size = want;
-                if (!alloc(c, size)) {
+                if (!alloc(c, size, false)) {
                     if (free_.empty()) return {};
                     for (Chunk& f : free_) release(f);
                     free_.clear();
                     c = Chunk{};
                     c.size = want;
-                    if (!alloc(c, size)) return {};
+                    if (!alloc(c, size, true)) return {};
                 }
             }
             c.used = 0;

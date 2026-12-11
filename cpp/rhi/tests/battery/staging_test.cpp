@@ -196,7 +196,7 @@ TEST_F(Staging, FramesOfTwoSizesInTurnSettle) {
         }
 }
 
-// A frame that grows a little each frame (4.1 to 16.4 MiB over 200 frames, 0.7% a frame, under a size step) adds
+// A frame that grows a little each frame (4.1 to 16.4 MiB over 200 frames, 64 KiB a frame, under a size step) adds
 // chunks in the log of the ratio (at most a chunk per frame in flight and one, per size it passes through), not one per
 // new maximum.
 TEST_F(Staging, ASlowRampAddsChunksInTheLogOfItsRatio) {

@@ -2142,7 +2142,7 @@ uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
     size = (size + 15) & ~uint64_t(15);
     if (!staging.fits(size)) collect();
     const auto slice = staging.take(
-        size, [&](StagingChunk& c, uint64_t request) { return allocStaging(c, request); },
+        size, [&](StagingChunk& c, uint64_t request, bool) { return allocStaging(c, request); },
         [&](StagingChunk& c) { releaseStaging(c); });
     if (!slice.chunk) return nullptr;
     buffer = slice.chunk->native.buffer;
