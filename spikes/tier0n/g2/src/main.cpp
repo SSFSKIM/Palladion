@@ -403,7 +403,7 @@ int cmd_time(const Args& a) {
           cnt_f["complex_px"].push_back(c.complex);
           cnt_f["max_entries"].push_back(c.max_entries);
           // bytes each pass writes (atomics counted as one word each)
-          bytes_f["draws"].push_back(double(f.draws) * 48);
+          bytes_f["draws"].push_back(double(f.draws) * 32);
           bytes_f["prep"].push_back(double(f.draws) * 12 + 192);
           bytes_f["count"].push_back(double(c.seg_slots) * 4);  // plus a word per backdrop crossing
           bytes_f["rows"].push_back(double(c.path_tiles) * 8 + double(c.entries) * 4 + double(c.rows) * 4);

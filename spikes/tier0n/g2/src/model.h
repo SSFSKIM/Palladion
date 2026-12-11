@@ -62,6 +62,11 @@ struct Output {
   int width = 0, height = 0;
   std::vector<uint8_t> rgba8;  // the final colour over the background, every pixel
   std::vector<float> bs;       // b_s: 1 - prod(1 - a) at the four 3D positions, in their order
+  // with Model::keys(true): per 16 x 16 tile, three candidate reuse keys (64-bit mixes; equal keys stand for equal
+  // inputs): "all" the kernels' key (every entry: its visible-draw index and its record); "cut" the same over the
+  // entries from the opaque cut; "local" the entries from the cut by rank in the tile, paint, and for an edged entry
+  // its K and the set of its in-list snapped segments (what the tile's pixels are a function of)
+  std::vector<uint64_t> key_all, key_cut, key_local;
 };
 
 // The frame's opaque background in [0, 1] (pdl::background), sRGB-encoded.
@@ -74,10 +79,12 @@ class Model {
               float tolerance = 0.05f);
   // Prints the per-entry coverage of one pixel to stderr during render() (debugging a mismatch; -1: none).
   void debug_pixel(int x, int y) { dbg_x_ = x, dbg_y_ = y; }
+  void keys(bool on) { keys_ = on; }
 
  private:
   t0::ThreadPool& pool_;
   int dbg_x_ = -1, dbg_y_ = -1;
+  bool keys_ = false;
 };
 
 }  // namespace tier0n::g2

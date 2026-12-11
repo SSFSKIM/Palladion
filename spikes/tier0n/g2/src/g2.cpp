@@ -255,7 +255,7 @@ struct Gpu::Impl {
     cw[C_TY] = uint32_t(TY);
     cw[C_ND] = nd;
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
-    cw[C_FLAGS] = opt.bs ? F_BS : 0u;
+    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u);
     cw[C_FZERO] = fbits(0.f);
     cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
@@ -435,6 +435,7 @@ std::string Gpu::error_text(uint32_t e) {
   if (e & E_CLIP) s += "clip did not finish; ";
   if (e & E_ENTRIES) s += "a tile with more entries than the fine pass holds; ";
   if (e & E_LANES) s += "subgroup lanes are not consecutive threads; ";
+  if (e & E_BOUNDS) s += "a count or index beyond its region (a lost barrier?); ";
   return s;
 }
 

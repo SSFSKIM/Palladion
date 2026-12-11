@@ -131,6 +131,61 @@ double now_ms() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// reuse FILE SCALE [--frames a,b,..|all]: the frames in order; per consecutive pair, the 16 x 16 tiles whose output
+// (RGBA8 and b_s) is identical (the bound any key can reach) against the tiles each candidate key keeps; a key that
+// keeps a tile whose output changed is unsound (reported)
+int cmd_reuse(const Opts& o) {
+  if (o.pos.size() != 2) throw std::runtime_error("reuse FILE.pdl SCALE [--frames all|a,b,...]");
+  const pdl::File f = pdl::read(o.pos[0]);
+  const float scale = std::stof(o.pos[1]);
+  std::vector<uint32_t> frames;
+  const std::string fs = get(o, "--frames", "all");
+  if (fs == "all")
+    for (uint32_t i = 0; i < f.frame_count; ++i) frames.push_back(i);
+  else
+    for (auto& t : split(fs)) frames.push_back(uint32_t(std::stoul(t)));
+  t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
+  g2::Model m(pool);
+  m.keys(true);
+  g2::Output prev;
+  uint64_t tiles = 0, same = 0, kept[3] = {}, unsound[3] = {};
+  for (size_t i = 0; i < frames.size(); ++i) {
+    g2::Output out;
+    m.render(pdl::frame(f, frames[i], scale), pdl::background(f), out, nullptr);
+    if (i > 0) {
+      const int W = out.width, H = out.height, TX = (W + 15) / 16, TY = (H + 15) / 16;
+      for (int ty = 0; ty < TY; ++ty)
+        for (int tx = 0; tx < TX; ++tx) {
+          bool eq = true;
+          for (int y = ty * 16; y < std::min(H, ty * 16 + 16) && eq; ++y)
+            for (int x = tx * 16; x < std::min(W, tx * 16 + 16) && eq; ++x) {
+              const size_t p = size_t(y) * size_t(W) + size_t(x);
+              eq = std::memcmp(&out.rgba8[4 * p], &prev.rgba8[4 * p], 4) == 0 &&
+                   std::memcmp(&out.bs[4 * p], &prev.bs[4 * p], 16) == 0;
+            }
+          const size_t t = size_t(ty) * size_t(TX) + size_t(tx);
+          ++tiles;
+          same += eq;
+          const bool k[3] = {out.key_all[t] == prev.key_all[t], out.key_cut[t] == prev.key_cut[t],
+                             out.key_local[t] == prev.key_local[t]};
+          for (int j = 0; j < 3; ++j) {
+            kept[j] += k[j];
+            unsound[j] += k[j] && !eq;
+          }
+        }
+    }
+    prev = std::move(out);
+  }
+  std::printf("{\"file\":\"%s\",\"scale\":%s,\"pairs\":%zu,\"tiles\":%llu,\"output_identical\":%llu,"
+              "\"kept_all\":%llu,\"kept_cut\":%llu,\"kept_local\":%llu,\"unsound_all\":%llu,\"unsound_cut\":%llu,"
+              "\"unsound_local\":%llu}\n",
+              o.pos[0].substr(o.pos[0].find_last_of('/') + 1).c_str(), o.pos[1].c_str(), frames.size() - 1,
+              (unsigned long long)tiles, (unsigned long long)same, (unsigned long long)kept[0],
+              (unsigned long long)kept[1], (unsigned long long)kept[2], (unsigned long long)unsound[0],
+              (unsigned long long)unsound[1], (unsigned long long)unsound[2]);
+  return 0;
+}
+
 int cmd_render(const Opts& o) {
   if (o.pos.size() != 4) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
   const pdl::File f = pdl::read(o.pos[0]);
@@ -255,6 +310,7 @@ int main(int argc, char** argv) {
     const std::string cmd = argv[1];
     const Opts o = parse(argc, argv, 2, {"--bleed"});
     if (cmd == "render") return cmd_render(o);
+    if (cmd == "reuse") return cmd_reuse(o);
     if (cmd == "judge") return cmd_judge(o);
     if (cmd == "anchor") return cmd_anchor(o);
     throw std::runtime_error("unknown command " + cmd);

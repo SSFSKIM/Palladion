@@ -49,7 +49,8 @@ groupshared int sKacc[2];                  // the current entry's K less its bac
 groupshared uint sFirst[256];              // per pixel: the first edged entry meeting it (~0: none)
 groupshared uint sCx[256];                 // per pixel: complex (two edged entries meet it)
 groupshared uint sKeep;
-groupshared uint sQN;  // phase B's queue of pixels whose samples a subgroup computes (its items alias dead arrays)
+groupshared uint sQN;
+groupshared uint sEdged;  // edged entries from the cut  // phase B's queue of pixels whose samples a subgroup computes (its items alias dead arrays)
 groupshared int sSX[64], sSY[64];  // the pattern on the grid
 
 // ---------------------------------------------------------------- fixed point (production's fixed.h)
@@ -415,8 +416,8 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     sCut = 0u;
     sKeep = 0u;
   }
-  if (n == 0u) {  // nothing reaches the tile: the background, written at once (its key still recorded below)
-    if (lid == 0u) {
+  if (n == 0u) {  // nothing reaches the tile: the background, written at once (its key recorded, with reuse)
+    if (lid == 0u && (cU(C_FLAGS) & F_KEYS) != 0u) {
       uint kb = at(R_KEYS, 4u, t, 0u);
       gWork[kb] = cU(C_HDR);
       gWork[kb + 1u] = cU(C_HDR + 1u);
@@ -457,10 +458,25 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
     return;
   }
+  // every count and index another pass wrote is checked against its region before a loop or a read uses it (a
+  // dropped barrier must not reach an unbounded loop or a read outside the buffer); a failure fails the frame
+  if (base > regCap(R_ENT) || n > regCap(R_ENT) - base) {
+    if (lid == 0u) {
+      error(E_BOUNDS);
+      gWork[at(R_KEYS, 4u, t, 3u)] = 0u;
+    }
+    return;
+  }
   for (uint i = lid; i < n; i += 256u) {
     uint eb = at(R_ENT, G2_ENT_WORDS, base + i, 0u);
-    sKey[i] = gWork[eb];
-    sPt[i] = gWork[eb + 1u];
+    uint k = gWork[eb], pt = gWork[eb + 1u];
+    if (k >= cU(C_ND) || pt >= regCap(R_PT)) {
+      error(E_BOUNDS);
+      k = i;
+      pt = 0u;
+    }
+    sKey[i] = k;
+    sPt[i] = pt;
   }
   GroupMemoryBarrierWithGroupSync();
   for (uint i = lid; i < n; i += 256u) {  // rank sort: draws are distinct within a tile
@@ -471,11 +487,16 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   GroupMemoryBarrierWithGroupSync();
   for (uint s = lid; s < n; s += 256u) {
     uint i = sOrd[s], d = sKey[i], pw = at(R_PT, G2_PT_WORDS, sPt[i], 0u);
-    uint cnt = gWork[pw];
+    uint cnt = gWork[pw], sb = gWork[pw + 3u];
+    if (cnt > regCap(R_SEGT) || sb > regCap(R_SEGT) - cnt) {
+      error(E_BOUNDS);
+      cnt = 0u;
+      sb = 0u;
+    }
     sDraw[s] = d;
     sCnt[s] = cnt;
     sK[s] = int(gWork[pw + 2u]);
-    sBase[s] = gWork[pw + 3u];
+    sBase[s] = sb;
     if (cnt > 0u) {  // clean for the next frame (P2 counts and P5 fills from zero)
       gWork[pw] = 0u;
       gWork[pw + 1u] = 0u;
@@ -483,38 +504,8 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       InterlockedMax(sCut, s);
     }
   }
-  // the tile key: the header plus every entry's hash (order-free sums); equal to the key of the pixels OUT holds for
-  // this tile, they are this frame's too
-  {
-    uint4 hsum = uint4(0u, 0u, 0u, 0u);
-    for (uint s = lid; s < n; s += 256u) {
-      uint xb = at(R_DRAWX, G2_DX_WORDS, sDraw[s], 8u);
-      hsum += uint4(gWork[xb], gWork[xb + 1u], gWork[xb + 2u], gWork[xb + 3u]);
-    }
-    hsum = uint4(WaveActiveSum(hsum.x), WaveActiveSum(hsum.y), WaveActiveSum(hsum.z), WaveActiveSum(hsum.w));
-    if (WaveIsFirstLane()) {
-      InterlockedAdd(sHash[0], hsum.x);
-      InterlockedAdd(sHash[1], hsum.y);
-      InterlockedAdd(sHash[2], hsum.z);
-      InterlockedAdd(sHash[3], hsum.w);
-    }
-  }
   GroupMemoryBarrierWithGroupSync();
-  if (lid == 0u) {
-    uint4 key = uint4(sHash[0] + cU(C_HDR), sHash[1] + cU(C_HDR + 1u), sHash[2] + cU(C_HDR + 2u),
-                      (sHash[3] + cU(C_HDR + 3u)) | 1u);
-    uint kb = at(R_KEYS, 4u, t, 0u);
-    uint4 old = uint4(gWork[kb], gWork[kb + 1u], gWork[kb + 2u], gWork[kb + 3u]);
-    if (cU(C_REUSE) != 0u && all(old == key)) {
-      sKeep = 1u;
-      InterlockedAdd(gCtr[K_STAT + S_KEPT], 1u);
-    } else {
-      gWork[kb] = key.x;
-      gWork[kb + 1u] = key.y;
-      gWork[kb + 2u] = key.z;
-      gWork[kb + 3u] = key.w;
-    }
-    // the edged entries' segments from the cut, prefix-summed (for the complexity pass)
+  if (lid == 0u) {  // the segments of the entries from the cut, prefix-summed (the key's and the complexity pass's walk)
     uint acc = 0u, edged = 0u;
     for (uint s = 0u; s < n; ++s) {
       sSegPre[s] = acc;
@@ -524,9 +515,66 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       }
     }
     sSegPre[n] = acc;
-    sHash[0] = edged;  // reused: edged entries after the cut
+    sEdged = edged;
   }
   GroupMemoryBarrierWithGroupSync();
+  // the tile key (with reuse): what the tile's pixels are a function of. The header; per entry from the cut, its
+  // rank in the tile, paint, rule and opacity flags, backdrop and class; per segment of those entries, its entry's
+  // rank and its snapped ends. Order-free sums of 4 x 32-bit mixes; draws below the cut, draw indices and transforms
+  // stay out, so a draw that moves without changing what reaches the tile keeps the tile.
+  if ((cU(C_FLAGS) & F_KEYS) != 0u) {
+    uint4 hsum = uint4(0u, 0u, 0u, 0u);
+    const uint cut0 = sCut;
+    for (uint s = cut0 + lid; s < n; s += 256u) {
+      const uint db = sDraw[s] * G2_DRAW_WORDS;
+      const uint w[7] = {gDraws[db + 10u], gDraws[db + 11u], gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u],
+                         gDraws[db + 15u], uint(sK[s])};
+      [ForceUnroll] for (uint l = 0u; l < 4u; ++l) {
+        uint h = hash_lane(l, s - cut0);
+        [ForceUnroll] for (uint k = 0u; k < 7u; ++k) h = hash_step(h, w[k]);
+        hsum[l] += hash_final(hash_step(h, sCnt[s] > 0u ? 1u : 0u));
+      }
+    }
+    const uint total = sSegPre[n];
+    for (uint i = lid; i < total; i += 256u) {
+      uint lo = cut0, hi = n - 1u;  // the last s with sSegPre[s] <= i
+      for (uint it = 0u; it < 12u && lo < hi; ++it) {
+        uint mid = (lo + hi + 1u) >> 1;
+        if (sSegPre[mid] <= i) lo = mid;
+        else hi = mid - 1u;
+      }
+      const int4 r = raw_at(sBase[lo] + (i - sSegPre[lo]));
+      [ForceUnroll] for (uint l = 0u; l < 4u; ++l) {
+        uint h = hash_lane(l, (lo - cut0) | 0x80000000u);
+        h = hash_step(hash_step(hash_step(hash_step(h, uint(r.x)), uint(r.y)), uint(r.z)), uint(r.w));
+        hsum[l] += hash_final(h);
+      }
+    }
+    hsum = uint4(WaveActiveSum(hsum.x), WaveActiveSum(hsum.y), WaveActiveSum(hsum.z), WaveActiveSum(hsum.w));
+    if (WaveIsFirstLane()) {
+      InterlockedAdd(sHash[0], hsum.x);
+      InterlockedAdd(sHash[1], hsum.y);
+      InterlockedAdd(sHash[2], hsum.z);
+      InterlockedAdd(sHash[3], hsum.w);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lid == 0u) {  // equal to the key of the pixels OUT holds for this tile: they are this frame's too
+      uint4 key = uint4(sHash[0] + cU(C_HDR), sHash[1] + cU(C_HDR + 1u), sHash[2] + cU(C_HDR + 2u),
+                        (sHash[3] + cU(C_HDR + 3u)) | 1u);
+      uint kb = at(R_KEYS, 4u, t, 0u);
+      uint4 old = uint4(gWork[kb], gWork[kb + 1u], gWork[kb + 2u], gWork[kb + 3u]);
+      if (cU(C_REUSE) != 0u && all(old == key)) {
+        sKeep = 1u;
+        InterlockedAdd(gCtr[K_STAT + S_KEPT], 1u);
+      } else {
+        gWork[kb] = key.x;
+        gWork[kb + 1u] = key.y;
+        gWork[kb + 2u] = key.z;
+        gWork[kb + 3u] = key.w;
+      }
+    }
+    GroupMemoryBarrierWithGroupSync();
+  }
   if (sKeep != 0u) return;
   PROF(uint pc1 = pclk(); pAcc[0] = pc1 - pc0;)
   const uint cut = sCut;
@@ -539,7 +587,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   const uint knob = cU(C_KNOB);  // timing probes: 1 no complexity, 2 no phase A, 4 no pixel forms, 8 no entries
   if (WaveGetLaneIndex() != (lid & 31u)) error(E_LANES);
   // complexity: two different edged entries meeting a pixel make it complex
-  if (sHash[0] >= 2u && (knob & 1u) == 0u) {
+  if (sEdged >= 2u && (knob & 1u) == 0u) {
     const uint total = sSegPre[n];
     for (uint i = lid; i < total; i += 256u) {
       uint lo = cut, hi = n - 1u;  // the last s with sSegPre[s] <= i

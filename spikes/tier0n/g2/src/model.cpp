@@ -20,6 +20,13 @@ namespace tier0n::g2 {
 namespace {
 
 namespace curve = palladion::curve;
+
+uint64_t mix64(uint64_t x) {  // splitmix64's finaliser (the candidate reuse keys)
+  x += 0x9E3779B97F4A7C15ull;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+  return x ^ (x >> 31);
+}
 namespace judge = tier0n::judge;
 
 int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
@@ -423,6 +430,26 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
 
   // ---- 4: per tile, per pixel
   out.width = W, out.height = H;
+  // the candidate reuse keys' inputs: each visible draw's index among the visible ones and its record's mix
+  std::vector<uint32_t> vis_index(ND, 0);
+  std::vector<uint64_t> rec_mix(ND, 0);
+  if (keys_) {
+    uint32_t v = 0;
+    for (size_t d = 0; d < ND; ++d) {
+      vis_index[d] = v;
+      if (!work[d].visible) continue;
+      ++v;
+      const t0::Draw& dr = dl.draws[d];
+      uint64_t h = mix64(uint64_t(reinterpret_cast<uintptr_t>(dr.path)));
+      const curve::Affine& t = dr.transform;
+      for (float m : {t.a, t.b, t.c, t.d, t.e, t.f}) h = mix64(h ^ std::bit_cast<uint32_t>(m));
+      for (int k = 0; k < 4; ++k) h = mix64(h ^ std::bit_cast<uint32_t>(work[d].paint.color[size_t(k)]));
+      rec_mix[d] = mix64(h ^ uint64_t(work[d].paint.rule) ^ (uint64_t(work[d].paint.opaque) << 1));
+    }
+    out.key_all.assign(size_t(TX) * size_t(TY), 0);
+    out.key_cut.assign(size_t(TX) * size_t(TY), 0);
+    out.key_local.assign(size_t(TX) * size_t(TY), 0);
+  }
   out.rgba8.assign(size_t(W) * size_t(H) * 4, 0);
   out.bs.assign(size_t(W) * size_t(H) * 4, 0.f);
   std::vector<Stats> tstats(size_t(pool_.size()));
@@ -470,6 +497,29 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       }
       ed.K = K;
       ts.max_cnt = std::max<uint64_t>(ts.max_cnt, ed.edges.size());
+    }
+    if (keys_) {
+      uint64_t ka = 0, kc = 0, kl = 0;
+      for (size_t i = 0; i < all.size(); ++i) {
+        const uint64_t e = mix64(rec_mix[all[i].draw] ^ (uint64_t(vis_index[all[i].draw]) << 32));
+        ka += e;
+        if (i < cut) continue;
+        kc += e;
+        const Paint& p = work[all[i].draw].paint;
+        uint64_t h = mix64(uint64_t(i - cut) + 0x9E3779B97F4A7C15ull);
+        for (int k = 0; k < 4; ++k) h = mix64(h ^ p.fixed[size_t(k)] ^ (uint64_t(std::bit_cast<uint32_t>(p.color[size_t(k)])) << 32));
+        h = mix64(h ^ uint64_t(p.rule) ^ (uint64_t(p.opaque) << 1) ^ (uint64_t(all[i].edged) << 2));
+        if (all[i].edged) {
+          uint64_t sh = 0;
+          for (const Edge& g : eds[i].edges)
+            sh += mix64(mix64(uint64_t(g.sx) ^ (uint64_t(g.sy) << 32)) ^ (uint64_t(g.ex) * 0x9E3779B1u) ^ (uint64_t(g.ey) << 29));
+          h = mix64(h ^ uint64_t(eds[i].K)) + sh;
+        }
+        kl += mix64(h);
+      }
+      out.key_all[size_t(ti)] = ka;
+      out.key_cut[size_t(ti)] = kc;
+      out.key_local[size_t(ti)] = kl;
     }
     // the corner corrections: an edge's contour start or end left of the tile, strictly inside the band, steps the
     // winding along the tile's left side for the rows at or below it (start -1, end +1)
