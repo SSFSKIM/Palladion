@@ -24,6 +24,11 @@ margin over production, and what limits it? Findings report (when written):
 | `W-illus-flat` | `tools/flat_illus.py` over `spike/s1`'s `W-illus` (gradients to their mean stop, layers dropped, layer opacity folded): what production renders | 10,055 draws; 539 k / 708 k segments; 8.4 M / 16.8 M strip words |
 | `S-60k`, `S-100k` | `tools/gen_stress.py` (circles, triangles, an abutting grid; 8 frames) | 60 k / 100 k draws; S-100k is refused by production (16-bit paint index) |
 | `F-*` | `spike/s1` fixtures | |
+| `*-paint` (`W-math-paint`, `W-illus-flat-paint`, `S-60k-paint`) | `tools/paint_only.py`: one frame's transforms and visible set held, group opacities varying every frame: the paint-only frame class | same strips every frame, different paints |
+
+Frame classes every candidate reports (review of 2026-12-11): nothing changed (one frame repeated), paint only
+(`*-paint`), geometry changed (the workloads as captured). Every ranked candidate also shows identical output
+over repeated runs (run-to-run identity beside exactness).
 
 ## Checks
 
