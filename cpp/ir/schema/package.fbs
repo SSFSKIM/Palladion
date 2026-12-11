@@ -777,10 +777,10 @@ table WarpClip {
 /// previous frame. Baked.tracks names its samples v[0..N] (a BakedTrackData every
 /// frame). The clip's kind decides the interpolation, and a step clip's bake carries no
 /// derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
-/// start) / frame) in integer Flicks, v[i], copied, for a discrete property (Visible,
-/// Choice) and for any property when t is a frame's start; otherwise v[i] and v[i+1]
-/// mixed at u = (t - frame i's start) / frame as a Tween mixes the property (Rotation
-/// along the shorter arc). At the clip's length the value is v[N], copied, and the
+/// start) / frame) in integer Flicks, v[i], copied, for a property the property
+/// registry marks discrete (today Visible and Choice) and for any property when t is a
+/// frame's start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
+/// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 /// property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 /// baked: no runtime input may reach it.
 table StepClip {
