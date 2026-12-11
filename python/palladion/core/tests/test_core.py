@@ -605,6 +605,25 @@ def test_the_wire_carries_each_step_clip_with_its_step_and_a_dense_order() -> No
     assert s.to_wire() == scene(3).to_wire()
 
 
+def test_the_emitter_writes_a_step_clip_as_a_step_clip_never_through_the_springs_branch() -> None:
+    # The emitter's chain of clip kinds ends in the Spring: a step clip has its own branch, so a
+    # scene of steps alone carries StepClips with the property's components and no Spring.
+    s = Scene(fps=30)
+    a, c = Path([0, 1], [[0, 0], [1, 0]], key="a"), Tracker(key="t")
+    s.add(a, c)
+    b = s.beat(1)
+    s.timeline = b
+    a.step("translation", lambda st: st.value, during=b)
+    c.step("value", lambda st: (st.value[0] + st.dt, st.value[1]), during=b)
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    kinds = [comp.Tracks(i).Clips(j).ContentType() for i in range(comp.TracksLength())
+             for j in range(comp.Tracks(i).ClipsLength())]
+    assert kinds == [fb.ClipContent.StepClip, fb.ClipContent.StepClip], kinds
+    assert sorted((prop, len(outs)) for _, prop, _, outs, _ in _step_clips(s)) == [
+        (fb.PropertyId.Translation, 3), (fb.PropertyId.Value, 2)]
+
+
 def test_one_updaters_writes_tie_and_keys_place_updaters() -> None:
     # The mutual update: two step clips naming one Updater share its order; with keys,
     # updaters stand by key, not by the order they were made.
@@ -689,10 +708,9 @@ def _built(pld_ir: str, s: Scene, tmp: FsPath) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
-def test_a_built_package_carries_the_step_clip_and_waits_for_its_bake(pld_ir, tmp_path) -> None:
+def test_a_built_package_carries_the_step_clip_and_its_bake(pld_ir, tmp_path) -> None:
     # The engine validates the step (its parameters, a live and a captured read, no runtime
-    # input) and the build keeps it; until the bake stage writes its samples, evaluation
-    # refuses the package by name (scene.cpp: the StepClip has no bake).
+    # input), the build keeps it and its step stage writes its samples: the package evaluates.
     s = Scene(fps=30)
     a, c = Path([0, 1], [[0, 0], [1, 0]], key="a"), Tracker(key="t")
     s.add(a, c)
@@ -711,9 +729,9 @@ def test_a_built_package_carries_the_step_clip_and_waits_for_its_bake(pld_ir, tm
     assert len(steps) == 1, steps
     prop, content = steps[0]
     assert prop == fb.PropertyId.Translation and len(content["step"]["outputs"]) == 3 and content["order"] == 0, steps
-    ev = subprocess.run([pld_ir, "evaluate", str(tmp_path / "scene.pldn"), "--frames", "0:1"], capture_output=True,
-                        text=True)
-    assert ev.returncode != 0 and "the StepClip has no bake; the package skipped the bake stage" in ev.stderr, ev.stderr
+    assert not [c for tr in dump["composition"]["tracks"] for c in tr["clips"] if c["content"]["type"] == "Spring"]
+    ev = subprocess.run([pld_ir, "evaluate", str(tmp_path / "scene.pldn")], capture_output=True, text=True)
+    assert ev.returncode == 0, ev.stderr
 
     # A runtime input reaching the step is refused (RUNTIME_INPUT_IN_BAKED_SINK).
     s2 = Scene(fps=30)
