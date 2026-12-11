@@ -19,7 +19,7 @@
 // - A clip's value (clip_value): a Tween's from + ((to - from) * r) with r the progress
 //   interval through the rate program; an ExprClip at clip-local seconds; a
 //   ProgressClip at progress, its start value and elapsed seconds, with its captures in
-//   place of their reads. A Spring (its bake is a later stage's), a WarpClip and a clip
+//   place of their reads. A Spring or a StepClip (its bake is a later stage's), a WarpClip and a clip
 //   with no content are refused.
 // - What a clip computes once (captures.h): its start, its captures and its held end
 //   are the evaluator's own (SceneEvaluator::clip_memo, called in memo() alone), taken
@@ -1174,6 +1174,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
           break;
         }
         case S::ClipContent::Spring:
+        case S::ClipContent::StepClip:
           break;  // refused where reached: its values are the bake stage's
         case S::ClipContent::WarpClip:
           break;  // refused where reached: a warp moves geometry (Geo::Refused)
@@ -1356,6 +1357,9 @@ bool RangeEvaluator::Impl::kind_enclosed(std::uint32_t k, std::uint32_t c, ir::D
     case S::ClipContent::Spring:
       return unavailable(d, tr.eval.node,
                          ci.what + " is a Spring, whose values are its bake, made by the bake stage after layout");
+    case S::ClipContent::StepClip:
+      return unavailable(d, tr.eval.node,
+                         ci.what + " is a StepClip, whose values are its bake, made by the bake stage after layout");
     case S::ClipContent::WarpClip:
       return unsupported(d, tr.eval.node, ci.what + " is a WarpClip, which is not enclosed yet");
     case S::ClipContent::NONE:
@@ -1779,6 +1783,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::clip(std::uint32_t k, std::uint32_t c
       return out;
     }
     case S::ClipContent::Spring:
+    case S::ClipContent::StepClip:
     case S::ClipContent::WarpClip:
     case S::ClipContent::NONE:
       break;  // kind_enclosed refused each
@@ -2498,8 +2503,8 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     return false;
   };
   // A turn about z alone at every instant (an Angle is one by definition): the base Rotation and
-  // every clip of its track, a tween's ends or a progress or expression clip's value; a Spring's
-  // or a warp's is not checked by structure, and refused.
+  // every clip of its track, a tween's ends or a progress or expression clip's value; a Spring's,
+  // a StepClip's or a warp's is not checked by structure, and refused.
   const auto about_z = [&](std::uint32_t n) {
     const S::Property* r = prop(*comp->nodes()->Get(n), S::PropertyId::Rotation);
     if (r && !zero_xy(r->value_type(), r->value())) return false;
@@ -2521,6 +2526,7 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
               return false;
             break;
           case S::ClipContent::Spring:
+          case S::ClipContent::StepClip:
           case S::ClipContent::WarpClip:
           case S::ClipContent::NONE:
             return false;
@@ -2549,7 +2555,7 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
   }
   if (!about_z(g))
     return group + "'s rotation is not a turn about z alone by structure (x and y a constant 0 in its base and in "
-                   "every tween's ends and clip's value; a Spring is not checked)" + kRemedy;
+                   "every tween's ends and clip's value; a Spring or a StepClip is not checked)" + kRemedy;
   if (written(g, S::PropertyId::StrokeScale)) return group + "'s stroke_scale is written by a track" + kRemedy;
   const S::Property* sp = prop(gn, S::PropertyId::StrokeScale);
   const S::Track* scale_track = written(g, S::PropertyId::Scale);
@@ -2602,6 +2608,7 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
                uniform(S::Value::ExprRef, clip.content_as_ProgressClip()->value());
           break;
         case S::ClipContent::Spring:
+        case S::ClipContent::StepClip:
         case S::ClipContent::WarpClip:
         case S::ClipContent::NONE:
           ok = false;

@@ -1347,6 +1347,29 @@ TEST(RangeRefusals, ASpringInTheChainIsNamedWithTheChain) {
       << messages(d);
 }
 
+TEST(RangeRefusals, AStepClipInTheChainIsNamedWithTheChain) {
+  // C3 AD13: b reads a's x; a's translation is stepped. A step clip's samples are the bake
+  // stage's, after layout: refused by its kind (not as a clip kind the file does not know).
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(30);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.step(a, P::Translation, iv,
+         {(s.b.param(1) + s.b.param(5)).id, s.b.param(2).id, s.b.param(3).id});
+  const auto b = s.group();
+  s.base(b, P::Translation, expr({read(s, a, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(r->property(b, P::Translation, 0, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE",
+                   {"Path (node 1)", "is a StepClip, whose values are its bake", "Group (node 2).translation",
+                    "read 0 (the property of Path (node 1))"}))
+      << messages(d);
+  EXPECT_EQ(messages(d).find("a clip kind this file does not know"), std::string::npos) << messages(d);
+}
+
 TEST(RangeRefusals, AMorphIsALaterStagesOutput) {
   // At layout no morph is baked: the bake stage runs after it (C3 AD8), and a morph's
   // geometry is its bake. An obstacle that is or holds a morph is refused by name,
