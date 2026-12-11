@@ -1,0 +1,12 @@
+frames 18026; children [('play', 0.5, 15), ('wait', 0.5, 15), ('play', 0.5, 15), ('play', 200.0, 6000), ('wait', 100.05, 3002), ('play', 299.3, 8979)]
+distinct nonzero dt Manim hands out here: 15, from 0x1.1111111110000p-5 to 0x1.1111111112000p-5; the period 0x1.1111111111111p-5
+  frame    44 (K=   42): manim 0x1.6666666666666p+0 engine 0x1.666666666666bp+0 gap 1.110e-15 = 5 ulp; bound 6.839e-15
+  frame    99 (K=   96): manim 0x1.9999999999990p+1 engine 0x1.9999999999996p+1 gap 2.665e-15 = 6 ulp; bound 3.482e-14
+  frame   999 (K=  996): manim 0x1.0999999999988p+5 engine 0x1.09999999999f9p+5 gap 8.029e-13 = 113 ulp; bound 3.679e-12
+  frame  4999 (K= 4996): manim 0x1.4d11111111108p+7 engine 0x1.4d1111111101fp+7 gap 6.622e-12 = 233 ulp; bound 9.241e-11
+  frame  9999 (K= 9994): manim 0x1.4d22222222263p+8 engine 0x1.4d22222222587p+8 gap 4.570e-11 = 804 ulp; bound 3.697e-10
+  frame 14999 (K=14994): manim 0x1.f3cccccccc7c6p+8 engine 0x1.f3cccccccd94fp+8 gap 2.552e-10 = 4489 ulp; bound 8.321e-10
+  frame 18025 (K=18020): manim 0x1.2c55555554fc4p+9 engine 0x1.2c55555555926p+9 gap 2.731e-10 = 2402 ulp; bound 1.202e-09
+bit-equal at 35 of 18026 frames; worst gap 2.732e-10 at frame 15364; largest gap / bound 3.13e-01; the bound held at every frame
+frames on a whole second of accumulated time: 600; where `acc >= n` differs between Manim and the engine: 313; first: [(32, 1, True, False), (63, 2, False, True), (513, 17, False, True), (543, 18, False, True)] (frame, n, manim's verdict, the engine's)
+Manim's dt written as j*period - (j-1)*period: bit-equal to Manim's sum at 18026 of 18026 frames
