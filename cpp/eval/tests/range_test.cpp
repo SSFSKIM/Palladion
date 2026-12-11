@@ -3383,7 +3383,8 @@ TEST(RangeEvaluator, APaintRankIsEnclosedConstantAndTracked) {
   for (auto [t0, t1] : {std::pair{0 * f, 10 * f}, std::pair{10 * f, 20 * f}, std::pair{5 * f, 25 * f}}) {
     const auto v = t.r->property(ranked, P::PaintRank, 0, t0, t1, d);
     ASSERT_TRUE(v) << messages(d);
-    for (std::int64_t at = t0; at < t1; at += f / 4) EXPECT_TRUE(v->contains(t.e->evaluate(at).nodes[ranked][P::PaintRank][0])) << at;
+    for (std::int64_t at = t0; at < t1; at += f / 4)
+      EXPECT_TRUE(v->contains(t.e->evaluate(at).nodes[ranked][P::PaintRank][0])) << at;
   }
   const auto held = t.r->property(ranked, P::PaintRank, 0, 10 * f, 20 * f, d);
   ASSERT_TRUE(held) << messages(d);
