@@ -145,11 +145,18 @@ TEST(StaticPath, APaintRankChangesOnlyTheFramesItChangesWithin) {
   // on either side, hold. Every frame is the reference's, byte for byte.
   Package s;
   Spans span{s, {}};
-  const auto stepped = s.path(0, unit_square());
+  // Placed apart: steps that differ only in the order of identical draws compare equal (the
+  // entity is no field of the comparison), and would be held as one.
+  const auto placed = [&](double x) {
+    const auto n = s.path(0, unit_square());
+    s.base(n, P::Translation, constant({x, 0, 0}));
+    return n;
+  };
+  const auto stepped = placed(0);
   s.tween(stepped, P::PaintRank, span(10, 0), constant({0}), constant({2}));
-  const auto still = s.path(0, unit_square());
+  const auto still = placed(0.5);
   s.base(still, P::PaintRank, constant({1}));
-  const auto tweened = s.path(0, unit_square());
+  const auto tweened = placed(1);
   s.tween(tweened, P::PaintRank, span(20, 4), constant({0}), constant({3}));
   span.finish(30);
   auto built = build(s);
@@ -186,6 +193,9 @@ TEST(StaticPath, APaintRankChangesOnlyTheFramesItChangesWithin) {
     EXPECT_EQ(order(9, k).front(), stepped + 1) << k;
     EXPECT_EQ(order(10, k).back(), stepped + 1) << k;
   }
+  // Frame 10 is held (one overlay step for its shutter); frame 21 is not.
+  EXPECT_EQ(root(snapshot_of(*e, 10, 8)).overlay()->steps()->size(), 1u);
+  EXPECT_GT(root(snapshot_of(*e, 21, 8)).overlay()->steps()->size(), 1u);
   // Inside frame 21 the tween's rank passes 1: its first step paints `tweened` before
   // `still`, its last after.
   EXPECT_EQ(order(21, 0), (std::vector<std::uint32_t>{tweened + 1, still + 1, stepped + 1}));
