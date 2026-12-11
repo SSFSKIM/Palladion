@@ -415,8 +415,9 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
 // positions are written with its first's bits, by dense threads: thread y < gridV writes sample (gridU - 1, y), thread
 // gridV + x writes (x, gridV - 1), one writer per destination. A destination's position words are read by no thread of
 // this pass and a source is never a destination, so no thread reads a word another writes; and a copying thread reads
-// no flag word (a destination's is its own thread's to write), so the copy is unconditional: within a closed range a
-// pair is position-flagged on both sides or on neither, and both sides of a flagged pair hold the same sanitised 0.
+// no flag word (a destination's is its own thread's to write), so the copy is unconditional: a position-flagged
+// destination takes its source's bits too. Within a closed range a pair is flagged on both sides or on neither, and
+// neither side of a flagged pair is drawn.
 // Every thread writes its flag word, so the pass performs the write it declares.
 [shader("compute")]
 [numthreads(64, 1, 1)]

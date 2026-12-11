@@ -67,8 +67,9 @@
 // a surface scaled to zero, does not close). An edge with a position-flagged end counts
 // neither there nor in the bound's c. Where it closes, sample (gridU - 1, y)'s position is
 // written with (0, y)'s bits, a position-flagged one too (within a closed range a pair is
-// flagged on both sides or on neither, and neither side is drawn); v likewise with rows. The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone
-// closes, (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
+// flagged on both sides or on neither, and neither side is drawn); v likewise with rows.
+// The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone closes,
+// (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
 // derivatives, flags and the index stream stay each side's own, so a crease where a
 // range closes shades as it would without the weld. The decision is
 // carried by the step's seam word S: the evaluation pass's thread 0 of the step writes it 0,
