@@ -711,7 +711,17 @@ struct SyncCounters {
     uint64_t queueWaits = 0;             // submissions that wait for the other queue
     uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
     uint64_t stagingChunksFreed = 0;     // of those, released while the device lives
-    uint64_t stagingBytesHeld = 0;       // not a count of events: the bytes of the staging chunks the device holds now
+    // Not a count of events: the bytes of the staging chunks the device holds now. Its bound (C1 K2.h; the policy and
+    // its constants are src/staging.h): after each collection (every beginCommands, and every upload that needs a new
+    // chunk) the pool holds only the chunks the pending uploads use, the chunks submissions still in flight read, the
+    // chunks at least one of the last 64 submissions (on either queue) read, and at most four other chunks of the
+    // smallest size, 4 MiB (the floor, 16 MiB). A chunk is released only once every submission that read it has
+    // completed. A device that makes no call gives nothing back until its next call or its destruction, and what it
+    // then holds is what its last 64 submissions read, not the most it ever held. A new chunk is the upload's size
+    // rounded up to one of eight sizes per doubling (at least 4 MiB), and an upload reuses a free chunk only of at most
+    // twice that size, so a frame that grows slowly adds chunks in the log of its growth, and memory follows uploads
+    // that shrink.
+    uint64_t stagingBytesHeld = 0;
     uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
                                          // work (on Metal, writes with nothing in flight go in place instead)
 };
@@ -781,7 +791,13 @@ public:
     // Uploads, ordered after every submission made before the call and before the next one; the caller's memory may
     // be reused on return. writeTexture fills one mip of one layer of a single-sample kTexCopyDst texture (the texture,
     // or a view of that mip and layer) from rows of bytesPerRow; a texture the open encoder already uses cannot be its
-    // target (an error: the upload would land before that use).
+    // target (an error: the upload would land before that use). An upload is copied into the device's staging memory
+    // (SyncCounters::stagingBytesHeld), except on Metal with nothing in flight and nothing queued, where it is written in
+    // place. When the staging memory it needs cannot be allocated, the pool first releases its idle chunks and tries
+    // once more; failing that the upload is refused: nothing is queued, the target keeps what it held (so what is then
+    // rendered from it is not what the caller meant), and the error is counted (errorCount, DeviceOptions::onError,
+    // naming the target and the size). The device stays usable, other uploads are untouched, and a later upload that
+    // can be staged succeeds. A caller learns of a refused upload only through that count.
     virtual void writeBuffer(Buffer*, uint64_t offset, const void* data, uint64_t size) = 0;
     virtual void writeTexture(Texture*, const void* data, uint32_t bytesPerRow) = 0;
 
