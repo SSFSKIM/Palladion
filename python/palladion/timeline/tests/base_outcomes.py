@@ -5,15 +5,25 @@ and compared with the head's by `test_base_outcomes.py`.
 
 A comparison of two wires built at the head cannot see a change both share; this one is
 taken at the base itself. Its sources are written at the head (the records and
-`test_owners.Script`) and compiled by whichever SDK is on the path, so the generator runs
-in two steps:
+`test_owners.Script`) and compiled by the SDK `--sdk` names, so the generator runs in two
+steps, from the repository's root:
 
-    python3 -m palladion.timeline.tests.base_outcomes sources SOURCES.json   # at the head
-    PYTHONPATH=<base checkout>/python python3 -I base_outcomes.py outcomes SOURCES.json OUT.json
+    python3 -m palladion.timeline.tests.base_outcomes sources SOURCES.json          # at the head
+    python3 python/palladion/timeline/tests/base_outcomes.py outcomes SOURCES.json OUT.json \
+        --sdk <base checkout>/python
 
-the second from the repository's root; `outcomes` imports nothing of the tests and writes
-each wire from the source's own lines, so the same scene has the same wire wherever it
-runs (under the one script name `outcomes` gives the run). Regenerated, as its own commit, whenever the base moves.
+`outcomes` puts `--sdk` first on `sys.path` and fails outright unless `palladion` imports
+from it (not `-I`, which drops the path and lets an import error pass for a refusal of
+every row); an import error in a row fails the run too, never a row. It imports nothing
+of the tests and writes each wire from the source's own lines, under one script name, so
+the same scene has the same wire wherever it runs. Regenerated, as its own commit,
+whenever the base moves.
+
+A refused row is `refused:<code>:<digest>`: the refusal's code (a diagnostic's, else its
+class's name) and the first 16 hex digits of the sha256 of its message. Nothing in the
+message is normalised: the base's messages name only the case's own lines
+(`<case>:<line>`, the source's), no file path, address or line of the SDK, and they were
+the same at the base and the head, on linux and on macOS.
 """
 
 from __future__ import annotations
@@ -71,8 +81,11 @@ def outcome(name: str, row: dict) -> str:
     try:
         exec(compile(row["source"] + tail, f"<{name}>", "exec"), ns)  # noqa: S102
         wire = ns["_wire"]
+    except ImportError:
+        raise  # the SDK is missing or broken: no outcome of a row
     except Exception as e:  # noqa: BLE001 - a refusal is an outcome
-        return f"refused:{getattr(e, 'code', None) or type(e).__name__}"
+        digest = hashlib.sha256(str(e).encode()).hexdigest()[:16]
+        return f"refused:{getattr(e, 'code', None) or type(e).__name__}:{digest}"
     return "sha256:" + hashlib.sha256(wire).hexdigest()
 
 
@@ -90,6 +103,14 @@ if __name__ == "__main__":
         with open(sys.argv[2], "w") as f:
             json.dump(sources(), f)
     else:
+        sdk = sys.argv[sys.argv.index("--sdk") + 1]
+        sys.path.insert(0, sdk)
+        import os
+
+        import palladion
+
+        if not os.path.abspath(palladion.__file__).startswith(os.path.abspath(sdk) + os.sep):
+            sys.exit(f"palladion imports from {palladion.__file__}, not from --sdk {sdk}")
         with open(sys.argv[2]) as f:
             rows = json.load(f)
         with open(sys.argv[3], "w") as f:
