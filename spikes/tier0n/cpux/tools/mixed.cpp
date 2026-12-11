@@ -8,8 +8,9 @@
 //                [--modes gpu,cpu,mixed] [--workers W] [--worker-threads T] [--slots S] [--check 1] [--model-threads M]
 // Per scale and mode, one JSON line: frames rendered (the frame list L times), wall seconds, frames per second, the
 // frames each side took, and with --check the frames whose RGBA8 and b_s (halves) equal G2's model's (every frame
-// is read back and compared, whichever side took it; a check pass is separate from the timed pass, which reads
-// nothing back). Untimed unless run inside the measurement lock on a quiet host.
+// is read back and compared, whichever side took it; the check passes run first, on their own instances, and the
+// rate passes and the calibration on instances that neither copy out nor read back any frame). Untimed unless run
+// inside the measurement lock on a quiet host.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,8 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <memory>
+#include <numeric>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -407,27 +410,46 @@ int main(int argc, char** argv) {
           want.push_back(out_hash(m.rgba8, h));
         }
       }
-      g2::GpuOptions gfo;
-      gfo.bs = true, gfo.capture = check, gfo.reuse = false, gfo.keep = false;
-      gfo.slots = uint32_t(std::stoi(get("--slots", "3")));
-      g2::GpuOptions gco = gfo;
-      gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
-      gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
-      g2::Gpu gf(*dev, file.paths, gfo), gc(*dev, file.paths, gco);
+      // G2 in full (gf) and the compose instance (gc), warmed: every frame once through G2 in full (regions grown);
+      // the compose instance by a G2 frame of its own. Capture (each frame's RGBA8 and b_s copied to host-visible
+      // memory) only on the check pass's instances: on a discrete GPU that copy crosses the bus every frame, so the
+      // rate passes and the calibration run on instances without it.
+      auto make = [&](bool capture) {
+        g2::GpuOptions gfo;
+        gfo.bs = true, gfo.capture = capture, gfo.reuse = false, gfo.keep = false;
+        gfo.slots = uint32_t(std::stoi(get("--slots", "3")));
+        g2::GpuOptions gco = gfo;
+        gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
+        gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
+        std::pair<std::unique_ptr<g2::Gpu>, std::unique_ptr<g2::Gpu>> p{
+            std::make_unique<g2::Gpu>(*dev, file.paths, gfo), std::make_unique<g2::Gpu>(*dev, file.paths, gco)};
+        for (size_t i = 0; i < dls.size(); ++i)
+          for (g2::Gpu* g : {p.first.get(), p.second.get()})
+            for (int k = 0;; ++k) {
+              g2::GpuFrame f = g->set_frame(dls[i], bg);
+              auto* e = dev->begin();
+              g->record(e, f);
+              dev->wait(dev->submit(e));
+              g2::GpuCounts c;
+              if (!g->finish(f, c)) break;
+              if (k > 32) throw std::runtime_error("tier0n-mixed: still overflowing");
+            }
+        return p;
+      };
       Workers wk(nwork, wthreads);
       wk.dls = &dls, wk.bg = bg, wk.mapped = get("--mapped", "0") == "1";
-      // warm: every frame once through G2 in full (regions grown); the compose instance by a G2 frame of its own
-      for (size_t i = 0; i < dls.size(); ++i)
-        for (g2::Gpu* g : {&gf, &gc})
-          for (int k = 0;; ++k) {
-            g2::GpuFrame f = g->set_frame(dls[i], bg);
-            auto* e = dev->begin();
-            g->record(e, f);
-            dev->wait(dev->submit(e));
-            g2::GpuCounts c;
-            if (!g->finish(f, c)) break;
-            if (k > 32) throw std::runtime_error("tier0n-mixed: still overflowing");
-          }
+      std::vector<std::string> modes = split(get("--modes", "gpu,cpu,mixed"));
+      // the check passes first, every frame read back and compared, on capturing instances (released after)
+      std::map<std::string, Run> chks;
+      if (check) {
+        std::vector<int> once(dls.size());
+        std::iota(once.begin(), once.end(), 0);
+        auto k = make(true);
+        for (const std::string& mode : modes) chks[mode] = pass(*dev, *k.first, *k.second, &wk, dls, bg, once, mode, &want);
+      }
+      auto inst = make(false);
+      g2::Gpu& gf = *inst.first;
+      g2::Gpu& gc = *inst.second;
       // calibration: each kind of submission alone on the GPU (nothing else in flight), its span by timestamps:
       // G2 in full, and a CPU frame's upload plus composite (the records emitted beforehand, outside the span)
       std::vector<double> cal_g2, cal_cu, cal_up_host;
@@ -474,10 +496,8 @@ int main(int argc, char** argv) {
       std::vector<int> seq;
       for (int l = 0; l < loops; ++l)
         for (size_t i = 0; i < dls.size(); ++i) seq.push_back(int(i));
-      for (const std::string& mode : split(get("--modes", "gpu,cpu,mixed"))) {
-        Run chk;
-        if (check) chk = pass(*dev, gf, gc, &wk, dls, bg, std::vector<int>(seq.begin(), seq.begin() + long(dls.size())),
-                              mode, &want);
+      for (const std::string& mode : modes) {
+        const Run chk = check ? chks[mode] : Run{};
         const Run r = pass(*dev, gf, gc, &wk, dls, bg, seq, mode, nullptr);
         if (mode == "cpu") fps_cpu = double(seq.size()) / r.wall_s;
         // the mixed ceiling: the CPU path's frames, and the GPU's time left over at G2's own cost a frame

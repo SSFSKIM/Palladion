@@ -161,7 +161,36 @@ Findings so far (L4, untimed, results/tier0n-cpux-mixed-l4-1918Z and -1921Z):
 - The device thread's host work per frame on S-60k is large: set_frame 3-6 ms (G2's packing), upload_records 3.3-7.5
   ms (copy and relocation). An entry that lets the executor emit into G2's staging (proposed to the G1 worker)
   removes the upload's host copy and relocation.
-The retake with G2 at 3 slots and calibrated ceilings waits for the L4.
+The retake at 2^-10 (results/tier0n-cpux-mixed-l4-g10-2020Z, binary a276a1cae, G2 at 3 slots, calibrated; L4,
+untimed, other processes 0-0.5 cores except the last two rows):
+- Every frame checked equals the model, 414 frames from both sides: the first Vulkan run of G2's 2^-10 kernels in
+  this harness.
+- In this harness G2 alone costs 5.0 / 11.7 ms a frame on W-illus-flat (1080p / 4K) and runs at that rate, 190-200 /
+  79-85 fps, at 3 slots as at 2: the GPU is busy, not idle.
+
+| workload | layout, upload | G2 alone | CPU path | mixed | ceiling | mixed / G2 |
+|---|---|---|---|---|---|---|
+| W-illus-flat 1080p | 4 x 7, in place | 190 | 140 | 243 | 275 | +28% |
+| W-illus-flat 1080p | 4 x 7, copy | 200 | 132 | 256 | 278 | +28% |
+| W-illus-flat 1080p | 1 x 27, copy | 200 | 102 | 247 | 260 | +23% |
+| W-illus-flat 4K | 4 x 7, in place | 81 | 75 | 104 | 117 | +29% |
+| W-illus-flat 4K | 4 x 7, copy | 85 | 73 | 112 | 121 | +31% |
+| W-illus-flat 4K | 1 x 27, copy | 79 | 61 | 105 | 115 | +33% |
+| S-60k 1080p | 4 x 7, in place | 109 | 59 | 123 | 150 | +13% |
+| S-60k 1080p | 1 x 27, copy | 109 | 45 | 132 | 140 | +21% |
+| S-60k 4K | 4 x 7, in place | 48 | 39 | 62 | 76 | +29% |
+| S-60k 4K | 1 x 27, copy | 47 | 28 | 65 | 69 | +38% |
+
+S-60k 4 x 7 with the copy ran beside 19-27 cores of other processes (a build) and is left out. The device thread
+is not the limit: its busy share in mixed is 0.16-0.27 on W-illus-flat and 0.43-0.64 on S-60k.
+
+These rows most likely carry a handicap of the harness's own, not yet confirmed: their rate passes ran on instances
+that capture every frame (its RGBA8 and b_s copied to host-visible memory, some 25 MB at 1080p and 100 MB at 4K
+across the bus). G2 by itself ran these frames at 4.10 / 8.06 ms (243.9 / 124.1 fps, 2^-8, the findings ledger), and
+the gap to 5.0 / 11.7 here, 0.9 / 3.6 ms, is about what those bytes take over PCIe 4. Against 244 / 124 the mixed rows
+are +0-5% at 1080p and -10-16% at 4K. The CPU path's composite captured too (t_cu 2.1 / 6.0 ms). tier0n-mixed now
+runs the check passes on capturing instances and the rate passes and calibration on instances without capture; the
+retake with that waits for the L4.
 
 ## Checks (all untimed)
 
