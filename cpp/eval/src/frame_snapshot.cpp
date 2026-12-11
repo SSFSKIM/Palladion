@@ -413,6 +413,10 @@ class Realizer {
     }
     const std::array<double, 6> a = affine2(transform);
     if (form_ == RebaseForm::Switch && !(overlay_magnitude(a, b) > kRebaseM0)) return false;  // NaN: plain
+    // A world with an entry that is not finite (an overflowing product of scales) is the plain
+    // form's to refuse, as it refused before: in either form, the forced one included.
+    for (double v : a)
+      if (!std::isfinite(v)) return false;
     const std::array<double, 2> h = frame_half(e_.frame_size);
     const double r = stroke ? stroke_reach(e_, n, i) : 0;
     const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
