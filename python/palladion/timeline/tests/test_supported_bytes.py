@@ -24,6 +24,14 @@ import pytest
 from palladion.mobject import using_measure_provider
 from palladion.timeline import listpresence as LP
 
+
+def _wire(scene, arm):
+    return scene._to_wire(arm)  # WIRE_LINE: a morph made at compile names this line in its site
+
+
+# The line of `_wire`'s call the digests were taken with: camera_pixels' morph, made at compile,
+# names its caller's line in a site, so its digest holds for this line alone.
+WIRE_LINE = 29
 ROOT = Path(__file__).resolve().parents[4]
 NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
                            if line.strip() and not line.startswith("#")))
@@ -34,13 +42,9 @@ TRUNK = {
         "expr_surface": "1a347eee2c7a6cad5442f9134a5f00fa857336b63edcf01f66f6634ae5244b34",
         "vertex_form": "e49120bf183a26b40f142dec27231e2f8cc029b8b90ee3e013f707dddfccd641",
         "circle_area": "05f88055e0fda1f3b9cef780cea99ae2e03b09850b04e110e05391d23881893d",
-        "camera_pixels": "4a837ec86a76387a0587035d1a9b72257a617b2f247eb520bb0527255d0dc7c5",
+        "camera_pixels": "e1433341e80fae43e6ddb995152f7f30f58979be2758577e2f7fc341a5ea71c9",
     },
 }
-
-
-def _wire(scene, arm):
-    return scene._to_wire(arm)  # one line: a wire holds its caller's line in sites (camera_pixels' morph)
 
 
 def _scene(script: Path):
@@ -60,6 +64,12 @@ def measured():
         pytest.skip("no pld-measure (build the release preset, or set PALLADION_TYPESET_TOOL)")
     with using_measure_provider(TypesetToolProvider(exe)) as p:
         yield p
+
+
+def test_the_wire_is_taken_on_the_line_the_digests_were() -> None:
+    assert _wire.__code__.co_firstlineno + 1 == WIRE_LINE, (
+        "_wire's call moved: camera_pixels' wire names its line, so retake the digests at the base "
+        "with the call on its new line and set WIRE_LINE to it")
 
 
 def test_every_supported_example_is_listed() -> None:
