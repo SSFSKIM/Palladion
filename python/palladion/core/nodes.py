@@ -236,7 +236,10 @@ class Node:
     scale = Prop(P.Scale, 3)
     opacity = Prop(P.Opacity, 1)
     visible = Prop(P.Visible, 1)
-    z_index = Prop(P.ZIndex, 1)
+    z_index = Prop(P.ZIndex, 1)  # 2D paint order among siblings; ties go by paint_rank, then node order
+    # Paint order among siblings of equal z_index, ties in node order: written by the timeline's
+    # presence pass (Manim's place in the scene list), not an authoring name.
+    paint_rank = Prop(P.PaintRank, 1)
     stroke_scale = Prop(P.StrokeScale, 1)
 
     def __init__(self, *children: Node, key: str | None = None, type_name: str | None = None,
