@@ -154,3 +154,134 @@ Registered before any Palladion frame of the scene exists, on the C3 session's r
 - **Left out, and why.** The diamonds, the parabola, the axes and the text are not registered. During the zoom they run off the frame, and an ink cut by the frame's edge reads the edge, not the shape, so it carries nothing about the camera. Windowing them to what stays inside would register choices made with Manim's frames in view.
 - **Translation.** The scene is translated by the registered rules, and two departures are declared. `scene_checks` (`guard_fades`, `assert_scene_clear`) draws nothing and is a no-op. `cue` and `hold` become waits to the same times, taken from the unit's `audio/durations.json`, so a frame's absolute index is the same instant on both sides. If the translated scene does not build, or differs before the stretch for a reason outside the camera, the comparison is cut to the stretch: the scene's state at call 18's end is authored directly, declared as such, and the reason goes to the owning lane.
 - **Registration file.** `registration.json`, SHA-256 `c09c8e7dcfdd04eabc52d8197dcc8634257ca24677b9d81df2aeb8a9a37e466a`. It holds, per registered frame, its call, offset, absolute index and the index of the release's PNG (the release writes a still wait once, so the two differ), and per quantity its colour, window and Manim's reading. It is made by `register.py` (`6148adb7…c78361a`) from the release's frames and the timeline written by `timeline.py` (`d3aa2cf0…37e7e0`). The scripts and the file are local, under `~/.local/share/palladion-c3/v10/camera/s14/`, until the comparison's head commits them unchanged.
+
+## The owner set's census of updaters, list edits and waits (`V10`, 2026-12-11)
+
+Counts over the owner's reference set, measured to size rulings and ports. Nothing in this section is registered for comparison with Palladion. The scripts, and the summaries they printed, are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-v10-census-runs/`. Each script's head says how it is run. The records are not committed; each is named here by line count and SHA-256, so that a rerun can be compared with them.
+
+**Conditions, common to every pass.**
+- Manim CE 0.20.1 in the pinned venv (`tests/parity/README.md`).
+- The reference set is read at `~/.local/share/palladion-manim-ref/` and never copied.
+- `drive.py` runs each unit, one unique file of a video that defines a `construct`, in a seeded order, in the owner-set driver's sandbox, on a shadow copy of its video's scripts (`tests/parity/registration/owner_set.py`, `shadow` and `attend`, as in the owner set above).
+- Budgets per unit: 300 s of processor time and 900 s by the clock for a skipped pass; 1,800 s and 3,600 s for a full loop. No unit reached either bound.
+- Hosts: palladion-cpu, 8 wide, in `~/c1/<checkout>/`. Small reruns on a macOS host, at most 3 wide.
+- Two plays are used:
+  - The release's skipping play: one step per play at t = run_time, the renderer's clock advanced by each play's exact run time.
+  - The full loop: every frame at 30 fps through `Scene.play_internal` and `update_to_time`, with only the raster stubbed, and the clock advanced by whole frames.
+- Every figure below names the play it was taken under.
+
+**Equivalence of the committed scripts.** Each script was cut to the path-free form committed here and rerun on a few units. Its output equals what the version that made the records gave (`equivalence.out`):
+- `instrument.py` (full loop), `lists.py` (skipping) and `waits.py` each match their records on 3 units, line for line. `lists.py` also matches on the narrow scene `S03_Solvability`, with its aligned and hit lines.
+- `track.py` matches on 1 pick.
+- Of the summarisers, all but `summ2.py` print byte-identical output. `summ2.py` lost its superseded Transform-subject section; `morph.py` replaces it.
+
+### The census of live updaters on copies (full loop)
+
+- **Records.**
+  - First pass: `merged1.jsonl`, 46,556 lines, `fcc9cd05ad8f7c0f27171a8a854ad6626cd3e1c6bf4fbac3b776829f4e24a579`. That is the full loop on palladion-cpu, with its 72 scenes in 13 files replaced by `mac72.jsonl`, 949 lines, `b18b0dcc13a929530cb39b0226005375e9a21974486d4509fd1ec3a5d869250c` (`pick-mac.json`). On Linux, a font-cache miss there trips the owner's frame check, which ends the process (`os._exit`), so those scenes were run on macOS.
+  - Narrowed rerun: `run2.jsonl`, 44,788 lines, `a4da81775e8a8ae8122cc96c86a9db54da4378d98524633982d0f28b300cd2ae`. It follows every subject of a Transform-family animation, not only its first.
+- **Population.**
+  - First pass: 1,021 units, every unique file that defines a `construct`, in 333 videos; 5,115 scenes; 146,156 plays. 4 files failed to import: 2 FileNotFoundError, 1 ModuleNotFoundError, 1 ValueError. 33 scenes raised: 18 ClearanceError, 12 KeyError, 2 AttributeError, 1 NotImplementedError.
+  - Narrowed rerun: the 752 files that hold a live updater at some frame of the first pass, in 310 videos; 4,615 scenes (4,543 on palladion-cpu and the 72 on macOS); 131,288 plays.
+  - `prefilter.py` (`pick-census.json`) bounds the census statically: 1,020 of the 1,021 files lie in a video whose scripts name a way to attach an updater.
+- **Figures** (`summ2.out`): 10,897 animation leaves have a live updater on a copy, in 6,870 plays, 2,437 scenes and 640 files.
+  - Follows (a copy changes at 2 or more frames, with no dt updater among the changing copies): 766 leaves in 359 scenes and 161 files.
+  - Steps (the same, with a dt updater): 452 leaves in 215 scenes and 104 files.
+  - Cancelled (the target changes at its first update only): 294 leaves in 187 scenes and 106 files.
+  - `track.py` follows 11 leaves of these frame by frame against the frozen model (`track.jsonl`, 22 lines, `86bd8f57f56eeda97b433f161143ba7424350f87eeb11ea141d08c9ad0fd5041`).
+- **Transform subjects that carry a live updater later** (narrowed rerun; `morph.out`):
+  - Non-replacing `Transform` (12), `TransformFromCopy` (8) and `MoveToTarget` (3): 23 objects, none with dt.
+  - 5 objects, in 3 scenes, had the updater attached before the play: ap2-u10c01 `scenes.py:480` and `:484`, ap2-u11c04 `scenes.py:1367`, `S10_ThreeBins.py:130` and `:173`. The other 18 were given it after.
+  - `.animate`: 231 objects.
+
+### Later list edits through families an alignment changed (skipping play)
+
+- **Record.** `lists.jsonl`, 11,013 lines, `fdbf3b0e07103985ddaba25a0e8c2b13809c3ce8f3be1b6876b4f0486d43674b`. The summary is `lists_summary.out`.
+- **Population.** 1,021 units and 4,983 scenes. That is the first pass's 5,115 less two groups of scenes the skipping play does not reach:
+  - the 72 scenes Linux fonts stop;
+  - 60 scenes in 10 files where the owner's frame checks end the process (`os._exit(1)`) under the skipping play before those scenes run.
+  The same 4 files failed to import, and 163 scenes raised.
+- **Play-count check.** Each scene's plays are compared with the census's full loop. 407 scenes differ and are left out, which leaves 4,576 scenes and 128,752 plays.
+  - 285 differ by one play and raised in neither loop.
+  - 6 differ by one play and raised: 5 under the skipping play only, 1 in both.
+  - 96 raised under the skipping play only, with larger differences.
+  - 20 raised in neither and differ by 2 or more plays: scenes that loop on the clock.
+  - Cause: the owner's `cue` and `hold` wait until `self.renderer.time` reaches a time. The skipping play advances that clock by exact run times and the full loop by whole frames, so a cue whose target falls within a frame gains or drops a wait. All 140 videos with a differing scene read the renderer's clock; so do 322 of the 330 videos that hold a scene (the 333 less 3 whose only file fails to import: two FileNotFoundError, one ModuleNotFoundError).
+  - The left-out scenes hold no hit. Leaving them out moves the denominator only.
+- **Denominator.** 154,994 begins of the release's `Transform` family, counted by `isinstance`.
+  - 3,100 changed a family: 1,466 whose object stays (`Transform` 546, `TransformFromCopy` 909, `.animate` 11) and 1,634 replaced (`ReplacementTransform`). Every one of them gained padding copies; in 919 a member was also pushed under a new group.
+  - Unchanged: FadeIn 52,533; FadeOut 37,690; `.animate` 30,598; Indicate 13,705; Transform 3,668; ReplacementTransform 3,433; TransformFromCopy 1,116; the Grow family 8,552; nine smaller classes 599.
+  - 151,894 + 3,100 = 154,994.
+- **Narrow figure:** a later `Scene.replace` of a strict member of such a family. 10 edits in 3 scenes, 3 files and 3 videos, all through `TransformFromCopy`; in none did the alignment change the parent's own list.
+  - linalg-u2c02-complete-solution `scenes.py:193` `S03_Solvability`: 2 edits, through `:188`.
+  - linalg-u3c03-gram-schmidt `scenes.py:1108` `S09_LeastSquaresQR`: 7, through `:1098`.
+  - amc10-u2c07-recursion-telescoping `scenes.py:136` `S02_FirstTerms`: 1, through `:93`.
+  - Check 2: the three scenes rerun in the full loop give the same plays, begins and 11 hits (`check2.out`; `check2.jsonl`, 27 lines, `98cde8348f8b13239e5d8f1155a3c360782b5a59258bfdb9846ee9bed0e1959d`).
+- **Wide figure:** every later list edit through such a family. 587 edits in 44 scenes, 32 files and 28 videos (37 scenes if each `repair/` copy is counted once).
+  - By edit: `Scene.remove` 546 (in 19 scenes), `TransformMatchingTex` 21, `TransformMatchingShapes` 10, `Scene.replace` 10, `ShowSubmobjectsOneByOne` 0.
+  - By the transform's class: `TransformFromCopy` 475, `Transform` 106, `.animate` 6.
+  - In 224 removes, the alignment had also changed the parent's list.
+  - By what the SDK has today, per scene: 40 reach the edit only through classes on trunk (39 through `TransformFromCopy`, 1 through `.animate`). 3 reach it only through a plain `Transform`, and 1 through both `Transform` and `TransformFromCopy`.
+- **The 546 removes, rerun in the full loop.** `removes_summary.out`; `removes.jsonl`, 1,224 lines, `e91cc277f5e16ca635030bf3eb416946f6451ae104967232ec1893437db8c2a2`, on palladion-cpu, equal to the macOS run apart from the call serial. 19 scenes in 13 files; none raised.
+  - Of a changed family's strict members:
+    - 378 are held on the scene's list by the owner itself, which the release splits;
+    - 77 are inside another list member that holds the owner, which it splits;
+    - 70 are not in the scene at all, so the remove does nothing (all in ap2-u12c03 `scenes.py:707` `S06_Coil`);
+    - 21 stand on the list in their own right, so nothing is split.
+    378 + 77 + 70 + 21 = 546.
+  - Removals of the owner itself, which the skipping pass did not record: 20. 14 were on the list, 4 inside a group on the list, and 2 not in the scene.
+  - The 455 splits: 161 of the removed members are padding copies. They come in 24 remove calls. 12 calls remove every remaining member at once, so the holder leaves the list whole; for example apchem-u4c01 `scenes.py:1225` `S07_CompleteIonic` removes 110 in one call.
+  - The other 12 calls each remove one member and put 29 members on the list in its place (counted once per call; it is the same per object). 8 of them are padding copies, in `S09_SameEvent` (apchem-u4c01 `scenes.py:1374`) and `S03_FirstPayoff` (calcab-u6c07 `scenes.py:307`), each counted twice with its `repair/` copy. None of the 29 has points of its own. The instrument did not read the points inside their families.
+  - 426 removes are between plays. 29 are inside a play, in FadeOut's clean-up.
+
+### Lone waits, and updaters off the scene's list (skipping play)
+
+- **Record.** `waits.jsonl`, 71,598 lines, `fbd3c87eb2749e7abe7157074d45093719ad9fe3d1445d9b0d178ca879d8708b`. The summaries are `waits_summary.out` and `waits_split.out`.
+- **Population.** The list pass's: 1,021 units and 4,983 scenes, with the same failures. The same 407 scenes are left out; they hold 4,172 waits and 874 off-scene cases, which are not counted.
+- **Counted.** 48,809 lone waits in 4,505 scenes.
+  - By the call line's text, 1,792 are a literal `.wait(<number>)` or `.wait()`, and 47,017 are computed: the owner's helpers (`cue`, `hold`, `at`, `c`, `until`, `finish`, `outro` and the like) or an expression on `renderer.time`.
+  - Manim's verdict: 38,893 static and 9,916 non-static. 198 waits give `frozen_frame` themselves.
+- **D**, whether the wait's two frame counts differ (`int(d * fps)` against `len(np.arange(0, d, 1 / fps))`): 44,284 waits at 30 fps (44,085 computed, 199 literal) and 47,024 at 15 fps.
+  - For a computed wait, D is approximate. Its duration was taken from the skipping play's clock, which can differ from a render's by a fraction of a frame. D holds for nearly any duration that is not a whole number of frames.
+- **A**, a holder of a dt updater (attached through `add_updater`) off the scene's family at the wait: 975 waits. 320 of them are non-static for another reason.
+- **Static while A holds:** 655 waits in 246 scenes, 121 files and 84 videos. None gives `frozen_frame`, has another reason to update, or has a dt holder on the scene; the release makes each one static only because its holder is off the list. 12 are literal and 643 computed.
+  - By the holder's phase: after it left for good 352 (124 scenes); before its first entry 225 (136 scenes); never on the scene 59 (5 scenes); left for good and never on 18 (2 scenes); before entry and left for good 1. 352 + 225 + 59 + 18 + 1 = 655.
+  - With D at 30 fps: 605 waits, all computed. After it left 337, before entry 190, never on 59, the two mixes 18 and 1.
+  - Limits of the split: it joins each wait's play index to its scene's dt-holder spans by count, not by object identity. Its "never on" is the remainder, which also takes a holder whose updater set changed while it was off.
+- **Non-static only because of a suspended time-based updater:** 0.
+- **Updaters off the scene's list** (an object off the scene's family across a play while holding an updater; its entry line is the first play at which it is in the family):
+  - first entry with dt: 674 objects in 298 scenes, 138 files and 96 videos;
+  - first entry without dt: 6,037 objects in 1,645 scenes;
+  - return with dt: 0;
+  - return without dt: 62 objects in 33 scenes;
+  - leaving for good with dt: 387 objects in 164 scenes;
+  - leaving for good without dt: 3,558 objects in 1,023 scenes.
+  - The rows without dt are upper bounds: the instrument does not tell a counter from an absolute follower (`always_redraw`, `next_to`), whose first frame back writes Manim's value.
+  - An object that holds an updater but is never on the scene is not recorded.
+
+### `.animate` leaves that share a target (skipping play)
+
+- **Record.** `leaves.jsonl`, 23,608 lines, `a9324ed261808405e13e48370993fa222442764934dcf05255553ff0547a24bc`, written by `leaves.py` through `drive.py`'s `leaves` mode. The summary is `leaves_summary.out`. `leaves.py` and `leaves_summary.py` are committed as they ran.
+- **Population.** As in the list pass: 1,021 units in 333 videos, 4,983 scenes, 4 import failures, 163 scenes raised, 23 units exiting with status 1. The same 407 scenes are left out; they hold 1,672 plays with a `.animate` leaf. Counted: 4,576 scenes and 128,752 plays, of which 14,910 hold a `.animate` leaf.
+- **The shared target.** Each `.animate` builder replaces its mobject's one `target` when it is written, and `MoveToTarget` captures it only when the builder is built. So two builders on one object, built together (in one `play` or one group constructor), hold the later one's target.
+- **Figures.** Plays with two or more `.animate` leaves on one mobject: 11 plays in 10 scenes, 9 files, 8 videos.
+  - 8 plays share one target object, in 7 scenes (6 counting the `repair/` copy once), 6 files and 5 videos. 7 stand at the play's top level and 1 inside a `Succession`.
+  - 6 of the 8 have different builder calls, and Manim keeps only the later builder's call:
+    - osc-fr `scenes.py:763` `S10_FR2_SeriesIdea` (19 objects) and `:946` `S12_FR2_Parallel` (37), set_stroke then set_fill, so the stroke change is lost;
+    - ranal-u1c01-counting-infinity `scenes.py:1262` and `repair/scenes.py:1269` `S12_Payoff` (10 each), the same pattern;
+    - geminival-u1c01-moles-mass-spectra `scenes.py:716` `S06_MassSpectrometer`: 32 dots, each with two `set_opacity` builders of different values inside a `Succession`;
+    - amc10-u4c02-step-by-step `scenes.py:127` `S02_Journey`: one edge given set_color twice, where the later call is the scene's intent.
+  - 2 have identical calls, in amc10-u5c07-whole-numbers `scenes.py:1297` `S16_SequenceSearch` (set_color twice with one colour). Identical calls lose nothing only for absolute verbs: with an incremental verb (`shift`, `scale`, `rotate`, ...) the shared target applies the step once. None of the identical pairs here uses one.
+  - 3 plays hold separate targets, because each builder was built before the next was written:
+    - regress-g2-w5-eval929-7r0hu2 `S05_Training.py:212`;
+    - linalg-u2c05-graphs `scenes.py:285` `S03_Potentials`;
+    - c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd `S07_Inventory.py:124`.
+  - The left-out scenes hold 6 more plays with a shared target.
+- **The wider case.** Members after the first of a `Succession` or a lagged group that are `.animate` leaves, of any object: 149 plays in 91 scenes, 67 files and 47 videos; 1,315 leaves, 102 in a `Succession` and 1,213 in a lagged group. Such a member's target is a snapshot of its object when its builder was written. The pass did not record whether anything moved the object before the member began.
+- **What Palladion gives** (`V3`'s runs on trunk at 77085238, the engine's values read with `pld-ir evaluate`), and `C3`'s ruling of 2026-12-11. A chain is a change read when its animation starts, not a target copy (`AD5`; `python/palladion/mobject/animate.py` lists the named differences).
+  - Two chains of one play that set different properties both apply. `Parallel(a.animate.shift(RIGHT), a.animate.set_color(RED))` ends at (1, 0) and red in either order; `set_stroke(opacity=0.3)` beside `set_fill(opacity=0.5)` ends with both. So the four set_stroke then set_fill plays (osc-fr, ranal) dim the stroke, where Manim does not.
+  - Chains one after the other each start from the one before. Two `set_opacity` chains go to the first value and then to the second: the geminival play ends as Manim's does, by another path.
+  - Two chains that set the same property over the same frames are refused at build by the engine's `PROPERTY_CONFLICT`, identical calls included: the amc10-u4c02 play and the two amc10-u5c07 plays, as written. Manim plays the later value.
+  - Ruled: the shared target is not reproduced and gets no refusal of the SDK's own. It is a named difference of `.animate`.
+
+**Not measured.** Whether the padding copies a split puts on the list draw anything (the points inside their families). The 407 left-out scenes' list edits, waits and off-scene cases, which would need the full loop.
