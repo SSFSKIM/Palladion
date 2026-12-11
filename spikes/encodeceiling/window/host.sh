@@ -18,6 +18,9 @@ CLI=build/release/bin/palladion
 log() { echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$R/host.log"; }
 meta() { echo "{\"host\": \"$host\", \"utc\": \"$(date -u +%FT%TZ)\", \"load\": \"$(uptime | sed 's/.*load averages*: //')\", \"token\": \"${TOKEN:-}\", \"what\": \"$1\"}" >> "$R/meta.jsonl"; }
 trap 'rm -rf "$SCR"' EXIT
+load1() { if [ "$os" = Linux ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg | awk '{print $2}'; fi; }
+if [ -n "${MAX_LOAD:-}" ] && awk -v l="$(load1)" -v m="$MAX_LOAD" 'BEGIN{exit !(l>m)}'; then
+  echo "host.sh: one-minute load $(load1) is above MAX_LOAD=$MAX_LOAD; not starting" >&2; exit 3; fi
 
 if [[ " $parts " == *" enc "* ]]; then
   meta enc-start
@@ -43,7 +46,7 @@ if [[ " $parts " == *" sw "* ]]; then
     local t0 t1; t0=$(python3 -c 'import time;print(time.monotonic())')
     "$FF" -v error -stream_loop ${SWLOOP:-0} -f rawvideo -pix_fmt yuv420p -s $size -r 60 -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 -i "$RAW/$clip.yuv" -frames:v $frames "$@" -f null - 2>>"$R/sw.log"
     local rc=$?; t1=$(python3 -c 'import time;print(time.monotonic())')
-    python3 -c "import json,sys;f=$frames;w=$t1-$t0;print(json.dumps({'label':'$label','clip':'$clip','frames':f,'wall_s':round(w,3),'fps':round(f/w,2),'rc':$rc,'threads':$NCPU}))" | tee -a "$R/sw.jsonl"
+    python3 -c "import json,sys;f=$frames;w=$t1-$t0;print(json.dumps({'label':'$label','clip':'$clip','frames':f,'wall_s':round(w,3),'fps':round(f/w,2),'rc':$rc,'threads':$NCPU,'load1_after':'$(load1)'}))" | tee -a "$R/sw.jsonl"
   }
   X265="keyint=120:min-keyint=120:scenecut=0:open-gop=0:log-level=error"
   for c in ${SW_CLIPS:-math-manim-1080p:1920x1080:480 math-manim-2160p:3840x2160:120}; do

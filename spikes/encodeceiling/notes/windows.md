@@ -21,3 +21,9 @@
 3. Concurrent HEVC + ProRes sessions (separate engines?).
 4. Software x265/SVT-AV1 on the 12 cores alone and beside VT.
 5. Skip route on foundation_seams; production end to end (foundation_seams master-4k hardware sink).
+
+## Software-encoder retime (after the 2026-12-11 premerge; input now colour-tagged)
+SW='SWLOOP=9 MAX_LOAD=3 SW_CLIPS="math-manim-1080p:1920x1080:2400 illus-1080p:1920x1080:1180 3d-1080p:1920x1080:1200 math-manim-2160p:3840x2160:600 illus-2160p:3840x2160:240 3d-2160p:3840x2160:240" BESIDE_FRAMES=4800'
+- mini: tools/gate hold mac --timed --timeout 15 -- "$SW tools/measure spikes/encodeceiling/window/host.sh sw"
+- L4:   H=$(tools/l4 hold --for 20m --reason "encode-ceiling: software retime (timed)"); T=$(tools/l4 token);
+        tools/on l4 "TOKEN=$T $SW tools/measure spikes/encodeceiling/window/host.sh sw"; tools/l4 release $H
