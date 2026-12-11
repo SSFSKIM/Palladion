@@ -366,6 +366,7 @@ struct RE {  // an edge in a pixel row
   int8_t row;
 };
 struct Scratch {
+  std::vector<std::pair<int8_t, int8_t>> rr;  // per edge of an entry: its pixel rows in the tile
   std::vector<const void*> ev, act, act_src;
   std::vector<Edge> edges;
   std::vector<CV> cv;
@@ -382,6 +383,12 @@ struct Executor::Impl {
   cpu::SpinPool pool;
   std::vector<DrawW> draws;
   std::vector<DrawHead> heads;  // per draw, written after its geometry
+  // CPUX_ROWS=0: each edge's row span computed twice and the touched columns gathered in a pass of their own (the
+  // A/B's reference); otherwise the span kept from the count and the columns gathered while placing
+  const bool row_merge_ = [] {
+    const char* v = std::getenv("CPUX_ROWS");
+    return !(v && v[0] == '0');
+  }();
   // CPUX_LISTS=0: the list phase reads DrawW (the A/B's reference); otherwise the dense heads
   const bool lists_heads_ = [] {
     const char* v = std::getenv("CPUX_LISTS");
@@ -623,12 +630,24 @@ struct Executor::Impl {
       uint64_t tr = tick();
       // row edges, placed by row directly: per row a capacity from the edges' row spans, then the edges in order
       uint32_t cap[16] = {};
-      for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
-        const Edge& e = s.edges[ei];
-        const int rlo = int(std::max<int64_t>(cdiv(e.yt - top, kGrid) - 1, 0));
-        const int rhi = int(std::min<int64_t>(fdiv(e.yt + e.dy - top, kGrid), 15));
-        for (int r = rlo; r <= rhi; ++r) ++cap[r];
+      if (row_merge_) {
+        s.rr.resize(ee.e1 - ee.e0);
+        for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
+          const Edge& e = s.edges[ei];
+          const int rlo = int(std::max<int64_t>(cdiv(e.yt - top, kGrid) - 1, 0));
+          const int rhi = int(std::min<int64_t>(fdiv(e.yt + e.dy - top, kGrid), 15));
+          s.rr[ei - ee.e0] = {int8_t(rlo), int8_t(rhi)};
+          for (int r = rlo; r <= rhi; ++r) ++cap[r];
+        }
+      } else {
+        for (uint32_t ei = ee.e0; ei < ee.e1; ++ei) {
+          const Edge& e = s.edges[ei];
+          const int rlo = int(std::max<int64_t>(cdiv(e.yt - top, kGrid) - 1, 0));
+          const int rhi = int(std::min<int64_t>(fdiv(e.yt + e.dy - top, kGrid), 15));
+          for (int r = rlo; r <= rhi; ++r) ++cap[r];
+        }
       }
+      uint32_t tb[16] = {};  // per row, the touched columns (row_merge_: gathered while placing)
       {
         uint32_t a = uint32_t(s.re.size());
         for (int r = 0; r < 16; ++r) ee.rowoff[r] = ee.rowend[r] = a, a += cap[r];
@@ -640,8 +659,13 @@ struct Executor::Impl {
         const int64_t ymin = e.yt, ymax = e.yt + e.dy;
         const int64_t Dq = int64_t(kGrid) * (e.dy == 0 ? 1 : e.dy);
         const double inv = 1.0 / double(Dq);
-        int rlo = int(std::max<int64_t>(cdiv(ymin - top, kGrid) - 1, 0));
-        int rhi = int(std::min<int64_t>(fdiv(ymax - top, kGrid), 15));
+        int rlo, rhi;
+        if (row_merge_) {
+          rlo = s.rr[ei - ee.e0].first, rhi = s.rr[ei - ee.e0].second;
+        } else {
+          rlo = int(std::max<int64_t>(cdiv(ymin - top, kGrid) - 1, 0));
+          rhi = int(std::min<int64_t>(fdiv(ymax - top, kGrid), 15));
+        }
         for (int r = rlo; r <= rhi; ++r) {
           const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
           XRange xr;
@@ -653,6 +677,10 @@ struct Executor::Impl {
           re.clo = int16_t(std::clamp<int64_t>(-fdivr(-lo, D, inv) - 1, -1, 16));
           re.chi = int16_t(std::clamp<int64_t>(fdivr(hi, D, inv), -1, 16));
           re.row = int8_t(r);
+          if (row_merge_) {
+            const int ca = std::max<int>(re.clo, 0), cb = std::min<int>(re.chi, 15);
+            if (ca <= cb) tb[r] |= ((1u << (cb - ca + 1)) - 1) << ca;
+          }
           re.ka = 0, re.kb = -1, re.cc = 17;
           if (e.dir != 0) {
             const int64_t a = e.yt - Yp0, b = e.yt + e.dy - Yp0;
@@ -668,12 +696,13 @@ struct Executor::Impl {
         }
       }
       for (int r = 0; r < 16; ++r) {
-        uint32_t t = 0;
-        for (uint32_t k = ee.rowoff[r]; k < ee.rowend[r]; ++k) {
-          const RE& re = s.re[k];
-          const int a = std::max<int>(re.clo, 0), b = std::min<int>(re.chi, 15);
-          if (a <= b) t |= ((1u << (b - a + 1)) - 1) << a;
-        }
+        uint32_t t = tb[r];
+        if (!row_merge_)
+          for (uint32_t k = ee.rowoff[r]; k < ee.rowend[r]; ++k) {
+            const RE& re = s.re[k];
+            const int a = std::max<int>(re.clo, 0), b = std::min<int>(re.chi, 15);
+            if (a <= b) t |= ((1u << (b - a + 1)) - 1) << a;
+          }
         ee.touch[r] = uint16_t(r < hrows ? (t & colmask) : 0);
       }
       PT(kPRowEdges, tr);
