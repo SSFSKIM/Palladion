@@ -461,8 +461,8 @@ struct Gpu::Impl {
     e->fill(ctr, 0, CTR_WORDS * 4, 0);
     e->barrier();
     if (stamps) stamps->push_back({"begin", e->timestamp()});
-    e->dispatch(k_compose, s.tiles);
-    if (k_compose_c) e->dispatch(k_compose_c, s.tiles);  // disjoint pixels: no barrier between
+    if (!(k_compose_c && (opt.knob & 0x20000u))) e->dispatch(k_compose, s.tiles);  // probe 0x20000: no simple kernel
+    if (k_compose_c && !(opt.knob & 0x10000u)) e->dispatch(k_compose_c, s.tiles);  // disjoint pixels: no barrier between
     e->barrier();
     if (stamps) stamps->push_back({"compose", e->timestamp()});
     e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);

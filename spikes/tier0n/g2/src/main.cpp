@@ -693,6 +693,7 @@ int cmd_compose(const Args& a) {
     go.keep = true;
     go.keep_mb = a.keep_mb;
     go.compose = a.compose;
+    go.knob = a.knob & 0xFFFF0000u;  // the composite's probes (the split's halves, its multiply form)
     g2::Gpu gpu(*dev, file.paths, go);
     const t0::DisplayList dr = pdl::frame(file, uint32_t(a.ref), scale);
     g2::GpuCounts c;
@@ -790,11 +791,11 @@ int cmd_compose(const Args& a) {
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
     std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
-                "\"frame\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
+                "\"frame\":%u,\"knob\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
                 a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
                 jesc(workload).c_str(),
-                dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
+                dls[0].width, dls[0].height, a.ref, frames[0], a.knob, median(ms),
                 median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
                 load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
     std::fflush(stdout);

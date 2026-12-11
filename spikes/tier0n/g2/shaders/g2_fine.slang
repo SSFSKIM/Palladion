@@ -1369,8 +1369,13 @@ struct KPixS {  // a simple pixel (a complex one only walks, and writes nothing)
       }
     }
     if (cov != 0u) {
-      uint4 cc = scale_fixed64(fx, cov);
-      sc = (opaque && cov >= 65536u) ? cc : over64(sc, cc);
+      if ((cU(C_KNOB) & 0x40000u) != 0u) {  // probe: mul_fixed's four 32-bit products (the same bits)
+        uint4 cc = scale_fixed(fx, cov);
+        sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
+      } else {
+        uint4 cc = scale_fixed64(fx, cov);
+        sc = (opaque && cov >= 65536u) ? cc : over64(sc, cc);
+      }
     }
     const float om = 1.0f - alpha;
     if ((bits & 1u) != 0u) tr.x = tr.x * om;
