@@ -36,3 +36,8 @@ add_test(NAME pld_tier0_gpu_inputs
   COMMAND "${PLD_PYTHON3}" -m pytest -q "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_tier0_gpu_inputs.py"
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(pld_tier0_gpu_inputs PROPERTIES ENVIRONMENT "PLD_TIER0_GPU=$<TARGET_FILE:pld-tier0-gpu>")
+
+# K5.e probe (evidence, never pushed)
+add_executable(k5e-probe k5e/k5e_probe.cpp)
+target_link_libraries(k5e-probe PRIVATE pld_perf_pdl)
+set_target_properties(k5e-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
