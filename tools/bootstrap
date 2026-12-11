@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tools/bootstrap — build and publish this lock's dependency install (C1 FD1).
 #
-#   tools/bootstrap [--dry-run] [--jobs N]
+#   tools/bootstrap [--dry-run] [--jobs N] [--extra NAME]...
+#   tools/bootstrap --require-extra NAME...   (installs nothing; see repo-facts)
 #
 # Reads deps.lock and deps.d/*.lock, builds each missing package once under
 # $PALLADION_DEPS/<platform>/pkgs/, and publishes the install

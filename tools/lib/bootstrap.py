@@ -21,6 +21,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,7 @@ KNOWN_KEYS = {
     "bin", "path", "prefix_path", "env", "env_prepend", "args", "extra_args", "source_subdir",
     "after", "python", "packages", "prefix_dirs", *PLATFORMS,
 }
+EXTRA_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
 def log(msg: str) -> None:
@@ -73,7 +75,9 @@ def lock_hash_of(files: list[tuple[str, bytes]]) -> str:
 
 
 def load_lock(files: list[tuple[str, bytes]]) -> dict:
-    """deps.lock plus deps.d/*.lock: system lists are unioned, deps concatenated."""
+    """deps.lock plus deps.d/*.lock: system lists are unioned, deps concatenated. A Linux
+    platform's `apt_extras` ({name: [apt package, ...]}) are unioned per name: packages only
+    a machine that asks for them gets (`tools/bootstrap --extra <name>`)."""
     system: dict[str, dict[str, list]] = {}
     deps: list[dict] = []
     seen: dict[str, str] = {}
@@ -86,6 +90,9 @@ def load_lock(files: list[tuple[str, bytes]]) -> dict:
                 raise SystemExit(f"{f}: unknown platform {plat!r} in [system]")
             dst = system.setdefault(plat, {})
             for k, v in tbl.items():
+                if k == "apt_extras":
+                    merge_extras(f, plat, v, dst.setdefault(k, {}))
+                    continue
                 dst.setdefault(k, [])
                 dst[k] += [x for x in v if x not in dst[k]]
         for dep in data.get("dep", []):
@@ -102,6 +109,33 @@ def load_lock(files: list[tuple[str, bytes]]) -> dict:
             seen[name] = f
             deps.append(dep)
     return {"system": system, "deps": deps}
+
+
+def merge_extras(f: str, plat: str, extras, dst: dict[str, list[str]]) -> None:
+    if not plat.startswith("linux-"):
+        raise SystemExit(f"{f}: apt_extras in [system.{plat}]: only a Linux platform's packages come from apt")
+    if not isinstance(extras, dict):
+        raise SystemExit(f"{f}: apt_extras is a table of {{ <name> = [<apt package>, ...] }}")
+    for name, pkgs in extras.items():
+        if not EXTRA_NAME_RE.match(name):
+            raise SystemExit(f"{f}: apt_extras: {name!r} is not an extra's name (lower case, digits, '-')")
+        if not isinstance(pkgs, list) or not pkgs or not all(isinstance(p, str) and p for p in pkgs):
+            raise SystemExit(f"{f}: apt_extras.{name} is a list of apt package names, not {pkgs!r}")
+        have = dst.setdefault(name, [])
+        have += [p for p in pkgs if p not in have]
+
+
+def extras_of(system: dict, platform: str, names: list[str]) -> dict[str, list[str]]:
+    """The packages of each extra named, in the order named; a name the lock does not
+    define for this platform stops here, listing the ones it does."""
+    defined = system.get(platform, {}).get("apt_extras", {})
+    out: dict[str, list[str]] = {}
+    for n in names:
+        if n not in defined:
+            raise SystemExit(f"bootstrap: no extra {n!r} for {platform} "
+                             f"(the lock defines: {', '.join(sorted(defined)) or 'none'})")
+        out[n] = defined[n]
+    return out
 
 
 def resolve(dep: dict, platform: str) -> dict | None:
@@ -455,16 +489,31 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
                 r = subprocess.run(["brew", "list", "--versions", f], capture_output=True, text=True)
             found.append((f"brew:{f}", r.stdout.split()[-1] if r.stdout.strip() else "missing"))
         return found
+    return ensure_apt(req.get("apt", []), req.get("apt_sources", []), dry)
 
-    def missing_pkgs():
-        out = []
-        for p in req.get("apt", []):
-            r = subprocess.run(["dpkg-query", "-W", "-f=${Status} ${Version}", p], capture_output=True, text=True)
-            if " ok installed" not in r.stdout:  # "hold ok installed" is installed too
-                out.append(p)
-        return out
 
-    miss = missing_pkgs()
+def missing_apt(pkgs: list[str]) -> list[str]:
+    """The packages not installed on this machine now (dpkg's own record)."""
+    out = []
+    for p in pkgs:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Status} ${Version}", p], capture_output=True, text=True)
+        if " ok installed" not in r.stdout:  # "hold ok installed" is installed too
+            out.append(p)
+    return out
+
+
+def apt_versions(pkgs: list[str]) -> list[tuple[str, str]]:
+    out = []
+    for p in pkgs:
+        r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
+        out.append((f"apt:{p}", r.stdout.strip() or "missing"))
+    return out
+
+
+def ensure_apt(pkgs: list[str], sources: list[dict], dry: bool) -> list[tuple[str, str]]:
+    """Install the packages of `pkgs` this machine lacks, with `sudo -n` (never a prompt),
+    adding `sources` only for a package without a candidate; return each one's version."""
+    miss = missing_apt(pkgs)
     if miss and not dry:
         sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
         retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
@@ -472,7 +521,7 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
         # one source at a time in the lock's order, and never twice. Asked before installing,
         # not after a failed install: apt-get exits 0 having installed what a name such as
         # `g++-14` matched as a pattern.
-        for src in req.get("apt_sources", []):
+        for src in sources:
             if not uninstallable(miss) or source_configured(src):
                 continue
             add_source(src, sudo)
@@ -482,12 +531,51 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
             raise SystemExit("bootstrap: no configured source offers " + ", ".join(none) +
                              " (see apt_sources in deps.lock)")
         retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
-        if still := missing_pkgs():
+        if still := missing_apt(pkgs):
             raise SystemExit("bootstrap: these packages are still not installed: " + ", ".join(still))
-    for p in req.get("apt", []):
-        r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
-        found.append((f"apt:{p}", r.stdout.strip() or "missing"))
-    return found
+    return apt_versions(pkgs)
+
+
+def ensure_extras(ctx: Ctx, system: dict, extras: dict[str, list[str]], dry: bool) -> list[tuple[str, str, str]]:
+    """Install the extras' packages this machine lacks, as the base list's are; return
+    (extra, package, version) for each. Without passwordless sudo, stop before apt, naming
+    them: the base install is published already and stays as it is."""
+    req = system.get(ctx.platform, {})
+    pkgs = [p for ps in extras.values() for p in ps]
+    miss = missing_apt(pkgs)
+    if miss and not dry and os.geteuid() != 0 and \
+            subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode:
+        raise SystemExit(f"bootstrap: the extra {', '.join(extras)} needs {', '.join(miss)}, and this machine has "
+                         "no passwordless sudo (`sudo -n`), so nothing was installed; have someone with sudo run "
+                         f"`sudo apt-get install {' '.join(miss)}`, then run this again")
+    ensure_apt(pkgs, req.get("apt_sources", []), dry)
+    return [(name, *pv) for name, ps in extras.items() for pv in apt_versions(ps)]
+
+
+def print_extras(found: list[tuple[str, str, str]]) -> None:
+    for name, pkg, version in found:
+        print(f"extra {name}: {pkg} {version}")
+
+
+def require_extras(system: dict, platform: str, names: list[str], environ=os.environ) -> None:
+    """`tools/bootstrap --require-extra`: pass only where every package of each extra is
+    installed on this machine now, printing their versions; otherwise fail, naming the
+    extra, what is missing, the machine and the command that fixes it."""
+    extras = extras_of(system, platform, names)
+    for name, pkgs in extras.items():
+        if miss := missing_apt(pkgs):
+            machine = environ.get("PALLADION_GATE_MACHINE", "")
+            if environ.get("GITHUB_ACTIONS") == "true":
+                where = "this hosted runner"
+                fix = (f"name it in the role's bootstrap_extras in ci/hosts.toml, so the workflow runs "
+                       f"`tools/bootstrap --extra {name}`")
+            elif machine and machine != "local":
+                where, fix = machine, f"run `tools/on {machine} tools/bootstrap --extra {name}`"
+            else:
+                where, fix = "this machine", f"run `tools/bootstrap --extra {name}` there"
+            raise SystemExit(f"bootstrap: the extra {name!r} is not installed on {where}: "
+                             f"{', '.join(miss)} missing; {fix}")
+    print_extras([(name, *pv) for name, ps in extras.items() for pv in apt_versions(ps)])
 
 
 # ------------------------------------------------------------------ the install view
@@ -629,6 +717,10 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=0, help="build parallelism (default: half the CPUs on macOS, all on Linux)")
     ap.add_argument("--list", action="store_true", help="list installs and packages with sizes and whether a current checkout uses them")
     ap.add_argument("--gc", action="store_true", help="remove installs and packages no current checkout's lock refers to")
+    ap.add_argument("--extra", action="append", default=[], metavar="NAME",
+                    help="also install the lock's apt_extras NAME on this machine (repeatable)")
+    ap.add_argument("--require-extra", action="append", default=[], metavar="NAME",
+                    help="install nothing: fail unless every package of extra NAME is installed here now (repeatable)")
     a = ap.parse_args()
 
     platform = env_tool("--platform")
@@ -643,6 +735,9 @@ def main() -> int:
             fcntl.flock(lk, fcntl.LOCK_EX)
             inventory(ctx, a.gc)
         return 0
+    if a.require_extra:
+        require_extras(load_lock(lock_bytes(ROOT))["system"], platform, a.require_extra)
+        return 0
 
     if missing := missing_prerequisites(ROOT):
         raise SystemExit("bootstrap: this machine needs, before anything is built:\n" +
@@ -655,14 +750,17 @@ def main() -> int:
     dest = ctx.base / lock_hash
     deps = [r for r in (resolve(d, platform) for d in lock["deps"]) if r is not None]
     hashes = recipe_hashes(deps, platform)
+    extras = extras_of(lock["system"], platform, a.extra)
 
-    if dest.is_dir():
+    if dest.is_dir() and (a.dry_run or not extras):
         print_versions(dest, "present")
+        print_extras(ensure_extras(ctx, lock["system"], extras, dry=True))
         return 0
     if a.dry_run:
         for d in deps:
             p = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
             print(f"{d['name']:18} {d['version']:12} {'reuse' if p.is_dir() else 'build'}  {p}")
+        print_extras(ensure_extras(ctx, lock["system"], extras, dry=True))
         return 0
 
     ctx.base.mkdir(parents=True, exist_ok=True)
@@ -674,34 +772,41 @@ def main() -> int:
             fcntl.flock(lk, fcntl.LOCK_EX)
         if dest.is_dir():
             print_versions(dest, "present")
-            return 0
-        system = ensure_system(ctx, lock["system"], dry=False)
-        (ctx.pkgs / ".build").mkdir(parents=True, exist_ok=True)
-        built = {}
-        for d in deps:
-            prefix = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
-            ctx.specs[d["name"]] = d
-            if prefix.is_dir() and not (prefix / "recipe.json").is_file():
-                shutil.rmtree(prefix)  # left half-built by a bootstrap that built in place
-            if not prefix.is_dir():  # a package exists only once published, complete
-                t0 = time.time()
-                log(f"building {d['name']} {d['version']} ({d['kind']}) for {prefix}")
-                work = Path(tempfile.mkdtemp(prefix=f"{prefix.name}.", dir=ctx.pkgs / ".build"))
-                try:
-                    tree = RECIPES[d["kind"]](ctx, d, prefix, work)
-                    (tree / "recipe.json").write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")
-                    os.rename(tree, prefix)
-                finally:
-                    shutil.rmtree(work, ignore_errors=True)
-                built[d["name"]] = time.time() - t0
-            ctx.pkg_dirs[d["name"]] = prefix
-        write_view(ctx, deps, hashes, lock_hash, dest)
-        for name, secs in built.items():
-            log(f"built {name} in {secs:.0f} s")
-        for k, v in system:
-            print(f"{k:24} {v}")
-        print_versions(dest, "published")
+        else:
+            publish(ctx, lock, deps, hashes, lock_hash, dest)
+        # after the view, which never records them: an extra that fails leaves the base install whole
+        print_extras(ensure_extras(ctx, lock["system"], extras, dry=False))
     return 0
+
+
+def publish(ctx: Ctx, lock: dict, deps: list[dict], hashes: dict, lock_hash: str, dest: Path) -> None:
+    """Build what the lock's packages lack and publish the view, by rename."""
+    system = ensure_system(ctx, lock["system"], dry=False)
+    (ctx.pkgs / ".build").mkdir(parents=True, exist_ok=True)
+    built = {}
+    for d in deps:
+        prefix = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
+        ctx.specs[d["name"]] = d
+        if prefix.is_dir() and not (prefix / "recipe.json").is_file():
+            shutil.rmtree(prefix)  # left half-built by a bootstrap that built in place
+        if not prefix.is_dir():  # a package exists only once published, complete
+            t0 = time.time()
+            log(f"building {d['name']} {d['version']} ({d['kind']}) for {prefix}")
+            work = Path(tempfile.mkdtemp(prefix=f"{prefix.name}.", dir=ctx.pkgs / ".build"))
+            try:
+                tree = RECIPES[d["kind"]](ctx, d, prefix, work)
+                (tree / "recipe.json").write_text(json.dumps(d, indent=2, sort_keys=True) + "\n")
+                os.rename(tree, prefix)
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            built[d["name"]] = time.time() - t0
+        ctx.pkg_dirs[d["name"]] = prefix
+    write_view(ctx, deps, hashes, lock_hash, dest)
+    for name, secs in built.items():
+        log(f"built {name} in {secs:.0f} s")
+    for k, v in system:
+        print(f"{k:24} {v}")
+    print_versions(dest, "published")
 
 
 def print_versions(dest: Path, state: str) -> None:

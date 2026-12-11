@@ -75,7 +75,7 @@ RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
-HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu"}
+HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
                 "hold_dir", "wake_s", "build_load", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
@@ -207,6 +207,11 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
                 raise GateError(f"ci/hosts.toml: {h}: {spec['machine']} is its machine and in its {k}")
         if type(spec.get("gpu", True)) is not bool:
             raise GateError(f"ci/hosts.toml: {h}: gpu is true or false")
+        extras = spec.get("bootstrap_extras", [])
+        if not isinstance(extras, list) or len(set(map(str, extras))) != len(extras) or \
+                not all(isinstance(x, str) and NAME_RE.match(x) for x in extras):
+            raise GateError(f"ci/hosts.toml: {h}: bootstrap_extras lists names of the lock's apt_extras, "
+                            f"each once, not {extras!r}")
     entries: list[Entry] = []
     for path in sorted(k for k in sources if k.startswith("ci/jobs.d/")):
         try:
@@ -2475,7 +2480,7 @@ def render_workflow(cfg: Config) -> str:
             "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
             "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
             "      - id: bootstrap",
-            "        run: tools/bootstrap",
+            "        run: tools/bootstrap" + "".join(f" --extra {x}" for x in spec.get("bootstrap_extras", [])),
             "      - id: gate",
             f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
             " --run-dir \"$RUNNER_TEMP/gate\"",

@@ -140,7 +140,8 @@ class FakeApt:
     def subprocess_run(self, cmd, **k):
         if cmd[:2] == ["dpkg-query", "-W"]:
             ok = cmd[-1] in self.installed
-            return subprocess.CompletedProcess(cmd, 0 if ok else 1, "install ok installed 1.0" if ok else "", "")
+            shown = "1.0" if cmd[2] == "-f=${Version}" else "install ok installed 1.0"
+            return subprocess.CompletedProcess(cmd, 0 if ok else 1, shown if ok else "", "")
         if cmd[:2] == ["apt-cache", "policy"]:
             names = [cmd[2]] if cmd[2] in self.offered else self.PATTERN_MATCHES.get(cmd[2], [])
             return subprocess.CompletedProcess(cmd, 0, "".join(f"{n}:\n  Candidate: 1.0\n" for n in names), "")
@@ -225,3 +226,167 @@ def test_a_name_apt_reads_as_a_pattern_has_no_candidate_of_its_own():
     with_ppa = "g++-14:\n  Installed: (none)\n  Candidate: 14.3.0-12ubuntu1~22~ppa2\n  Version table:\n"
     assert bootstrap.candidate(with_ppa, "g++-14") == "14.3.0-12ubuntu1~22~ppa2"
     assert bootstrap.candidate("clang-20:\n  Installed: (none)\n  Candidate: (none)\n", "clang-20") is None
+
+
+# ------------------------------------------------------------------ extras (tools/bootstrap --extra)
+
+EXTRAS_LOCK = """schema = 1
+[system.linux-x86_64]
+apt = ["clang-20"]
+apt_extras = { cpu-vulkan = ["mesa-vulkan-drivers"] }
+"""
+
+
+def test_extras_union_per_name_across_fragments():
+    lock = bootstrap.load_lock([
+        ("deps.lock", EXTRAS_LOCK.encode()),
+        ("deps.d/a.lock", b'[system.linux-x86_64]\napt_extras = { cpu-vulkan = ["mesa-vulkan-drivers", "vulkan-tools"],'
+                          b' other = ["x"] }\n'),
+    ])
+    sysl = lock["system"]["linux-x86_64"]
+    assert sysl["apt"] == ["clang-20"]
+    assert sysl["apt_extras"] == {"cpu-vulkan": ["mesa-vulkan-drivers", "vulkan-tools"], "other": ["x"]}
+
+
+@pytest.mark.parametrize("table, message", [
+    ('[system.linux-x86_64]\napt_extras = ["mesa-vulkan-drivers"]\n', "apt_extras is a table"),
+    ('[system.linux-x86_64]\napt_extras = { cpu-vulkan = "mesa-vulkan-drivers" }\n', "a list of apt package names"),
+    ('[system.linux-x86_64]\napt_extras = { cpu-vulkan = [] }\n', "a list of apt package names"),
+    ('[system.linux-x86_64]\napt_extras = { cpu-vulkan = [1] }\n', "a list of apt package names"),
+    ('[system.linux-x86_64]\napt_extras = { "CPU Vulkan" = ["x"] }\n', "not an extra's name"),
+    ('[system.macos-arm64]\napt_extras = { cpu-vulkan = ["x"] }\n', "only a Linux platform"),
+])
+def test_a_malformed_extra_is_refused_with_the_files_name(table, message):
+    with pytest.raises(SystemExit, match=f"deps.d/bad.lock: .*{message}"):
+        bootstrap.load_lock([("deps.lock", EXTRAS_LOCK.encode()), ("deps.d/bad.lock", table.encode())])
+
+
+class Bootstrapped:
+    """main() on a fixture checkout whose lock has no packages to build, against FakeApt: the
+    install view is real (written under tmp_path), the machine's apt is not."""
+
+    def __init__(self, tmp_path, monkeypatch, capsys, lock=EXTRAS_LOCK, installed=(), sudo=True, euid=1000):
+        self.root = tmp_path / "wt"
+        self.root.mkdir(parents=True)
+        (self.root / "deps.lock").write_text(lock)
+        self.monkeypatch, self.capsys = monkeypatch, capsys
+        self.apt = FakeApt(offered={"clang-20", "mesa-vulkan-drivers", "vulkan-tools"})
+        self.apt.installed = set(installed)
+        self.sudo_asked = 0
+        snap = bootstrap.lock_bytes(self.root)
+        self.dest = tmp_path / "deps" / "linux-x86_64" / bootstrap.lock_hash_of(snap)
+        tools = {"--platform": "linux-x86_64", "--lock-hash": bootstrap.lock_hash_of(snap)}
+        real = self.apt.subprocess_run
+
+        def subprocess_run(cmd, **k):
+            if cmd[:2] == ["sudo", "-n"]:
+                self.sudo_asked += 1
+                return subprocess.CompletedProcess(cmd, 0 if sudo else 1, "", "" if sudo else "a password is required")
+            return real(cmd, **k)
+
+        def run(cmd, **k):
+            if cmd[0] == "sudo" and not sudo:
+                raise AssertionError(f"sudo without passwordless sudo: {cmd}")
+            self.apt.run([c for c in cmd if c not in ("sudo", "-n")], **k)
+
+        monkeypatch.setattr(bootstrap, "ROOT", self.root)
+        monkeypatch.setattr(bootstrap, "env_tool", tools.__getitem__)
+        monkeypatch.setattr(bootstrap, "missing_prerequisites", lambda root: [])
+        monkeypatch.setattr(bootstrap.subprocess, "run", subprocess_run)
+        monkeypatch.setattr(bootstrap, "run", run)
+        monkeypatch.setattr(bootstrap.os, "geteuid", lambda: euid)
+        monkeypatch.setattr(bootstrap, "RETRY_WAITS", (0,))
+        monkeypatch.setenv("PALLADION_DEPS", str(tmp_path / "deps"))
+        for k in ("GITHUB_ACTIONS", "PALLADION_GATE_MACHINE"):
+            monkeypatch.delenv(k, raising=False)
+
+    def __call__(self, *argv):
+        self.capsys.readouterr()
+        self.monkeypatch.setattr(bootstrap.sys, "argv", ["bootstrap.py", *argv])
+        rc = bootstrap.main()
+        out = self.capsys.readouterr().out
+        return rc, out.replace(str(self.dest), "<install>")
+
+    def installs(self):
+        return [c for c in self.apt.ran if "install" in c]
+
+
+def test_without_the_flag_an_extra_is_neither_installed_nor_printed(tmp_path, monkeypatch, capsys):
+    """The head's property: a lock naming extras bootstraps exactly as one without them."""
+    plain = EXTRAS_LOCK.replace('apt_extras = { cpu-vulkan = ["mesa-vulkan-drivers"] }\n', "")
+    outs = []
+    for i, lock in enumerate((plain, EXTRAS_LOCK)):
+        b = Bootstrapped(tmp_path / str(i), monkeypatch, capsys, lock=lock)
+        rc, published = b()
+        assert rc == 0 and b.installs() == [["apt-get", "install", "-y", "-q", "clang-20"]]
+        rc, present = b()
+        assert rc == 0 and len(b.installs()) == 1
+        assert "mesa" not in published + present and "extra" not in published + present
+        outs.append((published, present))
+    assert outs[0] == outs[1]
+
+
+def test_the_flag_installs_the_extra_where_the_install_is_already_published(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys)
+    b()
+    assert b.dest.is_dir() and "mesa-vulkan-drivers" not in b.apt.installed
+    view = sorted(p.name for p in b.dest.iterdir())
+    rc, out = b("--extra", "cpu-vulkan")
+    assert rc == 0 and "mesa-vulkan-drivers" in b.apt.installed
+    assert b.installs()[-1] == ["apt-get", "install", "-y", "-q", "mesa-vulkan-drivers"]
+    assert "install <install> (present)" in out and "extra cpu-vulkan: apt:mesa-vulkan-drivers 1.0" in out
+    assert sorted(p.name for p in b.dest.iterdir()) == view  # a published view is never rewritten
+
+
+def test_the_flag_on_a_first_bootstrap_publishes_the_base_then_installs_the_extra(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys)
+    rc, out = b("--extra", "cpu-vulkan")
+    assert rc == 0 and b.dest.is_dir()
+    assert b.installs() == [["apt-get", "install", "-y", "-q", "clang-20"],
+                            ["apt-get", "install", "-y", "-q", "mesa-vulkan-drivers"]]
+    assert out.index("(published)") < out.index("extra cpu-vulkan: apt:mesa-vulkan-drivers 1.0")
+
+
+def test_a_name_the_lock_does_not_define_lists_the_ones_it_does(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys)
+    for flag in ("--extra", "--require-extra"):
+        with pytest.raises(SystemExit, match=r"no extra 'lavapipe' for linux-x86_64 \(the lock defines: cpu-vulkan\)"):
+            b(flag, "lavapipe")
+    assert not b.apt.ran and not b.dest.exists()
+
+
+def test_without_passwordless_sudo_the_extra_fails_clearly_and_the_base_install_stands(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys, installed={"clang-20"}, sudo=False)
+    with pytest.raises(SystemExit, match=r"cpu-vulkan.*mesa-vulkan-drivers.*passwordless sudo"):
+        b("--extra", "cpu-vulkan")
+    assert b.dest.is_dir() and not b.apt.ran
+
+
+def test_an_extra_already_installed_needs_no_sudo(tmp_path, monkeypatch, capsys):
+    b = Bootstrapped(tmp_path, monkeypatch, capsys, installed={"clang-20", "mesa-vulkan-drivers"}, sudo=False)
+    rc, out = b("--extra", "cpu-vulkan")
+    assert rc == 0 and b.sudo_asked == 0 and not b.apt.ran
+    assert "extra cpu-vulkan: apt:mesa-vulkan-drivers 1.0" in out
+
+
+def test_require_extra_passes_only_where_every_package_is_installed_now(tmp_path, monkeypatch, capsys):
+    two = EXTRAS_LOCK.replace('["mesa-vulkan-drivers"]', '["mesa-vulkan-drivers", "vulkan-tools"]')
+    b = Bootstrapped(tmp_path, monkeypatch, capsys, lock=two, installed={"mesa-vulkan-drivers"})
+    # the machine's own state, not a record: no install exists for this lock at all
+    assert not b.dest.exists()
+    with pytest.raises(SystemExit) as e:
+        b("--require-extra", "cpu-vulkan")
+    msg = str(e.value)
+    assert "cpu-vulkan" in msg and "vulkan-tools" in msg and "mesa-vulkan-drivers," not in msg
+    assert "this machine" in msg and "`tools/bootstrap --extra cpu-vulkan`" in msg
+    monkeypatch.setenv("PALLADION_GATE_MACHINE", "palladion-cpu")
+    with pytest.raises(SystemExit, match=r"on palladion-cpu.*`tools/on palladion-cpu tools/bootstrap --extra cpu-vulkan`"):
+        b("--require-extra", "cpu-vulkan")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    with pytest.raises(SystemExit, match=r"hosted runner.*bootstrap_extras.*ci/hosts.toml"):
+        b("--require-extra", "cpu-vulkan")
+    assert not b.apt.ran and b.sudo_asked == 0  # a check installs nothing
+    b.apt.installed.add("vulkan-tools")
+    rc, out = b("--require-extra", "cpu-vulkan")
+    assert rc == 0 and out.splitlines() == ["extra cpu-vulkan: apt:mesa-vulkan-drivers 1.0",
+                                            "extra cpu-vulkan: apt:vulkan-tools 1.0"]
