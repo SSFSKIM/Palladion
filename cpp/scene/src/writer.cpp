@@ -463,7 +463,7 @@ std::optional<Card> Writer::card(std::uint32_t root) {
   const std::uint32_t self[1] = {root};
   paint(s0, self, [&](std::uint32_t i) {
     if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-      draws(node(s0, i), i, s0.time, in_card_frame(i), content->draws, nullptr);
+      draws(node(s0, i), i, times_[0], in_card_frame(i), content->draws, nullptr);  // the frame's instant: s0 may be the resident scene
   });
   if (content->draws.empty()) return std::nullopt;
   content->hash = card_content_hash(content->draws);

@@ -42,7 +42,12 @@ std::vector<Section> sections(const FrameDescription& d) {
 std::size_t scene3_steps(const FrameDescription& d) {
   std::size_t n = d.view ? std::max<std::size_t>(d.view->steps.size(), 1) : 1;
   if (d.scene3) {
-    for (const Draw3& x : d.scene3->draws) n = std::max(n, x.model.size());
+    for (const Draw3& x : d.scene3->draws) {
+      n = std::max(n, x.model.size());
+      // A kernel's params: leaf_count values, or leaf_count per step when the slices differ.
+      if (x.kind == Draw3::Kind::Kernel && x.kernel.leaf_count > 0)
+        n = std::max(n, x.kernel.params.size() / x.kernel.leaf_count);
+    }
     for (const Card& c : d.scene3->cards) n = std::max(n, c.plane.size());
   }
   return n;

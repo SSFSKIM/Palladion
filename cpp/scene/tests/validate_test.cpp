@@ -154,6 +154,28 @@ TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
     b.draw3(d);
     EXPECT_EQ(scene3_steps(*b.finish()), 2u);
   }
+  {  // a still camera and a kernel surface whose model holds and whose params differ per step
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.kind = Draw3::Kind::Kernel;
+    d.kernel.leaf_count = 2;
+    d.kernel.params = {0, 1, 0.5f, 1};  // two slices of two leaves
+    d.model = {identity};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 2u);
+  }
+  {  // one slice: the params held
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.kind = Draw3::Kind::Kernel;
+    d.kernel.leaf_count = 2;
+    d.kernel.params = {0, 1};
+    d.model = {identity};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 1u);
+  }
   {  // a card that moves
     DescriptionBuilder b;
     b.view(sentinel_view());

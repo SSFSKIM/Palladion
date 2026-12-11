@@ -56,6 +56,11 @@ Grounded on `origin/main` at `d64f3a718` (the branch at `161e7554b`, docs only a
 
 Grounded on `d64f3a718` for every mirrored file. `origin/main` was merged at `82e6d4d07`: docs only, and `git diff d64f3a718..origin/main` over `D2`'s file list is empty. Neither carried item has reached trunk yet. The step clip (#284) is open. `K5.d` (`c3/v7-inline-f64-fix` at `67a7d738c`) is a local branch only. Hosts are aliases, and nothing here was timed: every millisecond figure comes from a steady clock on `palladion-cpu` while other lanes were loading it (a one-minute load of 12 to 29 on 32 cores).
 
+### Not met at M2
+
+- **`D6` as ruled is not met.** A worker still copies the whole resident scene once per shutter step it needs (1,464 bytes per node, so 157 MB per step at 107,146 nodes), and keeps each copy. Worker state proportional to what varies waits on entry 15, the change to `cpp/eval/` that belongs to its owner. M2 only prepared for it: every read of a worker scene's nodes outside `run_step` goes through one accessor.
+- **`D17` (`M3`) is not met.** No record is kept between frames: every varying node's records are written again in every frame, even when its steps held since the previous one. Only the nodes none of whose steps can ever vary have records made once, at open.
+
 ### What was built
 
 All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
@@ -94,7 +99,7 @@ All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
   - `edit <base> <edited>`, the frames with a new key under each, with exit 0 when they are the same set;
   - `open <pkg>`, the opening table and one worker's state at 1 and 8 steps;
   - `cost <pkg> --steps n`, production beside N1 on the same frames.
-- **For `N3`**, asked by the plan's author: `scene3_steps(const FrameDescription&)` in `description.h` gives the number of distinct 3D steps. `palladion::scene::Encoder` is moved to the public header `palladion/scene/encoder.h` with the same bytes (the goldens are unchanged). BLAKE3 is now a PUBLIC dependency of `pld_scene`, because the header holds the hasher.
+- **For `N3`**, asked by the plan's author: `scene3_steps(const FrameDescription&)` in `description.h` gives the number of distinct 3D steps: the largest count among the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` in slices of `leaf_count`, and every Card's `plane` (the encoding collapses each to one entry when its steps are equal). `palladion::scene::Encoder` is moved to the public header `palladion/scene/encoder.h` with the same bytes (the goldens are unchanged). BLAKE3 is now a PUBLIC dependency of `pld_scene`, because the header holds the hasher.
 - **Tests:**
   - `pld_scene_corpus_test` holds the kit corpus, the ported reads and the copy counter.
   - The key contract gains ten cases built from packages (`testing/package_cases.cpp`, `package_key_cases()`), appended to `key_contract_cases()`, so `N3`'s run of the library gets them.
@@ -140,15 +145,16 @@ All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
 
 | Proof | Command (on `palladion-cpu`) | Result |
 |---|---|---|
-| Same draws, kit corpus: 17 fixtures and the 9 read packages, each in all ten modes over every frame and two past the end (corpus below) | `ctest --preset release -R pld_scene` (self-check on) | 3 of 3 passed (`pld_scene_corpus_test` 26 of 26 in 6.8 s, `pld_scene_test`, `pld_scene_key_contract_test`); no warning from `cpp/scene/` |
-| Same draws, `D9` packages at 1 and 8 steps in order, self-check on | `PALLADION_SELF_CHECK=1 pld-scene verify <pkg> --steps {1,8}` | every package, including `W-math` at 1 step: differing 0, refused one side 0, split 0, merged 0 (`W-math` at 8 steps under the self-check: below) |
+| Same draws, kit corpus: 17 fixtures and the 9 read packages, each in all ten modes over every frame and two past the end (corpus below) | `ctest --preset release -R pld_scene` (self-check on) | 3 of 3 passed (`pld_scene_corpus_test` 26 of 26 in 7.2 s, `pld_scene_test`, `pld_scene_key_contract_test`); no warning from `cpp/scene/` |
+| Same draws, `D9` packages at 1 and 8 steps in order, self-check on | `PALLADION_SELF_CHECK=1 pld-scene verify <pkg> --steps {1,8}` | every package, including `W-math` at 1 step: differing 0, refused one side 0, split 0, merged 0 |
+| Same draws, `W-math` at 8 steps under the self-check, every frame (run by the dispatching session, binary built at `8be880098`, `palladion-cpu`, 2026-12-11 22:18:25Z to 22:23:04Z, 279 s) | `PALLADION_SELF_CHECK=1 pld-scene verify w_math.pldn --steps 8` | all 2,820 frames: differing 0, refused one side 0, split 0, merged 0, refused by both 0; scene copies 8; steps run 11,691,672; worker state 27,955,280 bytes; exit 0 |
 | Same draws, `--all-modes` over every `D9` package | `PALLADION_SELF_CHECK=1 pld-scene verify <pkg> --all-modes` on the 12 packages other than `W-math`; on `W-math`, all 2,820 frames with the self-check off (the comparison is the oracle) and frames 0 to 239 with it on | 140 of 140 runs (14 package runs × 10 modes): differing 0, refused one side 0, split 0, merged 0; every run exited 0. The packages are both glyph tilings at both sizes, `static_paths` 10⁴, `W-math`, both `read_leaf` packages and the five examples |
 | Keys: the five snapshot cases and ten built from packages (a hold; a beat shifted by whole frames; a frame inserted and deleted; a solve change through a cue; a colour; a position; a late animation on a constant node; ranks renumbered without reordering; a constant plot made to read a tracker that moves late; one digest resident and with every step varying), each judged at 1 and 8 steps: the frames with a key new to the base are the same under `sections_digest` as under `ir::frame_key`, and equal digests are equal production keys both ways | `pld_scene_key_contract_test` | 15 of 15 passed |
 | Reads: (a) to (f) ported, (g) and (h) added, each in both directions within frames at 2 and 8 steps and between consecutive frames; each package also in all ten modes | `pld_scene_corpus_test`, `SceneReads.*` | passed |
 | The copy counter: over a run of frames with one varying step, a worker's copies equal the shutter steps it needs (1, 2, 8) | `SceneReads.AWorkerCopiesTheSceneOncePerShutterStep` | passed |
 | The tests can fail: with reads not followed in `varies.cpp`, the self-check aborts on the first stale scene ("frame 41 … node 2: property 0") and `verify` counts 21 to 47 differing frames per mode. With the layout pose and travel of a read in a frame not followed, (h) counts 47 differing frames per mode. Both mutations were reverted | the corpus test's `SceneReads` cases, by hand | caught |
-| Sanitize build | `ctest --test-dir build/sanitize -R pld_scene` | 3 of 3 passed (the corpus in 55 s) (address and undefined-behaviour sanitizers, which abort on a finding; the self-check is always on there). The only warnings in the build are `cpp/eval/src/bake.cpp`'s `-Wmissing-field-initializers`, which predate this work |
-| `N3`'s two additions | `SceneSteps.*`; the golden test over the moved encoder | passed |
+| Sanitize build | `ctest --test-dir build/sanitize -R pld_scene` | 3 of 3 passed (the corpus in 49 s) (address and undefined-behaviour sanitizers, which abort on a finding; the self-check is always on there). The only warnings in the build are `cpp/eval/src/bake.cpp`'s `-Wmissing-field-initializers`, which predate this work |
+| `N3`'s two additions | `SceneSteps.*` (camera, model, card plane, and a kernel's params at one and two slices); the golden test over the moved encoder | passed |
 
 **The corpus** (`tests/corpus_test.cpp`, `tests/reads_test.cpp`, built with `cpp/eval/tests/`'s kit and included from where it is):
 - fill and stroke, a fill and a stroke that stop showing;
@@ -166,7 +172,7 @@ All of it is in `cpp/scene/`; nothing under `cpp/eval/` was edited.
 - a spring, two zero-length steps at one instant, and a released clip;
 - runtime inputs at their defaults and set;
 - frames refused for an unresolved plot and for a non-finite scale;
-- a constant plot that never resolves, its records resident (flagged at open and refused at every frame with the snapshot's message at each shutter step's time), alone and beside a moving node.
+- a constant plot that never resolves, its records resident (flagged at open and refused at every frame with the snapshot's message at each shutter step's time), alone, beside a moving node, and on an in-world card (where a Tier-1 draw names the frame's first instant, not the resident scene's time; a writer passing the scene's time there fails this variant).
 
 ### Carried from trunk
 
@@ -183,5 +189,11 @@ Not yet. #284 is open and `K5.d` is on its local branch only, so neither fixture
 ### Not verified
 
 - macOS: nothing was built there (no build directory on this MacBook, and no run on the mini by instruction).
-- `W-math` under the self-check at 8 steps over all 2,820 frames: a run of over 20 minutes was stopped. `W-math` was instead verified over every frame in all ten modes with the self-check off, which still compares every frame's bytes with a second evaluator, and over frames 0 to 239 in all ten modes with the self-check on.
+- `W-math` in all ten modes under the self-check over every frame: verified in all ten modes with the self-check off (the comparison with a second evaluator still runs on every frame), in all ten over frames 0 to 239 with it on, and at 8 steps in order over every frame with it on (the dispatching session's run, in Proofs). My own earlier run of that last command was stopped by its pid after about 20 minutes, under a load from other lanes, because it held up the sync to `palladion-cpu`; why it took so much longer than the dispatcher's 279 s is not known. At 279 s the full self-checked run suits a gate job, not a ctest, so it belongs with `scene-values` (`M4`); on demand it is `PALLADION_SELF_CHECK=1 build/release/bin/pld-scene verify <w_math>.pldn --steps 8` (or `--all-modes` for the ten runs).
 - Nothing on `mini` or `palladion-l4`; no gate job.
+
+### After review (the dispatching session's read of `bd37f1f7a..8be880098`)
+
+- `scene3_steps` ignored a kernel's per-step `params`: a kernel surface whose model held and whose params differed per step counted 1. It now counts `params.size() / leaf_count`, and `SceneSteps` has the case at one and two slices.
+- `Writer::card` gave a Tier-1 draw the scene's `time`, which for the resident scene is frame 0's: it now gives the frame's first instant, as `Realizer` gives `scenes_[0]`'s. The constant-unresolved-plot fixture gained an in-world card variant; with the old line restored, that variant fails the comparison with the oracle (`verify` reports differences in its modes), and it passes with the fix.
+- Rerun on `palladion-cpu` after the fixes: `ctest --preset release -R pld_scene` 3 of 3 (corpus 7.2 s); sanitize `ctest --test-dir build/sanitize -R pld_scene` 3 of 3 (corpus 49 s); no new warning.

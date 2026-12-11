@@ -378,11 +378,18 @@ TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
   // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;
   // alone (the whole overlay resident), and beside a node that moves (its records resident).
-  for (bool moving : {false, true}) {
+  // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
+  for (int variant = 0; variant < 3; ++variant) {
+    const bool moving = variant == 1, on_card = variant == 2;
     Package s;
     const double f = std::ldexp(std::numbers::pi, 20);
     const E t = s.b.param(0);
-    styled(s, s.curve(0, t, sin(t * f), 0, 1), 0.02, 0);
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, t, sin(t * f), 0, 1), 0.02, 0);
     if (moving) {
       const auto m = s.path(0, unit_square());
       styled(s, m);
@@ -391,7 +398,8 @@ TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
     s.t().root = s.frames(6);
     auto built = build(s);
     ASSERT_TRUE(built);
-    const auto results = expect_same(moving ? "unresolved-beside-a-move" : "unresolved-alone", *built);
+    const auto results =
+        expect_same(on_card ? "unresolved-on-a-card" : moving ? "unresolved-beside-a-move" : "unresolved-alone", *built);
     ASSERT_FALSE(results.empty());
     EXPECT_EQ(results[0].refused_both, results[0].frames);
     ir::Diagnostics d;
@@ -399,6 +407,7 @@ TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
     ASSERT_TRUE(o) << messages(d);
     EXPECT_EQ(o->counts().varying_nodes, moving ? 1u : 0u);  // the plot is resident: it draws nothing, flagged
     EXPECT_EQ(o->counts().overlay_resident, !moving);
+    if (on_card) EXPECT_EQ(o->counts().varying_steps, 0u);  // the resident scene serves every frame
   }
 }
 

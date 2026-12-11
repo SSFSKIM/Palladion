@@ -195,9 +195,11 @@ struct Section {
 /// each overlay step in step order.
 std::vector<Section> sections(const FrameDescription& d);
 
-/// The number of distinct 3D shutter steps: 1 when the view's camera steps, every Draw3's model
-/// vector and every Card's plane vector hold one entry (the one encoding collapses equal steps),
-/// else the preset's count (the largest of them).
+/// The number of distinct 3D shutter steps: the largest count among the per-step vectors of the
+/// view and the 3D section, which the one encoding collapses to one entry when their steps are
+/// equal: the view's camera `steps`, every Draw3's `model`, every kernel Draw3's `params` counted
+/// in slices of `leaf_count`, and every Card's `plane`. So 1 when each holds one entry, else the
+/// preset's count. (An overlay step's count is the description's `overlay.size()`.)
 std::size_t scene3_steps(const FrameDescription& d);
 
 /// The digest of the section list (NX2), as the description holds it. Injective on the list
