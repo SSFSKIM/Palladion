@@ -16,6 +16,7 @@
 #     host-visible (ReBAR) and the transfer queue; heaps listed
 #   4 frame classes with coverage reuse: nothing changed, paint only, geometry changed; production's builder
 #     and C0+'s behind the cache, resident path hashes, and C0+'s with every path rehashed each frame
+#   5 a few shapes moving (*-move): production's rebuild, C0+'s whole-section cache, C0+'s per-row cache
 set -euo pipefail
 data="${1:?usage: timed.sh <data dir> <out.jsonl>}"
 out="${2:?usage: timed.sh <data dir> <out.jsonl>}"
@@ -103,4 +104,18 @@ for w in "${ws[@]}"; do
   done
 done
 mark "4 classes"
+
+# 5 a few shapes moving while the rest stand still (the owner's usual change): on the -move workloads, frame by
+# frame in order (the first primes), production's rebuild (its whole-section cache never hits: every frame's
+# geometry changes), C0+'s builder behind the whole-section cache (a rebuild here), and C0+'s per-row cache;
+# per frame CPU ms, rows rebuilt and the bytes the rebuilt rows and the paints hold, every frame checked
+# against a fresh production build in a second pass
+for w in "W-math-move 1" "W-illus-flat-move 1" "W-illus-flat-move 2" "S-60k-move 1"; do
+  set -- $w
+  [[ -f "$data/$1.pdl" ]] || { echo "timed.sh: $1.pdl missing" >&2; continue; }
+  for b in --production "" --rows; do
+    "$bin/tier0n-cpu-frames" classes "$data/$1.pdl" "$data/$1.pdl" --scale "$2" $b --threads "$full" 2>&1 | tag move
+  done
+done
+mark "5 move"
 uptime >&2

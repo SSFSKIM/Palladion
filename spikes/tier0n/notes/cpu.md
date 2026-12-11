@@ -124,6 +124,85 @@ roughly half to two thirds of the row pass on geometry frames, provided its key 
 build (a paint index shift from a draw appearing earlier in order changes every later row's commands, which an
 exact row cache counts as a change).
 
+## Per-row reuse (few shapes moving)
+
+`FastBuilder::build(..., draw_keys)` (through `ReusingBuilder::set_rows`, `classes --rows`, `identity --rows`) keeps
+each strip row's output under a key: the frame header (size, mode, wide-tile width, tolerance, sample pattern) and,
+for every listed item with segments bucketed in that row, its geometry key (path, device transform, rule) and paint
+index. A row whose key is unchanged is not rebuilt. An item whose geometry key is unchanged at the same draw index
+keeps its flattened, bucketed segments. A shows-bit change shifts later paint indices, so it changes the key of
+every row those items reach. A build that throws leaves nothing to reuse.
+
+Checks (untimed): every frame equal to a fresh production build (strips and the mirror's overlay) on
+W-illus-flat-move (1080p, 4K), S-60k-move, W-math-move, both -paint-zero fixtures and W-math as captured;
+`identity --rows` (in order, shuffled, repeated) 0 mismatches on W-illus-flat-move (1, 8, 28 threads), S-60k-move
+and W-math-move.
+
+What it keeps: on W-math-move about 122 of 270 rows are rebuilt and 6 items re-flattened. On W-illus-flat-move and
+S-60k-move a moved draw has segments in every 4-px row, so every row is rebuilt; only the unmoved items' flatten is
+skipped (untimed, palladion-cpu, 28 threads: W-illus-flat-move 1080p 8.1 to 6.8 ms, S-60k-move 11.0 to 9.9).
+The bound (`tier0n-cpu-frames rows`: units whose output equals the previous frame's, and the command + data words
+they hold): W-illus-flat-move 1080p rows 57% / 25% of work, wide tiles 89% / 73%, 4x4 tiles 96% / 87%; S-60k-move
+rows 0%, wide tiles 13% / 11%, 4x4 tiles 72% / 62%; W-math-move rows 55% / 40%, wide tiles 98% / 72%, 4x4 99.5% /
+76%. The rows whose output is unchanged while a moved item has segments there are presumably an edge sliding
+along itself (not confirmed). Keying the raw bucketed segments does not catch them, because make_pieces reads the
+whole segment's slope; a key on the pieces clipped to the row would close part of the gap (not built). The large
+remaining gain is tile-granular, where a key must also cover the winding a tile receives from its left (not built).
+
+## Design note: an exact wide-tile cache (not built)
+
+**What a wide tile's output depends on.** In the row pass each item listed in a row is processed on its own, in
+paint order: its segments bucketed in the row become pieces (`make_pieces`: per pixel row, the columns a segment
+crosses, from the whole segment's endpoints and slope); a sweep accumulates the item's winding from left to right
+(per sample row; the view clamps what lies left of the frame to x = -1, so the sweep starts at zero); and the
+item's spans are emitted into the wide tiles they cover (FILL where the winding is uniform, MASK or ALPHA where
+edges are). Across items, the only coupling is the 4x4 tiles' complexity: a 4x4 tile holding pieces of two or
+more items is complex (hybrid64 and mask64), and that bit sits in the tile word. So a wide tile's commands and
+data are a function of:
+- the frame header (size, mode, wide-tile width, tolerance, sample pattern);
+- for every item that reaches the tile (pieces in it, or a nonzero winding entering it from the left): its paint
+  index, its fill rule, its pieces clipped to the tile's columns, and its winding at the tile's left edge per
+  sample row;
+- the per-4x4-tile count of items with pieces there (two or more makes it complex).
+
+**A cheaper exact rule than hashing all of that.** A filled path's contours are closed, so along any sample row
+an item's winding is zero left of its leftmost piece and right of its rightmost piece in that row. An item
+therefore touches exactly the wide tiles between its leftmost and rightmost piece, row by row. Keep, per item and
+row, that tile span (two numbers, from the pieces). Then on a geometry frame:
+- an item whose geometry key and paint index are unchanged changes no tile;
+- a changed item (moved, reshaped, a shows-bit change, or a paint index shifted by one) dirties the union of its
+  old and new spans in every row it reaches in either frame;
+- every other tile keeps its words exactly, because its listed items, their pieces, their entering winding and
+  its 4x4 counts are all unchanged.
+A paint-index shift from a visibility change marks every later item changed, which is what an exact key must do.
+
+**Cost per frame.** The key is then proportional to the changed items, not to the frame: flatten and bucket the
+changed items (already done per item), make their pieces, and take the span per row; the old spans are stored.
+Rebuilding a dirty tile needs, for each item reaching it, its entering winding: a prefix over that item's deltas
+left of the tile in the row (no coverage computed), then the sweep and emit only over the dirty tile's columns.
+For scale, production's single-thread row pass on W-illus-flat 1080p split as pieces 42 ms, sort 22, tiles
+(coverage) 58, emit 3, of 134 ms, and the coverage and emit parts are what a clean tile skips. The ceiling is what
+`rows` counted: on W-illus-flat-move 73% of the row pass's output words sit in unchanged wide tiles (87% in
+unchanged 4x4 tiles), on W-math-move 72% (76%), on S-60k-move 11% (62%). The pieces of the unchanged items that
+cross a dirty tile, and the prefix to it, stay as cost, so the realized gain is below those shares.
+
+**Byte layout.** Production's format already lets every wide tile point anywhere: tile word 0 is the absolute
+index of its first command and word 2 the data base its commands' offsets are relative to. What production's
+packing adds is contiguity, with all rows back to back, so one tile whose command count or data size changes
+shifts every later index. A tile cache therefore keeps production's format but not its packing. Each wide tile's
+commands and data live in a slab with headroom; a dirty tile rewrites its slab and its four tile words, and moves
+to a new slab when it outgrows its own, with compaction when free space passes a threshold. That is the same
+conclusion G1 reached for rows, at a finer grain. The simple and complex tile lists (one word per tile) are
+rewritten whole, since a tile can change class. The resolve shader is unchanged: it follows the tile words.
+Upload per frame becomes the dirty tiles' slabs, their tile words, the two lists and the paints. On the CPU side
+the slab arena is the cache; with mapped GPU memory it is written in place, under the frame-slot rule above
+(an entry is released only after the last submission that read it).
+
+**Granularity.** Wide tiles keep 89-98% of the units unchanged on W-math-move and W-illus-flat-move (13% on
+S-60k-move), against 0-57% of rows.
+The 4x4 grain would keep more output, but the format's unit of indirection is the wide tile (a 4x4 tile has no
+pointer of its own), so 4x4 reuse would need a format change; wide tiles are where the format allows reuse.
+
 ## Resolves that write the final output
 
 Production's resolve writes every pixel of every wide tile each frame (a tile without commands stores transparent
