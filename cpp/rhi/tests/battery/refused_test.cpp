@@ -142,7 +142,7 @@ protected:
 // the uploads queued before it, included), fails as a failed submission does, and gives its staging chunk back when
 // it completes; the next submission runs.
 TEST_F(Refused, ABufferUploadRefusedInAnOpenEncoderRunsNothingOfItsSubmission) {
-    Buffer* large = keep(d->createBuffer({kLarge, kBufStorage | kBufCopyDst, "refused.large"}));
+    Buffer* large = keep(d->createBuffer({kLarge, kBufStorage | kBufCopySrc | kBufCopyDst, "refused.large"}));
     ASSERT_NE(large, nullptr);
     const std::vector<uint8_t> bytes(kLarge, 3);
     CommandEncoder* e = d->beginCommands();
@@ -247,7 +247,7 @@ TEST_F(Refused, ATextureUploadRefusedWithNoEncoderOpenRunsNothingOfTheNextSubmis
 // The copy queue (Caps::copyQueue on Vulkan; elsewhere a copy encoder runs on the main queue): the uploads of a
 // copy-queue encoder run in a main-queue submission of their own that it waits for, and both fail.
 TEST_F(Refused, AnUploadRefusedBeforeACopyQueueEncoderFailsBothItsSubmissions) {
-    Buffer* large = keep(d->createBuffer({kLarge, kBufStorage | kBufCopyDst, "refused.large"}));
+    Buffer* large = keep(d->createBuffer({kLarge, kBufStorage | kBufCopySrc | kBufCopyDst, "refused.large"}));
     ASSERT_NE(large, nullptr);
     const std::vector<uint8_t> bytes(kLarge, 7);
     const SubmitSerial before = d->lastSubmitted();

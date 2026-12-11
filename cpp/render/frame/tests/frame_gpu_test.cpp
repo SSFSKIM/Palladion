@@ -1679,6 +1679,52 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
   cd.expect_only_injected();
 }
 
+// C1 K2.i: an upload refused for want of staging memory fails the submission it would have ridden
+// (rhi.h, writeBuffer), so a cached upload that never landed spends its renderer (frame.h, Device
+// failures) with no check of the cache's own. Here the Tier 1 mesh, refused in the frame that first
+// draws it, is not uploaded again by the next frame (the cache holds it), and that frame throws too.
+// A new renderer on the same device renders the frame as a device that never refused.
+TEST_P(FrameGpuTest, ARefusedMeshUploadSpendsItsRendererThoughTheCacheHoldsIt) {
+  CollectingDevice cd(backend());
+  rhi::Device& dev = *cd.dev;
+  namespace hook = palladion::rhi::testing;
+  const cf::Built b = stress(256, 160);
+  const fr::CpuFrame want = render(*dev_, b);
+  auto naming = [&](const char* fragment) {
+    std::lock_guard lock(cd.m);
+    size_t n = 0;
+    for (const std::string& e : cd.errors) n += e.find(fragment) != std::string::npos;
+    return n;
+  };
+  // One staging chunk, full: every later upload needs a new chunk, and each allocation fails.
+  constexpr uint64_t kChunk = uint64_t(4) << 20, kFill = kChunk - 64 - 16;  // 16 bytes stay free
+  rhi::Texture* staged = dev.createTexture({rhi::Format::RGBA8Unorm, 4, 4, 1, rhi::kTexCopyDst, "test.staged"});
+  rhi::Buffer* fill = dev.createBuffer({kFill, rhi::kBufCopyDst, "test.fill"});
+  ASSERT_TRUE(staged && fill);
+  const std::vector<uint8_t> bytes(kFill, 0);
+  dev.writeTexture(staged, bytes.data(), 16);  // staged on both backends: a 4 MiB chunk, and an upload queued
+  dev.writeBuffer(fill, 0, bytes.data(), kFill);  // staged behind it, into the rest of that chunk
+  hook::failStagingAllocations(dev, 1u << 20);
+  {
+    fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), options(1));
+    EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "the frame whose uploads were refused";
+    hook::failStagingAllocations(dev, 0);
+    ASSERT_EQ(naming("'tier1.mesh.vertices': the upload"), 1u) << "the mesh's upload was not the one refused";
+    EXPECT_TRUE(frame_failed([&] { r.render(input(b)); }).first) << "the next frame, which reads the cached mesh";
+    EXPECT_EQ(naming("'tier1.mesh.vertices': the upload"), 1u) << "the mesh was uploaded again: not the cached case";
+  }
+  fr::FrameRenderer fresh(dev, resolve(b.preset, dev.caps()), options(1));
+  expect_same(fresh.read(fresh.render(input(b))), want, "a new renderer after the refusal");
+  {
+    std::lock_guard lock(cd.m);
+    for (const std::string& e : cd.errors)
+      EXPECT_TRUE(e.find("is refused") != std::string::npos || e.find("runs nothing") != std::string::npos)
+          << "an error other than a refusal and the failure it caused: " << e;
+  }
+  dev.destroy(fill);
+  dev.destroy(staged);
+}
+
 TEST_P(FrameGpuTest, ACaptureThatThrowsLosesItsFrameAndLeavesNothingOpen) {
   struct CaptureFailed : std::runtime_error {
     CaptureFailed() : std::runtime_error("capture failed") {}

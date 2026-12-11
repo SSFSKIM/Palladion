@@ -807,6 +807,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         Transition t;
         t.texture = u.texture;
         t.fromUndefined = !st.initialized || u.discard;
+        t.initialized = st.initialized;
         t.from = st.state;
         t.to = u.state;
         // The rule (Phase 1 G3): a layout change is a barrier from ALL_COMMANDS with every memory write to

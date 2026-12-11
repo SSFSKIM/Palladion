@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,7 @@
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/rhi/frames.h"
+#include "palladion/rhi/testing.h"
 #include "fragment_probes.h"
 #include "scene.h"
 #include "snapshot_scene.h"
@@ -494,6 +496,116 @@ TEST_P(GpuResolveTest, FramesInFlightAreBitIdenticalToOracleMode) {
     EXPECT_EQ(got[f].overlay.empty(), sbs[f].commands.empty()) << "frame " << f;
   }
   EXPECT_EQ(dev_->syncCounters().fullBarriers, 0u);
+}
+
+namespace {
+// Many translucent polygons over a w x h frame: strips of several MiB once there are thousands.
+Scene dense_scene(int w, int h, int n, uint64_t seed) {
+  Scene s(w, h);
+  Rng rng{seed};
+  for (int k = 0; k < n; ++k) {
+    Point c{rng.range(0, w), rng.range(0, h)};
+    Path p;
+    p.move_to({c.x + rng.range(-60, 60), c.y + rng.range(-60, 60)});
+    for (int v = 0; v < 5; ++v) p.line_to({c.x + rng.range(-60, 60), c.y + rng.range(-60, 60)});
+    p.close();
+    s.add(p, {rng.range(0, 1), rng.range(0, 1), rng.range(0, 1), rng.range(0.2, 0.8)},
+          k % 3 ? FillRule::NonZero : FillRule::EvenOdd);
+  }
+  return s;
+}
+uint64_t word_bytes(const StripBuffer& sb) {
+  return 4 * uint64_t(sb.tiles.size() + sb.commands.size() + sb.data.size() + sb.simple.size() + sb.complex.size());
+}
+}  // namespace
+
+// C1 K2.i (rhi.h, writeBuffer): when the strip words' upload is refused for want of staging memory
+// while the paints and uniforms are staged, the frame's submission runs nothing, not a resolve of
+// this frame's offsets over the slot's earlier words: it fails, the slot's output holds the earlier
+// frame's bytes, and the next frame on the same slot and device is the clean render's, bit for bit.
+TEST_P(GpuResolveTest, ARefusedWordsUploadRunsNothingAndTheNextFrameIsClean) {
+  std::mutex m;
+  std::vector<std::string> errors;
+  rhi::DeviceOptions o;
+  o.validation = true;
+  o.onError = [&](const char* msg) {
+    std::lock_guard lock(m);
+    errors.emplace_back(msg);
+  };
+  std::unique_ptr<rhi::Device> dev = rhi::createDevice(GetParam(), o);
+  ASSERT_TRUE(dev);
+  auto naming = [&](const std::string& fragment) {
+    std::lock_guard lock(m);
+    size_t n = 0;
+    for (const std::string& e : errors) n += e.find(fragment) != std::string::npos;
+    return n;
+  };
+  constexpr int W = 512, H = 384;
+  const Scene small = dense_scene(W, H, 12, 7), large = dense_scene(W, H, 700, 11);
+  const StripBuffer s1 = strips(small.list, Mode::Hybrid64, 64), s2 = strips(large.list, Mode::Hybrid64, 64);
+  // The large frame's words need a staging chunk of their own (over the 4 MiB the small uploads share); its
+  // paints and uniforms fit the one chunk the frame's first upload takes.
+  ASSERT_GT(word_bytes(s2), uint64_t(5) << 20);
+  ASSERT_LT(s2.paints.size() * sizeof(Paint), uint64_t(1) << 20);
+  const StripBuffer* steps1[] = {&s1};
+  const StripBuffer* steps2[] = {&s2};
+  Readback want;
+  {
+    auto clean = device(GetParam());
+    ASSERT_TRUE(clean);
+    GpuResolve g(*clean);
+    want = run(*clean, g, steps2);
+  }
+
+  GpuResolve gpu(*dev);
+  const Readback first = run(*dev, gpu, steps1);
+  ASSERT_EQ(dev->errorCount(), 0u);
+  rhi::Texture* staged = dev->createTexture({rhi::Format::RGBA8Unorm, 4, 4, 1, rhi::kTexCopyDst, "test.staged"});
+  ASSERT_NE(staged, nullptr);
+  const std::vector<uint8_t> texels(64, 1);
+  rhi::CommandEncoder* enc = dev->beginCommands();
+  // Staged on both backends (Metal writes a buffer in place only with no upload queued and nothing in
+  // flight), so the strip uploads after it are staged too; it takes the chunk the paints and uniforms share.
+  dev->writeTexture(staged, texels.data(), 16);
+  rhi::testing::failStagingAllocations(*dev, 2);  // the words' new chunk, and the attempt after the idle ones go
+  const GpuOutput out = gpu.record(*enc, 0, steps2, true);
+  ASSERT_EQ(out.steps, 1u);
+  EXPECT_EQ(naming("writeBuffer: buffer 'tier0.words'"), 1u);
+  EXPECT_EQ(naming("'tier0.paints'"), 0u);
+  EXPECT_EQ(naming("'tier0.uniforms'"), 0u);
+  const uint64_t ob = uint64_t(W) * H * kY5RecordBytes, eb = uint64_t(W) * H * 4;
+  rhi::Buffer* ro = dev->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
+  enc->copyBufferToBuffer(out.overlay, 0, ro, 0, ob);
+  const rhi::SubmitSerial s = dev->submit(enc);
+  EXPECT_THROW(dev->wait(s), rhi::SubmissionFailed) << "the frame whose words were refused did not fail";
+  EXPECT_EQ(dev->mapRead(ro), nullptr) << "what the failed frame copied was readable";
+  EXPECT_EQ(dev->errorCount(), 2u) << "the refusal and the failed submission";
+  EXPECT_EQ(naming("runs nothing"), 1u);
+  dev->destroy(ro);
+
+  // Nothing of it ran: the slot's output is the earlier frame's.
+  {
+    rhi::Buffer* r1 = dev->createBuffer({ob, rhi::kBufReadback | rhi::kBufCopyDst, "test.overlay"});
+    rhi::Buffer* r2 = dev->createBuffer({eb, rhi::kBufReadback | rhi::kBufCopyDst, "test.entity"});
+    rhi::CommandEncoder* e = dev->beginCommands();
+    e->copyBufferToBuffer(out.overlay, 0, r1, 0, ob);
+    e->copyBufferToBuffer(out.entity, 0, r2, 0, eb);
+    dev->wait(dev->submit(e));
+    std::vector<uint32_t> overlay(ob / 4), entity(eb / 4);
+    std::memcpy(overlay.data(), dev->mapRead(r1), ob);
+    std::memcpy(entity.data(), dev->mapRead(r2), eb);
+    EXPECT_EQ(overlay, first.overlay) << "the failed frame's resolve wrote the overlay";
+    EXPECT_EQ(entity, first.entity) << "the failed frame's resolve wrote the entity buffer";
+    dev->destroy(r1);
+    dev->destroy(r2);
+  }
+
+  // The next frame on the same slot is the clean render's.
+  const Readback again = run(*dev, gpu, steps2);
+  EXPECT_EQ(again.overlay, want.overlay);
+  EXPECT_EQ(again.entity, want.entity);
+  EXPECT_EQ(dev->errorCount(), 2u) << "an error after the failed frame";
+  dev->destroy(staged);
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, GpuResolveTest, ::testing::ValuesIn(backends()),
