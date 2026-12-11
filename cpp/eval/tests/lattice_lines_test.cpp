@@ -3205,7 +3205,7 @@ struct Rigged {
 /// instead of the box, its lower-left edge's midpoint (0.1625, 0.1125) at F: an edge no axis carries.
 /// `disc`: the disc alone (C1, 2026-12-10): a Path2D resource, the circle of radius 0.25 about its own
 /// origin as four cubics (Manim's kappa), filled and stroked, translated so its leftmost point is at F.
-/// `border`: the border case alone (C3, 2026-12-10): a stroked line along (1, 2) through F, and a
+/// `border`: the border case alone (C3, 2026-12-11): a stroked line along (1, 2) through F, and a
 /// filled triangle whose edge along (1, 2) passes through F, both Path2D resources in absolute points
 /// (the far form), each reaching 20 frame units past F both ways, so both cross the view's edge.
 Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1, bool diamond = false,
@@ -3909,7 +3909,7 @@ TEST(K5dPhaseA, DiamondLabelByMagnification) {
   }
 }
 
-/// The border case (C3, 2026-12-10): a stroked sloped line and a filled shape crossing the view's
+/// The border case (C3, 2026-12-11): a stroked sloped line and a filled shape crossing the view's
 /// edge, each read on the frame's top and bottom rows of pixels against its float64 twin; the
 /// population of the phase A run (zooms 1, 1e3, 1e6; decades 0..13).
 TEST(K5dPhaseA, BorderByMagnification) {
@@ -3954,7 +3954,7 @@ TEST(K5dPhaseA, BorderByMagnification) {
   }
 }
 
-/// The census for the switch's byte side (C3, 2026-12-10): over every frame of each built example
+/// The census for the switch's byte side (C3, 2026-12-11): over every frame of each built example
 /// package (K5D_PACKAGES: a directory of <example>/scene.pldn), each overlay draw's magnitude
 /// m = |A|inf * max|p|inf + |t|inf on its snapshot transform (path-local -> frame units) and its points
 /// (inline, or the resource's PathData), the worst per entity and per example.
@@ -4032,6 +4032,72 @@ TEST(K5dPhaseA, ExampleMagnitudes) {
                   static_cast<long long>(w.frame));
     }
   }
+}
+
+/// Writer time on a zoomed scene whose draws are mostly off screen (C1's read of the K5.d design,
+/// 2026-12-11): the view at z = 300 panning (P1) about (0.01, 0.005); 41 x 41 Path2D circles (radius
+/// 0.02, four cubics, filled and stroked) on a grid of 0.5 over [-10, 10]^2, so 1,512 of the 1,681 lie
+/// beyond m = 2^10 on their translation alone and one shows. Times snapshot() in process, frames
+/// 0..199, at 1 and 4 shutter steps, 7 runs each; K5D_TIME=1 runs it.
+TEST(K5dPhaseA, OffscreenWriterTime) {
+  if (!std::getenv("K5D_TIME")) GTEST_SKIP() << "a timing for K5.d: run with K5D_TIME=1";
+  Package s;
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const double z = 300;
+  const std::array<double, 2> c0{0.01, 0.005};
+  camera(s, view, Camera{Kind::P1, z, c0});
+  s.t().root = s.frames(frames_of(Kind::P1));
+  constexpr double rr = 0.02, k = 0.5522847498307936 * rr;
+  const std::vector<double> pts{rr, 0,   rr,  k,   k,  rr, 0,   rr, -k, rr, -rr, k,   -rr, 0,
+                                -rr, -k, -k, -rr, 0, -rr, k, -rr, rr, -k, rr, 0};
+  const std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo, V::Close};
+  std::size_t far = 0, n = 0;
+  for (int gx = -20; gx <= 20; ++gx)
+    for (int gy = -20; gy <= 20; ++gy) {
+      const double x = 0.5 * gx, y = 0.5 * gy;
+      const std::uint32_t node = s.path(view, path_data(verbs, pts));
+      s.base(node, P::Translation, constant({x, y, 0}));
+      s.base(node, P::FillColor, constant({1, 1, 0}));
+      s.base(node, P::FillOpacity, constant({1}));
+      s.base(node, P::StrokeWidth, constant({kWidth}));
+      s.base(node, P::StrokeOpacity, constant({1}));
+      s.base(node, P::StrokeColor, constant({1, 1, 0}));
+      ++n;
+      if (z * rr + z * std::max(std::fabs(x - c0[0]), std::fabs(y - c0[1])) > 1024) ++far;
+    }
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  std::string load = "?";
+  if (std::ifstream la("/proc/loadavg"); la) std::getline(la, load);
+  std::printf("K5d off-screen scene: %zu circles, %zu with m > 2^10 at frame 0; loadavg %s\n", n, far, load.c_str());
+  constexpr std::int64_t kFrames = 200;
+  for (std::uint32_t steps : {1u, 4u}) {
+    std::size_t draws = 0;
+    {
+      const auto snap = snapshot_of(*e, 0, steps);
+      for (const S::OverlayStep* st : *root(snap).overlay()->steps()) draws += st->draws() ? st->draws()->size() : 0;
+    }
+    std::vector<double> per;
+    for (int run = 0; run < 7; ++run) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (std::int64_t i = 0; i < kFrames; ++i) {
+        ir::Diagnostics dg;
+        const auto snap = e->snapshot(i, steps, dg);
+        ASSERT_TRUE(snap) << messages(dg);
+      }
+      per.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kFrames);
+    }
+    std::vector<double> sorted = per;
+    std::sort(sorted.begin(), sorted.end());
+    std::printf("K5d off-screen writer, %u step(s): %zu draws in frame 0's snapshot; ms per frame over 7 runs of %lld "
+                "frames: median %.4f min %.4f max %.4f\n",
+                steps, draws, static_cast<long long>(kFrames), sorted[3], sorted.front(), sorted.back());
+  }
+  if (std::ifstream la("/proc/loadavg"); la) std::getline(la, load);
+  std::printf("K5d off-screen loadavg after %s\n", load.c_str());
 }
 
 }  // namespace k5d
