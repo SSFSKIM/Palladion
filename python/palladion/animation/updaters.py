@@ -141,6 +141,7 @@ import types
 import weakref
 from collections.abc import MutableMapping, MutableSequence, MutableSet
 from dataclasses import dataclass, field
+from typing import NamedTuple
 from fractions import Fraction
 
 import numpy as np
@@ -215,37 +216,49 @@ def suspended(compiler, item) -> list:
                                "Compiler.suspended (AD7)")
 
 
-# The scene-list model's read (V3's, provisional shape): where a handle is on Manim's lists.
-@dataclass(frozen=True)
-class Edge:
-    """A point of the timeline the model names: `item`'s "begin", "setup" (a `Succession`
-    member's set-up, mid-play) or "end"; the root item's begin is the scene's start, before
-    the timeline."""
+# The scene-list model's read: V3's types (`palladion.timeline.listpresence` at c3/v3-suspenders
+# 108bac95), stood in here, in this one place, until V3's head lands and its import replaces them.
+class ModelStops(Exception):
+    """Where the scene-list model stops (`OnLists.stop`): `fact` the stop as a clause, no
+    remedy and no final period, for a refusal to quote."""
 
+    def __init__(self, fact: str, reason: str):
+        super().__init__(reason)
+        self.fact = fact
+
+
+class Edge(NamedTuple):
+    """An instant the model names: `at` ("begin", "setup" for a `Succession` member's
+    set-up mid-play, "end") of the timeline item `item`, inside the root child `child`; the
+    root item's "begin" is the scene's start, for what is listed before the timeline."""
+
+    child: object
     item: object
     at: str
 
 
-STOPPED = type("Stopped", (), {"__repr__": lambda self: "STOPPED"})()  # a span still open where the model stops
+class _Stopped:
+    def __repr__(self) -> str:
+        return "STOPPED"
 
 
-@dataclass(frozen=True)
-class Span:
-    """One stretch over which the handle is on the scene's lists: from `on` to `off`
-    (None: to the scene's end; `STOPPED`: still open where the model stops)."""
+STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
+
+
+class Span(NamedTuple):
+    """One stretch over which Manim's lists hold the handle: `on` to `off`, each an `Edge`;
+    `off` None to the scene's end, `STOPPED` where the model stopped while it was open."""
 
     on: Edge
-    off: object = None
+    off: object
 
 
-@dataclass(frozen=True)
-class OnLists:
-    """Where a handle is on Manim's scene lists (V3's `Compiler.on_lists(handle)`): its
-    known `spans`, in order, and `stop`, the model's stop (with `.fact`, a clause naming
-    the item and its line) or None where the model ran to the scene's end."""
+class OnLists(NamedTuple):
+    """V3's `Compiler.on_lists(handle)`: every `Span` up to the model's stop, in time order,
+    and `stop`, the `ModelStops` where it stopped (None where it played the whole timeline)."""
 
-    spans: tuple = ()
-    stop: object = None
+    spans: tuple
+    stop: object
 
 
 def on_lists(compiler, handle) -> OnLists:
@@ -1711,6 +1724,9 @@ def _on_scene(compiler, clock: _Clock, h, windows: list) -> list:
 
 
 def _edge_pt(compiler, e: Edge) -> _Pt:
+    """The point an `Edge` names, at its item's edge as named: "begin" and "setup" (a
+    `Succession` member's start as the Succession plays it) its start, "end" its end; the
+    root item's begin the scene's start."""
     if e.item is getattr(compiler, "root_item", None):
         return START if e.at != "end" else END
     return _Pt(e.item, "end" if e.at == "end" else "start")

@@ -464,6 +464,39 @@ def placed(monkeypatch):
     return got
 
 
+def test_where_objects_are_on_the_lists_in_v3s_facts(emitting, monkeypatch):
+    """The read's facts, which the double gives and V3's read must give alike: listed
+    before the timeline, on at the root's begin in the first root child; off at a remover's
+    end, a lagged group's end for a member, a replacement's end for its source, where its
+    target comes on; a Succession's first member on at the Succession's begin, a later one
+    at its own set-up."""
+    got = {}
+    real = updaters.plan
+
+    def plan(compiler, handles):
+        got.update({k: updaters.on_lists(compiler, h) for k, h in objs.items()})
+        real(compiler, handles)
+
+    monkeypatch.setattr(updaters, "plan", plan)
+    a, b, c, d, e, f, sq = *(dot(k) for k in "abcdef"), Square(0.5)
+    objs = dict(a=a, b=b, d=d, e=e, f=f, sq=sq)
+    w, fo, fi = Wait(0.5), FadeOut(a), FadeIn(d)
+    lg = LaggedStart(FadeOut(b), Indicate(c), lag_ratio=0.5)
+    s1, s2 = Succession(Indicate(c), fi), Succession(FadeIn(f), Indicate(c))
+    rt = ReplacementTransform(e, sq)
+    root = Sequential(w, fo, lg, s1, s2, rt, Wait(0.5))
+    scene(a, b, c, e, timeline=root).to_wire()
+    E, S = updaters.Edge, updaters.Span
+    start = E(w, root, "begin")
+    assert got["a"].spans == (S(start, E(fo, fo, "end")),)
+    assert got["b"].spans == (S(start, E(lg, lg, "end")),)
+    assert got["d"].spans == (S(E(s1, fi, "setup"), None),)
+    assert got["f"].spans == (S(E(s2, s2, "begin"), None),)
+    assert got["e"].spans == (S(start, E(rt, rt, "end")),)
+    assert got["sq"].spans == (S(E(rt, rt, "end"), None),)
+    assert all(x.stop is None for x in got.values())
+
+
 def _driving(d, e):
     """An updater on `d` that shifts `e` through a captured name and keeps a number."""
     state = {"x": 0.0}
@@ -519,7 +552,8 @@ def test_the_span_ends_at_the_edge_the_model_gives(suspending, entering, placed)
     _driving(d, e)
     succ = Succession(FadeOut(d), Wait(0.5))
     root = Sequential(Wait(0.5), succ, Wait(0.5))
-    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root, "begin"), updaters.Edge(succ, "end")),))
+    E = updaters.Edge
+    entering[d] = updaters.OnLists((updaters.Span(E(root.items[0], root, "begin"), E(succ, succ, "end")),), None)
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
 
@@ -551,7 +585,7 @@ STOPPED_FIRST = (r"^the updater move, attached to <Dot key='d'> at test_updater_
 
 
 def test_a_stop_before_the_object_comes_on_is_refused_and_the_remedy_builds(suspending, entering, placed):
-    stop = updaters.OnLists((), SimpleNamespace(fact="the model does not port Thing at x.py:1"))
+    stop = updaters.OnLists((), updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     d, f = dot("d"), mover()
     d.add_updater(f)
     entering[d] = stop
@@ -570,8 +604,8 @@ def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, ente
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
     root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
-    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root, "begin"), updaters.STOPPED),),
-                                   SimpleNamespace(fact="the model does not port Thing at x.py:1"))
+    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), updaters.STOPPED),),
+                                   updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
 

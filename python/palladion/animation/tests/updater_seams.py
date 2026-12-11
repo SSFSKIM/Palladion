@@ -50,39 +50,53 @@ def _covers(handles, h) -> bool:
     return any(h is x or any(h is m for m in x.get_family()) for x in handles)
 
 
-def _plays(item, member: bool = False):
-    """`(play item, whether it is a Succession's member)` in order under `item`: a
-    Sequential's and a Parallel's leaves, a Succession's members, a group as one."""
+def _plays(item, child):
+    """`(play item, the edge it comes on at, the edge it goes off at)` in order under
+    `item`, inside the root child `child`: a Sequential's and a Parallel's leaves, a group
+    as one play, a Succession's members (its first on at its begin, a later one at the
+    member's set-up, each off at the Succession's end)."""
     from palladion.timeline.animation import Parallel, Sequential, played
-    from palladion.timeline.composition import AnimationGroup, Succession
+    from palladion.timeline.composition import Succession
 
+    E = updaters.Edge
     x = played(item)
     if isinstance(x, (Sequential, Parallel)):
         for k in x.items:
-            yield from _plays(k)
+            yield from _plays(k, child)
     elif isinstance(x, Succession):
-        for k in x.animations:
-            yield from _plays(k, True)
+        for i, k in enumerate(played(k) for k in x.animations):
+            if not isinstance(k, updaters._UpdaterItem):
+                yield k, E(child, x, "begin") if i == 0 else E(child, k, "setup"), E(child, x, "end")
     elif not isinstance(x, updaters._UpdaterItem):
-        yield x, member and not isinstance(x, AnimationGroup)
+        yield x, E(child, x, "begin"), E(child, x, "end")
 
 
 def on_lists_as_v3(compiler, handle):
-    """V3's `Compiler.on_lists` for a plain timeline: on at the scene's start where the
-    scene adds the handle's family before it, else from the first play of an animation
-    on it (Manim adds every animation's object); off at the end of a play that removes it."""
+    """V3's `Compiler.on_lists` for a plain timeline, in its facts: listed before the
+    timeline, on at `Edge(first root child, root_item, "begin")`; else on at the first play
+    of an animation on it (Manim adds every animation's object) or at a replacement's end
+    (its target); off at the end of a play that removes it (a group's or a Succession's
+    end for a member's removal, a replacement's end for its source)."""
+    from palladion.timeline.animation import Sequential, played
+
     got = compiler.__dict__.get("_on_lists_answers", {}).get(id(handle))
     if got is not None:
         return got
-    E, S, O = updaters.Edge, updaters.Span, updaters.OnLists
+    S, O = updaters.Span, updaters.OnLists
     root = compiler.root_item
-    spans, on = [], (E(root, "begin") if _covers(compiler.s._handles, handle) else None)
-    for x, member in _plays(root):
-        if on is None and _covers(x.mobjects, handle):
-            on = E(x, "setup" if member else "begin")
-        if on is not None and _covers(x.removes(), handle):
-            spans.append(S(on, E(x, "end")))
-            on = None
+    kids = [played(k) for k in root.items] if isinstance(played(root), Sequential) else [root]
+    spans = []
+    on = updaters.Edge(kids[0], root, "begin") if kids and _covers(compiler.s._handles, handle) else None
+    for child in kids:
+        for x, begin, end in _plays(child, child):
+            if on is None and _covers(x.mobjects, handle):
+                on = begin
+            gone = [m for m in x.removes() if m is not None] + [p[1] for p in getattr(x, "replaces", lambda: ())()]
+            if on is not None and _covers(gone, handle):
+                spans.append(S(on, end))
+                on = None
+            if on is None and _covers([p[0] for p in getattr(x, "introduces_at_end", lambda: ())()], handle):
+                on = end
     if on is not None:
         spans.append(S(on, None))
     return O(tuple(spans), None)
