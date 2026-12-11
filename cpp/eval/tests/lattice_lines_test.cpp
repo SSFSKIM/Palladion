@@ -2026,16 +2026,13 @@ void print(const Result& r) {
 /// the rest stays bound; nothing is loosened. Each instead asserts a regression ceiling of its own (C3,
 /// 2026-12-10), from what the current code measures; a ceiling is not the registered threshold. Bind
 /// each at its threshold again when its cause is fixed.
-/// - "I P2 about its box centre" / "2 not existing": the generator draws x = 5.2 (q = 37/10) at the
-///   finer levels; the SDK's domain_max 3.7 is the double 3.70000000000000018, which the generator's
-///   exact "strictly inside" takes as above 37/10. Ceiling: at most the 340 instants seen.
 /// - "C P4" / "1": 7 endpoints 1.0e-6 to 1.14e-6 unit off, the float32 transform of a turned and
 ///   sheared plane. Ceiling: 1.2e-6 unit.
 /// - "P2 about c7" / "9 bound": a traced plot is up to 0.0615 px off its grid line at z |c| = 3,850
 ///   (today's writer for evaluated paths). Its ceiling is kPlotCeiling's, at every instant of every
 ///   criterion-9 run.
 const std::set<std::pair<std::string, std::string>> kKnownFailing{
-    {"I P2 about its box centre", "2 not existing"}, {"C P4", "1"}, {"P2 about c7", "9 bound"}};
+    {"C P4", "1"}, {"P2 about c7", "9 bound"}};  // I's criterion 2 bound since the domain-end tolerance (c91c7147)
 bool known(const std::string& name, const std::string& check, bool passes, const std::string& figure) {
   if (!kKnownFailing.count({name, check})) return false;
   std::printf("M3 %s %s, criterion %s: %s (known failing, reported to V7; its regression ceiling is asserted instead)\n",
@@ -2043,7 +2040,6 @@ bool known(const std::string& name, const std::string& check, bool passes, const
   return true;
 }
 constexpr double kCeilingC = 1.2e-6;              // "C P4" / "1", unit
-constexpr std::size_t kCeilingIInstants = 340;    // "I P2 about its box centre" / "2 not existing"
 /// "P2 about c7" / "9 bound": px at an outline instant, derived from the measured worst slope (1.9e-5 z |c|,
 /// P2 about c7; C1's envelope of 1.6e-5 z |c| is exceeded by about 20%) with a margin of 10%, and a floor
 /// for the outline's own resolution (1.2e-4 px measured near z |c| = 0).
@@ -2073,13 +2069,7 @@ TEST(M3Registered, Criteria1To4AlongEveryCameraRun) {
     } else if (r.bind1) {
       EXPECT_LE(r.pos, kCeilingC) << r.name << ": criterion 1's regression ceiling (not the registered 1e-6)";
     }
-    if (!known(r.name, "2 not existing", r.nonexistent == 0,
-               fmt("%zu lines that do not exist drawn at %zu instants, against none registered; ceiling %zu instants",
-                   r.nonexistent, r.nonexistent_frames, kCeilingIInstants))) {
-      EXPECT_EQ(r.nonexistent, 0u) << r.name << ": criterion 2, lines drawn that do not exist";
-    } else {
-      EXPECT_LE(r.nonexistent_frames, kCeilingIInstants) << r.name << ": criterion 2's regression ceiling (not the registered none)";
-    }
+    EXPECT_EQ(r.nonexistent, 0u) << r.name << ": criterion 2, lines drawn that do not exist";
     EXPECT_EQ(r.missing + r.doubled + r.both + r.misplaced + r.beyond + r.unidentified + r.over_cap + r.bad_draw, 0u)
         << r.name << ": criterion 2";
     EXPECT_EQ(r.extent_fail, 0u) << r.name << ": criterion 3";
