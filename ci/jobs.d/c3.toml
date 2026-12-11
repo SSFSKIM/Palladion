@@ -36,3 +36,15 @@ name = "v10-camera-pixels"
 hosts = ["mini", "l4"]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/parity/camera/compare.py --out "$PALLADION_ARTIFACTS/camera"'
 timeout = 30
+
+[[job]]
+# V10, head 2: the camera on an owner scene. S14_P14Solve (amc10-u2c08-functions-graphs) translated
+# through V7's camera.frame names (tests/parity/camera/s14/scene.py), its 94 registered frames
+# rendered at 1920x1080 by this host's daemon (Metal on the mini, Vulkan on the L4) and read with
+# the registered measure against the pinned Manim's readings in registration.json, by A3: the
+# corner dot in all 94, the three dots in 63. Raw frames stay in scratch; the artifacts are
+# readings, verdicts and quarter-size previews (tests/parity/camera/s14/compare.py). In no group.
+name = "v10-camera-s14"
+hosts = ["mac", "l4"]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/parity/camera/s14/compare.py --out "$PALLADION_ARTIFACTS/s14"'
+timeout = 30
