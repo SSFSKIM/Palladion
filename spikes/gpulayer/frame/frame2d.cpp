@@ -1,6 +1,8 @@
 // Today's 2D frame path on the GPU layer (frame2d.h).
 #include "frame2d.h"
 
+#include "common/base.h"
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -294,6 +296,14 @@ Slot::~Slot() {
     if (upArena_) dev_.destroy(upArena_);
 }
 
+void Slot::acquire() {
+    fs_.acquire();
+    // The upload regions grow with the frames, so FrameSlot (which only bump-allocates) does not own them; they are
+    // dead after acquire for the same reason its own regions are (the interface has no way to say so: a finding).
+    for (gpu::Region* r : {upWords, upPaints})
+        if (r) static_cast<gpu::detail::RegionBase*>(r)->sync.dead.store(true, std::memory_order_release);
+}
+
 void Slot::ensureUploads(uint64_t wordsBytes, uint64_t paintsBytes) {
     if (upArena_ && wordsBytes <= upWordsCap_ && paintsBytes <= upPaintsCap_) return;
     // The slot was acquired: its last frame completed, so nothing reads these any more (destroy is deferred anyway).
@@ -309,6 +319,7 @@ void Slot::ensureUploads(uint64_t wordsBytes, uint64_t paintsBytes) {
     if (!upWords || !upPaints) throw std::runtime_error("frame2d: cannot make the upload regions");
     upWords->ownership = gpu::Ownership::FrameLocal;
     upPaints->ownership = gpu::Ownership::FrameLocal;
+    for (gpu::Region* r : {upWords, upPaints}) static_cast<gpu::detail::RegionBase*>(r)->sync.dead.store(true, std::memory_order_release);
 }
 
 const uint8_t* Slot::bytes() const { return readback->cpu(); }

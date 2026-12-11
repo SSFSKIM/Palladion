@@ -150,7 +150,7 @@ public:
     ~Slot();
     Slot(const Slot&) = delete;
     Slot& operator=(const Slot&) = delete;
-    void acquire() { fs_.acquire(); }
+    void acquire();  // before each frame records into the slot (gpu.h: FrameSlot::acquire marks its contents dead)
     void used(gpu::SubmitSerial s) { fs_.used(s); }
     void ensureUploads(uint64_t wordsBytes, uint64_t paintsBytes);
     // The frame's bytes once its submission completed: RGBA8 rows of `pitch` bytes (RGBA8), or NV12 (pitch = width).
