@@ -49,7 +49,7 @@ function(tier0n_kernels target)
         COMMAND "${PLD_SLANGC}" "${abs}" -O2 -fvk-use-entrypoint-name -target metal ${defs} ${incs}
                 -o "${out}/${name}.raw.metal" -reflection-json "${out}/${name}.metal.json"
         COMMAND "${PLD_PYTHON}" "${TIER0N_SPV_TOOL}" msl "${out}/${name}.raw.metal" "${out}/${name}.metal"
-        COMMAND "${TIER0N_XCRUN}" -sdk macosx metal -c "${out}/${name}.metal" -o "${out}/${name}.air")
+        COMMAND "${TIER0N_XCRUN}" -sdk macosx metal -Wno-unused-variable -c "${out}/${name}.metal" -o "${out}/${name}.air")
       set(metal_embed "${out}/${name}.metal" "${out}/${name}.metal.json" "${out}/${name}.spv.json")
     endif()
     add_custom_command(OUTPUT "${out}/${name}.gen.cpp"
