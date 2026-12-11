@@ -32,7 +32,7 @@ struct Push {
 };
 constexpr uint32_t kNone = 0xffffffffu;
 constexpr int kKeyHead = 8;  // geometry key header words, then per draw kKeyDraw
-constexpr int kKeyDraw = 9;  // path, a..f, rule, shows
+constexpr int kKeyDraw = 11;  // path, a..f, rule, shows, anchor
 
 uint32_t bits(float v) {
   uint32_t u;
@@ -438,7 +438,7 @@ struct Builder::Impl {
     }
   }
 
-  Frame set_frame(const t0::DisplayList& dl, const t0::Config& cfg) {
+  Frame set_frame(const t0::DisplayList& dl, const t0::Config& cfg, const float* anchors) {
     if (cfg.mode != t0::Mode::Hybrid64) throw std::invalid_argument("g1 builds hybrid64 only");
     if (dl.width <= 0 || dl.height <= 0 || dl.width > (1 << 16) || dl.height > (1 << 16))
       throw std::invalid_argument("display list size out of range");
@@ -518,10 +518,19 @@ struct Builder::Impl {
       r[12] = d.entity;
       r[13] = shows ? 1u : 0u;
       r[14] = r[15] = 0;
+      if (anchors) {
+        const float* an = anchors + size_t(i) * 4;
+        for (float v : {an[0], an[1], an[2], an[3]})
+          if (!std::isfinite(v)) throw std::invalid_argument("draw " + std::to_string(i) + " has a non-finite anchor");
+        std::memcpy(r + 14, an, 8);     // a
+        std::memcpy(r + 5, an + 2, 8);  // b replaces (e, f)
+      }
       uint32_t* k = key.data() + kKeyHead + size_t(i) * kKeyDraw;
       std::memcpy(k, r, 7 * 4);
       k[7] = r[11];
       k[8] = r[13];
+      k[9] = r[14];
+      k[10] = r[15];
     }
 
     f.pack_ms = lap();
@@ -700,7 +709,9 @@ Builder::Builder(gpu::Device& dev, const std::vector<palladion::curve::Path>& pa
 }
 Builder::~Builder() = default;
 
-Frame Builder::set_frame(const t0::DisplayList& dl, const t0::Config& cfg) { return impl_->set_frame(dl, cfg); }
+Frame Builder::set_frame(const t0::DisplayList& dl, const t0::Config& cfg, const float* anchors) {
+  return impl_->set_frame(dl, cfg, anchors);
+}
 void Builder::record(gpu::Encoder* e, const Frame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
   impl_->record(e, f, stamps);
 }

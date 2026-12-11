@@ -60,7 +60,9 @@ class Builder {
 
   // Packs one frame (a DisplayList whose draws borrow `paths`) into the next slot and classes it. The slot's
   // previous frame must have completed (slots() frames may be in flight).
-  Frame set_frame(const t0::DisplayList& dl, const t0::Config& cfg);
+  // `anchors` (optional, 4 floats a draw: a.x a.y b.x b.y): the anchor form px = M (p - a) + b (design v3, 4.3 rule 5),
+  // b replacing the transform's translation; without it a = 0 and b = (e, f), which is production's apply.
+  Frame set_frame(const t0::DisplayList& dl, const t0::Config& cfg, const float* anchors = nullptr);
   // Records the frame into `e` (several frames may share one encoder: a batch, recorded in set_frame order);
   // `stamps` receives (stage, timestamp index) pairs when non-null.
   void record(gpu::Encoder* e, const Frame& f, std::vector<std::pair<std::string, uint32_t>>* stamps = nullptr);

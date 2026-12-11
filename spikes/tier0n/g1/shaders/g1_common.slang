@@ -63,6 +63,8 @@ double dmaxp(double a, double b) { return (a < b) ? b : a; }
 
 // curve::Affine::apply: {a x + c y + e, b x + d y + f}
 float2 affine_apply(float m[6], float2 p) { return float2((m[0] * p.x + m[2] * p.y) + m[4], (m[1] * p.x + m[3] * p.y) + m[5]); }
+// the anchor form: the subtraction first, in float32 (exact for a = 0: p - 0 is p, signed zeros included)
+float2 anchored_apply(float m[6], float2 an, float2 p) { return affine_apply(m, float2(p.x - an.x, p.y - an.y)); }
 
 static const uint kOpFill = 1u, kOpMask = 2u, kOpAlpha = 3u;
 static const uint kPaintOpaque = 256u;

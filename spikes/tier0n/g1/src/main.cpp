@@ -9,6 +9,10 @@
 //       --batch records B frames per submission. Frames are classed (geometry / paint / none) unless --no-reuse;
 //       --classes prints each frame's class. Exit 0 when every frame is identical.
 //
+//   tier0n-g1 anchor FILE.pdl [--frames LIST] [--scales 1,2] [--anchor first|centre] [--resolve]
+//       The anchor form px = M (p - a) + b on the GPU against its CPU oracle (production's builder on the points
+//       regenerated about the anchor); see cmd_anchor.
+//
 //   tier0n-g1 time FILE.pdl --scales 1,2 [--frames LIST] [--regime resident|frame] [--class geometry|paint|none]
 //                  [--batch B] [--slots N] [--sustain 20] [--cpu-reps 5] [--pipelined N] [--workload NAME] [--commit C]
 //                  [--token T]
@@ -129,7 +133,8 @@ uint64_t digest(const Overlay& o) {
 }
 
 struct Args {
-  std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", workload, commit = "unknown",
+  std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", anchor = "first", workload,
+      commit = "unknown",
                          token = "unknown";
   int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5;
   long shuffle = -1;
@@ -244,6 +249,103 @@ int cmd_check(const Args& a) {
   }
   std::printf("%d of %d frames identical (%d overflow retries; classes: %d geometry, %d paint, %d none)\n", done - bad,
               done, retries, ncls[0], ncls[1], ncls[2]);
+  return bad ? 1 : 0;
+}
+
+// ------------------------------------------------------------------ anchor
+// The anchor form (design v3, 4.3 rule 5) on the GPU against its CPU oracle. Per draw an anchor a (a float32 local
+// point: the path's first point, or its bounds' centre) and b = M a + t in binary64, rounded once; G1 transforms
+// the resident points as M (p - a) + b; the oracle is production's builder on the same draws with their points
+// regenerated as float32(p - a) and translation b (production's flatten applies the transform to control points
+// first, so the two compute the same float32 operations). Same report as check.
+int cmd_anchor(const Args& a) {
+  perf::pdl::File file = perf::pdl::read(a.file);
+  auto dev = tier0n::gpu::vulkan({});
+  std::printf("device: %s | %s\n", dev->info().adapter.c_str(), dev->info().driver.c_str());
+  tier0n::g1::Options go;
+  go.reuse = false;
+  go.capture = true;
+  tier0n::g1::Builder g1(*dev, file.paths, go);
+  ThreadPool pool(0);
+  StripBuilder prod(pool);
+  // per path: its anchor and its regenerated points (the anchor depends on the path only)
+  std::vector<curve::Point> anchor(file.paths.size());
+  std::vector<curve::Path> regen(file.paths.size());
+  for (size_t i = 0; i < file.paths.size(); ++i) {
+    const auto& pts = file.paths[i].points();
+    curve::Point an{0.f, 0.f};
+    if (!pts.empty()) {
+      if (a.anchor == "first") {
+        an = pts[0];
+      } else {
+        double x0 = pts[0].x, x1 = x0, y0 = pts[0].y, y1 = y0;
+        for (auto q : pts) {
+          x0 = std::min<double>(x0, q.x);
+          x1 = std::max<double>(x1, q.x);
+          y0 = std::min<double>(y0, q.y);
+          y1 = std::max<double>(y1, q.y);
+        }
+        an = {float(0.5 * (x0 + x1)), float(0.5 * (y0 + y1))};
+      }
+    }
+    anchor[i] = an;
+    std::vector<curve::Point> q(pts.begin(), pts.end());
+    for (auto& v : q) v = {v.x - an.x, v.y - an.y};  // float32, as the kernel subtracts
+    regen[i] = curve::Path::from(file.paths[i].verbs(), q);
+  }
+  int bad = 0, done = 0;
+  for (auto& ss : split(a.scales)) {
+    float scale = std::stof(ss);
+    for (uint32_t f : frames_of(a.frames, file.frame_count)) {
+      DisplayList dl = perf::pdl::frame(file, f, scale);
+      DisplayList oracle = dl;
+      std::vector<float> an(dl.draws.size() * 4);
+      for (size_t i = 0; i < dl.draws.size(); ++i) {
+        size_t pid = size_t(dl.draws[i].path - file.paths.data());
+        const curve::Affine& m = dl.draws[i].transform;
+        curve::Point A = anchor[pid];
+        float bx = float(double(m.a) * A.x + double(m.c) * A.y + double(m.e));
+        float by = float(double(m.b) * A.x + double(m.d) * A.y + double(m.f));
+        an[4 * i + 0] = A.x;
+        an[4 * i + 1] = A.y;
+        an[4 * i + 2] = bx;
+        an[4 * i + 3] = by;
+        oracle.draws[i].path = &regen[pid];
+        oracle.draws[i].transform.e = bx;
+        oracle.draws[i].transform.f = by;
+      }
+      Config cfg;
+      cfg.wide_w = a.wide;
+      tier0n::g1::Frame fr;
+      tier0n::g1::Counts c;
+      for (int k = 0;; ++k) {
+        fr = g1.set_frame(dl, cfg, an.data());
+        auto* e = dev->begin();
+        g1.record(e, fr);
+        dev->wait(dev->submit(e));
+        if (!g1.finish(fr, c)) break;
+        if (k > 64) throw std::runtime_error("g1: still overflowing");
+      }
+      StripBuffer got, want;
+      g1.read(fr, got);
+      prod.build(oracle, cfg, want);
+      bool same = want.same_content(got);
+      std::string why = same ? "" : tier0n::compare(want, got), rv;
+      if (!same && why.empty()) why = "same decoded content, different layout";
+      if (a.resolve) {
+        Overlay ow, og;
+        resolve(want, pool, ow);
+        resolve(got, pool, og);
+        rv = tier0n::compare(ow, og);
+      }
+      bool ok = same && rv.empty();
+      bad += !ok;
+      ++done;
+      if (!ok)
+        std::printf("scale %s frame %u: DIFFERENT: %s%s\n", ss.c_str(), f, why.c_str(), rv.empty() ? "" : (" overlay: " + rv).c_str());
+    }
+  }
+  std::printf("anchor form (%s): %d of %d frames identical to the CPU oracle\n", a.anchor.c_str(), done - bad, done);
   return bad ? 1 : 0;
 }
 
@@ -487,6 +589,7 @@ int main(int argc, char** argv) {
       else if (s == "--no-reuse") a.reuse = false;
       else if (s == "--classes") a.classes = true;
       else if (s == "--class") a.cls = next();
+      else if (s == "--anchor") a.anchor = next();
       else if (s == "--slots") a.slots = std::stoi(next());
       else if (s == "--sustain") a.sustain = std::stoi(next());
       else if (s == "--pipelined") a.pipelined = std::stoi(next());
@@ -499,6 +602,7 @@ int main(int argc, char** argv) {
     if (a.cls != "geometry" && a.cls != "paint" && a.cls != "none") throw std::runtime_error("--class geometry|paint|none");
     if (a.cmd == "check") return cmd_check(a);
     if (a.cmd == "time") return cmd_time(a);
+    if (a.cmd == "anchor") return cmd_anchor(a);
     std::fprintf(stderr, "unknown command %s\n", a.cmd.c_str());
     return 2;
   } catch (const std::exception& e) {

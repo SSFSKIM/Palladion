@@ -194,6 +194,8 @@ void flatten(uint3 tid : SV_DispatchThreadID) {
   uint d = wget(R_ITEMS, ib), path = wget(R_ITEMS, ib + 1u);
   float m[6];
   for (uint k = 0u; k < 6u; ++k) m[k] = asfloat(gDraws[d * G1_DRAW_WORDS + 1u + k]);
+  // the anchor form (design v3, 4.3 rule 5): px = M (p - a) + b, b in m[4], m[5]; a = (0, 0) is production's apply
+  float2 an = float2(asfloat(gDraws[d * G1_DRAW_WORDS + 14u]), asfloat(gDraws[d * G1_DRAW_WORDS + 15u]));
   float tol = cF(C_TOL);
   uint vo = gPaths[4u * path], vn = gPaths[4u * path + 1u], po = gPaths[4u * path + 2u];
   Walk w;
@@ -216,12 +218,12 @@ void flatten(uint3 tid : SV_DispatchThreadID) {
     uint verb = gVerbs[vo + v];
     if (verb == 0u) {  // Move
       if (w.open) w.line(w.start);
-      float2 p = affine_apply(m, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
+      float2 p = anchored_apply(m, an, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
       pi += 1u;
       w.begin(p);
       w.bbadd(w.start);
     } else if (verb == 1u) {  // Line
-      float2 p = affine_apply(m, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
+      float2 p = anchored_apply(m, an, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
       pi += 1u;
       w.bbadd(p);
       w.line(p);
@@ -232,7 +234,7 @@ void flatten(uint3 tid : SV_DispatchThreadID) {
       cp.q[0] = w.cur;
       cp.q[3] = float2(0.0, 0.0);
       for (uint k = 1u; k < np; ++k) {
-        cp.q[k] = affine_apply(m, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
+        cp.q[k] = anchored_apply(m, an, float2(asfloat(gPoints[2u * pi]), asfloat(gPoints[2u * pi + 1u])));
         pi += 1u;
         w.bbadd(cp.q[k]);
       }

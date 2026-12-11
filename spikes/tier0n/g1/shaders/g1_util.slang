@@ -112,7 +112,8 @@ void scan_down(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 
 // ---------------------------------------------------------------- prepare
 // A draw record (G1_DRAW_WORDS): path, a b c d e f (device transform), r g b a (premultiplied, sRGB-encoded,
-// validated on the CPU), rule, entity, shows (the host's !(a == 0 || path empty)), two zero words.
+// validated on the CPU), rule, entity, shows (the host's !(a == 0 || path empty)), anchor x y (the anchor form
+// M (p - anchor) + (e, f); zero: production's apply).
 bool draw_visible(uint d) {
   uint path = gDraws[d * G1_DRAW_WORDS];
   float a = asfloat(gDraws[d * G1_DRAW_WORDS + 10u]);
