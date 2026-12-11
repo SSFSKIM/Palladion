@@ -93,8 +93,9 @@ struct Args {
   std::vector<std::string> pos;
   int repeat = 1, batch = 1, threads = 0, sustain = 20, cpu_reps = 5, pipelined = 0;
   uint32_t shuffle = 0;
-  bool bs = true, judge = false, where = false, empty = false, reuse = true, seq = false;
+  bool bs = true, judge = false, where = false, empty = false, reuse = true, seq = false, bg_alt = false;
   int dbg_x = -1, dbg_y = -1;
+  uint32_t knob = 0;
 };
 
 std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
@@ -138,17 +139,21 @@ int cmd_check(const Args& a) {
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
   model.debug_pixel(a.dbg_x, a.dbg_y);
-  const std::array<float, 4> bg = pdl::background(file);
+  // --bg-alt: every other frame of the list on another background (the tile key must see the background change)
+  const std::array<float, 4> bg0 = pdl::background(file);
+  const std::array<float, 4> bg1 = bg0[0] == 0.25f ? std::array<float, 4>{0.75f, 0.5f, 0.25f, 1.f}
+                                                   : std::array<float, 4>{0.25f, 0.5f, 0.75f, 1.f};
   const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
   const std::vector<std::string> st = split(a.scales);
   struct Key {
     uint32_t frame;
-    size_t si;
+    size_t si, idx;
   };
   std::vector<Key> keys;
   for (size_t si = 0; si < st.size(); ++si)  // scale-major: consecutive frames share a size, so tiles can be kept
-    for (uint32_t f : frames) keys.push_back({f, si});
-  std::map<std::pair<uint32_t, size_t>, std::string> first;  // the first pass's hash
+    for (uint32_t f : frames) keys.push_back({f, si, keys.size()});
+  auto bg_of = [&](const Key& k) -> const std::array<float, 4>& { return a.bg_alt && (k.idx & 1) ? bg1 : bg0; };
+  std::map<size_t, std::string> first;  // the first pass's hash, per list position
   uint64_t total = 0, same = 0, retries = 0, kept = 0;
   std::mt19937 rng(a.shuffle);
   for (int pass = 0; pass < a.repeat; ++pass) {
@@ -164,10 +169,11 @@ int cmd_check(const Args& a) {
       // start after an overflow
       std::vector<g2::GpuFrame> fs;
       if (pass == 0) {
-        for (auto& dl : dls) {
+        for (size_t i = 0; i < n; ++i) {
+          const auto& dl = dls[i];
           g2::GpuCounts c;
           int r = 0;
-          fs.push_back(run_once(*dev, gpu, dl, bg, c, &r));
+          fs.push_back(run_once(*dev, gpu, dl, bg_of(order[at + i]), c, &r));
           retries += uint64_t(r);
           kept += c.kept_tiles;
           if (a.dbg_x >= 0)
@@ -182,8 +188,8 @@ int cmd_check(const Args& a) {
         for (int tries = 0;; ++tries) {
           fs.clear();
           auto* e = dev->begin();
-          for (auto& dl : dls) {
-            fs.push_back(gpu.set_frame(dl, bg));
+          for (size_t i = 0; i < n; ++i) {
+            fs.push_back(gpu.set_frame(dls[i], bg_of(order[at + i])));
             gpu.record(e, fs.back());
           }
           dev->wait(dev->submit(e));
@@ -195,10 +201,10 @@ int cmd_check(const Args& a) {
           }
           if (!again) break;
           if (tries > 8) throw std::runtime_error("g2: the batch keeps overflowing");
-          for (auto& dl : dls) {  // grow to every frame's needs before the batch again
+          for (size_t i = 0; i < n; ++i) {  // grow to every frame's needs before the batch again
             g2::GpuCounts c;
             int r = 0;
-            run_once(*dev, gpu, dl, bg, c, &r);
+            run_once(*dev, gpu, dls[i], bg_of(order[at + i]), c, &r);
             retries += uint64_t(r);
           }
         }
@@ -214,10 +220,10 @@ int cmd_check(const Args& a) {
         const std::string label = name + " f" + std::to_string(k.frame) + " s" + st[k.si];
         ++total;
         if (pass == 0) {
-          first[{k.frame, k.si}] = h;
+          first[k.idx] = h;
           g2::Output mo;
           g2::Stats ms;
-          model.render(dls[i], bg, mo, &ms);
+          model.render(dls[i], bg_of(k), mo, &ms);
           uint64_t px_diff = 0, bs_diff = 0;
           int max_code = 0;
           long where = -1;
@@ -252,7 +258,7 @@ int cmd_check(const Args& a) {
             std::printf("%s}\n", line.c_str());
           }
         } else {
-          const bool ok = first[{k.frame, k.si}] == h;
+          const bool ok = first[k.idx] == h;
           same += ok;
           if (!ok) std::printf("%s: pass %d differs from pass 0 (batch %d)\n", label.c_str(), pass, a.batch);
         }
@@ -300,6 +306,7 @@ int cmd_time(const Args& a) {
     // geometry (default): every timed frame computed in full (reuse off: the sustained loop repeats one frame);
     // --sequence: the frames in order, each after its predecessor, with the tile keys on (a scene playing)
     go.reuse = a.seq;
+    go.knob = a.knob;
     g2::Gpu gpu(*dev, file.paths, go);
     std::vector<t0::DisplayList> dls;
     if (a.empty) {
@@ -356,7 +363,8 @@ int cmd_time(const Args& a) {
           cnt_f["complex_px"].push_back(c.complex);
           cnt_f["max_entries"].push_back(c.max_entries);
           // bytes each pass writes (atomics counted as one word each)
-          bytes_f["prep"].push_back(double(f.draws) * 32 + 192);
+          bytes_f["draws"].push_back(double(f.draws) * 48);
+          bytes_f["prep"].push_back(double(f.draws) * 12 + 192);
           bytes_f["count"].push_back(double(c.seg_slots) * 4);  // plus a word per backdrop crossing
           bytes_f["rows"].push_back(double(c.path_tiles) * 8 + double(c.entries) * 4 + double(c.rows) * 4);
           bytes_f["scan"].push_back(tiles * 8);
@@ -512,10 +520,10 @@ int cmd_time(const Args& a) {
     std::printf("},\"gpu_total_ms\":%.4f,\"gpu_batched_frame_ms\":%.4f,\"pipelined_fps\":%.2f,\"slots\":%u,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"driver\":\"%s\",\"load\":%.2f,\"commit\":\"%s\","
                 "\"uptime_token\":\"%s\",\"warm_retries\":%d,\"warm_ms\":%.1f,\"device_bytes\":%llu,\"dispatches\":%u,"
-                "\"barriers\":%u,\"empty\":%s,\"counts\":{%s},\"bytes_written\":{%s}}\n",
+                "\"barriers\":%u,\"empty\":%s,\"knob\":%u,\"counts\":{%s},\"bytes_written\":{%s}}\n",
                 median(gpu_tot), median(gpu_batched), fps, gpu.slots(), info.backend.c_str(), jesc(info.adapter).c_str(),
                 jesc(info.driver).c_str(), load[0], jesc(a.commit).c_str(), jesc(a.token).c_str(), retries, warm_ms,
-                (unsigned long long)gpu.device_bytes(), n_dispatch, n_barrier, a.empty ? "true" : "false",
+                (unsigned long long)gpu.device_bytes(), n_dispatch, n_barrier, a.empty ? "true" : "false", a.knob,
                 obj(cnt_f).c_str(), obj(bytes_f).c_str());
     std::fflush(stdout);
   }
@@ -549,6 +557,7 @@ int main(int argc, char** argv) {
       else if (s == "--workload") a.workload = next();
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();
+      else if (s == "--knob") a.knob = uint32_t(std::stoul(next()));
       else if (s == "--debug") {
         auto v = split(next());
         a.dbg_x = std::stoi(v.at(0));
@@ -556,6 +565,7 @@ int main(int argc, char** argv) {
       } else if (s == "--no-bs") a.bs = false;
       else if (s == "--judge") a.judge = true;
       else if (s == "--no-reuse") a.reuse = false;
+      else if (s == "--bg-alt") a.bg_alt = true;
       else if (s == "--sequence") a.seq = true;
       else if (s == "--where") a.where = true;
       else if (s == "--empty") a.empty = true;

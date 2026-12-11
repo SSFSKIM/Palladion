@@ -2,6 +2,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -186,6 +187,23 @@ class VkDev final : public Device {
     e12.storageBuffer8BitAccess = f12.storageBuffer8BitAccess;
     e12.vulkanMemoryModel = f12.vulkanMemoryModel;
     e12.vulkanMemoryModelDeviceScope = f12.vulkanMemoryModelDeviceScope;
+    // TIER0N_PIPELINE_STATS=1: the driver's statistics of every kernel (registers, spills), when it reports them
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    bool want_stats = false;
+    if (const char* v = std::getenv("TIER0N_PIPELINE_STATS"); v && *v && *v != '0') {
+      uint32_t ne = 0;
+      vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, nullptr);
+      std::vector<VkExtensionProperties> ep(ne);
+      vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, ep.data());
+      for (auto& x : ep)
+        if (std::strcmp(x.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) want_stats = true;
+      if (!want_stats) std::fprintf(stderr, "vulkan: the driver has no pipeline executable properties\n");
+    }
+    if (want_stats) {
+      pe.pipelineExecutableInfo = VK_TRUE;
+      e13.pNext = &pe;
+    }
     VkPhysicalDeviceFeatures2 ef{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     ef.pNext = &e12;
     ef.features.shaderFloat64 = feats.features.shaderFloat64;
@@ -213,6 +231,7 @@ class VkDev final : public Device {
     qci.queueCount = 1;
     qci.pQueuePriorities = &prio;
     std::vector<const char*> dexts = {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+    if (want_stats) dexts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
 #ifdef __APPLE__
     dexts.push_back("VK_KHR_portability_subset");
 #endif
@@ -226,6 +245,12 @@ class VkDev final : public Device {
     vkGetDeviceQueue(device, family, 0, &queue);
     push_desc = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
     if (!push_desc) throw std::runtime_error("vulkan: no push descriptors");
+    if (want_stats) {
+      exec_props = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+          vkGetDeviceProcAddr(device, "vkGetPipelineExecutablePropertiesKHR"));
+      exec_stats = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+          vkGetDeviceProcAddr(device, "vkGetPipelineExecutableStatisticsKHR"));
+    }
     vkGetPhysicalDeviceMemoryProperties(phys, &memprops);
     for (uint32_t i = 0; i < memprops.memoryTypeCount; ++i) {
       auto f = memprops.memoryTypes[i].propertyFlags;
@@ -328,6 +353,37 @@ class VkDev final : public Device {
     delete b;
   }
 
+  PFN_vkGetPipelineExecutablePropertiesKHR exec_props = nullptr;
+  PFN_vkGetPipelineExecutableStatisticsKHR exec_stats = nullptr;
+  void print_stats(VkPipeline p, const char* entry) {
+    VkPipelineInfoKHR pi{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+    pi.pipeline = p;
+    uint32_t ne = 0;
+    if (exec_props(device, &pi, &ne, nullptr) != VK_SUCCESS) return;
+    std::vector<VkPipelineExecutablePropertiesKHR> ex(ne, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    exec_props(device, &pi, &ne, ex.data());
+    for (uint32_t i = 0; i < ne; ++i) {
+      VkPipelineExecutableInfoKHR ei{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+      ei.pipeline = p;
+      ei.executableIndex = i;
+      uint32_t ns = 0;
+      exec_stats(device, &ei, &ns, nullptr);
+      std::vector<VkPipelineExecutableStatisticKHR> st(ns, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+      exec_stats(device, &ei, &ns, st.data());
+      std::fprintf(stderr, "stats %s [%s]:", entry, ex[i].name);
+      for (auto& x : st) {
+        std::fprintf(stderr, " %s=", x.name);
+        switch (x.format) {
+          case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: std::fprintf(stderr, "%u", x.value.b32); break;
+          case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: std::fprintf(stderr, "%lld", (long long)x.value.i64); break;
+          case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: std::fprintf(stderr, "%llu", (unsigned long long)x.value.u64); break;
+          default: std::fprintf(stderr, "%g", x.value.f64);
+        }
+      }
+      std::fprintf(stderr, "\n");
+    }
+  }
+
   Kernel* kernel(const Module& m, const char* entry) override {
     std::span<const uint32_t> spirv = m.spirv;
     if (spirv.empty()) throw std::runtime_error(std::string("vulkan: no SPIR-V for ") + entry);
@@ -352,7 +408,9 @@ class VkDev final : public Device {
       throw std::runtime_error("vulkan: the spike's kernels need 32-wide subgroups");
     }
     cpi.layout = layout;
+    if (exec_stats) cpi.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpi, nullptr, &k->pipeline), entry);
+    if (exec_stats && exec_props) print_stats(k->pipeline, entry);
     auto* out = new Kernel;
     out->name = entry;
     out->impl = k;

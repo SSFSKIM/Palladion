@@ -60,7 +60,7 @@ struct Gpu::Impl {
   gpu::Device& dev;
   GpuOptions opt;
   const std::vector<curve::Path>* path_list = nullptr;
-  gpu::Kernel *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine;
+  gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
               *ctr = nullptr;
   std::vector<Slot> slots;
@@ -76,6 +76,7 @@ struct Gpu::Impl {
 
   Impl(gpu::Device& d, const std::vector<curve::Path>& ps, const GpuOptions& o) : dev(d), opt(o), path_list(&ps) {
     gpu::Module geom = tier0n_mod_g2_geom(), fine = tier0n_mod_g2_fine();
+    k_draws = dev.kernel(geom, "g2_draws");
     k_prep = dev.kernel(geom, "g2_prep");
     k_count = dev.kernel(geom, "g2_count");
     k_rows = dev.kernel(geom, "g2_rows");
@@ -255,6 +256,7 @@ struct Gpu::Impl {
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = opt.bs ? F_BS : 0u;
     cw[C_FZERO] = fbits(0.f);
+    cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
                       ? uint32_t(opt.debug_y) * uint32_t(W) + uint32_t(opt.debug_x) + 1u
                       : 0u;
@@ -338,6 +340,11 @@ struct Gpu::Impl {
       dirty = false;
     }
     stamp("begin");
+    if (f.draws > 0) {
+      e->dispatch(k_draws, (f.draws + 63) / 64);
+      e->barrier();
+    }
+    stamp("draws");
     e->dispatch(k_prep, 1);
     e->barrier();
     stamp("prep");

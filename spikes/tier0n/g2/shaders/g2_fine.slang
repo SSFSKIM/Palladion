@@ -584,8 +584,10 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     InterlockedMax(gCtr[K_STAT + S_MAXENT], n - cut);
   }
 
+  const uint knob = cU(C_KNOB);  // timing probes: 1 no complexity, 2 no phase A, 4 no pixel forms, 8 no entries,
+                                 // 16 no analytic area
   // complexity: two different edged entries meeting a pixel make it complex
-  if (sHash[0] >= 2u) {
+  if (sHash[0] >= 2u && (knob & 1u) == 0u) {
     const uint total = sSegPre[n];
     for (uint i = lid; i < total; i += 256u) {
       uint lo = cut, hi = n - 1u;  // the last s with sSegPre[s] <= i
@@ -610,7 +612,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   if (complex) fr.reset();
   float4 tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
   uint buf = 0u;
-  for (uint s = cut; s < n; ++s) {
+  for (uint s = cut; s < n && (knob & 8u) == 0u; ++s) {
     const uint d = sDraw[s], db = d * G2_DRAW_WORDS;
     const uint flags = gDraws[db + 11u], rule = flags & 1u;
     const bool opaque = (flags & 2u) != 0u;
@@ -624,7 +626,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     bool mask = false;
     if (cnt > 0u) {
       // phase A: a thread per segment
-      for (uint j = lid; j < cnt; j += 256u) {
+      for (uint j = lid; j < cnt && (knob & 2u) == 0u; j += 256u) {
         Edge e = seg_at(sBase[s] + j);
         if (e.dir != 0 && in_rows(e, top) && right_of(e, L, top)) InterlockedAdd(sKacc[buf], -e.dir);
         if (e.dir != 0) {  // the pixel-corner lines it crosses: Yp0 in [yt, yb)
@@ -649,14 +651,14 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         int64_t Wc = sK[s] + sKacc[buf];
         const uint row = (lid >> 4) * 16u;
         for (uint c = 0u; c <= (lid & 15u); ++c) Wc += sDelta[buf][row + c];
-        const uint nt = sTN[buf][lid];
+        const uint nt = (knob & 4u) != 0u ? 0u : sTN[buf][lid];
         if (nt == 0u) {
           kind = 2u;
           const bool c = cover(Wc, rule);
           cov = c ? 65536u : 0u;
           bits = c ? 15u : 0u;
           M = c ? uint2(0xffffffffu, 0xffffffffu) : uint2(0u, 0u);
-        } else if (nt <= 8u && !complex) {  // a simple pixel: one arc gets the analytic area
+        } else if (nt <= 8u && !complex && (knob & 16u) == 0u) {  // a simple pixel: one arc gets the analytic area
           Touch tc;
           tc.n = nt;
           int64_t Kp = Wc;

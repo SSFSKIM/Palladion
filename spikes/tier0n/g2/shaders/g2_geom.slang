@@ -1,6 +1,8 @@
-// G2's geometry passes (model.cpp, steps 1-3, and the tile lists): P1 prep, P2 count, P3 rows, P4 scan, P5 place.
-//   P1 (one group): per draw its tiles (the path's local bounds through the transform, grown by the margin), its
-//      verbs, path tiles and tile rows, scanned to bases; the counters reset; the indirect arguments.
+// G2's geometry passes (model.cpp, steps 1-3, and the tile lists): P0 draws, P1 prep, P2 count, P3 rows, P4 scan,
+// P5 place.
+//   P0 (a thread per draw): its tiles (the path's local bounds through the transform, grown by the margin), its
+//      verbs, path tiles and tile rows; its entry hash.
+//   P1 (one group): those counts scanned to bases; the counters reset; the indirect arguments.
 //   P2 (a thread per verb): production's flatten of the verb (G1's per-verb form of curve::flatten), FXP's grid (cut
 //      and snap), and per snapped segment: a count in every path tile whose closed box it meets, and a backdrop
 //      delta at every tile row top line it crosses (atomics: integer sums, so the order is free).
@@ -60,66 +62,96 @@ void set_args(uint set, uint n) {
   gCtr[K_ARGS + 4u * set + 2u] = 1u;
 }
 
+// P0 (a thread per draw): its tiles (the path's local bounds through the transform, grown by the margin); its
+// verbs, path tiles and tile rows (DRAWX words 4-6, P1 turns them into bases); its entry hash
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void g2_draws(uint3 tid : SV_DispatchThreadID) {
+  const uint d = tid.x;
+  if (d >= cU(C_ND)) return;
+  const int TX = cI(C_TX), TY = cI(C_TY);
+  uint db = d * G2_DRAW_WORDS, path = gDraws[db];
+  float m[6];
+  for (uint k = 0u; k < 6u; ++k) m[k] = asfloat(gDraws[db + 1u + k]);
+  uint pb = path * G2_PATH_WORDS;
+  float lx0 = asfloat(gPaths[pb + 4u]), ly0 = asfloat(gPaths[pb + 5u]);
+  float lx1 = asfloat(gPaths[pb + 6u]), ly1 = asfloat(gPaths[pb + 7u]);
+  float2 c0 = affine_apply(m, float2(lx0, ly0)), c1 = affine_apply(m, float2(lx1, ly0));
+  float2 c2 = affine_apply(m, float2(lx0, ly1)), c3 = affine_apply(m, float2(lx1, ly1));
+  float x0 = fminp(fminp(c0.x, c1.x), fminp(c2.x, c3.x)), x1 = fmaxp(fmaxp(c0.x, c1.x), fmaxp(c2.x, c3.x));
+  float y0 = fminp(fminp(c0.y, c1.y), fminp(c2.y, c3.y)), y1 = fmaxp(fmaxp(c0.y, c1.y), fmaxp(c2.y, c3.y));
+  float mag = fmaxp(fmaxp(fmaxp(abs(x0), abs(x1)), fmaxp(abs(y0), abs(y1))), fmaxp(abs(m[4]), abs(m[5])));
+  float margin = 1.0f + mag * 1.52587890625e-05f;  // 2^-16
+  int ta = tile_of(x0 - margin, TX), tb = tile_of(x1 + margin, TX);
+  int tc = tile_of(y0 - margin, TY), te = tile_of(y1 + margin, TY);
+  int tx0 = max(ta, 0), tx1 = min(tb, TX - 1), ty0 = max(tc, 0), ty1 = min(te, TY - 1);
+  uint bw = 0u, bh = 0u, nv = 0u;
+  if (tx0 <= tx1 && ty0 <= ty1) {
+    bw = uint(tx1 - tx0 + 1);
+    bh = uint(ty1 - ty0 + 1);
+    nv = gPaths[pb + 1u];
+  } else {
+    tx0 = 0;
+    ty0 = 0;
+  }
+  uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
+  gWork[xb] = uint(tx0);
+  gWork[xb + 1u] = uint(ty0);
+  gWork[xb + 2u] = bw;
+  gWork[xb + 3u] = bh;
+  gWork[xb + 4u] = nv;
+  gWork[xb + 5u] = bw * bh;
+  gWork[xb + 6u] = bh;
+  gWork[xb + 7u] = 0u;
+  // the entry hash: 4 independent 32-bit lanes over the draw's index and record (path, transform, colour, rule)
+  uint4 h = uint4(hash_lane(0u, d), hash_lane(1u, d), hash_lane(2u, d), hash_lane(3u, d));
+  for (uint w = 0u; w < 12u; ++w) {
+    const uint v = gDraws[db + w];
+    h = uint4(hash_step(h.x, v), hash_step(h.y, v), hash_step(h.z, v), hash_step(h.w, v));
+  }
+  gWork[xb + 8u] = hash_final(h.x);
+  gWork[xb + 9u] = hash_final(h.y);
+  gWork[xb + 10u] = hash_final(h.z);
+  gWork[xb + 11u] = hash_final(h.w);
+}
+
+// P1 (one group): the counters reset; the draws' counts scanned to bases, 4096 draws a step (each thread 4
+// consecutive ones); the totals and the indirect arguments
 [shader("compute")]
 [numthreads(1024, 1, 1)]
 void g2_prep(uint lid : SV_GroupIndex) {
   if (lid < uint(CTR_WORDS)) gCtr[lid] = 0u;  // nothing reads the counters before the barrier below
   AllMemoryBarrierWithGroupSync();
   const uint nd = cU(C_ND);
-  const int TX = cI(C_TX), TY = cI(C_TY);
-  const uint per = (nd + 1023u) / 1024u, a = min(lid * per, nd), b = min(a + per, nd);
-  uint3 sum = uint3(0u, 0u, 0u);
-  for (uint d = a; d < b; ++d) {
-    uint db = d * G2_DRAW_WORDS, path = gDraws[db];
-    float m[6];
-    for (uint k = 0u; k < 6u; ++k) m[k] = asfloat(gDraws[db + 1u + k]);
-    uint pb = path * G2_PATH_WORDS;
-    float lx0 = asfloat(gPaths[pb + 4u]), ly0 = asfloat(gPaths[pb + 5u]);
-    float lx1 = asfloat(gPaths[pb + 6u]), ly1 = asfloat(gPaths[pb + 7u]);
-    float2 c0 = affine_apply(m, float2(lx0, ly0)), c1 = affine_apply(m, float2(lx1, ly0));
-    float2 c2 = affine_apply(m, float2(lx0, ly1)), c3 = affine_apply(m, float2(lx1, ly1));
-    float x0 = fminp(fminp(c0.x, c1.x), fminp(c2.x, c3.x)), x1 = fmaxp(fmaxp(c0.x, c1.x), fmaxp(c2.x, c3.x));
-    float y0 = fminp(fminp(c0.y, c1.y), fminp(c2.y, c3.y)), y1 = fmaxp(fmaxp(c0.y, c1.y), fmaxp(c2.y, c3.y));
-    float mag = fmaxp(fmaxp(fmaxp(abs(x0), abs(x1)), fmaxp(abs(y0), abs(y1))), fmaxp(abs(m[4]), abs(m[5])));
-    float margin = 1.0f + mag * 1.52587890625e-05f;  // 2^-16
-    int ta = tile_of(x0 - margin, TX), tb = tile_of(x1 + margin, TX);
-    int tc = tile_of(y0 - margin, TY), te = tile_of(y1 + margin, TY);
-    int tx0 = max(ta, 0), tx1 = min(tb, TX - 1), ty0 = max(tc, 0), ty1 = min(te, TY - 1);
-    uint bw = 0u, bh = 0u, nv = 0u;
-    if (tx0 <= tx1 && ty0 <= ty1) {
-      bw = uint(tx1 - tx0 + 1);
-      bh = uint(ty1 - ty0 + 1);
-      nv = gPaths[pb + 1u];
-    } else {
-      tx0 = 0;
-      ty0 = 0;
+  uint3 carry = uint3(0u, 0u, 0u);
+  for (uint c0 = 0u; c0 < nd; c0 += 4096u) {  // the bound is a constant: every thread runs every step
+    const uint d0 = c0 + 4u * lid;
+    uint3 v[4];
+    uint3 sum = uint3(0u, 0u, 0u);
+    for (uint k = 0u; k < 4u; ++k) {
+      v[k] = uint3(0u, 0u, 0u);
+      if (d0 + k < nd) {
+        uint xb = at(R_DRAWX, G2_DX_WORDS, d0 + k, 4u);
+        v[k] = uint3(gWork[xb], gWork[xb + 1u], gWork[xb + 2u]);
+      }
+      sum += v[k];
     }
-    uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
-    gWork[xb] = uint(tx0);
-    gWork[xb + 1u] = uint(ty0);
-    gWork[xb + 2u] = bw;
-    gWork[xb + 3u] = bh;
-    sum += uint3(nv, bw * bh, bh);
-  }
-  uint3 total;
-  uint3 base = group_exclusive3(sum, lid, total);
-  for (uint d = a; d < b; ++d) {
-    uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
-    uint bw = gWork[xb + 2u], bh = gWork[xb + 3u];
-    uint nv = bw > 0u ? gPaths[gDraws[d * G2_DRAW_WORDS] * G2_PATH_WORDS + 1u] : 0u;
-    gWork[xb + 4u] = base.x;
-    gWork[xb + 5u] = base.y;
-    gWork[xb + 6u] = base.z;
-    gWork[xb + 7u] = 0u;
-    // the entry hash: 4 independent 32-bit lanes over the draw's index and record (path, transform, colour, rule)
-    for (uint l = 0u; l < 4u; ++l) {
-      uint h = hash_lane(l, d);
-      for (uint w = 0u; w < 12u; ++w) h = hash_step(h, gDraws[d * G2_DRAW_WORDS + w]);
-      gWork[xb + 8u + l] = hash_final(h);
+    uint3 total;
+    uint3 base = carry + group_exclusive3(sum, lid, total);
+    for (uint k = 0u; k < 4u; ++k) {
+      if (d0 + k < nd) {
+        uint xb = at(R_DRAWX, G2_DX_WORDS, d0 + k, 4u);
+        gWork[xb] = base.x;
+        gWork[xb + 1u] = base.y;
+        gWork[xb + 2u] = base.z;
+      }
+      base += v[k];
     }
-    base += uint3(nv, bw * bh, bh);
+    carry += total;
+    GroupMemoryBarrierWithGroupSync();  // the next step's scan rewrites the shared words this one read
   }
   if (lid == 0u) {
+    const uint3 total = carry;
     gCtr[K_NVERBS] = total.x;
     gCtr[K_NPT] = total.y;
     gCtr[K_NROWS] = total.z;
@@ -524,22 +556,31 @@ void g2_rows(uint3 tid : SV_DispatchThreadID) {
 void g2_scan(uint lid : SV_GroupIndex) {
   if (overflowed()) return;  // uniform: nothing in this pass writes the flag before its barriers
   const uint n = cU(C_TX) * cU(C_TY);
-  const uint per = (n + 1023u) / 1024u, a = min(lid * per, n), b = min(a + per, n);
-  uint s = 0u;
-  for (uint i = a; i < b; ++i) s += gWork[at(R_TCNT, 1u, i, 0u)];
-  uint3 total;
-  uint3 base = group_exclusive3(uint3(s, 0u, 0u), lid, total);
-  uint o = base.x;
-  for (uint i = a; i < b; ++i) {
-    uint c = gWork[at(R_TCNT, 1u, i, 0u)];
-    gWork[at(R_TOFF, 1u, i, 0u)] = o;
-    gWork[at(R_TCNT, 1u, i, 0u)] = 0u;
-    o += c;
+  uint carry = 0u;
+  for (uint c0 = 0u; c0 < n; c0 += 4096u) {  // 4096 tiles a step, each thread 4 consecutive ones
+    const uint i0 = c0 + 4u * lid;
+    uint v[4];
+    uint s = 0u;
+    for (uint k = 0u; k < 4u; ++k) {
+      v[k] = i0 + k < n ? gWork[at(R_TCNT, 1u, i0 + k, 0u)] : 0u;
+      s += v[k];
+    }
+    uint3 total;
+    uint o = carry + group_exclusive3(uint3(s, 0u, 0u), lid, total).x;
+    for (uint k = 0u; k < 4u; ++k) {
+      if (i0 + k < n) {
+        gWork[at(R_TOFF, 1u, i0 + k, 0u)] = o;
+        gWork[at(R_TCNT, 1u, i0 + k, 0u)] = 0u;
+      }
+      o += v[k];
+    }
+    carry += total.x;
+    GroupMemoryBarrierWithGroupSync();
   }
   if (lid == 0u) {
-    gWork[at(R_TOFF, 1u, n, 0u)] = total.x;
-    gCtr[K_NENT] = total.x;
-    if (total.x > regCap(R_ENT)) overflow(R_ENT, total.x);
+    gWork[at(R_TOFF, 1u, n, 0u)] = carry;
+    gCtr[K_NENT] = carry;
+    if (carry > regCap(R_ENT)) overflow(R_ENT, carry);
   }
 }
 

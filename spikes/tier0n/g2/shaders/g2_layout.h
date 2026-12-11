@@ -34,6 +34,7 @@
 #define C_TOL 7       // flattening tolerance (float bits)
 #define C_FLAGS 8
 #define C_FZERO 9     // 0.0f (an operand the shader compiler cannot fold)
+#define C_KNOB 11     // timing probes only (the output is not the function): bits name parts of P6 left out
 #define C_BGPIX 10    // the background as an output pixel (RGBA8, the judge's q): a tile no draw reaches
 #define F_BS 1u       // write b_s
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
