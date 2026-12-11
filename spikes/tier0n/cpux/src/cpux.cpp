@@ -76,9 +76,9 @@ double tick_hz() {  // ticks a second, against the steady clock over 50 ms (once
 }
 #endif
 enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPBounds, kPBinSort, kPGeomAll,
-       kPSlots };
+       kPMask, kPAnalytic, kPSlots };
 const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin",
-                                "bounds", "bin_sort", "geometry_draws"};
+                                "bounds", "bin_sort", "geometry_draws", "rec_mask_kernel", "rec_analytic"};
 thread_local uint64_t tl_prof[kPSlots];
 thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
 std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
@@ -881,6 +881,7 @@ struct Executor::Impl {
         an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
       }
       if (an) {
+        const uint64_t ta0 = tick();
         int64_t A = Abase + Aleft;
         int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
         for (int k = 0; k < nt; ++k) {
@@ -895,6 +896,7 @@ struct Executor::Impl {
         for (int j = 0; j < 4; ++j)
           if (cover(wj[j], w.rule)) bits |= 1u << j;
         rec.push_back(cov_of(A, w.rule) | (bits << 17));
+        PT(kPAnalytic, ta0);
         continue;
       }
       // a mask: the 64 lanes
@@ -933,7 +935,9 @@ struct Executor::Impl {
         ++s.mask_calls, s.mask_edges += uint64_t(nle), s.mask_vecs += uint64_t(std::popcount(dv));
       }
 #endif
+      const uint64_t tm0 = tick();
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
+      PT(kPMask, tm0);
       if (cx) {
         rec.push_back(uint32_t(M));
         rec.push_back(uint32_t(M >> 32));
@@ -969,6 +973,7 @@ struct Executor::Impl {
         an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
       }
       if (an) {
+        const uint64_t ta0 = tick();
         int64_t A = Abase;
         int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
         for (const RE* p = rb; p < rend; ++p) {
@@ -989,6 +994,7 @@ struct Executor::Impl {
         for (int j = 0; j < 4; ++j)
           if (cover(wj[j], w.rule)) bits |= 1u << j;
         rec.push_back(cov_of(A, w.rule) | (bits << 17));
+        PT(kPAnalytic, ta0);
         continue;
       }
       if (!have_acc) {
@@ -1031,7 +1037,9 @@ struct Executor::Impl {
         ++s.mask_calls, s.mask_edges += uint64_t(nle), s.mask_vecs += uint64_t(std::popcount(dv));
       }
 #endif
+      const uint64_t tm0 = tick();
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
+      PT(kPMask, tm0);
       if (cx) {
         rec.push_back(uint32_t(M));
         rec.push_back(uint32_t(M >> 32));
