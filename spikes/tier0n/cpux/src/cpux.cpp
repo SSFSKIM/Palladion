@@ -91,6 +91,22 @@ inline int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
   return (a % b != 0 && a < 0) ? q - 1 : q;
 }
 inline int64_t cdiv(int64_t a, int64_t b) { return -fdiv(-a, b); }  // ceil(a / b), b > 0
+// n words from s to o, each written once in address order; the short runs a chunk's payload mostly is (1-8 words) by
+// fixed-size copies the compiler inlines, longer ones by memcpy
+inline uint32_t* put_words(uint32_t* o, const uint32_t* s, uint32_t n) {
+  switch (n) {
+    case 0: return o;
+    case 1: std::memcpy(o, s, 4); return o + 1;
+    case 2: std::memcpy(o, s, 8); return o + 2;
+    case 3: std::memcpy(o, s, 12); return o + 3;
+    case 4: std::memcpy(o, s, 16); return o + 4;
+    case 5: std::memcpy(o, s, 20); return o + 5;
+    case 6: std::memcpy(o, s, 24); return o + 6;
+    case 7: std::memcpy(o, s, 28); return o + 7;
+    case 8: std::memcpy(o, s, 32); return o + 8;
+    default: std::memcpy(o, s, size_t(n) * 4); return o + n;
+  }
+}
 // floor(a / b) for b > 0 and |a|, b < 2^52: the double quotient is within half an ulp of the true one, so its floor is
 // off by at most one, which one exact product corrects
 // floor(a / b) with inv = 1 / b (double), b > 0, |a| < 2^52: the estimate is within one, which one exact product fixes
@@ -452,6 +468,7 @@ struct Executor::Impl {
     w.cnt.assign(npt, 0);
     w.backdrop.assign(npt, 0);
     w.pairs.clear();
+    const int64_t X0 = int64_t(w.tx0) * kTileGrid, X1 = X0 + kTileGrid;  // the one column's sides, when bw is 1
     for (uint32_t si = 0; si < w.segs.size(); ++si) {
       const Edge e = edge_of(w.segs[si]);
       const int64_t ymin = e.yt, ymax = e.yt + e.dy;
@@ -459,6 +476,14 @@ struct Executor::Impl {
       for (int r = r0; r <= r1; ++r) {
         XRange xr;
         if (!x_in_band(e, int64_t(r) * kTileGrid, int64_t(r + 1) * kTileGrid, xr)) continue;
+        if (bw == 1) {  // one column: c0 <= c1 exactly when floor(lo / (den T)) <= tx0 <= floor(hi / (den T)), by products
+          if (xr.lo < X1 * xr.den && xr.hi >= X0 * xr.den) {
+            const uint32_t pt = uint32_t(r - w.ty0);
+            w.cnt[pt] += 1;
+            w.pairs.push_back({pt, si});
+          }
+          continue;
+        }
         int c0 = int(std::max<int64_t>(fdiv(xr.lo, xr.den * kTileGrid), w.tx0));
         int c1 = int(std::min<int64_t>(fdiv(xr.hi, xr.den * kTileGrid), w.tx1));
         for (int c = c0; c <= c1; ++c) {
@@ -491,7 +516,9 @@ struct Executor::Impl {
     w.first.assign(npt + 1, 0);
     for (size_t pt = 0; pt < npt; ++pt) w.first[pt + 1] = w.first[pt] + w.cnt[pt];
     w.pseg.resize(w.pairs.size());
-    {
+    if (npt == 1) {  // one path tile: the pairs are already in segment order
+      for (size_t k = 0; k < w.pairs.size(); ++k) w.pseg[k] = w.segs[w.pairs[k].second];
+    } else {
       std::vector<uint32_t>& at = w.cnt;  // reused as cursors, then restored
       for (size_t pt = 0; pt < npt; ++pt) at[pt] = w.first[pt];
       for (const auto& [pt, si] : w.pairs) w.pseg[at[pt]++] = w.segs[si];
@@ -1107,7 +1134,7 @@ struct Executor::Impl {
     std::memset(off, 0, NT * sizeof(uint32_t));
     kc[0] = 0;
     pool.run(TY_, [&](int r, int) {
-      std::vector<uint32_t> tab;
+      std::vector<uint32_t> tab, cw;
       uint32_t at = band_emit[size_t(r)];
       for (uint32_t cc : band_busy[size_t(r)]) {
         const size_t t = size_t(r) * size_t(TX_) + cc;
@@ -1117,8 +1144,10 @@ struct Executor::Impl {
         for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
         const size_t n = tc.entries.size();
         const bool cxf = ne >= 2;
-        // the chunk table: each edged entry's chunks follow the table, in entry then row-pair order
+        // the chunk table: each edged entry's chunks follow the table, in entry then row-pair order; cw: each chunk's
+        // payload words (a touched pixel one, a complex one two), 0 for an empty row pair
         tab.assign(8 * ne, 0);
+        cw.assign(8 * ne, 0);
         uint32_t w = uint32_t(1 + (cxf ? 8 : 0) + n + 8 * ne);
         {
           size_t ei = 0;
@@ -1126,11 +1155,12 @@ struct Executor::Impl {
             if (e.solid) continue;
             for (int c = 0; c < 8; ++c) {
               if ((e.covered[2 * c] | e.touched[2 * c] | e.covered[2 * c + 1] | e.touched[2 * c + 1]) == 0) continue;
+              const uint32_t t0 = e.touched[2 * c], t1 = e.touched[2 * c + 1];
+              const uint32_t pw = uint32_t(std::popcount(t0 | (t1 << 16)) +
+                                           std::popcount((t0 & tc.complex[2 * c]) | ((t1 & tc.complex[2 * c + 1]) << 16)));
               tab[8 * ei + size_t(c)] = base + at + w;
-              w += 2 + uint32_t(std::popcount(uint32_t(e.touched[2 * c]))) +
-                   uint32_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
-                   uint32_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
-                   uint32_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
+              cw[8 * ei + size_t(c)] = pw;
+              w += 2 + pw;
             }
             ++ei;
           }
@@ -1141,20 +1171,21 @@ struct Executor::Impl {
           for (int q = 0; q < 8; ++q) *o++ = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
         for (const auto& e : tc.entries) *o++ = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && e.opaque ? 1u << 30 : 0u);
         if (ne) std::memcpy(o, tab.data(), 8 * ne * 4), o += 8 * ne;
-        for (const auto& e : tc.entries) {
-          if (e.solid) continue;
-          const uint32_t* src = tc.records.data() + e.rec;
-          for (int c = 0; c < 8; ++c) {
-            const uint32_t rw0 = uint32_t(e.covered[2 * c]) | (uint32_t(e.touched[2 * c]) << 16);
-            const uint32_t rw1 = uint32_t(e.covered[2 * c + 1]) | (uint32_t(e.touched[2 * c + 1]) << 16);
-            if ((rw0 | rw1) == 0) continue;
-            *o++ = rw0, *o++ = rw1;
-            const size_t words = size_t(std::popcount(uint32_t(e.touched[2 * c]))) +
-                                 size_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
-                                 size_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
-                                 size_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
-            std::memcpy(o, src, words * 4);
-            src += words, o += words;
+        {
+          size_t ei = 0;
+          for (const auto& e : tc.entries) {
+            if (e.solid) continue;
+            const uint32_t* src = tc.records.data() + e.rec;
+            for (int c = 0; c < 8; ++c) {
+              const uint32_t rw0 = uint32_t(e.covered[2 * c]) | (uint32_t(e.touched[2 * c]) << 16);
+              const uint32_t rw1 = uint32_t(e.covered[2 * c + 1]) | (uint32_t(e.touched[2 * c + 1]) << 16);
+              if ((rw0 | rw1) == 0) continue;
+              *o++ = rw0, *o++ = rw1;
+              const uint32_t words = cw[8 * ei + size_t(c)];
+              o = put_words(o, src, words);
+              src += words;
+            }
+            ++ei;
           }
         }
         at += emit_size[t];
