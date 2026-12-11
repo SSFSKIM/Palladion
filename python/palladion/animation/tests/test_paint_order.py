@@ -9,9 +9,10 @@ keys. A node of an animation is named as Manim names what it draws: a `Transform
 copy by its target (Manim animates the target itself), a `TransformMatchingShapes` pair by
 its source member, and Manim's repeated member or faded-in copy by its class and "?".
 
-The cases marked `PRESENCE` and `GROUP` are Manim's order where the SDK's still differs:
-their cause is in the timeline's presence (`timeline/presence.py`, `timeline/composition.py`),
-not in the vocabulary, and the marker says which."""
+The cases marked `PRESENCE`, `GROUP` and `ADD_RULE` are Manim's order where the SDK's still
+differs: their cause is in the timeline's presence (`timeline/presence.py`,
+`timeline/composition.py`) and in what a play adds, not in the vocabulary, and the marker
+says which."""
 
 from __future__ import annotations
 
@@ -35,6 +36,10 @@ PRESENCE = pytest.mark.xfail(strict=True, reason="a copy whose target is off scr
 # there in member order (timeline/composition.py, presence.py)
 GROUP = pytest.mark.xfail(strict=True, reason="an AnimationGroup does not bring its members' subjects to the top at "
                           "its start, as Manim's play adding the group does")
+# Manim's fade of several subjects fades a new `Group(*mobjects)`, which its play adds at the
+# top: what a play adds is the C3 plan's AD17, which V3 builds whole
+ADD_RULE = pytest.mark.xfail(strict=True, reason="Manim's play adds a fade of several subjects' new group at the top "
+                             "(AD17); V3's AD17 head turns this green")
 
 
 def keyed(**kinds) -> dict:
@@ -160,6 +165,7 @@ def test_matched_pieces_come_on_above_what_a_fade_in_brought_on(pld_ir, tmp_path
 
 # -- a fade of several subjects: Manim's `Group(*mobjects)`, new to the scene, added at the top
 
+@ADD_RULE
 def test_a_fade_in_of_several_on_screen_brings_them_to_the_top_in_its_order(pld_ir, tmp_path) -> None:
     """Manim's FadeIn(g0, x2) adds Group(g0, x2) at the top: x2, reached twice, is drawn at
     its last place."""
@@ -170,6 +176,7 @@ def test_a_fade_in_of_several_on_screen_brings_them_to_the_top_in_its_order(pld_
     check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x0", "x2"])])
 
 
+@ADD_RULE
 def test_a_fade_in_of_several_puts_one_on_screen_above_one_it_brings_on(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, b=Triangle, c=Dot)
     s = scene_of(h["a"], h["b"])
@@ -177,6 +184,7 @@ def test_a_fade_in_of_several_puts_one_on_screen_above_one_it_brings_on(pld_ir, 
     check(pld_ir, s, tmp_path, [(0, 1, ["b"]), (2, 30, ["b", "c", "a"])])
 
 
+@ADD_RULE
 def test_a_fade_out_of_several_brings_them_to_the_top_in_its_order(pld_ir, tmp_path) -> None:
     h = keyed(a=Square, b=Triangle, c=Dot)
     s = scene_of(h["a"], h["b"], h["c"])
@@ -194,6 +202,7 @@ def test_a_fade_in_of_several_leaves_the_foreground_in_its_order(pld_ir, tmp_pat
     check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x2", "x0"])])
 
 
+@ADD_RULE
 def test_a_fade_out_of_several_brings_a_collections_members_outside_the_foreground(pld_ir, tmp_path) -> None:
     """Frames of the play only: after it Manim still draws `b`, a foreground mobject that
     `Scene.remove` of the group leaves in the foreground list."""
