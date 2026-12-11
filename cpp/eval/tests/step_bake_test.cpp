@@ -361,6 +361,7 @@ std::vector<StepScene> scenes() {
                  [](Steps& f, const Built& b) {
                    const auto t = f.track(1, P::Value);
                    const auto first = samples_of(b, t, 0), second = samples_of(b, t, 1);
+                   ASSERT_TRUE(first.size() >= 2 && !second.empty());
                    EXPECT_TRUE(same_bits(second[0], first[first.size() - 2]));  // starts from v[N]
                  }});
   out.push_back({"a capture at the start",
@@ -428,9 +429,12 @@ std::vector<StepScene> scenes() {
                    [between = between](Steps& f, const Built& b) {
                      const auto t = f.track(1, P::Value);
                      const std::vector<double> first = samples_of(b, t, 0);
+                     ASSERT_GE(first.size(), 2u);
                      const double end = first[first.size() - 2];
                      const std::uint32_t c2 = between == Between::Tween || between == Between::Released ? 2 : 1;
-                     const double start = samples_of(b, t, between == Between::Set ? 2 : c2)[0];
+                     const std::vector<double> second = samples_of(b, t, between == Between::Set ? 2 : c2);
+                     ASSERT_FALSE(second.empty());
+                     const double start = second[0];
                      const double want = between == Between::Tween ? 5 : between == Between::Set ? 9 : end;
                      EXPECT_TRUE(same_bits(start, want)) << start << " " << want;
                    }});
@@ -464,6 +468,7 @@ TEST(StepBake, ATieGroupReadsEachOthersOldValues) {
     auto built = must_build(f);
     ASSERT_TRUE(built);
     const auto va = samples_of(*built, 0, 0), vb = samples_of(*built, 1, 0);
+    ASSERT_TRUE(va.size() == 18 && vb.size() == 18);
     double x = 1, y = 0;
     const double dt = FrameGrid::seconds(f.s.frame);
     for (int j = 1; j <= 8; ++j) {
