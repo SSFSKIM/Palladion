@@ -366,10 +366,11 @@ struct Prepass::Impl {
     BindGroup* groups[] = {b.group};
     const std::uint32_t gx = (o.count + abi::kGroupSize - 1) / abi::kGroupSize;
     // The seam's dispatches (expr_seam.slang), beside the fix-up and flags passes' own: one thread per pair of end
-    // samples, gridV + gridU a step, only where there is a seam word. Each touches the output buffer at words its
-    // pass's main dispatch does not, so the pass names the buffer race-free (rhi.h ComputePassDesc):
+    // samples, gridV + gridU a step, only where there is a seam word. Each writes no word of the output buffer its
+    // pass's main dispatch reads or writes, and reads none it writes (shared reads are safe), so the pass names the
+    // buffer race-free (rhi.h ComputePassDesc):
     //  - fix-up pass: exprSeamDecide reads the P words of A and the flag words F of the end columns (rows) and those
-    //    beside them, and writes the step's seam words S; exprFixup writes the N words of A (fallback normals) and
+    //    beside them, and writes the step's seam words S; exprFixup writes the N words of A (fallback normals and sample 0's) and
     //    the index stream I, and reads F, P (where a normal falls back, the sample's and its neighbours') and the N
     //    words it writes. Neither writes a word the other reads or writes.
     //  - flags pass: exprSeamCopy reads S and the first column's (row's) P words and writes the last column's (row's)
