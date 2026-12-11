@@ -263,7 +263,7 @@ protected:
     // `session`: VideoToolbox's session properties, read back once the sink is made (media/testing.h).
     Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false,
                        uint32_t depth = HardwareSinkOptions{}.depth, std::vector<int64_t>* surfaceHistory = nullptr,
-                       std::map<std::string, std::string>* session = nullptr) {
+                       [[maybe_unused]] std::map<std::string, std::string>* session = nullptr) {
         HardwareSinkOptions o;
         o.surfaceHistory = surfaceHistory;
         o.depth = depth;
