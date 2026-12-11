@@ -675,3 +675,11 @@ equal the model's per tile; composited frames equal the model's render byte for 
 refused), 1080p / 4K GPU ms: W-illus-flat 5.69 / 13.8, W-illus-flat-paint 10.6 / 27.7, S-60k 9.17 / 18.4, W-math 0.36
 / 1.34, about 11x the L4; a byte-preserving fix (per-tile entry data staged once in threadgroup memory, entries skipped
 per pixel by their row bits) is under way.
+
+**The CPU executor on W-math, timed** [L4's CPU, 18:33:27-18:34:49Z, one `tools/measure` call, no GPU work in the run,
+load 1.7-2.7; `tier0n-cpux` at ae1384afe, byte check against G2's model passed first;
+`results/tier0n-cpux-wmath-l4-1833Z.jsonl`]. Core-ms a frame at 1 thread / wall ms at 28, every 2nd frame of 60,
+median of 5: 1080p C0+ 1.81 / 0.307, the CPU executor to the join 1.84 / 0.398 (+2% / +30%), with the composite on the
+CPU as well 37.0 / 3.34; 4K C0+ 3.31 / 0.475, executor 2.95 / 0.931 (-11% / +96%), with the composite 143 / 15.1. Level
+at one thread; at 28 threads on this small frame its per-tile list phase (0.16 / 0.56 ms) does not yet scale. The CPU
+composite costs 20-50x the coverage: the join belongs at coverage.
