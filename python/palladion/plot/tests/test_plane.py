@@ -494,3 +494,171 @@ def test_a_line_animated_beside_the_plane_in_one_play_is_the_fixed_form(name, pl
     (cause, drawn), (_, fixed) = built("lattice"), built("manim")
     assert cause == f"a line's {prop} is animated apart from the plane", cause
     assert drawn == fixed
+
+
+# -- a plane with no ranges: placed, it is Manim's; unplaced under a camera call with a cause, refused
+def _num(v) -> float:
+    return _f32(v) if isinstance(v, str) else float(v)
+
+
+def _segments(snap) -> list:
+    """Each draw's (segments in frame units, stroke width, alpha): a lattice draw's inline
+    points through its transform, in float64; None for a draw by resource."""
+    out = []
+    for d in _draws(snap):
+        g = d["geometry"]
+        if g["type"] != "InlinePath":
+            out.append(None)
+            continue
+        a, b, c, e_, e, f = (_num(v) for v in d["transform"]["m"])
+        pts = [(_num(q["x"]), _num(q["y"])) for q in g["value"]["points"]]
+        fr = [(a * x + c * y + e, b * x + e_ * y + f) for x, y in pts]
+        out.append(([(fr[k], fr[k + 1]) for k in range(0, len(fr), 2)], _num(d["stroke"]["width"]),
+                    _num(d["paint"]["value"]["color"]["w"]) * _num(d.get("opacity", 1))))
+    return out
+
+
+def _manims_lines(p) -> list:
+    """The plane's fixed lines (Manim's: the golden holds them) as (ends, which) in scene units."""
+    lines = [(m, "grid") for m in p.background_lines] + [(p.x_axis, "x_axis"), (p.y_axis, "y_axis")]
+    return [((tuple(m.get_start()[:2]), tuple(m.get_end()[:2])), which) for m, which in lines]
+
+
+def _same_segment(s, t, tol=1e-5) -> bool:
+    return any(np.allclose(np.array(s), np.array(u), atol=tol) for u in (t, t[::-1]))
+
+
+CAUSE = lambda p: p.x_axis.animate(run_time=1).set_stroke(opacity=0.3)  # noqa: E731
+CAMERA = {
+    "the camera moves": lambda s: (None, s.camera.frame.animate(run_time=1).scale(2)),
+    "the frame is set once": lambda s: (s.camera.frame.scale(2), None),
+}
+
+
+def _camera_scene(p, camera: str, *, cause=True, lines="lattice") -> TL.Scene:
+    s = TL.Scene(fps=10, plane_lines=lines)
+    s.add(p)
+    _, play = CAMERA[camera](s)
+    s.timeline = TL.Sequential(TL.Wait(0.1), *([CAUSE(p)] if cause else []), *([play] if play else []), TL.Wait(0.1))
+    return s
+
+
+@pytest.mark.parametrize("camera", list(CAMERA))
+def test_an_unplaced_plane_with_no_ranges_a_cause_and_a_camera_call_is_refused(camera, pld_ir_build) -> None:
+    """Refused at the first compile of a fresh scene, and alike for a second fresh scene
+    (the camera's marks exist before the plane settles its form); the remedy, as worded,
+    builds."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    for _ in range(2):
+        p = NumberPlane()
+        with pytest.raises(DiagnosticError, match="PLANE_LINES_END_IN_VIEW") as e:
+            _camera_scene(p, camera).to_wire()
+        msg = str(e.value)
+        assert ("NumberPlane: a plane with no ranges follows the camera's view with lines without end, and a clip on "
+                "the lines' stroke_opacity") in msg
+        assert ("draws it with Manim's fixed lines instead, which stop at x ±7.11 and y ±4, and the scene has a camera "
+                "call, so the two pictures can differ: give the plane x_range and y_range.") in msg
+    p = NumberPlane(x_range=(-8, 8, 1), y_range=(-5, 5, 1))  # the remedy: give the plane x_range and y_range
+    assert pld_ir_build(_camera_scene(p, camera)).returncode == 0
+
+
+def test_an_unplaced_plane_with_a_cause_and_no_camera_call_draws_the_fixed_lines(pld_ir_build) -> None:
+    def drawn(lines):
+        p = NumberPlane()
+        s = TL.Scene(fps=10, plane_lines=lines)
+        s.add(p)
+        s.timeline = TL.Sequential(CAUSE(p), TL.Wait(0.2))
+        assert pld_ir_build(s).returncode == 0
+        return p._lowered, _draws(pld_ir_build.snapshot_json(11))
+
+    (cause, got), (_, fixed) = drawn("lattice"), drawn("manim")
+    assert cause is not None and "stroke_opacity" in cause
+    assert got == fixed
+
+
+@pytest.mark.parametrize("camera", list(CAMERA))
+def test_a_translated_scene_with_a_camera_call_is_never_refused(camera, pld_ir_build) -> None:
+    assert pld_ir_build(_camera_scene(NumberPlane(), camera, lines="manim")).returncode == 0
+
+
+@pytest.mark.parametrize("camera", list(CAMERA))
+def test_a_placed_plane_with_a_cause_and_a_camera_call_builds(camera, pld_ir_build) -> None:
+    p = NumberPlane().shift(0.5 * C.RIGHT)
+    assert pld_ir_build(_camera_scene(p, camera)).returncode == 0
+    assert p._lowered is not None
+
+
+def test_a_placed_plane_with_no_ranges_draws_manims_lines_at_their_weight(pld_ir_build) -> None:
+    """NumberPlane().scale(0.5).to_corner(UL): the lattice bounded by Manim's default ranges
+    draws Manim's 22 lines and 2 axis lines (the golden's "NumberPlane in a corner"), each
+    as often as Manim has it, at the width and alpha the fixed form draws them."""
+    def built(lines):
+        p = NumberPlane().scale(0.5).to_corner(C.UL)
+        assert pld_ir_build(scene_with(p, plane_lines=lines)).returncode == 0
+        return p, pld_ir_build.snapshot_json(0)
+
+    p, snap = built("lattice")
+    assert p._lowered is None
+    draws = _segments(snap)
+    assert all(d is not None for d in draws) and len(draws) == 4
+    drawn = [(seg, w, a) for segs, w, a in draws for seg in segs]
+    want = _manims_lines(p)
+    assert len(drawn) == len(want) == 24
+    for ends, _ in want:  # as often as Manim has it (a grid line under each axis line: twice)
+        assert sum(_same_segment(seg, ends) for seg, _, _ in drawn) == sum(_same_segment(e, ends) for e, _ in want), \
+            ends
+    q, fixed = built("manim")
+    weights = {(round(_num(d["stroke"]["width"]), 7), round(_num(d["paint"]["value"]["color"]["w"]), 7))
+               for d in _draws(fixed)}
+    assert {(round(w, 7), round(a, 7)) for _, w, a in drawn} <= weights
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_a_scaled_plane_under_a_still_camera_draws_at_full_weight_with_no_finer_level(factor, pld_ir_build) -> None:
+    """The plane's own scale is not the view's magnification: a plane scaled by 0.5 or 2,
+    and the camera never moved, draws its main level only, at the fixed form's weight."""
+    def built(lines):
+        p = NumberPlane().scale(factor)
+        assert pld_ir_build(scene_with(p, plane_lines=lines)).returncode == 0
+        return p, pld_ir_build.snapshot_json(0)
+
+    p, snap = built("lattice")
+    draws = _segments(snap)
+    assert len(draws) == 4  # the grid's two directions at the main level, and the two axis lines
+    _, fixed = built("manim")
+    weights = {(round(_num(d["stroke"]["width"]), 7), round(_num(d["paint"]["value"]["color"]["w"]), 7))
+               for d in _draws(fixed)}
+    assert {(round(w, 7), round(a, 7)) for _, w, a in draws} <= weights
+    for segs, _, _ in draws:  # every line one of Manim's, on its line
+        for seg in segs:
+            assert any(np.allclose([seg[0][0], seg[1][0]], [e[0][0], e[1][0]], atol=1e-5)
+                       or np.allclose([seg[0][1], seg[1][1]], [e[0][1], e[1][1]], atol=1e-5)
+                       for e, _ in _manims_lines(p))
+
+
+def test_a_placed_plane_under_a_zoom_out_draws_only_inside_manims_box(pld_ir_build) -> None:
+    """Under a camera zoomed out to half, the placed plane draws Manim's lines and nothing
+    beyond its box (the ladder weighs its unit lines, as any ranged plane's)."""
+    p = NumberPlane().scale(0.5).to_corner(C.UL)
+    s = scene_with(p)
+    s.timeline = TL.Sequential(s.camera.frame.animate(run_time=1).scale(2), TL.Wait(0.1))
+    assert pld_ir_build(s).returncode == 0
+    lo, hi = p.get_corner(C.DL)[:2] / 2, p.get_corner(C.UR)[:2] / 2  # the box, in frame units at 0.5x
+    want = [((e[0][0] / 2, e[0][1] / 2), (e[1][0] / 2, e[1][1] / 2)) for e, _ in _manims_lines(p)]
+    segs = [seg for d in _segments(pld_ir_build.snapshot_json(12)) for seg in d[0]]
+    assert segs
+    for seg in segs:
+        assert all(lo[k] - 1e-5 <= pt[k] <= hi[k] + 1e-5 for pt in seg for k in (0, 1)), seg
+        assert any(_same_segment(seg, w) for w in want), seg
+
+
+def test_a_plane_moved_by_an_animation_shows_its_boxs_edge(pld_ir_build) -> None:
+    """A plane with no ranges moved right by an animation (no camera call) is placed: as in
+    Manim, its lines stop at its box's left edge, now inside the frame."""
+    p = NumberPlane()
+    s = scene_with(p, p.animate(run_time=1).shift(3 * C.RIGHT))
+    assert pld_ir_build(s).returncode == 0
+    segs = [seg for d in _segments(pld_ir_build.snapshot_json(12)) for seg in d[0]]
+    left = min(min(a[0], b[0]) for a, b in segs)
+    assert left == pytest.approx(-64 / 9 + 3, abs=1e-5)

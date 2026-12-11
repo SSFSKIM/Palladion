@@ -18,6 +18,21 @@ compile picks one form by the nodes' base visibility (`_settle_form`, after the 
 written): the other form's nodes are hidden, constant, and draw nothing. No node is
 swapped and no node is made at the compile.
 
+**A plane with no ranges, placed, is Manim's.** A plane given neither range follows the
+view only while it and every node that holds it stay at the constant identity (no
+transform stated other than the default, and no clip of one: `_placed`). Placed (scaled,
+moved, turned, animated so, by itself or by a group that holds it), it is the plane with
+Manim's default ranges from then on: its lattice nodes stop following the view, so it
+draws Manim's lines, cut where Manim's stop, as `NumberPlane(x_range=(-64/9, 64/9, 1),
+y_range=(-4, 4, 1))` does, at any camera, and finer levels strictly inside them.
+
+**Refused (`PLANE_LINES_END_IN_VIEW`):** a plane with no ranges, left at the identity, in
+its fixed form for a cause below (but `Scene(plane_lines="manim")`), in a scene with a
+camera call (`view.camera_written`: a frame set, even once, or a frame change played).
+Its lines would stop at Manim's box where the lattice form runs on, and which one the
+author sees would turn on the cause. The remedy is ranges: a ranged plane draws the same
+lines in either form.
+
 **The fixed form is chosen, without asking the author, for any of these causes.**
 Seen at construction:
 - `NumberPlane(lines="manim")`;
@@ -64,8 +79,11 @@ shown, each then back to its base (the reveal's changes end on the value they be
 **Named differences from Manim** (beyond the fixed form, which is Manim's picture):
 - At exactly 1x about the origin a plane with no ranges shows half a line along the
   frame's top and bottom rows (y = +-4).
-- A plane with no ranges fills the frame under its own transform, where Manim's stops
-  at its box.
+- A plane with no ranges, unplaced, runs on without end under a camera that moves, where
+  Manim's stops at its box.
+- Under a camera below 1x, a plane's lines take the ladder's weights (the unit lines are
+  the finer level: weight log(5z)/log 5, so 0.57 at 0.5x and 0 at 0.2x), where Manim's
+  keep their full weight.
 - `plane.get_right()`, `SurroundingRectangle(plane)` and `next_to(plane, ...)` answer
   Manim's box, however far the lines run.
 - A reveal shows Manim's fixed lines, and ends in a cut when the camera is not at 1x.
@@ -112,6 +130,8 @@ _CARRIED = ("opacity", "stroke_scale")
 _REVEAL = ("trim_start", "trim_end", "visible")
 _COPIED = ("stroke_color", "stroke_width", "stroke_opacity", "stroke_scale", "opacity", "z_index")
 _STROKE = ("stroke_color", "stroke_width", "stroke_opacity")
+_IDENTITY = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
+             "scale": (1.0, 1.0, 1.0)}
 
 
 class _Lattice(Mobject):
@@ -213,8 +233,8 @@ class NumberPlane(Axes):
     (the module's docstring: the two forms, and when the fixed one is chosen).
 
     `lines` is "lattice" (lines for the camera's view where the plane can have them) or
-    "manim" (Manim's fixed lines). A plane given neither range follows the view: its
-    lines run without end. Given one range or both, it is a ranged plane: its lines stop
+    "manim" (Manim's fixed lines). A plane given neither range follows the view, its
+    lines without end, while it is not placed (the module's docstring). Given one range or both, it is a ranged plane: its lines stop
     where Manim's do, and finer levels hold lines strictly inside its ranges."""
 
     def __init__(self, x_range=None, y_range=None, x_length: float | None = None, y_length: float | None = None,
@@ -423,14 +443,54 @@ class NumberPlane(Axes):
         lats = self.__dict__.get("_lattices") or {}
         if not lats:
             return
+        if self._follows_view and self._placed():  # Manim's default ranges bound it
+            for lat in lats.values():
+                lat.node.follows_view = False
         cause = self._fixed_cause(compiler)
         self._lowered = cause  # for tests: None in the lattice form
         if cause is not None:
+            self._refuse_lines_end_in_view(compiler, cause)
             return
         for lat in lats.values():
             lat.node.visible = lat._twins[0].node.base("visible")
             for t in lat._twins:
                 t.node.visible = 0.0
+
+    def _placed(self) -> bool:
+        """Whether the plane, or a node that holds it, is ever off the constant identity: a
+        transform value other than the default stated on a lattice node or any node above
+        it, or a clip of one (the plane's own animations write its members' clips)."""
+        seen: set[int] = set()
+        for lat in self._lattices.values():
+            n = lat.node
+            while n is not None and id(n) not in seen:
+                seen.add(id(n))
+                for name, default in _IDENTITY.items():
+                    if n.clips(name):
+                        return True
+                    v = n.stored(name)
+                    if v is not None and (any(isinstance(x, X.Expr) for x in v)
+                                          or tuple(float(x) for x in v) != default):
+                        return True
+                n = n.parent
+        return False
+
+    def _refuse_lines_end_in_view(self, compiler, cause: str) -> None:
+        """PLANE_LINES_END_IN_VIEW: a plane with no ranges left at the identity, in its
+        fixed form for `cause`, in a scene with a camera call (the module's docstring)."""
+        from palladion.ir.diagnostics import DiagnosticError
+        from palladion.timeline.view import camera_written
+
+        if not self._lattices["grid"].node.follows_view or cause == 'Scene(plane_lines="manim")' \
+                or not camera_written(compiler.s):
+            return
+        theme = current_theme()
+        raise DiagnosticError(
+            "PLANE_LINES_END_IN_VIEW",
+            f"NumberPlane: a plane with no ranges follows the camera's view with lines without end, and {cause} draws "
+            f"it with Manim's fixed lines instead, which stop at x ±{theme.frame_x_radius:.3g} and y "
+            f"±{theme.frame_y_radius:.3g}, and the scene has a camera call, so the two pictures can differ: give the "
+            "plane x_range and y_range.", *self.node.site)
 
     def _fixed_cause(self, compiler) -> str | None:
         """Why the compiled scene draws the fixed lines, or None (the module's docstring)."""

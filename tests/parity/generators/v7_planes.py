@@ -68,6 +68,8 @@ PLANES = [
     ("NumberPlane moved", [*built("NumberPlane", x_range=[-3, 3, 1], y_range=[-2, 2, 1]),
                            do("m", "shift", [[1.0, -0.5, 0.0]]), do("m", "rotate", [0.4]), do("m", "scale", [1.5]),
                            *[get("m", *r) if isinstance(r, tuple) else get("m", r) for r in READS]]),
+    ("NumberPlane in a corner", [*built("NumberPlane"), do("m", "scale", [0.5]), do("m", "to_corner", [[-1.0, 1.0, 0.0]]),
+                                 *[get("m", *r) if isinstance(r, tuple) else get("m", r) for r in BOX]]),
     ("ComplexPlane default", built("ComplexPlane", reads=(*BOX, ("n2p", [2.5])))),
     ("ComplexPlane coordinates", [*built("ComplexPlane", x_range=[-3, 3, 1], y_range=[-2, 2, 1]),
                                   do("m", "add_coordinates")]),
