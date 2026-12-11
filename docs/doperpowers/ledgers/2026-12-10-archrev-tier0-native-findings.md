@@ -11,8 +11,8 @@ never a margin), or **[code]** (read from source).
 
 | backend | fastest exact Tier 0 found | margin over production as built | what limits it | status |
 |---|---|---|---|---|
-| Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt: W-math 2.9x at 1080p (0.39 vs 1.11 ms a frame), 2.1x at 4K (0.59 vs 1.22); W-illus-flat 4.3x (8.9 vs 38.6 ms), 3.8x (13.6 vs 51.1). Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
-| Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 38.6 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
+| Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt, against production retaken at load 0.07 (17:39Z): W-math 1.8x at 1080p (0.39 vs 0.69 ms a frame), 1.7x at 4K (0.59 vs 1.03); W-illus-flat 1.8x (8.9 vs 16.2 ms), 1.9x (13.6 vs 26.2); C0+'s delivery rows ran at load 2.6-7.7. Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
+| Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 16.2 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
 | Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal are the open lever: G1 with the fixed-point edge rule and a Metal backend is written and compiles, not run on a GPU | resolve rows timed and reproduced (retake within 0-4%); the CPU side **provisional**: only the mini measures Metal, and both takes of its CPU rows ran loaded (5.5-10, then 43-48) |
 | lost | H1-vk (hardware raster, ordered interlock): 2-2.5x production's resolve on W-math, 15x on W-illus-flat. H1-mtl's tile-memory and fragment resolves: 1.2-2.1x slower than the compute pass above. | | | timed |
 
@@ -33,10 +33,9 @@ What the numbers say, in order of weight:
 - **Once coverage is reused, the resolve is the frame.** A paint-only frame of W-illus-flat costs 0.2 ms of CPU and
   2.3-3.7 ms of resolve on the L4, 4.5 ms on the mini. S1's prototype resolves the same frame on the L4 in 0.94 ms and
   H1's compute pass on the mini in 3.7 ms: the resolve is now worth the engineering the builder got.
-- **Production defects found (performance, none of correctness):** (1) production's pipelined frame on the L4 loses
-  about 20 ms on W-illus-flat (38.6 ms a frame against a 16.7 ms strip build and a 3.5 ms resolve; C0+'s builder through
-  production's own packing and a copy runs the same frame in 11.6 ms); cause not traced, the 34 MB a frame through
-  `writeBuffer` is the suspect. (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
+- **Production defects found (performance, none of correctness):** (1) withdrawn: the 38.6 ms pipelined W-illus-flat
+  frame first reported here was taken under the load of this spike's own batch; retaken at load 0.07 it is 16.2 ms
+  (11.2 ms of strips, 2.32 ms of resolve), in line with C1's trace on a quiet L4 (18.97 ms). (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
   than at width 8 on W-illus-flat and S-60k; H1's port of the same function is not.
 - **Where the winners change Tier 0's output.** Vulkan: nowhere (strips byte-identical, production's resolve). Metal:
   the one-pass resolve's colour differs from the CPU mirror by at most one code on 0.012% of pixels (simple tiles'
@@ -180,9 +179,13 @@ per-buffer GPU spans overstate the cost about 7x; the Metal rows below are the b
 
 | workload | CPU strips | GPU resolve | pipelined, a frame |
 |---|---|---|---|
-| W-math 1080p / 4K | 0.91 / 1.02 ms | 0.13 / 0.54 ms | 1.11 / 1.22 ms |
-| W-illus-flat 1080p / 4K | 16.7 / 28.4 | 3.54 / 6.00 | 38.6 / 51.1 |
-| S-60k 1080p | 40.6 | 1.15 | 45.5 |
+| W-math 1080p / 4K | 0.62 / 0.89 ms | 0.13 / 0.54 ms | 0.69 / 1.03 ms |
+| W-illus-flat 1080p / 4K | 11.2 / 16.8 | 2.32 / 6.00 | 16.2 / 26.2 |
+| S-60k 1080p | 25.4 | 1.15 | 31.3 |
+
+Retaken 17:39Z at load 0.07 (rising to 2.2 under the replay's own 28 threads), binary from the C0+ checkout at
+d6e2fb9ae (`results/tier0n-prod-retake-l4-1739Z.jsonl`). The first take (13:58Z) ran as the turn's load rose to 9.6
+and read 0.91 / 1.02, 16.7 / 28.4 and 40.6 ms of strips and 1.11 / 1.22, 38.6 / 51.1 and 45.5 ms pipelined: not used.
 
 ### L4: the strip builders, CPU ms a frame (same function; every frame checked equal)
 
@@ -378,7 +381,7 @@ layer targets, clips, filters and gradients, against the same scene flattened:
 - On Metal, the one-pass resolve straight to the final colour applies to the root target; a nested layer still
   resolves into its own target, which is the intermediate it needs anyway. Unchanged layers are recognised by section
   hash (design 4.6) and keep their target, the compositor's form of coverage reuse.
-- S1's flat resolve (0.94 / 2.48 ms) is 2.4-3.8x faster than production's on the same frame (3.54 / 6.00). S1's
+- S1's flat resolve (0.94 / 2.48 ms) is 2.4-2.5x faster than production's on the same frame (2.32 / 6.00, retaken). S1's
   resolve was not exactness-checked here, so this is a lead for the resolve work, not a margin.
 
 ## 8. Memory and overflow
