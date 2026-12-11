@@ -34,7 +34,7 @@ OpenGLCamera: raster | excluded | - | - | pixel-buffer and capture internals of 
 
 ## scenes
 Scene | general | C3 | timeline | a scene is a value: its node tree, its timeline and its settings. Nothing in it runs through time in Python
-Scene: tree | same | C3 | same name | adding to the scene before it starts puts a node in the tree from the first frame; `Add` and `FadeOut` on the timeline do it at a time | add remove replace clear
+Scene: tree | same | C3 | same name | `add`, `remove` and `replace` on the scene edit its state at the start, wherever the call is written; `Add`, `Remove` and `FadeOut` on the timeline do it at a time | add remove replace clear
 Scene: layers | same | C3 | same name | paint order as `z_index` | bring_to_back bring_to_front add_foreground_mobject add_foreground_mobjects remove_foreground_mobject remove_foreground_mobjects
 Scene: timeline | general | C3 | timeline | the timeline's groups and leaves, anchored to narration cues; no call has the shape of `play` (root I1) | play wait wait_until pause play_internal time get_run_time get_time_progression compile_animation_data compile_animations begin_animations add_mobjects_from_animations is_current_animation_frozen_frame validate_run_time
 Scene: marks | same | C3 | same name | sections and subcaptions as marks on the timeline, which change no frame: a section is a named point the dump lists with its solved time, a subcaption a cue the assembly's caption writer reads (C7) | next_section add_subcaption
