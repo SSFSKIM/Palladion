@@ -83,7 +83,7 @@ Phase 1 inherits `I1`–`I6` from the root. The rules below are local to Phase 1
 2. **Wave 1 (`C1`)** is the foundation: thin in every subsystem, wide across all of them, on both backends. `C6` runs beside it. **`C12`**, also in Wave 1, is the second foundation: the below-package design, built beside the present renderer and proved against it. Its first children dispatch on the approval of its cut and need nothing more from `C1`; `C1` recomposes beside it on the present tree, and `C12` closes after that recomposition.
 3. **Wave 2 (`C2`–`C9`)** runs in parallel on trunk. A child may dispatch as soon as the `C1` milestones its section names are on trunk. In every Edges line, `blocked-by` is what a child needs before it starts, and "closes after" is what it needs before it can close; `blocks: C10` on `C2`–`C9` and `C12` means `C10` cannot close before them, not that it cannot start. A child whose Edges line names `C12` dispatches the part that line ties to `C12` when the named children of `C12` are on trunk.
 4. **Beside Wave 2:** integration (`C10`) and performance (`C11`) start when `C1` closes and run to the end of the phase. `C11`'s rounds below the package wait for `C12`'s `N4`.
-5. **Recomposition** verifies `A1`–`A5`, runs the Scale Review, and freezes `X1`–`X6` on the forms `C12` builds.
+5. **Recomposition** verifies `A1`–`A5`, runs the Scale Review, and freezes `X1`–`X6` on the forms `C12` builds. Every Phase 1 video made on the present path (`C10`'s first) is rendered again through `C12`'s path before its `N7` removes the old one, with its package unchanged, so the contracts freeze on forms the videos shipped on.
 
 ### P1-D3. Scope and Real Scenes (binding)
 
