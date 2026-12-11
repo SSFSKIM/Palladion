@@ -71,12 +71,23 @@ void runAll(Deferred& d) {
 
 enum class Verdict : uint8_t { Pending, Good, Bad };
 
-// A segment of a recording, as other objects refer to it (a product's or a kept slot's last writer).
+// What other objects read of a recording's segments: each one's serial (0: not submitted) and verdict. Kept apart from
+// the recording, so that what refers to a segment (a product's producer, a kept slot's last writer, a surface's
+// finisher, a reader's writers) does not keep the recording, its frame and its products alive: those hold the
+// recording's objects in turn, and a cycle would leak them all.
+struct SegLedger {
+    std::vector<Serial> serial;
+    std::vector<Verdict> verdict;
+};
+
+// A segment of a recording, as other objects refer to it.
 struct SegRef {
-    std::shared_ptr<RecordingImpl> rec;
+    std::shared_ptr<SegLedger> ledger;
     int32_t seg = -1;
-    explicit operator bool() const { return rec && seg >= 0; }
-    bool operator==(const SegRef& o) const { return rec == o.rec && seg == o.seg; }
+    explicit operator bool() const { return ledger && seg >= 0; }
+    bool operator==(const SegRef& o) const { return ledger == o.ledger && seg == o.seg; }
+    Verdict verdict() const { return ledger->verdict[size_t(seg)]; }
+    Serial serial() const { return ledger->serial[size_t(seg)]; }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -333,8 +344,6 @@ struct SlotBind {
 };
 
 struct SegState {
-    Serial serial = 0;
-    Verdict verdict = Verdict::Pending;
     Outcome outcome = Outcome::Completed;
     bool inHook = false;
     std::vector<SegRef> reads;                        // the last writers of the products and carried slots it reads
@@ -443,6 +452,8 @@ public:
     std::vector<Seed> seeds;
     std::vector<std::unique_ptr<ListImpl>> lists_;
     std::vector<SegState> segs;
+    std::shared_ptr<SegLedger> ledger = std::make_shared<SegLedger>();  // each segment's serial and verdict
+    SegRef ref(uint32_t seg) const { return {ledger, int32_t(seg)}; }
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
     std::function<void(SegmentEvent&)> segmentHook;
@@ -1007,7 +1018,7 @@ Serial SurfaceImpl::finishedBy() const {
 bool SurfaceImpl::give() {
     std::lock_guard<std::recursive_mutex> l(dev_->m_);
     if (state_ != SurfaceState::Finished || !finisher || finishSerial > dev_->delivered_) return false;
-    if (finisher.rec->segs[size_t(finisher.seg)].verdict != Verdict::Good) return false;
+    if (finisher.verdict() != Verdict::Good) return false;
     state_ = SurfaceState::ConsumerHeld;
     if (frame) {
         auto& v = frame->surfaces;
@@ -1082,7 +1093,7 @@ void RecordingImpl::maybeDone(Deferred& d) {
             frame->unhold(sb.block);
         }
         sb.block = nullptr;
-        if (sb.surface && sb.surface->state_ == SurfaceState::Bound && sb.surface->finisher.rec.get() == this)
+        if (sb.surface && sb.surface->state_ == SurfaceState::Bound && sb.surface->finisher.ledger == ledger)
             sb.surface->state_ = SurfaceState::Held, sb.surface->finisher = {};
     }
     pins.clear();
@@ -1090,8 +1101,9 @@ void RecordingImpl::maybeDone(Deferred& d) {
     Completion c;
     c.serial = lastSerial;
     c.outcome = Outcome::Completed;
-    for (const SegState& s : segs)
-        if (s.serial && s.verdict == Verdict::Bad) c.outcome = s.outcome == Outcome::Completed ? Outcome::Failed : s.outcome;
+    for (size_t i = 0; i < segs.size(); ++i)
+        if (ledger->serial[i] && ledger->verdict[i] == Verdict::Bad)
+            c.outcome = segs[i].outcome == Outcome::Completed ? Outcome::Failed : segs[i].outcome;
     if (state_ == RecordingState::Refused || state_ == RecordingState::Dropped) c.outcome = Outcome::Failed;
     c.errors = pendingErrors;
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
@@ -1170,9 +1182,9 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
         if (int32_t(s) > f.lastWriteSegment) break;
         const SegState& st = segs[s];
         const bool judging = int32_t(s) == f.lastWriteSegment && st.inHook && st.outcome == Outcome::Completed;
-        if (!judging && st.verdict != Verdict::Good) return {};
+        if (!judging && ledger->verdict[s] != Verdict::Good) return {};
     }
-    if (sb.carriedFrom && sb.carriedFrom.rec->segs[size_t(sb.carriedFrom.seg)].verdict != Verdict::Good) return {};
+    if (sb.carriedFrom && sb.carriedFrom.verdict() != Verdict::Good) return {};
     return {sb.cpu, sd.bytes};
 }
 
@@ -1488,6 +1500,8 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
             refuse("the frame is released");
         } else {
             r->segs.resize(g.segments.size());
+            r->ledger->serial.assign(g.segments.size(), 0);
+            r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
             r->timestamps.assign(g.passes.size(), 0);
             for (uint32_t i = 0; i < g.lists.size(); ++i) {
                 auto li = std::make_unique<ListImpl>();
@@ -1591,7 +1605,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                     why = "carried slot " + r->slotName(s) + ": key " + std::to_string(sd.key) +
                           (it == fr.kept.end() ? " is not kept by the frame's previous recording" : " was kept at another size");
                 else if (it->second.lastWriter &&
-                         it->second.lastWriter.rec->segs[size_t(it->second.lastWriter.seg)].verdict == Verdict::Bad)
+                         it->second.lastWriter.verdict() == Verdict::Bad)
                     why = "carried slot " + r->slotName(s) + ": its last writer failed or was rejected";
             }
             if (!why.empty()) {
@@ -1659,7 +1673,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                                 seed.obligations = p->writes[b.component];
                                 seed.obligations.readStages = p->readerStages[b.component];
                                 p->state_ = ProductState::Producing;
-                                p->producer = {r, dv.slots[s].lastWriteSegment};
+                                p->producer = {r->ledger, dv.slots[s].lastWriteSegment};
                                 ++p->generation;
                                 // Readers recorded from now on name exactly these writes.
                                 for (size_t c = 0; c < p->comps_.size(); ++c)
@@ -1673,7 +1687,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                                 seed.obligations.readStages = 0;
                                 if (p->state_ == ProductState::Producing) {
                                     sb.producedBy = p->producer;
-                                    const Verdict v = p->producer.rec->segs[size_t(p->producer.seg)].verdict;
+                                    const Verdict v = p->producer.verdict();
                                     seed.writerSeen = v != Verdict::Pending;
                                 } else {
                                     seed.writerSeen = true;
@@ -1687,7 +1701,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                             sb.memId = sf->memIds[b.plane], sb.buffer = sf->allocs[b.plane].buffer;
                             sb.address = sf->allocs[b.plane].address, sb.cpu = sf->allocs[b.plane].cpu;
                             sf->state_ = SurfaceState::Bound;
-                            sf->finisher = {r, -1};
+                            sf->finisher = {r->ledger, -1};
                             sf->finishSerial = 0;
                             if (opts_.poison && sb.cpu) {
                                 const uint32_t pat = opts_.poisonPattern;
@@ -1699,7 +1713,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                             Seed& seed = r->seeds[s];
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
-                                              k.lastWriter.rec->segs[size_t(k.lastWriter.seg)].verdict != Verdict::Pending;
+                                              k.lastWriter.verdict() != Verdict::Pending;
                         } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
                             const uint32_t pat = opts_.poisonPattern;
                             for (uint64_t i = 0; i + 4 <= sb.block->bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
@@ -1722,7 +1736,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                                               k.obligations.writeAccess |= prior.writeAccess;
                             if (f.seedReads) k.obligations.readStages |= prior.readStages;
                         }
-                        k.lastWriter = dv.slots[s].lastWriteSegment >= 0 ? SegRef{r, dv.slots[s].lastWriteSegment}
+                        k.lastWriter = dv.slots[s].lastWriteSegment >= 0 ? SegRef{r->ledger, dv.slots[s].lastWriteSegment}
                                                                          : r->slots[s].carriedFrom;
                         kept[sd.key] = k;
                     }
@@ -1788,9 +1802,9 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
         bool refused = false;
         // Every segment first: in order, ready, and behind what it reads.
         std::map<RecordingImpl*, uint32_t> nextOf;
-        std::set<std::pair<RecordingImpl*, int32_t>> earlier;
+        std::set<std::pair<const SegLedger*, int32_t>> earlier;
         auto submitted = [&](const SegRef& w) {
-            return !w || w.rec->segs[size_t(w.seg)].serial != 0 || earlier.count({w.rec.get(), w.seg});
+            return !w || w.serial() != 0 || earlier.count({w.ledger.get(), w.seg});
         };
         for (const SegmentRef& ref : refs) {
             auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
@@ -1828,7 +1842,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 break;
             }
             ++it->second;
-            earlier.insert({r.get(), int32_t(ref.segment)});
+            earlier.insert({r->ledger.get(), int32_t(ref.segment)});
         }
         if (!refused) {
             auto rec = std::make_shared<SubmissionRec>();
@@ -1845,7 +1859,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 const PassGraph& g = *r->graph;
                 const uint32_t seg = ref.segment;
                 SegState& st = r->segs[seg];
-                st.serial = serial;
+                r->ledger->serial[seg] = serial;
                 st.uploads = r->uploadingPins;
                 SegmentRec sr;
                 sr.recording = r->id, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
@@ -1876,7 +1890,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                                 for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
                                     if (g.uses[i].slot == sl) {
                                         sb.surface->state_ = SurfaceState::Finished;
-                                        sb.surface->finisher = {r, int32_t(seg)};
+                                        sb.surface->finisher = {r->ledger, int32_t(seg)};
                                         sb.surface->finishSerial = serial;
                                     }
                     }
@@ -1914,13 +1928,13 @@ void DeviceImpl::settleBad(RecordingImpl& r, uint32_t from) {
         const SlotDecl& sd = g.slots[s];
         const SlotFacts& f = r.derived->slots[s];
         SlotBind& sb = r.slots[s];
-        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.rec.get() == &r &&
+        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.ledger == r.ledger &&
             f.lastWriteSegment >= int32_t(from)) {
             sb.product->state_ = ProductState::Failed;
         }
         if (sd.own == Ownership::FrameLocal && sd.kept && r.frame) {
             auto it = r.frame->kept.find(sd.key);
-            if (it != r.frame->kept.end() && it->second.lastWriter.rec.get() == &r && it->second.lastWriter.seg >= int32_t(from)) {
+            if (it != r.frame->kept.end() && it->second.lastWriter.ledger == r.ledger && it->second.lastWriter.seg >= int32_t(from)) {
                 r.frame->unhold(it->second.block);
                 r.frame->kept.erase(it);
             }
@@ -1934,7 +1948,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
     for (uint32_t s = 0; s < g.slots.size(); ++s) {
         const SlotDecl& sd = g.slots[s];
         SlotBind& sb = r.slots[s];
-        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.rec.get() == &r &&
+        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.ledger == r.ledger &&
             r.derived->slots[s].lastWriteSegment == int32_t(seg) && sb.product->state_ == ProductState::Producing) {
             sb.product->state_ = ProductState::Complete;
             sb.product->producer = {};
@@ -1976,7 +1990,7 @@ void DeviceImpl::pump() {
             else if (rec->poisoned) o = Outcome::Invalidated;
             else {
                 for (const SegRef& w : st.reads)
-                    if (w && w.rec->segs[size_t(w.seg)].verdict != Verdict::Good) o = Outcome::Invalidated;
+                    if (w && w.verdict() != Verdict::Good) o = Outcome::Invalidated;
                 for (auto& r : st.uploads)
                     if (r->state_ == RangeState::Failed) o = Outcome::Invalidated;
             }
@@ -1995,7 +2009,7 @@ void DeviceImpl::pump() {
             st.inHook = false;
             Deferred d;
             if (o != Outcome::Completed || ev.rejected) {
-                st.verdict = Verdict::Bad;
+                rec->ledger->verdict[seg] = Verdict::Bad;
                 if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
@@ -2003,7 +2017,7 @@ void DeviceImpl::pump() {
                                                        : "segment " + std::to_string(seg) + " " + outcomeName(o),
                                            d);
             } else {
-                st.verdict = Verdict::Good;
+                rec->ledger->verdict[seg] = Verdict::Good;
                 settleGood(*rec, seg);
                 if (facts_.timestamps) {
                     const PassGraph& g = *rec->graph;

@@ -46,6 +46,7 @@ struct Config {
     sc::Api api = sc::Api::Vulkan;
     bool transfer = false;
     Mutation mutation = Mutation::None;
+    SyncMode sync = SyncMode::Derived;
 };
 const Config kVulkan{sc::Api::Vulkan, false}, kVulkanTransfer{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
 const char* nameOf(const Config& c) {
@@ -96,6 +97,7 @@ public:
     Harness(const Config& c, uint32_t seed, bool allRun = false) : cfg_(c), rng_(seed), allRun_(allRun) {
         DeviceOptions o;
         o.mutation = c.mutation;
+        o.sync = c.sync;
         o.transferQueue = c.transfer;
         o.budgets.frame = 1024 * KiB, o.budgets.resident = 256 * KiB, o.budgets.derived = 256 * KiB;
         o.budgets.surface = 256 * KiB;
@@ -574,10 +576,10 @@ std::string firstFindings(const Config& c, uint32_t seed, const sc::Program& p, 
 
 constexpr uint32_t kSeeds = 3000;
 
-void sweep(const Config& c) {
+void sweep(const Config& c, uint32_t seeds = kSeeds) {
     int findings = 0, graphs = 0;
     std::string first;
-    for (uint32_t seed = 1; seed <= kSeeds; ++seed) {
+    for (uint32_t seed = 1; seed <= seeds; ++seed) {
         Harness h(c, seed);
         runScenario(h, seed, c.api == sc::Api::Metal, false);
         if (::testing::Test::HasFatalFailure()) return;
@@ -588,13 +590,20 @@ void sweep(const Config& c) {
         graphs += h.graphs();
     }
     ::testing::Test::RecordProperty("graphs", graphs);
-    EXPECT_GE(graphs, int(3 * kSeeds));
+    EXPECT_GE(graphs, int(3 * seeds));
     EXPECT_EQ(findings, 0) << first;
 }
 
 TEST(SymCheck, EveryHazardIsOrderedOnVulkan) { sweep(kVulkan); }
 TEST(SymCheck, EveryHazardIsOrderedOnVulkanWithTheTransferQueue) { sweep(kVulkanTransfer); }
 TEST(SymCheck, EveryHazardIsOrderedOnMetal) { sweep(kMetal); }
+// The oracle (a full dependency before every pass), the reference the battery compares Derived with, on fewer seeds.
+TEST(SymCheck, EveryHazardIsOrderedUnderTheOracle) {
+    for (Config c : {kVulkan, kVulkanTransfer, kMetal}) {
+        c.sync = SyncMode::Oracle;
+        sweep(c, 1000);
+    }
+}
 
 // ---- The mutations ----------------------------------------------------------------------------------------------------
 

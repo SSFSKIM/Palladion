@@ -1098,6 +1098,40 @@ TEST(Release, ARecordingWhoseLastHandleGoesIsDropped) {
     EXPECT_LT(f.d().frameBudget().used(), before);
 }
 
+TEST(Release, NothingOutlivesTheHandlesToIt) {
+    // A product's producer, a kept slot's last writer and a surface's finisher refer to segments of recordings that
+    // hold the frame, the product and the surface in turn: none of it may hold the rest alive.
+    Fixture f;
+    const uint64_t before = f.t->liveAllocations();
+    {
+        auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+        auto surfaces = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+        auto frame = f.admit(8 * KiB, 0, 0, 0, surfaces);
+        Builder a;
+        const uint32_t made = a.product(true), k = a.scratch(256, 40), sf = a.surface();
+        a.slot(k).kept = true;
+        a.compute({{made, W, kStageCompute}, {k, W, kStageCompute}, {sf, W, kStageCompute}});
+        a.handOff({sf});
+        auto r1 = f.record(frame, a.build(), Bindings{{{p, 0, nullptr, 0}, {}, {nullptr, 0, surfaces[0], 0}}});
+        Builder b;
+        const uint32_t c = b.scratch(256, 40);
+        b.slot(c).carried = true;
+        b.compute({{c, R, kStageCompute}, {b.scratch(256, 1), W, kStageCompute}});
+        auto r2 = f.record(frame, b.build());
+        // One submitted and completed, one never submitted, a second producer never submitted.
+        EXPECT_NE(f.submitAll(r1), 0u);
+        f.t->completeAll();
+        auto q = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "q");
+        Builder m;
+        m.compute({{m.product(true), W, kStageCompute}});
+        auto r3 = f.record(f.admit(), m.build(), Bindings{{{q, 0, nullptr, 0}}});
+    }
+    f.t->completeAll();
+    EXPECT_EQ(f.t->liveAllocations(), before);
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    EXPECT_EQ(f.d().derivedBudget().used(), 0u);
+}
+
 TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {
     Fixture f;
     auto frame = f.admit(8 * KiB);
