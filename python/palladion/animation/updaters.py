@@ -1790,7 +1790,7 @@ class _Lists:
         spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
         met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
         if len(met) >= 2:
-            _refuse_return(h, fn, site, by_item, met[0][2], met[1][2])
+            _refuse_return(h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
         if met:
             on, off, _ = met[0]
             start = on if clock.le(a, on) else a
@@ -1836,15 +1836,16 @@ def _refuse_stopped(h, fn, site, stop) -> None:
         f"place of {h!r}.add_updater({code}) at {_where(site)}.")
 
 
-def _refuse_return(h, fn, site, by_item, first: Span, second: Span) -> None:
+def _refuse_return(h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
     upd, code = _updater_name(fn), _code_name(fn)
     written = f"{ITEMS['add']}({h!r}, {code})" if by_item else f"{h!r}.add_updater({code})"
     raise UpdaterRefused(
         f"{upd}, attached to {h!r} at {_where(site)}, covers {h!r} leaving the scene at {_edge_text(first.off)} and "
         f"coming back at {_edge_text(second.on)}: Manim calls {upd} while {h!r} is on, not while it is off, and again "
         "from the return with the state it had when it left. This build does not carry an updater across a return. "
-        f"Put {ITEMS['add']}({h!r}, {code}) after the child of the scene's root Sequential that brings {h!r} back "
-        f"on, in place of {written} at {_where(site)}.")
+        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(last.on.child)} at {_where(last.on.child.site)}, the "
+        f"child of the scene's root Sequential that brings {h!r} back on for the last time, in place of {written} "
+        f"at {_where(site)}.")
 
 
 def _windows(clock: _Clock, timed: list) -> list:

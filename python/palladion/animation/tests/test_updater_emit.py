@@ -655,9 +655,9 @@ RETURN = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.p
           r"the scene at the end of FadeOut at test_updater_emit\.py:\d+ and coming back at the start of FadeIn at "
           r"test_updater_emit\.py:\d+: Manim calls the updater move while <Dot key='d'> is on, not while it is off, "
           r"and again from the return with the state it had when it left\. This build does not carry an updater "
-          r"across a return\. Put AddUpdater\(<Dot key='d'>, move\) after the child of the scene's root Sequential "
-          r"that brings <Dot key='d'> back on, in place of <Dot key='d'>\.add_updater\(move\) at "
-          r"test_updater_emit\.py:\d+\.$")
+          r"across a return\. Put AddUpdater\(<Dot key='d'>, move\) after FadeIn at test_updater_emit\.py:\d+, the "
+          r"child of the scene's root Sequential that brings <Dot key='d'> back on for the last time, in place of "
+          r"<Dot key='d'>\.add_updater\(move\) at test_updater_emit\.py:\d+\.$")
 
 
 def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending, placed):
@@ -668,6 +668,23 @@ def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending,
     d = dot("d")
     scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), AddUpdater(d, f), Wait(0.5))).to_wire()
     assert placed == [(3, Fraction(7, 2))]
+
+
+def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):
+    d, f = dot("d"), mover()
+    d.add_updater(f)
+
+    def plays(d, *after):
+        return Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d),
+                          *after, Wait(0.5))
+
+    with pytest.raises(UpdaterRefused, match=RETURN) as e:
+        scene(d, timeline=plays(d)).to_wire()
+    last = plays(d).items[7]
+    assert f"after FadeIn at test_updater_emit.py:{last.site[1]}," in str(e.value)
+    d = dot("d")
+    scene(d, timeline=plays(d, AddUpdater(d, f))).to_wire()
+    assert placed == [(6, Fraction(13, 2))]
 
 
 STOPPED_FIRST = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, starts in Manim when "
