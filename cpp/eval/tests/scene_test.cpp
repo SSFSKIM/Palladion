@@ -2824,6 +2824,66 @@ TEST(StepClip, ARotationTakesTheShorterArcAtEveryShutterStep) {
     }
 }
 
+TEST(StepBake, FramesAreSamples) {
+  // At every local = j * F, j = 0..N, the stepped read is the bytes of sample j, and so is
+  // the end value (end_value_of) at the clip's length: never a mix at u = 0 or 1, on
+  // samples where such a mix differs (1e16 then 1: 1e16 + (1 - 1e16) * 1 is 0; Rotation
+  // samples off unit length that change sign, where a slerp normalizes and may negate).
+  // Through evaluation a Rotation is the sample at unit length.
+  struct Case {
+    P property;
+    std::uint32_t dims;
+    std::vector<double> v;
+  };
+  const std::vector<Case> cases = {
+      {P::Opacity, 1, {0.5, 1e16, 1, -3e-300, 1e16, 1}},
+      {P::Value, 2, {1e16, -1e16, 1, 1, 1e16, 0.1, 0.7, 0.1, 0.1, 0.7, 1, 1e16}},
+      {P::Rotation, 4, {0, 0, 2, 2, 0, 0, -0.3, -0.5, 0, 0, 3, 0.1, 0, 0, -1e-3, -7, 0, 0, 0.5, 0.5, 0, 0, -2, -2}},
+  };
+  for (const Case& c : cases) {
+    Package s;
+    const std::int64_t N = std::int64_t(c.v.size() / c.dims) - 1;
+    const auto iv = s.frames(N);
+    s.t().root = s.seq({iv, s.frames(2)});
+    std::uint32_t n;
+    if (c.property == P::Value) {
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      n = s.add(std::move(k), 0, "Tracker");
+    } else {
+      n = s.path(0, unit_square());
+    }
+    std::vector<std::uint32_t> prev;
+    for (std::uint32_t j = 0; j < c.dims; ++j) prev.push_back(s.b.param(1 + j).id);
+    s.step(n, c.property, iv, prev);
+    auto b = build(s, [&](ir::PackageBuild& pb) { add_bakes(pb, {{0, 0, s.frame, c.dims, c.v, {}}}); });
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const SceneEvaluator::Impl& impl = impl_of(*e);
+    const TrackEval& tr = impl.tracks[0];
+    const ClipEval& ce = tr.clips[0];
+    std::vector<double> out(c.dims);
+    for (std::int64_t j = 0; j <= N; ++j) {
+      sample_step(*ce.baked, c.property, j * s.frame, out);
+      std::array<double, 4> want{};
+      for (std::uint32_t k = 0; k < c.dims; ++k) {
+        want[k] = c.v[std::size_t(j * c.dims + k)];
+        EXPECT_EQ(bits_of(out[k]), bits_of(want[k])) << int(c.property) << " sample " << j << " component " << k;
+      }
+      if (c.property == P::Rotation) want = unit_quaternion(want);  // evaluation keeps a rotation at unit length
+      const EvaluatedScene sc = e->evaluate(j * s.frame);
+      for (std::uint32_t k = 0; k < c.dims; ++k)
+        EXPECT_EQ(bits_of(prop(sc, n, c.property, int(k))), bits_of(want[k]))
+            << int(c.property) << " evaluated at frame " << j << " component " << k;
+    }
+    Vec4 end{};
+    end_value_of(tr, ce, Vec4{}, {}, {}, end);
+    for (std::uint32_t k = 0; k < c.dims; ++k)
+      EXPECT_EQ(bits_of(end[k]), bits_of(c.v[std::size_t(N * c.dims + k)])) << int(c.property) << " end " << k;
+  }
+}
+
 TEST(StepClip, TheLoaderChecksABakeByItsClipsKind) {
   // D3 and refusal 9: a StepClip's bake has no derivatives, a Spring's has one per value;
   // a StepClip's is one sample per frame, of the property's components, N + 1 of them.
