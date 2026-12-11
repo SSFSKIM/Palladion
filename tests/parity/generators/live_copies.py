@@ -25,7 +25,11 @@ before a wait), else `other:<function>`. The role is, for a call an animation le
 copies (its `update_mobjects`, read off the stack), the attribute of that leaf that holds the
 object, with the index path inside it where it is a family member (`starting_mobject`,
 `target_copy`, `outline`, `starting_mobject[0]`); for any other call, `self` when the object
-is `sq` and `scene:<class>` otherwise.
+is `sq` and `scene:<class>` otherwise. The object an animation's role names is usually a
+hidden copy, but not always: `TransformFromCopy(sq, ...)` holds `sq` itself as its
+`target_mobject` (the release passes its arguments swapped to `Transform`), so in those rows a
+`target_mobject` call runs the square's own updaters a second time each frame, beside the
+scene's `self` call.
 
 The golden is `goldens/live_copies.json`: `_golden.write`'s document, whose `cases` are the
 rows' records (V5's JSONL lines, one per case). Each record holds `row`, `release`, `fps`,
