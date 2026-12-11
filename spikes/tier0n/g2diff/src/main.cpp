@@ -138,6 +138,9 @@ struct Frame {
   uint64_t bs_prod = 0, bs_oracle = 0;  // pixels whose b_s differs from production's, from the oracle's (bits)
 };
 
+// The snap grid of the real model this build links (g2/src/model.h): 2^-kModelGrid px.
+const int kModelGrid = std::countr_zero(uint64_t(g2::kGrid));
+
 struct RunOpts {
   int grid = 8;
   bool oracle = true;  // the FXP oracle at the same grid (FxpBuilder takes F <= 10)
@@ -177,7 +180,7 @@ void run_frame(const pdl::File& f, uint32_t frame, float scale, t0::ThreadPool& 
     jd::composite(ov, bgf, fr.rx);
     fr.bx = std::move(ov.alpha_at);
   }
-  if (ro.grid == 8) {
+  if (ro.grid == kModelGrid) {  // the real model's own grid: the diagnostic must equal it
     g2::Model m(pool);
     m.render(fr.dl, bgf, fr.g, nullptr);
   }
@@ -190,7 +193,7 @@ void run_frame(const pdl::File& f, uint32_t frame, float scale, t0::ThreadPool& 
   fr.g2_mismatch = fr.bs_model_mismatch = fr.bs_prod = fr.bs_oracle = 0;
   const size_t n = size_t(fr.d.width) * size_t(fr.d.height);
   for (size_t p = 0; p < n; ++p) {
-    if (ro.grid == 8) {
+    if (ro.grid == kModelGrid) {
       fr.g2_mismatch += std::memcmp(&fr.d.g2[4 * p], &fr.g.rgba8[4 * p], 4) != 0;
       fr.bs_model_mismatch += std::memcmp(&fr.d.bs[4 * p], &fr.g.bs[4 * p], 16) != 0;
     }
