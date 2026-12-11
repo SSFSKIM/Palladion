@@ -1,5 +1,6 @@
 #include "lanes.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #if defined(__x86_64__)
@@ -134,6 +135,51 @@ uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
   }
   return M;
 }
+// The same integers with fewer instructions: an edge's lane range masks only its first and last vectors (those
+// between lie wholly inside it); G_k by one multiply and one multiply-subtract (exact: |G_k| < 2^31); the 64-bit mask
+// by narrowing the 16 lane tests to 64 bytes and three pairwise adds of their bit weights, in place of a horizontal
+// add per vector.
+uint64_t mask_neon2(const int32_t* acc, const LaneEdge* e, int n, int rule) {
+  int32x4_t w[16];
+  for (int i = 0; i < 16; ++i) w[i] = vld1q_s32(acc + 4 * i);
+  for (int j = 0; j < n; ++j) {
+    const LaneEdge& x = e[j];  // 0 <= ka <= kb <= 63 (the caller drops empty ranges)
+    const int i0 = x.ka >> 2, i1 = x.kb >> 2;
+    const int32x4_t dir = vdupq_n_s32(x.dir);
+    uint32x4_t mlo = vcgeq_s32(lane4(i0), vdupq_n_s32(x.ka));
+    const uint32x4_t mhi = vcleq_s32(lane4(i1), vdupq_n_s32(x.kb));
+    if (i0 == i1) mlo = vandq_u32(mlo, mhi);
+    if (x.all) {
+      w[i0] = vaddq_s32(w[i0], vandq_s32(vreinterpretq_s32_u32(mlo), dir));
+      if (i1 > i0) {
+        for (int i = i0 + 1; i < i1; ++i) w[i] = vaddq_s32(w[i], dir);
+        w[i1] = vaddq_s32(w[i1], vandq_s32(vreinterpretq_s32_u32(mhi), dir));
+      }
+    } else {
+      const int32x4_t dy = vdupq_n_s32(x.dy), dx = vdupq_n_s32(x.dx), nF = vdupq_n_s32(x.nF);
+      for (int i = i0; i <= i1; ++i) {
+        const int32x4_t G = vmlsq_s32(vmulq_s32(vld1q_s32(g_sx + 4 * i), dy), vld1q_s32(g_sy + 4 * i), dx);
+        uint32x4_t m = vcgtq_s32(G, nF);
+        if (i == i0) m = vandq_u32(m, mlo);
+        else if (i == i1) m = vandq_u32(m, mhi);
+        w[i] = vaddq_s32(w[i], vandq_s32(vreinterpretq_s32_u32(m), dir));
+      }
+    }
+  }
+  const int32x4_t one = vdupq_n_s32(1);
+  uint8x16_t b[4];
+  for (int q = 0; q < 4; ++q) {
+    uint32x4_t nz[4];
+    for (int k = 0; k < 4; ++k) nz[k] = rule ? vtstq_s32(w[4 * q + k], one) : vtstq_s32(w[4 * q + k], w[4 * q + k]);
+    const uint16x8_t h0 = vmovn_high_u32(vmovn_u32(nz[0]), nz[1]), h1 = vmovn_high_u32(vmovn_u32(nz[2]), nz[3]);
+    b[q] = vmovn_high_u16(vmovn_u16(h0), h1);  // lanes 16q .. 16q + 15, 0xff where covered
+  }
+  const uint8x16_t bitw = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+  for (int q = 0; q < 4; ++q) b[q] = vandq_u8(b[q], bitw);
+  uint8x16_t s = vpaddq_u8(vpaddq_u8(b[0], b[1]), vpaddq_u8(b[2], b[3]));  // byte 4q + r: lanes 16q + 4r .. + 3
+  s = vpaddq_u8(s, s);                                                        // byte j: lanes 8j .. 8j + 7
+  return vgetq_lane_u64(vreinterpretq_u64_u8(s), 0);
+}
 #endif
 }  // namespace
 
@@ -145,8 +191,12 @@ const Lanes& lanes(const int32_t* sx, const int32_t* sy) {
   static const Lanes avx2{add_range_avx2, mask_avx2};
   if (__builtin_cpu_supports("avx2")) return avx2;
 #elif defined(__aarch64__)
-  static const Lanes neon{add_range_neon, mask_neon};
-  return neon;
+  // CPUX_LANES=neon1: the first NEON kernel (comparison); plain: the scalar loops
+  static const Lanes neon{add_range_neon, mask_neon}, neon2{add_range_neon, mask_neon2};
+  static const char* which = std::getenv("CPUX_LANES");
+  if (which && std::strcmp(which, "plain") == 0) return plain;
+  if (which && std::strcmp(which, "neon1") == 0) return neon;
+  return neon2;
 #endif
   return plain;
 }
