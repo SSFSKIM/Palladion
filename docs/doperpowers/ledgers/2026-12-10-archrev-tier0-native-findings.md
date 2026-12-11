@@ -1123,9 +1123,11 @@ Per pixel, G2 walks fewer entries than `cs8b` walks commands on W-illus-flat (7.
 8.3 at 4K). The cost is per entry, not in the walk. S-60k is the exception: a 16 x 16 tile collects many small shapes,
 13.6 entries a pixel against 3.3.
 
-A byte-preserving restructure is under way and needs no function change:
+A byte-preserving restructure, the split composite, followed with no function change:
 - a simple kernel with no fragment code;
 - a complex kernel that compacts each tile's complex pixels onto consecutive lanes.
+
+Its Metal rows are below.
 
 **The split composite on Metal** [untimed, indicative; mini, 2^-10 kernels at 72b2f51fc, gate hold 20:22-20:24Z, load
 rising from 3.7 to 11.8]. It is byte-identical: kept records equal the model's on every tile, and split, tg and plain
@@ -1278,7 +1280,7 @@ the plan will pin it, so most frames pay nothing.
 
 1080p / 4K, split against tg: W-illus-flat 0.59 / 1.20 against 0.67 / 1.77, W-illus-flat-paint 0.82 / 1.94 against
 1.13 / 3.01, S-60k 0.80 / 1.62 against 1.09 / 2.48, W-math 0.064 / 0.35 against 0.093 / 0.42. It was built for Metal
-(section 15.4), where it is not yet run.
+(section 15.4), where it gains more.
 
 **Reuse by reference** [untimed, indicative; L4, 08f1bfe25, no other GPU process, load 3-5]. A frame N reuses tiles
 from a pinned reference R, compared by key at the same position, with paints from N's draws at the same rank. Every N
@@ -1537,22 +1539,25 @@ So G2 can carry the compositor without giving up a property. The work is:
     the pass;
   - empty tiles: skipping them by a tile list saves 19% / 34% of W-math's fine pass (0.124 to 0.100, 0.306 to 0.201
     ms) and nothing on W-illus-flat or S-60k.
-- **On Metal**, the composite is compute-bound. Fragment code runs on whole subgroups for a few complex lanes
-  (restructure under way), and every phase is 10-20x the L4's.
+- **On Metal**, G2's full frame runs every phase 10-20x its L4 time, so on the Mac the GPU only composites (the
+  split composite, at `cs8b`'s cost on illustration). The Mac's frame is then bound by the CPU executor; on S-60k
+  its 64-sample masks cost more on NEON's 4 lanes than on AVX2's 8.
 
 **Limits named.**
 - **Entries per tile.** A 16 x 16 tile reached by more than 512 draws fails the frame with an error; there is no
   fallback. The workloads peak at 103 (W-illus-flat 1080p).
-- **The float boundary.** It rests on an argument (section 14) plus the directed test and fuzz arm the ruling
-  requires.
+- **The float boundary.** It rests on an argument (section 14), plus the directed test and the fuzz arm, which pass
+  on every executor.
 - **The key.** It is exact only for per-position comparison, which is the design's.
 - **The 3D form and the compositor** are designed, not built.
 - **Round one's limits** still apply to the CPU path (section 9).
 
 **Provisional, and why.**
-- Untimed, from shared hosts: G2 after mul32, every reuse and composite-only figure, and every round-two Metal figure.
-- The mixed row: untimed first rows; its ceiling and longer passes are being measured.
-- The CPU executor's palladion-cpu rows: they ran under foreign load. Its mini retake waits for a timed slot.
-- The function's distance from production: measured on the model, which the GPU equals. The whole-frame comparison
-  with the exact image covers eight frames, not every frame judged.
-- The float boundary: argued, with the tests the ruling requires being built.
+- Timed: G2 at 2^-10 and the mixed rows on the L4 (21:05Z), and the CPU executor on the mini (20:18Z) and on the
+  L4's CPU (W-math). Untimed, from shared hosts: the development figures quoted beside them and every round-two
+  Metal figure, the Mac's whole-render rows included.
+- The CPU executor's palladion-cpu rows ran under foreign load.
+- The executor's S-60k cost on ARM is being worked: the gap is in geometry, emit, lists and the NEON masks.
+- The function's distance from production is measured on the model, which every executor equals. The whole-frame
+  comparison with the exact image covers nine frames, not every frame judged.
+- The 3D form and the compositor are designed, not built.
