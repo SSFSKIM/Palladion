@@ -38,6 +38,11 @@ What the numbers say, in order of weight:
   production's own packing and a copy runs the same frame in 11.6 ms); cause not traced, the 34 MB a frame through
   `writeBuffer` is the suspect. (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
   than at width 8 on W-illus-flat and S-60k; H1's port of the same function is not.
+- **Where the winners change Tier 0's output.** Vulkan: nowhere (strips byte-identical, production's resolve). Metal:
+  the one-pass resolve's colour differs from the CPU mirror by at most one code on 0.012% of pixels (simple tiles'
+  float colour, within FD15), `b_s` identical. If strips move to the GPU on Metal, the fixed-point edge rule changes
+  2e-4 to 2.5e-2 of pixels (worst 18 codes, within FD15) and Metal then differs from Vulkan unless Vulkan adopts it
+  too. The anchor form changes output only where today's float32 form is wrong (deep zoom, section 4).
 
 Provisional, and why: every Metal figure (one machine, loaded); G1's whole frame and the Metal frame, each composed
 from separately measured parts; the wide-tile cache (designed, not built); S1's compositor figures (S1's
