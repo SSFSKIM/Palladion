@@ -9,12 +9,23 @@ sections="${*:-cpu g1 h1 s1}"
 root=/Users/new/Developer/GitHub/Palladion/.claude/worktrees
 stamp=$(date -u +%Y%m%dT%H%MZ)
 res=~/.local/share/tier0n/results; mkdir -p "$res"
+gpu_check() {  # before a section: wait (up to 10 min) until no process holds the GPU; after: record who does
+  local i
+  for i in $(seq 40); do
+    apps=$(ssh palladion-l4 'nvidia-smi --query-compute-apps=pid,name --format=csv,noheader; echo "load $(cut -d" " -f1-3 /proc/loadavg)"')
+    echo "$apps" | sed "s/^/== gpu $1 $(date -u +%H:%M:%SZ): /"
+    [[ "$1" == after ]] && return 0
+    echo "$apps" | grep -qv '^load' || return 0
+    sleep 15
+  done
+}
 run() {  # name, worktree, command line
+  gpu_check before
   echo "== $1 start $(date -u +%H:%M:%SZ)"
-  ssh palladion-l4 'nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader' | sed 's/^/== gpu apps before: /' || true
   (cd "$root/$2" && tools/on l4 --no-sync "$3") || echo "== $1 FAILED ($?)"
   scp -q "palladion-l4:c1/$2/tier0n-$1-l4-$stamp.jsonl" "$res/" || echo "== $1 no output"
   echo "== $1 end $(date -u +%H:%M:%SZ)"
+  gpu_check after
 }
 for s in $sections; do
   case $s in
