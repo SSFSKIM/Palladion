@@ -1111,7 +1111,10 @@ bool Preparer::tracks() {
           break;
         }
         case S::ClipContent::StepClip: {  // C3 AD13: its value is its samples, one per frame
-          ce.holds = info->discrete;  // held within a frame; a continuous one moves between samples
+          // A discrete one changes only at a frame's start, so it holds from a frame's first
+          // shutter step to its last because step_times starts the steps at the frame's start;
+          // a continuous one moves between its samples.
+          ce.holds = info->discrete;
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});

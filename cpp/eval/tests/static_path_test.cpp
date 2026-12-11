@@ -854,5 +854,40 @@ TEST(StaticPath, ADiscreteStepClipHoldsWithinAFrameAndAContinuousOneMoves) {
   }
 }
 
+TEST(StaticPath, DiscreteStepClips) {
+  // C1's addition (C3 AD13, D2): a Visible and a Choice step clip that change at every frame,
+  // baked by the step stage. The static path holds a discrete step clip from a frame's first
+  // shutter step to its last (ClipEval::holds), which is right because the steps start at the
+  // frame's start: at 2 and 8 shutter steps (same_as_reference's 1, 2 and 8) it draws what the
+  // reference path draws on every frame, byte for byte.
+  Package s;
+  Spans span{s, {}};
+  HandEquation h = three_items(s, false);
+  const auto slot = choice_slot(s, h, s.b.constant(0));
+  const auto blink = s.path(0, unit_square());
+  s.base(blink, P::FillOpacity, constant({1}));
+  const std::uint32_t iv = span(1, 12);
+  const E prev = s.b.param(1);
+  s.step(blink, P::Visible, iv, {(1.0 - prev).id});                                                  // track 0
+  s.step(slot, P::Choice, iv, {select(lt(prev, s.b.constant(1.5)), prev + 1.0, s.b.constant(0)).id});  // track 1
+  const auto slide = s.path(0, unit_square());  // moves within frames: the set takes both paths
+  s.base(slide, P::FillOpacity, constant({1}));
+  s.tween(slide, P::Translation, span(4, 6), constant({0, 0, 0}), constant({1, 0, 0}));
+  span.finish(16);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  same_as_reference("discrete-step-clips", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_TRUE(impl.tracks[0].clips[0].holds);
+  EXPECT_TRUE(impl.tracks[1].clips[0].holds);
+  for (std::int64_t f = 1; f < 13; ++f) {  // each changes at every frame of the clips
+    const EvaluatedScene a = e->evaluate(e->grid().frame_start(f)), b = e->evaluate(e->grid().frame_start(f + 1));
+    EXPECT_NE(a.nodes[blink][P::Visible][0], b.nodes[blink][P::Visible][0]) << f;
+    EXPECT_NE(a.nodes[slot][P::Choice][0], b.nodes[slot][P::Choice][0]) << f;
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

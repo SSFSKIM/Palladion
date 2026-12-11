@@ -105,11 +105,15 @@ struct ClipEval {
   bool starts_current = false;   // it starts from the current value (has a start)
   std::int32_t pred = -1;        // the clip that start is the end of, or -1 for the base
   std::shared_ptr<ClipMemo> memo;
-  /// Its value holds while it runs (K1.e): a ProgressClip that reads neither time,
-  /// its progress nor its elapsed time (progress_clip_varies); a StepClip of a discrete
-  /// property, which holds each sample within its frame (C3 AD13, D2). Every other running
-  /// clip varies: a Tween, an ExprClip, a Spring's bake, a warp, a StepClip of any other
-  /// property (mixed as a tween between its samples).
+  /// Its value does not change after a frame's first shutter step, up to the frame's last,
+  /// wherever the frame lies in the clip: what the static path (K1.e, static_path.cpp)
+  /// asks of a running clip, and no more. A ProgressClip that reads neither time, its
+  /// progress nor its elapsed time (progress_clip_varies): it is constant. A StepClip of a
+  /// discrete property (C3 AD13): it changes at every frame's start and nowhere else, and so
+  /// holds only because shutter steps start at the frame's start (step_times; the preparer
+  /// says so where it sets this). Every other running clip varies: a Tween, an ExprClip, a
+  /// Spring's bake, a warp, a StepClip of any other property (mixed as a tween between its
+  /// samples).
   bool holds = false;
 };
 
