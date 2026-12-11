@@ -1,7 +1,7 @@
 // G2's geometry passes (model.cpp, steps 1-3, and the tile lists): P0 draws, P1 prep, P2 count, P3 rows, P4 scan,
 // P5 place.
 //   P0 (a thread per draw): its tiles (the path's local bounds through the transform, grown by the margin), its
-//      verbs, path tiles and tile rows; its entry hash.
+//      verbs, path tiles and tile rows.
 //   P1 (one group): those counts scanned to bases; the counters reset; the indirect arguments.
 //   P2 (a thread per verb): production's flatten of the verb (G1's per-verb form of curve::flatten), FXP's grid (cut
 //      and snap), and per snapped segment: a count in every path tile whose closed box it meets, and a backdrop
@@ -63,7 +63,7 @@ void set_args(uint set, uint n) {
 }
 
 // P0 (a thread per draw): its tiles (the path's local bounds through the transform, grown by the margin); its
-// verbs, path tiles and tile rows (DRAWX words 4-6, P1 turns them into bases); its entry hash
+// verbs, path tiles and tile rows (DRAWX words 4-6, P1 turns them into bases)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void g2_draws(uint3 tid : SV_DispatchThreadID) {
@@ -103,16 +103,6 @@ void g2_draws(uint3 tid : SV_DispatchThreadID) {
   gWork[xb + 5u] = bw * bh;
   gWork[xb + 6u] = bh;
   gWork[xb + 7u] = 0u;
-  // the entry hash: 4 independent 32-bit lanes over the draw's index and record (path, transform, colour, rule)
-  uint4 h = uint4(hash_lane(0u, d), hash_lane(1u, d), hash_lane(2u, d), hash_lane(3u, d));
-  for (uint w = 0u; w < 12u; ++w) {
-    const uint v = gDraws[db + w];
-    h = uint4(hash_step(h.x, v), hash_step(h.y, v), hash_step(h.z, v), hash_step(h.w, v));
-  }
-  gWork[xb + 8u] = hash_final(h.x);
-  gWork[xb + 9u] = hash_final(h.y);
-  gWork[xb + 10u] = hash_final(h.z);
-  gWork[xb + 11u] = hash_final(h.w);
 }
 
 // P1 (one group): the counters reset; the draws' counts scanned to bases, 4096 draws a step (each thread 4
@@ -221,12 +211,12 @@ struct Bin {
     const int64_t ymin = e.yt, ymax = e.yt + e.dy;
     const int TY = cI(C_TY), TX = cI(C_TX);
     const int rlast = ty0 + bh - 1, clast = tx0 + bw - 1;
-    int r0 = int(max(fdiv(ymin, kTG), int64_t(ty0))), r1 = int(min(fdiv(ymax, kTG), int64_t(rlast)));
+    int r0 = int(max(ymin >> 12, int64_t(ty0))), r1 = int(min(ymax >> 12, int64_t(rlast)));  // floor(y / 4096)
     for (int r = r0; r <= r1 && r < TY; ++r) {
       int64_t lo, hi, den;
       if (!x_in_band(e, int64_t(r) * kTG, int64_t(r + 1) * kTG, lo, hi, den)) continue;
-      int c0 = int(max(fdiv(lo, den * kTG), int64_t(tx0)));
-      int c1 = int(min(fdiv(hi, den * kTG), int64_t(clast)));
+      int c0 = int(max(floor_tiles(lo, den), int64_t(tx0)));
+      int c1 = int(min(floor_tiles(hi, den), int64_t(clast)));
       for (int c = c0; c <= c1 && c < TX; ++c) {
         if (mode == kModeCount) {
           InterlockedAdd(gWork[pt_word(r, c, 0u)], 1u);
@@ -247,12 +237,12 @@ struct Bin {
       }
     }
     if (mode != kModeCount || e.dy <= 0) return;
-    int q0 = int(max(fdiv(ymin + kTG - 1, kTG), int64_t(ty0)));
-    int q1 = int(min(fdiv(ymax - 1, kTG), int64_t(rlast)));
+    int q0 = int(max((ymin + kTG - 1) >> 12, int64_t(ty0)));
+    int q1 = int(min((ymax - 1) >> 12, int64_t(rlast)));
     for (int r = q0; r <= q1 && r < TY; ++r) {
       int64_t top = int64_t(r) * kTG;
-      int64_t Q = e.xt * e.dy + (top - e.yt) * e.dx;
-      int64_t t = fdiv(Q, e.dy * kTG) + 1;
+      int64_t Q = mul32(e.xt, e.dy) + mul32(top - e.yt, e.dx);
+      int64_t t = floor_tiles(Q, e.dy) + 1;
       if (t < int64_t(tx0)) t = int64_t(tx0);
       if (t > int64_t(clast)) continue;
       InterlockedAdd(gWork[pt_word(r, int(t), 1u)], uint(e.dir));

@@ -20,6 +20,13 @@ namespace tier0n::g2 {
 namespace {
 
 namespace curve = palladion::curve;
+
+uint64_t mix64(uint64_t x) {  // splitmix64's finaliser (the candidate reuse keys)
+  x += 0x9E3779B97F4A7C15ull;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+  return x ^ (x >> 31);
+}
 namespace judge = tier0n::judge;
 
 int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
@@ -423,8 +430,31 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
 
   // ---- 4: per tile, per pixel
   out.width = W, out.height = H;
+  // the candidate reuse keys' inputs: each visible draw's index among the visible ones and its record's mix
+  std::vector<uint32_t> vis_index(ND, 0);
+  std::vector<uint64_t> rec_mix(ND, 0);
+  if (keys_) {
+    uint32_t v = 0;
+    for (size_t d = 0; d < ND; ++d) {
+      vis_index[d] = v;
+      if (!work[d].visible) continue;
+      ++v;
+      const t0::Draw& dr = dl.draws[d];
+      uint64_t h = mix64(uint64_t(reinterpret_cast<uintptr_t>(dr.path)));
+      const curve::Affine& t = dr.transform;
+      for (float m : {t.a, t.b, t.c, t.d, t.e, t.f}) h = mix64(h ^ std::bit_cast<uint32_t>(m));
+      for (int k = 0; k < 4; ++k) h = mix64(h ^ std::bit_cast<uint32_t>(work[d].paint.color[size_t(k)]));
+      rec_mix[d] = mix64(h ^ uint64_t(work[d].paint.rule) ^ (uint64_t(work[d].paint.opaque) << 1));
+    }
+    out.key_all.assign(size_t(TX) * size_t(TY), 0);
+    out.key_cut.assign(size_t(TX) * size_t(TY), 0);
+    out.key_local.assign(size_t(TX) * size_t(TY), 0);
+    out.tile_entries.assign(size_t(TX) * size_t(TY), 0);
+  }
   out.rgba8.assign(size_t(W) * size_t(H) * 4, 0);
   out.bs.assign(size_t(W) * size_t(H) * 4, 0.f);
+  std::vector<std::vector<uint32_t>> recs(keep_ ? size_t(TX) * size_t(TY) : 0);
+  if (keep_) out.ckey.assign(size_t(TX) * size_t(TY), 0);
   std::vector<Stats> tstats(size_t(pool_.size()));
   pool_.parallel_for(TX * TY, [&](int ti, int thread) {
     Stats& ts = tstats[size_t(thread)];
@@ -471,6 +501,51 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       ed.K = K;
       ts.max_cnt = std::max<uint64_t>(ts.max_cnt, ed.edges.size());
     }
+    if (keys_) {
+      uint64_t ka = 0, kc = 0, kl = 0;
+      for (size_t i = 0; i < all.size(); ++i) {
+        const uint64_t e = mix64(rec_mix[all[i].draw] ^ (uint64_t(vis_index[all[i].draw]) << 32));
+        ka += e;
+        if (i < cut) continue;
+        kc += e;
+        const Paint& p = work[all[i].draw].paint;
+        uint64_t h = mix64(uint64_t(i - cut) + 0x9E3779B97F4A7C15ull);
+        for (int k = 0; k < 4; ++k) h = mix64(h ^ p.fixed[size_t(k)] ^ (uint64_t(std::bit_cast<uint32_t>(p.color[size_t(k)])) << 32));
+        h = mix64(h ^ uint64_t(p.rule) ^ (uint64_t(p.opaque) << 1) ^ (uint64_t(all[i].edged) << 2));
+        if (all[i].edged) {
+          uint64_t sh = 0;
+          for (const Edge& g : eds[i].edges)
+            sh += mix64(mix64(uint64_t(g.sx) ^ (uint64_t(g.sy) << 32)) ^ (uint64_t(g.ex) * 0x9E3779B1u) ^ (uint64_t(g.ey) << 29));
+          h = mix64(h ^ uint64_t(eds[i].K)) + sh;
+        }
+        kl += mix64(h);
+      }
+      out.key_all[size_t(ti)] = ka;
+      out.key_cut[size_t(ti)] = kc;
+      out.key_local[size_t(ti)] = kl;
+      out.tile_entries[size_t(ti)] = uint32_t(all.size());
+    }
+    if (keep_) {  // the coverage key: the tile key less paint (an opaque flip that moves the cut changes the entries)
+      uint64_t kk = 0;
+      for (size_t i = cut; i < all.size(); ++i) {
+        uint64_t h = mix64(uint64_t(i - cut) + 0x9E3779B97F4A7C15ull);
+        h = mix64(h ^ uint64_t(work[all[i].draw].paint.rule) ^ (uint64_t(all[i].edged) << 2));
+        if (all[i].edged) {
+          uint64_t sh = 0;
+          for (const Edge& g : eds[i].edges)
+            sh += mix64(mix64(uint64_t(g.sx) ^ (uint64_t(g.sy) << 32)) ^ (uint64_t(g.ex) * 0x9E3779B1u) ^ (uint64_t(g.ey) << 29));
+          h = mix64(h ^ uint64_t(eds[i].K)) + sh;
+        }
+        kk += mix64(h);
+      }
+      out.ckey[size_t(ti)] = kk;
+    }
+    // what the record keeps per (entry from the cut, pixel): 0 none, 1 full (no segment meets it), 2 met in a simple
+    // pixel (val: cov | bits << 17), 3 met in a complex pixel (val: the mask)
+    const size_t kn = keep_ ? all.size() - cut : 0;
+    std::vector<uint8_t> kst(kn * 256, 0);
+    std::vector<uint64_t> kval(kn * 256, 0);
+    uint64_t kcx[4] = {0, 0, 0, 0};
     // the corner corrections: an edge's contour start or end left of the tile, strictly inside the band, steps the
     // winding along the tile's left side for the rows at or below it (start -1, end +1)
     auto corr = [&](const Edge& e, int64_t Y) {
@@ -514,6 +589,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
         }
         const bool complex = touching >= 2;
         if (complex) ++ts.complex_px;
+        if (complex) kcx[(ly * 16 + lx) >> 6] |= 1ull << ((ly * 16 + lx) & 63);
         C4 sc{0, 0, 0, 0};
         Frags fr;
         if (complex) fr.reset();
@@ -660,6 +736,12 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
           if (px == dbg_x_ && py == dbg_y_)
             std::fprintf(stderr, "model px (%d,%d) s=%zu draw=%u kind=%d complex=%d cov=%u bits=%u A=%lld\n", px, py, i,
                          en.draw, kind, int(complex), cov, bits, (long long)dbgA);
+          if (keep_ && en.edged) {
+            const size_t q = (i - cut) * 256 + size_t(ly * 16 + lx);
+            if (!touches[i]) kst[q] = cov ? 1 : 0;
+            else if (complex) kst[q] = 3, kval[q] = M;
+            else kst[q] = 2, kval[q] = uint64_t(cov) | (uint64_t(bits) << 17);
+          }
           // composite in paint order
           if (complex) {
             if (mask) fr.apply_mask(M, p.fixed, p.opaque);
@@ -681,7 +763,62 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
         float* b = &out.bs[(size_t(py) * size_t(W) + size_t(px)) * 4];
         for (int j = 0; j < 4; ++j) b[j] = 1.f - t[j];
       }
+    if (keep_ && kn > 0) {  // the record (chunk offsets relative to the record; made absolute when joined)
+      std::vector<uint32_t>& r = recs[size_t(ti)];
+      size_t ne = 0;
+      for (size_t j = 0; j < kn; ++j) ne += all[cut + j].edged ? 1 : 0;
+      const bool cxf = ne >= 2;
+      r.push_back(uint32_t(kn) | (cxf ? 1u << 16 : 0u));
+      if (cxf)
+        for (int k = 0; k < 4; ++k) r.push_back(uint32_t(kcx[k])), r.push_back(uint32_t(kcx[k] >> 32));
+      for (size_t j = 0; j < kn; ++j) {
+        const Entry& en = all[cut + j];
+        const bool os = !en.edged && work[en.draw].paint.opaque;
+        r.push_back(en.draw | (en.edged ? 1u << 31 : 0u) | (os ? 1u << 30 : 0u));
+      }
+      const size_t tab = r.size();
+      r.resize(tab + 8 * ne, 0);
+      for (size_t j = 0, e = 0; j < kn; ++j) {
+        if (!all[cut + j].edged) continue;
+        for (int c = 0; c < 8; ++c) {
+          uint32_t rw[2] = {0, 0};
+          for (int h = 0; h < 2; ++h)
+            for (int lx = 0; lx < 16; ++lx) {
+              const uint8_t k = kst[j * 256 + size_t((2 * c + h) * 16 + lx)];
+              if (k == 1) rw[h] |= 1u << lx;
+              if (k >= 2) rw[h] |= 1u << (16 + lx);
+            }
+          if ((rw[0] | rw[1]) == 0) continue;
+          r[tab + 8 * e + size_t(c)] = uint32_t(r.size());
+          r.push_back(rw[0]), r.push_back(rw[1]);
+          for (int p = 32 * c; p < 32 * c + 32; ++p) {
+            const uint8_t k = kst[j * 256 + size_t(p)];
+            const uint64_t v = kval[j * 256 + size_t(p)];
+            if (k == 2) r.push_back(uint32_t(v));
+            if (k == 3) r.push_back(uint32_t(v)), r.push_back(uint32_t(v >> 32));
+          }
+        }
+        ++e;
+      }
+    }
   });
+  if (keep_) {  // joined in tile order (the GPU's order is its allocator's; the content is the same)
+    out.kc.assign(1, 0);
+    out.kc_off.assign(size_t(TX) * size_t(TY), 0);
+    for (size_t t = 0; t < recs.size(); ++t) {
+      if (recs[t].empty()) continue;
+      const uint32_t base = uint32_t(out.kc.size());
+      out.kc_off[t] = base;
+      const uint32_t n = recs[t][0] & 0xFFFFu;
+      const size_t e0 = (recs[t][0] >> 16 & 1u) ? 9 : 1;
+      size_t ne = 0;
+      for (size_t j = 0; j < n; ++j) ne += recs[t][e0 + j] >> 31;
+      for (size_t k = e0 + n; k < e0 + n + 8 * ne; ++k)
+        if (recs[t][k]) recs[t][k] += base;
+      out.kc.insert(out.kc.end(), recs[t].begin(), recs[t].end());
+    }
+  }
+
   if (st) {
     for (const Stats& t : tstats) {
       s.entries += t.entries, s.culled += t.culled, s.tiles += t.tiles, s.empty_tiles += t.empty_tiles;
@@ -695,6 +832,93 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       s.many_cnt += t.many_cnt, s.max_cnt = std::max(s.max_cnt, t.max_cnt);
     }
     *st = s;
+  }
+}
+
+void Model::composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out) {
+  const int W = kept.width, H = kept.height, TX = (W + kTile - 1) / kTile, TY = (H + kTile - 1) / kTile;
+  if (kept.kc_off.size() != size_t(TX) * size_t(TY)) throw std::invalid_argument("g2: no kept coverage");
+  const t0::SamplePattern& pat = t0::standard_pattern();
+  int pos[4];
+  for (int j = 0; j < 4; ++j) pos[j] = pat.bits[size_t(j)];
+  out.width = W, out.height = H;
+  out.rgba8.assign(size_t(W) * size_t(H) * 4, 0);
+  out.bs.assign(size_t(W) * size_t(H) * 4, 0.f);
+  const std::vector<uint32_t>& kc = kept.kc;
+  for (int ti = 0; ti < TX * TY; ++ti) {
+    const int tx = ti % TX, ty = ti / TX;
+    const uint32_t r = kept.kc_off[size_t(ti)];
+    const uint32_t n = r ? kc[r] & 0xFFFFu : 0u;
+    const bool anyc = r && ((kc[r] >> 16) & 1u);
+    const uint32_t e0 = r + (anyc ? 9u : 1u);
+    // the entries' words and chunk tables, and each edged entry's read position in its current chunk
+    std::vector<uint32_t> ew(n), tab(n, 0), rd(n, 0);
+    std::vector<Paint> pt(n);
+    for (uint32_t j = 0, e = 0; j < n; ++j) {
+      ew[j] = kc[e0 + j];
+      if (ew[j] >> 31) tab[j] = e0 + n + 8 * e++;
+      const t0::Draw& d = dl.draws[ew[j] & 0x3FFFFFFFu];
+      for (int k = 0; k < 4; ++k) {
+        pt[j].color[size_t(k)] = d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)];
+        pt[j].fixed[size_t(k)] = t0::to_fixed(pt[j].color[size_t(k)]);
+      }
+      pt[j].opaque = d.color[3] == 1.f;
+      pt[j].rule = 0;
+    }
+    for (int ly = 0; ly < kTile; ++ly)
+      for (int lx = 0; lx < kTile; ++lx) {
+        const int px = tx * kTile + lx, py = ty * kTile + ly, q = ly * 16 + lx;
+        const bool complex = anyc && ((kc[r + 1 + uint32_t(q >> 5)] >> (q & 31)) & 1u);
+        C4 sc{0, 0, 0, 0};
+        Frags fr;
+        if (complex) fr.reset();
+        float t[4] = {1, 1, 1, 1};
+        for (uint32_t j = 0; j < n; ++j) {
+          const Paint& p = pt[j];
+          uint32_t cov = 65536;
+          uint64_t M = ~0ull;
+          bool mask = false;
+          unsigned bits = 15;
+          if (ew[j] >> 31) {
+            const uint32_t ch = kc[tab[j] + uint32_t(ly >> 1)];
+            if ((ly & 1) == 0 && lx == 0) rd[j] = ch + 2;
+            const uint32_t row = ch ? kc[ch + uint32_t(ly & 1)] : 0u;
+            if ((row >> (16 + lx)) & 1u) {
+              if (complex) {
+                M = uint64_t(kc[rd[j]]) | (uint64_t(kc[rd[j] + 1]) << 32);
+                rd[j] += 2;
+                mask = true;
+                cov = uint32_t(std::popcount(M)) * 1024u;
+                bits = 0;
+                for (int k = 0; k < 4; ++k) bits |= unsigned((M >> pos[k]) & 1) << k;
+              } else {
+                cov = kc[rd[j]] & 0x1FFFFu;
+                bits = kc[rd[j]] >> 17;
+                rd[j] += 1;
+              }
+            } else if (!((row >> lx) & 1u)) {
+              cov = 0, bits = 0, M = 0;
+            }
+          }
+          if (complex) {
+            if (mask) fr.apply_mask(M, p.fixed, p.opaque);
+            else if (cov) fr.apply_all(p.fixed, p.opaque);
+          } else if (cov) {
+            C4 cc = scale(p.fixed, cov);
+            sc = (p.opaque && cov >= 65536) ? cc : over(sc, cc);
+          }
+          const float a = p.color[3];
+          for (int k = 0; k < 4; ++k)
+            if ((bits >> k) & 1) t[k] = t[k] * (1.f - a);
+        }
+        if (px >= W || py >= H) continue;
+        C4 c = complex ? fr.mean() : sc;
+        const float k = 1.f - float(c[3]) * 0x1p-24f;
+        uint8_t* o = &out.rgba8[(size_t(py) * size_t(W) + size_t(px)) * 4];
+        for (int i = 0; i < 4; ++i) o[i] = judge::q(float(c[size_t(i)]) * 0x1p-24f + k * bg[size_t(i)]);
+        float* b = &out.bs[(size_t(py) * size_t(W) + size_t(px)) * 4];
+        for (int j = 0; j < 4; ++j) b[j] = 1.f - t[j];
+      }
   }
 }
 

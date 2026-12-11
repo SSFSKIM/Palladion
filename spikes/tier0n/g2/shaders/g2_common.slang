@@ -45,6 +45,22 @@ int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
   return (a % b != 0 && a < 0) ? q - 1 : q;
 }
 
+// A product of two grid quantities, exact: every operand the kernels multiply is a snapped coordinate (|v| < 2^24:
+// the grid allows frames up to 2^16 px at 2^8 a pixel), a difference of two, a pixel or tile corner, a count of
+// tiles, or a side of the band (< 2^25 in magnitude), so each fits int32 and the 32 x 32 -> 64 product is exact.
+// Backends without a native 64-bit multiply (Apple GPUs) do this in two 32-bit multiplies instead of four.
+int64_t mul32(int64_t a, int64_t b) { return int64_t(int(a)) * int64_t(int(b)); }
+
+// floor(num / (den * 4096)) for den > 0 (the tile column of a crossing): a float estimate corrected by exact
+// products, so no 64-bit division (|num| < 2^50, den < 2^25: the estimate is within 2 of the quotient, which lies
+// within 2^14 of the frame; far outside it the result is clamped, and the callers clamp to the frame's tiles anyway)
+int64_t floor_tiles(int64_t num, int64_t den) {
+  int q = int(clamp(floor(float(num) / (float(den) * 4096.0f)), -1048576.0f, 1048576.0f));
+  for (int i = 0; i < 8 && mul32(q, den) * 4096 > num; ++i) q -= 1;
+  for (int i = 0; i < 8 && mul32(q + 1, den) * 4096 <= num; ++i) q += 1;
+  return q;
+}
+
 // ---------------------------------------------------------------- the edge rule (FXP's; model.cpp Edge)
 struct Edge {
   int64_t xt, yt, dx, dy;
@@ -64,7 +80,7 @@ Edge edge_of(int4 s) {
   return e;
 }
 bool in_rows(Edge e, int64_t Y) { return e.yt <= Y && Y < e.yt + e.dy; }
-bool right_of(Edge e, int64_t X, int64_t Y) { return (X - e.xt) * e.dy - (Y - e.yt) * e.dx > 0; }
+bool right_of(Edge e, int64_t X, int64_t Y) { return mul32(X - e.xt, e.dy) - mul32(Y - e.yt, e.dx) > 0; }
 // x extent where the segment meets the closed band ylo <= y <= yhi, as numerators over den
 bool x_in_band(Edge e, int64_t ylo, int64_t yhi, out int64_t lo, out int64_t hi, out int64_t den) {
   lo = 0; hi = 0; den = 1;
@@ -75,14 +91,14 @@ bool x_in_band(Edge e, int64_t ylo, int64_t yhi, out int64_t lo, out int64_t hi,
   }
   int64_t a = max(ylo, e.yt), b = min(yhi, e.yt + e.dy);
   if (a > b) return false;
-  int64_t na = e.xt * e.dy + (a - e.yt) * e.dx, nb = e.xt * e.dy + (b - e.yt) * e.dx;
+  int64_t na = mul32(e.xt, e.dy) + mul32(a - e.yt, e.dx), nb = mul32(e.xt, e.dy) + mul32(b - e.yt, e.dx);
   lo = min(na, nb); hi = max(na, nb); den = e.dy;
   return true;
 }
 bool meets(Edge e, int64_t x0, int64_t x1, int64_t y0, int64_t y1) {
   int64_t lo, hi, den;
   if (!x_in_band(e, y0, y1, lo, hi, den)) return false;
-  return lo <= x1 * den && hi >= x0 * den;
+  return lo <= mul32(x1, den) && hi >= mul32(x0, den);
 }
 
 // the tile key's mixer (32-bit lanes; the inputs are not adversarial, notes/g2.md): murmur3's steps and finaliser

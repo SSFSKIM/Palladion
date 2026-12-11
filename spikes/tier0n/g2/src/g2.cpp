@@ -15,6 +15,7 @@
 tier0n::gpu::Module tier0n_mod_g2_geom();
 tier0n::gpu::Module tier0n_mod_g2_fine();
 tier0n::gpu::Module tier0n_mod_g2_fine_prof();
+tier0n::gpu::Module tier0n_mod_g2_fine_lite();
 
 namespace tier0n::g2 {
 
@@ -76,7 +77,7 @@ struct Gpu::Impl {
   std::vector<uint32_t> rec;
 
   Impl(gpu::Device& d, const std::vector<curve::Path>& ps, const GpuOptions& o) : dev(d), opt(o), path_list(&ps) {
-    gpu::Module geom = tier0n_mod_g2_geom(), fine = o.profile ? tier0n_mod_g2_fine_prof() : tier0n_mod_g2_fine();
+    gpu::Module geom = tier0n_mod_g2_geom(), fine = o.profile ? tier0n_mod_g2_fine_prof() : o.lite ? tier0n_mod_g2_fine_lite() : tier0n_mod_g2_fine();
     k_draws = dev.kernel(geom, "g2_draws");
     k_prep = dev.kernel(geom, "g2_prep");
     k_count = dev.kernel(geom, "g2_count");
@@ -255,7 +256,7 @@ struct Gpu::Impl {
     cw[C_TY] = uint32_t(TY);
     cw[C_ND] = nd;
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
-    cw[C_FLAGS] = opt.bs ? F_BS : 0u;
+    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u);
     cw[C_FZERO] = fbits(0.f);
     cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
@@ -434,7 +435,8 @@ std::string Gpu::error_text(uint32_t e) {
   if (e & E_CURVE) s += "curve too deep or too long; ";
   if (e & E_CLIP) s += "clip did not finish; ";
   if (e & E_ENTRIES) s += "a tile with more entries than the fine pass holds; ";
-  if (e & E_PIXEL) s += "a pixel more than 10922 segments of one draw meet; ";
+  if (e & E_LANES) s += "subgroup lanes are not consecutive threads; ";
+  if (e & E_BOUNDS) s += "a count or index beyond its region (a lost barrier?); ";
   return s;
 }
 

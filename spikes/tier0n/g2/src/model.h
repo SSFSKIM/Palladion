@@ -62,6 +62,26 @@ struct Output {
   int width = 0, height = 0;
   std::vector<uint8_t> rgba8;  // the final colour over the background, every pixel
   std::vector<float> bs;       // b_s: 1 - prod(1 - a) at the four 3D positions, in their order
+  // with Model::keys(true): per 16 x 16 tile, three candidate reuse keys (64-bit mixes; equal keys stand for equal
+  // inputs): "all" the kernels' key (every entry: its visible-draw index and its record); "cut" the same over the
+  // entries from the opaque cut; "local" the entries from the cut by rank in the tile, paint, and for an edged entry
+  // its K and the set of its in-list snapped segments (what the tile's pixels are a function of)
+  std::vector<uint64_t> key_all, key_cut, key_local;
+  std::vector<uint32_t> tile_entries;  // with keys(true): entries per tile (0: the kernels write the background at once)
+  // with Model::keep(true): the kept-coverage form (notes/g2.md "Kept coverage"). Per tile its coverage key (what the
+  // coverage of its entries from the cut is a function of: ranks, rules, backdrops, snapped segments; no paint) and
+  // the word offset of its record in `kc` (0: none, the tile has no entries; kc[0] is a pad word). A record:
+  //   word 0: n (entries from the cut) | 1 << 16 when two or more of them are edged (a pixel can be complex)
+  //   then, with that flag, 8 words: the complex pixels (bit 16 y + x of the tile)
+  //   then n words, per entry in paint order: its draw | 1 << 31 when edged | 1 << 30 when a solid with an opaque
+  //     paint (the cut holds while these stay so)
+  //   then per edged entry, in paint order, 8 words: the offsets in kc of its chunks (0: none), one per two pixel rows
+  //   a chunk: its two row words (pixels fully covered by the winding, no segment meeting them: bits 0-15; pixels
+  //     its segments meet: bits 16-31), then per met pixel in row-major order: in a complex pixel its 64-sample mask
+  //     (2 words, low first), in a simple one cov (2^-16, 17 bits) | its b_s bits << 17 (1 word)
+  //   (a chunk whose rows hold nothing is not written)
+  std::vector<uint64_t> ckey;
+  std::vector<uint32_t> kc_off, kc;
 };
 
 // The frame's opaque background in [0, 1] (pdl::background), sRGB-encoded.
@@ -74,10 +94,17 @@ class Model {
               float tolerance = 0.05f);
   // Prints the per-entry coverage of one pixel to stderr during render() (debugging a mismatch; -1: none).
   void debug_pixel(int x, int y) { dbg_x_ = x, dbg_y_ = y; }
+  void keys(bool on) { keys_ = on; }
+  void keep(bool on) { keep_ = on; }
+  // The frame's pixels from kept coverage alone (kept: a render's output with keep(true), of a frame with the same
+  // draws and geometry; dl gives the paints): the composite-only entry's function. Writes out.rgba8 and out.bs.
+  static void composite_kept(const Output& kept, const t0::DisplayList& dl, const Background& bg, Output& out);
 
  private:
   t0::ThreadPool& pool_;
   int dbg_x_ = -1, dbg_y_ = -1;
+  bool keys_ = false;
+  bool keep_ = false;
 };
 
 }  // namespace tier0n::g2

@@ -16,7 +16,7 @@
 #define G2_PATH_WORDS 8   // verb offset, verb count, point offset, point count, local bounds x0 y0 x1 y1 (float)
 #define G2_VERB_WORDS 3   // kind | after a drawing verb << 3 | the path's last verb << 4; its first point (path-local);
                           // its contour's start point (path-local; the last move before it)
-#define G2_DX_WORDS 12    // per draw (DRAWX): tx0, ty0, bw, bh, verb base, path tile base, row base, 0, entry hash
+#define G2_DX_WORDS 12    // per draw (DRAWX): tx0, ty0, bw, bh, verb base, path tile base, row base, 0, 4 unused
                           // (4 lanes: the draw's index, path, transform, rule and paint)
 #define G2_PT_WORDS 4     // per path tile: segments (P2 counts; P6 zeroes), delta (P2; P3 zeroes) then fill (P5;
                           // P6 zeroes), backdrop (P3), segment base (P3)
@@ -37,6 +37,7 @@
 #define C_KNOB 11     // timing probes only (the output is not the function): bits name parts of P6 left out
 #define C_BGPIX 10    // the background as an output pixel (RGBA8, the judge's q): a tile no draw reaches
 #define F_BS 1u       // write b_s
+#define F_KEYS 2u     // compute and record the tile keys (reuse on)
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
 #define C_BANDI 16    // 4 floats: the frame grown by 1 px
 #define C_BG 20       // 4 floats: the background in [0, 1]
@@ -85,7 +86,8 @@
 #define E_CURVE 8u
 #define E_CLIP 16u
 #define E_ENTRIES 32u // a tile with more entries than the fine stage holds (G2_MAX_ENT)
-#define E_PIXEL 64u   // a pixel more segments of one draw meet than its sample counters hold (10922)
+#define E_BOUNDS 128u // a count or index read from another pass's output beyond its region (a lost barrier)
+#define E_LANES 64u   // a subgroup's lanes are not 32 consecutive threads of the group (the fine pass's prefix and ballots need it)
 
 #define G2_TILE 16
 #define G2_GRID 256

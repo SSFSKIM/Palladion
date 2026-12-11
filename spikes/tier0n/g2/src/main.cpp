@@ -96,6 +96,7 @@ struct Args {
   bool bs = true, judge = false, where = false, empty = false, reuse = true, seq = false, bg_alt = false;
   int dbg_x = -1, dbg_y = -1;
   uint32_t knob = 0;
+  bool lite = false;
 };
 
 std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
@@ -135,6 +136,7 @@ int cmd_check(const Args& a) {
   go.debug_x = a.dbg_x;
   go.debug_y = a.dbg_y;
   go.reuse = a.reuse;
+  go.lite = a.lite;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
@@ -285,6 +287,7 @@ int cmd_profile(const Args& a) {
     go.profile = true;
     go.reuse = false;
     go.knob = a.knob;
+    go.lite = a.lite;
     g2::Gpu gpu(*dev, file.paths, go);
     for (uint32_t fr : frames_of(a.frames, file.frame_count)) {
       const t0::DisplayList dl = pdl::frame(file, fr, std::stof(ss));
@@ -347,6 +350,7 @@ int cmd_time(const Args& a) {
     // --sequence: the frames in order, each after its predecessor, with the tile keys on (a scene playing)
     go.reuse = a.seq;
     go.knob = a.knob;
+    go.lite = a.lite;
     g2::Gpu gpu(*dev, file.paths, go);
     std::vector<t0::DisplayList> dls;
     if (a.empty) {
@@ -403,7 +407,7 @@ int cmd_time(const Args& a) {
           cnt_f["complex_px"].push_back(c.complex);
           cnt_f["max_entries"].push_back(c.max_entries);
           // bytes each pass writes (atomics counted as one word each)
-          bytes_f["draws"].push_back(double(f.draws) * 48);
+          bytes_f["draws"].push_back(double(f.draws) * 32);
           bytes_f["prep"].push_back(double(f.draws) * 12 + 192);
           bytes_f["count"].push_back(double(c.seg_slots) * 4);  // plus a word per backdrop crossing
           bytes_f["rows"].push_back(double(c.path_tiles) * 8 + double(c.entries) * 4 + double(c.rows) * 4);
@@ -484,7 +488,8 @@ int cmd_time(const Args& a) {
             if (i < st.size() && (i == 0 || st[i].first != "begin")) continue;
             for (size_t k = first + 1; k < i; ++k) {
               g[st[k].first].push_back((ns[st[k].second] - ns[st[k - 1].second]) * 1e-6);
-              if (gpu_order.size() < 6 && first == 0) gpu_order.push_back(st[k].first);
+              if (first == 0 && std::find(gpu_order.begin(), gpu_order.end(), st[k].first) == gpu_order.end())
+                gpu_order.push_back(st[k].first);
             }
             tot.push_back(i - first > 1 ? (ns[st[i - 1].second] - ns[st[first].second]) * 1e-6 : 0.0);
             first = i;
@@ -598,6 +603,7 @@ int main(int argc, char** argv) {
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();
       else if (s == "--knob") a.knob = uint32_t(std::stoul(next()));
+      else if (s == "--fine") a.lite = next() == "lite";
       else if (s == "--debug") {
         auto v = split(next());
         a.dbg_x = std::stoi(v.at(0));

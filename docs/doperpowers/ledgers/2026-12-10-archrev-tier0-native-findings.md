@@ -11,8 +11,8 @@ never a margin), or **[code]** (read from source).
 
 | backend | fastest exact Tier 0 found | margin over production as built | what limits it | status |
 |---|---|---|---|---|
-| Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt: W-math 2.9x at 1080p (0.39 vs 1.11 ms a frame), 2.1x at 4K (0.59 vs 1.22); W-illus-flat 4.3x (8.9 vs 38.6 ms), 3.8x (13.6 vs 51.1). Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
-| Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 38.6 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
+| Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt, against production retaken at load 0.07 (17:39Z): W-math 1.8x at 1080p (0.39 vs 0.69 ms a frame), 1.7x at 4K (0.59 vs 1.03); W-illus-flat 1.8x (8.9 vs 16.2 ms), 1.9x (13.6 vs 26.2); C0+'s delivery rows ran at load 2.6-7.7. Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
+| Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 16.2 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
 | Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal are the open lever: G1 with the fixed-point edge rule and a Metal backend is written and compiles, not run on a GPU | resolve rows timed and reproduced (retake within 0-4%); the CPU side **provisional**: only the mini measures Metal, and both takes of its CPU rows ran loaded (5.5-10, then 43-48) |
 | lost | H1-vk (hardware raster, ordered interlock): 2-2.5x production's resolve on W-math, 15x on W-illus-flat. H1-mtl's tile-memory and fragment resolves: 1.2-2.1x slower than the compute pass above. | | | timed |
 
@@ -33,10 +33,9 @@ What the numbers say, in order of weight:
 - **Once coverage is reused, the resolve is the frame.** A paint-only frame of W-illus-flat costs 0.2 ms of CPU and
   2.3-3.7 ms of resolve on the L4, 4.5 ms on the mini. S1's prototype resolves the same frame on the L4 in 0.94 ms and
   H1's compute pass on the mini in 3.7 ms: the resolve is now worth the engineering the builder got.
-- **Production defects found (performance, none of correctness):** (1) production's pipelined frame on the L4 loses
-  about 20 ms on W-illus-flat (38.6 ms a frame against a 16.7 ms strip build and a 3.5 ms resolve; C0+'s builder through
-  production's own packing and a copy runs the same frame in 11.6 ms); cause not traced, the 34 MB a frame through
-  `writeBuffer` is the suspect. (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
+- **Production defects found (performance, none of correctness):** (1) withdrawn: the 38.6 ms pipelined W-illus-flat
+  frame first reported here was taken under the load of this spike's own batch; retaken at load 0.07 it is 16.2 ms
+  (11.2 ms of strips, 2.32 ms of resolve), in line with C1's trace on a quiet L4 (18.97 ms). (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
   than at width 8 on W-illus-flat and S-60k; H1's port of the same function is not.
 - **Where the winners change Tier 0's output.** Vulkan: nowhere (strips byte-identical, production's resolve). Metal:
   the one-pass resolve's colour differs from the CPU mirror by at most one code on 0.012% of pixels (simple tiles'
@@ -180,9 +179,13 @@ per-buffer GPU spans overstate the cost about 7x; the Metal rows below are the b
 
 | workload | CPU strips | GPU resolve | pipelined, a frame |
 |---|---|---|---|
-| W-math 1080p / 4K | 0.91 / 1.02 ms | 0.13 / 0.54 ms | 1.11 / 1.22 ms |
-| W-illus-flat 1080p / 4K | 16.7 / 28.4 | 3.54 / 6.00 | 38.6 / 51.1 |
-| S-60k 1080p | 40.6 | 1.15 | 45.5 |
+| W-math 1080p / 4K | 0.62 / 0.89 ms | 0.13 / 0.54 ms | 0.69 / 1.03 ms |
+| W-illus-flat 1080p / 4K | 11.2 / 16.8 | 2.32 / 6.00 | 16.2 / 26.2 |
+| S-60k 1080p | 25.4 | 1.15 | 31.3 |
+
+Retaken 17:39Z at load 0.07 (rising to 2.2 under the replay's own 28 threads), binary from the C0+ checkout at
+d6e2fb9ae (`results/tier0n-prod-retake-l4-1739Z.jsonl`). The first take (13:58Z) ran as the turn's load rose to 9.6
+and read 0.91 / 1.02, 16.7 / 28.4 and 40.6 ms of strips and 1.11 / 1.22, 38.6 / 51.1 and 45.5 ms pipelined: not used.
 
 ### L4: the strip builders, CPU ms a frame (same function; every frame checked equal)
 
@@ -378,7 +381,7 @@ layer targets, clips, filters and gradients, against the same scene flattened:
 - On Metal, the one-pass resolve straight to the final colour applies to the root target; a nested layer still
   resolves into its own target, which is the intermediate it needs anyway. Unchanged layers are recognised by section
   hash (design 4.6) and keep their target, the compositor's form of coverage reuse.
-- S1's flat resolve (0.94 / 2.48 ms) is 2.4-3.8x faster than production's on the same frame (3.54 / 6.00). S1's
+- S1's flat resolve (0.94 / 2.48 ms) is 2.4-2.5x faster than production's on the same frame (2.32 / 6.00, retaken). S1's
   resolve was not exactness-checked here, so this is a lead for the resolve work, not a margin.
 
 ## 8. Memory and overflow
@@ -527,3 +530,115 @@ W-illus-flat 1080p). A design shaped by the output reaches the whole CPU path's 
 behind the rule: under the CPU path the GPU is 80-89% idle on heavy frames, so both executors together could approach
 the sum of their rates (about 1.8x on W-illus-flat 1080p), which needs bit identity between the executors (or
 accepting a one-code difference at edges between neighbouring frames) because a render would mix them frame by frame.
+
+**G2, timed** [L4, 17:39-17:41Z, one `tools/measure` call after production's retake, load 0.07 at start and under 2.2
+throughout, no other GPU process; commit 977eec4fc (kernels equal to 504eb0a34's, whose only change is the timing
+tool's pass list), binary sha256 `af423914326f5c45…`, uptime token `cae81ee8…`; `results/tier0n-g2-timed-l4-1739Z.jsonl`].
+GPU ms a frame, batch 1 (batch 8 within 0.05 ms):
+
+| workload | G2, 1080p / 4K | fine pass | CPU core-ms | the CPU path's bound | G2 against it (fps) |
+|---|---|---|---|---|---|
+| empty frame | 0.083 / 0.248 | 0.05 / 0.19 | 0.01 | | |
+| W-math | 0.385 / 0.758 | 0.13 / 0.31 | 0.015 | 0.38 / 1.44 (GPU) | level / 1.9x |
+| W-illus-flat | 4.14 / 7.91 | 3.19 / 6.14 | 0.20 / 0.21 | 6.7 / 11.8 (cores) | 1.6x / 1.5x |
+| S-60k | 8.41 / 16.2 | 7.18 / 14.6 | 1.4 / 1.7 | 10 (cores) / — | 1.2x |
+
+Writing `b_s` as well: W-math 0.394 / 0.93, W-illus-flat 4.27 / 8.46. Frame classes played in sequence (this binary's
+tile key over indices kept nothing on illustration; the key over values, measured on the model since, keeps 117,269
+of the 117,702 output-identical W-illus-flat-move tiles and never a changed one): paint only W-math 0.37 / 0.70,
+W-illus-flat 5.56 / 11.9, S-60k 8.49 / 16.4; 10% move 0.37 / 0.68, 4.18 / 8.21, 6.92 / 9.55; a wholly unchanged frame
+never reaches G2 (the frame key repeats the picture upstream). Coverage kept across frames (one stored form for reuse,
+the CPU executor's output and a composite-only entry) is being designed.
+
+**G2 on Metal** [untimed; mini, 2941c3790, shared, 17:37-17:41Z]: byte-identical to G2's CPU model on every check; 4-12x
+over the mini's targets (W-illus-flat 1080p 66.9 ms against 14; S-60k 173 against 22; W-math 1.84 against 0.28), every
+phase 10-20x its L4 time. Suspects: int64 products (emulated on Apple GPUs) and occupancy (31.3 KB of threadgroup
+memory). Apple flushes denormals (Metal selftest of div_rn, sqrt_rn and unfused multiply-add fails; no checked output
+reached a denormal): a latent difference from the CPU model, to be closed by the function (flush in the model too, or
+avoid denormals in the kernels).
+
+**G2 and frames with 3D** (designed, `notes/g2.md`; not built). Production's 3D frames read Tier 0 through `Y5`: the
+overlay's area colour and `b_s` at the four 3D sample positions, so the frame resolve pairs each 3D sample's backdrop
+with the overlay's alpha at that sample but with the pixel's area colour. G2's second form keeps `Y5` word for word
+and adds the correlation it lacks: per 3D sample, the paint-order `over` of the paints whose coverage contains that
+point (the same point tests that give `b_s`), as four fixed-point accumulators a pixel and 32 bytes of halves written
+beside or instead of `Y5`'s 16. The resolve then composites colour and coverage from one point per 3D sample. G2
+already produces `b_s` exactly; the 2D form's colour before the background is `Y5`'s colour words.
+
+**G2 and the compositor (layers, clips, mattes, blend modes)** [reasoned from the function as built, checked against
+it by G2's author; nothing here is built]. As built, G2's function is over production's flat display list: fills (path,
+transform, rule, premultiplied colour) composited source-over onto one target. It has no layer, clip, matte or
+blend-mode concept, as production's Tier 0 has none (its builders refuse a layer with a clip); S1's prototype expressed
+them on strips as more draws into more targets. Nothing in G2's front passes (flatten, count, place, the scans) assumes
+one target beyond indexing tiles by position: a target becomes one more coordinate of the tile index, a layout change
+rather than a new pass. The fine pass's per-pixel state already suits a group's target: premultiplied fixed-point RGBA
+(or KF = 6 fragments in complex pixels) starting transparent, with the background put under only at output. The
+flat-target assumptions are four. (1) The opaque cut is valid within one target and only below an opaque draw
+composited source-over; inside a group it cuts the group's list only, and a draw with a backdrop-reading blend mode is
+never a cut point. (2) One state per pixel, with no stack, and an output step that puts the background under and
+quantises to 8 bits; a group needs neither the background nor the quantisation. (3) `b_s` is a product over draws of
+(1 - alpha) at each sample point; a group of opacity o transmits 1 - o (1 - the product over its draws), which is not
+a per-draw product, so `b_s` needs an accumulator per group depth. (4) The tile key is over the tile's own entries (its
+header holds the background, transparent for a group); a group's entry in its parent must carry the child target's
+tile keys as values. What each costs in that form: a **clip** is a path flattened and binned like a draw and, in the
+fine pass, a per-pixel push whose 64-sample coverage is intersected with the clipped draws' masks; exactness forces
+masks wherever a clip edge meets an edged pixel (the complexity rule already does), tiles wholly outside the clip drop
+the clipped entries in the coarse list, and tiles wholly inside pay nothing. An **isolated group** (opacity below 1, a
+non-normal blend, a filter, a matte) is a target of its own: its draws go through the same dispatches, the fine pass
+runs once per nesting depth (children before parents, so dispatches grow with depth, not with the number of groups).
+It cannot enter its parent as one colour per pixel without bringing conflation bleed back where its content shares an
+edge with a parent draw: to keep zero bleed it carries its complex pixels' fragments into the parent, up to KF = 6
+times (a 64-bit mask and four 32-bit colour words) = 144 bytes a complex pixel, 16 bytes a simple pixel, which the
+parent applies as masks with the group's opacity. A **matte** is two such targets and a two-source composite op in the
+parent. A **blend mode** is a per-entry composite op in the fine pass: separable and non-separable modes apply per
+fragment, since fragments carry colour, and the op enters the tile key. S1 measured layers at +0.9 / 3.2 ms and filters
+at +3.1 / 4.0 ms of GPU on W-illus over strips (section 7); in G2 the same pixels pass through the same fine arithmetic
+once per target, plus the fragment hand-over at group edges, so the order of cost should carry over, unmeasured. So
+G2 can carry C2's compositor without giving up a property; the work is a target coordinate in the layout, a
+fragment-carrying group entry, a clip push, a `b_s` accumulator per depth and per-depth fine levels. (S1's strip
+compositor flattened a group to one colour per pixel; whether that bled at group edges is a question for C2 either
+way.)
+
+**A CPU executor of G2's function** (keeping identity between executors in the other direction: the function is defined
+once, shaped for the GPU, and a CPU computes it exactly, so one render may mix executors frame by frame or tile by
+tile with no pixel moving). Built by the C0+ worker on `spike/tier0-native-cpux` (ce8fbf839, `spikes/tier0n/cpux/`,
+`notes/cpux.md`): geometry per draw in parallel (flatten, FXP's snap, G2's bins); tile lists in paint order by
+construction (no sort); coverage per busy tile, heaviest first, per pixel row (uniform pixels by one winding, analytic
+pixels by an integer area sweep, mask pixels with 64 int32 lanes in AVX2 or NEON). Frame hashes (RGBA8 and `b_s`)
+equal G2's CPU model on every frame checked (the four fixtures, W-math every 10th, W-illus-flat every 6th, S-60k all,
+the `-move` and `-paint-zero` files; 1080p and 4K; 1 and 28 threads).
+
+[untimed; shared hosts; arms interleaved frame by frame in one run, median of 3; "cpux" up to the join (per-tile
+coverage), "+composite" also compositing to RGBA8 on the CPU, "model" G2's CPU model as it stands (a run right after);
+t1 core-ms a frame on one thread, full wall ms at the host's count]
+
+| host, load | workload | threads | C0+ | cpux | vs C0+ | +composite | model |
+|---|---|---|---|---|---|---|---|
+| palladion-cpu, 15-18 | W-illus-flat 1080p | 1 / 28 | 122.7 / 10.7 | 106.2 / 9.2 | -13% / -14% | 206.9 / 16.4 | 1317 / 108 |
+| | W-illus-flat 4K | 1 / 28 | 213.3 / 16.8 | 173.6 / 13.7 | -19% / -18% | 461 / 40.4 | 1962 / 194 |
+| | S-60k 1080p | 1 / 28 | 189.8 / 13.8 | 206.3 / 16.1 | +9% / +16% | 328 / 21.9 | 1355 / 134 |
+| | S-60k 4K | 1 / 28 | 361.6 / 23.6 | 330.8 / 24.5 | -9% / +4% | 622 / 48.6 | 2052 / 190 |
+| MacBook CPU, 38-44 | W-math 1080p | 1 / 10 | 1.48 / 0.53 | 1.65 / 0.70 | +11% / +32% | 15.7 / 5.4 | 34.8 / 11.7 |
+| | W-math 4K | 1 / 10 | 2.70 / 1.38 | 2.85 / 1.64 | +6% / +19% | 65.3 / 20.2 | 199 / 30.1 |
+
+The S-60k rows ran 18:04:37-18:05:04Z, beside another lane's build on palladion-cpu from 18:04:51Z: disturbed, to be
+retaken; the W-illus-flat rows finished before it. The W-math rows ran on the MacBook's CPU at 10 threads under load
+38-44, outside the rule for that machine (at most 4 threads, nothing timed above load 30): to be retaken on the L4's
+CPU.
+
+So a CPU executor of G2's function costs about what C0+ costs: 13-19% less on W-illus-flat, within 4-16% on S-60k, and
+within 6-11% on W-math at one thread (its 10-thread rows are sub-millisecond on a heavily loaded host; a clean row is
+pending). What is dear on a core, measured: FXP's snap pass is about 4% of the frame up to the join; int64 side tests
+cost a scalar core nothing (64-bit multiply and add cost what 32-bit ones do), and the 64-sample SIMD lanes already run
+in int32 exactly without changing the function (f = F + G_k with G_k fitting 32 bits while an edge spans under 8192
+px; longer edges fall back lane by lane); the per-tile sort is free (paint order falls out of scanning draws in order);
+per-pixel complexity masks fewer pairs than production's per-4x4 rule (647 k against 3.38 M on W-illus-flat); the
+64-sample masks are about half the tile work, as in C0+. The one thing dear on a core and cheap on a GPU is the
+composite (+100-290 ms on one thread on the heavy workloads). So no change to G2's function is needed for the CPU's
+sake, and the join belongs at coverage: the CPU executor hands the GPU per-tile coverage and the GPU only composites.
+The form the executor emits naturally: per 16 x 16 tile, its complex pixels (16 rows of 16 bits); per entry in paint
+order from the opaque cut up, the draw index and a solid flag, per pixel row the pixels a uniform winding covers and
+those its edges touch (16 + 16 bits), and per touched pixel either a simple pixel's coverage at 2^-16 with its four
+`b_s` bits (one word) or a complex pixel's 64-sample mask (two words). Plainly packed, a frame is 0.43 / 1.5 MB (W-math
+1080p / 4K), 10.3 / 22.6 MB (W-illus-flat) and 18.9 / 32.3 MB (S-60k), against production's strip buffers of 0.36 /
+1.07, 34 / 68 and 32 MB.
