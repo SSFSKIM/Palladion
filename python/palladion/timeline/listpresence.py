@@ -23,7 +23,9 @@ presence's tree logic, `presence.py`, as before the model ran):
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
   layout call or a structural pose (an `.animate` that moves a member between
   containers); an item the model plays as Manim's base `Animation` that declares more
-  than its subject on and off by its two flags; a group with presence of its own;
+  than its subject on and off by its two flags; one the SDK draws as a replacement of its
+  subject where the Manim class the model plays keeps it (`ClockwiseTransform`); a group
+  with presence of its own;
 - the model stops: Manim raises there, or a play reaches what the model does not port
   (`scenelist.Unmodelled`, the guards included), or anything else the model raises. A stop
   costs the scene only this fallback, never a refusal, so the arm needs no exact pairing
@@ -315,6 +317,10 @@ def _unported(item) -> str | None:
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
     model = SL.animation_of(it)
+    if type(model) is SL.Transform and not model.replace_mobject_with_target_in_scene and any(
+            source is getattr(it, "mobject", None) for _, source in it.replaces()):
+        return (f"{name} replaces its source where Manim's keeps it, wearing the target's shape (a named "
+                "difference the model does not reproduce)")
     if type(model) is not SL.Animation:
         return None  # a class the model ports by name, with the SDK's own declarations
     subject = {id(h) for h in (getattr(it, "mobject", None), *getattr(it, "mobjects", ())) if h is not None}

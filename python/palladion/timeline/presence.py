@@ -492,8 +492,9 @@ class PresenceMixin:
     def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict) -> None:
         """The model's arm (C3 AD17, design M): every top node the model names is on screen
         where the model's lists draw it at each boundary (`listpresence.Step`), except from
-        the start of a play that replaces it until that play's end (the play draws it
-        through a node of its own, the morph); every other node keeps the tree's presence
+        the set-up of the leaf that replaces it (its play's start, or a lagged group's frame
+        for it) until that play's end (the play draws it through a node of its own, the
+        morph); every other node keeps the tree's presence
         (nodes the model has no name for, and below an owner's node: named differences).
         The order at each boundary is the model's, with each node the model does not name
         that a play brings on put after the node whose slot it takes (`after`: a morph's
@@ -509,18 +510,42 @@ class PresenceMixin:
             if nid not in named:
                 self.write_presence(targets[nid], events[nid].events, nid in removed)
         drawn = [{id(n) for n in s.drawn} for s in model.steps]
-        replaced: list = []  # per step, the top nodes an open play draws through a node of its own
-        current: dict = {}  # id(open play's first item) -> the top nodes it replaces
+
+        def leaves(items) -> list:  # the leaf animations under `items`
+            out, stack = [], [played(x) for x in items]
+            while stack:
+                x = stack.pop()
+                kids = getattr(x, "animations", None)
+                if kids:
+                    stack.extend(played(k) for k in kids)
+                else:
+                    out.append(x)
+            return out
+
+        def sources(items) -> set:  # the top nodes `items` replace
+            got = set()
+            for it in items:
+                for _, source in it.replaces():
+                    for n in family_nodes([source], type(it).__name__):
+                        if n.parent is root:
+                            got.add(id(n))
+            return got
+
+        def key_of(s) -> int:
+            return id(s.play[0]) if s.play else id(s.item)
+
+        later: dict = {}  # play -> the leaves a lagged group sets up at a frame of their own
         for s in model.steps:
-            key = id(s.play[0]) if s.play else id(s.item)
-            if s.kind == "begin":
-                got = set()
-                for it in s.play:
-                    for _, source in it.replaces():
-                        for n in family_nodes([source], type(it).__name__):
-                            if n.parent is root:
-                                got.add(id(n))
-                current[key] = got
+            if s.kind == "frame":
+                later.setdefault(key_of(s), set()).update(id(x) for x in leaves([s.item]))
+        replaced: list = []  # per step, the top nodes an open play draws through a node of its own
+        current: dict = {}  # play -> the top nodes it replaces so far
+        for s in model.steps:
+            key = key_of(s)
+            if s.kind == "begin":  # from each leaf's own set-up: the play's start, or its frame
+                current[key] = sources(x for x in leaves(s.play) if id(x) not in later.get(key, ()))
+            elif s.kind == "frame":
+                current.setdefault(key, set()).update(sources(leaves([s.item])))
             elif s.kind == "end":
                 current.pop(key, None)
             replaced.append(set().union(*current.values()))
