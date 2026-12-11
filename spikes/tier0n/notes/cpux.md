@@ -425,7 +425,8 @@ threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at
   `cpux/tools/gen_lanes.py` writes F-lanes.
 - `tier0n-cpux render PDL FRAME SCALE OUT [--variant 64|s32|s16|nm] [--threads T]`: a frame's RGBA8 (the FD15
   shim's candidate command). `time` takes the arms `kept_s32`, `kept_s16`, `kept_nm`. `cpux/q2.sh <data> <out dir>
-  <commit> check|share|time|fd15...`: Q2's rows (Q2_HOST, Q2_THREADS).
+  <commit> time|check|share|fd15...`: Q2's rows (Q2_HOST, Q2_THREADS; Q2_TIMED=1: the time section under
+  tools/measure behind a load gate, mini.sh's discipline; Q2_DRY=1: a plumbing check).
 - `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
 - `tier0n-mixed FILE.pdl --backend vulkan|metal [--every N] [--scales] [--loops L] [--modes gpu,cpu,mixed]
   [--workers W --worker-threads T] [--slots S] [--check 1]`, and `cpux/mixed.sh` around it.
