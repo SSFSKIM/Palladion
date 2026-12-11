@@ -24,3 +24,8 @@ foreach(t tier0n-judge:judge_main tier0n-fd15-shim:fd15_shim)
   target_link_libraries(${exe} PRIVATE tier0n_judge)
   set_target_properties(${exe} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endforeach()
+# What the lifted identity rule buys a CPU builder (core-ms a frame): production, FXP, C0+ on one thread.
+add_executable(tier0n-judge-cpucost src/cpu_cost.cpp)
+target_compile_options(tier0n-judge-cpucost PRIVATE -Wall -Wextra)
+target_link_libraries(tier0n-judge-cpucost PRIVATE tier0n_fxp tier0n_cpu pld_perf_pdl)
+set_target_properties(tier0n-judge-cpucost PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
