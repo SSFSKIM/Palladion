@@ -6,12 +6,16 @@ alignment pads or pushes into, a reversed `Write`'s inverted member lists) and w
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/guarded.py
 
-writes `guarded.json` beside this file: the cases a read of the guards reproduced (by
+writes `guarded.json` beside this file: the cases the reads of the guards reproduced (by
 name), then generated timelines over subjects with points of their own and without,
 nesting of unequal depth on either side of a `Transform`, `ReplacementTransform`,
-`TransformFromCopy` or `FadeTransformPieces`, members shared between groups and not, a
-reversed `Write` (kept on the scene or not), and a replacement (a write) or a fade of a
-member (a split) in the same play as the kind or in a later one. Manim's copies are
+`TransformFromCopy`, `FadeTransformPieces` or `FadeTransform`, partners fresh or on the
+scene (which an earlier alignment may have reached), members shared between groups and
+not, a reversed `Write` (kept on the scene or not), a `TransformMatchingShapes` of what
+earlier steps may have aligned, and beside an alignment in its play a replacement (a
+write) or a fade of a member (a split), a reversed `Write` of an object holding it, a
+second alignment that meets either side, or a `Succession` that begins it late; and a
+write or a split in a later play. Manim's copies are
 recorded wherever they land (`"copies": "all"`, named "?"). `test_owners.py` holds one
 property over all of them: with the guards on, the model stops, or its lists after every
 play are Manim's, where a member list's faded copies are left out until a play edits
@@ -27,9 +31,9 @@ from pathlib import Path
 
 OUT = Path(__file__).resolve().parent / "guarded.json"
 SEED = 20261215
-COUNT = 700
+COUNT = 1000
 SHAPES = ["Square", "Circle", "Triangle", "Star", "Dot"]
-ALIGN = ["Transform", "ReplacementTransform", "TransformFromCopy", "FadeTransformPieces"]
+ALIGN = ["Transform", "ReplacementTransform", "TransformFromCopy", "FadeTransformPieces", "FadeTransform"]
 
 
 def rt(m, t, label):
@@ -84,6 +88,61 @@ def reproductions() -> list[dict]:
         case("read_one_by_one_bare", {"r": "Circle", "t": "Triangle"}, [],
              [["add", ["sq", "r"]], ["play", [{"a": "ShowSubmobjectsOneByOne", "m": "sq", "label": "G"}]],
              ["play", [rt("sq", "t", "a2")]]], parents=[("sq", "Square", [])]),
+        # the second read's: an alignment in the same play as a reversed `Write` of its family
+        # (Manim aligns the reversed lists)
+        case("read2_unwrite_aligner",
+             {"a1": "Square", "a2": "Circle", "b1": "Dot", "z": "Star", "p": "Square", "q": "Circle", "r": "Dot",
+              "t": "Triangle"},
+             [["A", ["a1", "a2"]], ["B", ["b1"]], ["h", ["A", "B"]], ["g", ["h", "z"]], ["C1", ["p", "q"]],
+              ["C2", ["r"]], ["c", ["C1", "C2"]]],
+             [["add", ["g"]], ["play", [rw, {"a": "Transform", "m": "h", "t": "c", "label": "a1"}]],
+              ["play", [rt("b1", "t", "a2")]], ["play", [fade("FadeOut", "g", "a3")]]]),
+        # an alignment in a `Succession` that begins after another alignment of the play padded
+        # its partner
+        case("read2_succession_aligner",
+             {"h0": "Square", "h1": "Circle", "h2": "Dot", "c0": "Star", "c1": "Square", "d0": "Circle",
+              "d1": "Dot", "d2": "Star", "d3": "Square", "z": "Triangle", "t": "Triangle"},
+             [["h", ["h0", "h1", "h2"]], ["c", ["c0", "c1"]], ["d", ["d0", "d1", "d2", "d3"]], ["g", ["h", "c", "z"]]],
+             [["add", ["g"]],
+              ["play", [{"a": "Succession", "label": "s", "anims": [
+                  {"a": "Wait", "label": "w", "run_time": 0.5},
+                  {"a": "Transform", "m": "h", "t": "c", "label": "a1", "run_time": 0.5}]},
+                  {"a": "Transform", "m": "c", "t": "d", "label": "a2"}]],
+              ["play", [rt("h0", "t", "a3")]], ["play", [fade("FadeOut", "g", "a4")]]]),
+        # a TransformMatchingShapes whose source's family an earlier alignment pushed (Manim
+        # raises with the replacement beside it; its parts are not the model's without)
+        case("read2_matching_after_push",
+             {"x0": "Square", "z": "Circle", "e0": "Dot", "e1": "Dot", "t": "Triangle", "T0": "Square",
+              "T1": "Circle"},
+             [["g", ["x0", "z"]], ["D", ["e0", "e1"]], ["T", ["T0", "T1"]]],
+             [["add", ["g"]], ["play", [{"a": "Transform", "m": "x0", "t": "D", "label": "a1"}]],
+              ["play", [rt("x0", "t", "a2"), {"a": "TransformMatchingShapes", "m": "g", "t": "T", "label": "M"}]]]),
+        case("read2_matching_after_push_alone",
+             {"x0": "Square", "z": "Circle", "e0": "Dot", "e1": "Dot", "T0": "Square", "T1": "Circle"},
+             [["g", ["x0", "z"]], ["D", ["e0", "e1"]], ["T", ["T0", "T1"]]],
+             [["add", ["g"]], ["play", [{"a": "Transform", "m": "x0", "t": "D", "label": "a1"}]],
+              ["play", [{"a": "TransformMatchingShapes", "m": "g", "t": "T", "label": "M"}]],
+              ["play", [fade("FadeOut", "T", "a3")]]]),
+        # FadeTransform's and FadeTransformPieces' clean-up restores the source, which aligns it
+        # with its state saved at the play's start, after a replacement of the play changed it
+        case("read2_pieces_restore",
+             {"a": "Square", "b": "Circle", "z": "Dot", "T0": "Star", "T1": "Square", "t": "Triangle"},
+             [["h", ["a", "b"]], ["g", ["h", "z"]], ["T", ["T0", "T1"]]],
+             [["add", ["g"]], ["play", [rt("a", "b", "a1"), {"a": "FadeTransformPieces", "m": "h", "t": "T",
+                                                             "label": "a2"}]],
+              ["play", [fade("FadeIn", "h", "a3")]], ["play", [rt("b", "t", "a4")]],
+              ["play", [fade("FadeOut", "h", "a5")]]]),
+        # a replace that finds nothing while a reversed Write is open: Manim raises
+        case("read2_unwrite_raise", {"x": "Square", "a": "Circle", "b": "Dot", "t": "Triangle"}, [["g", ["a", "b"]]],
+             [["add", ["g", "x"]], ["play", [fade("FadeOut", "x", "a1"), rt("x", "t", "a2"),
+                                             {"a": "Unwrite", "m": "g", "label": "a3"}]]]),
+        case("read2_fade_restore",
+             {"a": "Square", "b": "Circle", "z": "Dot", "T0": "Star", "T1": "Square", "t": "Triangle"},
+             [["h", ["a", "b"]], ["g", ["h", "z"]], ["T", ["T0", "T1"]]],
+             [["add", ["g"]], ["play", [rt("a", "b", "a1"), {"a": "FadeTransform", "m": "h", "t": "T",
+                                                             "label": "a2"}]],
+              ["play", [fade("FadeIn", "h", "a3")]], ["play", [rt("b", "t", "a4")]],
+              ["play", [fade("FadeOut", "h", "a5")]]]),
     ]
 
 
@@ -150,28 +209,54 @@ def generated(rng: random.Random, n: int) -> dict:
     def quiet(x):
         return rng.choice([fade("Indicate", x, next(labels)), fade("FadeIn", x, next(labels))])
 
+    def aligner(held, other, kind=None):
+        kind = kind or rng.choice(ALIGN)
+        if kind == "TransformFromCopy":  # its target is the one Manim aligns
+            return {"a": kind, "m": other, "t": held, "label": next(labels)}
+        return {"a": kind, "m": held, "t": other, "label": next(labels)}
+
+    def holding(x):
+        return [y for y in on if x in family(y)]
+
     for _ in range(rng.randint(1, 3)):
         r = rng.random()
         x = rng.choice(on)
-        if r < 0.55:  # an alignment
-            kind = rng.choice(ALIGN)
-            other = node(rng.randint(0, 3), prefix="y")
+        if r < 0.6:  # an alignment
             held = x
-            anim = {"a": kind, "m": held, "t": other, "label": next(labels)}
-            if kind == "TransformFromCopy":  # its target is the one Manim aligns
-                anim = {"a": kind, "m": other, "t": held, "label": anim["label"]}
+            others = [y for y in dict.fromkeys(on) if y != held and y not in family(held) and held not in family(y)]
+            if others and rng.random() < 0.3:  # a partner on the scene, which an earlier alignment may have reached
+                other = rng.choice(others)
+            else:
+                other = node(rng.randint(0, 3), prefix="y")
+            anim = aligner(held, other)
+            kind = anim["a"]
             play = [anim]
-            if rng.random() < 0.35:
+            r2 = rng.random()
+            if r2 < 0.2:  # a step of its family beside it
                 play.append(write_or_split(held))
-                rng.shuffle(play)
+            elif r2 < 0.35:  # a reversed Write of an object whose family holds it
+                play.append({"a": "Write", "m": rng.choice(holding(held)), "reverse": True, "remover": False,
+                             "label": next(labels)})
+            elif r2 < 0.5:  # a second alignment that meets either side's family
+                near = [y for y in family(held) + (family(other) if other in on else []) if y in on]
+                play.append(aligner(rng.choice(near), node(rng.randint(0, 2), prefix="y"),
+                                    rng.choice(["Transform", "FadeTransformPieces", "FadeTransform"])))
+            elif r2 < 0.6:  # an alignment in a Succession, after another step of the play
+                play = [{"a": "Succession", "label": next(labels),
+                         "anims": [{"a": "Wait", "label": next(labels), "run_time": 0.5}, dict(anim, run_time=0.5)]}]
+                if rng.random() < 0.7:
+                    near = [y for y in family(held) + (family(other) if other in on else []) if y in on]
+                    play.append(rng.choice([aligner(rng.choice(near), node(rng.randint(0, 2), prefix="y"),
+                                                    "Transform"), write_or_split(held)]))
+            rng.shuffle(play)
             steps.append(["play", play])
             if kind == "TransformFromCopy":
                 on += family(held)
-            elif kind == "ReplacementTransform":
+            elif kind in ("ReplacementTransform", "FadeTransform", "FadeTransformPieces"):
                 on += family(other)
             if rng.random() < 0.5:
                 steps.append(["play", [rng.choice([quiet(held), fade("FadeIn", held, next(labels))])]])
-        elif r < 0.85:  # a reversed Write, with a step beside it
+        elif r < 0.8:  # a reversed Write, with a step beside it
             if rng.random() < 0.6:
                 w = {"a": "Write", "m": x, "reverse": True, "remover": False, "label": next(labels)}
             else:
@@ -182,6 +267,13 @@ def generated(rng: random.Random, n: int) -> dict:
                                             dict(write_or_split(x), run_time=0.5)]}])
             play = [w, beside]
             rng.shuffle(play)
+            steps.append(["play", play])
+        elif r < 0.9:  # a TransformMatchingShapes of what earlier steps may have aligned
+            play = [{"a": "TransformMatchingShapes", "m": x, "t": node(rng.randint(0, 2), prefix="y"),
+                     "label": next(labels)}]
+            if rng.random() < 0.3:
+                play.append(write_or_split(x))
+                rng.shuffle(play)
             steps.append(["play", play])
         else:
             steps.append(["play", [{"a": "ShowSubmobjectsOneByOne", "m": x, "label": next(labels)}]])

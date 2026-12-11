@@ -160,6 +160,8 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             parts, keys = src.family_members_with_points(), {}
             for q in parts + tgt.family_members_with_points():
                 if id(q) not in names:
+                    if copies == "all":  # a copy Manim's alignment made, which no case names
+                        continue
                     raise Excluded("padding")
                 keys[names[id(q)]] = M.TransformMatchingShapes.get_mobject_key(q)
             a["keys"] = keys  # this process's hashes: their equalities and Python's set order over them

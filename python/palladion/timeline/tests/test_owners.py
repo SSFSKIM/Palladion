@@ -2882,9 +2882,11 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
     """`guarded.json` (`scenelist_gen/guarded.py`): the read's repros, by name, and
     generated timelines over subjects with points of their own and without, nesting of
     unequal depth on either side of each kind that aligns (`Transform`,
-    `ReplacementTransform`, `TransformFromCopy`, `FadeTransformPieces`), members shared
-    and not, a reversed `Write`, `ShowSubmobjectsOneByOne`, and a write or a split in the
-    same play as the kind or a later one. With the guards on, the model stops or leaves
+    `ReplacementTransform`, `TransformFromCopy`, `FadeTransformPieces`, `FadeTransform`),
+    partners fresh and on the scene, members shared and not, a reversed `Write`,
+    `ShowSubmobjectsOneByOne`, `TransformMatchingShapes`, and beside an alignment in its
+    play a write or a split, a reversed `Write`, a second alignment, or a `Succession` that
+    begins it late. With the guards on, the model stops or leaves
     the pinned Manim's lists, in the replay of each and the compile of each the SDK
     writes as one play per Manim play (`_stops_or_matches`)."""
     from palladion.timeline.tests.test_scenelist import Replay
@@ -2899,12 +2901,59 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
             compiled += 1
     stopped = set(outcomes.get("stopped", ()))
     assert {"read_unwrite_replace", "read_unwrite_split", "read_nested_padding", "read_pieces_padding",
-            "read_same_play_padding"} <= stopped, outcomes
+            "read_same_play_padding", "read2_unwrite_aligner", "read2_succession_aligner",
+            "read2_matching_after_push", "read2_matching_after_push_alone", "read2_pieces_restore",
+            "read2_fade_restore"} <= stopped, outcomes
+    assert "read2_unwrite_raise" in outcomes.get("raised", ()), outcomes  # a replace that finds nothing raises
     assert {"read_one_by_one_pointed", "read_one_by_one_bare"} <= set(outcomes.get("matched", ())), outcomes
     assert "align_again" in stopped, outcomes
     counts = {k: len(v) for k, v in outcomes.items()}
     assert len(GUARDED["cases"]) >= 550 and counts.get("matched", 0) >= 200 and counts.get("stopped", 0) >= 100 \
         and compiled >= 200, (counts, compiled)
+
+
+def _first_stop(states) -> tuple:
+    """The play the model stops at, and its `Unported`."""
+    k = 0
+    try:
+        for _ in states:
+            k += 1
+    except SL.Unmodelled as e:
+        return k, e if isinstance(e, SL.Unported) else e.unported
+    raise AssertionError("the model did not stop")
+
+
+def test_an_alignment_another_step_of_its_play_meets_records_both_families(tmp_path):
+    """The model does not order the begins inside a play: an alignment met in its play by
+    another animation of either side's family records both families with no pairing, and a
+    `TransformMatchingShapes` stops where its source's family holds a recorded object. The
+    second read's shapes, each recorded under the pinned Manim (`guarded.json`): a
+    `Transform` beside a reversed `Write` of its family (Manim aligns the reversed lists and
+    pads `B` at its front), a `Transform` in a `Succession` that begins after another
+    alignment padded its partner, a matching after an alignment pushed a part of its source
+    (Manim raises with a replacement beside it), and the clean-up of a `FadeTransformPieces`
+    or a `FadeTransform` that restores its source after a replacement in the play took a
+    member out (Manim pads it again). The stop's play and step, and the refusal's sentence
+    for a step in the same play (no order word)."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    named = {c["name"]: c for c in GUARDED["cases"]}
+    assert named["read2_unwrite_aligner"]["after"][0]["members"]["B"] == ["?", "b1"]
+    assert named["read2_pieces_restore"]["after"][0]["members"]["h"] == ["b", "?"]
+    assert named["read2_matching_after_push"]["after"][1] == {"raises": "Could not find"}
+    for name, at_play, how in (("read2_unwrite_aligner", 1, "write"), ("read2_succession_aligner", 1, "write"),
+                               ("read2_matching_after_push", 1, "match"),
+                               ("read2_matching_after_push_alone", 1, "match"),
+                               ("read2_pieces_restore", 0, "write"), ("read2_fade_restore", 0, "write")):
+        k, u = _first_stop(Replay(named[name]).states(guard=True))
+        assert (k, u.kind, u.data["how"]) == (at_play, "padding", how), (name, k, u.kind, u.data)
+    for name, kind in (("read2_pieces_restore", "FadeTransformPieces"), ("read2_fade_restore", "FadeTransform")):
+        ns = _from_record(named[name], tmp_path)
+        e = _guarded(ns["s"])
+        assert e.item is ns["i_a2"], str(e)
+        assert str(e).startswith(f"The {kind} at {at(ns['i_a2'])} plays from ") and \
+            ", and Manim's alignment in that play can change the members of " in str(e) and \
+            f"; the ReplacementTransform at {at(ns['i_a1'])} writes into the members of " in str(e), str(e)
 
 
 def test_a_reversed_write_stops_the_model_where_a_replace_or_a_split_comes_between_its_begin_and_its_finish(
@@ -2977,14 +3026,15 @@ def test_a_padded_member_list_stops_the_model_only_where_a_play_writes_into_it_o
     from palladion.timeline.tests.test_scenelist import Replay
 
     e = _guarded(_padded()[0])
-    assert e.guard == "padding" and "; then the ReplacementTransform at " in str(e), str(e)
+    assert e.guard == "padding" and "; the ReplacementTransform at " in str(e), str(e)
     for third, how in (("write", "writes into the members of"), ("split", "takes")):
         s, rt, last, h = _padded_scene(third)
         e = _guarded(s)
         assert e.guard == "padding" and e.item is rt, str(e)
-        assert str(e).startswith(f"The ReplacementTransform at {at(rt)} aligns {made(h['h'])} with a copy of "
-                                 f"{made(h['c'])}, and Manim's alignment pads the member list of {made(h['h'])}, of "
-                                 f"2, with copies to 3; then the {type(last).__name__} at {at(last)} {how} "), str(e)
+        assert str(e).startswith(f"The ReplacementTransform at {at(rt)} plays from {made(h['h'])} to {made(h['c'])}, "
+                                 "and Manim's alignment in that play can change the members of "
+                                 f"{made(h['h'])}'s family, which the model of Manim's scene lists does not port; the "
+                                 f"{type(last).__name__} at {at(last)}, in a later play, {how} {made(h['h'])}"), str(e)
     split = _record("stop_pad_split")
     assert "?" in split["after"][2]["mobjects"]  # Manim's list holds the copy the split put there
     with pytest.raises(AssertionError):
@@ -3028,7 +3078,8 @@ def _self_containing():
 
 def _annotated():
     """The read's P1 #2: a square `s` holding a small dot `p`; in one play the dot replaced,
-    then the square matched to a square holding a triangle."""
+    then the square matched to a square holding a triangle (the replacement's alignment
+    meets the matching, so the matching stops at its parts)."""
     s_, p, t_, u = Square(), Dot(), Square(), Star()
     s_.add(p)
     t_.add(Triangle())
@@ -3037,7 +3088,7 @@ def _annotated():
 
 
 GUARDS = {"unwrite": _unwrite, "self_containing": _self_containing, "padding": _padded,
-          "matching_parent": _annotated}
+          "padding_matched": _annotated}
 
 
 @pytest.mark.parametrize("name", list(GUARDS))
@@ -3047,16 +3098,22 @@ def test_a_step_the_model_does_not_port_stops_it_with_the_facts(name):
     detection records and no source expression."""
     s, item, handles = GUARDS[name]()
     e = _guarded(s)
-    assert e.guard == name and e.item is item, str(e)
+    assert e.guard == ("padding" if name.startswith("padding") else name) and e.item is item, str(e)
     msg = str(e)
     assert msg.startswith(f"The {type(item).__name__} at {at(item)} "), msg
     _no_source(msg, *handles)
     if name == "padding":
         assert MANIM["guards"]["padded"] == {"g": ["p", "Circle", "q"], "after": ["p", "Circle", "t"]}
-        assert f"aligns {made(handles['g'])} with a copy of " in msg and \
-            f"Manim's alignment pads the member list of {made(handles['g'])}, of 2, with copies to 3; then " in msg
-    if name == "matching_parent":
-        assert f"replaces {made(handles['p'])}, which is in the family of {made(handles['s'])}" in msg
+        g = made(handles["g"])
+        assert f" to {g}, and Manim's alignment in that play can change the members of {g}'s family, which the " \
+            "model of Manim's scene lists does not port; the ReplacementTransform at " in msg and \
+            f", in a later play, writes into the members of {g}. So the model stops" in msg, msg
+    if name == "padding_matched":  # in the same play: no order word
+        p = made(handles["p"])
+        assert msg.startswith(f"The ReplacementTransform at {at(item)} plays from {p} to ") and \
+            f", and Manim's alignment in that play can change the members of {p}'s family, which the model of " \
+            "Manim's scene lists does not port; the TransformMatchingShapes at " in msg and \
+            f" sorts the parts of {p}'s family into groups. So the model stops" in msg and "later" not in msg, msg
     if name == "unwrite":
         assert msg.startswith(f"The Unwrite at {at(item)} plays {made(handles['g'])}, and Manim reverses the member "
                               "lists of its family from its begin to its finish; between the two the "
@@ -3070,9 +3127,8 @@ def test_a_step_the_model_does_not_port_stops_it_with_the_facts(name):
 
 
 def test_a_replacement_that_replaces_nothing_beside_a_matching_is_not_stopped():
-    """Guard P1 #2 reads the replace flag first: the read's shape with the replacement's
-    `replace_mobject_with_target_in_scene` off writes nothing, and runs the model to the
-    end."""
+    """The read's P1 #2 shape with the replacement's `replace_mobject_with_target_in_scene`
+    off writes nothing, and is not stopped."""
     s, rt, _ = _annotated()
     rt.replace_mobject_with_target_in_scene = False
     assert Compiler(s).owners.stopped is None
