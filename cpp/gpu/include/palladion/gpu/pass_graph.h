@@ -200,8 +200,8 @@ Hash128 shapeOf(const PassGraph&);
 //  4. A Stream slot has only Read uses: the CPU is its one writer.
 //  5. A slot may be `carried`, `kept`, both or neither, and a slot that is both may have no use at all (it passes
 //     through the graph); every other slot has a use. Only a frame-local slot is either, and a Stream slot is neither:
-//     it binds to the frame's region of its key in every graph of the frame. Keys of frame-local slots are unique in a
-//     graph.
+//     it binds to the frame's region of its key in every graph of the frame. (That the keys of a graph's frame-local
+//     slots differ is checked when the graph is recorded: a key is no part of the shape.)
 //  6. A shared-derived slot with `produced` false has only Read uses. With `produced` true its first use is a Write.
 //     Only a shared-derived slot is `produced`.
 //  7. An encoder-surface slot has a Write as its first use, is named by exactly one HandOff pass, and has no use after

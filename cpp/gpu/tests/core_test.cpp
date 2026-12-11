@@ -1,0 +1,1096 @@
+// The state machines of gpu.h (recording, frame, product, resident range, surface, outcome propagation, error
+// attribution, admission and release against a budget), driven through the trace device, which records what it is
+// given and runs nothing. The test plays the GPU: it completes submissions in order with the outcome it chooses.
+#include "palladion/gpu/trace.h"
+
+#include "../src/core.h"
+#include "builder.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace palladion::gpu {
+namespace {
+
+using namespace testing;
+using trace::TraceDevice;
+
+constexpr uint64_t KiB = 1024;
+
+struct Fixture {
+    std::unique_ptr<TraceDevice> t;
+    explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}) {
+        if (!o.budgets.frame) o.budgets.frame = 64 * KiB;
+        if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
+        if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
+        if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
+        t = TraceDevice::create(c, o);
+    }
+    Device& d() { return t->device(); }
+    std::shared_ptr<Frame> admit(uint64_t scratch = 8 * KiB, uint64_t stream = 0, uint64_t readback = 0,
+                                 uint64_t textures = 0, std::vector<std::shared_ptr<Surface>> surfaces = {}) {
+        Reservation r;
+        r.scratch = scratch, r.stream = stream, r.readback = readback, r.textures = textures, r.surfaces = surfaces;
+        Admission a = d().admit(d().frameBudget(), r);
+        EXPECT_TRUE(a.frame) << a.what;
+        return a.frame;
+    }
+    // Records every list of `r` (compute, copy, fill, hand-off and timestamp passes; render passes with attachments
+    // as their uses say) and ends them.
+    static bool recordAll(Recording& r, const PassGraph& g) {
+        bool ok = true;
+        for (uint32_t l = 0; l < g.lists.size(); ++l) {
+            List* list = r.list(l);
+            for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+                const PassDecl& pd = g.passes[p];
+                switch (pd.kind) {
+                    case PassKind::Compute: {
+                        PassEncoder* e = list->compute(p);
+                        if (!e) return false;
+                        e->end();
+                        break;
+                    }
+                    case PassKind::Native: {
+                        PassEncoder* e = list->native(p);
+                        if (!e) return false;
+                        e->end();
+                        break;
+                    }
+                    case PassKind::Render: {
+                        std::vector<Attachment> atts;
+                        for (uint32_t i = 0; i < pd.useCount; ++i) {
+                            const UseDecl& u = g.uses[pd.firstUse + i];
+                            if (!(u.stages & (kStageColorTarget | kStageDepthTarget))) continue;
+                            Attachment a;
+                            a.use = i, a.load = u.access != Access::Write, a.store = u.access != Access::Read;
+                            atts.push_back(a);
+                        }
+                        PassEncoder* e = list->render(p, atts);
+                        if (!e) return false;
+                        e->end();
+                        break;
+                    }
+                    case PassKind::Copy: ok &= list->copy(p, 0, 0, 16); break;
+                    case PassKind::Fill: ok &= list->fill(p, 0, 16, 7); break;
+                    case PassKind::HandOff: ok &= list->handOff(p); break;
+                    case PassKind::Timestamp: ok &= list->timestamp(p); break;
+                }
+                if (!ok) return false;
+            }
+            ok &= list->end();
+        }
+        return ok;
+    }
+    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {},
+                                      bool lists = true) {
+        auto r = d().record(f, g, b);
+        if (lists && r->state() == RecordingState::Recording) EXPECT_TRUE(recordAll(*r, g)) << r->refusal();
+        return r;
+    }
+    Serial submit(const std::shared_ptr<Recording>& r, uint32_t seg) {
+        SegmentRef s{r, seg};
+        return d().submit({&s, 1});
+    }
+    Serial submitAll(const std::shared_ptr<Recording>& r) {
+        Serial last = 0;
+        for (uint32_t s = 0; s < r->segments(); ++s) last = submit(r, s);
+        return last;
+    }
+};
+
+std::string outcomes(const std::vector<std::pair<uint32_t, Outcome>>& v) {
+    std::string s;
+    for (auto& [seg, o] : v) s += std::to_string(seg) + ":" + outcomeName(o) + " ";
+    return s;
+}
+
+// ---- Classes, facts, modules ----------------------------------------------------------------------------------------
+
+TEST(Device, ReportsItsClassAndFacts) {
+    for (DeviceClass c : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+        Fixture f(c);
+        EXPECT_EQ(f.d().deviceClass(), c);
+        EXPECT_EQ(classOf(f.d().facts()), c);
+    }
+    EXPECT_STREQ(className(DeviceClass::AppleTile), "apple_tile");
+    EXPECT_STREQ(className(DeviceClass::VulkanCore), "vulkan_core");
+    EXPECT_EQ(uint32_t(DeviceClass::AppleTile), 1u);
+    EXPECT_EQ(uint32_t(DeviceClass::VulkanCore), 2u);
+    EXPECT_EQ(classNamed("vulkan_core"), DeviceClass::VulkanCore);
+    DeviceFacts f;  // a device that meets neither class does not open
+    f.backend = Backend::Vulkan, f.apiVersion = (1u << 22) | (2u << 12), f.requiredFeatures = true;
+    EXPECT_FALSE(classOf(f));
+    f.backend = Backend::Metal, f.appleGpu = true, f.appleFamily = 6;
+    EXPECT_FALSE(classOf(f));
+}
+
+TEST(Device, APipelineCarriesItsModulesMarks) {
+    Fixture f;
+    auto marked = f.d().computePipeline({trace::module("k", true, true), "main", "k"});
+    auto plain = f.d().computePipeline({trace::module("p"), "main", "p"});
+    ASSERT_TRUE(marked && plain);
+    EXPECT_TRUE(marked->noContract());
+    EXPECT_TRUE(marked->mutationSafe());
+    EXPECT_FALSE(plain->noContract());
+    EXPECT_FALSE(plain->mutationSafe());
+    EXPECT_EQ(marked->module().id, "k");
+}
+
+TEST(Device, AMutatedDeviceIsMadeOnlyUnderTheBatterysVariable) {
+    DeviceOptions o;
+    o.mutation = Mutation::InList;
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    EXPECT_FALSE(TraceDevice::create(DeviceClass::VulkanCore, o));
+    setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+    EXPECT_TRUE(TraceDevice::create(DeviceClass::VulkanCore, o));
+    unsetenv("PALLADION_GPU_MUTATIONS");
+}
+
+TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArguments) {
+    setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+    DeviceOptions o;
+    o.mutation = Mutation::InList;
+    Fixture apple(DeviceClass::AppleTile, o), vk(DeviceClass::VulkanCore, o);
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    EXPECT_FALSE(apple.d().computePipeline({trace::module("plain"), "main", "plain"}));
+    EXPECT_EQ(apple.d().errorCount(), 1u);
+    EXPECT_TRUE(apple.d().computePipeline({trace::module("safe", false, true), "main", "safe"}));
+    EXPECT_TRUE(vk.d().computePipeline({trace::module("plain"), "main", "plain"}));
+    // Indirect arguments a pass wrote: refused on the Apple device, taken on the Vulkan one; a Stream slot's on both.
+    Builder b;
+    const uint32_t args = b.scratch(), out = b.scratch();
+    b.compute({{args, W, kStageCompute}});
+    b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    Builder s;
+    const uint32_t sargs = s.stream(256, 5), sout = s.scratch();
+    s.compute({{sargs, R, kStageIndirect}, {sout, W, kStageCompute}});
+    auto fa = apple.admit(8 * KiB, 1 * KiB);
+    EXPECT_EQ(apple.d().record(fa, b.build())->state(), RecordingState::Refused);
+    ASSERT_FALSE(fa->stream(5, 256).empty());
+    EXPECT_EQ(apple.d().record(fa, s.build())->state(), RecordingState::Recording);
+    auto fv = vk.admit();
+    EXPECT_EQ(vk.d().record(fv, b.build())->state(), RecordingState::Recording);
+}
+
+// ---- Validation and the four binding checks -------------------------------------------------------------------------
+
+TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, R, kStageCompute}});
+    GraphLabels labels{{"pool"}, {"build"}};
+    auto r = f.d().record(frame, b.build(), {}, labels);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("rule 3"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find("'pool'"), std::string::npos) << r->refusal();
+    Completion done;
+    r->onDone([&](const Completion& c) { done = c; });
+    EXPECT_EQ(done.errors, 1u) << "a counted error, delivered by onDone since nothing was submitted";
+    EXPECT_EQ(f.d().errorCount(), 1u);
+}
+
+TEST(Record, BindingsAreInjective) {
+    Fixture f;
+    auto frame = f.admit();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    Builder b;
+    const uint32_t x = b.product(true), y = b.product(true);
+    b.compute({{x, W, kStageCompute}, {y, W, kStageCompute}});
+    Bindings bind{{{p, 0, nullptr, 0}, {p, 0, nullptr, 0}}};
+    auto r = f.d().record(frame, b.build(), bind);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("two slots are bound to component 0"), std::string::npos) << r->refusal();
+    // Two planes of one surface likewise.
+    auto planes = f.t->surface({PlaneDesc{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}}}, "s");
+    auto sframe = f.admit(1 * KiB, 0, 0, 0, {planes});
+    Builder c;
+    const uint32_t s1 = c.surface(), s2 = c.surface();
+    c.compute({{s1, W, kStageCompute}, {s2, W, kStageCompute}});
+    c.handOff({s1, s2});
+    Bindings sb{{{nullptr, 0, planes, 0}, {nullptr, 0, planes, 0}}};
+    auto r2 = f.d().record(sframe, c.build(), sb);
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("two slots are bound to plane 0"), std::string::npos) << "[" << r2->refusal() << "]";
+}
+
+TEST(Record, ACarriedKeyIsOneThePreviousRecordingKeptAtTheSameSize) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder first;
+    const uint32_t k = first.scratch(256, 9);
+    first.slot(k).kept = true;
+    first.compute({{k, W, kStageCompute}});
+    auto r1 = f.record(frame, first.build());
+    Builder wrongKey;
+    const uint32_t a = wrongKey.scratch(256, 8);
+    wrongKey.slot(a).carried = true;
+    wrongKey.compute({{a, R, kStageCompute}, {wrongKey.scratch(256, 1), W, kStageCompute}});
+    auto r2 = f.d().record(frame, wrongKey.build());
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("key 8 is not kept"), std::string::npos) << r2->refusal();
+    Builder wrongSize;
+    const uint32_t c = wrongSize.scratch(512, 9);
+    wrongSize.slot(c).carried = true;
+    wrongSize.compute({{c, R, kStageCompute}});
+    auto r3 = f.d().record(frame, wrongSize.build());
+    EXPECT_EQ(r3->state(), RecordingState::Refused);
+    EXPECT_NE(r3->refusal().find("another size"), std::string::npos) << r3->refusal();
+}
+
+TEST(Record, AProductSlotMatchesItsComponentAndAProducedOneHasNoProducer) {
+    Fixture f;
+    auto frame = f.admit();
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 512, {}, "a"}}, "p");
+    Builder reader;
+    const uint32_t x = reader.product(false, 256);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto r = f.d().record(frame, reader.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("does not match component 0"), std::string::npos) << r->refusal();
+    Builder producer;
+    const uint32_t y = producer.product(true, 512);
+    producer.compute({{y, W, kStageCompute}});
+    auto r1 = f.record(frame, producer.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(r1->state(), RecordingState::Recording);
+    auto r2 = f.d().record(frame, producer.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(r2->state(), RecordingState::Refused) << "a second producer";
+    EXPECT_NE(r2->refusal().find("already has a producer"), std::string::npos) << r2->refusal();
+}
+
+TEST(Record, EveryPlaneOfASurfaceIsNamedByTheSameHandOff) {
+    Fixture f;
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    const PlaneDesc uv{SlotKind::Texture, 0, {Format::RG8Unorm, 8, 8, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    auto s = f.t->surface({y, uv}, "nv12");
+    auto frame = f.admit(1 * KiB, 0, 0, 0, {s});
+    Builder b;
+    const uint32_t py = b.surface(Format::R8Unorm), puv = b.surface(Format::RG8Unorm, 8, 8);
+    b.compute({{py, W, kStageCompute}, {puv, W, kStageCompute}});
+    b.handOff({py});
+    b.handOff({puv});
+    auto r = f.d().record(frame, b.build(), Bindings{{{nullptr, 0, s, 0}, {nullptr, 0, s, 1}}});
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("different hand-offs"), std::string::npos) << "[" << r->refusal() << "]";
+    Builder one;
+    const uint32_t only = one.surface(Format::R8Unorm);
+    one.compute({{only, W, kStageCompute}});
+    one.handOff({only});
+    auto r2 = f.d().record(frame, one.build(), Bindings{{{nullptr, 0, s, 0}}});
+    EXPECT_EQ(r2->state(), RecordingState::Refused) << "plane 1 unbound";
+    EXPECT_NE(r2->refusal().find("plane 1"), std::string::npos) << r2->refusal();
+}
+
+TEST(Record, KeysAreUniqueInAGraph) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder b;
+    const uint32_t a = b.scratch(256, 3), c = b.scratch(256, 3);
+    b.compute({{a, W, kStageCompute}, {c, W, kStageCompute}});
+    EXPECT_EQ(validate(b.build()), "") << "validate reads no key";
+    auto r = f.d().record(frame, b.build());
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+}
+
+// ---- Recording ------------------------------------------------------------------------------------------------------
+
+TEST(Recording, PassesOpenInGraphOrderAndAsDeclared) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder b;
+    const uint32_t s = b.scratch(), t = b.texture();
+    b.compute({{s, W, kStageCompute}});
+    b.render({{t, W, kStageColorTarget}});
+    const PassGraph g = b.build();
+    auto r = f.d().record(frame, g);
+    EXPECT_FALSE(r->list(0)->compute(1)) << "out of order";
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    auto r2 = f.d().record(frame, g);
+    ASSERT_TRUE(r2->list(0)->compute(0));
+    r2->list(0)->compute(0);  // a pass is open
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    auto r3 = f.d().record(frame, g);
+    r3->list(0)->compute(0)->end();
+    Attachment load;
+    load.use = 0, load.load = true;
+    EXPECT_FALSE(r3->list(0)->render(1, {&load, 1})) << "an attachment loaded where its use says Write";
+    EXPECT_NE(r3->refusal().find("loads where its use is a Write"), std::string::npos) << r3->refusal();
+}
+
+TEST(Recording, AnAddressIsHandedOutOnlyByADeclaredUse) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder b;
+    const uint32_t s = b.scratch(), t = b.texture(kTexStorage);
+    b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+    b.compute({{t, R, kStageCompute}}, kPassNoAddress);
+    auto r = f.d().record(frame, b.build());
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    EXPECT_NE(e->address(0), 0u);
+    EXPECT_EQ(e->address(1), 0u) << "a texture has a handle";
+    EXPECT_NE(e->handle(1), 0u);
+    EXPECT_EQ(e->address(2), 0u) << "no such use";
+    const Location loc = e->location(0);
+    EXPECT_EQ(e->address(0), (loc.buffer << 32) + loc.offset) << "address == gpuAddress(buffer) + offset";
+    e->end();
+    PassEncoder* k = r->list(0)->compute(1);
+    ASSERT_TRUE(k);
+    EXPECT_NE(k->handle(0), 0u);
+    k->end();
+    EXPECT_TRUE(r->list(0)->end());
+}
+
+TEST(Recording, APushedBlockIsAtMost128Bytes) {
+    Fixture f;
+    auto frame = f.admit();
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    auto r = f.d().record(frame, b.build());
+    PassEncoder* e = r->list(0)->compute(0);
+    uint8_t push[129] = {};
+    e->dispatch(pipe.get(), push, 128, 1);
+    EXPECT_EQ(r->state(), RecordingState::Recording);
+    e->dispatch(pipe.get(), push, 129, 1);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+}
+
+// ---- Submission, completion, mark -----------------------------------------------------------------------------------
+
+TEST(Submit, NeverBlocksCompletesInSerialOrderAndMarkFollowsEverythingBefore) {
+    Fixture f;
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f1 = f.admit(), f2 = f.admit();
+    auto r1 = f.record(f1, g), r2 = f.record(f2, g);
+    const Serial s1 = f.submitAll(r1), s2 = f.submitAll(r2);
+    ASSERT_TRUE(s1 && s2 && s2 > s1);
+    const Serial m = f.d().mark();
+    std::vector<Serial> seen;
+    for (Serial x : {m, s2, s1}) f.d().onComplete(x, [&](const Completion& c) { seen.push_back(c.serial); });
+    EXPECT_TRUE(seen.empty());
+    EXPECT_FALSE(f.t->complete(s2)) << "the oldest first";
+    EXPECT_TRUE(f.t->complete(s1));
+    EXPECT_EQ(seen, (std::vector<Serial>{s1}));
+    EXPECT_TRUE(f.t->complete());
+    EXPECT_EQ(seen, (std::vector<Serial>{s1, s2, m})) << "the mark follows everything submitted before it";
+    EXPECT_EQ(f.d().finished(), m);
+    EXPECT_EQ(f.d().wait(s2).outcome, Outcome::Completed);
+    // A mark with nothing outstanding completes at once.
+    const Serial m2 = f.d().mark();
+    EXPECT_EQ(f.d().finished(), m2);
+}
+
+TEST(Submit, WaitThrowsOnAFailedSubmission) {
+    Fixture f;
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    const Serial s1 = f.submitAll(r);
+    f.t->complete(s1, true, "a fault");
+    EXPECT_THROW(f.d().wait(s1), SubmissionFailed);
+    EXPECT_EQ(f.d().errorCount(), 1u);
+}
+
+TEST(Submit, ASegmentReadingAProductBeforeItsProducerIsSubmittedIsRefused) {
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    Builder producer;
+    const uint32_t y = producer.product(true);
+    producer.compute({{y, W, kStageCompute}});
+    Builder reader;
+    const uint32_t x = reader.product(false);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto rp = f.record(f.admit(), producer.build(), Bindings{{{p, 0, nullptr, 0}}});
+    auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(f.submit(rr, 0), 0u);
+    EXPECT_EQ(rr->state(), RecordingState::Refused);
+    EXPECT_NE(rr->refusal().find("before its producer is submitted"), std::string::npos) << rr->refusal();
+    // In one submission, producer first, it is taken.
+    auto rr2 = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}}});
+    SegmentRef both[] = {{rp, 0}, {rr2, 0}};
+    EXPECT_NE(f.d().submit(both), 0u);
+}
+
+// ---- Outcomes: failure, rejection, invalidation ---------------------------------------------------------------------
+
+// A producer recording of three segments: the product's last write in segment `productSeg`, a kept slot written in
+// segment `keptSeg`, a Readback slot in segment 0.
+struct ThreeSegments {
+    PassGraph g;
+    uint32_t product, kept, readback;
+    ThreeSegments(uint32_t productSeg, uint32_t keptSeg) {
+        Builder b;
+        product = b.product(true);
+        kept = b.scratch(256, 40);
+        b.slot(kept).kept = true;
+        readback = b.readback(256, 41);
+        const uint32_t s = b.scratch(256, 42);
+        for (uint32_t seg = 0; seg < 3; ++seg) {
+            std::vector<U> uses{{s, seg == 0 ? W : RW, kStageCompute}};
+            if (seg == 0) uses.push_back({readback, W, kStageCompute});
+            if (seg == productSeg) uses.push_back({product, W, kStageCompute});
+            if (seg == keptSeg) uses.push_back({kept, W, kStageCompute});
+            PassDecl p{PassKind::Compute, uint32_t(b.g.uses.size()), uint32_t(uses.size()), 0};
+            for (const U& u : uses) b.g.uses.push_back({u.slot, u.access, u.stages});
+            b.g.passes.push_back(p);
+        }
+        g = b.lists({1, 2}).segments({1, 2}).build();
+    }
+};
+
+TEST(Outcome, ARejectedSegmentInvalidatesTheLaterOnesOfItsRecordingAndReachesNotBack) {
+    // The product's last write in segment 0, a kept slot written in segment 1; segment 1 rejected.
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    auto frame = f.admit();
+    ThreeSegments t(0, 1);
+    auto r = f.record(frame, t.g, Bindings{{{p, 0, nullptr, 0}, {}, {}, {}}});
+    std::vector<std::pair<uint32_t, Outcome>> seen;
+    std::vector<ProductState> productAtHook;
+    r->onSegment([&](SegmentEvent& e) {
+        seen.push_back({e.segment(), e.completion().outcome});
+        productAtHook.push_back(p->state());
+        if (e.segment() == 1) e.reject("an overflow");
+    });
+    const Serial s0 = f.submit(r, 0), s1 = f.submit(r, 1), s2 = f.submit(r, 2);
+    // A reader of the product, submitted after segment 0.
+    Builder reader;
+    const uint32_t x = reader.product(false);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
+    const Serial sr = f.submitAll(rr);
+    ASSERT_TRUE(s0 && s1 && s2 && sr);
+    Completion readerDone;
+    rr->onDone([&](const Completion& c) { readerDone = c; });
+    f.t->completeAll();
+    EXPECT_EQ(outcomes(seen), "0:completed 1:completed 2:invalidated ");
+    EXPECT_EQ(productAtHook[0], ProductState::Producing) << "settled when the hook returns, not before";
+    EXPECT_EQ(p->state(), ProductState::Complete) << "a rejection does not reach back";
+    EXPECT_EQ(readerDone.outcome, Outcome::Completed);
+    // The kept slot was last written in the rejected segment: the frame's next graph cannot carry it.
+    Builder next;
+    const uint32_t k = next.scratch(256, 40);
+    next.slot(k).carried = true;
+    next.compute({{k, R, kStageCompute}, {next.scratch(256, 1), W, kStageCompute}});
+    EXPECT_EQ(f.d().record(frame, next.build())->state(), RecordingState::Refused);
+}
+
+TEST(Outcome, AKeptSlotSettledBeforeARejectionIsCarried) {
+    // The kept slot written in segment 0, the product's last write in segment 1, which is rejected.
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    auto frame = f.admit();
+    ThreeSegments t(1, 0);
+    auto r = f.record(frame, t.g, Bindings{{{p, 0, nullptr, 0}, {}, {}, {}}});
+    r->onSegment([&](SegmentEvent& e) {
+        if (e.segment() == 1) e.reject("the shared pool overflowed");
+    });
+    // A reader of the product submitted behind segment 1.
+    f.submit(r, 0);
+    f.submit(r, 1);
+    Builder reader;
+    const uint32_t x = reader.product(false);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
+    f.submitAll(rr);
+    Completion readerDone;
+    rr->onDone([&](const Completion& c) { readerDone = c; });
+    EXPECT_NE(f.submit(r, 2), 0u) << "the hook has not run yet: still submittable";
+    f.t->completeAll();
+    EXPECT_EQ(p->state(), ProductState::Failed);
+    EXPECT_EQ(readerDone.outcome, Outcome::Invalidated);
+    // The kept slot settled in segment 0: carried by the frame's next graph.
+    Builder next;
+    const uint32_t k = next.scratch(256, 40);
+    next.slot(k).carried = true;
+    next.compute({{k, R, kStageCompute}, {next.scratch(256, 1), W, kStageCompute}});
+    auto rn = f.record(frame, next.build());
+    EXPECT_EQ(rn->state(), RecordingState::Recording) << rn->refusal();
+    // The product may be produced again.
+    Builder again;
+    const uint32_t y = again.product(true);
+    again.compute({{y, W, kStageCompute}});
+    EXPECT_EQ(f.record(f.admit(), again.build(), Bindings{{{p, 0, nullptr, 0}}})->state(), RecordingState::Recording);
+}
+
+TEST(Outcome, AReaderOfACarriedSlotIsInvalidatedSlotBySlot) {
+    // Graph 1 of a frame keeps two slots, one last written in segment 0 and one in segment 1, and its segment 1 is
+    // rejected. Graph 2, recorded and submitted before that verdict, carries one of them: invalidated only when it
+    // carries the one last written in the rejected segment.
+    for (bool carriesTheRejected : {false, true}) {
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        Builder g1;
+        const uint32_t early = g1.scratch(256, 50), late = g1.scratch(256, 51);
+        g1.slot(early).kept = g1.slot(late).kept = true;
+        g1.compute({{early, W, kStageCompute}});
+        g1.compute({{late, W, kStageCompute}});
+        auto r1 = f.record(frame, g1.lists({1}).segments({1}).build());
+        r1->onSegment([](SegmentEvent& e) {
+            if (e.segment() == 1) e.reject("an overflow private to the frame");
+        });
+        f.submitAll(r1);
+        Builder g2;
+        const uint32_t k = g2.scratch(256, carriesTheRejected ? 51 : 50);
+        g2.slot(k).carried = true;
+        g2.compute({{k, R, kStageCompute}, {g2.scratch(256, 52), W, kStageCompute}});
+        auto r2 = f.record(frame, g2.build());
+        ASSERT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+        const Serial s2 = f.submitAll(r2);
+        Completion c;
+        f.d().onComplete(s2, [&](const Completion& x) { c = x; });
+        f.t->completeAll();
+        EXPECT_EQ(c.outcome, carriesTheRejected ? Outcome::Invalidated : Outcome::Completed) << carriesTheRejected;
+    }
+}
+
+TEST(Outcome, AFailedProducerInvalidatesItsReadersAndTheLaterSegmentsOfItsOwnRecording) {
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    ThreeSegments t(0, 2);
+    auto r = f.record(f.admit(), t.g, Bindings{{{p, 0, nullptr, 0}, {}, {}, {}}});
+    std::vector<std::pair<uint32_t, Outcome>> seen;
+    r->onSegment([&](SegmentEvent& e) { seen.push_back({e.segment(), e.completion().outcome}); });
+    const Serial s0 = f.submit(r, 0);
+    f.submit(r, 1);
+    Builder reader;
+    const uint32_t x = reader.product(false);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
+    const Serial sr = f.submitAll(rr);
+    Completion readerC;
+    f.d().onComplete(sr, [&](const Completion& c) { readerC = c; });
+    f.t->complete(s0, true, "a fault");
+    f.t->completeAll();
+    EXPECT_EQ(outcomes(seen), "0:failed 1:invalidated ");
+    EXPECT_EQ(readerC.outcome, Outcome::Invalidated);
+    EXPECT_EQ(r->state(), RecordingState::Refused) << "no more of it is submitted";
+    EXPECT_EQ(f.submit(r, 2), 0u);
+    EXPECT_EQ(p->state(), ProductState::Failed);
+}
+
+TEST(Outcome, AReadbackSlotIsReadableInTheHookOfTheSegmentHoldingItsLastWrite) {
+    Fixture f;
+    ThreeSegments t(2, 2);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    auto r = f.record(f.admit(), t.g, Bindings{{{p, 0, nullptr, 0}, {}, {}, {}}});
+    std::vector<size_t> sizes;
+    uint32_t value = 0;
+    r->onSegment([&](SegmentEvent& e) {
+        auto bytes = r->readback(t.readback);
+        sizes.push_back(bytes.size());
+        if (e.segment() == 0 && bytes.size() >= 4) std::memcpy(&value, bytes.data(), 4);
+    });
+    EXPECT_TRUE(r->readback(t.readback).empty()) << "not before its segment completed";
+    f.submitAll(r);
+    // The test plays the GPU: the kernel's output lands before the completion that makes it readable.
+    const uint32_t demand = 12345;
+    std::memcpy(f.t->bytes(*r, t.readback).data(), &demand, 4);
+    f.t->completeAll();
+    EXPECT_EQ(sizes, (std::vector<size_t>{256, 256, 256}));
+    EXPECT_EQ(value, demand);
+    EXPECT_EQ(r->readback(t.readback).size(), 0u) << "released with the recording, once done";
+}
+
+TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
+    Fixture f;
+    Builder b;
+    const uint32_t rb = b.readback();
+    b.compute({{rb, W, kStageCompute}});
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.lists({1}).segments({1}).build());
+    size_t inHook = 99;
+    r->onSegment([&](SegmentEvent& e) {
+        if (e.segment() == 1) inHook = r->readback(rb).size();
+    });
+    const Serial s0 = f.submit(r, 0);
+    f.submit(r, 1);
+    f.t->complete(s0, true, "fault");
+    f.t->completeAll();
+    EXPECT_EQ(inHook, 0u);
+}
+
+// ---- Errors per submission ------------------------------------------------------------------------------------------
+
+TEST(Errors, AreCountedAgainstTheSubmissionTheyBelongTo) {
+    Fixture f;
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    // Raised on a thread recording a list: the recording's, delivered with its first submission.
+    auto r1 = f.d().record(f.admit(), g);
+    PassEncoder* e = r1->list(0)->compute(0);
+    f.t->raise("validation on the recording thread");
+    e->end();
+    r1->list(0)->end();
+    // Raised with nothing in scope while one submission is outstanding: that one, and none later.
+    auto r2 = f.record(f.admit(), g);
+    const Serial s2 = f.submitAll(r2);
+    f.t->raise("a late driver callback");
+    const Serial s1 = f.submitAll(r1);
+    // Raised with nothing outstanding: the next submission.
+    std::vector<Completion> got(4);
+    f.d().onComplete(s2, [&](const Completion& c) { got[0] = c; });
+    f.d().onComplete(s1, [&](const Completion& c) { got[1] = c; });
+    f.t->completeAll();
+    f.t->raise("seen with nothing outstanding");
+    auto r3 = f.record(f.admit(), g);
+    const Serial s3 = f.submitAll(r3);
+    f.d().onComplete(s3, [&](const Completion& c) { got[2] = c; });
+    auto r4 = f.record(f.admit(), g);
+    const Serial s4 = f.submitAll(r4);
+    f.d().onComplete(s4, [&](const Completion& c) { got[3] = c; });
+    f.t->completeAll();
+    EXPECT_EQ(got[0].errors, 1u);
+    EXPECT_EQ(got[0].what, "a late driver callback");
+    EXPECT_EQ(got[0].outcome, Outcome::Failed);
+    EXPECT_EQ(got[1].errors, 1u);
+    EXPECT_EQ(got[1].what, "validation on the recording thread");
+    EXPECT_EQ(got[2].errors, 1u);
+    EXPECT_EQ(got[2].what, "seen with nothing outstanding");
+    EXPECT_EQ(got[3].errors, 0u);
+    EXPECT_EQ(got[3].outcome, Outcome::Completed);
+    EXPECT_EQ(f.d().errorCount(), 3u);
+}
+
+TEST(Errors, TheDevicesVerdictAndALostDevice) {
+    Fixture f;
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::vector<Serial> serials;
+    for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));
+    std::vector<Outcome> got;
+    for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
+    f.t->complete(serials[0], true, "MTL4CommitFeedback.error");
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
+    EXPECT_EQ(f.d().errorCount(), 2u);
+}
+
+// ---- Admission, growth, release -------------------------------------------------------------------------------------
+
+TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
+    Fixture f;
+    Budget& b = f.d().frameBudget();
+    auto a1 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_TRUE(a1.frame);
+    EXPECT_EQ(b.used(), 40 * KiB);
+    auto a2 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    EXPECT_FALSE(a2.frame);
+    EXPECT_FALSE(a2.never) << "wait";
+    bool room = false;
+    b.whenRoom([&] { room = true; });
+    auto a3 = f.d().admit(b, {1024 * KiB, 0, 0, 0, {}});
+    EXPECT_TRUE(a3.never);
+    a1.frame->release();
+    EXPECT_TRUE(room);
+    EXPECT_EQ(b.used(), 0u);
+    auto a4 = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    EXPECT_TRUE(a4.frame);
+    // A child budget counts against its parent.
+    Budget* job = b.child("job", 16 * KiB);
+    EXPECT_FALSE(f.d().admit(*job, {32 * KiB, 0, 0, 0, {}}).frame);
+    auto a5 = f.d().admit(*job, {16 * KiB, 0, 0, 0, {}});
+    EXPECT_TRUE(a5.frame);
+    EXPECT_EQ(b.used(), 56 * KiB);
+    // A frame no one holds is released.
+    a5.frame.reset();
+    EXPECT_EQ(b.used(), 40 * KiB);
+}
+
+TEST(Budget, AFramesMemoryReturnsWhenItIsReleasedAndItsLastRecordingIsDone) {
+    Fixture f;
+    Budget& b = f.d().frameBudget();
+    auto frame = f.admit(8 * KiB);
+    Builder g;
+    const uint32_t s = g.scratch(4 * KiB);
+    g.compute({{s, W, kStageCompute}});
+    auto r = f.record(frame, g.build());
+    f.submitAll(r);
+    frame->release();
+    EXPECT_EQ(b.used(), 8 * KiB) << "the recording is not done";
+    const uint64_t live = f.t->liveAllocations();
+    f.t->completeAll();
+    EXPECT_EQ(b.used(), 0u);
+    EXPECT_LT(f.t->liveAllocations(), live);
+}
+
+TEST(Budget, AGraphThatNeedsMoreThanItsFrameHoldsIsRefusedUntilTheFrameGrows) {
+    Fixture f;
+    auto frame = f.admit(1 * KiB);
+    Builder g;
+    const uint32_t s = g.scratch(4 * KiB);
+    g.compute({{s, W, kStageCompute}});
+    auto r = f.d().record(frame, g.build());
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("budget 'frame'"), std::string::npos) << r->refusal();
+    EXPECT_EQ(frame->grow(0, 4 * KiB, {}), Grow::Granted);
+    EXPECT_EQ(f.d().record(frame, g.build())->state(), RecordingState::Recording);
+}
+
+TEST(Budget, WaitingGrowthsAreServedOldestFirstAndACircleRefusesTheYoungest) {
+    Fixture f;  // a frame budget of 64 KiB
+    auto older = f.admit(30 * KiB), younger = f.admit(30 * KiB);
+    std::vector<std::string> order;
+    std::string refused;
+    EXPECT_EQ(older->grow(1, 8 * KiB, [&](bool ok, const std::string& why) {
+                  order.push_back("older");
+                  if (!ok) refused = why;
+              }),
+              Grow::Waiting);
+    EXPECT_TRUE(order.empty());
+    EXPECT_EQ(younger->grow(1, 8 * KiB, [&](bool ok, const std::string& why) {
+                  order.push_back(ok ? "younger" : "younger refused");
+                  if (!ok) refused = why;
+              }),
+              Grow::Waiting);
+    // Both hold memory and both wait: none can release. The youngest's growth is refused for good.
+    EXPECT_EQ(order, (std::vector<std::string>{"younger refused"}));
+    EXPECT_NE(refused.find("waits to grow"), std::string::npos) << refused;
+    // Its owner drops that frame; the elder's growth is then granted.
+    younger->release();
+    EXPECT_EQ(order, (std::vector<std::string>{"younger refused", "older"}));
+    EXPECT_EQ(older->reserved(), 38 * KiB);
+    // A growth larger than the budget could ever hold fails by name at once.
+    EXPECT_EQ(older->grow(2, 128 * KiB, {}), Grow::Refused);
+}
+
+TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
+    Fixture f;
+    auto a = f.admit(30 * KiB), b = f.admit(30 * KiB);
+    auto c = f.admit(2 * KiB);
+    bool granted = false;
+    EXPECT_EQ(a->grow(1, 6 * KiB, [&](bool ok, const std::string&) { granted = ok; }), Grow::Waiting);
+    c->release();  // 4 KiB free: not enough yet
+    EXPECT_FALSE(granted);
+    EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {}}).frame) << "the growth goes first";
+    b->release();
+    EXPECT_TRUE(granted);
+}
+
+// ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
+
+TEST(Refusal, ARefusedGrowthMakesTheDependentPassUnopenableAndTheRecordingRefusedAtOnce) {
+    Fixture f;
+    auto frame = f.admit(4 * KiB, 1 * KiB);
+    Builder g;
+    const uint32_t strips = g.stream(1 * KiB, 7), out = g.scratch();
+    g.compute({{out, W, kStageCompute}});
+    g.compute({{strips, R, kStageCompute}, {out, RW, kStageCompute}});
+    // The CPU's estimate was too small: the region of key 7 is not handed out yet when the graph is recorded.
+    auto r = f.d().record(frame, g.build());
+    ASSERT_EQ(r->state(), RecordingState::Recording);
+    PassEncoder* e = r->list(0)->compute(0);
+    ASSERT_TRUE(e);
+    e->end();
+    // The strips outgrew the budget: the growth is refused, and so is the recording, at once, naming the slot.
+    EXPECT_EQ(frame->grow(7, 1024 * KiB, {}), Grow::Refused);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("stream slot 0"), std::string::npos) << r->refusal();
+    EXPECT_FALSE(r->list(0)->compute(1));
+    bool done = false;
+    r->onDone([&](const Completion&) { done = true; });
+    EXPECT_TRUE(done) << "nothing was submitted: released at once";
+}
+
+TEST(Refusal, AStreamSlotWhoseRegionWasNeverHandedOutCannotBeRead) {
+    Fixture f;
+    auto frame = f.admit(4 * KiB, 1 * KiB);
+    Builder g;
+    const uint32_t strips = g.stream(256, 7), out = g.scratch();
+    g.compute({{strips, R, kStageCompute}, {out, W, kStageCompute}});
+    auto r = f.d().record(frame, g.build());
+    EXPECT_FALSE(r->list(0)->compute(0));
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("never handed out"), std::string::npos) << r->refusal();
+}
+
+TEST(Refusal, ARefusedResidentAllocationYieldsNoAddressAndItsReaderIsRefusedAtOnce) {
+    Fixture f;
+    auto small = f.d().allocate(f.d().residentBudget(), 4 * KiB, "small");
+    auto big = f.d().allocate(f.d().residentBudget(), 1024 * KiB, "big");
+    EXPECT_EQ(small->state(), RangeState::Allocated);
+    EXPECT_EQ(big->state(), RangeState::Refused);
+    EXPECT_EQ(big->cpu(), nullptr);
+    EXPECT_NE(big->refusal().find("budget 'resident'"), std::string::npos) << big->refusal();
+    EXPECT_TRUE(small->publish());
+    Builder g;
+    const uint32_t out = g.scratch();
+    g.compute({{out, W, kStageCompute}});
+    auto r = f.d().record(f.admit(), g.build());
+    EXPECT_TRUE(r->pin(small).ok());
+    EXPECT_FALSE(r->pin(big).ok());
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("'big'"), std::string::npos) << r->refusal();
+    EXPECT_FALSE(r->list(0)->compute(0)) << "no pass of it is opened";
+}
+
+TEST(Refusal, ARangeNotUploadedOrPublishedCannotBePinned) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 1 * KiB, "mesh");
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.d().record(f.admit(), g.build());
+    EXPECT_FALSE(r->pin(range).ok());
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+}
+
+// ---- Uploads --------------------------------------------------------------------------------------------------------
+
+TEST(Uploads, AQueuedCopyPrecedesEverySegmentOfTheNextSubmissionAndFlushReturnsItsSerial) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 1 * KiB, "mesh");
+    auto staged = f.d().stage(range);
+    ASSERT_EQ(staged->bytes().size(), 1 * KiB);
+    EXPECT_TRUE(staged->commit());
+    EXPECT_EQ(range->state(), RangeState::Uploading);
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    EXPECT_TRUE(r->pin(range).ok()) << "an Uploading range can be pinned";
+    const Serial s = f.submitAll(r);
+    auto rec = f.t->submission(s);
+    ASSERT_TRUE(rec);
+    ASSERT_EQ(rec->uploads.size(), 1u);
+    ASSERT_FALSE(rec->head.empty());
+    EXPECT_EQ(rec->head.front().kind, detail::Command::Upload) << "the copy is at the head";
+    EXPECT_EQ(rec->head.back().kind, detail::Command::Barrier) << "then the dependency for every later reader";
+    f.t->completeAll();
+    EXPECT_EQ(range->state(), RangeState::Published);
+    // With no frame after it: flushUploads.
+    auto range2 = f.d().allocate(f.d().residentBudget(), 1 * KiB, "lut");
+    auto staged2 = f.d().stage(range2);
+    staged2->commit();
+    const Serial fl = f.d().flushUploads();
+    ASSERT_TRUE(f.t->submission(fl));
+    EXPECT_EQ(f.t->submission(fl)->uploads.size(), 1u);
+    f.t->complete(fl);
+    EXPECT_EQ(range2->state(), RangeState::Published);
+    // Nothing queued: a mark.
+    const Serial m = f.d().flushUploads();
+    EXPECT_EQ(f.d().finished(), m);
+}
+
+TEST(Uploads, StagingMemoryRefusedLeavesTheRangeAllocatedAndAFailedCopyFailsItsReaders) {
+    DeviceOptions o;
+    o.budgets.resident = 3 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto range = f.d().allocate(f.d().residentBudget(), 2 * KiB, "big");
+    auto staged = f.d().stage(range);
+    EXPECT_TRUE(staged->bytes().empty()) << "no room for staging";
+    EXPECT_FALSE(staged->commit());
+    EXPECT_EQ(range->state(), RangeState::Allocated);
+    auto r2 = f.d().allocate(f.d().residentBudget(), 512, "small");
+    auto st2 = f.d().stage(r2);
+    ASSERT_FALSE(st2->bytes().empty());
+    st2->commit();
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    r->pin(r2);
+    const Serial s = f.submitAll(r);
+    Completion c;
+    f.d().onComplete(s, [&](const Completion& x) { c = x; });
+    f.t->complete(s, true, "fault");
+    EXPECT_EQ(r2->state(), RangeState::Failed);
+    EXPECT_EQ(c.outcome, Outcome::Failed);
+}
+
+// ---- Frames: stream regions, kept slots ------------------------------------------------------------------------------
+
+TEST(Frame, AStreamSlotBindsToTheFramesRegionOfItsKeyInEveryGraph) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB, 2 * KiB);
+    auto region = frame->stream(7, 512);
+    ASSERT_EQ(region.size(), 512u);
+    std::memset(region.data(), 0x5A, 512);
+    Builder g;
+    const uint32_t s = g.stream(512, 7), out = g.scratch(256, 1);
+    g.compute({{s, R, kStageCompute}, {out, W, kStageCompute}});
+    auto r1 = f.record(frame, g.build());
+    auto r2 = f.record(frame, g.build());
+    EXPECT_EQ(f.t->bytes(*r1, s).data(), region.data());
+    EXPECT_EQ(f.t->bytes(*r2, s).data(), region.data());
+    EXPECT_EQ(uint8_t(f.t->bytes(*r2, s)[0]), 0x5A) << "never poisoned: the CPU wrote it";
+    // Grown beyond it: a new region for later graphs; the recordings holding the old keep theirs.
+    auto bigger = frame->stream(7, 1024);
+    ASSERT_EQ(bigger.size(), 1024u);
+    EXPECT_NE(bigger.data(), region.data());
+    EXPECT_EQ(f.t->bytes(*r1, s).data(), region.data());
+}
+
+TEST(Frame, AKeptSlotSurvivesItsGraphAndNothingElseDoes) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    Builder g1;
+    const uint32_t keep = g1.scratch(256, 1), drop = g1.scratch(256, 2);
+    g1.slot(keep).kept = true;
+    g1.compute({{keep, W, kStageCompute}, {drop, W, kStageCompute}});
+    auto r1 = f.record(frame, g1.build());
+    f.submitAll(r1);
+    std::memset(f.t->bytes(*r1, keep).data(), 0x11, 256);
+    f.t->completeAll();
+    EXPECT_EQ(frame->used(), 256u) << "the kept slot, and only it";
+    Builder g2;
+    const uint32_t k2 = g2.scratch(256, 1);
+    g2.slot(k2).carried = true;
+    g2.compute({{k2, R, kStageCompute}, {g2.scratch(256, 3), W, kStageCompute}});
+    auto r2 = f.record(frame, g2.build());
+    EXPECT_EQ(uint8_t(f.t->bytes(*r2, k2)[0]), 0x11);
+    Builder g3;  // key 2 was not kept
+    const uint32_t k3 = g3.scratch(256, 2);
+    g3.slot(k3).carried = true;
+    g3.compute({{k3, R, kStageCompute}});
+    EXPECT_EQ(f.d().record(frame, g3.build())->state(), RecordingState::Refused);
+}
+
+TEST(Frame, PoisonFillsWhatIsNeitherCarriedNorStream) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit(8 * KiB, 1 * KiB);
+    auto region = frame->stream(9, 256);
+    std::memset(region.data(), 0, 256);
+    Builder g;
+    const uint32_t s = g.stream(256, 9), out = g.scratch(256, 1);
+    g.compute({{s, R, kStageCompute}, {out, W, kStageCompute}});
+    auto r = f.record(frame, g.build());
+    uint32_t v = 0;
+    std::memcpy(&v, f.t->bytes(*r, out).data(), 4);
+    EXPECT_EQ(v, 0xA5A5A5A5u);
+    std::memcpy(&v, f.t->bytes(*r, s).data(), 4);
+    EXPECT_EQ(v, 0u);
+}
+
+// ---- Surfaces -------------------------------------------------------------------------------------------------------
+
+struct SurfaceCase {
+    PassGraph g;
+    uint32_t slot;
+    SurfaceCase() {
+        Builder b;
+        slot = b.surface(Format::R8Unorm, 16, 16);
+        b.compute({{slot, W, kStageCompute}});
+        b.handOff({slot});
+        g = b.build();
+    }
+};
+
+TEST(Surface, IsGivenOnlyAfterCompletionAndIsWrittenAgainWhenItWasNot) {
+    Fixture f;
+    auto ring = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    auto s = ring[0];
+    EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {s, s}}).frame) << "one surface, two names";
+    auto frame = f.admit(1 * KiB, 0, 0, 0, {s});
+    EXPECT_EQ(s->state(), SurfaceState::Held);
+    EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {s}}).frame) << "the ring bounds frames in flight";
+    SurfaceCase c;
+    auto r = f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}});
+    EXPECT_EQ(s->state(), SurfaceState::Bound);
+    const Serial serial = f.submitAll(r);
+    EXPECT_EQ(s->state(), SurfaceState::Finished);
+    EXPECT_EQ(s->finishedBy(), serial);
+    EXPECT_FALSE(s->give()) << "not before its serial completed";
+    EXPECT_EQ(f.d().record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}})->state(), RecordingState::Refused)
+        << "not written again before its serial completed";
+    f.t->completeAll();
+    // The frame loop judged the frame wrong: not given; its retry writes the same surface again.
+    auto retry = f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}});
+    ASSERT_EQ(retry->state(), RecordingState::Recording) << retry->refusal();
+    f.submitAll(retry);
+    f.t->completeAll();
+    EXPECT_TRUE(s->give());
+    EXPECT_EQ(s->state(), SurfaceState::ConsumerHeld);
+    frame->release();
+    EXPECT_EQ(s->state(), SurfaceState::ConsumerHeld) << "the consumer holds it";
+    EXPECT_TRUE(s->released());
+    EXPECT_EQ(s->state(), SurfaceState::Free);
+}
+
+TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
+    Fixture f;
+    auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    auto frame = f.admit(1 * KiB, 0, 0, 0, {s});
+    SurfaceCase c;
+    auto r = f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}});
+    r->onSegment([](SegmentEvent& e) { e.reject("overflow"); });
+    f.submitAll(r);
+    f.t->completeAll();
+    EXPECT_FALSE(s->give());
+    EXPECT_EQ(f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}})->state(), RecordingState::Recording);
+}
+
+// ---- Release at the completion of the last submitted segment --------------------------------------------------------
+
+TEST(Release, WhatARecordingHoldsGoesAtItsLastSubmittedSegmentsCompletion) {
+    for (int how = 0; how < 3; ++how) {  // finished, refused, dropped
+        Fixture f;
+        auto range = f.d().allocate(f.d().residentBudget(), 1 * KiB, "lut");
+        range->publish();
+        auto frame = f.admit(8 * KiB, 1 * KiB);
+        ASSERT_FALSE(frame->stream(5, 256).empty());
+        Builder b;
+        const uint32_t st = b.stream(256, 5), s = b.scratch(1 * KiB, 1);
+        b.compute({{st, R, kStageCompute}, {s, W, kStageCompute}});
+        b.compute({{s, RW, kStageCompute}});
+        const PassGraph g = b.lists({1}).segments({1}).build();
+        auto r = f.d().record(frame, g);
+        ASSERT_TRUE(r->pin(range).ok());
+        r->list(0)->compute(0)->end();
+        ASSERT_TRUE(r->list(0)->end());
+        f.submit(r, 0);
+        bool done = false;
+        r->onDone([&](const Completion&) { done = true; });
+        range->retire();
+        if (how == 0) {
+            r->list(1)->compute(1)->end();
+            r->list(1)->end();
+            f.submit(r, 1);
+        }
+        if (how == 1) {
+            EXPECT_FALSE(r->list(1)->compute(0)) << "out of order";
+            EXPECT_EQ(r->state(), RecordingState::Refused);
+        }
+        if (how == 2) r->drop();
+        frame->release();
+        EXPECT_FALSE(done) << "a submitted segment still reads and writes them";
+        EXPECT_GT(f.d().frameBudget().used(), 0u);
+        EXPECT_EQ(range->state(), RangeState::Retired);
+        f.t->completeAll();
+        EXPECT_TRUE(done) << how;
+        EXPECT_EQ(f.d().frameBudget().used(), 0u) << how;
+    }
+}
+
+TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB);
+    Builder b;
+    b.compute({{b.scratch(1 * KiB, 1), W, kStageCompute}});
+    auto r = f.record(frame, b.build());
+    EXPECT_EQ(frame->used(), 1 * KiB);
+    bool done = false;
+    r->onDone([&](const Completion&) { done = true; });
+    r->drop();
+    EXPECT_TRUE(done);
+    EXPECT_EQ(r->state(), RecordingState::Dropped);
+    EXPECT_EQ(frame->used(), 0u);
+    EXPECT_EQ(f.submit(r, 0), 0u) << "what it had not submitted never has a serial";
+}
+
+}  // namespace
+}  // namespace palladion::gpu

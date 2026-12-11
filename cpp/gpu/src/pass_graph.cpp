@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <cstring>
 #include <string_view>
-#include <unordered_map>
 
 namespace palladion::gpu {
 
@@ -245,7 +244,6 @@ private:
                 usesOf[g_.uses[i].slot].push_back(i);
                 passOf[g_.uses[i].slot].push_back(p);
             }
-        std::unordered_map<uint32_t, uint32_t> keys;
         for (uint32_t s = 0; s < n && err_.empty(); ++s) {
             const SlotDecl& d = g_.slots[s];
             const std::vector<uint32_t>& us = usesOf[s];
@@ -258,10 +256,6 @@ private:
             if ((d.carried || d.kept) && !frame) return void(fail(5, slot(s) + " is carried or kept and not frame-local"));
             if ((d.carried || d.kept) && stream) return void(fail(5, slot(s) + " is a stream slot, which is neither carried nor kept"));
             if (us.empty() && !(d.carried && d.kept)) return void(fail(5, slot(s) + " has no use and does not pass through"));
-            if (frame) {
-                auto [it, fresh] = keys.emplace(d.key, s);
-                if (!fresh) return void(fail(5, slot(s) + " has the key of " + slot(it->second)));
-            }
             // Rule 4.
             if (stream && writes) return void(fail(4, slot(s) + " is a stream slot with a writing use"));
             // Rule 3.
