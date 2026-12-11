@@ -120,9 +120,11 @@ host-memory Stream rows), P (pipeline creation times). Run only in a window the 
 
 ## Untimed findings (identity runs, 2026-12-11)
 
-- The chain holds on both backends: `FrameRenderer` == reference == layer on every 2D frame of the examples run, and
-  layer == reference on every W-math frame at 1080p and 4K over the pairwise matrix (results: the dispatcher's
-  findings report).
+- The chain holds on both backends: `FrameRenderer` == reference == layer (today's shape and all-on fused) on every
+  2D frame of the packages run (foundation_seams 1228 frames, vertex_form 522 on both; circle_area 331 on the L4),
+  and layer == reference on every W-math frame at 1080p and 4K over 12 matrix configs per size and backend (on the
+  mini fitted to memory: depth 1 at pack 4 and over, at most 10 threads). The matrix is a pairwise-covering set over
+  the switches, not their full product.
 - Fused == unfused bit for bit on W-math at both sizes on Metal (M2 Pro) and Vulkan (L4), RGBA8 and NV12, as emitted
   and with contraction pinned off; the device's unorm round trip equals the CPU's `code / 255.0f` on both, so the
   NV12 table changes nothing there.
