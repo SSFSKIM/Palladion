@@ -1,0 +1,251 @@
+// tier0n-g2-model: G2's function on the CPU (model.h), judged without bytes (include/tier0n/judge.h). Figures only.
+//
+//   tier0n-g2-model render FILE.pdl FRAME SCALE OUT [--threads N] [--bs OUT.bs.f32]
+//       One frame: OUT is width * height * 4 bytes of RGBA8 over the background (the FD15 shim's command form:
+//       TIER0N_CANDIDATE='<bin> render {pdl} {frame} {scale} {out}'); the stats line on stdout.
+//   tier0n-g2-model judge FILE.pdl [--frames LIST | --every N] [--scales 1,2] [--oracle fxp,prod] [--threads LIST]
+//                         [--repeat R] [--shuffle SEED] [--bleed]
+//       Per frame and scale: the stats, the frame hash, and per oracle the distribution (colour and b_s, unwritten);
+//       with --bleed the registered F-abut bleed. Every (frame, scale) is rendered once per thread count and
+//       repeat, in a shuffled order with --shuffle; its hashes must all be equal (exit 1 otherwise). A summary per
+//       scale and oracle closes.
+//   tier0n-g2-model anchor DIR [--forms V0a,V0b,V1,V2]
+//       The deep-zoom band on Z-<form>.pdl frame 0 at scale 1 (the bar: V1 off = 0).
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "model.h"
+#include "palladion/perf/pdl.h"
+#include "tier0n/judge.h"
+
+namespace pdl = palladion::perf::pdl;
+namespace jd = tier0n::judge;
+namespace g2 = tier0n::g2;
+namespace t0 = palladion::render::tier0;
+
+namespace {
+
+std::vector<std::string> split(const std::string& s) {
+  std::vector<std::string> out;
+  size_t a = 0;
+  while (a <= s.size()) {
+    size_t b = s.find(',', a);
+    if (b == std::string::npos) b = s.size();
+    if (b > a) out.push_back(s.substr(a, b - a));
+    a = b + 1;
+  }
+  return out;
+}
+
+struct Opts {
+  std::vector<std::string> pos;
+  std::map<std::string, std::string> kv;
+  std::set<std::string> flags;
+};
+Opts parse(int argc, char** argv, int from, const std::set<std::string>& flag_names) {
+  Opts o;
+  for (int i = from; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a.rfind("--", 0) == 0) {
+      if (flag_names.count(a)) o.flags.insert(a);
+      else if (i + 1 < argc) o.kv[a] = argv[++i];
+      else throw std::runtime_error(a + " needs a value");
+    } else {
+      o.pos.push_back(a);
+    }
+  }
+  return o;
+}
+std::string get(const Opts& o, const std::string& k, const std::string& def) {
+  auto it = o.kv.find(k);
+  return it == o.kv.end() ? def : it->second;
+}
+
+std::vector<uint32_t> frames_of(const Opts& o, const pdl::File& f) {
+  std::vector<uint32_t> out;
+  if (o.kv.count("--every")) {
+    uint32_t n = uint32_t(std::stoul(o.kv.at("--every")));
+    for (uint32_t i = 0; i < f.frame_count; i += n) out.push_back(i);
+    return out;
+  }
+  std::string s = get(o, "--frames", "0");
+  if (s == "all") {
+    for (uint32_t i = 0; i < f.frame_count; ++i) out.push_back(i);
+    return out;
+  }
+  for (const std::string& t : split(s)) {
+    uint32_t v = uint32_t(std::stoul(t));
+    if (v >= f.frame_count) throw std::runtime_error("frame " + t + " beyond the file's " + std::to_string(f.frame_count));
+    out.push_back(v);
+  }
+  return out;
+}
+
+std::string stats_json(const g2::Stats& s) {
+  char b[1024];
+  std::snprintf(b, sizeof b,
+                "{\"draws\":%llu,\"visible\":%llu,\"segments\":%llu,\"incidences\":%llu,\"crossings\":%llu,"
+                "\"path_tiles\":%llu,\"edged\":%llu,\"solid\":%llu,\"entries\":%llu,\"culled\":%llu,\"tiles\":%llu,"
+                "\"empty_tiles\":%llu,\"max_entries\":%llu,\"complex_px\":%llu,\"analytic\":%llu,\"masked\":%llu,"
+                "\"uniform\":%llu,\"solid_px\":%llu,\"edge_evals\":%llu,\"frag_overflows\":%llu,\"open_vertices\":%llu}",
+                (unsigned long long)s.draws, (unsigned long long)s.visible, (unsigned long long)s.segments,
+                (unsigned long long)s.incidences, (unsigned long long)s.crossings, (unsigned long long)s.path_tiles,
+                (unsigned long long)s.edged, (unsigned long long)s.solid, (unsigned long long)s.entries,
+                (unsigned long long)s.culled, (unsigned long long)s.tiles, (unsigned long long)s.empty_tiles,
+                (unsigned long long)s.max_entries, (unsigned long long)s.complex_px, (unsigned long long)s.analytic,
+                (unsigned long long)s.masked, (unsigned long long)s.uniform, (unsigned long long)s.solid_px,
+                (unsigned long long)s.edge_evals, (unsigned long long)s.frag_overflows,
+                (unsigned long long)s.open_vertices);
+  return b;
+}
+
+jd::Frame frame_of(const g2::Output& out) {
+  return jd::Frame{out.width, out.height, out.rgba8.data(), out.bs.data(), jd::BsFormat::F32};
+}
+
+void write_file(const std::string& path, const void* p, size_t n) {
+  std::ofstream f(path, std::ios::binary);
+  f.write(static_cast<const char*>(p), std::streamsize(n));
+  if (!f) throw std::runtime_error("cannot write " + path);
+}
+
+double now_ms() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+int cmd_render(const Opts& o) {
+  if (o.pos.size() != 4) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
+  const pdl::File f = pdl::read(o.pos[0]);
+  const uint32_t frame = uint32_t(std::stoul(o.pos[1]));
+  const float scale = std::stof(o.pos[2]);
+  t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
+  g2::Model m(pool);
+  g2::Output out;
+  g2::Stats st;
+  m.render(pdl::frame(f, frame, scale), pdl::background(f), out, &st);
+  write_file(o.pos[3], out.rgba8.data(), out.rgba8.size());
+  if (o.kv.count("--bs")) write_file(o.kv.at("--bs"), out.bs.data(), out.bs.size() * sizeof(float));
+  std::printf("%s\n", stats_json(st).c_str());
+  return 0;
+}
+
+int cmd_judge(const Opts& o) {
+  if (o.pos.size() != 1) throw std::runtime_error("judge FILE.pdl [options]");
+  const std::string path = o.pos[0];
+  const std::string name = path.substr(path.find_last_of('/') + 1);
+  const pdl::File f = pdl::read(path);
+  const std::vector<uint32_t> frames = frames_of(o, f);
+  std::vector<float> scales;
+  std::vector<std::string> scale_text = split(get(o, "--scales", "1"));
+  for (const std::string& s : scale_text) scales.push_back(std::stof(s));
+  std::vector<jd::Oracle> oracles;
+  for (const std::string& s : split(get(o, "--oracle", "fxp,prod"))) oracles.push_back(jd::parse_oracle(s));
+  std::vector<int> threads;
+  for (const std::string& s : split(get(o, "--threads", "0"))) threads.push_back(std::stoi(s));
+  const int repeat = std::stoi(get(o, "--repeat", "1"));
+  const bool bleed = o.flags.count("--bleed") > 0;
+  // the renders: every (frame, scale) once per thread count and repeat, in one (shuffled) order
+  struct Job {
+    size_t fi, si;
+    int threads, rep;
+  };
+  std::vector<Job> jobs;
+  for (int r = 0; r < repeat; ++r)
+    for (int t : threads)
+      for (size_t fi = 0; fi < frames.size(); ++fi)
+        for (size_t si = 0; si < scales.size(); ++si) jobs.push_back({fi, si, t, r});
+  if (o.kv.count("--shuffle")) {
+    std::mt19937 rng(uint32_t(std::stoul(o.kv.at("--shuffle"))));
+    std::shuffle(jobs.begin(), jobs.end(), rng);
+  }
+  std::map<int, std::unique_ptr<t0::ThreadPool>> pools;
+  for (int t : threads) pools[t] = std::make_unique<t0::ThreadPool>(t);
+  t0::ThreadPool& judge_pool = *pools.begin()->second;
+  std::map<std::pair<size_t, size_t>, std::string> first_hash;
+  std::map<std::pair<size_t, size_t>, bool> judged;
+  std::map<std::pair<size_t, size_t>, jd::Result> sums;  // (scale, oracle)
+  uint64_t mismatched = 0, renders = 0;
+  for (const Job& j : jobs) {
+    g2::Model m(*pools.at(j.threads));
+    g2::Output out;
+    g2::Stats st;
+    const t0::DisplayList dl = pdl::frame(f, frames[j.fi], scales[j.si]);
+    const double t0ms = now_ms();
+    m.render(dl, pdl::background(f), out, &st);
+    const double ms = now_ms() - t0ms;
+    ++renders;
+    const jd::Frame cand = frame_of(out);
+    const std::string h = jd::frame_hash(cand);
+    auto key = std::make_pair(j.fi, j.si);
+    auto it = first_hash.find(key);
+    if (it == first_hash.end()) first_hash[key] = h;
+    else if (it->second != h) {
+      ++mismatched;
+      std::printf("{\"mismatch\":\"%s f%u s%s\",\"threads\":%d,\"repeat\":%d}\n", name.c_str(), frames[j.fi],
+                  scale_text[j.si].c_str(), j.threads, j.rep);
+    }
+    if (judged[key]) continue;
+    judged[key] = true;
+    std::string line = "{\"key\":\"" + name + " f" + std::to_string(frames[j.fi]) + " s" + scale_text[j.si] +
+                       "\",\"hash\":\"" + h + "\",\"model_ms\":" + std::to_string(int(ms)) + ",\"stats\":" + stats_json(st);
+    for (size_t oi = 0; oi < oracles.size(); ++oi) {
+      const jd::Reference ref = jd::reference(f, frames[j.fi], scales[j.si], oracles[oi], judge_pool);
+      const jd::Result r = jd::compare(ref, cand);
+      jd::accumulate(sums[{j.si, oi}], r);
+      line += ",\"" + std::string(jd::oracle_name(oracles[oi])) + "\":" + jd::to_json(r);
+    }
+    if (bleed) line += ",\"bleed\":" + jd::to_json(jd::bleed(path, frames[j.fi], scales[j.si], cand));
+    std::printf("%s}\n", line.c_str());
+    std::fflush(stdout);
+  }
+  for (size_t si = 0; si < scales.size(); ++si)
+    for (size_t oi = 0; oi < oracles.size(); ++oi)
+      std::printf("{\"summary\":\"%s s%s\",\"oracle\":\"%s\",\"frames\":%zu,\"result\":%s}\n", name.c_str(),
+                  scale_text[si].c_str(), jd::oracle_name(oracles[oi]), frames.size(),
+                  jd::to_json(sums[{si, oi}]).c_str());
+  std::printf("identity: %llu renders, %llu mismatched\n", (unsigned long long)renders, (unsigned long long)mismatched);
+  return mismatched ? 1 : 0;
+}
+
+int cmd_anchor(const Opts& o) {
+  if (o.pos.size() != 1) throw std::runtime_error("anchor DIR [--forms LIST]");
+  const std::string dir = o.pos[0];
+  t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
+  int bad = 0;
+  for (const std::string& form : split(get(o, "--forms", "V0a,V0b,V1,V2"))) {
+    const pdl::File f = pdl::read(dir + "/Z-" + form + ".pdl");
+    g2::Model m(pool);
+    g2::Output out;
+    g2::Stats st;
+    m.render(pdl::frame(f, 0, 1.f), pdl::background(f), out, &st);
+    const jd::Anchor a = jd::anchor_band(dir, form, frame_of(out));
+    std::printf("%s\n", jd::to_json(a).c_str());
+    if (form == "V1" && a.off != 0) bad = 1;
+  }
+  return bad;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    if (argc < 2) throw std::runtime_error("usage: tier0n-g2-model render|judge|anchor ...");
+    const std::string cmd = argv[1];
+    const Opts o = parse(argc, argv, 2, {"--bleed"});
+    if (cmd == "render") return cmd_render(o);
+    if (cmd == "judge") return cmd_judge(o);
+    if (cmd == "anchor") return cmd_anchor(o);
+    throw std::runtime_error("unknown command " + cmd);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "tier0n-g2-model: %s\n", e.what());
+    return 2;
+  }
+}
