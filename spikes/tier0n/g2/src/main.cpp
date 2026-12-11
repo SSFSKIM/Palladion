@@ -100,6 +100,7 @@ struct Args {
   bool keep = false;          // the kept-coverage form written (check: compared with the model's; time: its cost)
   uint32_t keep_mb = 128;
   int ref = 0;                // compose: the frame whose kept coverage the others are composited from
+  bool ref_set = false;       // mixed: --ref given
   int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
   int back = 1;               // ref: the reference is the frame this many list positions back
   bool oracle = false;        // ref: kept tiles are computed anyway and their records compared with the reference's
@@ -914,6 +915,180 @@ int cmd_ref(const Args& a) {
 
 }  // namespace
 
+// mixed FILE [--frames LIST] [--scales S] [--ref R] [--sustain N] [--no-bs] [--compose plain|lanes|tg] [--backend B]
+//   The mixed row: kept coverage the CPU wrote (the model's records, as the CPU executor would write them) uploaded
+//   (Gpu::upload_records) and composited by the GPU's composite-only entry. Without --ref the listed frames
+//   alternate: a CPU frame (its own records uploaded, then composited with its paints) and a G2 frame (rendered in
+//   full, between uploads). With --ref R: R's records are uploaded once and every listed frame is composited from
+//   them, a G2 frame rendered in full between each two (a frame of another geometry must be refused). Every frame
+//   against the model's render byte for byte. Then one JSON line per scale for the first CPU frame: the host's
+//   upload_records ms (staging and relocation), the bytes, and the GPU ms of the upload's copies and the composite.
+int cmd_mixed(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  const std::string name = a.file.substr(a.file.find_last_of('/') + 1);
+  auto dev = make_device(a.backend);
+  const auto& info = dev->info();
+  const std::string workload = a.workload.empty() ? name : a.workload;
+  const std::array<float, 4> bg = pdl::background(file);
+  t0::ThreadPool pool(a.threads);
+  g2::Model model(pool);
+  model.keep(true);
+  int bad = 0;
+  const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
+  for (const std::string& ss : split(a.scales)) {
+    const float scale = std::stof(ss);
+    g2::GpuOptions go;
+    go.bs = a.bs;
+    go.capture = true;
+    go.reuse = false;
+    go.keep = true;
+    go.keep_mb = a.keep_mb;
+    go.compose = a.compose;
+    g2::Gpu gpu(*dev, file.paths, go);
+    uint64_t n = 0, ident = 0, refused = 0;
+    auto same = [&](const g2::GpuFrame& f, const g2::Output& m, const std::string& label) {
+      std::vector<uint8_t> rgba;
+      std::vector<uint16_t> bsh;
+      gpu.read(f, rgba, &bsh);
+      uint64_t px_diff = 0, bs_diff = 0;
+      for (size_t p = 0; p < rgba.size() / 4; ++p) {
+        px_diff += std::memcmp(&rgba[4 * p], &m.rgba8[4 * p], 4) != 0;
+        if (a.bs) {
+          bool dd = false;
+          for (int j = 0; j < 4; ++j) dd = dd || bsh[4 * p + j] != jd::to_half(m.bs[4 * p + j]);
+          bs_diff += dd;
+        }
+      }
+      ++n;
+      if (px_diff || bs_diff) {
+        std::printf("%s: %llu pixels differ, b_s on %llu\n", label.c_str(), (unsigned long long)px_diff,
+                    (unsigned long long)bs_diff);
+        bad = 1;
+      } else {
+        ++ident;
+      }
+    };
+    // a composite-only frame from the uploaded records; false when refused
+    auto compose = [&](const t0::DisplayList& dl, g2::GpuFrame& f) {
+      f = gpu.set_frame(dl, bg);
+      auto* e = dev->begin();
+      gpu.record_compose(e, f);
+      dev->wait(dev->submit(e));
+      g2::GpuCounts cc;
+      gpu.finish(f, cc);
+      if (cc.stale) return false;
+      if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
+      return true;
+    };
+    auto g2_frame = [&](const t0::DisplayList& dl, const std::string& label) {
+      g2::GpuCounts c;
+      const g2::GpuFrame f = run_once(*dev, gpu, dl, bg, c);
+      g2::Output m;
+      model.render(dl, bg, m, nullptr);
+      same(f, m, label + " (G2)");
+    };
+    std::vector<uint32_t> up_kc, up_off;  // the first CPU frame's records (the timing below)
+    t0::DisplayList up_dl;
+    for (uint32_t fr : frames) {  // regions grown first: a G2 frame that overflows re-lays WORK out (an upload is lost)
+      g2::GpuCounts c;
+      run_once(*dev, gpu, pdl::frame(file, fr, scale), bg, c);
+    }
+    if (a.ref_set) {
+      const t0::DisplayList dr = pdl::frame(file, uint32_t(a.ref), scale);
+      g2::Output ro;
+      model.render(dr, bg, ro, nullptr);
+      const g2::GpuFrame fr = gpu.set_frame(dr, bg);
+      auto* e = dev->begin();
+      gpu.upload_records(e, fr, ro.kc, ro.kc_off);
+      dev->wait(dev->submit(e));
+      up_kc = ro.kc, up_off = ro.kc_off, up_dl = dr;
+      for (size_t i = 0; i < frames.size(); ++i) {
+        const t0::DisplayList dl = pdl::frame(file, frames[i], scale);
+        const std::string label = name + " f" + std::to_string(frames[i]) + " s" + ss;
+        g2::GpuFrame f;
+        if (!compose(dl, f)) {
+          ++refused;
+          std::printf("%s: refused (R f%d's geometry is not this frame's)\n", label.c_str(), a.ref);
+        } else {
+          g2::Output m;
+          model.render(dl, bg, m, nullptr);
+          same(f, m, label + " (from R's uploaded records)");
+        }
+        if (i + 1 < frames.size()) g2_frame(pdl::frame(file, frames[i + 1], scale), name + " f" + std::to_string(frames[i + 1]) + " s" + ss);
+      }
+    } else {
+      for (size_t i = 0; i < frames.size(); ++i) {
+        const t0::DisplayList dl = pdl::frame(file, frames[i], scale);
+        const std::string label = name + " f" + std::to_string(frames[i]) + " s" + ss;
+        if (i & 1) {
+          g2_frame(dl, label);
+          continue;
+        }
+        g2::Output m;
+        model.render(dl, bg, m, nullptr);
+        g2::GpuFrame f = gpu.set_frame(dl, bg);
+        auto* e = dev->begin();
+        gpu.upload_records(e, f, m.kc, m.kc_off);
+        gpu.record_compose(e, f);
+        dev->wait(dev->submit(e));
+        g2::GpuCounts cc;
+        gpu.finish(f, cc);
+        if (cc.stale) {
+          std::printf("%s: refused (its own records)\n", label.c_str());
+          bad = 1;
+          continue;
+        }
+        if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
+        same(f, m, label + " (CPU records)");
+        if (up_kc.empty()) up_kc = m.kc, up_off = m.kc_off, up_dl = dl;
+      }
+    }
+    std::printf("%s s%s: %llu of %llu frames identical to the model's render; %llu refused\n", name.c_str(), ss.c_str(),
+                (unsigned long long)ident, (unsigned long long)n, (unsigned long long)refused);
+    if (up_kc.empty()) continue;
+    // the first CPU frame: upload + composite, sustained (the same bytes staged each time)
+    g2::GpuFrame f = gpu.set_frame(up_dl, bg);
+    std::vector<uint64_t> serials;
+    std::vector<double> host_ms;
+    std::vector<std::array<uint32_t, 2>> ts(size_t(a.sustain));
+    std::vector<std::vector<std::pair<std::string, uint32_t>>> st(size_t(a.sustain));
+    for (int r = 0; r < a.sustain; ++r) {
+      auto* e = dev->begin();
+      ts[size_t(r)][0] = e->timestamp();
+      const Clock::time_point h0 = Clock::now();
+      gpu.upload_records(e, f, up_kc, up_off);
+      host_ms.push_back(ms_since(h0));
+      ts[size_t(r)][1] = e->timestamp();
+      gpu.record_compose(e, f, &st[size_t(r)]);
+      serials.push_back(dev->submit(e));
+      dev->wait(serials.back());  // the slot's staging is rewritten next
+    }
+    std::vector<double> up_ms, comp_ms;
+    for (int r = a.sustain / 2; r < a.sustain; ++r) {
+      auto ns = dev->timestamps(serials[size_t(r)]);
+      up_ms.push_back((ns[ts[size_t(r)][1]] - ns[ts[size_t(r)][0]]) * 1e-6);
+      const auto& s = st[size_t(r)];
+      comp_ms.push_back((ns[s[1].second] - ns[s[0].second]) * 1e-6);
+    }
+    g2::GpuCounts cc;
+    gpu.finish(f, cc);
+    if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
+    double load[3] = {0, 0, 0};
+    getloadavg(load, 3);
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-mixed-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
+                "\"host_ms\":{\"upload_records\":%.4f},\"gpu_ms\":{\"upload\":%.4f,\"compose\":%.4f},"
+                "\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,"
+                "\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
+                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : "plain", a.bs ? "-bs" : "", jesc(workload).c_str(),
+                up_dl.width, up_dl.height, median(host_ms), median(up_ms), median(comp_ms),
+                median(up_ms) + median(comp_ms), (unsigned long long)(up_kc.size() * 4 + up_off.size() * 20),
+                info.backend.c_str(), jesc(info.adapter).c_str(), load[0], jesc(a.commit).c_str(),
+                jesc(a.token).c_str());
+    std::fflush(stdout);
+  }
+  return bad;
+}
+
 int main(int argc, char** argv) {
   try {
     Args a;
@@ -939,7 +1114,7 @@ int main(int argc, char** argv) {
       else if (s == "--workload") a.workload = next();
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();
-      else if (s == "--knob") a.knob = uint32_t(std::stoul(next()));
+      else if (s == "--knob") a.knob = uint32_t(std::stoul(next(), nullptr, 0));
       else if (s == "--fine") a.lite = next() == "lite";
       else if (s == "--keep") a.keep = true;
       else if (s == "--back") a.back = std::stoi(next());
@@ -949,7 +1124,7 @@ int main(int argc, char** argv) {
         a.compose = v == "lanes" ? 1u : v == "tg" ? 2u : v == "plain" ? 0u : throw std::runtime_error("--compose plain|lanes|tg");
       }
       else if (s == "--keep-mb") a.keep_mb = uint32_t(std::stoul(next()));
-      else if (s == "--ref") a.ref = std::stoi(next());
+      else if (s == "--ref") a.ref = std::stoi(next()), a.ref_set = true;
       else if (s == "--drop") a.drop = std::stoi(next());
       else if (s == "--swap") {
         auto v = split(next());
@@ -976,6 +1151,7 @@ int main(int argc, char** argv) {
     if (a.cmd == "render") return cmd_render(a);
     if (a.cmd == "compose") return cmd_compose(a);
     if (a.cmd == "ref") return cmd_ref(a);
+    if (a.cmd == "mixed") return cmd_mixed(a);
     throw std::runtime_error("unknown command " + a.cmd);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-g2: %s\n", e.what());

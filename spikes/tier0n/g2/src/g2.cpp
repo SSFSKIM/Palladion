@@ -55,6 +55,7 @@ double now_ms() {
 struct Gpu::Impl {
   struct Slot {
     gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr, *kc_rb = nullptr;
+    gpu::Buffer* up = nullptr;  // upload_records' staging (records, then the index's offsets)
     int W = 0, H = 0;
     uint32_t wbank = 0;  // the kept-coverage bank this frame writes
     uint32_t tiles = 0;
@@ -74,6 +75,7 @@ struct Gpu::Impl {
   // reuse: OUT and R_KEYS describe the last recorded frame's pixels, of this size and output form
   bool keys_valid = false;
   uint32_t ref_bank = 3;  // the pinned reference's bank (3: none)
+  bool ref_uploaded = false;  // the pinned bank came from upload_records: the composite-only entry's alone
   int last_w = 0, last_h = 0;
   uint64_t out_pixels = 0;
   std::vector<uint32_t> rec;
@@ -110,7 +112,7 @@ struct Gpu::Impl {
     for (auto* b : {paths, verbs, points, work, out, bs, ctr})
       if (b) dev.destroy(b);
     for (Slot& s : slots)
-      for (auto* b : {s.consts, s.draws, s.ctr_rb, s.out_rb, s.kc_rb})
+      for (auto* b : {s.consts, s.draws, s.ctr_rb, s.out_rb, s.kc_rb, s.up})
         if (b) dev.destroy(b);
   }
 
@@ -288,7 +290,7 @@ struct Gpu::Impl {
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u);
     s.wbank = ref_bank < 2 ? 1u - ref_bank : 0u;
-    cw[C_KBANK] = s.wbank | (ref_bank << 1) | (opt.oracle ? 8u : 0u);
+    cw[C_KBANK] = s.wbank | ((ref_uploaded ? 3u : ref_bank) << 1) | (opt.oracle ? 8u : 0u);
     cw[C_FZERO] = fbits(0.f);
     cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
@@ -456,6 +458,73 @@ struct Gpu::Impl {
     e->barrier();
   }
 
+  void upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
+                      const std::vector<uint32_t>& kc_off) {
+    if (!opt.keep) throw std::logic_error("g2: upload_records needs GpuOptions::keep");
+    Slot& s = slots[f.slot];
+    if (kc_off.size() != s.tiles) throw std::invalid_argument("g2: upload_records: kc_off is not the frame's tile count");
+    const uint64_t bank = cap[R_KC] / 2;
+    if (kc.size() + G2_KC_HDR > bank)
+      throw std::length_error("g2: upload_records: the records exceed a kept-coverage bank (GpuOptions::keep_mb)");
+    const uint32_t u = ref_bank < 2 ? 1u - ref_bank : 0u;  // the bank not pinned
+    // the records at the bank's word G2_KC_HDR - 1 on (kc[0], the pad, on the header's last word, which is free)
+    const uint32_t base = uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1);
+    const uint64_t rec_bytes = kc.size() * 4, idx_bytes = uint64_t(s.tiles) * 5 * 4;
+    const uint64_t need = 8 * 4 + rec_bytes + idx_bytes;
+    if (!s.up || s.up->size < need) {
+      if (s.up) dev.destroy(s.up);
+      s.up = dev.create(need, gpu::Mem::Upload);
+    }
+    uint32_t* hdr = static_cast<uint32_t*>(s.up->map);
+    const uint32_t* cw = static_cast<const uint32_t*>(s.consts->map);  // f's constants (set_frame)
+    for (uint32_t k = 0; k < 4; ++k) hdr[k] = cw[C_GKEY + k];
+    hdr[4] = cw[C_NDL];
+    hdr[5] = G2_KC_MAGIC;
+    hdr[6] = 0;
+    hdr[7] = 0;
+    uint32_t* rec = hdr + 8;
+    if (!kc.empty()) std::memcpy(rec, kc.data(), rec_bytes);
+    uint32_t* idx = rec + kc.size();
+    const uint64_t n_kc = kc.size();
+    auto bad = [](const char* what) { throw std::invalid_argument(std::string("g2: upload_records: ") + what); };
+    for (uint32_t t = 0; t < s.tiles; ++t) {
+      const uint32_t r = kc_off[t];
+      uint32_t* w = idx + uint64_t(t) * 5;
+      w[1] = w[2] = w[3] = w[4] = 0;  // no coverage keys: the bank serves the composite-only entry alone
+      if (r == 0) {
+        w[0] = 0;
+        continue;
+      }
+      if (r >= n_kc) bad("a tile's offset is beyond the records");
+      const uint32_t h = kc[r], n = h & 0xFFFFu;
+      const uint64_t e0 = uint64_t(r) + 1 + (((h >> 16) & 1u) ? 8u : 0u);
+      if (n == 0 || e0 + n > n_kc) bad("a record's header");
+      uint32_t ne = 0;
+      for (uint32_t j = 0; j < n; ++j) ne += kc[e0 + j] >> 31;
+      if (e0 + n + 8ull * ne > n_kc) bad("a record's chunk table");
+      for (uint64_t c = e0 + n; c < e0 + n + 8ull * ne; ++c) {  // chunk offsets: into the bank's words
+        if (kc[c] == 0) continue;
+        if (uint64_t(kc[c]) + 2 > n_kc) bad("a chunk offset is beyond the records");
+        rec[c] = kc[c] + base;
+      }
+      w[0] = r + base;
+    }
+    // the header and records into bank u, the offsets into its index; then the composite-only entry reads bank u
+    if (dirty) {  // a new layout: the regions that must start at zero (record() would do it first)
+      e->fill(work, 0, work->size, 0);
+      e->barrier();
+      dirty = false;
+    }
+    const uint64_t b0 = (off[R_KC] + uint64_t(u) * bank) * 4;
+    e->barrier();  // earlier frames' reads of bank u (and of its index) are done
+    e->copy(s.up, 0, work, b0, 8 * 4);
+    if (rec_bytes > 4) e->copy(s.up, 8 * 4 + 4, work, b0 + uint64_t(G2_KC_HDR) * 4, rec_bytes - 4);
+    e->copy(s.up, 8 * 4 + rec_bytes, work, (off[R_KCI] + uint64_t(u) * (cap[R_KCI] / 2) * 5) * 4, idx_bytes);
+    e->barrier();
+    ref_bank = u;
+    ref_uploaded = true;
+  }
+
   bool finish(const GpuFrame& f, GpuCounts& c) {
     const uint32_t* k = static_cast<const uint32_t*>(slots[f.slot].ctr_rb->map);
     c.error = k[K_ERROR];
@@ -516,8 +585,18 @@ void Gpu::record(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::
 }
 bool Gpu::finish(const GpuFrame& f, GpuCounts& c) { return impl_->finish(f, c); }
 void Gpu::read(const GpuFrame& f, std::vector<uint8_t>& rgba8, std::vector<uint16_t>* bs) { impl_->read(f, rgba8, bs); }
-void Gpu::pin_reference(const GpuFrame& f) { impl_->ref_bank = impl_->slots[f.slot].wbank; }
-void Gpu::clear_reference() { impl_->ref_bank = 3; }
+void Gpu::pin_reference(const GpuFrame& f) {
+  impl_->ref_bank = impl_->slots[f.slot].wbank;
+  impl_->ref_uploaded = false;
+}
+void Gpu::clear_reference() {
+  impl_->ref_bank = 3;
+  impl_->ref_uploaded = false;
+}
+void Gpu::upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<uint32_t>& kc,
+                         const std::vector<uint32_t>& kc_off) {
+  impl_->upload_records(e, f, kc, kc_off);
+}
 void Gpu::record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
   impl_->record_compose(e, f, stamps);
 }
