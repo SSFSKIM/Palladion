@@ -47,74 +47,69 @@ shape was.**
   writes the final colour, in seven dispatches. On the L4 it beats the CPU path's whole-machine throughput with the
   CPU idle. On W-illus-flat 1080p it takes 4.14 ms of GPU a frame, against 8.93 ms of G1 strips plus 2.32 ms of
   production's resolve.
-- **Identity is kept in the other direction.** G2's function is defined once, by its CPU model. A CPU executor
-  computes it byte for byte at about C0+'s cost, and kept per-tile coverage joins the two executors, so a render can
-  mix them frame by frame with no pixel moving.
+- **Identity is kept in the other direction.** G2's function is defined once, by its CPU model. As ruled, it is FXP's
+  edge rule on a 2^-10 px grid, with two rules fixing its float boundary. The CPU model, a CPU executor, Vulkan on the
+  L4 and Metal on the mini compute it byte for byte, the directed denormal test included. A render may therefore
+  choose its executor per frame, or per backend, without a pixel moving.
 
 | backend | fastest exact Tier 0 found | margin | what limits it | status |
 |---|---|---|---|---|
-| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed (17:39Z). A 3-16% gain since (exact 32-bit products), untimed |
-| Vulkan, frames that reuse | G2's composite-only entry for paint-only frames; tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat 0.49-0.53 / 1.28-1.35 ms with no CPU work, about half the CPU path's fused resolve. A frame of the move class (`W-illus-flat-move40`) costs 41-47% less than the same frame in full, with the reference up to 28 frames back | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | untimed |
-| Metal (mini) | Still round one's: **C0+'s CPU strips and `cs8b`**, one compute pass from strips to the final colour. The mixed mode (the CPU executor's coverage, composited on the GPU by G2's entry) is the likely successor; it is not yet faster | Round one's: the resolve 2.8-4.2x production's on heavy frames; the frame about 1.3-1.7x (composed from parts) | G2 is exact on Apple GPUs, but every phase runs 10-20x its L4 time (W-illus-flat 54 ms at 1080p, against a target near 14). Its composite-only entry takes 5.7 / 13.8 ms where `cs8b` resolves the same frame in 3.7 / 9.5 | provisional |
-| CPU, any host | **C0+** for production's function; **the CPU executor** for G2's | The executor against C0+, frame-per-core cost (one thread): W-illus-flat 10-19% less; S-60k 9% less to 36% more; W-math 11% less to 18% more | S-60k's per-entry setup; W-math's serial per-tile phases (both being cut) | mini and L4 rows timed; palladion-cpu rows untimed |
-| lost | H1-vk and H1-mtl (hardware raster, round one); G1 under either rule | | | timed |
+| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed at 2^-8 (17:39Z); the timed retake at 2^-10 is pending |
+| Vulkan, frames that reuse | G2's composite-only entry for paint-only frames (split form); tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat 0.6 / 1.2 ms with no CPU work, about half the CPU path's fused resolve or less. A frame of the move class (`W-illus-flat-move40`) costs 41-47% less than the same frame in full, with the reference up to 28 frames back | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | untimed |
+| Metal (mini) | **The CPU executor, then G2's split composite on the GPU**, with no mixing. Byte-identical to the L4's frames | A whole render, W-illus-flat 1080p / 4K: 58-62 / 34-37 fps, against production as built at 46 / 22 (1.3x / 1.7x; indicative, untimed against timed). Level with round one's C0+ and `cs8b` (63 / 37) | The executor's ARM cost on S-60k: 22-27% under round one as a whole render, 10-26% dearer than C0+ per core, being worked. G2 in full on Metal is 3.4-14x slower than this path, and mixing the two halves it | untimed; the executor's rows timed |
+| CPU, any host | **C0+** for production's function; **the CPU executor** for G2's | The executor against C0+, frame-per-core cost (one thread), timed on the mini at 2^-10: W-illus-flat 9-14% less; W-math 1-19% more; S-60k 10-24% more. On palladion-cpu (x86) after the overhead fix: 0.69-1.05x on all three | S-60k on ARM, as above | timed on the mini and the L4 (W-math); palladion-cpu untimed |
+| lost | H1-vk and H1-mtl (hardware raster, round one); G1 under either rule; mixing executors on the Mac | | | timed (H1, G1); untimed (mixing) |
 
 **What each freedom bought, and what reuse added:**
 
 | freedom | what it bought | evidence |
 |---|---|---|
-| The edge rule: FXP's int64 side test on a 2^-8 px grid, in place of binary64 and correctly rounded float primitives | On the GPU, 6-12% on heavy frames, almost all in the piece setup; light frames 1-2% slower. On a CPU core, nothing: FXP costs 19-27% more than production's rule. On Metal, which has no binary64, it makes a GPU builder possible at all. Exact integer side tests also make atomic order irrelevant, which the order-free binning needs | R1 [timed]; section 12 [untimed] |
+| The edge rule: FXP's int64 side test on a snapped grid (2^-8 measured in R1; 2^-10 as ruled), in place of binary64 and correctly rounded float primitives | On the GPU, 6-12% on heavy frames, almost all in the piece setup; light frames 1-2% slower. On a CPU core, nothing: FXP costs 19-27% more than production's rule. On Metal, which has no binary64, it makes a GPU builder possible at all. Exact integer side tests also make atomic order irrelevant, which the order-free binning needs. The grid moved from 2^-8 to 2^-10 at no measured cost | R1 [timed]; sections 12 and 16 [untimed] |
 | Production's shape, replaced by seven dispatches, order-free binning, coverage inside the output pass and complexity per pixel. (Per-pixel complexity cannot be separated from dropping the strip buffer: the fine pass decides per pixel what production decides per tile) | Most of the gain. G1's strips plus production's resolve against G2's whole frame: W-illus-flat 1080p 11.25 to 4.14 ms; S-60k 14.0 to 8.41; W-math 0.92 to 0.385 | G1 round three, production's resolve and G2, all [timed] |
-| Simple pixels in fixed point (coverage at 2^-16, colour at 2^-24) in place of float | Integer arithmetic that every executor computes alike, which is what lets the CPU executor equal the GPU. No speed gain measured on the L4. A suspect in Metal's composite cost (under test) | [untimed] |
+| Simple pixels in fixed point (coverage at 2^-16, colour at 2^-24) in place of float | Integer arithmetic that every executor computes alike, which is what lets the CPU executor and Metal equal the L4. No speed cost found: on Metal its multiplies are 12-14% of the composite, and float does no better | [untimed] |
 | The opaque cut: a tile's list cut below its topmost opaque solid | 39% of W-illus-flat's entries removed (12.3 to 7.5 a tile); time not isolated | [counted] |
 | Reuse per tile, by a key over values (not a freedom from identity; lever 2) | Paint-only frames 5-8x below a full frame; moving-shape frames 41-47% below | [untimed] |
 
 What the numbers say, in order of weight:
 
-- **On the L4 the GPU path now wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's
-  throughput on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x
-  at 4K. Under the CPU path the GPU sits 80-89% idle on heavy frames, so running both executors at once could approach
-  the sum of their rates. The first mixed rows (section 18; untimed; every frame byte-checked) reach 262 fps on
-  W-illus-flat 1080p, 1.7x spike B's CPU path. That is only 7% above G2 alone run at full rate (244 fps), and at 4K
-  the mixed rows fall below G2 alone (112 against 124). A CPU frame still costs the GPU its upload and composite, and
-  the device thread's host work is a bottleneck on S-60k. A retake with calibrated ceilings is under way.
+- **On the L4 the GPU path wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's throughput
+  on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x at 4K.
+  Running both executors at once does not reach the sum of their rates (section 18; untimed; every frame
+  byte-checked). Against G2 at its full rate, mixing is +0-5% at 1080p and 10-16% slower at 4K, because a CPU frame
+  still costs the GPU its upload and composite. A rerun whose rate passes copy nothing out is pending.
+- **On the Mac the answer is the CPU executor plus G2's split composite.** G2's full GPU builder runs every phase
+  10-20x slower on the M2 Pro than on the L4, so the GPU there should only composite. Two things made that possible:
+  - The split composite, which runs simple pixels and complex pixels in separate kernels (complex pixels compacted
+    one a lane), finishes W-illus-flat from kept coverage in 3.57 / 7.14 ms. That is round one's `cs8b` resolve
+    time (3.68 / 9.52) or better.
+  - The executor builds that coverage at about C0+'s cost on illustration.
+
+  As a whole render this is level with round one's C0+ and `cs8b`, and 1.3x / 1.7x production as built on W-illus-flat
+  (indicative). S-60k is the deficit: 22-27% under round one, which is the executor's remaining ARM cost.
 - **Reuse is the larger lever on the owner's kind of change.**
   - A frame where nothing changed never reaches G2: the frame key repeats the picture upstream.
-  - A paint-only frame costs about 0.5 ms of GPU and no CPU.
+  - A paint-only frame costs about 0.6 ms of GPU and no CPU.
   - A frame where a few shapes move reuses 94-96% of W-illus-flat's tiles from the nearest completed frame, even with
     28 frames in flight. That is exact, guarded by a 128-bit key over values; the composite-only entry refuses unless
     the geometry key matches.
-- **Identity in the other direction is cheap on illustration.** The CPU executor equals G2's model byte for byte. It
-  costs 10-19% less than C0+ on W-illus-flat, and more on S-60k and W-math, where its overheads are being cut. The
-  composite is the one step dear on a core and cheap on a GPU (20-50x the coverage on the CPU), so the executors join
-  at coverage: the CPU hands the GPU kept per-tile coverage and the GPU only composites.
-- **G2 does not answer Metal yet.** It is exact on the mini, but 4-7x over the targets after the 32-bit product rework.
-  Its composite-only entry is 1.5x slower than round one's `cs8b` resolve of the same frame, and that cost is being
-  attributed: the fixed-point composite of simple pixels, or the per-pixel walk over entries. The Mac's answer stays
-  C0+ (or the CPU executor) plus a one-pass GPU composite.
-- **Where G2 changes Tier 0's output.** These figures are against production's CPU mirror, on the model, which the
-  GPU equals byte for byte (section 14).
-  - Colour differs on 4.8e-4 (W-math 4K) to 0.15 (S-60k 1080p) of pixels. Of the pixels that differ, 84-96% are
-    within two codes and 96-99.8% within four.
-  - The worst pixel is 26 codes (one pixel in W-illus-flat 1080p); otherwise 9-13.
-  - `b_s` equals FXP's oracle everywhere. Against production's it differs on 0 to 1.2e-3 of pixels, at sample points
-    the two edge rules place on opposite sides of an edge.
-  - FD15 is met on all 32 fixture renders with production's margins or better, except F-axis 4K: 71.0 dB against
-    73.2, as with FXP's rule.
-  - Bleed is 0, the anchor band is 0, every pixel is written, and 60 renders over threads, repeats and shuffles are
-    identical.
-  - By cause (section 14), most of the change is G2 being nearer the exact image: per-pixel complexity and exact area
-    where production masks a whole 4 x 4 tile. Where the renders differ, G2 is nearer exact on S-60k and
-    W-illus-flat, and its whole-frame error is lower on all three frames checked. The exception is the integer edge
-    rule on mathematics: it shifts edges by up to 1/512 px, and there production is nearer at most of the pixels it
-    moves (W-math f0: 3,248 of 3,485).
-    A snap grid of 2^-10 px in place of 2^-8 would remove most of that. Pixels moved more than half a code away from
-    exact on W-math 1080p fall from 37,655 to 427, and F-axis 4K returns to 73.04 dB against production's 73.16. The
-    exactness arguments are kept, and the CPU executor's 32-bit lanes are bounded at 512 px. It is proposed, not yet
-    ruled.
+- **Where the function as ruled (2^-10) changes Tier 0's output.** These figures are against production's CPU mirror,
+  on the model, which every executor equals (section 14).
+  - Colour differs on 9.2e-4 (W-math 1080p) to 0.145 (S-60k 1080p) of pixels. 78-97% of the differing pixels are
+    within two codes, and none is above 13 (W-illus-flat's worst is 9).
+  - `b_s` differs on 0 to 3.1e-4 of pixels, at sample points the two edge rules place on opposite sides of an edge.
+  - Bleed is 0, the anchor band is 0, every pixel is written, and FD15 is met on all 32 fixture renders at
+    production's margins or better (F-axis 4K within 0.12 dB).
+  - **G2 is nearer the exact image than production.** Its whole-frame RMS error is lower on all nine frames checked,
+    and at the worst pixel of every workload and size G2 is 0.2-5.9 codes from exact against production's 7.7-16.9.
+    Most of the change is per-pixel complexity and exact area, where production masks a whole 4 x 4 tile.
+  - The grid study (section 14) is why the grid is 2^-10. At 2^-8 the integer edge rule moved mathematics pixels
+    away from exact, 37,655 of them by more than half a code on W-math 1080p; at 2^-10 it is 427. FD15's F-axis 4K
+    loss is gone too.
+- **Identity in the other direction costs little.** The CPU executor equals the model byte for byte on every check.
+  The composite is the one step dear on a core and cheap on a GPU (20-50x the coverage on the CPU), so the executors
+  join at coverage: the CPU hands the GPU kept per-tile coverage and the GPU only composites.
 
-**Round one's answer, byte identity kept** (Part I; the design's CPU default). Strips are byte-identical to
-production's throughout.
+**Round one's answer, byte identity kept** (Part I). Strips are byte-identical to production's throughout.
 - **Vulkan: C0+.** Production's strip function, restructured on the CPU, with coverage kept across frames and strips
   delivered through the transfer queue. It is 1.7-1.9x production end to end on the L4 [timed].
 - **G1** builds heavy frames as fast as 28 CPU threads and light ones 2.3x slower, while leaving the CPU free.
@@ -126,13 +121,12 @@ Production defects found, all of performance:
 2. Withdrawn: a 38.6 ms pipelined W-illus-flat frame, taken under this spike's own load. Retaken quiet, it is 16.2 ms.
 
 **Provisional, and why:**
-- G2's figures after the 32-bit product rework, every reuse and composite-only figure, and all of round two's Metal
-  figures are untimed, taken on shared hosts.
-- The mixed row's first rows are untimed, and their G2 side ran with too few frames in flight; a retake is under way.
-- The CPU executor's palladion-cpu rows ran under foreign load. Its timed mini retake after the overhead fix waits for
-  a slot.
-- The float boundary rests on an argument plus tests that pass on every executor: the model, the CPU executor, the
-  L4 and Metal, where the rules are shown to matter.
+- G2's timed figures are at 2^-8. Their retake at 2^-10, with the exact 32-bit products and the split composite, is pending. Every reuse, composite-only, mixed and round-two Metal
+  figure is untimed, taken on shared hosts.
+- The Mac's whole-render rows are untimed and compared with production's timed ones.
+- The executor's S-60k cost on ARM is being worked.
+- The float boundary rests on an argument, plus tests that pass on every executor, Metal included, where the rules
+  are shown to matter.
 - From round one: the mini's CPU rows (both takes loaded), the composed frames, the wide-tile cache (designed only),
   and S1's compositor figures.
 
