@@ -19,8 +19,11 @@
 
 namespace tier0n::g2diff {
 using g2::kTile;
-using g2::kGrid;
-using g2::kTileGrid;
+// The snap grid (diag.h Diag::grid): 2^-F px, F = 8 by default (G2's); set at the start of each render, read only
+// while it runs. At F = 8 every value below is G2's constant (model.h kGrid, kTileGrid; the 2^16 coverage unit is
+// kGrid^2 there, written as 65536 / kGrid per grid unit so that it stays 2^16 at every F).
+int64_t kGrid = g2::kGrid, kTileGrid = g2::kTileGrid;
+float kInvGrid = 0x1p-8f;
 using g2::kMaxShortcut;
 using g2::Seg;
 using g2::Stats;
@@ -370,6 +373,7 @@ const Cmd* find_cmd(const Program& p, uint32_t draw) {
 }  // namespace
 
 void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs& inp, Output& out, float tolerance) {
+  kGrid = int64_t(1) << grid_bits_, kTileGrid = int64_t(kTile) * kGrid, kInvGrid = std::ldexp(1.f, -grid_bits_);
   // ---- copied: model.cpp lines 262-430 (flatten, grid, bins, backdrop, tile lists)
   const int W = dl.width, H = dl.height;
   if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
@@ -551,6 +555,10 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
   out.dom.assign(NP, 255);
   out.cls.assign(NP, 0);
   out.dx.assign(NP, 0);
+  out.bs.assign(NP * 4, 0.f);
+  out.pre_edge.assign(inp.p ? NP * 4 : 0, 0);
+  out.post_edge.assign(inp.p ? NP * 4 : 0, 0);
+  std::vector<uint64_t> lane_edges(size_t(pool_.size()), 0), lane_long(size_t(pool_.size()), 0);
   out.replica_mismatch = 0;
   std::vector<Paint> dpaint(ND);
   for (size_t d = 0; d < ND; ++d) dpaint[d] = paint_of(dl.draws[d]);
@@ -596,8 +604,8 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
     };
     auto corr_area = [&](const Edge& e, int64_t Yp1) {
       int64_t a = 0;
-      if (e.sx < L && e.sy > top) a -= std::clamp<int64_t>(Yp1 - e.sy, 0, kGrid) * kGrid;
-      if (e.ex < L && e.ey > top) a += std::clamp<int64_t>(Yp1 - e.ey, 0, kGrid) * kGrid;
+      if (e.sx < L && e.sy > top) a -= std::clamp<int64_t>(Yp1 - e.sy, 0, kGrid) * (65536 / kGrid);
+      if (e.ex < L && e.ey > top) a += std::clamp<int64_t>(Yp1 - e.ey, 0, kGrid) * (65536 / kGrid);
       return a;
     };
     auto winding = [&](const Ed& ed, int64_t X, int64_t Y) {
@@ -644,7 +652,7 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
           }
           const Ed& ed = eds[i];
           if (!g.touch) {
-            const bool c = cover(winding(ed, Xp0 + 128, Yp0 + 128), p.rule);
+            const bool c = cover(winding(ed, Xp0 + kGrid / 2, Yp0 + kGrid / 2), p.rule);
             g.kind = 2, g.cov = c ? 65536 : 0, g.a16 = g.cov, g.mask = c ? ~0ull : 0;
             continue;
           }
@@ -711,7 +719,7 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
               int64_t lo = std::min(na, nb), hi = std::max(na, nb);
               int64_t part;
               if (hi <= Xp0 * e.dy) {
-                part = (yb - ya) * kGrid;
+                part = (yb - ya) * (65536 / kGrid);
               } else if (lo >= Xp1 * e.dy) {
                 part = 0;
               } else {
@@ -726,13 +734,21 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
                   xa = x1 - float(e.yt + e.dy - ya) * sl;
                   xb = x1 - float(e.yt + e.dy - yb) * sl;
                 }
-                const float h = float(yb - ya) * 0x1p-8f;
-                const float v = h * area_right(xa * 0x1p-8f, xb * 0x1p-8f, 0.f);
+                const float h = float(yb - ya) * kInvGrid;
+                const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
                 part = int64_t(std::floor(v * 65536.f + 0.5f));
               }
               A += e.dir * part;
             }
             g.a16 = cov_of(A, p.rule);
+          }
+          {  // the CPU executor's lanes: edges meeting the pixel, and those too long for its int32 lanes at this grid
+            const int64_t lim = int64_t(1) << (29 - grid_bits_);
+            for (const Edge& e : ed.edges)
+              if (e.dir != 0 && meets(e, Xp0, Xp1, Yp0, Yp1)) {
+                ++lane_edges[size_t(thread)];
+                if (!(e.dy < lim && e.dx < lim && e.dx > -lim)) ++lane_long[size_t(thread)];
+              }
           }
           uint64_t M = 0;  // copied: the 64 samples (model.cpp 723-725)
           for (int k = 0; k < 64; ++k)
@@ -741,10 +757,20 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
           if (analytic) g.kind = 3, g.cov = g.a16;
           else g.kind = 4, g.cov = uint32_t(std::popcount(M)) * 1024u;
         }
-        program_at(*inp.x, pdx, px, py, xp);
-        program_at(*inp.p, pdx, px, py, pp);
-        const bool cx = xp.complex, cp = pp.complex;
         const size_t o = size_t(py) * size_t(W) + size_t(px);
+        {  // b_s: the transmittance at the four 3D positions, in paint order (G2's rule: the mask's bits there)
+          float t[4] = {1, 1, 1, 1};
+          for (const GEntry& g : ge) {
+            const float a = work[g.draw].paint.color[3];
+            for (int j = 0; j < 4; ++j)
+              if ((g.mask >> pos[j]) & 1) t[j] = t[j] * (1.f - a);
+          }
+          for (int j = 0; j < 4; ++j) out.bs[4 * o + size_t(j)] = 1.f - t[j];
+        }
+        xp.cmds.clear(), xp.complex = false;
+        if (inp.x) program_at(*inp.x, pdx, px, py, xp);
+        if (inp.p) program_at(*inp.p, pdx, px, py, pp);
+        const bool cx = xp.complex, cp = inp.p && pp.complex;
 
         // the composites the chain uses, over G2's list
         auto frag_g = [&](auto& fr) {  // G2's complex pixel: masks where touched, the winding's coverage elsewhere
@@ -813,6 +839,11 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
           if (g.kind == 4) return cov8f(g.a16);
           return v5f(g);
         };
+        if (!inp.p) {  // G2's pixel alone (the render command)
+          v[0] = cg ? frag_g(f6) : fixed_g();
+          std::memcpy(&out.g2[4 * o], v[0].data(), 4);
+          continue;
+        }
         if (cg) {
           v[0] = frag_g(f6);
           g_over = f6.overflowed;
@@ -833,8 +864,9 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
           v[6] = float_g([&](const GEntry& g) {
             const Cmd* pc = find_cmd(pp, g.draw);
             const Cmd* xc = cx ? nullptr : find_cmd(xp, g.draw);
-            if (!pc && !xc && !cx) return 0.f;
+            if (!pc && !xc && !cx && inp.x) return 0.f;
             if (pc && xc && pc->op == xc->op) return cmd_cov(*xc);
+            if (!inp.x) return v5c(g);  // no oracle: the area step is folded into the edge step
             return v5c(g);
           });
           v[7] = v[8] = float_g([&](const GEntry& g) {
@@ -843,9 +875,11 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
           });
         }
         std::memcpy(v[9].data(), inp.p_rgba8 + 4 * o, 4);
-        RGBA8 vx;
-        std::memcpy(vx.data(), inp.x_rgba8 + 4 * o, 4);
-        if (resolve_cmds(xp, dpaint, bg, &x_over) != vx) ++mism[size_t(thread)];
+        RGBA8 vx = v[9];
+        if (inp.x) {
+          std::memcpy(vx.data(), inp.x_rgba8 + 4 * o, 4);
+          if (resolve_cmds(xp, dpaint, bg, &x_over) != vx) ++mism[size_t(thread)];
+        }
         if (resolve_cmds(pp, dpaint, bg, &p_over) != v[9]) ++mism[size_t(thread)];
 
         // the pixel's figures
@@ -860,6 +894,8 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
         out.cls[o] = uint8_t((cg ? 1 : 0) | (cx ? 2 : 0) | (cp ? 4 : 0) | (g_over ? 8 : 0) | (x_over ? 16 : 0) |
                              (p_over ? 32 : 0));
         out.dx[o] = uint8_t(dist(vx, v[9]));
+        std::memcpy(&out.pre_edge[4 * o], v[6].data(), 4);
+        std::memcpy(&out.post_edge[4 * o], v[7].data(), 4);
         if (d > 0) {
           uint16_t causes = 0;
           int best = 0, dom = 255;
@@ -883,6 +919,8 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
       }
   });
   for (uint64_t m : mism) out.replica_mismatch += m;
+  out.lane_edges = out.lane_long = 0;
+  for (size_t t = 0; t < lane_edges.size(); ++t) out.lane_edges += lane_edges[t], out.lane_long += lane_long[t];
 }
 
 const char* step_name(int s) {
