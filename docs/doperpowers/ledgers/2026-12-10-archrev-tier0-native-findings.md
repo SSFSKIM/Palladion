@@ -13,7 +13,7 @@ never a margin), or **[code]** (read from source).
 |---|---|---|---|---|
 | Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt: W-math 2.9x at 1080p (0.39 vs 1.11 ms a frame), 2.1x at 4K (0.59 vs 1.22); W-illus-flat 4.3x (8.9 vs 38.6 ms), 3.8x (13.6 vs 51.1). Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
 | Vulkan (L4), GPU strips | **G1** round three: production's function in Vulkan compute, byte-identical, deterministic, 0.1-1.7 ms of CPU a frame. Level with C0+ on heavy frames, behind on light ones; not the winner on this host. | strip build against C0+'s on 28 threads: W-math 2.3x slower (0.79 / 1.24 ms of GPU at 1080p / 4K against 0.35 / 0.54 ms of CPU); W-illus-flat level (8.9 / 16.8 against 8.2-9.8 / 13.1-17.4); S-60k level (12.9 against 11.7-12.8). Against production's builder: 1.5x / 1.2x faster on W-illus-flat, 2.1x on S-60k, 1.2-1.3x slower on W-math. A frame, strips then resolve on one GPU: W-illus-flat 1080p about 11.2 ms against C0+'s 8.9 and production's 38.6 | a chain of 60-98 dependent dispatches (0.28 ms a frame, a third of W-math's); the per-tile sweep (4.1 / 7.8 ms of W-illus-flat) and its traffic; strips and resolve serialise on the GPU where C0+ overlaps them | timed |
-| Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal (G1 with the fixed-point edge rule) are the open lever, not built | **provisional**: only the mini measures Metal, and it was loaded (5.5-10) |
+| Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal are the open lever: G1 with the fixed-point edge rule and a Metal backend is written and compiles, not run on a GPU | **provisional**: only the mini measures Metal, and it was loaded (5.5-10) |
 | lost | H1-vk (hardware raster, ordered interlock): 2-2.5x production's resolve on W-math, 15x on W-illus-flat. H1-mtl's tile-memory and fragment resolves: 1.2-2.1x slower than the compute pass above. | | | timed |
 
 What the numbers say, in order of weight:
@@ -338,7 +338,10 @@ one worth building on either path.
 
 **Metal.** The frame is CPU-bound: on W-illus-flat the strip build is 16-26 ms on the mini against 4-10 ms of
 `cs8b`. Moving strips to the GPU on Metal requires the fixed-point edge rule (FXP) instead of binary64, which changes
-output on 2e-4 to 2.5e-2 of pixels within FD15 (section 3); not built. Within the resolve, the 16-byte intermediate
+output on 2e-4 to 2.5e-2 of pixels within FD15 (section 3). G1 has the rule as a kernel variant (`--rule fxp`, no
+binary64 in its modules, every module compiled as MSL by the offline Metal compiler, the clip walk, snap and contour
+starts matched to the CPU `FxpBuilder` by offline models) and a Metal backend for its GPU layer: written, not run
+on a GPU. Within the resolve, the 16-byte intermediate
 costs 0.3-1.1 ms on W-math and 0.8-2.4 ms on W-illus-flat (`y5c` against `cs8b`); tile memory does not pay: the
 tile-shader and fragment resolves keep the colour on chip and are still 1.2-2.1x slower than the compute pass (the
 cause was not isolated).
@@ -405,11 +408,18 @@ layer targets, clips, filters and gradients, against the same scene flattened:
 
 ## 10. Housekeeping and what remains provisional
 
-- Code (local branch `spike/tier0-native`, never pushed): `spikes/tier0n/{common,tools,cpu,g1,gpu,h1,fxp}`; the
-  workstream branches `spike/tier0-native-{cpu,g1,h1,fxp}` are merged into it. Nothing touches production code on
-  `main`; the top-level `CMakeLists.txt` lists `spikes/tier0n` on this branch only.
+- Code (local branches, never pushed): `spikes/tier0n/{common,tools,cpu,g1,gpu,h1,fxp}`. The whole spike, every
+  workstream merged, is on `spike/tier0-native-g1-metal` (the lead's `spike/tier0-native` plus G1's last commits and
+  its Metal backend); `spike/tier0-native` is its ancestor and fast-forwards to it. Nothing touches production code
+  on `main`; the top-level `CMakeLists.txt` lists `spikes/tier0n` on these branches only.
+- G1 after round three, written and not run on a GPU (`notes/g1.md` lists the checks a next gap runs): round four
+  (the sweep takes 8 tiles of a pair per subgroup and carries the winding; row assembly back to round two's per-block
+  form, which round three made dearer on S-60k; one add per subgroup in place of two atomics per piece), the FXP
+  rule as a kernel variant, and the Metal backend. The Mac build passes at the head; the Linux build was last run
+  one commit earlier.
 - Provisional: every Metal figure (one machine, loaded 5.5-10); G1's whole-frame cost with the resolve (composed from
-  its strips and the resolve, not run as one pipeline); the Metal frame composed from separately measured strips and resolve; the wide-tile cache (designed);
-  S1's compositor figures (S1's prototype); ReBAR's slow resolve on the L4 (not traced).
-- Not built: GPU strips on Metal; the wide-tile cache; a resolve that splits wide tiles on the GPU (C0+'s option e,
+  its strips and the resolve, not run as one pipeline); the Metal frame composed from separately measured strips and
+  resolve; the wide-tile cache (designed); S1's compositor figures (S1's prototype); ReBAR's slow resolve on the L4
+  (not traced).
+- Not built: the wide-tile cache; a resolve that splits wide tiles on the GPU (C0+'s option e,
   which S1's resolve suggests is worth having); paint-index widening.
