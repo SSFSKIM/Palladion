@@ -195,7 +195,7 @@ int cmd_reuse(const Opts& o) {
   return 0;
 }
 
-// kept FILE SCALE [--frames a,b,..|all] [--drop D | --swap A,B]: the kept-coverage form (notes/g2.md "Kept coverage") per frame: its bytes
+// kept FILE SCALE [--frames a,b,..|all] [--back K] [--drop D | --swap A,B]: the kept-coverage form (notes/g2.md "Kept coverage") per frame: its bytes
 // (the index of 20 B a tile: offset and 128-bit coverage key; the records by part), the check that the frame's pixels
 // follow from its records and paints alone, and per consecutive pair the tiles whose coverage key is the previous
 // frame's, with the check that the previous records and this frame's paints give this frame's pixels there
@@ -212,7 +212,9 @@ int cmd_kept(const Opts& o) {
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
   g2::Model m(pool);
   m.keep(true);
-  g2::Output prev;
+  // --back K: the reference is the frame K list positions back (1: the previous one)
+  const size_t back = size_t(std::stoul(get(o, "--back", "1")));
+  std::vector<g2::Output> hist;  // the last K outputs, oldest first
   int bad = 0;
   for (size_t i = 0; i < frames.size(); ++i) {
     t0::DisplayList dl = pdl::frame(f, frames[i], scale);
@@ -269,7 +271,9 @@ int cmd_kept(const Opts& o) {
     // stored draw indices (the composite-only entry) — must be refused unless the geometry key is R's
     uint64_t same = 0, same_b = 0, ranks_bad = 0, stored_bad = 0;
     int stored = -1;  // -1: no pair; 0: refused; 1: composited
-    if (i > 0 && prev.ckey.size() == out.ckey.size()) {
+    const bool have = hist.size() == back;
+    const g2::Output& prev = have ? hist.front() : out;
+    if (have && prev.ckey.size() == out.ckey.size()) {
       for (size_t t = 0; t < out.ckey.size(); ++t)
         if (out.kc_off[t] && prev.kc_off[t] && out.ckey[t] == prev.ckey[t]) ++same, same_b += tw[t] * 4;
       auto tiles_differ = [&](const g2::Output& cand, bool only_same) {
@@ -311,7 +315,8 @@ int cmd_kept(const Opts& o) {
                 (unsigned long long)same_b, (unsigned long long)ranks_bad, stored, (unsigned long long)stored_bad,
                 altered ? "true" : "false");
     std::fflush(stdout);
-    prev = std::move(out);
+    hist.push_back(std::move(out));
+    if (hist.size() > back) hist.erase(hist.begin());
   }
   return bad;
 }

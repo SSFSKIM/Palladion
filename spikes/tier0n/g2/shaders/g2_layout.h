@@ -45,6 +45,9 @@
 #define C_POS 24      // 4 words: the 3D positions' sample indices, in the device's order
 #define C_DEBUG 28    // debug: pixel index + 1 whose entries P6 writes to K_DBG (0: none)
 #define C_REUSE 29    // 1: a tile whose key equals R_KEYS keeps its pixels (OUT holds the previous frame, same size)
+#define C_KBANK 31    // kept coverage: bits 0: the bank this frame writes; bits 1-2: the reference's bank (3: none; a
+                      // tile whose coverage key equals the reference's composites its record, by this frame's ranks);
+                      // bit 3: the oracle (such tiles are computed anyway and their records compared)
 #define C_NDL 30      // the display list's draws (DRAWS holds, after the C_ND records, each visible draw's display-list
                       // index, then each display-list draw's visible ordinal or ~0)
 #define C_HDR 160     // 4 words: the frame header's hash (size, background, output form, tolerance, pattern)
@@ -59,13 +62,13 @@
 #define R_TOFF 5      // per tile + 1: its first entry (P4)
 #define R_KEYS 6      // per tile 4 words: the key of the pixels OUT holds for it (lane 3 bit 0: valid); kept across
                       // frames
-#define R_KC 7        // kept coverage: records and chunks (words), in G2_KC_PARTS partitions, each with its first word
+#define R_KC 7        // kept coverage, two banks (halves) of records and chunks (words), each in G2_KC_PARTS partitions, each with its first word
                       // unused (an offset of 0 means none) and its bump counter in CTR (K_KC); words 0-7 the region's
                       // header: the writing frame's geometry key (4), its display-list draw count, G2_KC_MAGIC
 #define G2_KC_HDR 8u
 #define G2_KC_MAGIC 0x4B433032u
-#define R_KCI 8       // per tile 5 words: its record's offset in R_KC (0: no entries, the background; ~0: no record),
-                      // its coverage key (4 lanes)
+#define R_KCI 8       // two banks of per tile 5 words: its record's offset in R_KC (0: no entries, the background; ~0: no
+                      // record), its coverage key (4 lanes); a tile kept from the reference points at the reference's record
 #define R_COUNT 9
 #define G2_KC_PARTS 16u
 #define C_CHDR (C_REG + 2 * R_COUNT)  // 4 words: the coverage key's header (size, tolerance, pattern; no background)
@@ -87,6 +90,8 @@
 #define S_OVERFLOWS 3 // fragment merges (P6)
 #define S_KEPT 4      // tiles whose pixels were kept (P6)
 #define S_KCFAIL 5    // kept-coverage allocations beyond the budget (P6; their tiles have no record)
+#define S_KREF 6      // tiles composited from the reference's records (P6)
+#define S_ORACLE 7    // with the oracle: such tiles whose own record differs from the reference's (must be 0)
 #define K_ARGS 32     // indirect argument sets, 4 words each
 #define A_P2 0
 #define A_P3 1

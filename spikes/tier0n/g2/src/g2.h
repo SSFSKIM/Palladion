@@ -30,7 +30,8 @@ struct GpuOptions {
   uint32_t knob = 0;     // timing probes (C_KNOB): parts of the fine pass left out; the output is then wrong
   bool reuse = true;     // keep a tile's pixels when its key equals the key of what OUT holds (the previous frame)
   bool keep = false;     // write the kept-coverage form (notes/g2.md "Kept coverage"): records, index, coverage keys
-  uint32_t keep_mb = 64; // its budget region
+  uint32_t keep_mb = 128; // its budget region (two banks: the pinned reference's records, and this frame's)
+  bool oracle = false;   // with a pinned reference: tiles it would serve are computed anyway and their records compared
 };
 
 struct GpuCounts {
@@ -39,6 +40,8 @@ struct GpuCounts {
   uint64_t kc_words = 0;   // with keep: words allocated in the kept-coverage region (failed allocations included)
   uint32_t kc_fail = 0;    // with keep: allocations beyond the budget
   bool stale = false;      // the composite-only entry refused (error has E_STALE; the kept coverage stays)
+  uint32_t kref = 0;       // with a pinned reference: tiles composited from its records (its coverage key held)
+  uint32_t oracle_bad = 0; // with the oracle: such tiles whose own record differs from the reference's (must be 0)
   uint32_t debug[64] = {};  // with GpuOptions::debug_x: per sorted entry draw, kind | complex << 3 | bits << 4, cov, A
 };
 
@@ -62,6 +65,12 @@ class Gpu {
   // with this frame's paints; no front passes. Refused (GpuCounts::error has E_STALE, nothing written) unless R's
   // geometry key is this frame's and every record is valid for this frame's paints (notes/g2.md "Kept coverage").
   void record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps = nullptr);
+  // Kept coverage by reference (keep): pin a completed frame's records as the reference R. Later frames write the
+  // other bank; a tile whose coverage key equals R's at the same position composites R's record with the frame's own
+  // draws at the same ranks (no coverage pass). The composite-only entry reads R. Unpinned: frames write bank 0 and
+  // the composite-only entry reads it.
+  void pin_reference(const GpuFrame& f);
+  void clear_reference();
   // After the frame completed: its counts; true when it overflowed (regions grown: run it again).
   bool finish(const GpuFrame& f, GpuCounts& c);
   // The frame's output (capture), rows top to bottom: RGBA8 bytes and, with b_s, 4 halves a pixel.

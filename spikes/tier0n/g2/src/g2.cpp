@@ -56,6 +56,7 @@ struct Gpu::Impl {
   struct Slot {
     gpu::Buffer *consts = nullptr, *draws = nullptr, *ctr_rb = nullptr, *out_rb = nullptr, *kc_rb = nullptr;
     int W = 0, H = 0;
+    uint32_t wbank = 0;  // the kept-coverage bank this frame writes
     uint32_t tiles = 0;
   };
 
@@ -72,6 +73,7 @@ struct Gpu::Impl {
   bool dirty = true;  // WORK must be zero-filled before the next frame (new layout, or a frame that failed)
   // reuse: OUT and R_KEYS describe the last recorded frame's pixels, of this size and output form
   bool keys_valid = false;
+  uint32_t ref_bank = 3;  // the pinned reference's bank (3: none)
   int last_w = 0, last_h = 0;
   uint64_t out_pixels = 0;
   std::vector<uint32_t> rec;
@@ -96,8 +98,9 @@ struct Gpu::Impl {
     cap[R_PT] = 1 << 16;
     cap[R_SEGT] = 1 << 18;
     cap[R_ENT] = 1 << 16;
-    cap[R_KC] = opt.keep ? std::max<uint64_t>(uint64_t(opt.keep_mb) << 18, G2_KC_PARTS * 64) / G2_KC_PARTS * G2_KC_PARTS
-                         : G2_KC_PARTS;
+    cap[R_KC] = opt.keep ? std::max<uint64_t>(uint64_t(opt.keep_mb) << 18, G2_KC_PARTS * 128) / (2 * G2_KC_PARTS) *
+                               (2 * G2_KC_PARTS)
+                         : 2 * G2_KC_PARTS * 16;
   }
   ~Impl() {
     try {
@@ -184,7 +187,7 @@ struct Gpu::Impl {
     need(R_TCNT, tiles);
     need(R_TOFF, uint64_t(tiles) + 1);
     need(R_KEYS, tiles);
-    need(R_KCI, tiles);
+    need(R_KCI, 2 * uint64_t(tiles));
     if (!work || grow) relayout();
   }
   void relayout() {
@@ -284,6 +287,8 @@ struct Gpu::Impl {
     for (uint32_t l = 0; l < 4; ++l) cw[C_GKEY + l] = hash_final(gk[l]);
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u);
+    s.wbank = ref_bank < 2 ? 1u - ref_bank : 0u;
+    cw[C_KBANK] = s.wbank | (ref_bank << 1) | (opt.oracle ? 8u : 0u);
     cw[C_FZERO] = fbits(0.f);
     cw[C_KNOB] = opt.knob;
     cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
@@ -412,7 +417,8 @@ struct Gpu::Impl {
       if (opt.bs) e->copy(bs, 0, s.out_rb, px * 4, px * 8);
       if (opt.keep) {
         e->copy(work, off[R_KC] * 4, s.kc_rb, 0, cap[R_KC] * 4);
-        e->copy(work, off[R_KCI] * 4, s.kc_rb, cap[R_KC] * 4, uint64_t(s.tiles) * 20);
+        e->copy(work, (off[R_KCI] + uint64_t(s.wbank) * (cap[R_KCI] / 2) * 5) * 4, s.kc_rb, cap[R_KC] * 4,
+                uint64_t(s.tiles) * 20);
       }
     }
     e->barrier();  // a frame recorded after this one rewrites the counters and the outputs these copies read
@@ -434,6 +440,7 @@ struct Gpu::Impl {
     dev.bind(G2_B_CTR, ctr);
     e->rebind();
     keys_valid = false;  // OUT no longer holds what R_KEYS describes
+    static_cast<uint32_t*>(s.consts->map)[C_KBANK] = (ref_bank < 2 ? ref_bank : 0u) << 1;  // read R, or bank 0
     e->fill(ctr, 0, CTR_WORDS * 4, 0);
     e->barrier();
     if (stamps) stamps->push_back({"begin", e->timestamp()});
@@ -463,6 +470,8 @@ struct Gpu::Impl {
     c.frag_overflows = k[K_STAT + S_OVERFLOWS];
     c.kept_tiles = k[K_STAT + S_KEPT];
     c.kc_fail = k[K_STAT + S_KCFAIL];
+    c.kref = k[K_STAT + S_KREF];
+    c.oracle_bad = k[K_STAT + S_ORACLE];
     c.kc_words = 0;
     for (uint32_t q = 0; q < G2_KC_PARTS; ++q) c.kc_words += k[K_KC + q];
     std::memcpy(c.debug, k + K_DBG, sizeof c.debug);
@@ -507,6 +516,8 @@ void Gpu::record(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::
 }
 bool Gpu::finish(const GpuFrame& f, GpuCounts& c) { return impl_->finish(f, c); }
 void Gpu::read(const GpuFrame& f, std::vector<uint8_t>& rgba8, std::vector<uint16_t>* bs) { impl_->read(f, rgba8, bs); }
+void Gpu::pin_reference(const GpuFrame& f) { impl_->ref_bank = impl_->slots[f.slot].wbank; }
+void Gpu::clear_reference() { impl_->ref_bank = 3; }
 void Gpu::record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
   impl_->record_compose(e, f, stamps);
 }
