@@ -26,3 +26,16 @@ target_include_directories(h1vk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_compile_options(h1vk PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_libraries(h1vk PRIVATE tier0n_h1_model tier0n_common Vulkan::Vulkan)
 set_target_properties(h1vk PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The Metal tool (macOS): production's strips resolved straight to the final colour (tile pass, fragment pass,
+# compute) against the Y5 compute form. The MSL is embedded as a string.
+if(APPLE)
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metal/resolve.metal" _h1_msl)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/metal/resolve.metal")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/gen/h1mtl_msl.h" "static const char* kH1MtlSource = R\"MSL(${_h1_msl})MSL\";\n")
+  add_executable(h1mtl metal/h1mtl.mm)
+  set_source_files_properties(metal/h1mtl.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_include_directories(h1mtl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
+  target_link_libraries(h1mtl PRIVATE pld_perf_pdl pld_render_tier0 "-framework Metal" "-framework Foundation")
+  set_target_properties(h1mtl PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+endif()

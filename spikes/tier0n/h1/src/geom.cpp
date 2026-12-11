@@ -246,14 +246,20 @@ void build_geom(const t0::DisplayList& list, float tolerance, int ww, FrameGeom&
   }
   if (g.paints.size() > t0::kMaxPaints) throw std::length_error("more than 65536 visible draws");
   g.complex4.assign(size_t(nrows) * size_t(nt4), 0);
-  static thread_local std::vector<std::atomic<uint32_t>> owner_store;
+  // Scratch of the calling thread, kept between frames. Named through references: a lambda run on the pool's
+  // threads would otherwise see those threads' own (empty) thread_local instances.
+  static thread_local std::vector<std::atomic<uint32_t>> owner_tls;
+  static thread_local std::vector<ItemOut> outs_tls;
+  std::vector<std::atomic<uint32_t>>& owner_store = owner_tls;
+  std::vector<ItemOut>& outs = outs_tls;
   if (owner_store.size() < g.complex4.size()) owner_store = std::vector<std::atomic<uint32_t>>(g.complex4.size());
   for (size_t k = 0; k < g.complex4.size(); ++k) owner_store[k].store(~0u, std::memory_order_relaxed);
   double tb = now_ms();
   const size_t n = g.items.size();
-  static thread_local std::vector<ItemOut> outs;
   if (outs.size() < n) outs.resize(n);
-  auto run = [&](int i, int) { do_item(g.items[size_t(i)], *draws[size_t(i)], tolerance, WA, HA, owner_store.data(), g.complex4.data(), outs[size_t(i)]); };
+  std::atomic<uint32_t>* owners = owner_store.data();
+  ItemOut* out_items = outs.data();
+  auto run = [&](int i, int) { do_item(g.items[size_t(i)], *draws[size_t(i)], tolerance, WA, HA, owners, g.complex4.data(), out_items[size_t(i)]); };
   if (pool) pool->parallel_for(int(n), run);
   else
     for (size_t i = 0; i < n; ++i) run(int(i), 0);
