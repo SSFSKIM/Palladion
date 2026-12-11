@@ -14,8 +14,14 @@ args=(--pdl "$data/W-illus-flat.pdl" --scale 1 --path layer --builder prod --fus
       --binding root --wait none --deliverers 1 --pack 1 --depth 2 --ring-mb 112 --mem-gb 14 --pool 1 --delivery none)
 echo "== lscpu"; lscpu | grep -E "^(CPU\(s\)|Thread|Core|Socket|NUMA node\(s\)|Model name|Hypervisor)"
 cpuline() { awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8+$9, $9}' /proc/stat; }  # total jiffies, steal jiffies
+others() {  # the load and what else is busy on the machine (another lane's build changes how many CPUs look idle)
+  echo "== $1: load $(cut -d' ' -f1-3 /proc/loadavg); busiest processes:"
+  ps -eo pid,user,pcpu,etime,comm --sort=-pcpu | head -8
+  echo "   compiler processes: $(pgrep -c -f 'cc1plus|clang|c\+\+|ninja|rustc' || true)"
+}
 run() {  # run <label> <env...> -- <pgl-frames args>
   local label="$1"; shift
+  others "before $label"
   local envs=(); while [[ "$1" != -- ]]; do envs+=("$1"); shift; done; shift
   read -r t0 s0 < <(cpuline)
   env "${envs[@]}" /usr/bin/time -v "$bin" --label "$label" "$@" > /tmp/pgl-profile.$$.json 2> /tmp/pgl-profile.$$.time
@@ -34,6 +40,7 @@ print(json.dumps({"label": label, "threads": j["threads"], "fps": j["fps"], "fps
   "steal_share": round(int(ds) / max(1, int(dt)), 4), "errors": j.get("errors")}), flush=True)
 PY
   rm -f /tmp/pgl-profile.$$.json /tmp/pgl-profile.$$.time
+  echo "== after $label: load $(cut -d' ' -f1-3 /proc/loadavg)"
 }
 # mmap_max=0: no allocation gets its own mapping (mmap_threshold is capped at 32 MiB, below a 65 MB strip buffer).
 big=glibc.malloc.mmap_max=0:glibc.malloc.trim_threshold=4294967295
