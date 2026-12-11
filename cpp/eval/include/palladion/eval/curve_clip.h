@@ -257,7 +257,12 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 //   Replacing a run outside a half-plane by the segment of its edge between its exit and its
 //   entry adds a loop lying wholly outside, of winding 0 about any point inside, so the
 //   winding number of every point inside the box is unchanged, nonzero and even-odd alike.
-//   A subpath with a point or image that is not finite is left out whole.
+//   A crossing is placed as clip_curve places a cut, in its domain: one solved from two ends both
+//   far, or with an end extreme, is not placed, nor is a point the arithmetic puts beyond the box
+//   grown by 2^-10. The cut refuses such a subpath (`refused`), and the writer keeps the whole
+//   draw in the plain form: a far fill (a rectangle past 4e15 frame units about the view among
+//   them) draws today's bytes, its edges where trunk puts them. A subpath with a point or image
+//   that is not finite is left out whole.
 // - Total: for any doubles, infinities and NaN included, it terminates. A coordinate or image
 //   that is not finite is decided before any comparison that steers the split (a NaN hull
 //   fails every comparison); a stroke's segment with one is dropped, as clip_curve drops one.
@@ -267,9 +272,11 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 //   176), so the cap binds only beyond it, where image rounding exceeds the box: what such a
 //   cut draws lies beyond float64's own limit already. Every point written is finite in binary64
 //   and its image lies within the box grown by a quarter of its half extents (and 2^-10 of them
-//   for a line's cut). Every point the cut writes is finite in float32, re-based (p - q0),
-//   whenever its input coordinates are; a segment whose input float32 cannot hold is dropped by
-//   narrowed_path, as the plain form drops it, and only such a segment.
+//   for a line's cut). The anchor q0 lies in the cut's bounds, inside the input's, so a written
+//   p - q0 overflows float32 only where an input coordinate exceeds half of float32's largest
+//   value; below that, a segment the narrowing drops (narrowed_path) is one the plain form drops
+//   too, whose input float32 cannot hold. Past it the re-based form can drop what the plain form
+//   draws (a line from -3e38 to 3e38 under a world that scales x by 4e-38).
 //   An incomplete path comes back empty.
 enum class ViewCut : std::uint8_t { Fill, Stroke };
 inline constexpr std::size_t kViewCutPieces = 4096;

@@ -503,7 +503,8 @@ void stroke(const Affine& m, const std::array<double, 2>& half, const Subpath& s
 
 /// A fill's subpath: closed, its curves split (a piece beyond an edge or small across one becomes
 /// its chord), then Sutherland-Hodgman against the box's four half-planes.
-void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp, Out& out, ViewCutStats* stats) {
+void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp, Out& out, ViewCutStats* stats,
+          std::size_t* refused) {
   {  // wholly in the box: the subpath as it was, closed
     bool all_in = finite(sp.start[0], sp.start[1]) && inside(m.x(sp.start[0], sp.start[1]), m.y(sp.start[0], sp.start[1]), half);
     for (const Seg& sg : sp.segs)
@@ -595,10 +596,19 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
     }
     ring = std::move(next);
   }
-  if (!ok || ring.empty()) return;
-  for (const Seg& e : ring)  // a point the arithmetic put beyond the grown box: the subpath is left out
+  // A crossing the cut does not place, or a point it would write beyond the grown box: the subpath
+  // is refused (the writer then keeps the whole draw plain). A ring left empty lay outside: no refusal.
+  if (!ok) {
+    if (refused) ++*refused;
+    return;
+  }
+  if (ring.empty()) return;
+  for (const Seg& e : ring)
     for (std::size_t k = 1; k < e.n; ++k)
-      if (!within_grown(m, e.p[k], half)) return;
+      if (!within_grown(m, e.p[k], half)) {
+        if (refused) ++*refused;
+        return;
+      }
   out.move(ring.back().p[ring.back().n - 1]);
   for (const Seg& e : ring) out.seg(e);
   out.put(S::PathVerb::Close, {});
@@ -608,7 +618,6 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
 
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
                        ViewCutStats* stats, std::size_t* refused) {
-  (void)refused;
   EvaluatedPath result;
   if (!path.complete) return result;  // never made drawable here
   const Affine m(world);
@@ -617,7 +626,7 @@ EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::
     if (what == ViewCut::Stroke)
       stroke(m, half, sp, out, stats);
     else
-      fill(m, half, sp, out, stats);
+      fill(m, half, sp, out, stats, refused);
   }
   return result;
 }

@@ -424,8 +424,10 @@ class Realizer {
     // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel.
     const bool fill_in = fill && !misses(a, b, fill_box), stroke_in = stroke && !misses(a, b, stroke_box);
     const std::uint64_t culled = std::uint64_t(fill && !fill_in) + std::uint64_t(stroke && !stroke_in);
-    culled_ += culled;
-    if (!fill_in && !stroke_in) return true;
+    if (!fill_in && !stroke_in) {
+      culled_ += culled;
+      return true;
+    }
     EvaluatedPath owned;
     const EvaluatedPath* src = path.get();
     if (!src) {  // a resource's PathData, its doubles as the package holds them
@@ -433,9 +435,18 @@ class Realizer {
       if (const auto* q = data->points()) owned.points.assign(q->begin(), q->end());
       src = &owned;
     }
+    // The fill's cut first, before anything of the draw is written: where it refuses a subpath (a
+    // crossing it does not place, curve_clip.h), the whole draw keeps the plain form, today's bytes.
+    EvaluatedPath fill_cut;
+    if (fill_in) {
+      std::size_t refused = 0;
+      fill_cut = view_cut(*src, transform, fill_box, ViewCut::Fill, nullptr, &refused);
+      if (refused) return false;
+    }
+    culled_ += culled;
     const std::array<double, 6> to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));
     auto write = [&](ViewCut what, const std::array<double, 2>& box, S::PropertyId color, float alpha) {
-      const EvaluatedPath cut = view_cut(*src, transform, box, what);
+      const EvaluatedPath cut = what == ViewCut::Fill ? std::move(fill_cut) : view_cut(*src, transform, box, what);
       const Bounds cb = bounds_of(cut);
       if (cb.empty()) return;
       const std::array<double, 2> q0 = clamped_anchor(transform, cb);
