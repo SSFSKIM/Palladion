@@ -13,13 +13,14 @@ tier 2; untimed, other lanes' jobs beside it, so no figures).
 
 - `pgl_smoke_test`: 18 of 18 pass (Derived and Oracle); 30 repetitions pass with `PGL_SYNC_CHECK=1` (the memo's
   barriers never differed from a fresh derivation); 10 repetitions pass under `MTL_DEBUG_LAYER=1
-  MTL_SHADER_VALIDATION=1` with no Metal error.
+  MTL_SHADER_VALIDATION=1` with no Metal error. Lists are recycled: a recorder that submits and waits six times made
+  one list and one push chunk over its life (`PGL_METAL_STATS=1`), and six submissions in flight took five lists.
 - `pgl_metal_probe 20`: each barrier kind against a negative control that drops it, on a workload built to race.
   A control failing while Derived never fails shows the barrier is what orders the work on this GPU.
 
   | probe | Derived | control |
   |---|---|---|
-  | join: two lists in one submission, the second reads the first's output (producer barrier in a command buffer of its own) | 0 / 20 | DropListJoins 14-15 / 20 |
+  | join: two lists in one submission, the second reads the first's output (producer barrier in a command buffer of its own) | 0 / 20 | DropListJoins 14-18 / 20 |
   | indirect arguments written by the dispatch before, same encoder (intra-encoder barrier before Dispatch) | 0 / 20 | DropPassBarriers 20 / 20 |
   | dispatch reads the tail another dispatch of the same encoder writes (intra-encoder barrier) | 0 / 20 | DropPassBarriers 20 / 20 |
   | compute, render, copy in one list (three encoders; vertex pulling through the pushed block; render pipeline) | 0 / 20 | Oracle 0 / 20 |
