@@ -26,6 +26,9 @@
 
 #include "h1mtl_msl.h"
 #include "palladion/perf/pdl.h"
+#include "palladion/render/tier0/resolve.h"
+#include "palladion/render/tier0/strips.h"
+#include "palladion/render/tier0/thread_pool.h"
 
 using namespace palladion;
 namespace t0 = palladion::render::tier0;
