@@ -1267,7 +1267,10 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
 /// At 10 x 40 the deciders are threads 0-49: SIMD group 0 (lanes 0-31: u pairs 0-31) is full and group 1 is not (its
 /// lanes 0-17: u pairs 32-39, then v pairs 0-9). The lone pair: u pair 32 (thread 32, group 1's first lane), u pair 39
 /// (thread 39, its lane 7), v pair 9 (thread 49, its last deciding lane), and, as a control, u pair 5 (thread 5, the
-/// full group's lane 5). The other range is open in each, so nothing is welded and every word is the reference's.
+/// full group's lane 5). The other range is open in each, so nothing is welded and every word is the reference's; and
+/// the seam word carries the lone range's extent bit with its open bit, so the range would have closed and the lone
+/// bit arrived. The group and lane numbers describe 32-wide SIMD groups of consecutive threads, which the three backends
+/// here have; the test holds for any other width.
 TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
   using namespace seam;
   Prepasses pp = prepasses(dev(), GetParam());
@@ -1301,6 +1304,12 @@ TEST_P(Streams, ARangeOpenAtOnePairStaysOpen) {
     const Recorded on = record(dev(), *pp.on, fx), off = record(dev(), *pp.off, fx);
     ASSERT_TRUE(on.o.buffer && off.o.buffer) << fx.name;
     expect_weld(on, off, fx, always(false, false));
+    const std::uint32_t open = c.along_u ? kabi::kSeamOpenU : kabi::kSeamOpenV;
+    const std::uint32_t extent = c.along_u ? kabi::kSeamExtentU : kabi::kSeamExtentV;
+    for (std::uint32_t st = 0; st < on.o.steps; ++st) {
+      EXPECT_TRUE(on.seam(st) & extent) << fx.name << " step " << st << ": the lone range's extent bit";
+      EXPECT_TRUE(on.seam(st) & open) << fx.name << " step " << st << ": the lone range's open bit";
+    }
     // The displacement took: the lone pair's ends are apart in the reference.
     const std::uint32_t j0 = c.along_u ? c.pair * kU : c.pair, jl = j0 + (c.along_u ? kU - 1 : (kV - 1) * kU);
     EXPECT_GT(std::fabs(f(off.p(0, jl)[c.along_u ? 0 : 1]) - f(off.p(0, j0)[c.along_u ? 0 : 1])), 0.25) << fx.name;

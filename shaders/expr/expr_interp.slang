@@ -382,8 +382,9 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     // writes: for each bit, the lowest lane holding it among the lanes of that bit's own wave operation raises it in
     // the step's seam word with an atomic OR, whose returned value is discarded. A wave operation counts its active
     // lanes only, so a SIMD group only partly made of deciding threads combines those alone; and each bit is decided by
-    // one operation with no separate election, so however a target splits the lanes, each set raises its own bits and
-    // none is lost. At most four ORs a group, usually one or two.
+    // one operation with no separate election (the four are separate instructions, the loop unrolled), so however a
+    // target splits the lanes, each set raises its own bits and none is lost. At most four ORs a group, usually one or
+    // two.
     uint sw = gExpr.job[kJobOutS];
     if (sw != kNoRegion && grid && surface && gv > 1u && i < gv + gu) {
         uint bits = 0u;
@@ -393,6 +394,7 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
             if (gv >= 3u) bits = seamPair(a, f, gu, gv, false, i - gv);
         }
         uint raise = 0u, lane = WaveGetLaneIndex();
+        [ForceUnroll]
         for (uint b = 0u; b < 4u; ++b) {
             bool has = (bits & (1u << b)) != 0u;
             uint4 m = WaveActiveBallot(has);  // the lanes of this operation that hold bit b
