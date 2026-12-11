@@ -500,18 +500,29 @@ def _unported(u: SL.Unported) -> ModelStopped:
         return f"the {_cls(by)} at {_site(by)}" if by is not None else "a step of a play"
 
     if u.kind == "unwrite":
-        owner, other = d["groups"]
-        how, what = d["edit"]
-        doing = f"replaces {_desc(what)}" if how == "replace" else f"takes {_desc(what)} apart"
-        fact = (f"{it} plays {_desc(d['subject'])}, in whose family {_desc(d['member'])} is a member of both "
-                f"{_desc(owner)} and {_desc(other)}; Manim reverses that family's member lists from its begin to "
-                f"its finish, and between the two {who(d['by'])} {doing} in that family, {no}")
+        how, *what = d["edit"]
+        doing = f"replaces {_desc(what[0])} with {_desc(what[1])}" if how == "replace" else \
+            f"takes {_desc(what[0])} apart"
+        fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
+                f"to its finish; between the two {who(d['by'])} {doing}, {no}")
     elif u.kind == "padding":
-        n, m = d["counts"]
-        held = _desc(d["held"])
-        doing = f"writes into {held}'s members" if d["how"] == "write" else f"takes {held} apart"
-        fact = (f"{it} aligns {held}, of {n} members, with a copy of {_desc(d['other'])}, of {m}, and Manim pads the "
-                f"shorter member list with copies, here {held}'s own; in a later play {who(d['by'])} {doing}, {no}")
+        aligns = f"{it} aligns {_desc(d['held'])} with a copy of {_desc(d['other'])}"
+        if d["fact"] == "pad":
+            n, m = d["counts"]
+            what = f"and Manim's alignment pads the member list of {_desc(d['owner'])}, of {n}, with copies to {m}"
+        elif d["fact"] == "push":
+            what = (f"and Manim's alignment pushes {_desc(d['owner'])}, which has points of its own where its "
+                    "partner in that copy has none, into a copy among its own members")
+        elif d["why"] == "other":
+            what = (f"an alignment that pairs {_desc(d['at'])} with a copy of {_desc(d['partner'])}, which an earlier "
+                    "alignment reached")
+        else:
+            twice = "a second time" if d["why"] == "twice" else "after an earlier alignment reached it"
+            what = f"an alignment that reaches {_desc(d['at'])} {twice}"
+        owner = _desc(d["owner"])
+        doing = {"write": f"writes into the members of {owner}", "split": f"takes {owner} apart",
+                 "group": f"makes a group of {owner} and its members"}[d["how"]]
+        fact = f"{aligns}, {what}; then {who(d['by'])} {doing}, {no}"
     elif u.kind == "matching_parent":
         parent = _desc(d["parent"])
         fact = (f"{it} replaces {_desc(d['source'])}, which is in the family of {parent}; {parent}, which has points "
