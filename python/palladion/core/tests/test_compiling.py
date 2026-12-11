@@ -489,18 +489,46 @@ def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
     assert child.parent is None and child not in inner.root.children
 
 
-def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
-    import time
+def test_enrolling_a_parent_after_many_enrolled_children_is_linear(monkeypatch) -> None:
+    """Counts the work and not the time, which is the machine's load as much as the code's: the
+    lines Python runs while a parent is enrolled whose children the transaction holds already.
+    A loop on one line counts once per pass, and a search of a list made inside C (`remove`,
+    `in`, `index`) runs the line of the `__eq__` given to `Group` here for each element it
+    passes. Eight times the children may run at most eight times the lines; a pass over the
+    children for each child runs sixty-four times. No collection runs while the lines are
+    counted: one would run the finalizers of whatever the suite left behind, and their lines
+    are not the enroll's."""
+    import gc
+    import sys
 
-    def cost(k: int) -> float:
+    # On `Group` for this test alone, and not on a subclass: a node class made here would
+    # outlive the test among `Node`'s subclasses, which other tests enumerate.
+    monkeypatch.setattr(Group, "__eq__", lambda a, b: a is b, raising=False)
+
+    def lines(k: int) -> int:
         s = scene()
         kids = [Group() for _ in range(k)]
+        ran = 0
+
+        def line(frame, event, arg):
+            nonlocal ran
+            ran += event == "line"
+            return line
+
         with s.compiling():
             s.enroll(*kids)
             parent = Group(*kids)
-            t = time.perf_counter()
-            s.enroll(parent)
-            return time.perf_counter() - t
+            before, collecting = sys.gettrace(), gc.isenabled()
+            gc.disable()
+            sys.settrace(lambda frame, event, arg: line)  # each frame entered from here on
+            try:
+                s.enroll(parent)
+            finally:
+                sys.settrace(before)
+                if collecting:
+                    gc.enable()
+        return ran
 
-    small, large = cost(2000), cost(16000)
-    assert large < small * 8 * 3, (small, large)  # 8x the children, well under 64x the time
+    small, large = lines(200), lines(1600)
+    assert small > 200, small  # the count saw the walk over the children
+    assert large <= 8 * small, (small, large)

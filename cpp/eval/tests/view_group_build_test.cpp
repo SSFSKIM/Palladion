@@ -1,10 +1,11 @@
 // C3 V1's view group through the build job (jobs::build_package): what its stages do with content
-// under the 2D camera's view group (package.fbs Composition.view_group). Strict expected failures
-// of other owners' sites; view_group_test.cpp holds the property.
+// under the 2D camera's view group (package.fbs Composition.view_group). view_group_test.cpp holds
+// the property; layout_avoid_test.cpp's ViewGroupLayout tests hold it for every camera's baked rows.
 #include <gtest/gtest.h>
 
 #include <array>
 #include <optional>
+#include <string>
 
 #include "palladion/daemon/jobs/build.h"
 #include "scene_build.h"
@@ -14,14 +15,17 @@ namespace {
 
 using P = S::PropertyId;
 
-/// The origin avoidance chose for `node` at frame 0, under a view group of scale `zoom`, or nothing
-/// (the build's refusal in `d`).
-std::optional<std::array<double, 2>> chosen(double zoom, ir::Diagnostics& d) {
+/// The origin avoidance chose for `node` at frame 0, under a view group of scale `zoom` whose
+/// StrokeScale is `stroke` (the zoom itself where none is given, as the SDK's camera writes it),
+/// or nothing, with the refusal in `refusal` when one is given.
+std::optional<std::array<double, 2>> chosen(double zoom, std::optional<double> stroke = std::nullopt,
+                                            std::string* refusal = nullptr) {
   Package s;
   s.t().root = s.frames(10);
   const std::uint32_t mark = s.group();
   s.pkg->composition->view_group = mark;
   s.base(mark, P::Scale, constant({zoom, zoom, 1}));
+  s.base(mark, P::StrokeScale, constant({stroke.value_or(zoom)}));
   const std::uint32_t obstacle = s.path(mark, unit_square());
   s.base(obstacle, P::Scale, constant({0.5, 0.5, 1}));
   s.base(obstacle, P::FillOpacity, constant({1}));
@@ -34,7 +38,9 @@ std::optional<std::array<double, 2>> chosen(double zoom, ir::Diagnostics& d) {
   a->obstacles = {obstacle};
   a->clearance = 0.2;
   s.pkg->composition->nodes[label]->avoid = std::move(a);
+  ir::Diagnostics d;
   auto built = daemon::jobs::build_package(s.wire(), d);
+  if (refusal) *refusal = messages(d);
   if (!built) return std::nullopt;
   const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
   EXPECT_TRUE(c) << messages(d);
@@ -45,20 +51,53 @@ std::optional<std::array<double, 2>> chosen(double zoom, ir::Diagnostics& d) {
   return std::nullopt;
 }
 
-// Avoidance under the view group is refused on this head: layout_avoid.cpp (about 332-351, 436-448)
-// measures the clearance in frame units through the camera, on range.cpp's world boxes and
-// footprints, so a zoom of the view group would change which candidate is clear. V8, which makes
-// avoidance measure below the group, admits it and turns this test into the property.
-TEST(ViewGroupBuild, AnAvoiderUnderTheViewGroupIsRefused) {
-  for (const double zoom : {1.0, 0.5}) {
+// Avoidance measures below the view group (layout_avoid.cpp test and meets, on range.cpp's boxes
+// and footprints in the group's coordinates): the clearance is in the group's units, so a zoom of
+// the camera changes no choice. The first candidate keeps 0.25 from the obstacle in those units
+// (0.125 in frame units at a zoom of 0.5), clear of a clearance of 0.2 at every zoom.
+TEST(ViewGroupBuild, AvoidanceMeasuresBelowTheCamera) {
+  for (const double zoom : {1.0, 0.5, 3.0, -2.0, 1e-4, 1e4}) {
     SCOPED_TRACE(zoom);
-    ir::Diagnostics d;
-    EXPECT_FALSE(chosen(zoom, d));
-    EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Path (node 3) is placed by avoidance under "
-                               "the view group Group (node 1)"),
-              std::string::npos)
-        << messages(d);
+    std::string why;
+    const auto got = chosen(zoom, std::nullopt, &why);
+    ASSERT_TRUE(got) << why;
+    EXPECT_EQ(*got, (std::array<double, 2>{0.85, 0}));
   }
+}
+
+// Where the group's StrokeScale is not its magnification by structure, a stroked obstacle's reach
+// in the group's units is not known: refused by name, naming the group and the remedy. The remedy
+// as worded (the group's stroke_scale equal to its scale, as a constant or as abs() of a live read
+// of its own scale's x) builds.
+TEST(ViewGroupBuild, AStrokeScaleThatIsNotTheZoomIsRefusedWithItsRemedy) {
+  std::string why;
+  EXPECT_FALSE(chosen(0.5, 1.0, &why));
+  EXPECT_NE(why.find("LAYOUT_UNSUPPORTED"), std::string::npos) << why;
+  EXPECT_NE(why.find("stroke_scale (1"), std::string::npos) << why;
+  EXPECT_NE(why.find("write the group's stroke_scale as abs() of a live read of its own scale's x"), std::string::npos)
+      << why;
+  const auto fixed = chosen(0.5, 0.5, &why);
+  ASSERT_TRUE(fixed) << why;
+  EXPECT_EQ(*fixed, (std::array<double, 2>{0.85, 0}));
+}
+
+// The stroke check (range.cpp view_group_stroke_problem) asks only where avoidance needs a
+// stroke's reach below the group: a camera scene with no avoidance builds whatever its camera
+// does, a turn, a Spring on its scale and an uneven stretch included, with its
+// stroked content and its StrokeScale left alone.
+TEST(ViewGroupBuild, ACameraSceneWithNoAvoidanceBuildsWhateverItsCamera) {
+  Package s;
+  const std::uint32_t a = s.frames(10), b = s.frames(10);
+  s.t().root = s.seq({a, b});
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  s.tween(mark, P::Angle, a, constant({0}), constant({2.5}));
+  s.spring(mark, P::Scale, b, constant({2, 0.5, 1}), 100, 10);
+  const std::uint32_t shape = s.path(mark, unit_square());
+  s.base(shape, P::StrokeWidth, constant({0.04}));
+  s.base(shape, P::FillOpacity, constant({0.5}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(daemon::jobs::build_package(s.wire(), d)) << messages(d);
 }
 
 /// The origin avoidance chose at frame 0 for a group that holds a camera's content (zoomed by

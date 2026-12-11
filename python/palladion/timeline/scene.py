@@ -77,6 +77,7 @@ class Scene:
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
+        self._view = None  # the 2D camera's view group, once the camera is touched (`view.py`)
         script = scene_script()  # the scene script, as the runner and the materializer name it
         file = str(script) if script is not None else call_site()[0]
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`

@@ -412,12 +412,68 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<Extent> extent(count);
   std::vector<double> scale(count, 1);  // a nested container's own uniform scale
   {
+    // An item whose closure leaves the view group (an item under it) or reads the camera (one
+    // outside it) is refused by name: its baked box could follow the camera (layout_avoid.h
+    // SinkReach). A nested container is measured by its own inputs; its items keep their own.
+    std::optional<layout::SinkReach> sinks;
+    const auto camera_free = [&](std::uint32_t i, std::uint32_t container) {
+      if (pkg.composition()->view_group() >= count) return true;  // no camera
+      if (!sinks) sinks.emplace(pkg);
+      if (sinks->holds_camera(i)) return true;  // Items::measure refuses it, in V1's words
+      const auto c = sinks->camera_read(sinks->closure(sinks->measured(i, container_of[i] >= 0)));
+      if (!c) return true;
+      ir::Diagnostic& x = d.add(
+          ir::code("LAYOUT_UNSUPPORTED"),
+          sinks->named(i) + ", an in-flow item of " + sinks->named(container) + ": its measured box reads " +
+              c->clause + ", so its baked box could follow the camera." +
+              (c->stroke_scale && sinks->under(i)
+                   ? " The camera's zoom already reaches every stroke below the group through the inherited "
+                     "stroke_scale."
+                   : "") +
+              " Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+      const S::Node& node = *pkg.composition()->nodes()->Get(i);
+      x.node_id = node.id();
+      if (const S::Provenance* pr = node.provenance()) {
+        if (pr->file()) x.file = pr->file()->str();
+        x.line = pr->line();
+      }
+      return false;
+    };
+    // Every container's own layout lengths are a sink, whether or not it is an item: lengths that
+    // read the camera would lay its items out by it.
+    std::vector<bool> refused_lengths(count, false);
+    if (pkg.composition()->view_group() < count) {
+      if (!sinks) sinks.emplace(pkg);
+      for (const std::uint32_t k : container_nodes)
+        if (const auto c = sinks->camera_read(sinks->lengths(k))) {
+          refused_lengths[k] = true;
+          ok = false;
+          ir::Diagnostic& x = d.add(
+              ir::code("LAYOUT_UNSUPPORTED"),
+              sinks->named(k) + ": its layout lengths read " + c->clause +
+                  ", so the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
+                  "height, its item's basis, width and height, and its layout poses' rate and sets " +
+                  (sinks->under(k) ? "read nothing outside the camera's view group"
+                                   : "read neither the camera's view group nor a node that holds it"));
+          const S::Node& node = *pkg.composition()->nodes()->Get(k);
+          x.node_id = node.id();
+          if (const S::Provenance* pr = node.provenance()) {
+            if (pr->file()) x.file = pr->file()->str();
+            x.line = pr->line();
+          }
+        }
+    }
     std::vector<bool> measured(count, false);
     for (const Layout& L : states)
       for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
         for (const std::uint32_t i : L.flow[ci]) {
           if (measured[i]) continue;
           measured[i] = true;
+          if (refused_lengths[i]) continue;  // a container refused for its own lengths, once
+          if (!camera_free(i, container_nodes[ci])) {  // named before its measure refuses what it reads
+            ok = false;
+            continue;
+          }
           if (container_of[i] >= 0) {
             if (std::optional<double> s = items.container_scale(i, d))
               scale[i] = *s;
