@@ -22,3 +22,17 @@ hosts = ["mini", "l4"]
 timed = true
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-ir > /dev/null && perf/workloads/read_leaf/run.sh "$PALLADION_ARTIFACTS"'
 timeout = 60
+
+[[job]]
+# V10: the 2D camera in pixels, the evidence main asked for before V7's plane head: the camera
+# drawn by both GPUs. examples/camera_pixels' registered frames (a zoom to 4x with a pan, a morph,
+# and a stretch where the camera follows a moving dot) are rendered at 1920x1080 by this host's
+# daemon (Metal on the mini, Vulkan on the L4), read with the registered measure
+# (tests/parity/measure.py), and compared twice: with the pinned Manim's readings, committed in
+# tests/parity/goldens/v10_camera.json, and with the scene's no-camera twin rendered here.
+# Raw frames stay in scratch; the artifacts are readings, verdicts and quarter-size previews
+# (tests/parity/camera/compare.py). In no group: it runs when named.
+name = "v10-camera-pixels"
+hosts = ["mini", "l4"]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/parity/camera/compare.py --out "$PALLADION_ARTIFACTS/camera"'
+timeout = 30
