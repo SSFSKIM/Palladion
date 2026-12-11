@@ -1,6 +1,7 @@
 # Host rules for this spike's workstreams (kept current by the lead; read before every remote GPU use)
 
 - **05:38Z 2026-12-11: `palladion-l4` and `mini` are OPEN for untimed correctness/development work.** Other lanes' untimed gate jobs share both: any number read there is untimed. A ~25-minute timed block of another lane will be announced here; stay off both hosts during it.
+- **Advance notice (06:2xZ): another lane's ~30-minute timed block on `mini` and `palladion-l4` together starts within 1-2 hours; the lead will post the start here and message you. At that time stop your own processes on both (by pid), release your L4 hold (by id), and stay off both until the lead says it ended. Keep L4 holds short until then. Our own timed window follows it: have `timed.sh` ready, trimmed to the runs the verdict needs, with its length.**
 - `mini`: open for UNTIMED development (Metal), under the mini's rules (repo-facts: a by-hand run is unannounced; keep runs short; leave other projects' processes alone; a run longer than a few minutes goes under `tools/gate hold mac -- '<command>'`). Builds there only of your own targets.
 - `palladion-l4`: open for UNTIMED development under `tools/l4 hold --for <work + 10 min> --reason "tier0n <ws>: <what>"`;
   release the hold (`tools/l4 release <id>`) when the batch ends. Sibling spikes share it: take no figures.
