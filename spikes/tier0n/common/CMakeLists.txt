@@ -7,3 +7,6 @@ set_target_properties(tier0n-selfcheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CM
 add_executable(tier0n-abut-classes src/abut_classes.cpp)
 target_link_libraries(tier0n-abut-classes PRIVATE tier0n_common)
 set_target_properties(tier0n-abut-classes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(tier0n-anchor-check src/anchor_check.cpp)
+target_link_libraries(tier0n-anchor-check PRIVATE tier0n_common)
+set_target_properties(tier0n-anchor-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
