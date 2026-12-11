@@ -11,6 +11,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <atomic>
@@ -325,6 +326,14 @@ struct DrawW {
   std::vector<Ent> ents;           // its path tiles that make tile entries (edged, or solid where its winding covers)
   std::vector<uint32_t> ent_row;   // per tile row of its box: the first of them
 };
+struct DrawHead {  // what the list phase reads of a draw, dense by draw index (DrawW spans several cache lines)
+  const DrawW::Ent* ents;
+  const uint32_t* ent_row;
+  const Seg* pseg;
+  int32_t ty0;
+  uint8_t rule;
+  bool opaque;
+};
 struct Entry {  // a tile entry with what its coverage reads, so a tile's work touches no per-draw state
   uint32_t draw, cnt;
   const Seg* seg;  // its in-list segments
@@ -372,6 +381,12 @@ struct Scratch {
 struct Executor::Impl {
   cpu::SpinPool pool;
   std::vector<DrawW> draws;
+  std::vector<DrawHead> heads;  // per draw, written after its geometry
+  // CPUX_LISTS=0: the list phase reads DrawW (the A/B's reference); otherwise the dense heads
+  const bool lists_heads_ = [] {
+    const char* v = std::getenv("CPUX_LISTS");
+    return !(v && v[0] == '0');
+  }();
   std::vector<std::vector<curve::Point>> fbuf;
   std::vector<Scratch> scratch;
   std::vector<uint32_t> band_first, band_draws, band_cnt, tile_first, tile_cost;
@@ -1390,6 +1405,7 @@ struct Executor::Impl {
     }
     const size_t ND = dl.draws.size();
     if (draws.size() < ND) draws.resize(ND);
+    if (heads.size() < ND) heads.resize(ND);
     // the draws that can show (alpha above 0, a path) in parallel, a draw or 8 at a time; the others marked here
     vis.clear();
     for (size_t i = 0; i < ND; ++i)
@@ -1402,8 +1418,11 @@ struct Executor::Impl {
       for (auto& x : tl_prof) x = 0;
       const uint64_t ga = tick();
 #endif
-      for (size_t k = b; k < e; ++k)
-        geometry(dl.draws[vis[k]], draws[vis[k]], grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
+      for (size_t k = b; k < e; ++k) {
+        DrawW& w = draws[vis[k]];
+        geometry(dl.draws[vis[k]], w, grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
+        heads[vis[k]] = {w.ents.data(), w.ent_row.data(), w.pseg.data(), w.ty0, uint8_t(w.rule), w.opaque};
+      }
 #ifdef CPUX_PROF
       tl_prof[kPGeomAll] = tick() - ga;
       for (int k = kPFlatten; k <= kPGeomAll; ++k) g_prof[k] += tl_prof[k];
@@ -1454,9 +1473,17 @@ struct Executor::Impl {
     pool.run(TY, [&](int r, int) {
       uint32_t* first = tile_first.data() + size_t(r) * size_t(TX);
       std::fill(first, first + TX, 0u);
-      for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
-        const DrawW& w = draws[band_draws[k]];
-        for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) ++first[w.ents[q].col];
+      if (lists_heads_) {
+        for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+          const DrawHead& h = heads[band_draws[k]];
+          const uint32_t* er = h.ent_row + (r - h.ty0);
+          for (uint32_t q = er[0]; q < er[1]; ++q) ++first[h.ents[q].col];
+        }
+      } else {
+        for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+          const DrawW& w = draws[band_draws[k]];
+          for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) ++first[w.ents[q].col];
+        }
       }
       uint32_t a = 0;
       for (int cc = 0; cc < TX; ++cc) {
@@ -1470,13 +1497,26 @@ struct Executor::Impl {
       std::vector<uint32_t>& at = band_at[size_t(r)];
       at.assign(first, first + TX);
       uint32_t* cost = tile_cost.data() + size_t(r) * size_t(TX);
-      for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
-        const uint32_t di = band_draws[k];
-        const DrawW& w = draws[di];
-        for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) {
-          const DrawW::Ent& en = w.ents[q];
-          be[at[en.col]++] = {di, en.cnt, w.pseg.data() + en.first, en.bd, uint8_t(w.rule), w.opaque, en.cnt > 0};
-          cost[en.col] += 4 + en.cnt;
+      if (lists_heads_) {
+        for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+          const uint32_t di = band_draws[k];
+          const DrawHead& h = heads[di];
+          const uint32_t* er = h.ent_row + (r - h.ty0);
+          for (uint32_t q = er[0]; q < er[1]; ++q) {
+            const DrawW::Ent& en = h.ents[q];
+            be[at[en.col]++] = {di, en.cnt, h.pseg + en.first, en.bd, h.rule, h.opaque, en.cnt > 0};
+            cost[en.col] += 4 + en.cnt;
+          }
+        }
+      } else {
+        for (uint32_t k = band_first[size_t(r)]; k < band_first[size_t(r) + 1]; ++k) {
+          const uint32_t di = band_draws[k];
+          const DrawW& w = draws[di];
+          for (uint32_t q = w.ent_row[size_t(r - w.ty0)]; q < w.ent_row[size_t(r - w.ty0) + 1]; ++q) {
+            const DrawW::Ent& en = w.ents[q];
+            be[at[en.col]++] = {di, en.cnt, w.pseg.data() + en.first, en.bd, uint8_t(w.rule), w.opaque, en.cnt > 0};
+            cost[en.col] += 4 + en.cnt;
+          }
         }
       }
       band_total[size_t(r)] = a;
