@@ -22,7 +22,7 @@ static const uint kCounters = 8;  // kTapeCounters
 // abi.h
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
-                  kJobOutI = 13, kJobNoSeam = 14;
+                  kJobOutI = 13, kJobOutS = 14;
 static const uint kNoRegion = 0xFFFFFFFFu;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
@@ -147,6 +147,8 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
 void exprInterpret(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     if (i >= gExpr.job[kJobCount]) return;
+    // The step's seam word starts at zero; the fix-up pass raises its bits (abi.h).
+    if (i == 0u && gExpr.job[kJobOutS] != kNoRegion) gExpr.outw[gExpr.job[kJobOutS] + step] = 0u;
     Sample sm = sampleOf(i, step);
     // Not zeroed: a tape writes every register (all three channels) before it reads it, and
     // zeroing 3 x kRegs floats per thread cost more than the evaluation itself (a pass over
@@ -279,6 +281,44 @@ float orientation(bool surface) {
     return surface ? su * sv : su;
 }
 
+// The seam (abi.h, "A range that closes on itself"): a pair of end samples coincides when
+// |a_k - b_k| <= kSeamCell (n - 1) c + kSeamMag max(|a_k|, |b_k|) for each coordinate k. Derivation: the end of a closed range is its start
+// plus a period only up to the f32 rounding of the end parameter as the expression carries it, half an ulp of f32(2 pi)
+// at unit scale, which is 2^-25 of the closing curve's length, about (n - 1) c; and up to f32 rounding of coordinates of
+// the pair's magnitude, a few ulp. Measured at K8.s on Vulkan (L4), both evaluators: closed seams at about 2^-11 of the
+// bound at unit scale, and at 1/4 of it for a range starting at 1000 rad; on Metal they were bit-equal already.
+static const float kSeamCell = 1.0 / 16384.0;  // 2^-14
+static const float kSeamMag = 1.0 / 262144.0;  // 2^-18: 32 to 64 ulp of the magnitude
+static const uint kSeamOpenU = 1u, kSeamOpenV = 2u, kSeamExtentU = 4u, kSeamExtentV = 8u;  // the seam word's bits
+
+float maxAbs3(float3 d) { return max(abs(d.x), max(abs(d.y), abs(d.z))); }
+bool posFlag(uint f, uint j) { return (gExpr.outw[f + j] & kFlagPosition) != 0u; }
+
+// One pair of end samples of the range along u (alongU) or v: the open bit when the pair does not coincide within the
+// bound, the extent bit when the range has a cell of non-zero length beside it.
+uint seamPair(uint a, uint f, uint gu, uint gv, bool alongU, uint k) {
+    uint n = alongU ? gu : gv, m = alongU ? gv : gu, st = alongU ? 1u : gu;
+    uint openBit = alongU ? kSeamOpenU : kSeamOpenV, extentBit = alongU ? kSeamExtentU : kSeamExtentV;
+    uint j0 = alongU ? k * gu : k, jl = j0 + (n - 1u) * st;
+    float cell = 0.0;
+    for (int d = -1; d <= 1; ++d) {
+        int kk = int(k) + d;
+        if (kk < 0 || kk >= int(m)) continue;
+        uint q0 = alongU ? uint(kk) * gu : uint(kk), ql = q0 + (n - 1u) * st;
+        if (!posFlag(f, q0) && !posFlag(f, q0 + st)) cell = max(cell, maxAbs3(positionAt(a, q0 + st) - positionAt(a, q0)));
+        if (!posFlag(f, ql) && !posFlag(f, ql - st)) cell = max(cell, maxAbs3(positionAt(a, ql) - positionAt(a, ql - st)));
+    }
+    if (!finite_(cell)) return openBit;
+    uint bits = 0.0 < cell ? extentBit : 0u;
+    bool p0 = posFlag(f, j0), pl = posFlag(f, jl);
+    if (p0 || pl) return (p0 && pl) ? bits : bits | openBit;
+    float3 A = positionAt(a, j0), B = positionAt(a, jl);
+    // Per coordinate: a large coordinate's rounding allowance excuses a gap in that coordinate only.
+    float3 bound = kSeamCell * float(n - 1u) * cell + kSeamMag * max(abs(A), abs(B));
+    bool3 near = abs(B - A) <= bound;
+    return (near.x && near.y && near.z) ? bits : bits | openBit;
+}
+
 // Pass 2: the fallback normals and the index stream. It reads the flag words and positions the evaluation pass
 // wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this pass reads,
 // so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
@@ -335,6 +375,17 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
+    // The seam's decision (abi.h): the thread of each pair's last sample, (gridU - 1, y) along u and (x, gridV - 1) along
+    // v, raises its pair's bits in the step's seam word. Positions and flags are read only, and no thread of this pass
+    // reads the seam word.
+    uint sw = gExpr.job[kJobOutS];
+    if (sw != kNoRegion && grid && surface && gv > 1u) {
+        uint bits = 0u;
+        if (gu >= 3u && x + 1u == gu) bits |= seamPair(a, f, gu, gv, true, y);
+        if (gv >= 3u && y + 1u == gv) bits |= seamPair(a, f, gu, gv, false, x);
+        if (bits != 0u) InterlockedOr(gExpr.outw[sw + step], bits);
+    }
+
     // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
     if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
         uint cells = (gu - 1u) * (gv - 1u);
@@ -354,126 +405,35 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
     }
 }
 
-// The seam (abi.h, "A range that closes on itself"): a pair of end samples coincides when
-// |a_k - b_k| <= kSeamCell (n - 1) c + kSeamMag max(|a_k|, |b_k|) for each coordinate k. Derivation: the end of a closed range is its start
-// plus a period only up to the f32 rounding of the end parameter as the expression carries it, half an ulp of f32(2 pi)
-// at unit scale, which is 2^-25 of the closing curve's length, about (n - 1) c; and up to f32 rounding of coordinates of
-// the pair's magnitude, a few ulp. Measured at K8.s on Vulkan (L4), both evaluators: closed seams at about 2^-11 of the
-// bound at unit scale, and at 1/4 of it for a range starting at 1000 rad; on Metal they were bit-equal already.
-static const float kSeamCell = 1.0 / 16384.0;  // 2^-14
-static const float kSeamMag = 1.0 / 262144.0;  // 2^-18: 32 to 64 ulp of the magnitude
-static const uint kSeamOpenU = 1u, kSeamOpenV = 2u, kSeamExtentU = 4u, kSeamExtentV = 8u;
-groupshared uint gSeam;
-
-float maxAbs3(float3 d) { return max(abs(d.x), max(abs(d.y), abs(d.z))); }
-bool posFlag(uint f, uint j) { return (gExpr.outw[f + j] & kFlagPosition) != 0u; }
-// Pass 3's workgroup 0 owns the flag words of the two outer columns and rows at each end of the grid, which its seam
-// decision reads; every other thread of the pass leaves them to it.
-bool seamRow(uint y, uint gv) { return y < 2u || y + 2u >= gv; }
-bool seamOwned(uint x, uint y, uint gu, uint gv) { return seamRow(y, gv) || x < 2u || x + 2u >= gu; }
-
-// One pair of end samples of the range along u (alongU) or v: the open bit when the pair does not coincide within the
-// bound, the extent bit when the range has a cell of non-zero length beside it.
-uint seamPair(uint a, uint f, uint gu, uint gv, bool alongU, uint k) {
-    uint n = alongU ? gu : gv, m = alongU ? gv : gu, st = alongU ? 1u : gu;
-    uint openBit = alongU ? kSeamOpenU : kSeamOpenV, extentBit = alongU ? kSeamExtentU : kSeamExtentV;
-    uint j0 = alongU ? k * gu : k, jl = j0 + (n - 1u) * st;
-    float cell = 0.0;
-    for (int d = -1; d <= 1; ++d) {
-        int kk = int(k) + d;
-        if (kk < 0 || kk >= int(m)) continue;
-        uint q0 = alongU ? uint(kk) * gu : uint(kk), ql = q0 + (n - 1u) * st;
-        if (!posFlag(f, q0) && !posFlag(f, q0 + st)) cell = max(cell, maxAbs3(positionAt(a, q0 + st) - positionAt(a, q0)));
-        if (!posFlag(f, ql) && !posFlag(f, ql - st)) cell = max(cell, maxAbs3(positionAt(a, ql) - positionAt(a, ql - st)));
-    }
-    if (!finite_(cell)) return openBit;
-    uint bits = 0.0 < cell ? extentBit : 0u;
-    bool p0 = posFlag(f, j0), pl = posFlag(f, jl);
-    if (p0 || pl) return (p0 && pl) ? bits : bits | openBit;
-    float3 A = positionAt(a, j0), B = positionAt(a, jl);
-    // Per coordinate: a large coordinate's rounding allowance excuses a gap in that coordinate only.
-    float3 bound = kSeamCell * float(n - 1u) * cell + kSeamMag * max(abs(A), abs(B));
-    bool3 near = abs(B - A) <= bound;
-    return (near.x && near.y && near.z) ? bits : bits | openBit;
-}
-
-uint flagsOf(uint a, uint f, uint i) {
-    uint flags = gExpr.outw[f + i];
-    uint o = a + 6u * i;
-    if ((flags & kFlagNormalFallback) != 0u && (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u)
-        flags |= kFlagNormalUndetermined;
-    return flags;
-}
-
-// Pass 3: the flag words, and the seam. A fallback normal pass 2 left zero is undetermined. Each flag word is read
-// and written by one thread, except those workgroup 0 owns, which its threads read before a barrier and write after
-// it. Workgroup 0 decides whether each range closes (every pair of its end samples coincides within the bound, and
-// the range has extent) and, where one does, writes the first column's (row's) position bits into the last's; the
-// positions it reads are only those of the outer columns and rows, which no other thread of this pass writes, and it
-// writes the last column's (row's) only after a barrier. Thread 0 always writes its flag word, so the pass performs
-// the write it declares.
+// Pass 3: the flag words, each read and written by its own thread only: a fallback normal pass 2 left zero is
+// undetermined. And the seam (abi.h): where the step's seam word says a range closed, each sample of its last column
+// (row) writes its source's position bits into its own, unless it is position-flagged; within a closed range a pair is
+// flagged on both sides or on neither, so its own flag decides. A source is never a destination, so no thread of this
+// pass reads a word another writes. Every thread writes its flag word, so the pass performs the write it declares.
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void exprFlags(uint3 gid : SV_DispatchThreadID, uint3 grp : SV_GroupID, uint3 lt : SV_GroupThreadID) {
+void exprFlags(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     uint count = gExpr.job[kJobCount];
-    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
-    bool seam = gExpr.job[kJobMode] != 0u && gExpr.job[kJobSurface] != 0u && gv > 1u;
-    uint a = gExpr.job[kJobOutA] + step * count * 6u;
+    if (i >= count) return;
     uint f = gExpr.job[kJobOutF] + step * count;
-    if (i < count && !(seam && seamOwned(i % gu, i / gu, gu, gv))) gExpr.outw[f + i] = flagsOf(a, f, i);
-    if (grp.x != 0u) return;  // uniform over the workgroup: the barriers below are reached by all of it or none
+    uint o = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
+    uint flags = gExpr.outw[f + i];
+    if ((flags & kFlagNormalFallback) != 0u && (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u)
+        flags |= kFlagNormalUndetermined;
+    gExpr.outw[f + i] = flags;
 
-    uint t = lt.x;
-    if (t == 0u) gSeam = 0u;
-    GroupMemoryBarrierWithGroupSync();
-    bool weld = seam && gExpr.job[kJobNoSeam] == 0u;  // uniform over the dispatch
-    uint mu = (weld && gu >= 3u) ? gv : 0u, mv = (weld && gv >= 3u) ? gu : 0u;
-    for (uint k = t; k < mu + mv; k += 64u) {
-        uint bits = k < mu ? seamPair(a, f, gu, gv, true, k) : seamPair(a, f, gu, gv, false, k - mu);
-        if (bits != 0u) InterlockedOr(gSeam, bits);
-    }
-    // No thread of this pass reads a word of `out` another thread wrote earlier in it: the decision above read the
-    // outer columns' and rows' positions and flag words, which nothing in the pass has written yet; below, the copy
-    // reads only first-column (row) positions, which nothing in the pass writes, and owned flag words, which are written
-    // only after the next barrier; the owned flag words' writers read their own word and their own normal. So the
-    // barriers order buffer reads before buffer writes (write after read) by execution alone: the memory side of a
-    // barrier is needed only for gSeam.
-    AllMemoryBarrierWithGroupSync();  // every read of the decision's positions and flags before any write below
-    uint sb = gSeam;
-    bool cu = mu != 0u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
-    bool cv = mv != 0u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
-    uint nu = cu ? gv : 0u, nv = cv ? (cu ? gu - 1u : gu) : 0u;
-    // One writer per target: the last column (every row, the corner included) when u closes, then the last row (but
-    // the corner when u closes); the source is never a target.
-    for (uint k = t; k < nu + nv; k += 64u) {
-        uint x = k < nu ? gu - 1u : k - nu, y = k < nu ? k : gv - 1u;
-        uint sx = (cu && x == gu - 1u) ? 0u : x, sy = (cv && y == gv - 1u) ? 0u : y;
-        uint j = y * gu + x, js = sy * gu + sx;
-        if (posFlag(f, j) || posFlag(f, js)) continue;
-        gExpr.outw[a + 6u * j + 0u] = gExpr.outw[a + 6u * js + 0u];
-        gExpr.outw[a + 6u * j + 1u] = gExpr.outw[a + 6u * js + 1u];
-        gExpr.outw[a + 6u * j + 2u] = gExpr.outw[a + 6u * js + 2u];
-    }
-    AllMemoryBarrierWithGroupSync();  // the copy's reads of flag words before they are written
-    if (!seam) return;
-    // The owned flag words: the rows {0, 1, gv-2, gv-1}, then the columns {0, 1, gu-2, gu-1} outside them, each once.
-    uint rows[4] = { 0u, 1u, gv - 2u, gv - 1u }, cols[4] = { 0u, 1u, gu < 2u ? 0u : gu - 2u, gu - 1u };
-    for (uint k = t; k < 4u * gu + 4u * gv; k += 64u) {
-        uint x, y, r;
-        if (k < 4u * gu) {
-            r = k / gu; x = k % gu; y = rows[r];
-            bool dup = false;
-            for (uint q = 0u; q < r; ++q) dup = dup || rows[q] == y;
-            if (dup || y >= gv) continue;
-        } else {
-            uint k2 = k - 4u * gu;
-            r = k2 / gv; y = k2 % gv; x = cols[r];
-            bool dup = seamRow(y, gv) || x >= gu;
-            for (uint q = 0u; q < r; ++q) dup = dup || cols[q] == x;
-            if (dup) continue;
-        }
-        uint j = y * gu + x;
-        if (j < count) gExpr.outw[f + j] = flagsOf(a, f, j);
-    }
+    uint sw = gExpr.job[kJobOutS];
+    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
+    uint x = i % gu, y = i / gu;
+    if (sw == kNoRegion || (flags & kFlagPosition) != 0u || (x + 1u != gu && y + 1u != gv)) return;
+    uint sb = gExpr.outw[sw + step];
+    bool cu = gu >= 3u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
+    bool cv = gv >= 3u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
+    uint sx = (cu && x + 1u == gu) ? 0u : x, sy = (cv && y + 1u == gv) ? 0u : y;
+    if (sx == x && sy == y) return;
+    uint a = gExpr.job[kJobOutA] + step * count * 6u, src = a + 6u * (sy * gu + sx);
+    gExpr.outw[o + 0u] = gExpr.outw[src + 0u];
+    gExpr.outw[o + 1u] = gExpr.outw[src + 1u];
+    gExpr.outw[o + 2u] = gExpr.outw[src + 2u];
 }

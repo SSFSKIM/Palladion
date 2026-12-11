@@ -89,6 +89,9 @@ class Msl final : public Target {
     return def(t, std::string("g->") + name[static_cast<int>(buf)] + "[" + text_[index.id] + "]");
   }
   void store(V index, V value) override { line("g->out[" + text_[index.id] + "] = " + text_[value.id] + ";"); }
+  void store_if(V c, V index, V value) override {
+    line("if (" + text_[c.id] + ") g->out[" + text_[index.id] + "] = " + text_[value.id] + ";");
+  }
   V gid(int k) override { return lit(k == 0 ? "gid.x" : k == 1 ? "gid.y" : "gid.z", Ty::U); }
   void return_if(V c) override { line("if (" + text_[c.id] + ") return;"); }
 

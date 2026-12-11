@@ -12,7 +12,7 @@
 //
 // --only scene: only examples/expr_surface's surface (64 x 96, one step), which `frame` runs after E01-E20 too.
 //
-// --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobNoSeam): closed ranges left as evaluated, the
+// --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobOutS = kNoRegion): closed ranges left as evaluated, the
 // attribution arm of K8.s's timed block.
 //
 // Timing is valid only on a device with real timestamps (not KosmicKrisp), run under the

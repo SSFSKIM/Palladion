@@ -898,26 +898,37 @@ struct Recorded {
   const std::uint32_t* p(std::uint32_t step, std::uint32_t i) const { return w.data() + o.draw_offset(step) / 4 + 6 * i; }
   std::uint32_t flags(std::uint32_t step, std::uint32_t i) const { return w[o.flags_offset(step) / 4 + i]; }
   const std::uint32_t* cell(std::uint32_t step, std::uint32_t c) const { return w.data() + o.index_offset(step) / 4 + 6 * c; }
+  std::uint32_t seam(std::uint32_t step) const { return w[o.seam_offset(step) / 4]; }
 };
 
-/// Records `f` with the derivative stream, so every stream the pre-pass can write is compared.
-Recorded record(rhi::Device& dev, Prepass& pp, const Fixture& f) {
+/// Prepares `f` with the derivative stream, so every stream the pre-pass can write is compared.
+std::shared_ptr<Surface> prepare(Prepass& pp, const Fixture& f) {
   std::string err;
   SurfaceOptions so;
   so.derivative_stream = true;
   auto s = pp.prepare(f.graph, f.out, 2, err, so);
   EXPECT_TRUE(s) << f.name << ": " << err;
-  if (!s) return {};
+  return s;
+}
+
+/// Records a prepared surface with `leaves` (by default the fixture's).
+Recorded record(rhi::Device& dev, Prepass& pp, Surface& s, const Fixture& f, std::span<const float> leaves) {
   rhi::CommandEncoder* enc = dev.beginCommands();
   Recorded r;
-  r.o = pp.record(*enc, *s, f.grid, f.leaves);
+  r.o = pp.record(*enc, s, f.grid, leaves);
   EXPECT_TRUE(r.o.buffer) << f.name << ": " << r.o.error;
   if (!r.o.buffer) return r;
   r.w = read_back(dev, enc, r.o);
   return r;
 }
 
-/// The pre-pass with the seam (every render's) and without it (abi.h kJobNoSeam, the reference).
+Recorded record(rhi::Device& dev, Prepass& pp, const Fixture& f) {
+  auto s = prepare(pp, f);
+  if (!s) return {};
+  return record(dev, pp, *s, f, f.leaves);
+}
+
+/// The pre-pass with the seam (every render's) and without it (abi.h kJobOutS = kNoRegion, the reference).
 struct Prepasses {
   std::unique_ptr<Prepass> on, off;
 };
@@ -943,14 +954,19 @@ Closure always(bool u, bool v) {
 /// the reference's; where one does, only the position words of its last column (row) differ, and each holds its
 /// source's bits ((0, y) for (gridU - 1, y), (x, 0) for (x, gridV - 1), (0, 0) for the corner when both close) unless
 /// it or its source is position-flagged, when it is the reference's. Normals, both derivatives, flags and indices are
-/// the reference's everywhere.
+/// the reference's everywhere. The step's seam word says the same closure; the reference's seam words are unwritten.
 void expect_weld(const Recorded& on, const Recorded& off, const Fixture& f, const Closure& closes) {
   ASSERT_EQ(on.w.size(), off.w.size()) << f.name;
+  ASSERT_NE(on.o.cells, 0u) << f.name;
   const Grid& g = f.grid;
   const std::uint32_t count = on.o.count;
   std::vector<std::uint8_t> allowed(on.w.size(), 0);  // words the seam may change
   for (std::uint32_t st = 0; st < on.o.steps; ++st) {
     const auto [cu, cv] = closes(st);
+    const std::uint32_t sw = on.seam(st);
+    EXPECT_EQ(!(sw & kabi::kSeamOpenU) && (sw & kabi::kSeamExtentU), cu) << f.name << " step " << st << " seam word " << sw;
+    EXPECT_EQ(!(sw & kabi::kSeamOpenV) && (sw & kabi::kSeamExtentV), cv) << f.name << " step " << st << " seam word " << sw;
+    allowed[on.o.seam_offset(st) / 4] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const std::uint32_t x = i % g.u, y = i / g.u;
       const bool dest = (cu && x == g.u - 1) || (cv && y == g.v - 1);
@@ -987,9 +1003,8 @@ void expect_regular_indices(const Recorded& r, const Grid& g, const std::string&
     }
 }
 
-/// Every flag word as the flags pass's rule gives it: kFlagNormalUndetermined exactly where a fallback normal is zero.
-/// Workgroup 0 writes the outer columns' and rows' words and every other thread leaves them, so a word written by
-/// neither, or by the wrong rule, shows here.
+/// Every flag word as the flags pass's rule gives it: kFlagNormalUndetermined exactly where a fallback normal is zero,
+/// so a word left unwritten, or written by the wrong rule, shows here.
 void expect_flags_by_rule(const Recorded& r, const std::string& what) {
   for (std::uint32_t st = 0; st < r.o.steps; ++st)
     for (std::uint32_t i = 0; i < r.o.count; ++i) {
@@ -1244,10 +1259,10 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
   }
 }
 
-/// The flag words workgroup 0 owns are written, by it alone, at every size: a surface outside its domain everywhere,
-/// with a derivative that is not finite anywhere, has every normal fall back undetermined, so every flag word carries
-/// kFlagNormalUndetermined, which only the flags pass sets.
-TEST_P(Streams, SeamOwnedFlagWordsAreWritten) {
+/// Every flag word is written, the outer columns and rows the seam reads included, at every size: a surface outside
+/// its domain everywhere, with a derivative that is not finite anywhere, has every normal fall back undetermined, so
+/// every flag word carries kFlagNormalUndetermined, which only the flags pass sets.
+TEST_P(Streams, EveryFlagWordIsWritten) {
   using namespace seam;
   std::string err;
   auto pp = Prepass::create(dev(), options(GetParam()), err);
@@ -1263,6 +1278,50 @@ TEST_P(Streams, SeamOwnedFlagWordsAreWritten) {
       for (std::uint32_t i = 0; i < r.o.count; ++i)
         ASSERT_TRUE(r.flags(st, i) & kabi::kFlagNormalUndetermined) << g.u << " x " << g.v << " step " << st << " sample " << i;
     expect_flags_by_rule(r, "nowhere");
+  }
+}
+
+/// The seam word left by the last recording into the same buffers decides nothing: each step's is zeroed before it is
+/// raised, so a range closed after a recording where it was open closes, one open after a recording where it closed
+/// stays open, and one collapsed to a point after a recording where it closed is not welded (its zeros keep their
+/// signs), each word for word as against a fresh reference.
+TEST_P(Streams, AStaleSeamWordDecidesNothing) {
+  using namespace seam;
+  Prepasses pp = prepasses(dev(), GetParam());
+  ASSERT_TRUE(pp.on && pp.off);
+  struct Case {
+    Fixture f;
+    std::vector<float> closed;
+    Closure closed_closes;
+    std::vector<float> other;
+  };
+  std::vector<Case> cases;
+  // The angle spans 2 pi - 0.5 max(1 - t, 0): open before t = 1, closed from it.
+  cases.push_back({fixture("closes from t = 1", {48, 6, 0, 1, -1, 1}, {},
+                           [](auto u, auto z, auto t, auto) {
+                             const auto a = u * (kTau - 0.5 * pe::max(1.0 - t, 0.0 * t));
+                             return std::array{pe::cos(a), pe::sin(a), z};
+                           }),
+                   {1.0f, 1.7f}, always(true, false), {0.0f, 0.6f}});
+  cases.push_back({fixture("torus scaled by t", {48, 24, 0, 1, 0, 1}, {},
+                           [](auto u, auto v, auto t, auto) {
+                             auto q = torus(u, v, 0.0 * t);
+                             return std::array{t * q[0], t * q[1], t * q[2]};
+                           }),
+                   {0.5f, 1.0f}, always(true, true), {0.0f, 0.0f}});
+  for (const Case& c : cases) {
+    auto s = prepare(*pp.on, c.f), ref = prepare(*pp.off, c.f);
+    ASSERT_TRUE(s && ref);
+    // Closed, then the other, then closed again, all into the surface's one output buffer.
+    const Recorded c1 = record(dev(), *pp.on, *s, c.f, c.closed), o = record(dev(), *pp.on, *s, c.f, c.other),
+                   c2 = record(dev(), *pp.on, *s, c.f, c.closed);
+    ASSERT_TRUE(c1.o.buffer && o.o.buffer && c2.o.buffer) << c.f.name;
+    EXPECT_EQ(c1.o.buffer, o.o.buffer) << c.f.name << ": the buffer was not reused";
+    EXPECT_EQ(o.o.buffer, c2.o.buffer) << c.f.name << ": the buffer was not reused";
+    const Recorded ro = record(dev(), *pp.off, *ref, c.f, c.other), rc = record(dev(), *pp.off, *ref, c.f, c.closed);
+    expect_weld(o, ro, c.f, always(false, false));
+    expect_weld(c2, rc, c.f, c.closed_closes);
+    EXPECT_EQ(c1.w, c2.w) << c.f.name;
   }
 }
 

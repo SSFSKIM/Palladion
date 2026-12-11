@@ -45,7 +45,8 @@ std::uint64_t Outputs::flags_offset(std::uint32_t step) const {
 std::uint64_t Outputs::index_offset(std::uint32_t step) const {
   return flags_offset(steps) + kWord * std::uint64_t(step) * cells * abi::kCellIndices;
 }
-std::uint64_t Outputs::bytes() const { return index_offset(steps); }
+std::uint64_t Outputs::seam_offset(std::uint32_t step) const { return index_offset(steps) + abi::kSeamBytes * std::uint64_t(step); }
+std::uint64_t Outputs::bytes() const { return cells != 0 ? seam_offset(steps) : index_offset(steps); }
 
 // ------------------------------------------------------------------ kernels
 
@@ -268,7 +269,7 @@ struct Prepass::Impl {
     const std::uint64_t cells =
         mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
     const std::uint64_t sample_bytes = abi::kSampleBytes + (s.derivatives ? abi::kDerivativeSampleBytes : 0);
-    const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes);
+    const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes + (cells != 0 ? abi::kSeamBytes : 0));
     const std::uint64_t limit = output_limit();
     const std::string over = samples > abi::kMaxSamplesPerStep
                                  ? "over " + std::to_string(abi::kMaxSamplesPerStep) + " samples per step"
@@ -342,7 +343,9 @@ struct Prepass::Impl {
     job[abi::kJobOutB] = o.derivatives ? static_cast<std::uint32_t>(o.derivative_offset(0) / kWord) : abi::kNoRegion;
     job[abi::kJobOutF] = static_cast<std::uint32_t>(o.flags_offset(0) / kWord);
     job[abi::kJobOutI] = static_cast<std::uint32_t>(o.index_offset(0) / kWord);
-    job[abi::kJobNoSeam] = options.bench.no_seam ? 1 : 0;
+    // A surface's seam word, for each step (abi.h); kNoRegion where nothing is welded.
+    job[abi::kJobOutS] = o.cells != 0 && !options.bench.no_seam ? static_cast<std::uint32_t>(o.seam_offset(0) / kWord)
+                                                                  : abi::kNoRegion;
     dev.writeBuffer(b.job, 0, job, sizeof job);
     if (!leaves.empty()) dev.writeBuffer(b.leaves, 0, leaves.data(), leaves.size() * 4);
     if (!uv.empty()) dev.writeBuffer(b.uv, 0, uv.data(), uv.size() * 4);

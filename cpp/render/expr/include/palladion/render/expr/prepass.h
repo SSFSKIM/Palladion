@@ -44,7 +44,7 @@ struct PrepassOptions {
     std::optional<std::uint32_t> nonce;  // every prepare compiles a never-seen kernel (EmitOptions::nonce)
     bool timestamps = false;              // Outputs::timestamps around the passes
     bool hold_compiles = false;           // tests: kernels wait for release_compiles()
-    bool no_seam = false;                 // tests: closed ranges left as evaluated (abi.h kJobNoSeam)
+    bool no_seam = false;                 // tests: closed ranges left as evaluated (abi.h kJobOutS = kNoRegion)
   } bench;
 };
 
@@ -95,6 +95,7 @@ struct Outputs {
   std::uint64_t derivative_offset(std::uint32_t step) const;  // bytes: dP/du, dP/dv per sample; only with `derivatives`
   std::uint64_t flags_offset(std::uint32_t step) const;       // bytes: a uint per sample
   std::uint64_t index_offset(std::uint32_t step) const;       // bytes: 6 uint32 indices per cell
+  std::uint64_t seam_offset(std::uint32_t step) const;        // bytes: the step's seam word; only with cells
   std::uint64_t bytes() const;
 };
 

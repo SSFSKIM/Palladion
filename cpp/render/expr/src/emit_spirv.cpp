@@ -200,6 +200,15 @@ class Spirv final : public Target {
     code_.op(OpAccessChain, {pSbU_, p, vBuf_[abi::kBindingOut], ulit(0).id, index.id});
     code_.op(OpStore, {p, value.id});
   }
+  void store_if(V c, V index, V value) override {
+    const std::uint32_t then = id(), cont = id();
+    code_.op(OpSelectionMerge, {cont, 0});
+    code_.op(OpBranchConditional, {c.id, then, cont});
+    code_.op(OpLabel, {then});
+    store(index, value);
+    code_.op(OpBranch, {cont});
+    code_.op(OpLabel, {cont});
+  }
   V gid(int k) override { return {gid_[k], Ty::U}; }
 
   void return_if(V c) override {
