@@ -4,3 +4,6 @@ pld_library(tier0n_common SOURCES src/compare.cpp PUBLIC_DEPS pld_perf_pdl pld_r
 add_executable(tier0n-selfcheck src/selfcheck.cpp)
 target_link_libraries(tier0n-selfcheck PRIVATE tier0n_common)
 set_target_properties(tier0n-selfcheck PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_executable(tier0n-abut-classes src/abut_classes.cpp)
+target_link_libraries(tier0n-abut-classes PRIVATE tier0n_common)
+set_target_properties(tier0n-abut-classes PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
