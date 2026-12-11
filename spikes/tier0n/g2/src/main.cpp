@@ -271,6 +271,46 @@ int cmd_check(const Args& a) {
   return same == total ? 0 : 1;
 }
 
+// the fine pass's cycle profile (the G2_PROFILE variant): per group, thread 0's phases barrier to barrier (the
+// group's critical path), summed; per pixel form, every thread's cycles, summed with counts; a histogram of the
+// groups' totals
+int cmd_profile(const Args& a) {
+  const pdl::File file = pdl::read(a.file);
+  auto dev = make_device(a.backend);
+  const std::array<float, 4> bg = pdl::background(file);
+  const std::string workload = a.workload.empty() ? a.file : a.workload;
+  for (const std::string& ss : split(a.scales)) {
+    g2::GpuOptions go;
+    go.bs = a.bs;
+    go.profile = true;
+    go.reuse = false;
+    go.knob = a.knob;
+    g2::Gpu gpu(*dev, file.paths, go);
+    for (uint32_t fr : frames_of(a.frames, file.frame_count)) {
+      const t0::DisplayList dl = pdl::frame(file, fr, std::stof(ss));
+      g2::GpuCounts c;
+      for (int r = 0; r < 3; ++r) run_once(*dev, gpu, dl, bg, c);
+      const uint32_t* d = c.debug;
+      auto mc = [](uint32_t v, double unit) { return double(v) * unit * 1e-6; };
+      std::printf("{\"workload\":\"%s\",\"width\":%u,\"height\":%u,\"frame\":%u,\"knob\":%u,\"tiles\":%u,"
+                  "\"edged_entries\":%u,\"solid_entries\":%u,\"group_mcycles\":{\"setup\":%.3f,\"complexity\":%.3f,"
+                  "\"phase_a\":%.3f,\"phase_b\":%.3f,\"solids\":%.3f,\"tail\":%.3f,\"total\":%.3f},\"max_group_kcycles\":%.1f,"
+                  "\"hist_kcycles_log2\":[",
+                  jesc(workload).c_str(), dl.width, dl.height, fr, a.knob, d[38], d[36], d[37], mc(d[0], 256), mc(d[1], 256),
+                  mc(d[2], 256), mc(d[3], 256), mc(d[4], 256), mc(d[5], 256), mc(d[6], 256), double(d[7]) * 256e-3);
+      for (int b = 0; b < 16; ++b) std::printf("%s%u", b ? "," : "", d[8 + b]);
+      std::printf("],\"pixel_forms\":{");
+      const char* names[6] = {"uniform", "analytic", "mask_simple", "mask_complex", "more_than_8", "fragments"};
+      for (int k = 0; k < 6; ++k)
+        std::printf("%s\"%s\":{\"n\":%u,\"mcycles\":%.3f,\"avg_cycles\":%.0f}", k ? "," : "", names[k], d[25 + 2 * k],
+                    mc(d[24 + 2 * k], 64), d[25 + 2 * k] ? double(d[24 + 2 * k]) * 64 / d[25 + 2 * k] : 0.0);
+      std::printf("}}\n");
+      std::fflush(stdout);
+    }
+  }
+  return 0;
+}
+
 int cmd_render(const Args& a) {
   if (a.pos.size() != 3) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
   const pdl::File file = pdl::read(a.file);
@@ -573,6 +613,7 @@ int main(int argc, char** argv) {
       else a.pos.push_back(s);
     }
     if (a.cmd == "check") return cmd_check(a);
+    if (a.cmd == "profile") return cmd_profile(a);
     if (a.cmd == "time") return cmd_time(a);
     if (a.cmd == "render") return cmd_render(a);
     throw std::runtime_error("unknown command " + a.cmd);

@@ -14,6 +14,7 @@
 
 tier0n::gpu::Module tier0n_mod_g2_geom();
 tier0n::gpu::Module tier0n_mod_g2_fine();
+tier0n::gpu::Module tier0n_mod_g2_fine_prof();
 
 namespace tier0n::g2 {
 
@@ -75,7 +76,7 @@ struct Gpu::Impl {
   std::vector<uint32_t> rec;
 
   Impl(gpu::Device& d, const std::vector<curve::Path>& ps, const GpuOptions& o) : dev(d), opt(o), path_list(&ps) {
-    gpu::Module geom = tier0n_mod_g2_geom(), fine = tier0n_mod_g2_fine();
+    gpu::Module geom = tier0n_mod_g2_geom(), fine = o.profile ? tier0n_mod_g2_fine_prof() : tier0n_mod_g2_fine();
     k_draws = dev.kernel(geom, "g2_draws");
     k_prep = dev.kernel(geom, "g2_prep");
     k_count = dev.kernel(geom, "g2_count");

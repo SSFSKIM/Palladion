@@ -14,6 +14,22 @@
 #include "g2_common.slang"
 
 static const uint kTileGrid = 4096u;
+
+// G2_PROFILE (a SPIR-V variant, `tier0n-g2 profile`): cycle counts of the fine pass's phases (thread 0, barrier to
+// barrier: the group's critical path) and of each pixel form (every thread), into the debug counters
+#ifndef G2_PROFILE
+#define G2_PROFILE 0
+#endif
+#if G2_PROFILE
+uint pclk() { return clock2x32ARB().x; }
+void pwave(uint slot, uint v) {
+  uint t = WaveActiveSum(v);
+  if (WaveIsFirstLane() && t != 0u) InterlockedAdd(gCtr[K_DBG + slot], t);
+}
+#define PROF(...) __VA_ARGS__
+#else
+#define PROF(...)
+#endif
 static const uint kFixedOne = 1u << 24;
 
 groupshared uint sKey[G2_MAX_ENT];   // entry i: its draw
@@ -455,6 +471,7 @@ int at_corner(Edge e, int64_t Xp0, int64_t Yp0) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  PROF(const uint pc0 = pclk(); uint pAcc[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};)
   if (overflowed()) return;  // the frame runs again
   const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
   const uint t = gid.x, tx = t % TX, ty = t / TX;
@@ -580,6 +597,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
   GroupMemoryBarrierWithGroupSync();
   if (sKeep != 0u) return;
+  PROF(uint pc1 = pclk(); pAcc[0] = pc1 - pc0;)
   const uint cut = sCut;
   const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
   if (lid == 0u) {
@@ -604,6 +622,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
   }
+  PROF(const uint pc2 = pclk(); pAcc[1] = pc2 - pc1;)
 
   const bool complex = sCx[lid] != 0u;
   const int64_t Xp0 = int64_t(px) * 256, Yp0 = int64_t(py) * 256, Xp1 = Xp0 + 256, Yp1 = Yp0 + 256;
@@ -620,6 +639,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     const uint4 fx = uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]);
     const float alpha = asfloat(gDraws[db + 10u]);
     const uint cnt = sCnt[s];
+    PROF(const uint pe0 = pclk(); uint pe1 = pe0; uint pe2 = pe0;)
     uint kind = 1u;
     int64_t dbgA = 0;
     uint cov = 65536u, bits = 15u;
@@ -646,12 +666,14 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         visit_row(e, L, top, r, 1u, j, buf);
       }
       GroupMemoryBarrierWithGroupSync();
+      PROF(pe1 = pclk();)
       // phase B: a thread per pixel
       {
         int64_t Wc = sK[s] + sKacc[buf];
         const uint row = (lid >> 4) * 16u;
         for (uint c = 0u; c <= (lid & 15u); ++c) Wc += sDelta[buf][row + c];
         const uint nt = (knob & 4u) != 0u ? 0u : sTN[buf][lid];
+        PROF(const uint pk0 = pclk();)
         if (nt == 0u) {
           kind = 2u;
           const bool c = cover(Wc, rule);
@@ -733,6 +755,16 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
             bits |= ((((k >> 5) != 0u ? M.y : M.x) >> (k & 31u)) & 1u) << j;
           }
         }
+#if G2_PROFILE
+        {  // per pixel form: uniform, analytic, mask (simple), mask (complex, listed), more than 8
+          const uint pk = (pclk() - pk0) >> 6;
+          const uint ki = nt == 0u ? 0u : (kind == 3u ? 1u : (nt > 8u ? 4u : (complex ? 3u : 2u)));
+          [ForceUnroll] for (uint q = 0u; q < 5u; ++q) {
+            pwave(24u + 2u * q, ki == q ? pk : 0u);
+            pwave(25u + 2u * q, ki == q ? 1u : 0u);
+          }
+        }
+#endif
       }
       // clear the other buffer (last read in the previous entry's phase B, before the barrier above)
       sDelta[buf ^ 1u][lid] = 0;
@@ -740,6 +772,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       if (lid == 0u) sKacc[buf ^ 1u] = 0;
       GroupMemoryBarrierWithGroupSync();
       buf ^= 1u;
+      PROF(pe2 = pclk(); pAcc[2] += pe1 - pe0; pAcc[3] += pe2 - pe1; pAcc[6] += 1u;)
     }
     if (cU(C_DEBUG) == p + 1u && inframe && s < 12u) {
       gCtr[K_DBG + 4u * s] = d;
@@ -747,6 +780,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       gCtr[K_DBG + 4u * s + 2u] = cov;
       gCtr[K_DBG + 4u * s + 3u] = uint(dbgA);
     }
+    PROF(const uint pf0 = pclk();)
     if (complex) {
       if (mask) fr.apply_mask(M, fx, opaque);
       else if (cov != 0u) fr.apply_all(fx, opaque);
@@ -754,12 +788,24 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       uint4 cc = scale_fixed(fx, cov);
       sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
     }
+#if G2_PROFILE
+    {
+      const uint pf = (pclk() - pf0) >> 6;
+      pwave(34u, complex ? pf : 0u);
+      pwave(35u, complex ? 1u : 0u);
+      if (cnt == 0u) {
+        pAcc[4] += pclk() - pe0;
+        pAcc[7] += 1u;
+      }
+    }
+#endif
     const float om = 1.0f - alpha;
     if ((bits & 1u) != 0u) tr.x = tr.x * om;
     if ((bits & 2u) != 0u) tr.y = tr.y * om;
     if ((bits & 4u) != 0u) tr.z = tr.z * om;
     if ((bits & 8u) != 0u) tr.w = tr.w * om;
   }
+  PROF(const uint pc3 = pclk();)
   uint4 c = complex ? fr.mean() : sc;
   {  // statistics, one atomic a subgroup
     uint nc = countbits(WaveActiveBallot(complex && inframe).x), no = WaveActiveSum(complex ? fr.overflows : 0u);
@@ -780,4 +826,21 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     gBs[2u * p] = to_half(1.0f - tr.x) | (to_half(1.0f - tr.y) << 16);
     gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
   }
+#if G2_PROFILE
+  if (lid == 0u) {  // the group's phases (2^-8 cycles), entries, its total and the histogram of totals
+    const uint pend = pclk(), tot = pend - pc0;
+    InterlockedAdd(gCtr[K_DBG + 0u], pAcc[0] >> 8);
+    InterlockedAdd(gCtr[K_DBG + 1u], pAcc[1] >> 8);
+    InterlockedAdd(gCtr[K_DBG + 2u], pAcc[2] >> 8);
+    InterlockedAdd(gCtr[K_DBG + 3u], pAcc[3] >> 8);
+    InterlockedAdd(gCtr[K_DBG + 4u], pAcc[4] >> 8);
+    InterlockedAdd(gCtr[K_DBG + 5u], (pend - pc3) >> 8);
+    InterlockedAdd(gCtr[K_DBG + 6u], tot >> 8);
+    InterlockedMax(gCtr[K_DBG + 7u], tot >> 8);
+    InterlockedAdd(gCtr[K_DBG + 8u + min(firstbithigh(max(tot >> 10, 1u)), 15u)], 1u);
+    InterlockedAdd(gCtr[K_DBG + 36u], pAcc[6]);
+    InterlockedAdd(gCtr[K_DBG + 37u], pAcc[7]);
+    InterlockedAdd(gCtr[K_DBG + 38u], 1u);
+  }
+#endif
 }

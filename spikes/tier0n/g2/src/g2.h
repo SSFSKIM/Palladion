@@ -25,6 +25,7 @@ struct GpuOptions {
   uint32_t slots = 2;    // frames in flight
   bool capture = false;  // copy each frame's output to its slot's readback buffer, for read()
   int debug_x = -1, debug_y = -1;  // a pixel whose entries the fine pass records (GpuCounts::debug)
+  bool profile = false;  // the fine kernel with cycle counters (Vulkan with a shader clock; the counts in debug)
   uint32_t knob = 0;     // timing probes (C_KNOB): parts of the fine pass left out; the output is then wrong
   bool reuse = true;     // keep a tile's pixels when its key equals the key of what OUT holds (the previous frame)
 };

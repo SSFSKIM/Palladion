@@ -190,19 +190,41 @@ class VkDev final : public Device {
     // TIER0N_PIPELINE_STATS=1: the driver's statistics of every kernel (registers, spills), when it reports them
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
-    bool want_stats = false;
-    if (const char* v = std::getenv("TIER0N_PIPELINE_STATS"); v && *v && *v != '0') {
+    bool want_stats = false, has_stats = false, has_clock = false;
+    {
       uint32_t ne = 0;
       vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, nullptr);
       std::vector<VkExtensionProperties> ep(ne);
       vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, ep.data());
-      for (auto& x : ep)
-        if (std::strcmp(x.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) want_stats = true;
+      for (auto& x : ep) {
+        if (std::strcmp(x.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) == 0) has_stats = true;
+        if (std::strcmp(x.extensionName, VK_KHR_SHADER_CLOCK_EXTENSION_NAME) == 0) has_clock = true;
+      }
+    }
+    if (const char* v = std::getenv("TIER0N_PIPELINE_STATS"); v && *v && *v != '0') {
+      want_stats = has_stats;
       if (!want_stats) std::fprintf(stderr, "vulkan: the driver has no pipeline executable properties\n");
     }
+    void** tail = &e13.pNext;
     if (want_stats) {
       pe.pipelineExecutableInfo = VK_TRUE;
-      e13.pNext = &pe;
+      *tail = &pe;
+      tail = &pe.pNext;
+    }
+    // the shader clock (the profile variant of a kernel reads it), when the device has it
+    VkPhysicalDeviceShaderClockFeaturesKHR clk{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR};
+    if (has_clock) {
+      VkPhysicalDeviceShaderClockFeaturesKHR q{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR};
+      VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+      f2.pNext = &q;
+      vkGetPhysicalDeviceFeatures2(phys, &f2);
+      clk.shaderSubgroupClock = q.shaderSubgroupClock;
+      clk.shaderDeviceClock = q.shaderDeviceClock;
+      has_clock = q.shaderSubgroupClock;
+      if (has_clock) {
+        *tail = &clk;
+        tail = &clk.pNext;
+      }
     }
     VkPhysicalDeviceFeatures2 ef{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     ef.pNext = &e12;
@@ -232,6 +254,7 @@ class VkDev final : public Device {
     qci.pQueuePriorities = &prio;
     std::vector<const char*> dexts = {VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
     if (want_stats) dexts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+    if (has_clock) dexts.push_back(VK_KHR_SHADER_CLOCK_EXTENSION_NAME);
 #ifdef __APPLE__
     dexts.push_back("VK_KHR_portability_subset");
 #endif

@@ -263,21 +263,16 @@ struct Bin {
   // snapped and binned
   [mutating] void float_segment(float4 g) {
     float4 os;
-    uint c = clip_node(g, 0u, os);
-    if (c != kClipSplit) {
-      if (c == kClipOut) out_part(os);
-      return;
-    }
     uint bits[13];
     for (uint i = 0u; i < 13u; ++i) bits[i] = 0u;
-    uint d = 1u;
+    uint d = 0u;  // the root is the walk's first node, so a part is binned at one place in the code
     for (uint guard = 0u; guard < (1u << 16); ++guard) {
       float4 s = g;
       for (uint i = 0u; i < d && i < 416u; ++i) {
         float mx = 0.5f * s.x + 0.5f * s.z, my = 0.5f * s.y + 0.5f * s.w;
         s = ((bits[i >> 5] >> (i & 31u)) & 1u) == 0u ? float4(s.x, s.y, mx, my) : float4(mx, my, s.z, s.w);
       }
-      c = clip_node(s, d, os);
+      const uint c = clip_node(s, d, os);
       if (c == kClipSplit) {
         bits[d >> 5] &= ~(1u << (d & 31u));
         d += 1u;
@@ -369,43 +364,65 @@ bool outside_view(Curve q, uint npts) {
 
 bool lessp(float2 a, float2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
 
-// flatten's line() targets: a segment from the point before unless equal (the zero-length drop)
-struct Emit {
-  Bin bin;
-  float2 cur;
-  bool failed;
+// production's curve walk (curve::flatten's subdivision, then k uniform steps a leaf) as an iterator: next() gives the
+// points the walk emits, in order, so every point reaches the binning through one call site (the binning, inlined
+// once, keeps the kernel small)
+struct Walk {
+  Curve root, q;  // q: the open leaf
+  uint npts, first, second, depth, total, k, m;
+  uint bits[5];
+  bool rev, open, done, failed;
 
-  [mutating] void line(float2 p) {
-    if (!(p.x == cur.x && p.y == cur.y)) bin.float_segment(float4(cur.x, cur.y, p.x, p.y));
-    cur = p;
-  }
-
-  [mutating] void curve(Curve cp, uint npts, float tol) {
-    bool rev = false;
+  [mutating] void start(Curve cp, uint n) {
+    npts = n;
+    rev = false;
     for (uint i = 0u; i < npts; ++i) {
       float2 f = cp.q[i], r = cp.q[npts - 1u - i];
       if (lessp(r, f)) { rev = true; break; }
       if (lessp(f, r)) break;
     }
-    Curve root;
+    for (uint i = 0u; i < 4u; ++i) root.q[i] = float2(0.0, 0.0);
     for (uint i = 0u; i < npts; ++i) root.q[i] = cp.q[rev ? npts - 1u - i : i];
-    if (npts == 3u) root.q[3] = float2(0.0, 0.0);
-    uint first = rev ? 1u : 0u, second = rev ? 0u : 1u;
-    uint bits[5] = {0u, 0u, 0u, 0u, 0u};
-    uint depth = 0u;
-    uint total = 1u;
+    q = root;
+    first = rev ? 1u : 0u;
+    second = rev ? 0u : 1u;
+    for (uint i = 0u; i < 5u; ++i) bits[i] = 0u;
+    depth = 0u;
+    total = 1u;
+    k = 0u;
+    m = 0u;
+    open = false;
+    done = false;
+    failed = false;
+  }
+
+  // the next point (false: the walk is over, or failed)
+  [mutating] bool next(float tol, out float2 p) {
+    p = float2(0.0, 0.0);
     [MaxIters(1u << 24)] for (uint guard = 0u; guard < (1u << 24); ++guard) {
-      Curve q = root;
+      if (open) {
+        if (k > 0u && m < k) {  // the leaf's inner steps: i = 1 .. k-1 (reversed: k-1 .. 1)
+          const uint i = rev ? k - m : m;
+          p = eval_curve(q, npts, div_rn(float(i), float(k)));
+          m += 1u;
+          return true;
+        }
+        p = rev ? q.q[0] : q.q[npts - 1u];  // the leaf's end
+        open = false;
+        return true;
+      }
+      if (done || failed) return false;
+      q = root;
       for (uint l = 0u; l < depth && l < kMaxDepth; ++l) q = half_of(q, npts, (bits[l >> 5] >> (l & 31u)) & 1u);
       bool leaf = true;
-      uint k = 0u;
+      uint kk = 0u;
       if (!outside_view(q, npts)) {
         float n2 = curve_steps(q, npts, tol);
-        if (isnan(n2)) { error(E_NONFINITE); failed = true; return; }
-        if (depth >= kMaxDepth) { error(E_CURVE); failed = true; return; }
+        if (isnan(n2)) { error(E_NONFINITE); failed = true; return false; }
+        if (depth >= kMaxDepth) { error(E_CURVE); failed = true; return false; }
         if (n2 <= float(kMaxCurveSteps)) {
-          if (total + uint(n2) > kMaxCurveSegments) { error(E_CURVE); failed = true; return; }
-          k = uint(n2);
+          if (total + uint(n2) > kMaxCurveSegments) { error(E_CURVE); failed = true; return false; }
+          kk = uint(n2);
         } else {
           leaf = false;
         }
@@ -416,30 +433,29 @@ struct Emit {
         depth += 1u;
         continue;
       }
-      if (k == 0u) {
-        line(rev ? q.q[0] : q.q[npts - 1u]);
-        total += 1u;
-      } else if (!rev) {
-        for (uint i = 1u; i < k && i < kMaxCurveSteps; ++i) line(eval_curve(q, npts, div_rn(float(i), float(k))));
-        line(q.q[npts - 1u]);
-        total += k;
-      } else {
-        for (uint i = k - 1u; i >= 1u && i < kMaxCurveSteps; --i) line(eval_curve(q, npts, div_rn(float(i), float(k))));
-        line(q.q[0]);
-        total += k;
-      }
+      // open the leaf (k = 0: its end alone), and move the walk past it
+      k = kk;
+      m = 1u;
+      open = true;
+      total += kk == 0u ? 1u : kk;
       while (depth > 0u && ((bits[(depth - 1u) >> 5] >> ((depth - 1u) & 31u)) & 1u) == second) depth -= 1u;
-      if (depth == 0u) break;
-      uint w = (depth - 1u) >> 5, b = (depth - 1u) & 31u;
-      bits[w] = (bits[w] & ~(1u << b)) | (second << b);
+      if (depth == 0u) {
+        done = true;
+      } else {
+        uint w = (depth - 1u) >> 5, b = (depth - 1u) & 31u;
+        bits[w] = (bits[w] & ~(1u << b)) | (second << b);
+      }
     }
-    cur = cp.q[npts - 1u];
+    failed = true;
+    return false;
   }
 };
 
 static const uint kMove = 0u, kLine = 1u, kQuad = 2u, kCubic = 3u, kClose = 4u;
 
-// verb g (of the frame's drawn draws, in draw order) through mode
+// verb g (of the frame's drawn draws, in draw order) through mode: its points in flatten's order (the previous
+// contour's closing line for a move or close after one; a line's end; a curve's walk; then the closing line of a
+// contour's last verb), each a segment from the point before unless equal
 void run_verb(uint g, uint mode) {
   uint d = draw_of(g, 4u);
   uint xb = at(R_DRAWX, G2_DX_WORDS, d, 0u);
@@ -453,38 +469,54 @@ void run_verb(uint g, uint mode) {
   uint w0 = gVerbs[vb], pl = gVerbs[vb + 1u], cs = gVerbs[vb + 2u];
   uint verb = w0 & 7u;
   bool after = (w0 & 8u) != 0u, last = (w0 & 16u) != 0u;
-  Emit e;
-  e.bin.mode = mode;
-  e.bin.tx0 = int(gWork[xb]);
-  e.bin.ty0 = int(gWork[xb + 1u]);
-  e.bin.bw = int(gWork[xb + 2u]);
-  e.bin.bh = int(gWork[xb + 3u]);
-  e.bin.ptb = gWork[xb + 5u];
-  e.bin.failed = false;
-  e.failed = false;
-  e.cur = float2(0.0, 0.0);
+  Bin bin;
+  bin.mode = mode;
+  bin.tx0 = int(gWork[xb]);
+  bin.ty0 = int(gWork[xb + 1u]);
+  bin.bw = int(gWork[xb + 2u]);
+  bin.bh = int(gWork[xb + 3u]);
+  bin.ptb = gWork[xb + 5u];
+  bin.failed = false;
   const float tol = cF(C_TOL);
 #define G2_POINT(l) affine_apply(m, float2(asfloat(gPoints[2u * (po + (l))]), asfloat(gPoints[2u * (po + (l)) + 1u])))
-  if (verb == kMove || verb == kClose) {
-    if (after) {
-      e.cur = G2_POINT(pl - 1u);
-      e.line(G2_POINT(cs));
-    }
-    return;
-  }
-  e.cur = G2_POINT(pl - 1u);
-  if (verb == kLine) {
-    e.line(G2_POINT(pl));
-  } else {
+  const bool moveclose = verb == kMove || verb == kClose;
+  if (moveclose && !after) return;
+  float2 cur = G2_POINT(pl - 1u);
+  Walk w;
+  const bool curved = verb == kQuad || verb == kCubic;
+  if (curved) {
     uint np = verb == kQuad ? 3u : 4u;
     Curve cp;
-    cp.q[0] = e.cur;
+    cp.q[0] = cur;
     cp.q[3] = float2(0.0, 0.0);
     for (uint k = 1u; k < np; ++k) cp.q[k] = G2_POINT(pl + k - 1u);
-    e.curve(cp, np, tol);
-    if (e.failed) return;
+    w.start(cp, np);
   }
-  if (last) e.line(G2_POINT(cs));
+  // phase 0: the body (a move or close: the closing line; a line: its end; a curve: its walk); 1: the closing line
+  uint phase = 0u;
+  [MaxIters(1u << 24)] for (uint guard = 0u; guard < (1u << 24); ++guard) {
+    float2 p;
+    if (phase == 0u) {
+      if (curved) {
+        if (!w.next(tol, p)) {
+          if (w.failed) break;
+          cur = w.root.q[w.rev ? 0u : w.npts - 1u];  // flatten: the curve's end is the current point
+          phase = 1u;
+          continue;
+        }
+      } else {
+        p = G2_POINT(moveclose ? cs : pl);
+        phase = moveclose ? 2u : 1u;
+      }
+    } else if (phase == 1u && last) {
+      p = G2_POINT(cs);
+      phase = 2u;
+    } else {
+      break;
+    }
+    if (!(p.x == cur.x && p.y == cur.y)) bin.float_segment(float4(cur.x, cur.y, p.x, p.y));
+    cur = p;
+  }
 #undef G2_POINT
 }
 
