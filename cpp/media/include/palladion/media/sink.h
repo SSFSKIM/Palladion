@@ -112,7 +112,8 @@ struct HardwareSinkOptions {
     // The most frames given to the sink and not yet returned by the encoder; record() waits beyond it, so the
     // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. It sizes the
     // ring of NVENC's exported buffers, and VideoToolbox's sink takes a surface back once its pool has not handed it
-    // out for 4 x depth frames; VideoToolbox gets no frame delay (its hardware encoders refuse one, vt_sink.mm).
+    // out for 4 x depth frames and the encoder has returned its last frame; VideoToolbox gets no frame delay (its
+    // hardware encoders refuse one, vt_sink.mm).
     // VideoToolbox's HEVC encoder holds more than 8 frames before it returns one: at 8 it had to be flushed every ten
     // frames or so, a quarter of the mini's 1080p rate; at 16 never (K7's report, at Quality 0.8 without speed
     // priority; at 16 still never with both settings of the ruling above, in the K7.b entry of
