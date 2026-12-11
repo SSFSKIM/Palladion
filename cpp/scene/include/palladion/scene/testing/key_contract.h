@@ -10,6 +10,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <set>
 #include <string>
 #include <string_view>
@@ -38,6 +39,12 @@ const std::vector<KeyCase>& key_contract_cases();
 /// constant node, ranks renumbered without reordering, a constant plot made to read a tracker that
 /// moves late; and one digest with nodes resident and with every step varying.
 std::vector<KeyCase> package_key_cases();
+
+/// Called, when set, by every case built from packages with its two built packages (base, edited)
+/// before it judges them: N1's opening test runs the plan's D8 third count on each edit pair.
+using EditPairFn = std::function<void(const std::string& what, std::span<const std::uint8_t> base,
+                                      std::span<const std::uint8_t> edited)>;
+void set_edit_pair_observer(EditPairFn fn);
 
 /// Registers each case as the test `<suite>.<case name>`.
 void register_key_contract(std::string_view suite, KeyFn key);

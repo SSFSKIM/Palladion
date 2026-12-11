@@ -1,0 +1,72 @@
+// Opened scenes kept by package hash and runtime-input values (C12 N1, the plan's D8): a second
+// open of the same package with the same inputs returns the same OpenedScene and creates nothing.
+//
+// Only a built package is kept (a wire container's package hash is zero: it is opened uncached),
+// and the lookup comes after the bytes offered are known to hash to its key: a container already
+// verified in full by whoever hashed it, or the cache's own full verification of the bytes first,
+// whose cost a second open still pays (counts().last_verify_ms). An opened scene owns a copy of
+// its bytes, so the caller's buffer may be freed as soon as open returns.
+//
+// Bounded by entries (least recently used first out), emptied by clear(), counted: what it opened
+// (an evaluator created each), reused and evicted. Eviction drops the cache's reference only; a
+// worker or a description that holds the scene keeps it. Safe to use from any number of threads.
+#pragma once
+#include <cstdint>
+#include <list>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+
+#include "palladion/ir/container.h"
+#include "palladion/ir/diagnostics.h"
+#include "palladion/scene/frame_program.h"
+
+namespace palladion::scene {
+
+struct SceneCacheCounts {
+  std::uint64_t opened = 0;    // scenes opened (each creates an evaluator), cached or not
+  std::uint64_t hits = 0;      // opens answered by a scene already open
+  std::uint64_t evicted = 0;   // dropped by the bound or by clear()
+  std::uint64_t uncached = 0;  // wire containers offered: never kept (the evaluator refuses them today)
+  std::size_t entries = 0;
+  double last_verify_ms = 0;   // the full verification of the last open's bytes (0 when the caller's container was)
+};
+
+class SceneCache {
+ public:
+  explicit SceneCache(std::size_t entries = 8);
+  ~SceneCache();
+  SceneCache(const SceneCache&) = delete;
+  SceneCache& operator=(const SceneCache&) = delete;
+
+  /// The opened scene of `bytes` with `options`: the one already open for the same package hash,
+  /// runtime-input values (empty: the defaults) and options, or a new one. A built package's bytes
+  /// are verified in full before the lookup. Nothing, with the diagnostics, when they or the
+  /// evaluator refuse them (D15).
+  std::shared_ptr<const OpenedScene> open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                                          const OpenOptions& options = {});
+  /// The same from a container its caller already verified in full (Verify::Full): looked up with
+  /// no verification; on a miss its bytes are copied.
+  std::shared_ptr<const OpenedScene> open(const ir::Container& verified, ir::Diagnostics& diagnostics,
+                                          const OpenOptions& options = {});
+
+  /// Drops every scene it keeps (the control).
+  void clear();
+  SceneCacheCounts counts() const;
+
+ private:
+  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, std::span<const std::uint8_t> bytes,
+                                                    ir::Diagnostics& diagnostics, const OpenOptions& options);
+  mutable std::mutex mutex_;
+  std::size_t bound_;
+  std::list<ir::Hash> lru_;  // most recent first
+  struct Entry {
+    std::shared_ptr<const OpenedScene> scene;
+    std::list<ir::Hash>::iterator at;
+  };
+  std::map<ir::Hash, Entry> entries_;
+  SceneCacheCounts counts_;
+};
+
+}  // namespace palladion::scene

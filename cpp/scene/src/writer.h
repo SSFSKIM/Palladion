@@ -4,6 +4,12 @@
 // Tier-1 draws, lights, the view, the collapse rules and the curves read unresolved. A frame's
 // description from it, turned back into snapshot bytes (bridge.h to_snapshot), is the
 // snapshot's bytes; the self-check (D4) and `pld-scene verify` compare them.
+//
+// Beyond Realizer, three things are N1's own: a resident node's records are realized at first use
+// into the opened scene's slots (D7, D8); a varying node's records are kept by the worker between
+// frames and written again only when a step of the node ran or something else they read changed
+// (D17, the list in `Kept`); and the generators (the narrowing to float32 with the cut to the
+// view, a lattice's lines) go through the worker's memos (D7).
 #pragma once
 #include <cstdint>
 #include <memory>
@@ -13,34 +19,87 @@
 #include <utility>
 #include <vector>
 
+#include "memo.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
 
+/// A geometry step's whole effect on its node (D7's first-level memo, D2c): what run_geometry
+/// writes, but the world bounds, which are made again from the node's current world. An empty
+/// choice of a glyph writes empty bounds instead.
+struct GeometryEffect {
+  eval::NodeGeometry geometry;
+  eval::Bounds local_bounds;
+  bool empty_choice = false;
+};
+
+/// One line of a lattice for a view: its weight and its geometry re-based about the anchor and
+/// narrowed (none when narrowing leaves it empty).
+struct LatticeLine {
+  double weight = 1;
+  std::optional<GeometryRef> geometry;
+};
+
+/// A worker's memos (D7), keyed by the value hash of their inputs.
+struct Memos {
+  Memo<GeometryEffect> geometry;              // key: geometry_key (worker.cpp)
+  Memo<std::optional<GeometryRef>> narrow;    // key: the source's identity, and the cut's inputs
+  Memo<std::vector<LatticeLine>> lattice;     // key: the node, its world's bits, the zoom's bits
+};
+
+/// What a worker keeps of one shutter-step scene between frames (D17). A varying node's records
+/// are those written at the scene's previous instant until a step of the node runs (`dirty`, set
+/// by the worker's advance) or something else they read changes: the view group's transform for a
+/// lattice (the worker sets its slots dirty when that step runs), and whether the frame draws a
+/// resource cut at some shutter step (`inline_`, compared at each frame). K5.d's inputs join the
+/// list when it is on trunk. A kind of record without a list (a card's content, Tier 1) is written
+/// in every frame (D3).
+struct Kept {
+  struct Node {
+    std::shared_ptr<const std::vector<Draw2>> block;  // null: none written yet, or no draw
+    bool written = false;
+    bool unresolved = false;
+    bool inline_ = false;
+    bool finite = true;
+  };
+  std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
+  std::vector<char> dirty;          // by draw_slot
+  std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
+};
+
+/// What the worker lends one frame's writer.
+struct FrameContext {
+  std::int64_t frame = 0;          // for a defect's message
+  std::uint32_t steps = 0;
+  Resident* resident = nullptr;    // the generation the frame reads (the description pins it)
+  std::shared_ptr<const void> resident_pin;
+  std::span<Kept* const> kept;     // per scene of the frame
+  Memos* memos = nullptr;          // null: no memo
+  WorkerCounts* counts = nullptr;
+  bool check = false;              // the self-check: a memo hit is made again and compared
+};
+
 class Writer {
  public:
   /// `scenes`: the frame's evaluated shutter steps (one when the frame holds), each written
-  /// into only by Impl::relative's framed products; `times`: every shutter step's instant.
-  /// `published`: the opened scene is shared, so its resident scene, which a worker of a package
-  /// where nothing varies passes as its one scene, is never written (D6): a write would abort.
+  /// into only by Impl::relative's framed products, never the shared resident scene (D6);
+  /// `times`: every shutter step's instant.
   Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times,
-         bool published);
+         FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved. `pin` is held by the description (the opened scene).
+  /// resolved. `pin` is held by the description (the opened scene), and so is the generation.
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
-  std::uint64_t records_made() const { return records_made_; }
-
-  /// Node i's overlay draws in `sc` (Realizer::draws with the overlay's arguments).
-  void overlay_draws(EvaluatedScene& sc, std::uint32_t i, std::vector<Draw2>& out);
-  /// The overlay of one scene in paint order: resident records by reference, the others written
-  /// into a block of its own.
-  std::shared_ptr<const OverlayStep> overlay_step(EvaluatedScene& sc);
+  /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
+  bool overlay_finite() const { return finite_; }
 
  private:
+  static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
+  static constexpr std::size_t kCard = std::size_t(-2);      // a card's content (no overlay scene)
+
   const eval::NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
   /// Node i of a scene the writer reads: the one accessor of every node it reads (worker.cpp has
   /// the other), so that a scene holding only the nodes that can vary is a change here alone.
@@ -50,28 +109,48 @@ class Writer {
   template <class Emit>
   void paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
   std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i);
-  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i);
-  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, EvaluatedScene* scene);
+  /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
+  /// memo where the source's value is known, or the resident slot of a constant path).
+  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
+  std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
+                                      bool clipped);
+  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, EvaluatedScene* scene, std::size_t k);
+  /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
+  /// card's content) into `out`.
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
-             std::vector<Draw2>& out, EvaluatedScene* scene);
+             std::vector<Draw2>& out, EvaluatedScene* scene, std::size_t k);
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
-  /// the writer's one write into a scene.
-  const eval::Mat4& to_view_group(EvaluatedScene& sc, std::uint32_t i);
+  /// the writer's one write into a scene. The resident scene is never written: its products were
+  /// made at open.
+  eval::Mat4 to_view_group(EvaluatedScene& sc, std::uint32_t i);
+  /// Whether node i is drawn inline at this frame (another shutter step draws its resource cut).
+  bool drawn_inline(std::uint32_t i) const;
+
+  // The resident realizations (D7, D8): read from the frame's generation, made at first use.
+  const NodeRecords& resident_records(std::uint32_t i);
+  const ResidentOverlay& resident_overlay();
+  const ConstantGeometry& constant_geometry(const EvaluatedNode& n, std::uint32_t i);
+  template <class T>
+  const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
+
   std::shared_ptr<const Scene3> tier1();
   std::optional<Draw3> draw3d(std::uint32_t i);
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(bool tier1_empty) const;
+  /// The overlay of scene k in paint order: resident records by reference to the generation's
+  /// slots, a varying node's by reference to its kept block.
+  std::shared_ptr<const OverlayStep> overlay_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
   std::span<EvaluatedScene* const> scenes_;
   std::span<const std::int64_t> times_;
-  bool published_ = false;
+  FrameContext& ctx_;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
-  std::uint64_t records_made_ = 0;
+  bool finite_ = true;
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
@@ -81,5 +160,8 @@ class Writer {
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
 };
+
+/// Whether every draw's transform and scene map is finite (validate_snapshot's rule).
+bool finite_draws(std::span<const Draw2> draws);
 
 }  // namespace palladion::scene::detail

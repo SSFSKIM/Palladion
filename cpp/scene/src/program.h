@@ -2,9 +2,11 @@
 // what varies. Reaches the evaluator's prepared state through scene_impl.h (the plan's D1), on
 // N1's private include path; no public header of cpp/scene/include/ includes this file.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -63,6 +65,8 @@ class Varies {
   bool node_varies(std::uint32_t node) const { return node_varies_[node] != 0; }
   /// Per step: whether it can vary at some time.
   bool step_ever(std::uint32_t s) const { return ever_flag_[s] != 0; }
+  /// Per node: whether its geometry's own expressions have a Time leaf (a read being a leaf).
+  bool geometry_time(std::uint32_t node) const { return geometry_time_[node] != 0; }
   bool every_step() const { return every_step_; }
 
  private:
@@ -97,6 +101,69 @@ class Varies {
   std::vector<char> node_varies_;
 };
 
+/// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
+/// curve that is not resolved (each frame that draws it is then refused), and whether every
+/// transform and scene map of them is finite.
+struct NodeRecords {
+  std::vector<Draw2> draws;
+  bool unresolved = false;
+  bool finite = true;
+};
+
+/// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
+/// nodes whose curves it reads unresolved, in paint order.
+struct ResidentOverlay {
+  OverlayStep step;
+  std::vector<std::uint32_t> unresolved;
+  bool finite = true;
+};
+
+/// The drawn geometry of a node whose geometry never varies (a constant inline path): narrowed
+/// once for every worker.
+struct ConstantGeometry {
+  std::optional<GeometryRef> ref;
+};
+
+/// A once-realized object (D7): published by compare-and-swap (two workers may both make it; the
+/// function is pure, and the loser's copy is dropped), read without a lock, immutable while held,
+/// owned by its generation (Resident).
+template <class T>
+class Slot {
+ public:
+  Slot() = default;
+  Slot(const Slot&) = delete;
+  Slot& operator=(const Slot&) = delete;
+  ~Slot() { delete p_.load(std::memory_order_relaxed); }
+  const T* get() const { return p_.load(std::memory_order_acquire); }
+  /// `made`, published if the slot is empty, else the object another worker published first.
+  const T* publish(std::unique_ptr<T> made, bool& won) {
+    const T* expected = nullptr;
+    if (p_.compare_exchange_strong(expected, made.get(), std::memory_order_acq_rel, std::memory_order_acquire)) {
+      won = true;
+      return made.release();
+    }
+    won = false;
+    return expected;
+  }
+
+ private:
+  std::atomic<const T*> p_{nullptr};
+};
+
+/// One generation of the resident realizations (D7, D8). The opened scene holds the current one;
+/// the control replaces it with an empty one. A worker reads the generation it loaded for a whole
+/// frame, and the frame's description holds it, so emptying never frees what a held description
+/// references (B13).
+struct Resident {
+  explicit Resident(std::size_t nodes)
+      : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]), count(nodes) {}
+  std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
+  std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
+  Slot<ResidentOverlay> overlay;
+  std::size_t count = 0;
+  std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
+};
+
 }  // namespace palladion::scene::detail
 
 namespace palladion::scene {
@@ -111,7 +178,7 @@ struct OpenedScene::Impl {
   OpenCounts counts;
 
   /// The scene at `resident_time`, every step run; its `in_frame` empty. Never written after
-  /// open returns (D6): a worker copies it.
+  /// open returns (D6): a worker copies it, and a resident record reads it.
   detail::EvaluatedScene resident;
   std::int64_t resident_time = 0;
 
@@ -128,23 +195,43 @@ struct OpenedScene::Impl {
   };
   std::vector<Painted> paint_list;
 
-  /// Per node: its overlay records are made once (none of its steps can ever vary, and nothing
-  /// else its records read can: a lattice's view group).
+  /// Per node: its overlay records are resident (none of its steps can ever vary, and nothing
+  /// else its records read can: a lattice's view group), realized at first use.
   std::vector<char> record_resident;
-  /// A resident node's overlay records: [first, first + count) of `resident_block`, and whether
-  /// they read a curve that is not resolved (each frame that draws it is then refused).
-  struct NodeRecords {
-    std::uint32_t first = 0, count = 0;
-    bool unresolved = false;
-  };
-  std::vector<NodeRecords> node_records;
-  std::shared_ptr<const std::vector<Draw2>> resident_block;
-  /// Every transform and scene map of the resident block is finite (else each frame checks them).
-  bool resident_finite = true;
-  /// The whole overlay at every instant, when nothing of it can vary (one step whatever the
-  /// shutter steps): with the nodes whose curves it reads unresolved, in paint order.
-  std::shared_ptr<const OverlayStep> resident_overlay;
-  std::vector<std::uint32_t> resident_overlay_unresolved;
+  /// Nothing of the overlay can vary: the whole overlay is one resident realization.
+  bool overlay_resident = false;
+  /// A resident node under the view group: its scene map (Impl::relative to the view group in
+  /// the resident scene), made at open, since a realization at first use never writes the shared
+  /// resident scene's framed products (D6). Index into `scene_maps`, or -1.
+  std::vector<std::int32_t> scene_map_at;
+  std::vector<eval::Mat4> scene_maps;
+
+  /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
+  /// between frames (D17), or -1.
+  std::vector<std::int32_t> draw_slot;
+  std::uint32_t draw_slots = 0;
+  /// The draw slots of varying lattices: their records also read the view group's transform.
+  std::vector<std::uint32_t> lattice_slots;
+  std::int32_t view_transform = -1;  // the view group's transform step, or -1
+  /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
+  /// source whose input list N1 states: D7), or -1.
+  std::vector<std::int32_t> geometry_slot;
+  std::uint32_t geometry_slots = 0;
+  /// Per node: a drawn Path whose geometry step never varies, so its geometry is the resident
+  /// scene's at every instant (a constant identity for the narrowing memo, a resident slot).
+  std::vector<char> constant_geometry;
+
+  /// The resident realizations' current generation (D7), replaced by the control.
+  mutable std::mutex resident_mutex;
+  mutable std::shared_ptr<detail::Resident> resident_set;
+  mutable std::atomic<std::uint64_t> resident_epoch{0};
+  mutable std::atomic<std::uint64_t> resident_emptied{0};
+  /// The generation now, and its epoch (a worker loads it again when the epoch moved).
+  std::shared_ptr<detail::Resident> generation(std::uint64_t& epoch) const {
+    std::lock_guard lock(resident_mutex);
+    epoch = resident_epoch.load(std::memory_order_relaxed);
+    return resident_set;
+  }
 };
 
 }  // namespace palladion::scene

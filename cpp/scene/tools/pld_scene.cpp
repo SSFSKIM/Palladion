@@ -1,10 +1,11 @@
 // pld-scene: the frame program's tool for the gate and for measurement (C12 N1).
 //
 //   pld-scene verify <package> [--all-modes | --steps n [--order in|shuffled|random] [--every-step]
-//                    [--no-shortcut]] [--frames a:b]
+//                    [--no-shortcut] [--threads n [--deal blocks|interleaved|claimed]]
+//                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
-//       the two key partitions. Exits 0 when every run has differing 0, refused_one_side 0,
-//       split 0, merged 0.
+//       the two key partitions, on one worker or one per thread. Exits 0 when every run has
+//       differing 0, refused_one_side 0, split 0, merged 0.
 //   pld-scene keys <package> [--steps n] [--frames a:b]
 //       Per frame: its sections_digest and ir::frame_key, or the refusal.
 //   pld-scene edit <base> <edited> [--steps n] [--frames a:b]
@@ -14,6 +15,11 @@
 //       The opening, stage by stage, beside production's (read and verify, SceneEvaluator::create;
 //       N1's analysis, resident evaluation, records), and one worker's state after describing the
 //       frames in order at each step count. Untimed figures from a steady clock.
+//   pld-scene sheet <package> [--count n] [--steps n]
+//       A contact sheet of n frames (12) spread over the scene, opened through a cache: D8's first
+//       two counts. What it realized of the resident slots against what its descriptions reference,
+//       and a second open of the same package (the same scene, no evaluator created, nothing
+//       realized). Exits non-zero when either count is off.
 //   pld-scene cost <package> [--steps n] [--frames a:b]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
 //       frames in one run, with N1's steps run and records made per frame. Untimed.
@@ -51,7 +57,8 @@ Args parse(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) {
     std::string s = argv[i];
     if (s.rfind("--", 0) == 0) {
-      const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut";
+      const bool flag = s == "--all-modes" || s == "--every-step" || s == "--no-shortcut" || s == "--no-memo" ||
+                        s == "--empty-memos";
       a.opt[s] = flag || i + 1 >= argc ? "" : argv[++i];
     } else {
       a.pos.push_back(s);
@@ -106,8 +113,19 @@ int verify(const Args& a) {
                                   : scene::VerifyMode::Order::InOrder;
     m.every_step_varies = a.has("--every-step");
     m.shortcut = !a.has("--no-shortcut");
+    m.threads = std::uint32_t(std::stoul(a.get("--threads", "1")));
+    const std::string deal = a.get("--deal", "interleaved");
+    m.deal = deal == "blocks"    ? scene::VerifyMode::Deal::Blocks
+             : deal == "claimed" ? scene::VerifyMode::Deal::Claimed
+                                 : scene::VerifyMode::Deal::Interleaved;
+    m.memo_cap = std::uint32_t(std::stoul(a.get("--memo-cap", "0")));
+    m.memos = !a.has("--no-memo");
+    m.empty_memos = a.has("--empty-memos");
     m.name = order + "-s" + std::to_string(m.steps) + (m.every_step_varies ? "-every-step" : "") +
-             (m.shortcut ? "" : "-no-shortcut");
+             (m.shortcut ? "" : "-no-shortcut") +
+             (m.threads > 1 ? "-threads" + std::to_string(m.threads) + "-" + deal : "") +
+             (!m.memos ? "-no-memo" : m.memo_cap ? "-memo" + std::to_string(m.memo_cap) : "") +
+             (m.empty_memos ? "-emptied" : "");
     modes.push_back(m);
   }
   const auto [first, last] = frames_of(a);
@@ -121,8 +139,7 @@ int verify(const Args& a) {
     }
     std::printf("%s\n", scene::summary(*r).c_str());
     for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
-    if (m.threads > 1 || m.memo_cap || !m.memos)
-      std::printf("  (one worker, no memo: the threaded and memo variants run on what exists before M3)\n");
+    std::fflush(stdout);
     ok = ok && r->ok();
   }
   std::fflush(stdout);
@@ -230,14 +247,14 @@ int open_table(const Args& a) {
   const scene::OpenCounts& c = opened->counts();
   std::printf(
       "{\"package\": \"%s\", \"nodes\": %u, \"steps\": %u, \"varying_steps\": %u, \"varying_nodes\": %u, "
-      "\"resident_draws\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, \"resident_scene_bytes\": %zu, "
-      "\"resident_record_bytes\": %zu, \"duration\": %lld,\n"
+      "\"resident_nodes\": %u, \"memo_nodes\": %u, \"paint_order_static\": %s, \"overlay_resident\": %s, "
+      "\"resident_scene_bytes\": %zu, \"duration\": %lld,\n"
       " \"production_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f},\n"
       " \"n1_ms\": {\"read\": %.3f, \"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
       "\"records\": %.3f}",
-      path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_draws,
+      path.c_str(), c.nodes, c.steps, c.varying_steps, c.varying_nodes, c.resident_nodes, c.memo_nodes,
       c.paint_order_static ? "true" : "false", c.overlay_resident ? "true" : "false", c.resident_scene_bytes,
-      c.resident_record_bytes, static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
+      static_cast<long long>(opened->duration()), p_read, p_verify, p_create, s.read_ms,
       s.verify_ms, s.create_ms, s.analysis_ms, s.resident_ms, s.records_ms);
   const auto [first, last0] = frames_of(a);
   const std::int64_t last = last0 < 0 ? std::max(opened->duration(), first + 1) : last0;
@@ -324,11 +341,39 @@ int cost(const Args& a) {
   return 0;
 }
 
+int sheet(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  ir::Diagnostics d;
+  const auto r = scene::contact_sheet(*bytes, std::uint32_t(std::stoul(a.get("--count", "12"))),
+                                      std::uint32_t(std::stoul(a.get("--steps", "1"))), d);
+  if (!r) {
+    std::fprintf(stderr, "pld-scene: %s: %s", a.pos[0].c_str(), messages(d).c_str());
+    return 1;
+  }
+  const scene::OpenStages& s = r->stages;
+  std::printf(
+      "{\"package\": \"%s\", \"frames\": %zu, \"described\": %llu,\n"
+      " \"realized\": {\"draws\": %llu, \"referenced\": %llu, \"paths\": %llu, \"referenced_paths\": %llu},\n"
+      " \"second_open\": {\"same_scene\": %s, \"evaluators_created\": %llu, \"realized\": %llu, "
+      "\"verify_ms\": %.3f},\n"
+      " \"first_open_ms\": {\"verify\": %.3f, \"create\": %.3f, \"analysis\": %.3f, \"resident\": %.3f, "
+      "\"records\": %.3f},\n \"ok\": %s}\n",
+      a.pos[0].c_str(), r->frames.size(), static_cast<unsigned long long>(r->described),
+      static_cast<unsigned long long>(r->realized_draws), static_cast<unsigned long long>(r->referenced_draws),
+      static_cast<unsigned long long>(r->realized_paths), static_cast<unsigned long long>(r->referenced_paths),
+      r->same_scene ? "true" : "false", static_cast<unsigned long long>(r->opened_again),
+      static_cast<unsigned long long>(r->realized_again), r->second_verify_ms, s.verify_ms, s.create_ms, s.analysis_ms,
+      s.resident_ms, s.records_ms, r->ok() ? "true" : "false");
+  return r->ok() ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -338,7 +383,8 @@ int main(int argc, char** argv) {
   else if (cmd == "keys") rc = keys(a);
   else if (cmd == "edit") rc = edit(a);
   else if (cmd == "open") rc = open_table(a);
+  else if (cmd == "sheet") rc = sheet(a);
   else if (cmd == "cost") rc = cost(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|cost <package> ...\n");
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost <package> ...\n");
   return rc;
 }

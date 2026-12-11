@@ -1,27 +1,34 @@
-// The frame program (C12 N1, the plan's M2): a built package opened once, and workers that
-// describe any of its frames (description.h) at a cost that follows what changed since the
-// worker's previous frame.
+// The frame program (C12 N1): a built package opened once, and workers that describe any of its
+// frames (description.h) at a cost that follows what changed since the worker's previous frame.
 //
 // N1 runs the present evaluator's steps (the plan's D1): an opened scene holds the package's
 // SceneEvaluator, the analysis of which evaluation steps can vary over any span of time (D5),
-// the scene evaluated once at the first instant (the resident scene), and the records of every
-// node none of whose steps can ever vary, made once (the resident records). A worker holds one
-// EvaluatedScene per shutter step it has needed, copied from the resident scene at first need
-// and kept between frames (D6); a frame runs again only the steps that can vary between that
-// scene's previous instant and the new one, and writes the records of the nodes that can vary.
+// the scene evaluated once at the first instant (the resident scene), and the resident
+// realizations (D7, D8): the records of every node none of whose steps can ever vary, the whole
+// overlay when nothing of it can, and the drawn geometry of a node whose geometry never varies,
+// each realized at its first use by whichever worker gets there first, published once, read
+// without a lock, and emptied by a control. A worker holds one EvaluatedScene per shutter step it
+// has needed, copied from the resident scene at first need, and for each the records of every
+// varying node from that scene's previous instant (D17); a frame runs again only the steps that
+// can vary between that scene's previous instant and the new one (D5.4) and writes again only the
+// records of the nodes whose steps ran. Generators (a geometry step's output, the narrowing to
+// float32 with the cut to the view, a lattice's lines) go through the worker's own memos (D7).
 //
 // Properties other children read (the plan's "Interfaces other children read"): an opened scene
-// is immutable once open returns and is safe to share between any number of workers; a worker is
-// used by one thread; describe(frame, steps) is a pure function of the opened scene and its two
-// arguments, the same bytes whatever any worker did before; a description is immutable and pins
-// the opened scene; the opened scene answers whether nothing can vary between two frames;
-// EvaluatedScene(t) stays a query on the opened scene's evaluator.
+// is immutable once open returns, but for its once-realized slots, and is safe to share between
+// any number of workers on any threads; a worker is used by one thread; describe(frame, steps)
+// is a pure function of the opened scene and its two arguments, the same bytes whatever any
+// worker did before; a description is immutable and pins what it references (the opened scene,
+// the resident realizations it reads, its record blocks and generated outputs); the opened scene
+// answers whether nothing can vary between two frames; EvaluatedScene(t) stays a query on the
+// opened scene's evaluator; every cache has a bound, a control that empties it and counters.
 //
 // Under ir::self_check() (release ctest, the gate; cpp/ir/include/palladion/ir/self_check.h)
 // every description a worker returns is turned back into snapshot bytes and compared with the
-// opened scene's own SceneEvaluator::snapshot, its refusal too, and every scene a worker ran
-// steps in is compared with the evaluator's full evaluation at its instant (the plan's D4); a
-// difference aborts, naming the frame and the node.
+// opened scene's own SceneEvaluator::snapshot, its refusal too; every scene a worker ran steps in
+// is compared with the evaluator's full evaluation at its instant; and every memo hit is made
+// again without the memo and compared (the plan's D4). A difference aborts, naming the frame and
+// the node or the source.
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -34,6 +41,8 @@
 #include "palladion/scene/description.h"
 
 namespace palladion::scene {
+
+class SceneCache;
 
 struct OpenOptions {
   /// A value per runtime-input slot; empty takes each slot's default (SceneEvaluator::create).
@@ -51,7 +60,8 @@ struct OpenStages {
   double create_ms = 0;    // SceneEvaluator::create
   double analysis_ms = 0;  // what varies (D5)
   double resident_ms = 0;  // the resident evaluation (Impl::evaluate at the first instant)
-  double records_ms = 0;   // the paint order, the resident records and the resident overlay
+  double records_ms = 0;   // the paint order, which records are resident, and their scene maps (the records
+                           // themselves are realized at first use)
 };
 
 /// What an opened scene holds, counted.
@@ -60,11 +70,27 @@ struct OpenCounts {
   std::uint32_t steps = 0;           // evaluation steps (Impl::order)
   std::uint32_t varying_steps = 0;   // those that can vary at some time
   std::uint32_t varying_nodes = 0;   // nodes with such a step
-  std::uint32_t resident_draws = 0;  // records made at open
+  std::uint32_t resident_nodes = 0;  // Screen 2D nodes whose records are resident (realized at first use)
   bool paint_order_static = false;   // no ZIndex or PaintRank can vary
-  bool overlay_resident = false;     // the whole overlay is made at open
+  bool overlay_resident = false;     // nothing of the overlay can vary: it is realized once, at first use
+  std::uint32_t memo_nodes = 0;      // nodes whose geometry step goes through the worker's memo
   std::size_t resident_scene_bytes = 0;
-  std::size_t resident_record_bytes = 0;
+};
+
+/// A once-realized slot's counters, over the opened scene's life: realizations published, lost
+/// races (made by two workers at once; the loser's copy dropped), records and generated paths in
+/// the realizations published, and how often the control emptied them all.
+struct SlotCounts {
+  std::uint64_t made = 0, dropped = 0;
+  std::uint64_t draws = 0, paths = 0;
+  std::uint64_t emptied = 0;
+};
+
+/// A memo's or cache's counters: made (outputs computed and offered to it), hits, misses,
+/// evictions (by its bounds or its control), and what it holds now.
+struct MemoCounts {
+  std::uint64_t made = 0, hits = 0, misses = 0, evicted = 0;
+  std::size_t entries = 0, bytes = 0;
 };
 
 class OpenedScene {
@@ -93,25 +119,50 @@ class OpenedScene {
   /// is out of range or shutter_steps is 0.
   bool holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const;
 
+  /// The resident realizations' counters (D7, D8's counts).
+  SlotCounts slot_counts() const;
+  /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize
+  /// again what they read. A description already made keeps what it references alive (B13).
+  void empty_slots() const;
+  /// Every resident record and generated path realized now, by address (D8's first count: a
+  /// contact sheet realizes exactly what its descriptions reference).
+  void realized(std::vector<const Draw2*>& draws, std::vector<const Path32*>& paths) const;
+
   struct Impl;
   const Impl& impl() const { return *impl_; }
 
  private:
+  friend class SceneCache;
   OpenedScene();
+  /// `verified`: the bytes are known to be bytes a full verification accepted (the cache verified
+  /// them, or its caller's container was), so they are parsed for structure only.
+  static std::shared_ptr<const OpenedScene> open_bytes(std::vector<std::uint8_t> bytes, bool verified,
+                                                       ir::Diagnostics& diagnostics, const OpenOptions& options);
   std::unique_ptr<Impl> impl_;
+};
+
+/// A worker's memos (D7): bounds per memo, by entries and by bytes. Entries 0 turns the memos off.
+struct WorkerOptions {
+  std::size_t memo_entries = std::size_t(1) << 14;
+  std::size_t memo_bytes = std::size_t(64) << 20;
 };
 
 /// What a worker did, counted since it was made.
 struct WorkerCounts {
   std::uint64_t frames = 0;
   std::uint64_t scene_copies = 0;  // copies of the resident scene (one per shutter-step scene first needed)
-  std::uint64_t steps_run = 0;     // evaluation steps run
+  std::uint64_t steps_run = 0;     // evaluation steps run (a geometry step taken from the memo included)
   std::uint64_t records_made = 0;  // Draw2 records written for nodes that can vary
+  std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
+  std::uint64_t resident_reads = 0;  // resident realizations read from their slots
+  MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
+  MemoCounts narrow;    // the narrowing to float32, with the cut to the view
+  MemoCounts lattice;   // a lattice's lines for a view
 };
 
 class Worker {
  public:
-  explicit Worker(std::shared_ptr<const OpenedScene> scene);
+  explicit Worker(std::shared_ptr<const OpenedScene> scene, const WorkerOptions& options = {});
   ~Worker();
   Worker(Worker&&) noexcept;
   Worker& operator=(Worker&&) noexcept;
@@ -123,9 +174,13 @@ class Worker {
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
                                                    ir::Diagnostics& diagnostics);
 
-  const WorkerCounts& counts() const;
+  /// Its counters, the memos' included.
+  WorkerCounts counts() const;
+  /// Empties the worker's memos (the control of D7); its scenes and kept records stay.
+  void empty_memos();
   /// The bytes of the worker's state: its scenes (nodes, reads, framed products, and the paths it
-  /// holds that the resident scene does not), and its scratch.
+  /// holds that the resident scene does not), its kept records, and its scratch; not its memos,
+  /// which counts() gives.
   std::size_t state_bytes() const;
 
  private:

@@ -1,14 +1,18 @@
 #include "palladion/scene/verify.h"
 
 #include <algorithm>
+#include <atomic>
 #include <map>
+#include <mutex>
 #include <set>
+#include <thread>
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/scene_cache.h"
 
 namespace palladion::scene {
 
@@ -96,63 +100,135 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     for (std::int64_t& f : frames) f = first + std::int64_t(rng.next() % std::uint64_t(last - first));
   }
 
+  // Every asked frame's digest and production key, by its place in the asking: the partitions
+  // are made from them once every worker is done.
+  const std::size_t count = frames.size();
+  std::vector<ir::Hash> digests(count), keys(count);
+  std::vector<char> described(count, 0);
+  WorkerOptions worker_options;
+  if (!mode.memos) worker_options.memo_entries = 0;
+  else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
+  const std::uint32_t lanes = std::max<std::uint32_t>(1, mode.threads);
+  struct Lane {
+    VerifyResult r;
+    WorkerCounts counts;
+    std::size_t state = 0;
+  };
+  std::vector<Lane> out(lanes);
+  std::atomic<std::size_t> next{0};
+  auto lane = [&](std::uint32_t w) {
+    VerifyResult& r = out[w].r;
+    auto example = [&](std::string s) {
+      if (r.examples.size() < 5) r.examples.push_back(std::move(s));
+    };
+    Worker worker(opened, worker_options);
+    std::shared_ptr<const FrameDescription> previous;
+    std::int64_t previous_frame = -1;
+    auto take = [&](std::size_t pos) {
+      const std::int64_t f = frames[pos];
+      ++r.frames;
+      ir::Diagnostics got_d, want_d;
+      std::shared_ptr<const FrameDescription> got;
+      if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
+        got = previous;
+        ++r.shortcut;
+      } else {
+        got = worker.describe(f, mode.steps, got_d);
+        if (mode.empty_memos) worker.empty_memos();
+      }
+      previous = got;
+      previous_frame = f;
+      const auto want = oracle->snapshot(f, mode.steps, want_d);
+      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
+      if (!got || !want) {
+        if (!got != !want) {
+          ++r.refused_one_side;
+          example(at + ": refused by " + (got ? "the snapshot" : "N1") + " only\n" + messages(got ? want_d : got_d));
+        } else {
+          ++r.refused_both;
+          if (messages(got_d) != messages(want_d)) {
+            ++r.differing;
+            example(at + ": refused differently\nN1:\n" + messages(got_d) + "snapshot:\n" + messages(want_d));
+          }
+        }
+        return;
+      }
+      if (to_snapshot(*got) != *want) {
+        ++r.differing;
+        example(at + ": the description's bytes differ from the snapshot's");
+      }
+      digests[pos] = got->digest;
+      keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
+      described[pos] = 1;
+    };
+    switch (mode.deal) {
+      case VerifyMode::Deal::Blocks:
+        for (std::size_t pos = count * w / lanes; pos < count * (w + 1) / lanes; ++pos) take(pos);
+        break;
+      case VerifyMode::Deal::Interleaved:
+        for (std::size_t pos = w; pos < count; pos += lanes) take(pos);
+        break;
+      case VerifyMode::Deal::Claimed:
+        for (std::size_t pos = next++; pos < count; pos = next++) take(pos);
+        break;
+    }
+    out[w].counts = worker.counts();
+    out[w].state = worker.state_bytes();
+  };
+  if (lanes == 1) {
+    lane(0);
+  } else {
+    std::vector<std::thread> threads;
+    for (std::uint32_t w = 0; w < lanes; ++w) threads.emplace_back(lane, w);
+    for (std::thread& t : threads) t.join();
+  }
+
   VerifyResult r;
   r.mode = mode.name;
+  auto add = [](MemoCounts& a, const MemoCounts& b) {
+    a.made += b.made;
+    a.hits += b.hits;
+    a.misses += b.misses;
+    a.evicted += b.evicted;
+    a.entries += b.entries;
+    a.bytes += b.bytes;
+  };
+  for (const Lane& l : out) {
+    r.frames += l.r.frames;
+    r.differing += l.r.differing;
+    r.refused_one_side += l.r.refused_one_side;
+    r.refused_both += l.r.refused_both;
+    r.shortcut += l.r.shortcut;
+    for (const std::string& x : l.r.examples)
+      if (r.examples.size() < 5) r.examples.push_back(x);
+    r.scene_copies += l.counts.scene_copies;
+    r.steps_run += l.counts.steps_run;
+    r.records_made += l.counts.records_made;
+    r.records_kept += l.counts.records_kept;
+    add(r.geometry, l.counts.geometry);
+    add(r.narrow, l.counts.narrow);
+    add(r.lattice, l.counts.lattice);
+    r.max_state_bytes = std::max(r.max_state_bytes, l.state);
+  }
   std::map<ir::Hash, std::set<ir::Hash>> by_digest, by_key;  // digest -> production keys, and back
+  for (std::size_t pos = 0; pos < count; ++pos) {
+    if (!described[pos]) continue;
+    by_digest[digests[pos]].insert(keys[pos]);
+    by_key[keys[pos]].insert(digests[pos]);
+  }
   auto example = [&](std::string s) {
     if (r.examples.size() < 5) r.examples.push_back(std::move(s));
   };
-  Worker worker(opened);
-  std::shared_ptr<const FrameDescription> previous;
-  std::int64_t previous_frame = -1;
-  for (std::int64_t f : frames) {
-    ++r.frames;
-    ir::Diagnostics got_d, want_d;
-    std::shared_ptr<const FrameDescription> got;
-    if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
-      got = previous;
-      ++r.shortcut;
-    } else {
-      got = worker.describe(f, mode.steps, got_d);
-    }
-    previous = got;
-    previous_frame = f;
-    const auto want = oracle->snapshot(f, mode.steps, want_d);
-    const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
-    if (!got || !want) {
-      if (!got != !want) {
-        ++r.refused_one_side;
-        example(at + ": refused by " + (got ? "the snapshot" : "N1") + " only\n" + messages(got ? want_d : got_d));
-      } else {
-        ++r.refused_both;
-        if (messages(got_d) != messages(want_d)) {
-          ++r.differing;
-          example(at + ": refused differently\nN1:\n" + messages(got_d) + "snapshot:\n" + messages(want_d));
-        }
-      }
-      continue;
-    }
-    if (to_snapshot(*got) != *want) {
-      ++r.differing;
-      example(at + ": the description's bytes differ from the snapshot's");
-    }
-    const ir::Hash key = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
-    by_digest[got->digest].insert(key);
-    by_key[key].insert(got->digest);
-  }
-  for (const auto& [digest, keys] : by_digest)
-    if (keys.size() > 1) {
+  for (const auto& [digest, ks] : by_digest)
+    if (ks.size() > 1) {
       ++r.merged;
-      example("digest " + hex(digest) + " holds frames of " + std::to_string(keys.size()) + " production keys");
+      example("digest " + hex(digest) + " holds frames of " + std::to_string(ks.size()) + " production keys");
     }
-  for (const auto& [key, digests] : by_key)
-    if (digests.size() > 1) {
+  for (const auto& [key, ds] : by_key)
+    if (ds.size() > 1) {
       ++r.split;
-      example("production key " + hex(key) + " is split over " + std::to_string(digests.size()) + " digests");
+      example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
     }
-  r.scene_copies = worker.counts().scene_copies;
-  r.steps_run = worker.counts().steps_run;
-  r.max_state_bytes = worker.state_bytes();
   return r;
 }
 
@@ -161,8 +237,66 @@ std::string summary(const VerifyResult& r) {
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
          ", merged " + std::to_string(r.merged) + " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
-         ", steps run " + std::to_string(r.steps_run) + ", worker state " + std::to_string(r.max_state_bytes) +
-         " bytes)";
+         ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
+         ", kept " + std::to_string(r.records_kept) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
+         "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
+         std::to_string(r.narrow.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
+         std::to_string(r.lattice.misses) + ", largest worker state " + std::to_string(r.max_state_bytes) + " bytes)";
+}
+
+std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
+                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics) {
+  SceneCache cache;
+  const auto opened = cache.open(package, diagnostics);
+  if (!opened) return std::nullopt;
+  SheetResult r;
+  r.stages = opened->stages();
+  const std::int64_t duration = std::max<std::int64_t>(opened->duration(), 1);
+  for (std::uint32_t k = 0; k < frames; ++k) {
+    const std::int64_t f = std::int64_t(k) * duration / std::int64_t(frames);
+    if (r.frames.empty() || r.frames.back() != f) r.frames.push_back(f);
+  }
+  // (1) The sheet's descriptions, held while the realized slots are compared with them.
+  std::vector<std::shared_ptr<const FrameDescription>> held;
+  {
+    Worker w(opened);
+    for (std::int64_t f : r.frames) {
+      ir::Diagnostics x;
+      if (auto d = w.describe(f, shutter_steps, x)) held.push_back(std::move(d));
+    }
+  }
+  r.described = held.size();
+  std::set<const Draw2*> drawn;
+  std::set<const Path32*> named;
+  for (const auto& d : held)
+    for (const auto& step : d->overlay)
+      for (const Draw2* x : step->draws) {
+        drawn.insert(x);
+        if (x->geometry.path) named.insert(x->geometry.path.get());
+      }
+  std::vector<const Draw2*> realized_draws;
+  std::vector<const Path32*> realized_paths;
+  opened->realized(realized_draws, realized_paths);
+  r.realized_draws = realized_draws.size();
+  r.realized_paths = realized_paths.size();
+  for (const Draw2* x : realized_draws) r.referenced_draws += drawn.count(x);
+  for (const Path32* x : realized_paths) r.referenced_paths += named.count(x);
+  // (2) The same package and inputs again.
+  const std::uint64_t opened_before = cache.counts().opened, made_before = opened->slot_counts().made;
+  const auto again = cache.open(package, diagnostics);
+  if (!again) return std::nullopt;
+  r.second_verify_ms = cache.counts().last_verify_ms;
+  r.same_scene = again == opened;
+  {
+    Worker w(again);
+    for (std::int64_t f : r.frames) {
+      ir::Diagnostics x;
+      w.describe(f, shutter_steps, x);
+    }
+  }
+  r.opened_again = cache.counts().opened - opened_before;
+  r.realized_again = again->slot_counts().made - made_before;
+  return r;
 }
 
 }  // namespace palladion::scene

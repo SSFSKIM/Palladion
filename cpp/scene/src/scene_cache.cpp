@@ -1,0 +1,103 @@
+#include "palladion/scene/scene_cache.h"
+
+#include <bit>
+#include <chrono>
+#include <vector>
+
+#include "palladion/scene/encoder.h"
+
+namespace palladion::scene {
+
+namespace {
+
+/// The cache's key: the package hash, the runtime-input values by their bits, and the options.
+ir::Hash key_of(const ir::Hash& package, const OpenOptions& options) {
+  Encoder h("palladion.scene.opened-scene.v1");
+  h.hash(package).u8(options.every_step_varies ? 1 : 0).count(options.inputs);
+  for (double v : options.inputs) h.u64(std::bit_cast<std::uint64_t>(v));
+  return h.done();
+}
+
+}  // namespace
+
+SceneCache::SceneCache(std::size_t entries) : bound_(entries) {}
+SceneCache::~SceneCache() = default;
+
+std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                                                    const OpenOptions& options) {
+  const auto t0 = std::chrono::steady_clock::now();
+  auto container = ir::parse_container(bytes, ir::Verify::Full, diagnostics);
+  const double verify_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  {
+    std::lock_guard lock(mutex_);
+    counts_.last_verify_ms = verify_ms;
+  }
+  if (!container) return nullptr;
+  if (!container->built()) {  // a wire container: no package hash to key it by
+    auto out = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics, options);
+    std::lock_guard lock(mutex_);
+    ++counts_.uncached;
+    if (out) ++counts_.opened;
+    return out;
+  }
+  return lookup_or_open(container->package_hash, bytes, diagnostics, options);
+}
+
+std::shared_ptr<const OpenedScene> SceneCache::open(const ir::Container& verified, ir::Diagnostics& diagnostics,
+                                                    const OpenOptions& options) {
+  if (verified.verified != ir::Verify::Full || !verified.built()) return open(verified.file, diagnostics, options);
+  {
+    std::lock_guard lock(mutex_);
+    counts_.last_verify_ms = 0;
+  }
+  return lookup_or_open(verified.package_hash, verified.file, diagnostics, options);
+}
+
+std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& package,
+                                                              std::span<const std::uint8_t> bytes,
+                                                              ir::Diagnostics& diagnostics,
+                                                              const OpenOptions& options) {
+  const ir::Hash key = key_of(package, options);
+  {
+    std::lock_guard lock(mutex_);
+    if (auto it = entries_.find(key); it != entries_.end()) {
+      ++counts_.hits;
+      lru_.splice(lru_.begin(), lru_, it->second.at);
+      return it->second.scene;
+    }
+  }
+  // Opened outside the lock (it may take a second at 10^5 nodes); a scene another thread kept for
+  // the same key meanwhile is the one returned, and this one is dropped.
+  auto made = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics, options);
+  std::lock_guard lock(mutex_);
+  if (made) ++counts_.opened;
+  if (!made) return nullptr;
+  if (auto it = entries_.find(key); it != entries_.end()) {
+    ++counts_.hits;
+    return it->second.scene;
+  }
+  lru_.push_front(key);
+  entries_.emplace(key, Entry{made, lru_.begin()});
+  while (entries_.size() > bound_ && !lru_.empty()) {
+    entries_.erase(lru_.back());
+    lru_.pop_back();
+    ++counts_.evicted;
+  }
+  return made;
+}
+
+void SceneCache::clear() {
+  std::lock_guard lock(mutex_);
+  counts_.evicted += entries_.size();
+  entries_.clear();
+  lru_.clear();
+}
+
+SceneCacheCounts SceneCache::counts() const {
+  std::lock_guard lock(mutex_);
+  SceneCacheCounts c = counts_;
+  c.entries = entries_.size();
+  return c;
+}
+
+}  // namespace palladion::scene

@@ -123,7 +123,8 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 }
 
 TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
-  // The same content under a view group that never moves: its constant draws are made at open.
+  // The same content under a view group that never moves: its constant draws are resident (their
+  // scene maps made at open, the records at first use).
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -135,7 +136,10 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   ir::Diagnostics d;
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
-  EXPECT_GT(o->counts().resident_draws, 0u);
+  EXPECT_GT(o->counts().resident_nodes, 0u);
+  Worker w(o);
+  ASSERT_TRUE(w.describe(0, 1, d)) << messages(d);
+  EXPECT_GT(o->slot_counts().draws, 0u);
 }
 
 TEST(SceneCorpus, AFixedWarp) {
