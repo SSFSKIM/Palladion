@@ -119,20 +119,34 @@ struct Res {
   float4 t;  // transmittance at the four 3D positions
 };
 
-// One pixel over its wide tile's commands (production's Pixel::apply, resolveTile). `bs` also tracks b_s.
-template <bool BS>
-static Res resolve_pixel(uint px, uint py, constant U& u, device const uint4* tiles, device const uint2* cmds,
-                         device const uint* data, device const Paint* paints) {
-  const uint ww = u.wide_w;
-  const uint tx = px / ww, ty = py >> 2, lx = px - tx * ww, ly = py & 3u;
-  const uint4 tw = tiles[ty * u.tiles_x + tx];
+// The wide tile of a pixel: its tile words and the pixel's place in it.
+struct Site {
+  uint4 tw;
+  uint lx, ly;
+};
+static Site site_of(uint px, uint py, constant U& u, device const uint4* tiles) {
+  const uint ww = u.wide_w, tx = px / ww;
+  Site s;
+  s.tw = tiles[(py >> 2) * u.tiles_x + tx];
+  s.lx = px - tx * ww;
+  s.ly = py & 3u;
+  return s;
+}
+
+// One pixel over its wide tile's commands (production's Pixel::apply, resolveTile). BS also tracks b_s; CX false
+// compiles the fragment arithmetic out (production's resolve_simple: only for wide tiles with no complex 4 x 4 tile).
+template <bool BS, bool CX = true>
+static Res resolve_site(Site st, constant U& u, device const uint2* cmds, device const uint* data,
+                        device const Paint* paints) {
+  const uint4 tw = st.tw;
+  const uint lx = st.lx, ly = st.ly;
   const uint start = tw.x, count = tw.y, dbase = tw.z;
-  const bool frag = ((tw.w >> (lx >> 2)) & 1u) != 0u;
+  const bool frag = CX && ((tw.w >> (lx >> 2)) & 1u) != 0u;
   Res r;
   r.c = float4(0.0f);
   r.t = float4(1.0f);
   Frags F;
-  if (frag) F.reset();
+  if (CX && frag) F.reset();
   for (uint ci = 0; ci < count; ++ci) {
     const uint2 cw = cmds[start + ci];
     const uint w0 = cw.x, op = w0 & 15u, x0 = (w0 >> 4) & 63u, x1 = (w0 >> 10) & 63u;
@@ -160,7 +174,7 @@ static Res resolve_pixel(uint px, uint py, constant U& u, device const uint4* ti
       cov = float(cov255) * (1.0f / 255.0f);
       if (BS) bits = (data[dbase + cw.y + col * 2u + 1u] >> (4u * ly)) & 15u;
     }
-    if (!frag) {
+    if (!CX || !frag) {
       const float4 cc = p.color * cov;
       r.c = (opaque && cov >= 1.0f) ? cc : cc + (1.0f - cc.w) * r.c;
     } else if (op == 2u) {
@@ -174,8 +188,13 @@ static Res resolve_pixel(uint px, uint py, constant U& u, device const uint4* ti
         if (((bits >> k) & 1u) != 0u) r.t[k] = r.t[k] * om;
     }
   }
-  if (frag) r.c = F.mean();
+  if (CX && frag) r.c = F.mean();
   return r;
+}
+template <bool BS>
+static Res resolve_pixel(uint px, uint py, constant U& u, device const uint4* tiles, device const uint2* cmds,
+                         device const uint* data, device const Paint* paints) {
+  return resolve_site<BS>(site_of(px, py, u, tiles), u, cmds, data, paints);
 }
 
 static float4 over_background(float4 c, float4 bg) { return c + (1.0f - c.w) * bg; }
@@ -200,6 +219,40 @@ kernel void tile_resolve_b(imageblock<TileOut, imageblock_layout_implicit> ib, c
   const uint2 p = gid - uint2(lid) + uint2(lp);
   if (p.x >= u.width || p.y >= u.height) return;
   Res r = resolve_pixel<false>(p.x, p.y, u, tiles, cmds, data, paints);
+  TileOut o;
+  o.color = over_background(r.c, u.bg);
+  ib.write(o, lp);
+}
+
+// tile2: two tile dispatches in one render pass, as production splits its resolve: the simple kernel (no fragment
+// state) writes every pixel of the wide tiles with no complex 4 x 4 tile, then the complex kernel writes the rest.
+// The imageblock holds the first dispatch's writes until the pass stores it once.
+kernel void tile_simple_b(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
+                          device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
+                          device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
+                          ushort2 lid [[thread_position_in_threadgroup]], ushort2 tsz [[threads_per_threadgroup]],
+                          uint2 gid [[thread_position_in_grid]]) {
+  const ushort2 lp = block_pixel(lid, tsz.x);
+  const uint2 p = gid - uint2(lid) + uint2(lp);
+  if (p.x >= u.width || p.y >= u.height) return;
+  const Site st = site_of(p.x, p.y, u, tiles);
+  if (st.tw.w != 0u) return;
+  Res r = resolve_site<false, false>(st, u, cmds, data, paints);
+  TileOut o;
+  o.color = over_background(r.c, u.bg);
+  ib.write(o, lp);
+}
+kernel void tile_complex_b(imageblock<TileOut, imageblock_layout_implicit> ib, constant U& u [[buffer(0)]],
+                           device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
+                           device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
+                           ushort2 lid [[thread_position_in_threadgroup]], ushort2 tsz [[threads_per_threadgroup]],
+                           uint2 gid [[thread_position_in_grid]]) {
+  const ushort2 lp = block_pixel(lid, tsz.x);
+  const uint2 p = gid - uint2(lid) + uint2(lp);
+  if (p.x >= u.width || p.y >= u.height) return;
+  const Site st = site_of(p.x, p.y, u, tiles);
+  if (st.tw.w == 0u) return;
+  Res r = resolve_site<false, true>(st, u, cmds, data, paints);
   TileOut o;
   o.color = over_background(r.c, u.bg);
   ib.write(o, lp);

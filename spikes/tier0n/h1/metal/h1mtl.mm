@@ -111,7 +111,7 @@ struct Uniforms {
 
 struct Args {
   std::string cmd, file, frames = "every:4", scales = "1", mode = "hybrid64", workload, commit, token,
-                         variants = "tile,tileb,frag,cs8,cs8b,y5,y5b", wides = "64";
+                         variants = "tile,tileb,tile2,frag,cs8,cs8b,y5,y5b", wides = "64";
   int threads = 0, repeat = 0, slots = 3, sustain = 20, samples = 12;
   bool reuse = false;
 };
@@ -189,7 +189,7 @@ class Gpu {
  public:
   id<MTLDevice> dev;
   id<MTLCommandQueue> q;
-  id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso;
+  id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso, tile_simple_pso, tile_complex_pso;
   id<MTLComputePipelineState> cs8_pso, y5_pso, cs8b_pso, y5b_pso;
   struct Slot {
     id<MTLBuffer> buf[5];  // uniforms, tiles, commands, data, paints (shared: the CPU writes them in place)
@@ -220,8 +220,14 @@ class Gpu {
     td.tileFunction = [lib newFunctionWithName:@"tile_resolve_b"];
     tileb_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
     if (!tileb_pso) throw std::runtime_error(std::string("tile_b pipeline: ") + err.localizedDescription.UTF8String);
+    td.tileFunction = [lib newFunctionWithName:@"tile_simple_b"];
+    tile_simple_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
+    td.tileFunction = [lib newFunctionWithName:@"tile_complex_b"];
+    tile_complex_pso = [dev newRenderPipelineStateWithTileDescriptor:td options:MTLPipelineOptionNone reflection:nil error:&err];
+    if (!tile_simple_pso || !tile_complex_pso) throw std::runtime_error("tile2 pipelines");
     // The threadgroup is the tile: as tall as the pipeline's thread limit allows (32 x 32, 32 x 16 or 16 x 16).
-    const NSUInteger mt = std::min(tile_pso.maxTotalThreadsPerThreadgroup, tileb_pso.maxTotalThreadsPerThreadgroup);
+    const NSUInteger mt = std::min({tile_pso.maxTotalThreadsPerThreadgroup, tileb_pso.maxTotalThreadsPerThreadgroup,
+                                    tile_complex_pso.maxTotalThreadsPerThreadgroup, tile_simple_pso.maxTotalThreadsPerThreadgroup});
     if (mt >= 1024) { tile_w = 32; tile_h = 32; }
     else if (mt >= 512) { tile_w = 32; tile_h = 16; }
     else if (mt >= 256) { tile_w = 16; tile_h = 16; }
@@ -288,8 +294,9 @@ class Gpu {
   id<MTLCommandBuffer> run(uint32_t s, const std::string& variant, bool readback_out) {
     Slot& sl = slots[s];
     id<MTLCommandBuffer> cb = [q commandBuffer];
-    const bool blk = variant.size() > 1 && variant.back() == 'b';
-    const std::string base = blk ? variant.substr(0, variant.size() - 1) : variant;
+    const bool two = variant == "tile2";
+    const bool blk = two || (variant.size() > 1 && variant.back() == 'b');
+    const std::string base = two ? "tile" : blk ? variant.substr(0, variant.size() - 1) : variant;
     if (base == "tile" || base == "frag") {
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
@@ -300,7 +307,13 @@ class Gpu {
         rp.tileHeight = tile_h;
       }
       id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-      if (base == "tile") {
+      if (two) {
+        for (int k = 0; k < 5; ++k) [e setTileBuffer:sl.buf[k] offset:0 atIndex:NSUInteger(k)];
+        [e setRenderPipelineState:tile_simple_pso];
+        [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];
+        [e setRenderPipelineState:tile_complex_pso];
+        [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];
+      } else if (base == "tile") {
         [e setRenderPipelineState:blk ? tileb_pso : tile_pso];
         for (int k = 0; k < 5; ++k) [e setTileBuffer:sl.buf[k] offset:0 atIndex:NSUInteger(k)];
         [e dispatchThreadsPerTile:MTLSizeMake(tile_w, tile_h, 1)];
@@ -352,6 +365,9 @@ std::string os_version() {
 struct Cmp {
   uint64_t exact = 0, off1 = 0, worse = 0, bs_diff = 0;
   int maxd = 0;
+  // Diagnostics for the final colour: exact matches under other candidate rules (fused c + (1 - a) bg; round half
+  // up instead of half even), to name the device's rule.
+  uint64_t exact_fma = 0, exact_rhu = 0, exact_fma_rhu = 0;
 };
 Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size_t n, const std::array<float, 4>& bg) {
   Cmp r;
@@ -371,15 +387,25 @@ Cmp compare(const std::string& vv, const void* out, const t0::Overlay& exp, size
     }
   } else {
     const uint8_t* px = static_cast<const uint8_t*>(out);
+    auto code_rhu = [](float x) { return int(std::floor(std::clamp(x, 0.f, 1.f) * 255.f + 0.5f)); };
     for (size_t q = 0; q < n; ++q) {
       int d = 0;
+      bool e_fma = true, e_rhu = true, e_fr = true;
       const float* c = &exp.rgba[4 * q];
       for (int k = 0; k < 4; ++k) {
         volatile float om = 1.f - c[3];
         volatile float prod = om * bg[size_t(k)];
         const float fv = c[k] + prod;  // no fusion: the product is rounded on its own
-        d = std::max(d, std::abs(int(px[4 * q + size_t(k)]) - code_rne(fv)));
+        const float ff = std::fmaf(1.f - c[3], bg[size_t(k)], c[k]);
+        const int g = int(px[4 * q + size_t(k)]);
+        d = std::max(d, std::abs(g - code_rne(fv)));
+        e_fma &= g == code_rne(ff);
+        e_rhu &= g == code_rhu(fv);
+        e_fr &= g == code_rhu(ff);
       }
+      r.exact_fma += e_fma;
+      r.exact_rhu += e_rhu;
+      r.exact_fma_rhu += e_fr;
       r.maxd = std::max(r.maxd, d);
       (d == 0 ? r.exact : d == 1 ? r.off1 : r.worse)++;
     }
@@ -453,12 +479,23 @@ int cmd_check(const Args& a) {
             const Cmp r = compare(v, g.readback.contents, exp, n, bg);
             const bool ok = r.worse == 0 && r.bs_diff == 0;
             bad += !ok;
+            // Every final-colour variant runs the same per-pixel arithmetic: their bytes must agree; so must y5 and y5b.
+            const bool y5v = v == "y5" || v == "y5b";
+            for (size_t wj = 0; wj < vi; ++wj) {
+              const bool y5w = variants[wj] == "y5" || variants[wj] == "y5b";
+              if (y5v == y5w && first[oi][wj] != h) {
+                ++bad;
+                std::printf("{\"frame\": %u, \"scale\": %s, \"variant\": \"%s\", \"identity\": \"differs from %s\"}\n", f, ss.c_str(),
+                            v.c_str(), variants[wj].c_str());
+              }
+            }
             std::printf("{\"frame\": %u, \"scale\": %s, \"mode\": \"%s\", \"wide\": %d, \"variant\": \"%s\", \"reused\": %s, "
                         "\"pixels\": %zu, \"exact\": %llu, \"one_code\": %llu, \"worse\": %llu, \"max_code\": %d, \"bs_diff\": %llu, "
-                        "\"hash\": \"%016llx\"}\n",
+                        "\"exact_fma\": %llu, \"exact_rhu\": %llu, \"exact_fma_rhu\": %llu, \"hash\": \"%016llx\"}\n",
                         f, ss.c_str(), a.mode.c_str(), cfg.wide_w, v.c_str(), st.reused ? "true" : "false", n,
                         (unsigned long long)r.exact, (unsigned long long)r.off1, (unsigned long long)r.worse, r.maxd,
-                        (unsigned long long)r.bs_diff, (unsigned long long)h);
+                        (unsigned long long)r.bs_diff, (unsigned long long)r.exact_fma, (unsigned long long)r.exact_rhu,
+                        (unsigned long long)r.exact_fma_rhu, (unsigned long long)h);
             std::fflush(stdout);
           }
         }
