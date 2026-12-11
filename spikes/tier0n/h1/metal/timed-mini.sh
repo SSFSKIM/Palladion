@@ -33,7 +33,8 @@ run() {  # workload scales frames variants [extra]
     --slots 3 --sustain $sustain --samples $samples --commit "$commit" --token "$token" ${5:-} | tee -a "$out"
 }
 prod_run() {  # workload scales frames
-  "$prod" replay "$data/$1.pdl" --backend metal --modes hybrid64 --widths 8,64 --scales "$2" --frames "$(fr "$3")" \
+  local f; f=$(fr "$3"); [[ "$f" == all ]] && f=  # production's replay takes no "all": no list is every frame
+  "$prod" replay "$data/$1.pdl" --backend metal --modes hybrid64 --widths 8,64 --scales "$2" ${f:+--frames "$f"} \
     --slots 3 --sustain $sustain --samples $samples | sed "s/^{/{\"ws\": \"h1\", \"variant\": \"production-metal\", \"workload\": \"$1\", \"commit\": \"$commit\", \"uptime_token\": \"$token\", /" | tee -a "$out"
 }
 V=tile,tile2,frag,cs8b,y5b,y5c
