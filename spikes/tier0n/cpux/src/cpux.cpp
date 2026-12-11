@@ -677,6 +677,7 @@ struct Executor::Impl {
       for (int j = 0; j < 4; ++j)
         if (v.y <= Yp0 + syq[pos[j]]) w4[j] += v.sign;
     }
+    if (rend - rb <= 12) return row_direct(ee, w, T, cxrow, L, Yp0, Yp1, rb, rend, s, rec, w4, Abase);
     // events: the edges (dir != 0) that become wholly left at column chi + 1 (0..15)
     std::vector<const void*>& ev = s.ev;
     uint32_t start[18] = {};
@@ -798,6 +799,96 @@ struct Executor::Impl {
           if (c >= p->clo && c <= p->chi) test(*p);
       } else {
         for (int k = 0; k < nt; ++k) test(*touching[k]);
+      }
+      const uint64_t M = lk->mask(basep, le, nle, w.rule);
+      if (cx) {
+        rec.push_back(uint32_t(M));
+        rec.push_back(uint32_t(M >> 32));
+      } else {
+        unsigned bits = 0;
+        for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+        rec.push_back((uint32_t(std::popcount(M)) * 1024u) | (bits << 17));
+      }
+    }
+  }
+
+  // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
+  // pixel: tested; right of it: nothing).
+  void row_direct(const EE& ee, const DrawW& w, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
+                  const RE* rb, const RE* rend, Scratch& s, std::vector<uint32_t>& rec, const int32_t* w4,
+                  int64_t Abase) const {
+    alignas(64) int32_t acc[64];
+    bool have_acc = false;
+    uint16_t t = T;
+    while (t) {
+      const int c = std::countr_zero(t);
+      t &= uint16_t(t - 1);
+      const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
+      const RE* touching[12];
+      int nt = 0;
+      for (const RE* p = rb; p < rend; ++p)
+        if (c >= p->clo && c <= p->chi) touching[nt++] = p;
+      const bool cx = (cxrow >> c) & 1;
+      bool an = false;
+      if (!cx && nt <= kMaxShortcut) {
+        const Edge* in[kMaxShortcut];
+        for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
+        an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
+      }
+      if (an) {
+        int64_t A = Abase;
+        int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
+        for (const RE* p = rb; p < rend; ++p) {
+          const Edge& e = s.edges[p->e];
+          if (e.dir == 0 || c < p->clo) continue;
+          if (c > p->chi) {
+            const int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+            if (ya < yb) A += e.dir * (yb - ya) * kGrid;
+            for (int j = 0; j < 4; ++j)
+              if (pos[j] >= p->ka && pos[j] <= p->kb) wj[j] += e.dir;
+            continue;
+          }
+          for (int j = 0; j < 4; ++j)
+            if (pos[j] >= p->ka && pos[j] <= p->kb && right_of(e, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]])) wj[j] += e.dir;
+          A += e.dir * area_part(e, Xp0, Xp1, Yp0, Yp1);
+        }
+        unsigned bits = 0;
+        for (int j = 0; j < 4; ++j)
+          if (cover(wj[j], w.rule)) bits |= 1u << j;
+        rec.push_back(cov_of(A, w.rule) | (bits << 17));
+        continue;
+      }
+      if (!have_acc) {
+        int32_t d[65] = {};
+        d[0] = int32_t(ee.K);
+        for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, 257)]] += s.cv[v].sign;
+        int32_t a = 0;
+        for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
+        have_acc = true;
+      }
+      LaneEdge le[12];
+      int nle = 0;
+      alignas(64) int32_t wl[64];
+      const int32_t* basep = acc;
+      bool copied = false;
+      for (const RE* p = rb; p < rend; ++p) {
+        const Edge& e = s.edges[p->e];
+        if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
+        if (c > p->chi) {
+          le[nle++] = {0, 0, 0, int32_t(e.dir), p->ka, p->kb, 1};
+          continue;
+        }
+        const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
+        const bool small = e.dy < (1 << 21) && e.dx < (1 << 21) && e.dx > -(1 << 21);
+        if (small && F <= -(int64_t(1) << 30)) continue;
+        if (!small) {
+          if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
+          for (int k = p->ka; k <= p->kb; ++k)
+            if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
+          continue;
+        }
+        const bool all = F >= (int64_t(1) << 30);
+        le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p->ka, p->kb, all ? 1 : 0};
       }
       const uint64_t M = lk->mask(basep, le, nle, w.rule);
       if (cx) {
