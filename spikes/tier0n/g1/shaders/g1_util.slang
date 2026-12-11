@@ -25,11 +25,22 @@ void set_div(uint3 tid : SV_DispatchThreadID) {
 // ---------------------------------------------------------------- scan
 // Exclusive prefix sums, in place, of n records of k words (k <= 4, each component on its own) at region pc.a.
 // pc.b = k; n = pc.c != ~0 ? gCtr[pc.c] : pc.d; totals to CTR[pc.e + c] (pc.e != ~0) and CTR[K_SCANTOTAL + c].
+// pc.f != 0: also argument set pc.g for ceil(total of component 0 / pc.f) groups (set_args folded into the scan, a
+// dispatch and a barrier fewer; after an overflow the scan returns first, so the set keeps the frame's zero).
 static const uint kScanGroup = 256u, kScanPer = 4u, kScanBlock = 1024u;
 groupshared uint sWave[32];
 groupshared uint sTot;
 
 uint scan_n() { return pc.c != 0xffffffffu ? gCtr[pc.c] : pc.d; }
+void scan_total(uint c, uint t) {
+  gCtr[K_SCANTOTAL + c] = t;
+  if (pc.e != 0xffffffffu) gCtr[pc.e + c] = t;
+  if (c == 0u && pc.f != 0u) {
+    gCtr[K_ARGS + 4u * pc.g] = (t + pc.f - 1u) / pc.f;
+    gCtr[K_ARGS + 4u * pc.g + 1u] = 1u;
+    gCtr[K_ARGS + 4u * pc.g + 2u] = 1u;
+  }
+}
 
 uint wg_exclusive(uint v, uint lid, uint nthreads, out uint total) {
   uint pre = WavePrefixSum(v);
@@ -91,10 +102,7 @@ void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         base += v;
       }
     }
-    if (lid == 0u) {
-      gCtr[K_SCANTOTAL + c] = t;
-      if (pc.e != 0xffffffffu) gCtr[pc.e + c] = t;
-    }
+    if (lid == 0u) scan_total(c, t);
   }
 }
 
@@ -124,10 +132,7 @@ void scan_one(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
       }
       carry += t;
     }
-    if (lid == 0u) {
-      gCtr[K_SCANTOTAL + c] = carry;
-      if (pc.e != 0xffffffffu) gCtr[pc.e + c] = carry;
-    }
+    if (lid == 0u) scan_total(c, carry);
     AllMemoryBarrierWithGroupSync();
   }
 }
@@ -169,6 +174,10 @@ bool draw_visible(uint d) {
 [numthreads(64, 1, 1)]
 void prep_flags(uint3 tid : SV_DispatchThreadID) {
   uint d = tid.x;
+  if (d == 0u) {  // sw_prep counts its big pairs into this set's x
+    gCtr[K_ARGS + 4u * A_BIG + 1u] = 1u;
+    gCtr[K_ARGS + 4u * A_BIG + 2u] = 1u;
+  }
   if (d >= cU(C_NDRAWS)) return;
   wput(R_FLAGS, d, draw_visible(d) ? 1u : 0u);
 }

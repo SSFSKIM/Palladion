@@ -43,6 +43,7 @@ struct Counts {  // per frame, read back after it completes
            complex = 0, error = 0;
   uint32_t scratch = 0, data_ub = 0, span_ub = 0;
   uint32_t verbs = 0, segs = 0, tiles = 0, blocks = 0;  // flatten's verbs and kept segments, sweep tiles, blocks
+  uint32_t big = 0;  // pairs the sweep gave a group of 1024 (more than 1024 keys of a kind)
 };
 
 struct Frame {

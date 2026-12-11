@@ -85,7 +85,11 @@
 #define R_ABSZ 38       // per pair block: wide tiles in its span (scanned to its R_ABROW base)
 #define R_ABROW 39      // per (pair block, wide tile of its span): commands, then their offset in the wide tile
 #define R_TCMD 40       // per wide tile: commands (scanned to its first command)
-#define R_COUNT 41      // regions
+#define R_TPAIR 41      // per tile (global): its pair
+#define R_BITEM 42      // per segment block: its item
+#define R_BIGLIST 43    // the sweep's big pairs (more than 1024 keys of a kind), in no particular order: each entry's
+                        // work writes only its own pair's scratch, so the order reaches no output
+#define R_COUNT 44      // regions
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -117,8 +121,9 @@
 #define K_NABROW 35     // (pair block, wide tile) records
 #define K_ERROR 16      // bit flags: 1 overflow of a region (see K_OVER), 2 too many paints, 4 non-finite curve,
                         // 8 curve too long or too deep, 16 sweep with more than 8 segments in a pixel (impossible)
-#define K_OVER 64       // per region: the words it needed when it overflowed (max), R_COUNT + 8 words
-#define K_ARGS 112      // indirect dispatch arguments, 4 words each (x, y, z, pad), 16 sets
+#define K_OVER 64       // per region and output buffer: the words it needed when it overflowed (max), R_COUNT + 3
+#define K_ARGS 120      // indirect dispatch arguments, 4 words each (x, y, z, pad), 16 sets
+#define A_BIG 13        // the argument set sw_prep counts big pairs into (y, z set to 1 when the frame begins)
 #define CTR_WORDS (K_ARGS + 64)
 // output buffers checked like regions: their overflow index in K_OVER
 #define O_DATA (R_COUNT + 0)

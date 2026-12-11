@@ -53,6 +53,18 @@ void wputd(uint r, uint i, double v) {
 }
 bool wfits(uint r, uint i) { return i < regCap(r); }
 
+// the block holding record r, given the blocks' record counts scanned in `sizes` (a block without records shares
+// its base with the next one, so the largest base <= r is a block that holds r)
+uint record_block(uint r, uint sizes, uint nblocks) {
+  uint lo = 0u, hi = nblocks - 1u;
+  while (lo < hi) {
+    uint mid = (lo + hi + 1u) >> 1;
+    if (wget(sizes, mid) <= r) lo = mid;
+    else hi = mid - 1u;
+  }
+  return lo;
+}
+
 // production's floor_clamped: floor(v) clamped to [lo, hi], defined for any float
 int floor_clamped(float v, int lo, int hi) {
   if (!(v >= float(lo))) return lo;

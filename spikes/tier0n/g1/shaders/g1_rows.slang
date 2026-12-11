@@ -48,7 +48,7 @@ uint piece_count(float4 g, int R) {
   return n;
 }
 
-// per item: its blocks (none without rows) and its pair records (item, row, zeros)
+// per item: its blocks (none without rows)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_items(uint3 tid : SV_DispatchThreadID) {
@@ -59,27 +59,25 @@ void bk_items(uint3 tid : SV_DispatchThreadID) {
   int r0 = int(wget(R_ITEMS, ib + 11u)), r1 = int(wget(R_ITEMS, ib + 12u));
   uint nseg = wget(R_ITEMS, ib + 4u);
   wput(R_IB, it, r1 >= r0 ? (nseg + 31u) / 32u : 0u);
-  if (r1 < r0) return;
-  uint pb = wget(R_PCNT, it);  // the item's first pair
-  r1 = min(r1, int(cU(C_NROWS)) - 1);  // hard bounds (fl_finish clamps them already)
-  for (int R = max(r0, 0); R <= r1; ++R) {
-    uint q = (pb + uint(R - r0)) * G1_PAIR_WORDS;
-    wput(R_PAIRS, q + P_ITEM, it);
-    wput(R_PAIRS, q + P_ROW, uint(R));
-    for (uint k = 2u; k < G1_PAIR_WORDS; ++k) wput(R_PAIRS, q + k, 0u);
-  }
+}
+
+// per pair: its record (item, row, zeros); the item from the scanned R_PCNT (fl_finish clamps the rows to the frame)
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void bk_pairinit(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
+  uint p = tid.x;
+  if (p >= gCtr[K_NPAIRS]) return;
+  uint it = record_block(p, R_PCNT, gCtr[K_NITEMS]);
+  int r0 = int(wget(R_ITEMS, it * G1_ITEM_WORDS + 11u));
+  uint q = p * G1_PAIR_WORDS;
+  wput(R_PAIRS, q + P_ITEM, it);
+  wput(R_PAIRS, q + P_ROW, uint(r0 + int(p - wget(R_PCNT, it))));
+  for (uint k = 2u; k < G1_PAIR_WORDS; ++k) wput(R_PAIRS, q + k, 0u);
 }
 
 // the item holding block j (R_IB scanned; an item without blocks shares its base with the next item)
-uint item_of_block(uint j) {
-  uint lo = 0u, hi = gCtr[K_NITEMS] - 1u;
-  while (lo < hi) {
-    uint mid = (lo + hi + 1u) >> 1;
-    if (wget(R_IB, mid) <= j) lo = mid;
-    else hi = mid - 1u;
-  }
-  return lo;
-}
+uint item_of_block(uint j) { return record_block(j, R_IB, gCtr[K_NITEMS]); }
 
 struct Lane {
   uint it, s, pb;
@@ -87,9 +85,10 @@ struct Lane {
   bool has;  // a segment with at least one row
   float4 g;
 };
-Lane lane_of(uint j, uint l) {
+// lane l of block j, whose item is `it`
+Lane lane_at(uint j, uint l, uint it) {
   Lane x;
-  x.it = item_of_block(j);
+  x.it = it;
   uint ib = x.it * G1_ITEM_WORDS;
   x.r0 = int(wget(R_ITEMS, ib + 11u));
   int r1 = int(wget(R_ITEMS, ib + 12u));
@@ -105,6 +104,7 @@ Lane lane_of(uint j, uint l) {
   }
   return x;
 }
+Lane lane_of(uint j, uint l) { return lane_at(j, l, item_of_block(j)); }
 
 // 2 blocks per group of 64: block j = tid.x / 32 (a subgroup), lane = tid.x % 32
 [shader("compute")]
@@ -120,27 +120,27 @@ void bk_span(uint3 tid : SV_DispatchThreadID) {
     wput(R_BSPAN, 2u * j, uint(any ? mn : 0));
     wput(R_BSPAN, 2u * j + 1u, uint(any ? mx : -1));
     wput(R_BSZ, j, any ? uint(mx - mn + 1) : 0u);
+    wput(R_BITEM, j, x.it);
   }
 }
 
+// one subgroup per (block, row) record of the scanned spans, 2 per group of 64
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void bk_count(uint3 tid : SV_DispatchThreadID) {
   if (overflowed()) return;
-  uint j = tid.x / 32u, l = tid.x % 32u;
-  if (j >= gCtr[K_NBLOCKS]) return;
-  Lane x = lane_of(j, l);
-  int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
-  uint base = wget(R_BSZ, j);
-  for (int R = mn; R <= mx; ++R) {
-    bool c = x.has && x.a <= R && R <= x.b;
-    uint e = WaveActiveCountBits(c);
-    uint n = WaveActiveSum(c ? piece_count(x.g, R) : 0u);
-    if (l == 0u) {
-      uint o = 2u * (base + uint(R - mn));
-      wput(R_BROW, o, e);
-      wput(R_BROW, o + 1u, n);
-    }
+  uint r = tid.x / 32u, l = tid.x % 32u;
+  if (r >= gCtr[K_NBSPAN]) return;
+  uint j = record_block(r, R_BSZ, gCtr[K_NBLOCKS]);
+  int R = int(wget(R_BSPAN, 2u * j)) + int(r - wget(R_BSZ, j));
+  if (R < 0 || R >= int(cU(C_NROWS))) return;
+  Lane x = lane_at(j, l, wget(R_BITEM, j));
+  bool c = x.has && x.a <= R && R <= x.b;
+  uint e = WaveActiveCountBits(c);
+  uint n = WaveActiveSum(c ? piece_count(x.g, R) : 0u);
+  if (l == 0u) {
+    wput(R_BROW, 2u * r, e);
+    wput(R_BROW, 2u * r + 1u, n);
   }
 }
 
@@ -281,20 +281,19 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
 [numthreads(64, 1, 1)]
 void bk_pieces(uint3 tid : SV_DispatchThreadID) {
   if (overflowed()) return;
-  uint j = tid.x / 32u, l = tid.x % 32u;
-  if (j >= gCtr[K_NBLOCKS]) return;
-  Lane x = lane_of(j, l);
-  int mn = max(int(wget(R_BSPAN, 2u * j)), 0), mx = min(int(wget(R_BSPAN, 2u * j + 1u)), int(cU(C_NROWS)) - 1);
-  uint base = wget(R_BSZ, j);
-  for (int R = mn; R <= mx; ++R) {
-    bool c = x.has && x.a <= R && R <= x.b;
-    uint n = c ? piece_count(x.g, R) : 0u;
-    uint before = WavePrefixSum(n);
-    if (c) {
-      uint p = x.pb + uint(R - x.r0);
-      uint pos = wget(R_BCNT, 2u * p + 1u) + wget(R_BROW, 2u * (base + uint(R - mn)) + 1u) + before;
-      make_pieces(x.it, x.s, R, p, pos, x.g);
-    }
+  uint r = tid.x / 32u, l = tid.x % 32u;
+  if (r >= gCtr[K_NBSPAN]) return;
+  uint j = record_block(r, R_BSZ, gCtr[K_NBLOCKS]);
+  int R = int(wget(R_BSPAN, 2u * j)) + int(r - wget(R_BSZ, j));
+  if (R < 0 || R >= int(cU(C_NROWS))) return;
+  Lane x = lane_at(j, l, wget(R_BITEM, j));
+  bool c = x.has && x.a <= R && R <= x.b;
+  uint n = c ? piece_count(x.g, R) : 0u;
+  uint before = WavePrefixSum(n);
+  if (c) {
+    uint p = x.pb + uint(R - x.r0);
+    uint pos = wget(R_BCNT, 2u * p + 1u) + wget(R_BROW, 2u * r + 1u) + before;
+    make_pieces(x.it, x.s, R, p, pos, x.g);
   }
 }
 

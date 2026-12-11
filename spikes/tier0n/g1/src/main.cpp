@@ -473,6 +473,7 @@ int cmd_time(const Args& a) {
             cnt_f["pairs"].push_back(c.pairs);
             cnt_f["pieces"].push_back(c.pieces);
             cnt_f["sweep_tiles"].push_back(c.tiles);
+            cnt_f["sweep_big_pairs"].push_back(c.big);
             cnt_f["data_words"].push_back(c.data);
             cnt_f["commands"].push_back(c.cmds);
             bytes_f["prepare"].push_back(double(dl.draws.size()) * 4 + double(c.items) * (64 + 48));
