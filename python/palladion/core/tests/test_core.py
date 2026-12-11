@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+from pathlib import Path as FsPath
+
 import flatbuffers
 import numpy as np
 import pytest
 
 from palladion import expr as E
 from palladion.core import (FROM_CURRENT, Dash, Equation, Flicks, Group, ParametricCurve, Path, SampledCurve, Scene,
-                            Surface)
+                            Surface, Tracker)
 from palladion.core.timing import INT64_MAX, to_flicks
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -508,3 +513,163 @@ def test_an_expression_base_choice_is_varying_and_a_clip_leaves_the_base_key() -
     h.choice = 1
     h.follow("choice", lambda t: 0.0, during=b)  # `.choice` is Tracked now; the base still reads
     assert h.base_key() == ((1, 2), 0)
+
+
+# -- the step clip (C3 AD13) -------------------------------------------------------
+
+def _value(e, params) -> float:
+    """A traced expression's value with its parameters given."""
+    return float(E.substitute((e,), params)[0])
+
+
+def _step_clips(scene: Scene) -> list[tuple[int, int, int, list[int], int]]:
+    """(node, property, interval, step's outputs, order) of every StepClip on the wire."""
+    pkg, _ = package(scene)
+    comp, out = pkg.Composition(), []
+    for i in range(comp.TracksLength()):
+        tr = comp.Tracks(i)
+        for j in range(tr.ClipsLength()):
+            clip = tr.Clips(j)
+            if clip.ContentType() != fb.ClipContent.StepClip:
+                continue
+            st = fb.StepClip()
+            st.Init(clip.Content().Bytes, clip.Content().Pos)
+            outputs = [st.Step().Outputs(k) for k in range(st.Step().OutputsLength())]
+            out.append((tr.Node(), tr.Property(), clip.Interval(), outputs, st.Order()))
+    return out
+
+
+def test_a_step_function_reads_the_previous_value_the_frame_period_elapsed_time_and_progress() -> None:
+    # Params: 0 progress, 1..n the previous value, n+1 elapsed seconds, n+2 the frame period.
+    a = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    s.add(a)
+    o = a.step("opacity", lambda st: st.value[0] + st.dt * 2 + st.elapsed * 3 + st.progress * 5, during=b)
+    assert o.kind == "step" and len(o.expr) == 1
+    assert _params_read(o.expr[0]) == {0, 1, 2, 3}
+    assert _value(o.expr[0], {0: 0.5, 1: 1.0, 2: 0.25, 3: 1 / 30}) == 1.0 + (1 / 30) * 2 + 0.25 * 3 + 0.5 * 5
+    t = a.step("translation", lambda st: (st.value[0] + st.dt, st.value[1] * st.elapsed, st.value[2]), during=b)
+    assert [_params_read(e) for e in t.expr] == [{1, 5}, {2, 4}, {3}]
+
+
+def test_a_sequence_of_functions_runs_in_order_on_one_state() -> None:
+    # Two updaters of one property compose into one step: the second reads the first's result.
+    a = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    s.add(a)
+    c = a.step("opacity", [lambda st: st.value[0] + st.dt, lambda st: st.value[0] * 2], during=b)
+    assert _value(c.expr[0], {0: 0.0, 1: 0.5, 2: 0.0, 3: 0.25}) == (0.5 + 0.25) * 2
+    d = a.step("angle", (lambda st: st.value[0] * 2, lambda st: (st.value[0] + st.dt,)), during=s.beat(1))
+    assert _value(d.expr[0], {0: 0.0, 1: 0.5, 2: 0.0, 3: 0.25}) == 0.5 * 2 + 0.25
+
+
+def test_a_step_is_refused_at_the_authors_line_when_it_cannot_be_one() -> None:
+    a = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.add(a)
+    with pytest.raises(ValueError, match="expected 3 component"):
+        a.step("translation", lambda st: (st.value[0],), during=b)
+    with pytest.raises(TypeError, match="function of a StepState"):
+        a.step("opacity", 0.5, during=b)
+    with pytest.raises(TypeError, match="order is an int"):
+        a.step("opacity", lambda st: st.value[0], during=b, order=1.5)
+    a.step("opacity", lambda st: st.value[0], during=b)
+    with pytest.raises(ValueError, match="already stepped over this interval: pass both functions as one sequence"):
+        a.step("opacity", lambda st: st.value[0] * 2, during=b)
+
+
+def test_the_wire_carries_each_step_clip_with_its_step_and_a_dense_order() -> None:
+    # Without `order`, each clip ranks after every step clip of the scene written before it
+    # (no accidental tie); a given order is its own rank, and equal given orders stay equal.
+    def scene(extra: int):
+        for _ in range(extra):  # step clips of another scene, written first: no effect on this one's bytes
+            Path([0, 1], [[0, 0], [1, 0]]).step("opacity", lambda st: st.value, during=Scene().beat(1))
+        s = Scene(fps=30)
+        a, c = Path([0, 1], [[0, 0], [1, 0]], key="a"), Tracker(key="t")
+        s.add(a, c)
+        b1, b2 = s.beat(1), s.beat(1)
+        s.timeline = s.seq(b1, b2)
+        c.step("value", lambda st: (st.value[0] + st.dt, st.value[1]), during=b1)  # first, no order
+        a.step("opacity", lambda st: st.value[0] * 0.5, during=b1, order=10)
+        a.step("translation", lambda st: st.value, during=b2, order=-3)
+        a.step("angle", lambda st: st.value[0] + c.read("value"), during=b2)  # after all of the above
+        a.step("z_index", lambda st: st.value, during=b2)  # after that, not tied with it
+        a.step("stroke_scale", lambda st: st.value, during=b1, order=10)  # tied with opacity, as given
+        return s
+
+    s = scene(0)
+    clips = {(prop, iv): (len(outs), order) for _, prop, iv, outs, order in _step_clips(s)}
+    assert clips == {(fb.PropertyId.Translation, 1): (3, 0), (fb.PropertyId.Value, 0): (2, 1),
+                     (fb.PropertyId.Opacity, 0): (1, 2), (fb.PropertyId.StrokeScale, 0): (1, 2),
+                     (fb.PropertyId.Angle, 1): (1, 3), (fb.PropertyId.ZIndex, 1): (1, 4)}
+    assert s.to_wire() == scene(3).to_wire()
+
+
+def test_a_one_component_value_is_indexable() -> None:
+    seen = []
+    a = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    a.step("opacity", lambda st: seen.append(st.value) or (st.value[0],), during=Scene().beat(1))
+    assert len(seen) == 1 and len(seen[0]) == 1 and seen[0][0].op == E.Op.Param and seen[0][0].index == 1
+
+
+# -- the engine's reading of the bytes (pld-ir) ---------------------------------------
+
+@pytest.fixture(scope="module")
+def pld_ir() -> str:
+    root = FsPath(__file__).resolve().parents[4]
+    exe = os.environ.get("PALLADION_PLD_IR") or str(root / "build" / "release" / "cpp" / "ir" / "pld-ir")
+    if not os.path.exists(exe):
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("no pld-ir built")
+    return exe
+
+
+def _built(pld_ir: str, s: Scene, tmp: FsPath) -> subprocess.CompletedProcess:
+    (tmp / "scene.wire").write_bytes(s.to_wire())
+    return subprocess.run([pld_ir, "build", str(tmp / "scene.wire"), "-o", str(tmp / "scene.pldn")],
+                          capture_output=True, text=True)
+
+
+def test_a_built_package_carries_the_step_clip_and_waits_for_its_bake(pld_ir, tmp_path) -> None:
+    # The engine validates the step (its parameters, a live and a captured read, no runtime
+    # input) and the build keeps it; until the bake stage writes its samples, evaluation
+    # refuses the package by name (scene.cpp: the StepClip has no bake).
+    s = Scene(fps=30)
+    a, c = Path([0, 1], [[0, 0], [1, 0]], key="a"), Tracker(key="t")
+    s.add(a, c)
+    b1, b2 = s.beat(1), s.beat(1)
+    s.timeline = s.seq(b1, b2)
+    c.tween("value", to=(3.0, 0.0), during=b1)
+    a.step("translation", lambda st: (st.value[0] + c.read("value") * st.dt,
+                                      st.value[1] + a.read("opacity", captured=True) * st.progress,
+                                      st.value[2] + st.elapsed * 0.0), during=b2, order=4)
+    p = _built(pld_ir, s, tmp_path)
+    assert p.returncode == 0, p.stderr
+    dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "scene.pldn")], capture_output=True, text=True,
+                                     check=True).stdout)
+    steps = [(tr["property"], clip["content"]) for tr in dump["composition"]["tracks"] for clip in tr["clips"]
+             if clip["content_type"] == "StepClip"]
+    assert len(steps) == 1, steps
+    prop, content = steps[0]
+    assert prop == "Translation" and len(content["step"]["outputs"]) == 3 and content.get("order", 0) == 0, steps
+    ev = subprocess.run([pld_ir, "evaluate", str(tmp_path / "scene.pldn"), "--frames", "0:1"], capture_output=True,
+                        text=True)
+    assert ev.returncode != 0 and "the StepClip has no bake; the package skipped the bake stage" in ev.stderr, ev.stderr
+
+    # A runtime input reaching the step is refused (RUNTIME_INPUT_IN_BAKED_SINK).
+    s2 = Scene(fps=30)
+    a2 = Path([0, 1], [[0, 0], [1, 0]], key="a")
+    s2.add(a2)
+    b = s2.beat(1)
+    s2.timeline = b
+    k = s2.runtime_input("k", 0.5)
+    a2.step("opacity", lambda st: st.value[0] + k * st.dt, during=b)
+    p2 = _built(pld_ir, s2, tmp_path)
+    assert p2.returncode != 0
+    assert "RUNTIME_INPUT_IN_BAKED_SINK" in p2.stderr and "StepClip.step is baked at build" in p2.stderr, p2.stderr
