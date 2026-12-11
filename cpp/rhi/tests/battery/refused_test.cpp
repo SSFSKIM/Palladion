@@ -9,6 +9,7 @@
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <cstring>
 #include <functional>
@@ -81,6 +82,8 @@ protected:
     }
     void TearDown() override {
         if (!d) return;
+        if (HasFailure())  // the device's own words, for a count that is off
+            for (const std::string& m : nd.messages) std::fprintf(stderr, "[refused] %s\n", m.c_str());
         if (const SubmitSerial last = d->lastSubmitted()) d->settle(last);
         for (auto it = cleanup.rbegin(); it != cleanup.rend(); ++it) (*it)();
     }
@@ -227,7 +230,7 @@ TEST_F(Refused, ATextureUploadRefusedWithNoEncoderOpenRunsNothingOfTheNextSubmis
     EXPECT_EQ(d->mapRead(keptBack), nullptr) << "what the failed submission copied was readable";
     EXPECT_EQ(marked(), 0u) << "the pass of the next submission ran";
     EXPECT_EQ(readBack(nullptr, kept, contents.size() * 4), contents) << "the texture's contents were not kept";
-    EXPECT_EQ(d->errorCount(), 2u) << "the refusal and the failed submission";
+    EXPECT_EQ(d->errorCount(), 3u) << "the refusal, the failed submission and mapRead's refusal of what it wrote";
 
     // Clean: the kept texture read, then both written and read.
     CommandEncoder* e2 = d->beginCommands();
@@ -242,7 +245,7 @@ TEST_F(Refused, ATextureUploadRefusedWithNoEncoderOpenRunsNothingOfTheNextSubmis
     EXPECT_EQ(readBack(nullptr, fresh, all.size() * 4), all);
     EXPECT_EQ(readBack(nullptr, kept, all.size() * 4), all);
     EXPECT_EQ(marked(), kWords);
-    EXPECT_EQ(d->errorCount(), 2u) << "a backend error after the failed submission";
+    EXPECT_EQ(d->errorCount(), 3u) << "a backend error after the failed submission";
 }
 
 // The copy queue (Caps::copyQueue on Vulkan; elsewhere a copy encoder runs on the main queue): the uploads of a
