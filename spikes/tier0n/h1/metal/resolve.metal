@@ -317,6 +317,16 @@ kernel void cs_y5_b(constant U& u [[buffer(0)]], device const uint4* tiles [[buf
                                   as_type<uint>(half2(hb.xy)), as_type<uint>(half2(hb.zw)));
 }
 
+// y5c's second pass: production's two-pass shape for a 2D-only frame (resolve to Y5, then a composite reads Y5 and
+// writes the final colour), with the least composite there can be: the overlay halves over the background.
+kernel void cs_compose(constant U& u [[buffer(0)]], device const uint4* y5 [[buffer(5)]],
+                       texture2d<float, access::write> out [[texture(0)]], uint2 gid [[thread_position_in_grid]]) {
+  if (gid.x >= u.width || gid.y >= u.height) return;
+  const uint4 w = y5[gid.y * u.width + gid.x];
+  const float4 c = float4(float2(as_type<half2>(w.x)), float2(as_type<half2>(w.y)));
+  out.write(over_background(c, u.bg), gid);
+}
+
 kernel void cs_y5(constant U& u [[buffer(0)]], device const uint4* tiles [[buffer(1)]], device const uint2* cmds [[buffer(2)]],
                   device const uint* data [[buffer(3)]], device const Paint* paints [[buffer(4)]],
                   device uint4* y5 [[buffer(5)]], uint2 gid [[thread_position_in_grid]]) {

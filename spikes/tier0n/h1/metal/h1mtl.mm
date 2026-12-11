@@ -112,7 +112,7 @@ struct Uniforms {
 
 struct Args {
   std::string cmd, file, frames = "every:4", scales = "1", mode = "hybrid64", workload, commit, token,
-                         variants = "tile,tileb,tile2,frag,cs8,cs8b,y5,y5b", wides = "64";
+                         variants = "tile,tileb,tile2,frag,cs8,cs8b,y5,y5b,y5c", wides = "64";
   int threads = 0, repeat = 0, slots = 3, sustain = 20, samples = 12;
   bool reuse = false;
 };
@@ -191,7 +191,7 @@ class Gpu {
   id<MTLDevice> dev;
   id<MTLCommandQueue> q;
   id<MTLRenderPipelineState> tile_pso, tileb_pso, frag_pso, tile_simple_pso, tile_complex_pso;
-  id<MTLComputePipelineState> cs8_pso, y5_pso, cs8b_pso, y5b_pso;
+  id<MTLComputePipelineState> cs8_pso, y5_pso, cs8b_pso, y5b_pso, compose_pso;
   struct Slot {
     id<MTLBuffer> buf[5];  // uniforms, tiles, commands, data, paints (shared: the CPU writes them in place)
     id<MTLCommandBuffer> cb = nil;
@@ -243,7 +243,8 @@ class Gpu {
     y5_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_y5"] error:&err];
     cs8b_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_rgba8_b"] error:&err];
     y5b_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_y5_b"] error:&err];
-    if (!cs8_pso || !y5_pso || !cs8b_pso || !y5b_pso) throw std::runtime_error("compute pipelines");
+    compose_pso = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"cs_compose"] error:&err];
+    if (!cs8_pso || !y5_pso || !cs8b_pso || !y5b_pso || !compose_pso) throw std::runtime_error("compute pipelines");
     if (cs8b_pso.maxTotalThreadsPerThreadgroup < 256 || y5b_pso.maxTotalThreadsPerThreadgroup < 256)
       throw std::runtime_error("compute pipelines allow fewer than 256 threads");
   }
@@ -295,9 +296,9 @@ class Gpu {
   id<MTLCommandBuffer> run(uint32_t s, const std::string& variant, bool readback_out) {
     Slot& sl = slots[s];
     id<MTLCommandBuffer> cb = [q commandBuffer];
-    const bool two = variant == "tile2";
-    const bool blk = two || (variant.size() > 1 && variant.back() == 'b');
-    const std::string base = two ? "tile" : blk ? variant.substr(0, variant.size() - 1) : variant;
+    const bool two = variant == "tile2", y5c = variant == "y5c";
+    const bool blk = two || y5c || (variant.size() > 1 && variant.back() == 'b');
+    const std::string base = two ? "tile" : y5c ? "y5" : blk ? variant.substr(0, variant.size() - 1) : variant;
     if (base == "tile" || base == "frag") {
       MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
       rp.colorAttachments[0].texture = target;
@@ -335,11 +336,17 @@ class Gpu {
         [e dispatchThreadgroups:MTLSizeMake((W + 31) / 32, (H + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
       else
         [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+      if (y5c) {  // the composite reads every record the resolve wrote
+        [e memoryBarrierWithScope:MTLBarrierScopeBuffers];
+        [e setComputePipelineState:compose_pso];
+        [e setTexture:target atIndex:0];
+        [e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+      }
       [e endEncoding];
     }
     if (readback_out) {
       id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-      if (base == "y5") [b copyFromBuffer:y5 sourceOffset:0 toBuffer:readback destinationOffset:0 size:size_t(W) * H * 16];
+      if (base == "y5" && !y5c) [b copyFromBuffer:y5 sourceOffset:0 toBuffer:readback destinationOffset:0 size:size_t(W) * H * 16];
       else
         [b copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1)
                   toBuffer:readback destinationOffset:0 destinationBytesPerRow:size_t(W) * 4 destinationBytesPerImage:size_t(W) * H * 4];
@@ -481,10 +488,10 @@ int cmd_check(const Args& a) {
             const bool ok = r.worse == 0 && r.bs_diff == 0;
             bad += !ok;
             // Every final-colour variant runs the same per-pixel arithmetic: their bytes must agree; so must y5 and y5b.
-            const bool y5v = v == "y5" || v == "y5b";
+            // y5c's colour passes through halves: its own group.
+            auto group = [](const std::string& x) { return x == "y5" || x == "y5b" ? 1 : x == "y5c" ? 2 : 0; };
             for (size_t wj = 0; wj < vi; ++wj) {
-              const bool y5w = variants[wj] == "y5" || variants[wj] == "y5b";
-              if (y5v == y5w && first[oi][wj] != h) {
+              if (group(v) == group(variants[wj]) && first[oi][wj] != h) {
                 ++bad;
                 std::printf("{\"frame\": %u, \"scale\": %s, \"variant\": \"%s\", \"identity\": \"differs from %s\"}\n", f, ss.c_str(),
                             v.c_str(), variants[wj].c_str());

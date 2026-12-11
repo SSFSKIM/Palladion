@@ -10,6 +10,8 @@
 #   frag   by a fragment shader over a full-screen triangle to the same attachment;
 #   cs8b   by a compute kernel to an RGBA8 texture (8 x 4 blocks);
 #   y5b    by a compute kernel to production's 16-byte record (H1's port, 8 x 4 blocks),
+#   y5c    y5b then a composite kernel reading the records and writing the final colour (production's two-pass shape
+#          for a 2D-only frame, with the least composite there can be),
 # at wide-tile widths 8 and 64 (output identical at both), beside production's own Metal resolve (pld-tier0-gpu,
 # hybrid64, the same widths); the pipelined rate with the CPU strip build; and the paint-only class (geometry reused,
 # only paints copied) for the tile variant.
@@ -31,7 +33,7 @@ prod_run() {  # workload scales frames
   "$prod" replay "$data/$1.pdl" --backend metal --modes hybrid64 --widths 8,64 --scales "$2" --frames "$3" \
     --slots 3 --sustain 20 --samples 12 | sed "s/^{/{\"ws\": \"h1\", \"variant\": \"production-metal\", \"workload\": \"$1\", \"commit\": \"$commit\", \"uptime_token\": \"$token\", /" | tee -a "$out"
 }
-V=tile,tileb,tile2,frag,cs8b,y5b
+V=tile,tileb,tile2,frag,cs8b,y5b,y5c
 run W-math 1,2 all $V
 prod_run W-math 1,2 all
 run W-illus-flat 1,2 every:2 $V
