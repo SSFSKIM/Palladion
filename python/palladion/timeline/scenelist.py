@@ -2015,23 +2015,34 @@ def _names(obj) -> list[str]:
     return [k.__name__ for k in type(obj).__mro__]
 
 
-def animation_of(item, label=None):
+def own_flags(item) -> tuple[bool, bool]:
+    """An item's own `introducer` and `remover` attributes, False where it has none: the
+    classification the owners' table reads on the default path in AD17's stage A (the one
+    classification, `animation.manim_flags`, reaches it at stage C)."""
+    return bool(getattr(item, "introducer", False)), bool(getattr(item, "remover", False))
+
+
+def animation_of(item, label=None, classify=None):
     """The model animation for the SDK's animation `item` (a stand-in followed, under a
     `ChangeSpeed` wrapper of its own): Manim's class by name where its list effects
     differ from the base's, else Manim's base `Animation` with the item's `introducer` and
-    `remover`."""
+    `remover` as `classify` gives them (`animation.manim_flags` unless given, `own_flags`
+    for the owners' table)."""
     from .animation import played
 
     raw = item
     item = played(item)
-    out = _animation_of(item, _names(item), label)
+    out = _animation_of(item, _names(item), label, classify)
     if raw is not item and "ChangeSpeed" in _names(raw):
         out = ChangeSpeed(out, item=raw, label=label if label is not None else getattr(raw, "key", None))
     return out
 
 
-def _animation_of(item, names, label):
-    flags = {"introducer": bool(getattr(item, "introducer", False)), "remover": bool(getattr(item, "remover", False))}
+def _animation_of(item, names, label, classify=None):
+    from .animation import manim_flags
+
+    introducer, remover = (classify or manim_flags)(item)  # the one classification presence reads too
+    flags = {"introducer": introducer, "remover": remover}
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
@@ -2042,7 +2053,7 @@ def _animation_of(item, names, label):
     if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group, at whose begin Manim raises
         return EmptyGroup(run_time=run_time, **common)
     if "AnimationGroup" in names:
-        members = [animation_of(a) for a in item.animations]
+        members = [animation_of(a, classify=classify) for a in item.animations]
         cls = Succession if "Succession" in names else AnimationGroup
         rate = getattr(item, "rate_func", None)
         return cls(*members, group=getattr(item, "group", None), run_time=run_time,
@@ -2165,12 +2176,13 @@ def _subtree(item) -> list:
     return out
 
 
-def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None):
+def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
     timed (`Par.timed`): its tree is allowed (`_allowed`), so is every node on the path
-    from the root down to it, and no anchor anywhere points into it."""
+    from the root down to it, and no anchor anywhere points into it. `classify` is
+    `animation_of`'s."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2178,7 +2190,7 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         _targets = _anchor_targets(root)
     path = _path and _plain(item)
     if isinstance(item, Sequential):
-        kids = [from_timeline(c, frame, path, _targets) for c in item.items]
+        kids = [from_timeline(c, frame, path, _targets, classify) for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
     if isinstance(item, Parallel):
@@ -2193,10 +2205,11 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame, path, _targets)
+                kid = from_timeline(c, frame, path, _targets, classify)
                 if kid is not None:
                     out.append(kid)
-        kids = [Play(*(animation_of(a) for a in k), item=k[0] if len(k) == 1 else None) if isinstance(k, list) else k
+        kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)
+                if isinstance(k, list) else k
                 for k in out]
         if not kids:
             return None
@@ -2204,5 +2217,5 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
             not any(id(x) in _targets for x in _subtree(item))
         return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if timed else None)
     if isinstance(item, SdkAnimation):
-        return Play(animation_of(item), item=item)
+        return Play(animation_of(item, classify=classify), item=item)
     return None  # a narration plays nothing on the scene's lists
