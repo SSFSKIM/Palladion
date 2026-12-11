@@ -1,12 +1,14 @@
 # Today's 2D path on the GPU layer (spike B): production's resolve and composite with only their binding replaced
 # (port_shaders.py), the fused resolve-to-output, and the frame harness.
 set(_port "${CMAKE_CURRENT_BINARY_DIR}/port")
-set(_ported "${_port}/t0_common.slang" "${_port}/c2d_common.slang" "${_port}/c2d_funcs.slang" "${_port}/composite2d.slang")
+set(_ported "${_port}/t0_common.slang" "${_port}/c2d_common.slang" "${_port}/c2d_funcs.slang" "${_port}/composite2d.slang"
+            "${_port}/convert_nv12.slang" "${_port}/cvt_funcs.slang")
 add_custom_command(OUTPUT ${_ported}
   COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/port_shaders.py" --root "${CMAKE_SOURCE_DIR}" --out "${_port}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/port_shaders.py" "${CMAKE_SOURCE_DIR}/shaders/tier0/tier0_resolve_common.slang"
           "${CMAKE_SOURCE_DIR}/shaders/tier0/half.slang" "${CMAKE_SOURCE_DIR}/shaders/frame/composite_common.slang"
           "${CMAKE_SOURCE_DIR}/shaders/frame/composite_2d.slang" "${CMAKE_SOURCE_DIR}/shaders/tier1/half16.slang"
+          "${CMAKE_SOURCE_DIR}/shaders/media/convert.slang"
   COMMENT "port_shaders: production's 2D shaders on the layer's binding"
   VERBATIM)
 

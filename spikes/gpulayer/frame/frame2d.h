@@ -53,6 +53,12 @@ struct Frame2DOptions {
     Binding binding = Binding::Root;
     Output output = Output::Rgba8;
     bool nv12Table = false;  // fused NV12: texels from the device's measured unorm table, not code / 255.0
+    // A package paint (design 4.12; frame/shaders/paint*.slang): paints whose index % paintEvery == 0 take kind 0x80
+    // (the test paint Grain) in the uploaded paints. Form 1: the package kernel paint_product writes a frame-sized
+    // RGBA16Float product the resolve reads; form 2: the resolve specialised over the paint, its parameters in memory.
+    int paintForm = 0;
+    uint32_t paintEvery = 1;
+    bool noContract = false;  // every kernel's _nc variant: contraction pinned off (pgl_shaderc --no-contract)
 };
 // Empty when the combination runs, else why not (legacy groups exist only for production's modules: the unfused
 // texture-target RGBA8 path; NV12 reads a texture target; BufferReadback is a buffer target).
@@ -152,6 +158,7 @@ public:
     gpu::Texture* texture = nullptr;    // the rgba8unorm target (Target::Texture; NV12's unfused composite)
     gpu::Region* targetBuf = nullptr;   // Target::Buffer: Scratch; Target::BufferReadback: the readback region itself
     gpu::Region* readback = nullptr;    // where the frame is read (RGBA8 rows, or NV12)
+    gpu::Texture* product = nullptr;    // package paint form 1: the paint's product, RGBA16Float
     gpu::Region* upWords = nullptr;     // Upload::Copy
     gpu::Region* upPaints = nullptr;
 
@@ -199,10 +206,14 @@ public:
 
     // Recording, phase by phase over a pack of frames (each one pass per frame). `extra`: uses appended to the
     // first pass this call records (the harness's --serialize token), returned true once used.
+    // `extra` is appended to the uses of the first pass a call records, then cleared (the harness's --serialize token).
+    // record() is every phase in order: uploads, paint products, resolves (or fused), composites, conversions, copies.
+    void record(gpu::CommandList&, std::span<FrameJob* const>, std::vector<gpu::Use>& extra);
     void recordUploads(gpu::CommandList&, std::span<FrameJob* const>);
-    void recordResolves(gpu::CommandList&, std::span<FrameJob* const>, std::span<const gpu::Use> extra, bool& extraUsed);
-    void recordComposites(gpu::CommandList&, std::span<FrameJob* const>, std::span<const gpu::Use> extra, bool& extraUsed);
-    void recordConverts(gpu::CommandList&, std::span<FrameJob* const>, std::span<const gpu::Use> extra, bool& extraUsed);
+    void recordPaints(gpu::CommandList&, std::span<FrameJob* const>, std::vector<gpu::Use>& extra);
+    void recordResolves(gpu::CommandList&, std::span<FrameJob* const>, std::vector<gpu::Use>& extra);
+    void recordComposites(gpu::CommandList&, std::span<FrameJob* const>, std::vector<gpu::Use>& extra);
+    void recordConverts(gpu::CommandList&, std::span<FrameJob* const>, std::vector<gpu::Use>& extra);
     void recordCopies(gpu::CommandList&, std::span<FrameJob* const>);
     // What a frame's list wrote (for the --serialize end pass's declaration).
     void written(const FrameJob&, std::vector<gpu::Use>& out) const;
