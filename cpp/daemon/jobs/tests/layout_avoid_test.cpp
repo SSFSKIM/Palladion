@@ -2591,4 +2591,241 @@ TEST(ViewGroupLayout, WithoutAViewGroupAFramedReadIsOrderedAsTrunkAndEnclosed) {
   EXPECT_EQ(boxes[0]->origin()->y(), candidates[1][1]);
 }
 
+
+// ------------------------------------------------------------------ a layout value that reads a node
+
+// The stage evaluates the layout's lengths and its poses' rates with no scene to read (a bake does
+// not evaluate reads yet, C3 V1 M4). Validation refuses every such read first
+// (SCHEMA_MEMBER_UNIMPLEMENTED), so these are stage-only shapes: on a build that skips validation the
+// stage refuses each by name, the node and the member, with or without a view group (the read is of
+// a tracker strictly below the group, which the camera's rule lets through), where it used to
+// evaluate the read past an empty span and crash. Each remedy, applied as worded (the value written
+// as a number), builds: the stage alone, and the whole build through validation.
+enum class Held {
+  FlexGap,
+  FlexPadding,
+  FlexWidth,
+  FlexHeight,
+  GridColumnGap,
+  GridRowGap,
+  GridWidth,
+  GridHeight,
+  GridPadding,
+  ItemBasis,
+  ItemWidth,
+  ItemHeight,
+  PoseSet,
+  PoseRate,
+};
+
+struct ReadsScene {
+  et::Package p;
+  std::uint32_t g = 0;  // the view group, 0 for none
+  std::uint32_t t = 0;  // the tracker read, its Value 1
+  std::uint32_t box = 0;  // the container
+  std::uint32_t a = 0;  // its first item
+  std::uint32_t span = 0, later = 0;  // the poses' intervals: frames 10 to 30, and 20 to 40
+  ReadsScene(bool group, bool pose) {
+    if (pose) {
+      span = p.frames(20);
+      later = p.frames(20);
+      p.t().root = p.par({p.seq({p.frames(10), span}), p.seq({p.frames(20), later})});
+    } else {
+      p.t().root = p.frames(10);
+    }
+    if (group) {
+      g = p.group();
+      p.pkg->composition->nodes[g]->key = "view";
+      p.pkg->composition->view_group = g;
+      p.base(g, P::Scale, et::constant({2, 2, 1}));
+      sdk_stroke(p, g);
+    }
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    t = p.add(std::move(k), g, "Tracker");
+    p.pkg->composition->nodes[t]->key = "t";
+    p.base(t, P::Value, et::constant({1, 0}));
+  }
+  ev::E value() { return read(p, t, S::ReadChannel::Property, 0, P::Value); }
+  // A length of 2: the tracker's value doubled, or the number itself.
+  S::ValueUnion length(bool reads) { return reads ? et::expr({(value() * 2.0).id}) : et::constant({2}); }
+};
+
+const char* held_name(Held h) {
+  switch (h) {
+    case Held::FlexGap: return "FlexContainer.gap";
+    case Held::FlexPadding: return "FlexContainer.padding";
+    case Held::FlexWidth: return "FlexContainer.width";
+    case Held::FlexHeight: return "FlexContainer.height";
+    case Held::GridColumnGap: return "GridContainer.column_gap";
+    case Held::GridRowGap: return "GridContainer.row_gap";
+    case Held::GridWidth: return "GridContainer.width";
+    case Held::GridHeight: return "GridContainer.height";
+    case Held::GridPadding: return "GridContainer.padding";
+    case Held::ItemBasis: return "LayoutItem.basis";
+    case Held::ItemWidth: return "LayoutItem.width";
+    case Held::ItemHeight: return "LayoutItem.height";
+    case Held::PoseSet: return "FlexContainer.gap";
+    case Held::PoseRate: return "LayoutPose.rate";
+  }
+  return "?";
+}
+
+// The scene with `h` reading the tracker, or (`reads` false) with the remedy applied.
+void hold(ReadsScene& s, Held h, bool reads) {
+  et::Package& p = s.p;
+  const bool grid = h == Held::GridColumnGap || h == Held::GridRowGap || h == Held::GridWidth ||
+                    h == Held::GridHeight || h == Held::GridPadding;
+  s.box = grid ? jt::grid(p, s.g, 2, 1, et::constant({0.5}), et::constant({0.5}))
+               : jt::flex(p, s.g, et::constant({0.5}));
+  p.pkg->composition->nodes[s.box]->key = "box";
+  s.a = square(p, 0.3, {0, 0}, s.box);
+  p.pkg->composition->nodes[s.a]->key = "a";
+  p.pkg->composition->nodes[square(p, 0.3, {0, 0}, s.box)]->key = "b";
+  S::NodeT& box = *p.pkg->composition->nodes[s.box];
+  const auto item = [&]() -> S::LayoutItemT& {
+    auto& li = p.pkg->composition->nodes[s.a]->layout_item;
+    if (!li) li = std::make_unique<S::LayoutItemT>();
+    return *li;
+  };
+  switch (h) {
+    case Held::FlexGap: box.kind.AsFlexContainer()->gap = s.length(reads); break;
+    case Held::FlexPadding: box.kind.AsFlexContainer()->padding = s.length(reads); break;
+    case Held::FlexWidth: box.kind.AsFlexContainer()->width = s.length(reads); break;
+    case Held::FlexHeight: box.kind.AsFlexContainer()->height = s.length(reads); break;
+    case Held::GridColumnGap: box.kind.AsGridContainer()->column_gap = s.length(reads); break;
+    case Held::GridRowGap: box.kind.AsGridContainer()->row_gap = s.length(reads); break;
+    case Held::GridWidth: box.kind.AsGridContainer()->width = s.length(reads); break;
+    case Held::GridHeight: box.kind.AsGridContainer()->height = s.length(reads); break;
+    case Held::GridPadding: box.kind.AsGridContainer()->padding = s.length(reads); break;
+    case Held::ItemBasis: item().basis = s.length(reads); break;
+    case Held::ItemWidth: item().width = s.length(reads); break;
+    case Held::ItemHeight: item().height = s.length(reads); break;
+    case Held::PoseSet:
+    case Held::PoseRate: {
+      // Two poses of the container that set its gap, the second taking over the first's span at
+      // frame 20 from the point its rate has carried the items to: the first's set reads the
+      // tracker, or its rate (progress times the tracker's value) does. The stage evaluates a pose's
+      // rate only at such a take-over; a travel's rate is otherwise the scene evaluator's.
+      for (std::uint32_t k = 0; k < 2; ++k) {
+        auto x = std::make_unique<S::LayoutPoseT>();
+        x->node = s.box;
+        x->interval = k == 0 ? s.span : s.later;
+        x->rate = k == 0 && h == Held::PoseRate ? (reads ? p.b.param(0) * s.value() : p.b.param(0)).id : kLinear;
+        x->provenance = et::at_line(40 + k);
+        auto set = std::make_unique<S::LayoutSetT>();
+        set->node = s.box;
+        S::FlexContainerT f;
+        f.gap = k == 0 && h == Held::PoseSet ? s.length(reads) : et::constant({k == 0 ? 2.0 : 3.0});
+        set->state.Set(std::move(f));
+        set->fields.push_back(palladion::daemon::jobs::layout_poses::field(S::FlexContainer::VT_GAP));
+        x->sets.push_back(std::move(set));
+        p.pkg->composition->layout_poses.push_back(std::move(x));
+      }
+      break;
+    }
+  }
+}
+
+TEST(LayoutReads, AValueThatReadsANodeIsRefusedByName) {
+  for (const Held h : {Held::FlexGap, Held::FlexPadding, Held::FlexWidth, Held::FlexHeight, Held::GridColumnGap,
+                       Held::GridRowGap, Held::GridWidth, Held::GridHeight, Held::GridPadding, Held::ItemBasis,
+                       Held::ItemWidth, Held::ItemHeight, Held::PoseSet, Held::PoseRate})
+    for (const bool group : {false, true}) {
+      const bool pose = h == Held::PoseSet || h == Held::PoseRate;
+      const bool on_item = h == Held::ItemBasis || h == Held::ItemWidth || h == Held::ItemHeight;
+      SCOPED_TRACE(std::string(held_name(h)) + (h == Held::PoseSet ? " set by a pose" : "") +
+                   (group ? ", under a view group" : ", no view group"));
+      ReadsScene s(group, pose);
+      hold(s, h, true);
+      ir::Diagnostics d;
+      EXPECT_FALSE(layout_only(s.p, d));
+      print(d);
+      const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+      ASSERT_EQ(said.size(), 1u) << et::messages(d);
+      // Node indices: the root, the group (when there is one), the tracker, the container, its items.
+      const auto at = [&](const char* name, std::uint32_t n) {
+        return std::string(name) + " (node " + std::to_string(n) + ", scene.py:" + std::to_string(10 + n) + ")";
+      };
+      const std::string tracker = at("Tracker[t]", s.t);
+      const std::string box = at(h >= Held::GridColumnGap && h <= Held::GridPadding ? "Grid[box]" : "Flex[box]", s.box);
+      const std::string fact = " reads the value of " + tracker +
+                               ", and the layout does not evaluate a read of another node yet (C3 V1, M4): ";
+      std::string want;
+      if (h == Held::PoseRate)
+        want = "the layout pose Composition.layout_poses[0] (scene.py:40): its rate" + fact +
+               "write its rate without reading another node";
+      else if (h == Held::PoseSet)
+        want = box + ": its FlexContainer.gap, as the layout pose Composition.layout_poses[0] (scene.py:40) sets it," +
+               fact + "write that pose's FlexContainer.gap without reading another node";
+      else
+        want = (on_item ? at("Path[a]", s.a) : box) + ": its " + held_name(h) + fact + "write its " + held_name(h) +
+               " without reading another node";
+      EXPECT_EQ(said[0], want);
+      // The remedy as worded: the value written as a number, reading no node.
+      ReadsScene r(group, pose);
+      hold(r, h, false);
+      ir::Diagnostics ok;
+      EXPECT_TRUE(layout_only(r.p, ok)) << et::messages(ok);
+      builds(r.p);
+    }
+}
+
+// A re-choice pose's rate is evaluated by avoidance alone, as a travel's progress: one that reads
+// the tracker is refused by name before any choice, with or without a view group; written as
+// progress itself, the remedy as worded, it builds. The scene is LayoutAvoid's blocked way: the
+// label stands at B, and at the re-choice travels to C.
+TEST(LayoutReads, ARechoiceRateThatReadsANodeIsRefusedByName) {
+  for (const bool group : {false, true}) {
+    SCOPED_TRACE(group ? "under a view group" : "no view group");
+    const auto scene = [&](et::Package& p, bool reads, std::uint32_t& t, std::uint32_t& label) {
+      std::uint32_t g = 0;
+      if (group) {
+        g = p.group();
+        p.pkg->composition->nodes[g]->key = "view";
+        p.pkg->composition->view_group = g;
+        sdk_stroke(p, g);
+      }
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      t = p.add(std::move(k), g, "Tracker");
+      p.pkg->composition->nodes[t]->key = "t";
+      p.base(t, P::Value, et::constant({1, 0}));
+      const XY a{-2, 0}, b{2, 0}, c{0, -2};
+      const std::uint32_t o1 = square(p, 0.3, a, g), o2 = square(p, 0.3, {0, 0}, g), o3 = square(p, 0.3, c, g);
+      for (const std::uint32_t o : {o1, o2, o3}) filled(p, o);
+      const std::uint32_t wait = p.frames(60), at60 = p.fixed(0), span = p.frames(30), rest = p.frames(30);
+      p.t().root = p.seq({wait, at60, span, rest});
+      show(p, o1, at60, 0);
+      show(p, o3, at60, 0);
+      label = square(p, 0.2, {0, 0}, g);
+      p.pkg->composition->nodes[label]->key = "label";
+      avoid(p, label, {a, c, b}, {o1, o2, o3});
+      const ev::E progress = p.b.param(0);
+      rechoice(p, label, span, (reads ? progress * read(p, t, S::ReadChannel::Property, 0, P::Value) : progress).id);
+    };
+    et::Package p;
+    std::uint32_t t = 0, label = 0;
+    scene(p, true, t, label);
+    ir::Diagnostics d;
+    EXPECT_FALSE(layout_only(p, d));
+    print(d);
+    const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(said.size(), 1u) << et::messages(d);
+    const auto at = [&](const char* name, std::uint32_t n) {
+      return std::string(name) + " (node " + std::to_string(n) + ", scene.py:" + std::to_string(10 + n) + ")";
+    };
+    EXPECT_EQ(said[0], at("Path[label]", label) +
+                           ": the rate of its re-choice pose Composition.layout_poses[0] (scene.py:40) reads the value "
+                           "of " + at("Tracker[t]", t) +
+                           ", and the layout does not evaluate a read of another node yet (C3 V1, M4): write that "
+                           "pose's rate without reading another node");
+    et::Package r;
+    scene(r, false, t, label);
+    ir::Diagnostics ok;
+    EXPECT_TRUE(layout_only(r, ok)) << et::messages(ok);
+    builds(r);
+  }
+}
+
 }  // namespace
