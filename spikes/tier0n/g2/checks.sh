@@ -19,6 +19,12 @@ run() {  # label, then check's arguments
 }
 for f in F-abut-color F-abut-white F-axis F-coverage; do run "$f" "$D/$f.pdl" --frames all --scales 1,2; done
 for z in V0a V0b V1 V2; do run "Z-$z" "$D/Z-$z.pdl"; done
+# the denormal rules (src/denorm.h): the directed cases and the fuzz arm, generated into the data dir when missing
+G=$(dirname "$0")/tools/gen_denorm.py
+[[ -f "$D/G2-denorm.pdl" ]] || python3 "$G" directed "$D/G2-denorm.pdl" >/dev/null
+[[ -f "$D/G2-denorm-fuzz.pdl" ]] || python3 "$G" fuzz "$D/G2-denorm-fuzz.pdl" 1 24 >/dev/null
+run "G2-denorm (directed)" "$D/G2-denorm.pdl" --frames all --scales 1,2
+run "G2-denorm-fuzz (seed 1)" "$D/G2-denorm-fuzz.pdl" --frames all --scales 1,2
 run "S-60k 1080p then 4K" "$D/S-60k.pdl" --frames all --scales 1,2
 run "W-math every 4th" "$D/W-math.pdl" --frames every:4 --scales 1,2
 run "W-illus-flat every 6th" "$D/W-illus-flat.pdl" --frames every:6 --scales 1,2

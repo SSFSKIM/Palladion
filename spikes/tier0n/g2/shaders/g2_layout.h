@@ -39,6 +39,8 @@
 #define F_BS 1u       // write b_s
 #define F_KEYS 2u     // compute and record the tile keys (reuse on)
 #define F_KEEP 4u     // write the kept-coverage form (R_KC records, R_KCI index; notes/g2.md "Kept coverage")
+#define F_NODENORM 8u // the denormal rules off (src/denorm.h; only to show a test reaches them): the walk's direction
+                      // compares raw coordinates
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
 #define C_BANDI 16    // 4 floats: the frame grown by 1 px
 #define C_BG 20       // 4 floats: the background in [0, 1]

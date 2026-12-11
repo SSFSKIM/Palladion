@@ -1,6 +1,9 @@
 #include "g2.h"
 
+#include "denorm.h"
+
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -137,9 +140,18 @@ struct Gpu::Impl {
       pw.push_back(uint32_t(p.verbs().size()));
       pw.push_back(uint32_t(pt.size() / 2));
       pw.push_back(uint32_t(p.points().size()));
+      // rule 1 (denorm.h): the points as every executor reads them
+      const size_t at = pt.size();
+      pt.resize(at + p.points().size() * 2);
+      for (size_t i = 0; i < p.points().size(); ++i) {
+        const curve::Point q = p.points()[i];
+        pt[at + 2 * i] = fbits(opt.denorm_rules ? flush_denormal(q.x) : q.x);
+        pt[at + 2 * i + 1] = fbits(opt.denorm_rules ? flush_denormal(q.y) : q.y);
+      }
       float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
-      for (const auto& q : p.points()) {
-        lx0 = std::min(lx0, q.x), lx1 = std::max(lx1, q.x), ly0 = std::min(ly0, q.y), ly1 = std::max(ly1, q.y);
+      for (size_t i = at; i < pt.size(); i += 2) {
+        const float x = std::bit_cast<float>(pt[i]), y = std::bit_cast<float>(pt[i + 1]);
+        lx0 = std::min(lx0, x), lx1 = std::max(lx1, x), ly0 = std::min(ly0, y), ly1 = std::max(ly1, y);
       }
       pw.push_back(fbits(lx0));
       pw.push_back(fbits(ly0));
@@ -162,9 +174,6 @@ struct Gpu::Impl {
         if (vs[v] == curve::Verb::Move) cs = pl;
         pl += np;
       }
-      const size_t at = pt.size();
-      pt.resize(at + p.points().size() * 2);
-      if (!p.points().empty()) std::memcpy(pt.data() + at, p.points().data(), p.points().size() * 8);
     }
     paths = put(pw);
     verbs = put(vw);
@@ -259,7 +268,7 @@ struct Gpu::Impl {
       uint32_t* r = rec.data() + size_t(nd) * G2_DRAW_WORDS;
       r[0] = uint32_t(pid);
       const float m[6] = {d.transform.a, d.transform.b, d.transform.c, d.transform.d, d.transform.e, d.transform.f};
-      for (int k = 0; k < 6; ++k) r[1 + k] = fbits(m[k]);
+      for (int k = 0; k < 6; ++k) r[1 + k] = fbits(opt.denorm_rules ? flush_denormal(m[k]) : m[k]);  // rule 1
       float col[4];
       for (int k = 0; k < 4; ++k) col[k] = c[size_t(k)] == 0.f ? 0.f : c[size_t(k)];
       for (int k = 0; k < 4; ++k) r[7 + k] = fbits(col[k]);
@@ -288,7 +297,8 @@ struct Gpu::Impl {
     cw[C_NDL] = uint32_t(dl.draws.size());
     for (uint32_t l = 0; l < 4; ++l) cw[C_GKEY + l] = hash_final(gk[l]);
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
-    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u);
+    cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u) |
+                  (opt.denorm_rules ? 0u : F_NODENORM);
     s.wbank = ref_bank < 2 ? 1u - ref_bank : 0u;
     cw[C_KBANK] = s.wbank | ((ref_uploaded ? 3u : ref_bank) << 1) | (opt.oracle ? 8u : 0u);
     cw[C_FZERO] = fbits(0.f);

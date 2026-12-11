@@ -1,7 +1,7 @@
 // tier0n-g2: G2 on the GPU against its CPU model (byte for byte), judged without bytes, and its timings.
 //
 //   tier0n-g2 check FILE.pdl [--frames LIST|all|every:N] [--scales 1,2] [--repeat N] [--shuffle SEED] [--batch B]
-//                   [--no-bs] [--judge] [--threads T] [--backend vulkan|metal] [--where]
+//                   [--no-bs] [--judge] [--threads T] [--backend vulkan|metal] [--where] [--no-denorm-rules]
 //       Per (frame, scale): the GPU's RGBA8 and b_s (halves) against the model's (model.h, on this host's CPU),
 //       byte for byte. Passes after the first (--repeat, each in a --shuffle'd order, --batch frames a submission)
 //       compare with the first pass's output. --judge adds the judge's distribution against the FXP and production
@@ -101,6 +101,7 @@ struct Args {
   uint32_t keep_mb = 128;
   int ref = 0;                // compose: the frame whose kept coverage the others are composited from
   bool ref_set = false;       // mixed: --ref given
+  bool denorm_rules = true;   // check: --no-denorm-rules turns the two denormal rules off (model and GPU alike)
   int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
   int back = 1;               // ref: the reference is the frame this many list positions back
   bool oracle = false;        // ref: kept tiles are computed anyway and their records compared with the reference's
@@ -205,11 +206,13 @@ int cmd_check(const Args& a) {
   go.lite = a.lite;
   go.keep = a.keep;
   go.keep_mb = a.keep_mb;
+  go.denorm_rules = a.denorm_rules;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
   model.debug_pixel(a.dbg_x, a.dbg_y);
   model.keep(a.keep);
+  model.denorm_rules(a.denorm_rules);
   uint64_t kc_bad = 0, kc_tiles = 0, kc_none = 0;
   // --bg-alt: every other frame of the list on another background (the tile key must see the background change)
   const std::array<float, 4> bg0 = pdl::background(file);
@@ -1117,6 +1120,7 @@ int main(int argc, char** argv) {
       else if (s == "--knob") a.knob = uint32_t(std::stoul(next(), nullptr, 0));
       else if (s == "--fine") a.lite = next() == "lite";
       else if (s == "--keep") a.keep = true;
+      else if (s == "--no-denorm-rules") a.denorm_rules = false;
       else if (s == "--back") a.back = std::stoi(next());
       else if (s == "--oracle") a.oracle = true;
       else if (s == "--compose") {

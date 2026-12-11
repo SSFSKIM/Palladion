@@ -353,6 +353,11 @@ bool outside_view(Curve q, uint npts) {
 }
 
 bool lessp(float2 a, float2 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+// the denormal rule 2 (src/denorm.h): a coordinate below 2^-100 px in magnitude compares as 0
+float2 tiny_to_zero(float2 v) {
+  const float t = asfloat(0x0D800000u);  // 2^-100
+  return float2(abs(v.x) < t ? 0.0f : v.x, abs(v.y) < t ? 0.0f : v.y);
+}
 
 // production's curve walk (curve::flatten's subdivision, then k uniform steps a leaf) as an iterator: next() gives the
 // points the walk emits, in order, so every point reaches the binning through one call site (the binning, inlined
@@ -366,8 +371,13 @@ struct Walk {
   [mutating] void start(Curve cp, uint n) {
     npts = n;
     rev = false;
+    const bool rules = (cU(C_FLAGS) & F_NODENORM) == 0u;
     for (uint i = 0u; i < npts; ++i) {
       float2 f = cp.q[i], r = cp.q[npts - 1u - i];
+      if (rules) {
+        f = tiny_to_zero(f);
+        r = tiny_to_zero(r);
+      }
       if (lessp(r, f)) { rev = true; break; }
       if (lessp(f, r)) break;
     }

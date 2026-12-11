@@ -33,6 +33,7 @@ struct GpuOptions {
   uint32_t keep_mb = 128; // its budget region (two banks: the pinned reference's records, and this frame's)
   bool oracle = false;   // with a pinned reference: tiles it would serve are computed anyway and their records compared
   uint32_t compose = 0;  // the composite-only entry's loader: 0 plain, 1 lanes, 2 threadgroup (the same bytes)
+  bool denorm_rules = true;  // the two denormal rules (denorm.h): part of the function; off only in a test
 };
 
 struct GpuCounts {

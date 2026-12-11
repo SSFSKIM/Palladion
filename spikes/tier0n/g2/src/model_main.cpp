@@ -1,10 +1,10 @@
 // tier0n-g2-model: G2's function on the CPU (model.h), judged without bytes (include/tier0n/judge.h). Figures only.
 //
-//   tier0n-g2-model render FILE.pdl FRAME SCALE OUT [--threads N] [--bs OUT.bs.f32]
+//   tier0n-g2-model render FILE.pdl FRAME SCALE OUT [--threads N] [--bs OUT.bs.f32] [--no-denorm-rules]
 //       One frame: OUT is width * height * 4 bytes of RGBA8 over the background (the FD15 shim's command form:
 //       TIER0N_CANDIDATE='<bin> render {pdl} {frame} {scale} {out}'); the stats line on stdout.
 //   tier0n-g2-model judge FILE.pdl [--frames LIST | --every N] [--scales 1,2] [--oracle fxp,prod] [--threads LIST]
-//                         [--repeat R] [--shuffle SEED] [--bleed]
+//                         [--repeat R] [--shuffle SEED] [--bleed] [--no-denorm-rules]
 //       Per frame and scale: the stats, the frame hash, and per oracle the distribution (colour and b_s, unwritten);
 //       with --bleed the registered F-abut bleed. Every (frame, scale) is rendered once per thread count and
 //       repeat, in a shuffled order with --shuffle; its hashes must all be equal (exit 1 otherwise). A summary per
@@ -334,6 +334,7 @@ int cmd_render(const Opts& o) {
   const float scale = std::stof(o.pos[2]);
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
   g2::Model m(pool);
+  m.denorm_rules(!o.flags.count("--no-denorm-rules"));
   if (o.kv.count("--debug")) {
     auto v = split(o.kv.at("--debug"));
     m.debug_pixel(std::stoi(v.at(0)), std::stoi(v.at(1)));
@@ -385,6 +386,7 @@ int cmd_judge(const Opts& o) {
   uint64_t mismatched = 0, renders = 0;
   for (const Job& j : jobs) {
     g2::Model m(*pools.at(j.threads));
+    m.denorm_rules(!o.flags.count("--no-denorm-rules"));
     g2::Output out;
     g2::Stats st;
     const t0::DisplayList dl = pdl::frame(f, frames[j.fi], scales[j.si]);
@@ -566,7 +568,7 @@ int main(int argc, char** argv) {
   try {
     if (argc < 2) throw std::runtime_error("usage: tier0n-g2-model render|judge|anchor ...");
     const std::string cmd = argv[1];
-    const Opts o = parse(argc, argv, 2, {"--bleed", "--unguarded"});
+    const Opts o = parse(argc, argv, 2, {"--bleed", "--unguarded", "--no-denorm-rules"});
     if (cmd == "render") return cmd_render(o);
     if (cmd == "reuse") return cmd_reuse(o);
     if (cmd == "kept") return cmd_kept(o);
