@@ -36,6 +36,13 @@ uint32_t fbits(float v) {
   return u;
 }
 
+// splitmix64's finaliser (the host-only geometry key)
+uint64_t mix64(uint64_t z) {
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+  return z ^ (z >> 31);
+}
+
 // g2_common.slang's mixer
 uint32_t hash_lane(uint32_t lane, uint32_t x) { return (0x9E3779B9u * (lane + 1u)) ^ (x * 0x85EBCA6Bu); }
 uint32_t hash_step(uint32_t h, uint32_t w) {
@@ -257,24 +264,28 @@ struct Gpu::Impl {
     rec.clear();
     uint32_t nd = 0;
     std::vector<uint32_t> vis_dl, dl_vis(dl.draws.size(), 0xFFFFFFFFu);
-    // the geometry key (the composite-only entry's guard): the grid, the draw count, and per draw in order its shows
-    // bit, path, transform and rule (paint is not in it)
-    uint32_t gk[4];
-    for (uint32_t l = 0; l < 4; ++l)
-      gk[l] = hash_step(hash_step(hash_lane(l, 0xFFFFFFFDu), uint32_t(G2_GRID_BITS)), uint32_t(dl.draws.size()));
+    // the geometry key (the composite-only entry's guard; computed only with keep, since nothing else reads it): the
+    // grid, the draw count, and per draw at its position its shows bit, path, transform and rule (paint is not in
+    // it). Two 64-bit sums of per-draw mixes tagged with the position: independent across draws, so the host pays
+    // a few ns a draw (a serial chain of 4 x 9 murmur steps a draw cost 1.7 ms at 60,000 draws)
+    uint64_t ga = 0, gb = 0;
     for (size_t di = 0; di < dl.draws.size(); ++di) {
       const t0::Draw& d = dl.draws[di];
       const auto& c = d.color;
       const bool shows = !(c[3] == 0.f || d.path->empty());
-      {
-        const ptrdiff_t pi = d.path - base;
-        const float m[6] = {d.transform.a, d.transform.b, d.transform.c, d.transform.d, d.transform.e, d.transform.f};
-        for (uint32_t l = 0; l < 4; ++l) {
-          uint32_t h = hash_step(gk[l], shows ? 1u : 0u);
-          h = hash_step(h, uint32_t(pi));
-          for (float v : m) h = hash_step(h, fbits(v));
-          gk[l] = hash_step(h, d.rule == t0::FillRule::EvenOdd ? 1u : 0u);
-        }
+      if (opt.keep) {
+        const uint64_t w0 = uint64_t(uint32_t(d.path - base)) | (shows ? 1ull << 32 : 0) |
+                            (d.rule == t0::FillRule::EvenOdd ? 1ull << 33 : 0);
+        const uint64_t w1 = uint64_t(fbits(d.transform.a)) | uint64_t(fbits(d.transform.b)) << 32;
+        const uint64_t w2 = uint64_t(fbits(d.transform.c)) | uint64_t(fbits(d.transform.d)) << 32;
+        const uint64_t w3 = uint64_t(fbits(d.transform.e)) | uint64_t(fbits(d.transform.f)) << 32;
+        const uint64_t p = uint64_t(di) + 1;
+        uint64_t x = mix64(w0 ^ (p * 0x9E3779B97F4A7C15ull));
+        x = mix64(mix64(mix64(x ^ w1) ^ w2) ^ w3);
+        uint64_t y = mix64(w0 ^ (p * 0xD6E8FEB86659FD93ull) ^ 0xA0761D6478BD642Full);
+        y = mix64(mix64(mix64(y ^ w3) ^ w1) ^ w2);
+        ga += x;
+        gb += y;
       }
       if (!shows) continue;
       vis_dl.push_back(uint32_t(di));
@@ -312,7 +323,14 @@ struct Gpu::Impl {
     cw[C_TY] = uint32_t(TY);
     cw[C_ND] = nd;
     cw[C_NDL] = uint32_t(dl.draws.size());
-    for (uint32_t l = 0; l < 4; ++l) cw[C_GKEY + l] = hash_final(gk[l]);
+    if (opt.keep) {
+      const uint64_t seed = (uint64_t(G2_GRID_BITS) << 48) ^ uint64_t(dl.draws.size());
+      const uint64_t ka = mix64(ga ^ mix64(seed ^ 0x8BB84B93962EACC9ull)), kb = mix64(gb ^ mix64(seed));
+      cw[C_GKEY] = uint32_t(ka);
+      cw[C_GKEY + 1] = uint32_t(ka >> 32);
+      cw[C_GKEY + 2] = uint32_t(kb);
+      cw[C_GKEY + 3] = uint32_t(kb >> 32);
+    }
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u) |
                   (opt.denorm_rules ? 0u : F_NODENORM) | (opt.tile_list ? F_TLIST : 0u);
