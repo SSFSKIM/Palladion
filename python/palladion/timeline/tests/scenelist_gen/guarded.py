@@ -15,8 +15,11 @@ not, a reversed `Write` (kept on the scene or not), a `TransformMatchingShapes` 
 earlier steps may have aligned, and beside an alignment in its play a replacement (a
 write) or a fade of a member (a split), a reversed `Write` of an object holding it, a
 second alignment that meets either side, a `Succession` that begins it late, or an
-`Indicate`, `FadeIn` or `FadeOut` of either side's family; then a replacement in the
-partner's family; and a write or a split in a later play. Manim's copies are
+`Indicate`, `FadeIn` or `FadeOut` of either side's family, some of them as a Parallel
+whose leaves end apart (one Manim play, each leaf cleaned up at its end in the order
+given; overlapping plays in the model, a shorter leaf cleaned up at its own end; given in
+the order both clean up in); then a replacement in the partner's family; and a write or a
+split in a later play. Manim's copies are
 recorded wherever they land (`"copies": "all"`, named "?"). `test_owners.py` holds one
 property over all of them: with the guards on, the model stops, or its lists after every
 play are Manim's, where a member list's faded copies are left out until a play edits
@@ -137,6 +140,34 @@ def reproductions() -> list[dict]:
         case("read2_unwrite_raise", {"x": "Square", "a": "Circle", "b": "Dot", "t": "Triangle"}, [["g", ["a", "b"]]],
              [["add", ["g", "x"]], ["play", [fade("FadeOut", "x", "a1"), rt("x", "t", "a2"),
                                              {"a": "Unwrite", "m": "g", "label": "a3"}]]]),
+        # the third read's: a Parallel whose leaves end apart is one Manim play (each cleaned up at
+        # the play's end, in the order given) and overlapping plays in the model (a shorter leaf
+        # cleaned up at its own end); the order given here is one both clean up in
+        case("read3_par_unwrite_aligner",
+             {"a1": "Square", "a2": "Circle", "b1": "Dot", "z": "Star", "p": "Square", "q": "Circle", "r": "Dot"},
+             [["A", ["a1", "a2"]], ["B", ["b1"]], ["h", ["A", "B"]], ["g", ["h", "z"]], ["C1", ["p", "q"]],
+              ["C2", ["r"]], ["c", ["C1", "C2"]]],
+             [["add", ["g", "c"]],
+              ["play", [dict(rw, run_time=2), {"a": "TransformFromCopy", "m": "c", "t": "h", "label": "a1"}]],
+              ["play", [fade("FadeOut", "b1", "a2")]], ["play", [fade("FadeOut", "g", "a3")]]]),
+        *(case(f"read3_par_{name}_restore",
+               {"a": "Square", "b": "Circle", "z": "Dot", "T0": "Star", "T1": "Square", "t": "Triangle"},
+               [["h", ["a", "b"]], ["g", ["h", "z"]], ["T", ["T0", "T1"]]],
+               [["add", ["g"]], ["play", [rt("a", "b", "a1"), {"a": kind, "m": "h", "t": "T", "label": "a2",
+                                                               "run_time": 2}]],
+                ["play", [fade("FadeIn", "h", "a3")]], ["play", [rt("b", "t", "a4")]],
+                ["play", [fade("FadeOut", "h", "a5")]]])
+          for name, kind in (("fade", "FadeTransform"), ("pieces", "FadeTransformPieces"))),
+        # a Succession member that begins after the shorter leaf's clean-up in the model
+        case("read3_par_late_succession",
+             {"a": "Square", "b": "Circle", "z": "Dot", "T0": "Star", "T1": "Square", "t": "Triangle"},
+             [["h", ["a", "b"]], ["g", ["h", "z"]], ["T", ["T0", "T1"]]],
+             [["add", ["g"]],
+              ["play", [rt("a", "b", "a1"), {"a": "Succession", "label": "s", "anims": [
+                  {"a": "Wait", "label": "w", "run_time": 1.5},
+                  {"a": "FadeTransform", "m": "h", "t": "T", "label": "a2", "run_time": 0.5}]}]],
+              ["play", [fade("FadeIn", "h", "a3")]], ["play", [rt("b", "t", "a4")]],
+              ["play", [fade("FadeOut", "h", "a5")]]]),
         case("read2_fade_restore",
              {"a": "Square", "b": "Circle", "z": "Dot", "T0": "Star", "T1": "Square", "t": "Triangle"},
              [["h", ["a", "b"]], ["g", ["h", "z"]], ["T", ["T0", "T1"]]],
@@ -219,10 +250,55 @@ def generated(rng: random.Random, n: int) -> dict:
     def holding(x):
         return [y for y in on if x in family(y)]
 
+    def ended_apart(play):
+        """The play as a Parallel whose leaves end apart: one Manim play, whose leaves Manim
+        cleans up at its end in the order given, and overlapping plays in the model, which
+        cleans a shorter one up at its own end; given in the order both clean up in (a
+        reversed Write that stays, which cleans up nothing, first)."""
+        out = []
+        for a in play:
+            a = dict(a)
+            if a["a"] == "Succession":  # its last member begins late: after a shorter leaf's end in the model
+                a["anims"] = [dict(a["anims"][0], run_time=1.5), dict(a["anims"][1], run_time=0.5)]
+            else:
+                a["run_time"] = rng.choice([0.5, 1.0, 2.0])
+            out.append(a)
+        length = lambda a: a.get("run_time", 2.0)  # noqa: E731 (a Succession's: 1.5 + 0.5)
+        if len({length(a) for a in out}) == 1:
+            x = next(a for a in out if a["a"] != "Succession")
+            x["run_time"] = 0.5 if length(x) != 0.5 else 1.0
+        first = [a for a in out if a["a"] == "Write"]
+        return first + sorted((a for a in out if a["a"] != "Write"), key=length)
+
     for _ in range(rng.randint(1, 3)):
         r = rng.random()
         x = rng.choice(on)
-        if r < 0.6:  # an alignment
+        groups_on = [y for y in on if len(kids[y]) >= 2]
+        if r < 0.15 and groups_on:  # a Parallel whose leaves end apart, in one of the third read's shapes
+            h = rng.choice(groups_on)
+            shape = rng.choice(["unwrite", "restore", "late"])
+            if shape == "unwrite":  # the reversal begins first; the alignment sees the reversed lists
+                play = [{"a": "Write", "m": rng.choice(holding(h)), "reverse": True, "remover": False,
+                         "label": next(labels), "run_time": 2.0},
+                        dict(aligner(h, node(rng.randint(1, 3), prefix="y"),
+                                     rng.choice(["Transform", "TransformFromCopy", "ReplacementTransform"])),
+                             run_time=1.0)]
+            else:  # a shorter replacement inside it cleaned up first, then the source restored
+                a_, b_ = rng.sample(kids[h], 2)
+                fade_kind = rng.choice(["FadeTransform", "FadeTransformPieces"])
+                ft = {"a": fade_kind, "m": h, "t": node(rng.randint(0, 2), prefix="y"), "label": next(labels)}
+                late = {"a": "Succession", "label": next(labels),
+                        "anims": [{"a": "Wait", "label": next(labels), "run_time": 1.5}, dict(ft, run_time=0.5)]}
+                play = [dict(rt(a_, b_, next(labels)), run_time=1.0),
+                        late if shape == "late" else dict(ft, run_time=2.0)]
+                steps.append(["play", play])
+                play = [fade("FadeIn", h, next(labels))]
+            steps.append(["play", play])
+            inner = [y for y in family(h) if y != h]
+            if inner and rng.random() < 0.8:  # a later write into its family
+                steps.append(["play", [rng.choice([rt(rng.choice(inner), leaf("t"), next(labels)),
+                                                   fade("FadeOut", rng.choice(inner), next(labels))])]])
+        elif r < 0.6:  # an alignment
             held = x
             r2 = rng.random()  # what goes beside it (below)
             others = [y for y in dict.fromkeys(on) if y != held and y not in family(held) and held not in family(y)]
@@ -253,6 +329,8 @@ def generated(rng: random.Random, n: int) -> dict:
                 near = [y for y in family(held) + (family(other) if other in on else [])]
                 play.append(rng.choice([quiet(rng.choice(near)), fade("FadeOut", rng.choice(near), next(labels))]))
             rng.shuffle(play)
+            if len(play) > 1 and rng.random() < 0.35:
+                play = ended_apart(play)
             steps.append(["play", play])
             inner = [y for y in family(other) if y != other]
             if len(play) > 1 and inner and rng.random() < 0.7:  # a later write into the partner's family

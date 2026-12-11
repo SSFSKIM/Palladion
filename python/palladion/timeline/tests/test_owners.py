@@ -2562,6 +2562,21 @@ def _sdk_length(a) -> float:
     return float(a.get("run_time", end))
 
 
+def _ends_as_given(case) -> bool:
+    """Every play whose leaves end apart lists them in the order both Manim (at the play's
+    end, in the order given) and the model (each at its own end) clean them up: by length,
+    after a reversed `Write` that stays (which cleans up nothing); and Manim raises nowhere."""
+    def ordered(arg) -> bool:
+        rest = [a for a in arg if not (a["a"] == "Write" and a.get("reverse") and a.get("remover") is False)]
+        return [_sdk_length(a) for a in rest] == sorted(_sdk_length(a) for a in rest)
+
+    return all(ordered(arg) for s, arg in case["steps"] if s == "play") and not any("raises" in a for a in case["after"])
+
+
+def _ended_apart(case) -> bool:
+    return any(len({_sdk_length(a) for a in arg}) > 1 for s, arg in case["steps"] if s == "play")
+
+
 def _plays_as_in_manim(case) -> bool:
     """Every play's animations end together, so the timeline's plays are Manim's (a
     Parallel's leaves that end apart are cleaned up apart here: a named difference)."""
@@ -2719,7 +2734,11 @@ def _compiled_states(case, tmp_path, fps: int = 30):
 
     root = SL.from_timeline(s.timeline, s.core.frame)
     steps = root.children if isinstance(root, SL.Seq) else [root]
-    assert all(isinstance(p, SL.Play) for p in steps), case["name"]
+    assert all(isinstance(p, (SL.Play, SL.Par)) for p in steps), case["name"]
+
+    def plays(node):  # a Parallel whose leaves end apart: the model's overlapping plays
+        return [node] if isinstance(node, SL.Play) else [p for c in node.children for p in plays(c)]
+
     recorded = [n for n, _, _ in case.get("parents", ())] + [g for g, _ in case["groups"]]
     spec: dict = {}
 
@@ -2731,7 +2750,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
     for st, arg in case["steps"]:
         for a in arg if st == "play" else ():
             walk(a)
-    for play in steps:
+    for play in (p for step in steps for p in plays(step)):
         for anim in SL._all_animations(play.animations):
             if anim.item is None:  # TransformMatchingShapes' members, whose groups no case records
                 continue
@@ -2748,7 +2767,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
     manim = s._manim
     sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=O._members_now)
     for play, want in zip(steps, case["after"], strict=True):
-        [got] = SL.run(sl, play, fps=float(s.frame_rate), guard=True)
+        got = SL.run(sl, play, fps=float(s.frame_rate), guard=True)[-1]  # a Parallel's: after its last
         n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
         yield {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
                "members": {g: n(got.members(objs[g])) for g in recorded if g in want.get("members", {})}}
@@ -2911,7 +2930,22 @@ def _strip(members: list) -> list:
     return [x for x in members if x != "?"]
 
 
-def _stops_or_matches(case, states, refused: bool = False) -> str:
+def _copy_edited(case) -> bool:
+    """Whether Manim, in some play of `case`, edits a member list that holds a copy (or
+    held one at the play's start) or puts a copy on a scene list (`_stops_or_matches`)."""
+    before = {n: list(m) for n, _, m in case.get("parents", ())} | {n: list(m) for n, m in case["groups"]}
+    for want in case["after"]:
+        if "raises" in want:
+            return False
+        if "?" in want["mobjects"] + want["foreground"] or any(
+                g in before and ("?" in m or "?" in before[g]) and _strip(m) != _strip(before[g])
+                for g, m in want["members"].items()):
+            return True
+        before.update(want["members"])
+    return False
+
+
+def _stops_or_matches(case, states, refused: bool = False, lists: bool = True) -> str:
     """The guards' property on one case (`guarded.json`): with the guards on, at every play
     the model has stopped (`Unported`), or its lists and members are the record's, a member
     list's faded copies (Manim's "?") left out; and a play in which Manim edits a member
@@ -2919,7 +2953,10 @@ def _stops_or_matches(case, states, refused: bool = False) -> str:
     list, is one the model stopped at or before. Where Manim raises, the model raises or
     stops. Returns "matched", "stopped" or "raised"; with `refused`, "refused" where the
     model refuses (`Unmodelled`) at a step it does not port without what the compile does
-    not know (a `TransformMatchingShapes`' keys)."""
+    not know (a `TransformMatchingShapes`' keys). Without `lists`, only that the model stops
+    at or before every play in which Manim edits a member list holding a copy or puts one
+    on a scene list (a Parallel whose leaves end apart: its lists are the model's
+    overlapping plays', each set up and cleaned up apart, which Manim's one play is not)."""
     authored = {n: list(m) for n, _, m in case.get("parents", ())} | {n: list(m) for n, m in case["groups"]}
     before = dict(authored)
     states = iter(states)
@@ -2935,6 +2972,10 @@ def _stops_or_matches(case, states, refused: bool = False) -> str:
         except SL.ManimRaises:
             assert "raises" in want, (case["name"], i)
             return "raised"
+        except SL.OrderRefused:  # the model's refusal of an order it cannot establish
+            if not refused:
+                raise
+            return "refused"
         assert "raises" not in want, (case["name"], i, "Manim raised here and the model did not")
         edited = [g for g, m in want["members"].items()
                   if g in before and ("?" in m or "?" in before[g]) and _strip(m) != _strip(before[g])]
@@ -2942,7 +2983,7 @@ def _stops_or_matches(case, states, refused: bool = False) -> str:
         assert not edited and not on_lists, (case["name"], i, "Manim edited a list holding a copy "
                                              "and the model did not stop", edited, want)
         stripped = {**want, "members": {g: _strip(m) for g, m in want["members"].items()}}
-        assert got == stripped, (case["name"], i, got, stripped)
+        assert got == stripped or not lists, (case["name"], i, got, stripped)
         before.update(want["members"])
     return "matched"
 
@@ -2997,14 +3038,21 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
     from palladion.timeline.tests.test_scenelist import Replay
 
     outcomes: dict = {}
-    compiled = 0
+    compiled = apart = 0
+    par: dict = {}
     for case in GUARDED["cases"]:
         got = _stops_or_matches(case, Replay(case).states(guard=True))
         outcomes.setdefault(got, []).append(case["name"])
-        if _writable(case) and _plays_as_in_manim(case):
-            out = _stops_or_matches(case, _compiled_states(case, tmp_path, fps=60), refused=True)
+        if _writable(case) and (_plays_as_in_manim(case) or _ends_as_given(case)):
+            # a Parallel whose leaves end apart: the model's overlapping plays, its copies checked after the last
+            out = _stops_or_matches(case, _compiled_states(case, tmp_path, fps=60), refused=True,
+                                    lists=not _ended_apart(case))
             matching = any(a["a"] == "TransformMatchingShapes" for s, arg in case["steps"] if s == "play" for a in arg)
-            assert out == got or (out == "refused" and matching and got != "raised"), (case["name"], out, got)
+            if _ended_apart(case):
+                apart += _copy_edited(case)
+                par[case["name"]] = out
+            else:
+                assert out == got or (out == "refused" and matching and got != "raised"), (case["name"], out, got)
             compiled += 1
     # the population holds the shapes the record's cut turns on: a kind that never changes a member list
     # beside an alignment in its play, meeting its families, and a later write into the partner's family
@@ -3018,6 +3066,10 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
             "read2_matching_after_push", "read2_matching_after_push_alone", "read2_pieces_restore",
             "read2_fade_restore"} <= stopped, outcomes
     assert "read2_unwrite_raise" in outcomes.get("raised", ()), outcomes  # a replace that finds nothing raises
+    # the third read's: an alignment in one of a Parallel's overlapping plays records at family level
+    assert all(par[f"read3_par_{n}"] == "stopped" for n in ("unwrite_aligner", "fade_restore", "pieces_restore",
+                                                            "late_succession")), par
+    assert apart >= 90, apart  # Parallels whose leaves end apart, where Manim then edits a copy's list
     assert {"read_one_by_one_pointed", "read_one_by_one_bare"} <= set(outcomes.get("matched", ())), outcomes
     assert "align_again" in stopped, outcomes
     counts = {k: len(v) for k, v in outcomes.items()}
@@ -3092,8 +3144,17 @@ def test_a_reversed_write_stops_the_model_where_a_replace_or_a_split_comes_betwe
     assert e.guard == "unwrite" and e.item is ns["i_a2"], str(e)
     assert str(e).startswith(
         f"The Unwrite at {at(ns['i_a2'])} plays {made(ns['g'])}, and Manim reverses the member lists of its family "
-        f"from its begin to its finish; between the two the ReplacementTransform at {at(ns['i_a1'])} replaces "
-        f"{made(ns['p'])} with {made(ns['t'])}, which the model of Manim's scene lists does not port. "), str(e)
+        f"from its begin to its finish; between the two the ReplacementTransform at {at(ns['i_a1'])} writes "
+        f"{made(ns['t'])} in place of {made(ns['p'])} in the members of {made(ns['left'])}, which the model of "
+        "Manim's scene lists does not port. "), str(e)
+    # the replace takes its target out of a list it visits before it finds the source: the stop is there
+    p, t, w, c = Dot(), Triangle(), Square(), Circle()
+    left, right = VGroup(t, w), VGroup(p, c)
+    g = VGroup(left, right)
+    rt = ReplacementTransform(p, t)
+    e = _guarded(scene(g, timeline=Parallel(rt, Unwrite(g, run_time=1))))
+    assert e.guard == "unwrite" and f"between the two the ReplacementTransform at {at(rt)} takes {made(t)} out of " \
+        f"the members of {made(left)}, which the model" in str(e), str(e)
     split = _record("stop_unwrite_beside_split")  # no replacement: the compile's model, run on its own
     assert split["after"][0]["mobjects"][:2] == ["c", "w"]  # Manim leaves the pieces reversed
     with pytest.raises(AssertionError):
@@ -3148,7 +3209,7 @@ def test_a_padded_member_list_stops_the_model_only_where_a_play_writes_into_it_o
         assert str(e).startswith(f"The ReplacementTransform at {at(rt)} plays from {made(h['h'])} to {made(h['c'])}, "
                                  "and Manim's alignment in that play can change the members of "
                                  f"{made(h['h'])}'s family, which the model of Manim's scene lists does not port; the "
-                                 f"{type(last).__name__} at {at(last)}, in a later play, {how} {made(h['h'])}"), str(e)
+                                 f"{type(last).__name__} at {at(last)}, in another play, {how} {made(h['h'])}"), str(e)
     split = _record("stop_pad_split")
     assert "?" in split["after"][2]["mobjects"]  # Manim's list holds the copy the split put there
     with pytest.raises(AssertionError):
@@ -3221,18 +3282,19 @@ def test_a_step_the_model_does_not_port_stops_it_with_the_facts(name):
         g = made(handles["g"])
         assert f" to {g}, and Manim's alignment in that play can change the members of {g}'s family, which the " \
             "model of Manim's scene lists does not port; the ReplacementTransform at " in msg and \
-            f", in a later play, writes into the members of {g}. So the model stops" in msg, msg
+            f", in another play, writes into the members of {g}. So the model stops" in msg, msg
     if name == "padding_matched":  # in the same play: no order word
         p = made(handles["p"])
         assert msg.startswith(f"The ReplacementTransform at {at(item)} plays from {p} to ") and \
             f", and Manim's alignment in that play can change the members of {p}'s family, which the model of " \
             "Manim's scene lists does not port; the TransformMatchingShapes at " in msg and \
-            f" sorts the parts of {p}'s family into groups. So the model stops" in msg and "later" not in msg, msg
+            f" sorts the parts of {p}'s family into groups. So the model stops" in msg and "another play" not in msg, msg
     if name == "unwrite":
         assert msg.startswith(f"The Unwrite at {at(item)} plays {made(handles['g'])}, and Manim reverses the member "
                               "lists of its family from its begin to its finish; between the two the "
                               f"ReplacementTransform at ") and \
-            f" replaces {made(handles['p'])} with {made(handles['t'])}, which the model" in msg, msg
+            f" writes {made(handles['t'])} in place of {made(handles['p'])} in the members of " \
+            f"{made(handles['left'])}, which the model" in msg, msg
     if name == "self_containing":  # Manim's family walk recurses without end (row 7 of the table)
         g, t, p = (made(handles[k]) for k in ("g", "t", "p"))
         assert msg.startswith(f"The ReplacementTransform at {at(item)} writes {t} in place of {p} in the members of "
