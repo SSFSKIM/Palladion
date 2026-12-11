@@ -173,7 +173,6 @@ private:
     uint64_t upWordsCap_ = 0, upPaintsCap_ = 0;
     uint32_t width_, height_, pitch_;
     Output output_;
-    Target target_;
 };
 
 // One frame's packed work (Frame2D::pack), recorded later phase by phase.

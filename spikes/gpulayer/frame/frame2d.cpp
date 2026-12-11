@@ -265,7 +265,7 @@ uint64_t readbackBytesOf(uint32_t W, uint32_t H, const Frame2DOptions& o) {
 
 Slot::Slot(gpu::Device& d, uint32_t W, uint32_t H, const Frame2DOptions& o)
     : dev_(d), fs_(d, scratchBytesOf(W, H, o), readbackBytesOf(W, H, o)), width_(W), height_(H), pitch_(pitchOf(W, o)),
-      output_(o.output), target_(o.target) {
+      output_(o.output) {
     if (needY5(o)) y5 = fs_.scratch(uint64_t(W) * H * 16, "frame.y5");
     if (needTexture(o)) {
         gpu::TextureDesc td;
