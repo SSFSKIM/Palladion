@@ -14,7 +14,9 @@ A case holds:
 
 - `steps`: the program; `add`: the names put on the scene before the first play;
 - `plays`: a list of plays, each a list of names of animations played together in that
-  order (the order is part of the case: the animations of one frame run in it);
+  order (the order is part of the case: the animations of one frame run in it), or
+  `{"steps": [...], "play": [...]}`, whose steps continue the program just before that play
+  (an animation built from the state the plays before it left, as a script builds it);
 - `watch`: the names recorded, `members`: how many family members with points each has at
   the first read (`family_members_with_points()`, in order);
 - per play, `frames` (the frames `Scene.play_internal` steps), `run_time`, and per watched
@@ -114,6 +116,15 @@ class Reads:
         i = 0 if name is None else self.watch.index(name)
         return np.array([s[i] for s in self.plays[p]["opacity"]])
 
+    def members(self, p=0, name=None):
+        i = 0 if name is None else self.watch.index(name)
+        return [c[i] for c in self.plays[p]["counts"]]
+
+    def box(self, p=0, name=None, k=-1):
+        """The bounding box (x0, y0, x1, y1) of a watched object's points at read k."""
+        r = self._of(p, name)[k]
+        return np.array([r[:, 0].min(), r[:, 1].min(), r[:, 0].max(), r[:, 1].max()])
+
     def calls(self, p=0):
         return np.array(self.plays[p]["calls"])
 
@@ -134,7 +145,8 @@ def _settle(media: str) -> None:
     config.pixel_width, config.pixel_height, config.frame_rate = 64, 36, FPS
 
 
-def record(name: str, line: str, steps: list, plays: list, watch: list, expect, add=(), extra=None) -> dict:
+def record(name: str, line: str, steps: list, plays: list, watch: list, expect, add=(), extra=None,
+           fps: int = FPS) -> dict:
     """Plays one case through a real Scene (the module's docstring) and returns its golden."""
     _LIVE.clear()
     CALLS["n"] = 0
@@ -142,13 +154,17 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
 
     class Loop(manim.Scene):
         def construct(self):
-            objs = run_program(steps, Namespace(**(extra or {})), manim.ManimColor, lambda step, v: None)
+            ns = Namespace(**(extra or {}))
+            objs = run_program(steps, ns, manim.ManimColor, lambda step, v: None)
             self.add(*[objs[n] for n in add])
             watched = [resolve(objs, n) for n in watch]
             self._watched = watched
             self._units = None
             result["plays"] = []
-            for names in plays:
+            for spec in plays:
+                names = spec["play"] if isinstance(spec, dict) else spec
+                if isinstance(spec, dict) and spec.get("steps"):
+                    run_program(spec["steps"], ns, manim.ManimColor, lambda step, v: None, objs)
                 self._cur = {"points": [], "style": [], "present": [], "calls": [], "leaves": None}
                 CALLS["n"] = 0
                 self.play(*[objs[n] for n in names])
@@ -189,10 +205,12 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
                                       if ms else np.zeros((1, 3)))
             cur["opacity"].append([float(style_of(members_of(m)[0])[3]) if members_of(m) else 0.0
                                    for m in self._watched])
+            cur.setdefault("counts", []).append([len(members_of(m)) for m in self._watched])
             cur["present_first"].append([any(id(u) in family for u in members_of(m)) for m in self._watched])
 
     with tempfile.TemporaryDirectory() as media:
         _settle(media)
+        config.frame_rate = fps
         Loop().render()
 
     reads = Reads(result["plays"], list(watch))
@@ -201,17 +219,25 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
         sys.exit(f"{name}: the release disagrees with the case's predicate ({ok})")
 
     def stored(per_frame: list):
-        n_units = len(per_frame[0])
+        """Per member, one array over the reads where the members and their shapes hold still;
+        else, where a read's family differs from another's, per read a list of its members."""
+        if len({len(f) for f in per_frame}) != 1:
+            return {"per_read": [[f64(p) for p in f] for f in per_frame]}
         out = []
-        for u in range(n_units):
+        for u in range(len(per_frame[0])):
             frames = [f[u] for f in per_frame]
             out.append(f64(np.array(frames)) if len({p.shape for p in frames}) == 1 else [f64(p) for p in frames])
         return out
 
+    def styled(per_frame: list):
+        if len({len(f) for f in per_frame}) != 1:
+            return {"per_read": [f64(np.array(f).reshape(-1, 9)) for f in per_frame]}
+        return f64(np.array(per_frame))
+
     return {"name": name, "line": line, "steps": steps, "add": list(add), "plays": plays, "watch": list(watch),
-            "fps": FPS, "members": result["members"],
+            "fps": fps, "members": result["members"],
             "runs": [{"frames": p["frames"], "run_time": p["run_time"], "points": stored(p["points"]),
-                      "style": f64(np.array(p["style"])), "present": p["present"], "calls": p["calls"],
+                      "style": styled(p["style"]), "present": p["present"], "calls": p["calls"],
                       "live": p["live"]} for p in result["plays"]]}
 
 
