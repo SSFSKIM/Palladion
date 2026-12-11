@@ -25,7 +25,7 @@ import pytest
 import palladion.timeline as TL
 from palladion import (Circle, Dot, FadeIn, FadeOut, Indicate, Square, Star, TransformFromCopy,
                        TransformMatchingShapes, Triangle, VGroup)
-from palladion.timeline import AnimationGroup, Sequential
+from palladion.timeline import AnimationGroup, Sequential, Succession
 
 # A replacement whose source is off screen at its start: the drawn node takes the source's
 # slot and the source, coming on at the end, takes the drawn node's, so neither has a rank
@@ -164,6 +164,39 @@ def test_matched_pieces_come_on_above_what_a_fade_in_brought_on(pld_ir, tmp_path
 
 
 # -- a fade of several subjects: Manim's `Group(*mobjects)`, new to the scene, added at the top
+#
+# Manim's play adds the groups of the animations that bring nothing on first, then the
+# introducers': a fade of several beside an introducer that starts with it is drawn below
+# what the introducer brings on (AD17). The SDK matches that today, and these hold it.
+
+def fade_beside_a_fade_in(timeline) -> TL.Scene:
+    h = keyed(a=Square, b=Triangle, c=Dot)
+    s = scene_of(h["a"], h["b"])
+    s.timeline = timeline(FadeIn(h["c"]), FadeOut(h["a"], h["b"]))
+    return s
+
+
+def test_a_fade_out_of_several_beside_a_fade_in_paints_below_it(pld_ir, tmp_path) -> None:
+    s = fade_beside_a_fade_in(lambda i, o: Sequential(TL.Parallel(i, o)))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "b"]), (2, 28, ["a", "b", "c"]), (29, 30, ["c"])])
+
+
+def test_a_fade_out_of_several_written_before_a_fade_in_paints_below_it(pld_ir, tmp_path) -> None:
+    s = fade_beside_a_fade_in(lambda i, o: Sequential(TL.Parallel(o, i)))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "b"]), (2, 28, ["a", "b", "c"]), (29, 30, ["c"])])
+
+
+def test_a_fade_out_of_several_beside_a_fade_in_in_a_group_paints_below_it(pld_ir, tmp_path) -> None:
+    s = fade_beside_a_fade_in(lambda i, o: Sequential(AnimationGroup(i, o)))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "b"]), (2, 28, ["a", "b", "c"]), (29, 30, ["c"])])
+
+
+def test_a_fade_out_of_several_after_a_fade_in_in_a_succession_paints_below_it(pld_ir, tmp_path) -> None:
+    """Manim's play adds the `Succession`'s members' groups at its start: during the second
+    member the fade's subjects are still drawn below what the first brought on."""
+    s = fade_beside_a_fade_in(lambda i, o: Sequential(Succession(i, o)))
+    check(pld_ir, s, tmp_path, [(0, 1, ["a", "b"]), (2, 58, ["a", "b", "c"]), (59, 60, ["c"])])
+
 
 @ADD_RULE
 def test_a_fade_in_of_several_on_screen_brings_them_to_the_top_in_its_order(pld_ir, tmp_path) -> None:
