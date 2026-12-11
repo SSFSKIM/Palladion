@@ -34,3 +34,25 @@ is single samples (about 2 codes) scattered along shared edges, which FD15's zer
   (on the GPU for G1), or pays CPU expansion plus upload for every stroked draw whose transform changed.
 - W-illus-flat: 10,055 draws, all visible and all moving every frame (parallax groups).
 - S-60k: 60,000 draws, 40,000 moving a frame. S-100k: refused by production (16-bit paint index).
+
+## Deep zoom: anchor form (design v3, 4.3 rule 5)
+
+Fixture `tools/gen_anchor.py` + `tier0n-anchor-check` (production's PDL reader, builder and CPU mirror; G1
+computes the same function from the same device transforms): a 1000x zoom about (1000, 0) scene units at 1080p
+(135,000 px a unit), a triangle and a binary64-sampled polyline sharing a straight edge that crosses the frame,
+both at alpha 128/255; checked: the shared edge's device endpoints against binary64 truth, and the 50,278 pixels
+within 16 px of the edge (150 px or more from its ends) whose alpha is not the draws' own (a gap or overlap).
+
+| form | worst endpoint error | the two draws disagree by | band pixels wrong |
+|---|---|---|---|
+| V0a today: both draws' points float32 scene coordinates, one float32 view affine | 11.0 px | 0 | 0 (same wrong edge in both) |
+| V0b today: triangle placed by its own float32 transform, polyline as V0a | 11.0 px | 5.05 px | 3,134 (up to 124 codes) |
+| V1 anchor form, one anchor for the view, both regenerated about it from binary64 | under 1e-4 px | 0 | 0 |
+| V2 anchor form, triangle about its own anchor, polyline about the view's | 1e-4 px | 1e-4 px | 0 observed, not guaranteed |
+
+So: the anchor form removes the error (11 px to under 1e-4 px), and abutting stays exact only when the two draws'
+shared points come out bit-identical, which one anchor for the view and regeneration from the same binary64
+values give (V1); per-draw anchors leave a 1e-4 px disagreement that the earlier two-class fixture shows becomes
+single-sample bleed at scale. The fixed-point edge rule (FXP) snaps device coordinates after the transform; it
+must be applied to anchored device coordinates (in frame, where the grid is 1/256 px); the 11 px error arises in
+an unanchored float32 transform before any snap, so no snap rule can recover it.
