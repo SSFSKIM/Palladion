@@ -124,8 +124,10 @@ Production defects found, all of performance:
 - G2's figures after the 32-bit product rework, every reuse and composite-only figure, and all of round two's Metal
   figures are untimed, taken on shared hosts.
 - The mixed row's first rows are untimed, from a harness that runs G2 alone 20% below its timed rate.
-- The CPU executor's palladion-cpu S-60k rows ran beside another lane's build, and its overhead fixes are in progress.
-- Denormals on Metal are argued from the code (section 14), with one function change proposed and not yet ruled.
+- The CPU executor's palladion-cpu rows ran under foreign load. Its timed mini retake after the overhead fix waits for
+  a slot.
+- The float boundary is ruled into the function, and its tests pass on the model, the L4 and the CPU executor. The
+  Metal run, where the rules must matter, is pending.
 - From round one: the mini's CPU rows (both takes loaded), the composed frames, the wide-tile cache (designed only),
   and S1's compositor figures.
 
@@ -1167,7 +1169,7 @@ frames.
 - **The bottom solid's crossing** re-keys nothing, since nothing lies below it to cut. It changes only the record's
   opaque flag, which the composite's validity check catches, so the tile is recomputed once.
 
-## 18. The mixed mode: both executors on one render [pending]
+## 18. The mixed mode: both executors on one render [untimed; its ceiling pending]
 
 Under the CPU path the L4's GPU sits 80-89% idle on heavy frames, and under G2 the CPU sits idle. With one function and
 a join at kept coverage, a render can give each frame to whichever executor is free:
