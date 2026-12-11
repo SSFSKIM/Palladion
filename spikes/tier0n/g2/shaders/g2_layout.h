@@ -32,11 +32,13 @@
 #define C_ND 6        // visible draws
 #define C_TOL 7       // flattening tolerance (float bits)
 #define C_FLAGS 8
+#define C_FZERO 9     // 0.0f (an operand the shader compiler cannot fold)
 #define F_BS 1u       // write b_s
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
 #define C_BANDI 16    // 4 floats: the frame grown by 1 px
 #define C_BG 20       // 4 floats: the background in [0, 1]
 #define C_POS 24      // 4 words: the 3D positions' sample indices, in the device's order
+#define C_DEBUG 28    // debug: pixel index + 1 whose entries P6 writes to K_DBG (0: none)
 #define C_SXQ 32      // 64 ints: floor(sample x * 256)
 #define C_SYQ 96      // 64 ints
 #define C_REG 160     // per region: word offset into WORK, capacity (in records)
@@ -66,7 +68,8 @@
 #define A_P2 0
 #define A_P3 1
 #define A_P5 2
-#define CTR_WORDS 48
+#define K_DBG 64      // debug: 4 words per sorted entry (draw, kind | complex << 3 | bits << 4, cov, A low)
+#define CTR_WORDS 128
 
 // errors
 #define E_OVERFLOW 1u

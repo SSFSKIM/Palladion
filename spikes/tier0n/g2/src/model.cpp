@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <stdexcept>
@@ -512,6 +513,8 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
         for (size_t i = cut; i < all.size(); ++i) {
           const Entry& en = all[i];
           const Paint& p = work[en.draw].paint;
+          int kind = 1;          // debug: 1 solid, 2 uniform, 3 analytic, 4 mask
+          int64_t dbgA = 0;
           uint32_t cov = 65536;  // 2^-16
           uint64_t M = ~0ull;    // the coverage mask, when it is one
           bool mask = false;
@@ -520,6 +523,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
             ++ts.solid_px;
           } else if (!touches[i]) {  // no edge in the pixel: one winding over it
             ++ts.uniform;
+            kind = 2;
             bool c = cover(winding(eds[i], Xp0 + 128, Yp0 + 128), p.rule);
             cov = c ? 65536 : 0;
             bits = c ? 15 : 0;
@@ -622,11 +626,14 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
                 A += e.dir * part;
               }
               cov = cov_of(A, p.rule);
+              kind = 3;
+              dbgA = A;
               bits = 0;
               for (int j = 0; j < 4; ++j)
                 if (cover(winding(ed, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]]), p.rule)) bits |= 1u << j;
             } else {
               ++ts.masked;
+              kind = 4;
               mask = true;
               M = 0;
               for (int k = 0; k < 64; ++k)
@@ -636,6 +643,9 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
               for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
             }
           }
+          if (px == dbg_x_ && py == dbg_y_)
+            std::fprintf(stderr, "model px (%d,%d) s=%zu draw=%u kind=%d complex=%d cov=%u bits=%u A=%lld\n", px, py, i,
+                         en.draw, kind, int(complex), cov, bits, (long long)dbgA);
           // composite in paint order
           if (complex) {
             if (mask) fr.apply_mask(M, p.fixed, p.opaque);

@@ -231,6 +231,10 @@ struct Gpu::Impl {
     cw[C_ND] = nd;
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = opt.bs ? F_BS : 0u;
+    cw[C_FZERO] = fbits(0.f);
+    cw[C_DEBUG] = opt.debug_x >= 0 && opt.debug_x < W && opt.debug_y >= 0 && opt.debug_y < H
+                      ? uint32_t(opt.debug_y) * uint32_t(W) + uint32_t(opt.debug_x) + 1u
+                      : 0u;
     const float bo[4] = {-b, -b, float(WA) + b, float(HA) + b};
     const float bi[4] = {-1.f, -1.f, float(WA + 1), float(HA + 1)};
     for (int k = 0; k < 4; ++k) {
@@ -333,6 +337,7 @@ struct Gpu::Impl {
     c.complex = k[K_STAT + S_COMPLEX];
     c.max_entries = k[K_STAT + S_MAXENT];
     c.frag_overflows = k[K_STAT + S_OVERFLOWS];
+    std::memcpy(c.debug, k + K_DBG, sizeof c.debug);
     if (c.error != 0) dirty = true;
     if ((c.error & E_OVERFLOW) == 0) return false;
     for (int r : {R_PT, R_SEGT, R_ENT})

@@ -201,7 +201,9 @@ int64_t part(Edge e, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
       xb = x1 - float(int(e.yt + e.dy - yb)) * sl;
     }
     float h = float(int(yb - ya)) * 0.00390625f;
-    float v = h * area_right(xa * 0.00390625f, xb * 0.00390625f, 0.0f);
+    // j from the constants, not a literal: with a literal 0, Slang's SPIR-V backend folds (1 - a) - (1 - b) to b - a
+    // and 0.5 (u0 + u1) to 0.5 (2 - (a + b)), which are not the model's float operations
+    float v = h * area_right(xa * 0.00390625f, xb * 0.00390625f, cF(C_FZERO));
     p = int64_t(int(floor(v * 65536.0f + 0.5f)));
   }
   return int64_t(e.dir) * p;
@@ -406,6 +408,8 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     const uint4 fx = uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]);
     const float alpha = asfloat(gDraws[db + 10u]);
     const uint cnt = sCnt[s];
+    uint kind = 1u;
+    int64_t dbgA = 0;
     uint cov = 65536u, bits = 15u;
     uint2 M = uint2(0xffffffffu, 0xffffffffu);
     bool mask = false, touching = false;
@@ -439,6 +443,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         seen = true;
       }
       if (!touching) {
+        kind = 2u;
         bool c = cover(Wc, rule);
         cov = c ? 65536u : 0u;
         bits = c ? 15u : 0u;
@@ -477,8 +482,11 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 #endif
           }
           cov = cov_of(A, rule);
+          kind = 3u;
+          dbgA = A;
         } else {
           mask = true;
+          kind = 4u;
         }
         const uint nsamp = analytic ? 4u : 64u;
         bits = 0u;
@@ -503,6 +511,12 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         bits = 0u;
         for (uint j = 0u; j < 4u; ++j) bits |= ((M[pos[j] >> 5] >> (pos[j] & 31u)) & 1u) << j;
       }
+    }
+    if (cU(C_DEBUG) == py * W + px + 1u && s < 12u) {
+      gCtr[K_DBG + 4u * s] = d;
+      gCtr[K_DBG + 4u * s + 1u] = kind | (complex ? 8u : 0u) | (bits << 4);
+      gCtr[K_DBG + 4u * s + 2u] = cov;
+      gCtr[K_DBG + 4u * s + 3u] = uint(dbgA);
     }
     if (complex) {
       if (mask) fr.apply_mask(M, fx, opaque);

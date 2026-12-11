@@ -24,11 +24,13 @@ struct GpuOptions {
   bool bs = false;       // write b_s (four halves a pixel)
   uint32_t slots = 2;    // frames in flight
   bool capture = false;  // copy each frame's output to its slot's readback buffer, for read()
+  int debug_x = -1, debug_y = -1;  // a pixel whose entries the fine pass records (GpuCounts::debug)
 };
 
 struct GpuCounts {
   uint32_t error = 0, verbs = 0, path_tiles = 0, rows = 0, seg_slots = 0, entries = 0;
   uint32_t culled = 0, complex = 0, max_entries = 0, frag_overflows = 0;
+  uint32_t debug[64] = {};  // with GpuOptions::debug_x: per sorted entry draw, kind | complex << 3 | bits << 4, cov, A
 };
 
 struct GpuFrame {

@@ -128,6 +128,10 @@ int cmd_render(const Opts& o) {
   const float scale = std::stof(o.pos[2]);
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "0")));
   g2::Model m(pool);
+  if (o.kv.count("--debug")) {
+    auto v = split(o.kv.at("--debug"));
+    m.debug_pixel(std::stoi(v.at(0)), std::stoi(v.at(1)));
+  }
   g2::Output out;
   g2::Stats st;
   m.render(pdl::frame(f, frame, scale), pdl::background(f), out, &st);

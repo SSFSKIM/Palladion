@@ -65,9 +65,12 @@ class Model {
   explicit Model(t0::ThreadPool& pool) : pool_(pool) {}
   void render(const t0::DisplayList& dl, const Background& bg, Output& out, Stats* stats = nullptr,
               float tolerance = 0.05f);
+  // Prints the per-entry coverage of one pixel to stderr during render() (debugging a mismatch; -1: none).
+  void debug_pixel(int x, int y) { dbg_x_ = x, dbg_y_ = y; }
 
  private:
   t0::ThreadPool& pool_;
+  int dbg_x_ = -1, dbg_y_ = -1;
 };
 
 }  // namespace tier0n::g2

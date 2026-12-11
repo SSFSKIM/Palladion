@@ -98,6 +98,7 @@ struct Args {
   int repeat = 1, batch = 1, threads = 0, sustain = 20, cpu_reps = 5, pipelined = 0;
   uint32_t shuffle = 0;
   bool bs = true, judge = false, where = false, empty = false;
+  int dbg_x = -1, dbg_y = -1;
 };
 
 std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
@@ -134,9 +135,12 @@ int cmd_check(const Args& a) {
   go.bs = a.bs;
   go.capture = true;
   go.slots = uint32_t(std::max(2 * a.batch, 2));
+  go.debug_x = a.dbg_x;
+  go.debug_y = a.dbg_y;
   g2::Gpu gpu(*dev, file.paths, go);
   t0::ThreadPool pool(a.threads);
   g2::Model model(pool);
+  model.debug_pixel(a.dbg_x, a.dbg_y);
   const std::array<float, 4> bg = pdl::background(file);
   const std::vector<uint32_t> frames = frames_of(a.frames, file.frame_count);
   const std::vector<std::string> st = split(a.scales);
@@ -180,6 +184,12 @@ int cmd_check(const Args& a) {
           g2::GpuCounts c;
           if (gpu.finish(f, c)) again = true;
           else if (c.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(c.error));
+          else if (a.dbg_x >= 0)
+            for (int s = 0; s < 12; ++s)
+              if (c.debug[4 * s + 1])
+                std::fprintf(stderr, "gpu   px (%d,%d) s=%d draw=%u kind=%u complex=%u cov=%u bits=%u A(lo)=%d\n",
+                             a.dbg_x, a.dbg_y, s, c.debug[4 * s], c.debug[4 * s + 1] & 7u, (c.debug[4 * s + 1] >> 3) & 1u,
+                             c.debug[4 * s + 2], c.debug[4 * s + 1] >> 4, int(c.debug[4 * s + 3]));
         }
         if (!again) break;
         if (tries > 8) throw std::runtime_error("g2: the batch keeps overflowing");
@@ -499,7 +509,11 @@ int main(int argc, char** argv) {
       else if (s == "--workload") a.workload = next();
       else if (s == "--commit") a.commit = next();
       else if (s == "--token") a.token = next();
-      else if (s == "--no-bs") a.bs = false;
+      else if (s == "--debug") {
+        auto v = split(next());
+        a.dbg_x = std::stoi(v.at(0));
+        a.dbg_y = std::stoi(v.at(1));
+      } else if (s == "--no-bs") a.bs = false;
       else if (s == "--judge") a.judge = true;
       else if (s == "--where") a.where = true;
       else if (s == "--empty") a.empty = true;
