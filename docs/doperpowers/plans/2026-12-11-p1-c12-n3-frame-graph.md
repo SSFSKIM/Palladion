@@ -1,6 +1,6 @@
 # C12.N3 — The Frame Graph and the Execution Plan: execution plan (2026-12-11)
 
-> **Cites:** `docs/doperpowers/specs/2026-12-11-below-package-design.md`, child `N3`, `parent-pin: d65440e442c04c7af6dfd1a88b2c71aa46a9e0f2 (sha256:a0333c4a5e80da0e55890d7fbb0dfd07b89ced07c3ec736b9cfaf24d91580c1d)`. That section (purpose, acceptance, edges, contracts, inheritance) and what it names (4.4, 4.11 to 4.13; `B1`, `B9`, `B10`, `B11`, `B19`; `NX2`, `NX4`, `NX6`, `NX8`) are the design and the acceptance. This file is their execution: what the section leaves open, settled against the code and against the plans of `N1` and `N2`, and the milestones. It restates none of the design. The composite has one writer, `C12`'s session; a contract question, a change to acceptance, or anything that touches another child's paths goes there before it lands, and the binding sentence stands until that writer rules. The last section lists what this plan asks of the writers above it.
+> **Cites:** `docs/doperpowers/specs/2026-12-11-below-package-design.md`, child `N3`, `parent-pin: 92d667a336d5aaedef9a297efa1eadce7e0821b4 (sha256:68b5b1474e93a65068c8f161bbc7d59bc217abdbb7b324828582024f743b3b2f)`. That section (purpose, acceptance, edges, contracts, inheritance) and what it names (4.4, 4.11 to 4.13; `B1`, `B9`, `B10`, `B11`, `B19`; `NX2`, `NX4`, `NX6`, `NX8`) are the design and the acceptance. This file is their execution: what the section leaves open, settled against the code and against the plans of `N1` and `N2`, and the milestones. It restates none of the design. The composite has one writer, `C12`'s session; a contract question, a change to acceptance, or anything that touches another child's paths goes there before it lands, and the binding sentence stands until that writer rules. The last section lists what this plan asks of the writers above it.
 
 ## Purpose
 
@@ -19,8 +19,8 @@ Terms. A **node kind** is an operation with a meaning (the 3D view, a composite,
 - [x] (2026-12-11) `NX4`'s form and the device classes read twice in `N2`'s plan (the draft and the final form), seven real cases lowered against them by hand; the composite's writer ruled on both reads (the design's `NX4` row at the pin).
 - [x] (2026-12-11) Stage 1: the residue settled against trunk and against the plans of `N1` and `N2`; this plan written and self-reviewed.
 - [x] (2026-12-11) One buildability read by `doperpowers:adversarial-reviewer`. Its eight findings are folded: what a retry carries and when a segment is rejected (its first: a frame-private overflow had no cutoff); what the members of an identity group must share, and the specialised package form as a fused form; a kernel's texture fields as ports or resources, never hashed as handles; a producer unit's ancestors and its admission; `T10` made transitive, and a read outside the scene's frames; `frame_size` on the composite, for blank frames; two proofs moved or made able to fail; three flow-back entries added.
-- [x] (2026-12-11) The plan read and accepted by `C12`'s writer at `ffaf3452e`; its sixteen entries applied in the design at the pin above, publish-or-keep (entry 13) and the seed from the node's hash (entry 15) among them; `N2` took request 5 whole. Stage 2 has not started: it waits for `N1`'s `M1` and `N2`'s `M1` on trunk, the schema owner's grant of request 1, and that writer's word. It then runs as one `doperpowers:plan-executor` on the branch `c12/n3-frame-graph`, in its own worktree, with its report beside this file.
-- [ ] `M1` — the node's logical half, the key, the preset.
+- [x] (2026-12-11) The plan read and accepted by `C12`'s writer at `ffaf3452e`; its sixteen entries applied in the design at the pin above, publish-or-keep (entry 13) and the seed from the node's hash (entry 15) among them; `N2` took request 5 whole. `N1` took request 4 whole.
+- [ ] `M1` — the node's logical half, the key, the preset. Started 2026-12-11 on `C12`'s writer's word, for `M1` only: one `doperpowers:plan-executor` on the branch `c12/n3-frame-graph`, in its own worktree, reporting in `2026-12-11-p1-c12-n3-report.md` beside this file. The branch is `origin/main` with the two reviewed heads merged that wait for landing slots (`N1`'s `M1` and `M2` at `1e06c73b3`, `N2`'s `M1` at `399af8a2f`), and rebases onto `main` when they land. Requests 1, 2 and 3 are not yet granted: the branch carries each as a commit of its own, built as if granted, and the pull request names each as waiting on its leave. `M2` and later wait for that writer's next word.
 - [ ] `M2` — the plan and its instances, proved on the CPU.
 - [ ] `M3` — fusion, reuse and insertion on the GPUs.
 - [ ] `M4` — GPU-sized work, the output stage, the gate job, the rows, the report.
@@ -38,7 +38,7 @@ Terms. A **node kind** is an operation with a meaning (the 3D view, a composite,
 
 ## Grounding
 
-Read against `origin/main` at `d65440e44` for the design (which carries the owner's ruling on 2D's identities: the integer function, a CPU and a GPU executor with the same bytes, no strip record; and this plan's sixteen entries, applied), `N1`'s plan at `d05be3bfe` and `N2`'s at `993195596`. Code facts this plan rests on, each read on trunk:
+Read against `origin/main` at `92d667a33` for the design (which carries the owner's ruling on 2D's identities: the integer function, a CPU and a GPU executor with the same bytes, no strip record; and this plan's sixteen entries, applied), `N1`'s plan at `0b06505f2` and `N2`'s at `993195596`; `N1`'s code at `1e06c73b3` and `N2`'s at `399af8a2f`, on their branches. Code facts this plan rests on, each read on trunk:
 
 - A frame today is one fixed sequence in one function (`cpp/render/frame/src/frame.cpp:566-590`), and a pass's variant is one string looked up there (`frame.cpp:299`).
 - A grown transparency pool and a doubled band count stay grown for later frames (`cpp/render/tier1/src/tier1.cpp:1546-1558`).
@@ -51,7 +51,7 @@ Read against `origin/main` at `d65440e44` for the design (which carries the owne
 
 | From | Names, as their plans spell them | Used for |
 |---|---|---|
-| `N1`'s `M1` (`cpp/scene/`, `pld_scene`) | the records `FrameDescription`, `View`, `Scene3`, `OverlayStep`, `Draw3`, `Card`; each section's kind and hash on the description; `sections_digest`; `validate_description`; `describe_snapshot`; the library `pld_scene_key_contract`; the part encoding `H(domain, parts…)` | building today's graph from a description; the key tests; one encoder for hashes |
+| `N1`'s `M1` (`cpp/scene/`, `pld_scene`) | the records `FrameDescription`, `View`, `Scene3`, `OverlayStep`, `Draw3`, `Card`; each section's kind and hash on the description; `sections_digest`; `validate_description`; `describe_snapshot`; the library `pld_scene_key_contract`, with the field walk as a case; `palladion::scene::scene3_steps(const FrameDescription&)` in `palladion/scene/description.h`; the part encoder `palladion::scene::Encoder` in the public header `palladion/scene/encoder.h` (BLAKE3 is a public dependency of `pld_scene`) | building today's graph from a description; the key tests; one encoder for hashes |
 | `N2`'s `M1` (`cpp/gpu/`, target `pld_gpu`) | `DeviceClass` and `DeviceFacts` in namespace `palladion::gpu`, from the header `palladion/gpu/device_class.h`, which includes nothing else of the layer. `DeviceFacts` is a plain value a test fills by hand; the ids are 1 `apple_tile` and 2 `vulkan_core`. The spellings of its fields are fixed when `N2`'s `M1` lands, so this plan names facts in prose only | resolving a preset by class |
 | the schema owner | request 1 (`ClassPreset`, `ClassPreference`, `Tuning.entries`) | the resolved preset and its key |
 
@@ -138,7 +138,7 @@ BLAKE3-256, with `N1`'s part encoding (`H(domain, parts…)`, its `NX2` section)
 | Kind | Present when | Parameters and inputs |
 |---|---|---|
 | `engine.overlay2d` | an overlay step has draws | the step's section hash; the view's `frame_size`, by value. One node per distinct step hash. |
-| `engine.view3d` | the 3D section is not empty | the view section's hash, the 3D section's hash, and a step selector: 0 when every per-step vector of both sections has one entry, else the step's index. |
+| `engine.view3d` | the 3D section is not empty | the view section's hash, the 3D section's hash, and a step selector: 0 when `scene3_steps` is 1, else the step's index. `scene3_steps` counts every per-step vector of the 3D picture: the view's steps, each `Draw3`'s models, each card's planes, and each kernel's `params` in slices of `leaf_count`, so a kernel surface that reads time has the preset's count of distinct 3D steps under a still camera. |
 | `engine.composite` | always | the background and the view's `frame_size`, by value; per shutter step, in order, the 3D view's node and the overlay's node, each optional. A list of one holds for every step. |
 | roots | as asked | `engine.encode` (the sink's kind as a parameter), the cache write, the `ids` port |
 
@@ -293,7 +293,7 @@ What is bound here is what other children and the layer rely on. How the lowerin
 **`L5` — Checks the lowering makes on every instance** before it hands a graph over (memoised by the graph's shape):
 - every read of a slot follows one whole write or a complete set of parts (`NX4`);
 - the first writer of a render target declares `Write` and clears or discards; a later pass that draws into part of it declares `ReadWrite` and loads;
-- each judged segment has a `Readback` slot of its own, written by that segment only;
+- each judged segment has a `Readback` slot of its own, written by that segment only. The layer's `submit` refuses a segment that writes a carried `Readback` slot before the hook of the segment holding that slot's last earlier write has returned (`NX4`), and a lowering that keeps this check never meets that refusal;
 - a stream slot's key is the plan's, so the CPU can write the frame's region before the graph exists;
 - each unit's reservation is at least the sum of its slots, and a frame's covers its later graphs where their count is known;
 - the graph passes the layer's `validate`.
@@ -343,10 +343,10 @@ Requests go through the composite's writer.
    Every existing preset key stays as it is: `ResolvedPreset` is not touched, `Tuning` is reached only through `non_semantic` fields, and `Preset` is hashed nowhere. The present path ignores all three. If the schema owner prefers typed tuning fields to a vector, the fields are the table under `NX8`.
 2. **`C1` (the top-level build; with `M1`'s pull request).** One line, `cpp/graph`, in `PALLADION_DIRECTORIES` of the top-level `CMakeLists.txt`, after `cpp/scene` and `cpp/gpu`, with the comment `# N3 (C12)`; and `shaders/graph` with `M3`'s. `C1` reads each. `CLAUDE.md`'s layout line is the composite's writer's.
 3. **`C1` (leave, no edit).** For `cpp/graph/` to hold a new `preset.h` while `cpp/rhi/include/palladion/rhi/preset.h` stays frozen, and for one test of `cpp/graph/` to link `pld_rhi` read-only.
-4. **`N1`.**
-   - (a) The field-walking key test of its `M1` (changing any one field the schema reaches changes the key; an entity id does not) as a case of `pld_scene_key_contract`, taking the key as a function like the other cases.
-   - (b) An accessor on the description for the number of distinct 3D steps: 1 when every per-step vector of the view and the 3D section has one entry. `N3` can scan for it; `N1` knows it when it writes the records.
-   - (c) Its part encoder `H(domain, parts…)` in a public header of `pld_scene`. If it stays private, `N3` writes the same encoder and a test pins the two equal.
+4. **`N1`** (taken whole; on its branch at `1e06c73b3`).
+   - (a) The field-walking key test (changing any one field the schema reaches changes the key; an entity id does not) is a case of `pld_scene_key_contract`, taking the key as a function like the other cases.
+   - (b) `palladion::scene::scene3_steps(const FrameDescription&)`, in `palladion/scene/description.h`: the number of distinct 3D steps.
+   - (c) `palladion::scene::Encoder`, in the public header `palladion/scene/encoder.h`: `N1`'s part encoder, which `N3` uses for every hash, so there is one encoder.
 5. **`N2`** (taken whole; its plan's section "What this child gives other children's tests").
    - (a) The trace backend: the library `pld_gpu_trace` (header `palladion/gpu/trace.h`), from its `M1`, linked by tests only, with every state machine of `NX3` behind it and nothing run. A test gives it a class, facts and budgets, completes submissions itself in order with an outcome it chooses, and writes the bytes a `Readback` slot holds before the completion that makes them readable. A pipeline is made from a module value with no code. It has test surfaces. It cannot see what a kernel does.
    - (b) The contraction mark: the field `noContract` on the module value and on the pipeline, in `gpu.h` from its `M1` (a test sets it by hand), set by the shader tool from its `M2` only for a library built with `NO_CONTRACT`.
@@ -363,13 +363,14 @@ Four milestones, because the forms of `M1` and `M2` are cross-child contracts th
 
 - **Goal and observable result.** `cpp/graph` builds on every host as `pld_graph`, and `ctest --preset release -R '^pld_graph_'` passes with no device, in `unit` and `unit-sanitize` on `mac` and `linux`:
   - **Types.** Each of `T1` to `T12` refuses a graph built to break it, naming the rule; a graph with a test kind inserted at each of stages 1, 6 and 7 is accepted.
-  - **Today's graph and the key.** Descriptions come from snapshots through `N1`'s `describe_snapshot`: every fixture of `pld_closedform_s3` and `pld_closedform_k6`, hand-built snapshots that hold every member of every union, and blank frames (no overlay draw, an empty 3D section) that differ in `frame_size` or in the background. Over them the frame key's equal classes match `ir::frame_key`'s in both directions; changing any one field the schema reaches changes the key and changing an entity id does not (request 4a, run with the graph's hash); adding a root changes no key. Golden bytes for one node hash of each kind and one frame key are committed with the test.
+  - **Today's graph and the key.** Descriptions come from snapshots through `N1`'s `describe_snapshot`: every fixture of `pld_closedform_s3` and `pld_closedform_k6`, hand-built snapshots that hold every member of every union, and blank frames (no overlay draw, an empty 3D section) that differ in `frame_size` or in the background. Over them the frame key's equal classes match `ir::frame_key`'s in both directions; changing any one field the schema reaches changes the key and changing an entity id does not (`pld_scene_key_contract`'s field-walk case, run with the graph's hash); adding a root changes no key. Golden bytes for one node hash of each kind and one frame key are committed with the test.
   - **Identity.** A test blur at radius 0 is absent from the graph; two frames that differ only in it share a key; animating it late in a run of frames changes no earlier frame's key.
   - **Other frames.** A test kind that reads its input at offsets −1 and +1 has a hash that changes when a neighbour's product hash changes and at no other time; a kind wired to read its own output, and a chain of three kinds that reaches its first through two offsets, are refused (`T10`); a read before the scene's first frame is an absent input with one encoding, whatever range a job asks for.
   - **The preset.** Resolution for both classes over made-up facts: the first group with a member registered for the class wins; a group none of whose members' needs hold fails naming the kind, each member and its need, and a later entry of the line is not taken; a group with one member whose needs hold resolves; a tuning name with no registered sweep is refused. The preset key changes with any setting, with the class and with any resolved group id, and not with the name or any tuning value. Every built-in preset's settings equal the present registry's. The render epoch changes with the math library's identity.
 - **Interfaces it exposes.** The logical half of `NX6` (kinds, types, checks, the hash), `NX2`'s frame key, product key and render epoch, and `NX8`'s registry and `ClassPreset`, fixed in their rules from the commit that lands. A later change to a rule goes to the composite's writer first.
 - **Scope boundary.** No plan, no pass graph, no device, no Slang.
-- **Needs.** Requests 1, 2, 3 and 4; `N1`'s `M1` and `N2`'s `M1` on trunk, for the names in Grounding and no others. Without 4a the field walk is written here over the same reflection schema; without 4b the builder scans.
+- **Needs.** Requests 1, 2 and 3; `N1`'s `M1` and `N2`'s `M1`, for the names in Grounding and no others.
+- **Order of commits.** The `preset.fbs` hunk of request 1, with the schema version's bump and a test that every existing preset key is unchanged, is the branch's first commit and stands alone, so that it is the only commit to change if the schema owner prefers typed tuning fields. The build line of request 2 is a commit of its own too.
 - **Proves (of `N3`'s acceptance).** Types; Key, but for the edit cases, which need packages and join in `M2`; Preset and variants; the keying half of "a node that reads another frame's product".
 - **Starts from.** `cpp/rhi/src/preset.cpp` and `cpp/rhi/tests/preset_test.cpp` for resolution's cases as `K2.c` left them; `cpp/ir/tests/keys_test.cpp` for the key tests' form; `N1`'s contract section for the encoder.
 
@@ -504,7 +505,7 @@ Pending.
 | 1 | the schema owner, through `C1` | `ClassPreset`, `ClassPreference` with `Preset.class_preferences`, `TuningEntry` with `Tuning.entries`, in `preset.fbs`; no existing key moves | `M1` |
 | 2 | `C1` | `cpp/graph` and `shaders/graph` in the top-level build | `M1`, `M3` |
 | 3 | `C1` | leave for a second `preset.h` and for one test linking `pld_rhi` | `M1` |
-| 4 | `N1` | the field walk as a case of its key library; the 3D step count on the description; its part encoder public | `M1` (each has a fallback) |
+| 4 | `N1` (taken) | the field walk as a case of `pld_scene_key_contract`; `scene3_steps`; `Encoder` public | `M1` |
 | 5 | `N2` (taken) | `pld_gpu_trace`; `noContract` on a module; `pld_gpu_testkit`; `testing::surfaces` | `M2`, `M2`, `M3`, `M4` |
 | 6 | the composite's writer | `shaders/graph/`, `ci/jobs.d/n3.toml` and the report in the path table | `M1` |
 | 7 | the ledger's writer | `graph-check`, `graph-fuzz`, `graph-rows` | `M3`, `M4` |
