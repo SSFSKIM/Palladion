@@ -540,7 +540,7 @@ int cmd_replay(const Args& a) {
       cfg.wide_w = std::stoi(ws);
       for (const std::string& v : split(a.variants)) {
         // GPU at a sustained clock: each sampled frame's strips resolved `sustain` times back to back.
-        std::vector<double> gpu;
+        std::vector<double> gpu, gpu_rate;  // per command buffer span; back-to-back throughput (spans can overlap)
         const size_t samples = std::min(fl.size(), size_t(std::max(1, a.samples)));
         Strips st{&builder, false};
         for (size_t k = 0; k < samples; ++k) {
@@ -556,6 +556,8 @@ int cmd_replay(const Args& a) {
             t.push_back((cbs[i].GPUEndTime - cbs[i].GPUStartTime) * 1e3);
           }
           gpu.push_back(median(t));
+          const size_t h = cbs.size() / 2;
+          gpu_rate.push_back((cbs.back().GPUEndTime - cbs[h].GPUStartTime) * 1e3 / double(cbs.size() - h));
         }
         for (auto& sl : g.slots) sl.generation = 0;
         // Pipelined: strips (built, or reused under --reuse), copied into the slot's shared buffers, resolved, K in flight.
@@ -587,12 +589,12 @@ int cmd_replay(const Args& a) {
                     "\"width\": %d, \"height\": %d, \"frames\": %zu, \"batch\": 1, \"threads\": %d, \"mode\": \"%s\", \"wide\": %d, "
                     "\"tile\": \"%ux%u\", \"geometry_reused_frames\": %llu, "
                     "\"cpu_ms\": {\"display_list_and_strips\": %.3f}, \"cpu_total_ms\": %.3f, \"upload_bytes\": %.0f, "
-                    "\"upload_ms\": %.3f, \"gpu_ms\": {\"resolve\": %.4f}, \"gpu_total_ms\": %.4f, \"pipelined_fps\": %.1f, "
+                    "\"upload_ms\": %.3f, \"gpu_ms\": {\"resolve\": %.4f}, \"gpu_total_ms\": %.4f, \"gpu_rate_ms\": %.4f, \"pipelined_fps\": %.1f, "
                     "\"slots\": %u, \"backend\": \"metal\", \"adapter\": \"%s\", \"driver\": \"%s\", \"load\": %s, "
                     "\"commit\": \"%s\", \"uptime_token\": \"%s\"}\n",
                     v.c_str(), a.reuse ? "paint-only" : "geometry-changed", a.workload.c_str(), st.sb.width, st.sb.height,
                     fl.size(), pool.size(), a.mode.c_str(), cfg.wide_w, g.tile_w, g.tile_h, (unsigned long long)reused,
-                    median(strip_ms), cpu_total, bytes / double(fl.size()), median(copy_ms), median(gpu), median(gpu),
+                    median(strip_ms), cpu_total, bytes / double(fl.size()), median(copy_ms), median(gpu), median(gpu), median(gpu_rate),
                     double(fl.size()) * 1000.0 / wall, K, adapter.c_str(), driver.c_str(), load_average().c_str(),
                     a.commit.c_str(), a.token.c_str());
         std::fflush(stdout);
