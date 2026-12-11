@@ -967,12 +967,15 @@ class _Emitter:
         ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}
         keyed = [u for u in ups.values() if u.key is not None]
         if keyed and len(keyed) != len(ups):
-            raise ValueError("a scene's step-clip updaters are all keyed or none: "
-                             f"{len(keyed)} of {len(ups)} have a key")
+            raise ValueError(f"{len(keyed)} of the scene's {len(ups)} step-clip updaters have a key, and the others "
+                             "have none: a scene's updaters are all keyed or none. Give every step() of the scene "
+                             "an updater=Updater(key=...).")
         if len({u.key for u in keyed}) != len(keyed):
             dup = sorted(u.key for u in keyed)
             dup = next(a for a, b in zip(dup, dup[1:]) if a == b)
-            raise ValueError(f"two updaters of the scene have the key {dup}: an updater's place is its own")
+            raise ValueError(f"two updaters of the scene have the key {dup}, so neither stands before the other. "
+                             "Give one of them another key; for writes that tie on purpose, name one Updater in "
+                             "both step() calls.")
         ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].key if keyed else ups[u].seq))}
         self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
                            if c.kind == "step"}

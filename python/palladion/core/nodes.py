@@ -575,8 +575,16 @@ class Node:
         Step clips that advance at the same frame run in their updaters' order (`Updater`):
         with `updater=None` the call makes a new one, after every one made before it, so two
         never tie by accident; naming one `Updater` in several calls makes them one
-        updater's writes, which tie. The package numbers updaters densely per scene.
-        Traced, never stored."""
+        updater's writes, which tie: each reads the others at the previous frame. The
+        package numbers updaters densely per scene. Traced, never stored.
+
+        One updater's two writes, each from the other's old value (a rotation by a small
+        step: a += b*dt, b -= a*dt)::
+
+            u = Updater()
+            a.step("value", lambda s: (s.value[0] + b.read("value") * s.dt, 0.0), during=span, updater=u)
+            b.step("value", lambda s: (s.value[0] - a.read("value") * s.dt, 0.0), during=span, updater=u)
+        """
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if p.components == 0:

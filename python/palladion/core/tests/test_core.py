@@ -619,34 +619,38 @@ def test_one_updaters_writes_tie_and_keys_place_updaters() -> None:
     a.step("visible", lambda st: st.value, during=b)  # a new updater, after u
     assert sorted(o for *_, o in _step_clips(s)) == [0, 0, 1]
 
-    s2 = Scene(fps=30)
-    x, y = Tracker(key="x"), Tracker(key="y")
-    s2.add(x, y)
-    b2 = s2.beat(1)
-    s2.timeline = b2
-    late, early = Updater(key=(2, 0)), Updater(key=(1, 5))
-    x.step("value", lambda st: st.value, during=b2, updater=late)
-    y.step("value", lambda st: st.value, during=b2, updater=early)
-    orders = {node: o for node, _, _, _, o in _step_clips(s2)}
-    assert orders == {s2_index(s2, x): 1, s2_index(s2, y): 0}
+    def keyed(visible_key, q_key=(1, 5)):
+        s = Scene(fps=30)
+        x, y = Tracker(key="x"), Tracker(key="y")
+        s.add(x, y)
+        b = s.beat(1)
+        s.timeline = b
+        x.step("value", lambda st: st.value, during=b, updater=Updater(key=(2, 0)))
+        y.step("value", lambda st: st.value, during=b, updater=Updater(key=q_key))
+        if visible_key != "none":
+            y.step("visible", lambda st: st.value, during=b,
+                   updater=None if visible_key is None else Updater(key=visible_key))
+        return s, x, y
 
-    y.step("visible", lambda st: st.value, during=b2)  # unkeyed among keyed: refused at writing
-    with pytest.raises(ValueError, match="all keyed or none: 2 of 3 have a key"):
-        s2.to_wire()
-    s3 = Scene(fps=30)
-    p, q = Tracker(key="p"), Tracker(key="q")
-    s3.add(p, q)
-    b3 = s3.beat(1)
-    s3.timeline = b3
-    p.step("value", lambda st: st.value, during=b3, updater=Updater(key=3))
-    q.step("value", lambda st: st.value, during=b3, updater=Updater(key=3.0))
-    with pytest.raises(ValueError, match=r"two updaters of the scene have the key \(3.0,\)"):
-        s3.to_wire()
+    s2, x, y = keyed("none")  # by key, not by the order made
+    assert {node: o for node, _, _, _, o in _step_clips(s2)} == {s2_index(s2, x): 1, s2_index(s2, y): 0}
+    # Unkeyed among keyed: refused at writing; the fix as worded (a key for every step) builds.
+    with pytest.raises(ValueError, match=r"2 of the scene's 3 step-clip updaters have a key, and the others have "
+                                         r"none: a scene's updaters are all keyed or none\. Give every step\(\) of "
+                                         r"the scene an updater=Updater\(key=\.\.\.\)\."):
+        keyed(None)[0].to_wire()
+    assert sorted(o for *_, o in _step_clips(keyed(3)[0])) == [0, 1, 2]
+    # A duplicate key: refused; the fix as worded (another key for one of them) builds.
+    with pytest.raises(ValueError, match=r"two updaters of the scene have the key \(2\.0, 0\.0\), so neither "
+                                         r"stands before the other\. Give one of them another key"):
+        keyed("none", q_key=(2, 0.0))[0].to_wire()
+    assert sorted(o for *_, o in _step_clips(keyed("none", q_key=(2, 1))[0])) == [0, 1]
+    p = Tracker()
     for bad in ("a", (1, "b"), float("nan"), True, ()):
         with pytest.raises(TypeError, match="finite number or a tuple"):
             Updater(key=bad)
     with pytest.raises(TypeError, match="updater is an Updater or None"):
-        p.step("visible", lambda st: st.value, during=b3, updater=3)
+        p.step("visible", lambda st: st.value, during=Scene().beat(1), updater=3)
 
 
 def s2_index(scene: Scene, node) -> int:
