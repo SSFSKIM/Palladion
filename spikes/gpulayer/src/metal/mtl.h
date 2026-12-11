@@ -173,7 +173,8 @@ struct LegacyGroup {
 
 class MtlList final : public CommandList {
 public:
-    enum class State : uint8_t { Free, Recording, Ended, Submitted };
+    // Written by the recording thread only; a list handed to the submitter is Ended, and submitted once `serial` is set.
+    enum class State : uint8_t { Free, Recording, Ended };
 
     MtlList(MtlDevice* d, MtlRecorder* r);
     ~MtlList() override;

@@ -1,6 +1,8 @@
 // The Metal 4 backend of palladion/gpu/gpu.h: recorders, command lists, passes and the legacy binder (mtl.h).
 #include "mtl.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace palladion::gpu::detail::mtl {
@@ -24,6 +26,9 @@ MtlRecorder::MtlRecorder(MtlDevice* d) : dev(d) {
 // once the work submitted so far completed (Device::destroy's rule), so destroying a recorder never blocks.
 MtlRecorder::~MtlRecorder() {
     Pool pool;
+    if (const char* v = std::getenv("PGL_METAL_STATS"); v && *v == '1')
+        std::fprintf(stderr, "[gpu][metal] recorder: %zu lists, %zu push chunks made over its life\n", lists.size(),
+                     allChunks.size());
     for (auto& l : lists) {
         l->abandon();
         giveChunks(l->chunks);

@@ -822,10 +822,10 @@ SubmitSerial MtlDevice::submit(std::span<CommandList* const> lists) {
     std::unique_lock lock(submitMutex);
     for (CommandList* c : lists) {
         auto* l = static_cast<MtlList*>(c);
-        if (!l || l->state != MtlList::State::Ended) {
-            errors.report("submit: a list that is %s", !l ? "null" : l->state == MtlList::State::Submitted
-                                                                         ? "already submitted"
-                                                                         : "not ended");
+        if (!l || l->state != MtlList::State::Ended || l->serial.load(std::memory_order_relaxed)) {
+            errors.report("submit: a list that is %s", !l                                          ? "null"
+                                                       : l->state != MtlList::State::Ended ? "not ended"
+                                                                                           : "already submitted");
             return 0;
         }
     }
@@ -909,8 +909,7 @@ SubmitSerial MtlDevice::submit(std::span<CommandList* const> lists) {
         auto* l = static_cast<MtlList*>(c);
         for (MtlTexture* t : l->handedOff) t->heldFrom = serial;
         l->handedOff.clear();
-        l->state = MtlList::State::Submitted;
-        l->serial.store(serial, std::memory_order_release);
+        l->serial.store(serial, std::memory_order_release);  // the submitter's last write to the list
     }
     {
         std::lock_guard cl(countersMutex);
