@@ -159,13 +159,13 @@ def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> No
 
 
 def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
-    """A last member shorter than a frame: Manim's loop never reaches it, its set-up comes
-    in the Succession's finish, so Manim draws `a` through the whole play; the arm does not
-    take `a` off from the play's start."""
+    """Members of 23 frames and 1 at 30 fps: Manim's clock reaches the last member's start
+    only up to rounding, so its set-up comes in the Succession's finish and Manim draws `a`
+    through the whole play; the arm does not take `a` off from the play's start."""
     s = TL.Scene(fps=30)
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b)
-    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=0.01)))
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
     assert _stop_of(s) is None
     wire = pld_ir.tmp / "m.wire"
     wire.write_bytes(A.wire(s, A.MODEL))
