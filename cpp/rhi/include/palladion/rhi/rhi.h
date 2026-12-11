@@ -710,6 +710,8 @@ struct SyncCounters {
     uint64_t hostBarriers = 0;           // GPU writes made visible to mapRead at the end of a submission
     uint64_t queueWaits = 0;             // submissions that wait for the other queue
     uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
+    uint64_t stagingChunksFreed = 0;     // of those, released while the device lives
+    uint64_t stagingBytesHeld = 0;       // not a count of events: the bytes of the staging chunks the device holds now
     uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
                                          // work (on Metal, writes with nothing in flight go in place instead)
 };

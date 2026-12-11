@@ -562,7 +562,8 @@ public:
         std::abort();
     }
     void later(std::function<void()> fn) { garbage.push_back({0, std::move(fn)}); }
-    void tally(void (*fn)(SyncCounters&)) {
+    template <class F>
+    void tally(F&& fn) {
         std::lock_guard lock(countersMutex);
         fn(counters);
     }
@@ -2129,7 +2130,7 @@ uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
             void* p = nullptr;
             VK_CHECK(vkMapMemory(dev, c.memory, 0, VK_WHOLE_SIZE, 0, &p));
             c.mapped = static_cast<uint8_t*>(p);
-            tally([](SyncCounters& k) { ++k.stagingChunks; });
+            tally([&](SyncCounters& k) { ++k.stagingChunks, k.stagingBytesHeld += ai.allocationSize; });
         }
         c.used = 0;
         chunks.push_back(c);

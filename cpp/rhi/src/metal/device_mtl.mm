@@ -441,7 +441,8 @@ public:
     bool oracle() const { return sync == SyncMode::Oracle; }
     mutable std::mutex countersMutex;
     SyncCounters counters;
-    void tally(void (*fn)(SyncCounters&)) {
+    template <class F>
+    void tally(F&& fn) {
         std::lock_guard lock(countersMutex);
         fn(counters);
     }
@@ -1722,7 +1723,7 @@ std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size
             c.buffer = [device newBufferWithLength:std::max(kStagingChunk, aligned) options:MTLResourceStorageModeShared];
             c.buffer.label = @"rhi upload staging";
             track(c.buffer);
-            tally([](SyncCounters& k) { ++k.stagingChunks; });
+            tally([&](SyncCounters& k) { ++k.stagingChunks, k.stagingBytesHeld += c.buffer.allocatedSize; });
         }
         c.used = 0;
         chunks.push_back(c);
