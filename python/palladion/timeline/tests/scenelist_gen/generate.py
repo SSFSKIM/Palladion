@@ -1,6 +1,6 @@
 """The scene-list model's differential record (C3 V3): small timelines over small group
 structures, played in the pinned Manim CE 0.20.1's dry run, with the scene's lists and
-every named group's members after each play.
+every named group's members at each play's start and after each play.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/generate.py
 
@@ -42,7 +42,14 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
   `FadeTransformPieces`' group label + ".kmp", a `fade_transform_mismatches`'
   `FadeTransformPieces`' group label + ".ftp"). `members` covers the
   case's groups and the labelled groups made so far (not TransformMatchingShapes', whose
-  members are Manim's internal groups).
+  members are Manim's internal groups); and `made`, where the case has a
+  TransformMatchingShapes, the members of each of its groups named here (its group,
+  `.ts`, `.fs`, `.k<i>`, `.km`, `.kmp`, `.ftp`), so the drawn order can be read from the
+  record alone.
+- `start`: one entry per play, in `after`'s form (no `raises`): the lists and members
+  once the play's adds, every animation's set-up and its begin are done (Manim's
+  `Scene.begin_animations`), where the play starts drawing. A member list holds the
+  faded copies Manim's alignment pads it with there ("?"), which the model does not add.
 
 **Excluded** from the record, counted in its `excluded` field and never written as cases:
 
@@ -92,13 +99,14 @@ class Excluded(Exception):
 
 # -- running a case in Manim -----------------------------------------------------------
 def play_case(case: dict, copies: bool | str = False) -> list:
-    """The case's `after`, from Manim's dry run (raises Excluded). `copies`: a named group's
-    members may hold the faded copies Manim's alignment pads them with (named "?"), and
-    the case is not excluded for them (the scene's lists still may not hold one, unless
-    `copies` is "all")."""
+    """The case's `after`, from Manim's dry run (raises Excluded); the case's `start` is
+    written too. `copies`: a named group's members may hold the faded copies Manim's
+    alignment pads them with (named "?"), and the case is not excluded for them (the
+    scene's lists still may not hold one, unless `copies` is "all")."""
     names: dict[int, str] = {}
     objs: dict[str, object] = {}
     recorded: list[str] = []  # groups whose members are recorded, in order made
+    made: list[str] = []  # TransformMatchingShapes' groups whose members are recorded, in order named
 
     def name(m) -> str:
         return names.get(id(m), "?")
@@ -174,7 +182,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             names[id(anim.group)] = label
             names[id(anim.to_remove[1])] = label + ".fade_target"
             ts, rest = anim.animations[0].mobject, list(anim.animations[1:])
-            km = None
+            km = kmp = ftp = None
             if isinstance(rest[0], M.FadeTransformPieces) and len(rest) > 1:  # a key_map's, then the mismatches'
                 kmp = rest.pop(0).mobject
                 km = kmp[0]
@@ -182,7 +190,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             fs = rest[0].mobject
             if isinstance(rest[0], M.FadeTransformPieces):
                 names[id(fs)], names[id(fs[1])] = label + ".ftp", label + ".ftp'"
-                fs = fs[0]
+                ftp, fs = fs, fs[0]
             names[id(ts)], names[id(fs)] = label + ".ts", label + ".fs"
             first: dict = {}
             for i, q in enumerate(parts):
@@ -192,12 +200,33 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                             key=lambda sg: min(first[id(q)] for q in sg.submobjects))
             for i, sg in enumerate(groups):
                 names[id(sg)] = f"{label}.k{i}"
+            # their members, so a record's drawn order is read through them (copies hold no case's shape)
+            for obj in (anim.group, kmp, km, ftp, ts, fs, *groups):
+                if obj is not None:
+                    made.append(names[id(obj)])
+                    objs[names[id(obj)]] = obj
         return anim
 
     after: list = []
+    starts: list = []
+
+    def state() -> dict:
+        rec = {"mobjects": [name(m) for m in M_scene[0].mobjects],
+               "foreground": [name(m) for m in M_scene[0].foreground_mobjects],
+               "members": {g: [name(m) for m in objs[g].submobjects] for g in recorded}}
+        if made:
+            rec["made"] = {g: [name(m) for m in objs[g].submobjects] for g in made}
+        return rec
+
+    M_scene: list = []
 
     class S(M.Scene):
+        def begin_animations(self) -> None:
+            super().begin_animations()  # the play's adds, then each animation's set-up and begin
+            starts.append(state())
+
         def construct(self):
+            M_scene.append(self)
             for step, arg in case["steps"]:
                 if step == "add":
                     self.add(*(objs[x] for x in arg))
@@ -221,9 +250,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                         return
                     except Exception as e:  # noqa: BLE001
                         raise Excluded(f"raises: {type(e).__name__}") from e
-                    rec = {"mobjects": [name(m) for m in self.mobjects],
-                           "foreground": [name(m) for m in self.foreground_mobjects],
-                           "members": {g: [name(m) for m in objs[g].submobjects] for g in recorded}}
+                    rec = state()
                     seen = ([] if copies == "all" else rec["mobjects"] + rec["foreground"]) + (
                         [] if copies else [x for v in rec["members"].values() for x in v])
                     if "?" in seen:
@@ -231,6 +258,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                     after.append(rec)
 
     S().render()
+    case["start"] = starts
     return after
 
 

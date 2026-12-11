@@ -14,7 +14,7 @@ each refusal's remedy as worded and compare what the remedied scene draws with t
 generator, its transforms weighted to `ReplacementTransform`, so more of them write into
 a named group), kept where the SDK can write them: no `Transform` (refused there), no
 replacement with its flag set off, adds only before the first play. Each is played as
-`generate.py` plays one, with every named group's members after each play.
+`generate.py` plays one, with every named group's members at each play's start and after it.
 """
 
 from __future__ import annotations
