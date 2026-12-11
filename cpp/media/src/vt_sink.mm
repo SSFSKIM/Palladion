@@ -5,6 +5,7 @@
 #include "convert.h"
 #include "mux.h"
 #include "palladion/media/sink.h"
+#include "palladion/media/testing.h"
 
 #include <CoreMedia/CoreMedia.h>
 #include <CoreVideo/CoreVideo.h>
@@ -13,6 +14,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 
@@ -66,6 +68,10 @@ public:
             CFStringRef key;
             CFTypeRef value;
         } props[] = {
+            // A master encode trades encoding effort for rate (the owner's ruling of 2026-12-11): on the mini's M2 Pro
+            // it doubles the rate (4K 102 against 52 fps) for about 2 dB of luma PSNR on the hardest content measured.
+            // Real-time mode, which changes the bytes and not the rate at 4K, stays off.
+            {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},
             // Frames leave in presentation order, so the muxer needs no reordering timestamps.
@@ -77,12 +83,26 @@ public:
             {kVTCompressionPropertyKey_TransferFunction, transfer_},
             {kVTCompressionPropertyKey_YCbCrMatrix, matrix_},
         };
-        for (const auto& p : props)
+        for (const auto& p : props) {
             if (OSStatus e = VTSessionSetProperty(session_, p.key, p.value); e != noErr) {
                 fail(status([(__bridge NSString*)p.key UTF8String], e));
                 return;
             }
+            keys_.push_back(p.key);
+        }
         VTCompressionSessionPrepareToEncodeFrames(session_);
+        // An encoder may take a hint it does not act on; this one is read back, so a session that does not report it
+        // set never encodes a master.
+        CFTypeRef speed = nullptr;
+        const OSStatus e = VTSessionCopyProperty(session_, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+                                                 kCFAllocatorDefault, &speed);
+        const bool kept = e == noErr && speed && CFEqual(speed, kCFBooleanTrue);
+        if (speed) CFRelease(speed);
+        if (!kept) {
+            fail(std::string([(__bridge NSString*)kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality UTF8String]) +
+                 (e != noErr ? " could not be read back (" + std::to_string(int(e)) + ")" : " did not read back as true"));
+            return;
+        }
         CFBooleanRef hw = nullptr;
         if (VTSessionCopyProperty(session_, kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
                                   kCFAllocatorDefault, &hw) != noErr ||
@@ -272,6 +292,24 @@ public:
         std::lock_guard lock(m_);
         return stats_;
     }
+
+    // testing::encoderSessionProperties.
+    std::map<std::string, std::string> readBack() const {
+        std::map<std::string, std::string> m;
+        if (!session_ || finished_) return m;
+        for (CFStringRef key : keys_) {
+            std::string name = [(__bridge NSString*)key UTF8String];
+            if (const std::string prefix = "kVTCompressionPropertyKey_"; name.rfind(prefix, 0) == 0) name.erase(0, prefix.size());
+            CFTypeRef v = nullptr;
+            if (OSStatus e = VTSessionCopyProperty(session_, key, kCFAllocatorDefault, &v); e != noErr || !v) {
+                m[name] = "unreadable (" + std::to_string(int(e)) + ")";
+                continue;
+            }
+            m[name] = describe(v);
+            CFRelease(v);
+        }
+        return m;
+    }
     std::string error() const override {
         std::lock_guard lock(m_);
         return error_;
@@ -293,6 +331,13 @@ private:
         bool delivered = false;  // HandOffBeforeCompletion: delivered at record(), so pb is the encoder's
         SubmitSerial serial = 0;  // the submission that wrote it, once submitted
     };
+
+    static std::string describe(CFTypeRef v) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) return CFBooleanGetValue((CFBooleanRef)v) ? "true" : "false";
+        if (CFGetTypeID(v) == CFStringGetTypeID()) return [(__bridge NSString*)v UTF8String];
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) return [[(__bridge NSNumber*)v stringValue] UTF8String];
+        return [[(__bridge id)v description] UTF8String];
+    }
 
     bool fail(const std::string& why) {
         std::lock_guard lock(m_);
@@ -475,6 +520,7 @@ private:
     VTCompressionSessionRef session_ = nullptr;
     CVPixelBufferPoolRef pool_ = nullptr;  // the session's
     CFStringRef primaries_ = nullptr, transfer_ = nullptr, matrix_ = nullptr;
+    std::vector<CFStringRef> keys_;  // the compression properties set on the session, in order
     std::unique_ptr<ChildProcess> mux_;
     std::unordered_map<uint32_t, Surface> surfaces_;  // by IOSurfaceID; recording thread only
     std::unordered_map<uint32_t, Surface> evicted_;   // taken back in the open encoder, destroyed once it is submitted
@@ -490,6 +536,15 @@ private:
 };
 
 }  // namespace
+
+namespace testing {
+
+std::map<std::string, std::string> encoderSessionProperties(const FrameSink& sink) {
+    const auto* vt = dynamic_cast<const VtSink*>(&sink);
+    return vt ? vt->readBack() : std::map<std::string, std::string>{};
+}
+
+}  // namespace testing
 
 std::unique_ptr<FrameSink> createVtSink(Device& dev, const HardwareSinkOptions& o, std::string* error) {
     auto s = std::make_unique<VtSink>(dev, o);
