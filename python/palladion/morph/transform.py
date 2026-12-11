@@ -291,6 +291,7 @@ class Transform(Morphing):
                     f"{', '.join(props)}), so it may move while the play runs, and Manim copies it when the play "
                     "begins. Place the target once, with next_to before the timeline.")
         ids = {id(n): n for n in held}
+        # LENS-HEAD: `compiler.authors` is the compiler's own; read `compiler.writers(n, prop)` per held node.
         for (nid, prop), writers in compiler.authors.items():
             if nid not in ids:
                 continue
@@ -319,6 +320,7 @@ class Transform(Morphing):
         clips on the property than records), is refused here."""
         for n in self._result_nodes():
             for prop in dict.fromkeys(type(n)._prop_names().values()):
+                # LENS-HEAD: `compiler.written` is the compiler's own; read `compiler.recorded(n, prop)`.
                 if len(n.clips(prop)) > len(compiler.written.get((id(n), prop), [])):
                     raise NotImplementedError(
                         f"{type(self).__name__}{at(self)}: a clip written on {_name(n)} directly ({prop}), which no "
@@ -354,6 +356,7 @@ class Transform(Morphing):
             authored = _reshaped_as_authored(node)
             reshaped = False
             for prop in ("geometry", *(p for p in _GEOMETRY_NAMES)):
+                # LENS-HEAD: `compiler.written` is the compiler's own; read `compiler.recorded` and `compiler.writers`.
                 recs = compiler.written.get((id(node), prop), [])
                 if len(node.clips(prop)) > len(recs) or any(not compiler.before(self, leaf) for leaf, *_ in recs):
                     reshaped = True
@@ -485,6 +488,7 @@ def _live_readers(compiler) -> list:
                 continue
             for prop in dict.fromkeys(type(n)._prop_names().values()):
                 clips = n.clips(prop)
+                # LENS-HEAD: `compiler.written` is the compiler's own; read `compiler.recorded(n, prop)`.
                 if len(clips) <= len(compiler.written.get((id(n), prop), [])):
                     continue
                 exprs = [x for c in clips for v in (c.start, c.end, c.expr, c.rate, c.spring)
