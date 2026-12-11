@@ -659,3 +659,19 @@ only, `b_s` on), 1080p / 4K: W-math 0.06 / 0.33, W-illus-flat 0.52 / 1.30, W-ill
 figure under re-measurement), S-60k 0.87 / 1.82: 5-8x below a full G2 frame at 1080p, about half the CPU path's fused
 resolve on the same frames, with no CPU work. Writing records costs the fine pass 12-17% (W-illus-flat 3.19 to 3.63 ms,
 S-60k 7.20 to 8.17 at 1080p), mostly the key pass over every segment.
+
+**The key's coordinates, and the fade test** [untimed; model and CPU executor]. The kept-coverage key takes segment
+ends in absolute frame-grid coordinates. That is right for the design as it stands: a tile is compared only with the
+reference frame's tile at the same position, and per tile the key study finds no case of equal key inputs covering
+differently. A cache matching tiles across positions would need tile-relative ends plus the tile's in-frame extent
+(a segment shared by neighbouring tiles has the same absolute ends in both); that form is noted and not built. On a
+fade that takes one draw's opacity from 1 down to 0.55 and back over 16 frames: a large opaque solid above other
+content re-keys, at each crossing, exactly the tiles where it is the cut (298 at 1080p, 866 at 4K) and nothing else,
+and the frames inside the fade re-key nothing; an edged draw's crossing re-keys nothing (the cut is defined by solids
+only); the bottom solid's crossing re-keys nothing (nothing lies below it to cut) and changes only the record's opaque
+flag, which the composite's validity check against the current paints catches, recomputing the tile once.
+**Composite-only on Metal** [untimed, indicative; mini, bb1959ada]: exact (records from the GPU's own coverage pass
+equal the model's per tile; composited frames equal the model's render byte for byte; the swapped-draw variant
+refused), 1080p / 4K GPU ms: W-illus-flat 5.69 / 13.8, W-illus-flat-paint 10.6 / 27.7, S-60k 9.17 / 18.4, W-math 0.36
+/ 1.34, about 11x the L4; a byte-preserving fix (per-tile entry data staged once in threadgroup memory, entries skipped
+per pixel by their row bits) is under way.
