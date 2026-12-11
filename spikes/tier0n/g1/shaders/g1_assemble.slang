@@ -28,28 +28,92 @@ uint wg_exclusive(uint v, uint lid, out uint total) {  // 256 threads
   return r;
 }
 
-// pc.a: 0 count (R_ROWCNT), 1 write (R_ROWPAIRS at the scanned offsets). One group of 256 per strip row.
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void rows(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
-  int R = int(gid.x);
-  uint n = gCtr[K_NITEMS];
-  uint base = pc.a != 0u ? wget(R_ROWCNT, uint(R)) : 0u;
-  for (uint c0 = 0u; c0 < n; c0 += 256u) {
-    uint it = c0 + lid;
-    bool inr = false;
-    int r0 = 0;
-    if (it < n) {
-      r0 = int(wget(R_ITEMS, it * G1_ITEM_WORDS + 11u));
-      int r1 = int(wget(R_ITEMS, it * G1_ITEM_WORDS + 12u));
-      inr = r0 <= R && R <= r1;
-    }
-    uint t;
-    uint rank = wg_exclusive(inr ? 1u : 0u, lid, t);
-    if (pc.a != 0u && inr) wput(R_ROWPAIRS, base + rank, wget(R_PCNT, it) + uint(R - r0));
-    base += t;
+// ---------------------------------------------------------------- the rows' pair lists
+// Per strip row, its pairs in item order. Blocks of 32 consecutive items (one subgroup): `rw_span` finds a block's
+// rows, `rw_count` counts per (block, row) its items in the row, `rw_rows` (a thread per row) turns them into the
+// block's offsets in the row, in block order, and the row's count (R_ROWCNT, then scanned), and `rw_write` places
+// every pair at its row's base + its block's offset + its rank among the block's lanes (a ballot).
+struct ItemLane {
+  uint it;
+  int r0, r1;
+  bool has;
+};
+ItemLane item_lane(uint j, uint l) {
+  ItemLane x;
+  x.it = 32u * j + l;
+  x.has = x.it < gCtr[K_NITEMS];
+  x.r0 = 0;
+  x.r1 = -1;
+  if (x.has) {
+    x.r0 = int(wget(R_ITEMS, x.it * G1_ITEM_WORDS + 11u));
+    x.r1 = int(wget(R_ITEMS, x.it * G1_ITEM_WORDS + 12u));
+    x.has = x.r0 <= x.r1;
   }
-  if (pc.a == 0u && lid == 0u) wput(R_ROWCNT, uint(R), base);
+  return x;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void rw_span(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NIBLK]) return;
+  ItemLane x = item_lane(j, l);
+  int mn = WaveActiveMin(x.has ? x.r0 : 0x7fffffff), mx = WaveActiveMax(x.has ? x.r1 : -0x7fffffff);
+  if (l == 0u) {
+    bool any = mn <= mx;
+    wput(R_RBSPAN, 2u * j, uint(any ? mn : 0));
+    wput(R_RBSPAN, 2u * j + 1u, uint(any ? mx : -1));
+    wput(R_RBSZ, j, any ? uint(mx - mn + 1) : 0u);
+  }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void rw_count(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NIBLK]) return;
+  ItemLane x = item_lane(j, l);
+  int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+  uint base = wget(R_RBSZ, j);
+  for (int R = mn; R <= mx; ++R) {
+    uint c = WaveActiveCountBits(x.has && x.r0 <= R && R <= x.r1);
+    if (l == 0u) wput(R_RBROW, base + uint(R - mn), c);
+  }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void rw_rows(uint3 tid : SV_DispatchThreadID) {
+  int R = int(tid.x);
+  if (uint(R) >= cU(C_NROWS)) return;
+  uint nb = gCtr[K_NIBLK], run = 0u;
+  for (uint j = 0u; j < nb; ++j) {
+    int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+    if (R < mn || R > mx) continue;
+    uint o = wget(R_RBSZ, j) + uint(R - mn);
+    uint c = wget(R_RBROW, o);
+    wput(R_RBROW, o, run);
+    run += c;
+  }
+  wput(R_ROWCNT, uint(R), run);
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void rw_write(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NIBLK]) return;
+  ItemLane x = item_lane(j, l);
+  int mn = int(wget(R_RBSPAN, 2u * j)), mx = int(wget(R_RBSPAN, 2u * j + 1u));
+  uint base = wget(R_RBSZ, j);
+  for (int R = mn; R <= mx; ++R) {
+    bool c = x.has && x.r0 <= R && R <= x.r1;
+    uint rank = WavePrefixCountBits(c);
+    if (c) {
+      uint pos = wget(R_ROWCNT, uint(R)) + wget(R_RBROW, base + uint(R - mn)) + rank;
+      wput(R_ROWPAIRS, pos, wget(R_PCNT, x.it) + uint(R - x.r0));
+    }
+  }
 }
 
 uint row_first(uint R) { return wget(R_ROWCNT, R); }
@@ -91,78 +155,162 @@ uint first_span_after(uint sb, uint ns, int x) {
   return lo;
 }
 
-// pc.a: 0 count (each wide tile's commands to its tile word 1, the row's total to R_ROWCMD), 1 write.
-// One group of 256 per strip row; wide tiles in chunks of 256.
+// ---------------------------------------------------------------- commands
+// Per wide tile, the commands of its row's pairs in pair (item) order, each pair's in span order. Blocks of 32
+// consecutive row-major pairs (one subgroup; a block may straddle two rows, so wide tiles are keyed by their global
+// index row * ntw + wt): `as_span` finds a block's wide tiles, `as_count` counts per (block, wide tile) its
+// commands, `as_tiles` (a thread per wide tile) turns them into the block's offsets in the wide tile, in block order,
+// and the wide tile's count (R_TCMD, then scanned to its first command), `as_write` writes every command at its wide
+// tile's first + its block's offset + the commands of earlier lanes (a prefix sum) + its rank in its pair, and
+// `as_finish` writes the tile words.
+struct PairLane {
+  uint p, item, sb, ns, pdata, R;
+  int wt0, wt1;  // wide tiles in the row it reaches (wt1 < wt0: none)
+  bool has;
+};
+PairLane pair_lane(uint j, uint l) {
+  PairLane x;
+  uint e = 32u * j + l;
+  x.has = e < gCtr[K_NPAIRS];
+  x.wt0 = 0;
+  x.wt1 = -1;
+  x.p = 0u; x.item = 0u; x.sb = 0u; x.ns = 0u; x.pdata = 0u; x.R = 0u;
+  if (!x.has) return x;
+  x.p = wget(R_ROWPAIRS, e);
+  uint q = x.p * G1_PAIR_WORDS;
+  x.R = wget(R_PAIRS, q + P_ROW);
+  x.ns = wget(R_PAIRS, q + P_SPANN);
+  x.sb = wget(R_PSIZE, 3u * x.p + 2u);
+  x.item = wget(R_PAIRS, q + P_ITEM);
+  uint e0 = row_first(x.R);
+  uint rowbase = wget(R_ROWDATA, e0);
+  x.pdata = wget(R_PAIRS, q + P_FINAL) - rowbase;
+  if (x.ns == 0u) { x.has = false; return x; }
+  int WA = int(cU(C_WA)), ww = int(cU(C_WW));
+  int lo = max(int(wget(R_SPANS, x.sb * 4u)), 0), hi = min(int(wget(R_SPANS, (x.sb + x.ns - 1u) * 4u + 1u)), WA);
+  if (lo >= hi) { x.has = false; return x; }
+  x.wt0 = lo / ww;
+  x.wt1 = (hi - 1) / ww;
+  return x;
+}
+// the commands pair lane x makes in wide tile wt of its row; with `write`, written from command index c
+uint pair_commands(PairLane x, int wt, bool write, uint c) {
+  if (!x.has || wt < x.wt0 || wt > x.wt1) return 0u;
+  int WA = int(cU(C_WA)), ww = int(cU(C_WW));
+  int wx0 = wt * ww, wx1 = wx0 + ww;
+  uint ccap = gConst[C_OCAP + 1u];
+  uint k = 0u;
+  for (uint i = first_span_after(x.sb, x.ns, wx0); i < x.ns; ++i) {
+    uint o = (x.sb + i) * 4u;
+    int sx0 = int(wget(R_SPANS, o)), sx1 = int(wget(R_SPANS, o + 1u));
+    if (sx0 >= wx1) break;
+    int cx0 = max(max(sx0, 0), wx0), cx1 = min(min(sx1, WA), wx1);
+    if (cx0 >= cx1) continue;
+    if (write) {
+      uint op = wget(R_SPANS, o + 2u), off = wget(R_SPANS, o + 3u);
+      uint w0w = op | (uint(cx0 - wx0) << 4) | (uint(cx1 - 1 - wx0) << 10) | (x.item << 16);
+      uint w1w = op != kOpFill ? x.pdata + off + uint(cx0 - sx0) * (op == kOpMask ? 8u : 2u) : 0u;
+      uint cc = c + k;
+      if (2u * cc + 1u < ccap) {
+        gCmds[2u * cc] = w0w;
+        gCmds[2u * cc + 1u] = w1w;
+      } else {
+        overflow(O_CMDS, 2u * cc + 2u);
+      }
+    }
+    k += 1u;
+  }
+  return k;
+}
+
 [shader("compute")]
-[numthreads(256, 1, 1)]
-void assemble(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
-  uint R = gid.x;
-  uint ntw = cU(C_NTW), ww = cU(C_WW), nt4 = cU(C_NT4);
-  int WA = int(cU(C_WA));
+[numthreads(64, 1, 1)]
+void as_span(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NABLK]) return;
+  PairLane x = pair_lane(j, l);
+  uint ntw = cU(C_NTW);
+  int g0 = int(x.R * ntw) + x.wt0, g1 = int(x.R * ntw) + x.wt1;
+  int mn = WaveActiveMin(x.has ? g0 : 0x7fffffff), mx = WaveActiveMax(x.has ? g1 : -0x7fffffff);
+  if (l == 0u) {
+    bool any = mn <= mx;
+    wput(R_ABSPAN, 2u * j, uint(any ? mn : 0));
+    wput(R_ABSPAN, 2u * j + 1u, uint(any ? mx : -1));
+    wput(R_ABSZ, j, any ? uint(mx - mn + 1) : 0u);
+  }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void as_count(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NABLK]) return;
+  PairLane x = pair_lane(j, l);
+  uint ntw = cU(C_NTW);
+  int mn = int(wget(R_ABSPAN, 2u * j)), mx = int(wget(R_ABSPAN, 2u * j + 1u));
+  uint base = wget(R_ABSZ, j);
+  for (int T = mn; T <= mx; ++T) {
+    int wt = T - int(x.R * ntw);
+    uint n = WaveActiveSum(pair_commands(x, wt, false, 0u));
+    if (l == 0u) wput(R_ABROW, base + uint(T - mn), n);
+  }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void as_tiles(uint3 tid : SV_DispatchThreadID) {
+  uint T = tid.x, ntw = cU(C_NTW);
+  if (T >= ntw * cU(C_NROWS)) return;
+  uint R = T / ntw;
+  uint e0 = row_first(R), e1 = row_end(R);
+  uint run = 0u;
+  if (e0 < e1)
+    for (uint j = e0 / 32u; j <= (e1 - 1u) / 32u; ++j) {
+      int mn = int(wget(R_ABSPAN, 2u * j)), mx = int(wget(R_ABSPAN, 2u * j + 1u));
+      if (int(T) < mn || int(T) > mx) continue;
+      uint o = wget(R_ABSZ, j) + (T - uint(mn));
+      uint c = wget(R_ABROW, o);
+      wput(R_ABROW, o, run);
+      run += c;
+    }
+  wput(R_TCMD, T, run);
+  gTiles[4u * T + 1u] = run;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void as_write(uint3 tid : SV_DispatchThreadID) {
+  uint j = tid.x / 32u, l = tid.x % 32u;
+  if (j >= gCtr[K_NABLK]) return;
+  PairLane x = pair_lane(j, l);
+  uint ntw = cU(C_NTW);
+  int mn = int(wget(R_ABSPAN, 2u * j)), mx = int(wget(R_ABSPAN, 2u * j + 1u));
+  uint base = wget(R_ABSZ, j);
+  for (int T = mn; T <= mx; ++T) {
+    int wt = T - int(x.R * ntw);
+    uint n = pair_commands(x, wt, false, 0u);
+    uint before = WavePrefixSum(n);
+    if (n > 0u) pair_commands(x, wt, true, wget(R_TCMD, uint(T)) + wget(R_ABROW, base + uint(T - mn)) + before);
+  }
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void as_finish(uint3 tid : SV_DispatchThreadID) {
+  uint T = tid.x, ntw = cU(C_NTW), ww = cU(C_WW), nt4 = cU(C_NT4);
+  if (T >= ntw * cU(C_NROWS)) return;
+  uint R = T / ntw, wt = T % ntw;
+  uint k = gTiles[4u * T + 1u];
   uint e0 = row_first(R), e1 = row_end(R);
   uint rowbase = e0 < e1 ? wget(R_ROWDATA, e0) : 0u;
-  uint cbase = pc.a != 0u ? wget(R_ROWCMD, R) : 0u;
-  uint ccap = gConst[C_OCAP + 1u];
-  for (uint w0 = 0u; w0 < ntw; w0 += 256u) {
-    uint wt = w0 + lid;
-    bool act = wt < ntw;
-    int wx0 = int(wt * ww), wx1 = wx0 + int(ww);
-    uint tile = R * ntw + wt;
-    uint count = 0u;
-    if (pc.a != 0u && act) count = gTiles[4u * tile + 1u];
-    uint t;
-    uint start = cbase + wg_exclusive(count, lid, t);
-    uint k = 0u;
-    if (act)
-      for (uint e = e0; e < e1; ++e) {
-        uint p = wget(R_ROWPAIRS, e), q = p * G1_PAIR_WORDS;
-        uint ns = wget(R_PAIRS, q + P_SPANN);
-        if (ns == 0u) continue;
-        uint sb = wget(R_PSIZE, 3u * p + 2u);
-        uint item = wget(R_PAIRS, q + P_ITEM);
-        uint pdata = pc.a != 0u ? wget(R_PAIRS, q + P_FINAL) - rowbase : 0u;
-        for (uint i = first_span_after(sb, ns, wx0); i < ns; ++i) {
-          uint o = (sb + i) * 4u;
-          int sx0 = int(wget(R_SPANS, o)), sx1 = int(wget(R_SPANS, o + 1u));
-          if (sx0 >= wx1) break;
-          int cx0 = max(max(sx0, 0), wx0), cx1 = min(min(sx1, WA), wx1);
-          if (cx0 >= cx1) continue;
-          if (pc.a != 0u) {
-            uint op = wget(R_SPANS, o + 2u), off = wget(R_SPANS, o + 3u);
-            uint c = start + k;
-            uint w0w = op | (uint(cx0 - wx0) << 4) | (uint(cx1 - 1 - wx0) << 10) | (item << 16);
-            uint w1w = op != kOpFill ? pdata + off + uint(cx0 - sx0) * (op == kOpMask ? 8u : 2u) : 0u;
-            if (2u * c + 1u < ccap) {
-              gCmds[2u * c] = w0w;
-              gCmds[2u * c + 1u] = w1w;
-            } else {
-              overflow(O_CMDS, 2u * c + 2u);
-            }
-          }
-          k += 1u;
-        }
-      }
-    if (pc.a == 0u) {
-      if (act) gTiles[4u * tile + 1u] = k;
-      uint tt;
-      wg_exclusive(k, lid, tt);
-      cbase += tt;
-    } else {
-      if (act) {
-        uint cb = 0u;
-        if (k > 0u)
-          for (uint b = 0u; b < ww / 4u; ++b)
-            if ((wget(R_OWNER, R * nt4 + (ww / 4u) * wt + b) & 0x80000000u) != 0u) cb |= 1u << b;
-        gTiles[4u * tile] = k > 0u ? start : 0u;
-        gTiles[4u * tile + 1u] = k;
-        gTiles[4u * tile + 2u] = k > 0u ? rowbase : 0u;
-        gTiles[4u * tile + 3u] = cb;
-        wput(R_WTFLAG, tile, cb != 0u ? 1u : 0u);
-      }
-      cbase += t;
-    }
-  }
-  if (pc.a == 0u && lid == 0u) wput(R_ROWCMD, R, cbase);
+  uint cb = 0u;
+  if (k > 0u)
+    for (uint b = 0u; b < ww / 4u; ++b)
+      if ((wget(R_OWNER, R * nt4 + (ww / 4u) * wt + b) & 0x80000000u) != 0u) cb |= 1u << b;
+  gTiles[4u * T] = k > 0u ? wget(R_TCMD, T) : 0u;
+  gTiles[4u * T + 2u] = k > 0u ? rowbase : 0u;
+  gTiles[4u * T + 3u] = cb;
+  wput(R_WTFLAG, T, cb != 0u ? 1u : 0u);
 }
 
 // after the scan of R_WTFLAG: simple tiles ascending, then complex ones ascending

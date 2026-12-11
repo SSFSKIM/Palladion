@@ -78,7 +78,14 @@
 #define R_BROW 31       // per (block, row of its span) 2 words: entries and pieces, then their offsets in the pair
 #define R_TCNT 32       // per pair: its distinct 4 x 4 tiles (scanned to its first tile's global index)
 #define R_TRES 33       // per tile (global): op | gap filled before it << 4 | data words << 8
-#define R_COUNT 34      // regions
+#define R_RBSPAN 34     // per block of 32 items 2 words: first and last strip row of its items
+#define R_RBSZ 35       // per item block: rows in its span (scanned to its R_RBROW base)
+#define R_RBROW 36      // per (item block, row of its span): pairs, then their offset in the row
+#define R_ABSPAN 37     // per block of 32 row-major pairs 2 words: first and last wide tile (global index) they reach
+#define R_ABSZ 38       // per pair block: wide tiles in its span (scanned to its R_ABROW base)
+#define R_ABROW 39      // per (pair block, wide tile of its span): commands, then their offset in the wide tile
+#define R_TCMD 40       // per wide tile: commands (scanned to its first command)
+#define R_COUNT 41      // regions
 #define C_WORDS (C_REG + 2 * R_COUNT)
 
 // CTR words
@@ -104,6 +111,10 @@
 #define K_NBLOCKS 29    // segment blocks
 #define K_NBSPAN 30     // (block, row) records
 #define K_NTILES 31     // the sweep's tiles (distinct tiles of every pair)
+#define K_NIBLK 32      // blocks of 32 items
+#define K_NABLK 33      // blocks of 32 row-major pairs
+#define K_NRBROW 34     // (item block, row) records
+#define K_NABROW 35     // (pair block, wide tile) records
 #define K_ERROR 16      // bit flags: 1 overflow of a region (see K_OVER), 2 too many paints, 4 non-finite curve,
                         // 8 curve too long or too deep, 16 sweep with more than 8 segments in a pixel (impossible)
 #define K_OVER 64       // per region: the words it needed when it overflowed (max), R_COUNT + 8 words

@@ -69,8 +69,8 @@ struct Builder::Impl {
   gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_prep_flags, *k_prep_items, *k_prep_paints,
       *k_fl_items, *k_fl_points, *k_fl_count, *k_fl_kept, *k_fl_begins, *k_fl_records, *k_fl_emit, *k_fl_finish,
       *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sw_prep, *k_sw_tile, *k_sw_spans,
-      *k_rows, *k_rowdata,
-      *k_data_copy, *k_assemble, *k_lists;
+      *k_rowdata, *k_data_copy, *k_lists, *k_set_div, *k_rw_span, *k_rw_count, *k_rw_rows, *k_rw_write, *k_as_span,
+      *k_as_count, *k_as_tiles, *k_as_write, *k_as_finish;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // resident regime
   gpu::Buffer *work = nullptr, *paints = nullptr, *data = nullptr, *tiles = nullptr, *cmds = nullptr,
               *lists = nullptr, *ctr = nullptr;
@@ -124,10 +124,18 @@ struct Builder::Impl {
     k_sw_tile = dev.kernel(sw, "sw_tile");
     k_sw_spans = dev.kernel(sw, "sw_spans");
     auto a = spv(tier0n_spv_g1_assemble, tier0n_spv_g1_assemble_words);
-    k_rows = dev.kernel(a, "rows");
+    k_set_div = dev.kernel(u, "set_div");
+    k_rw_span = dev.kernel(a, "rw_span");
+    k_rw_count = dev.kernel(a, "rw_count");
+    k_rw_rows = dev.kernel(a, "rw_rows");
+    k_rw_write = dev.kernel(a, "rw_write");
+    k_as_span = dev.kernel(a, "as_span");
+    k_as_count = dev.kernel(a, "as_count");
+    k_as_tiles = dev.kernel(a, "as_tiles");
+    k_as_write = dev.kernel(a, "as_write");
+    k_as_finish = dev.kernel(a, "as_finish");
     k_rowdata = dev.kernel(a, "rowdata");
     k_data_copy = dev.kernel(a, "data_copy");
-    k_assemble = dev.kernel(a, "assemble");
     k_lists = dev.kernel(a, "lists");
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max(o.slots, 1u));
@@ -291,6 +299,13 @@ struct Builder::Impl {
     at_least(R_BROW, 2u << 16);
     at_least(R_TCNT, 1u << 16);
     at_least(R_TRES, 1u << 16);
+    at_least(R_RBSPAN, 2 * (uint64_t(n) / 32 + 2));
+    at_least(R_RBSZ, uint64_t(n) / 32 + 2);
+    at_least(R_RBROW, 1u << 16);
+    at_least(R_ABSPAN, 2u << 12);
+    at_least(R_ABSZ, 1u << 12);
+    at_least(R_ABROW, 1u << 16);
+    at_least(R_TCMD, uint64_t(s.nrows) * s.ntw + 1);
     at_least(R_SEGS, 4u << 16);
     at_least(R_CONT, 1u << 14);
     at_least(R_PAIRS, G1_PAIR_WORDS << 16);
@@ -332,6 +347,13 @@ struct Builder::Impl {
     p.c = set;
     p.d = mul;
     e->dispatch(k_set_args, 1, 1, 1, &p, sizeof p);
+  }
+  void div(gpu::Encoder* e, uint32_t src, uint32_t d, uint32_t dst) {
+    Push p;
+    p.a = src;
+    p.b = d;
+    p.c = dst;
+    e->dispatch(k_set_div, 1, 1, 1, &p, sizeof p);
   }
   void dispatch_args(gpu::Encoder* e, gpu::Kernel* k, uint32_t set, const Push& p) {
     e->dispatch_indirect(k, ctr, (K_ARGS + 4 * set) * 4, &p, sizeof p);
@@ -439,26 +461,41 @@ struct Builder::Impl {
     dispatch_args(e, k_sw_tile, 7, none);
     e->barrier();
     dispatch_args(e, k_sw_spans, 3, none);
-    e->dispatch(k_rows, nrows, 1, 1, &none, sizeof none);
+    div(e, K_NITEMS, 32, K_NIBLK);
     e->barrier();
     stamp("sweep");
+    // each row's pairs in item order, by blocks of 32 items (g1_assemble.slang)
+    set_args(e, K_NIBLK, 2, 8);
+    e->barrier();
+    dispatch_args(e, k_rw_span, 8, none);
+    e->barrier();
+    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW);
+    dispatch_args(e, k_rw_count, 8, none);
+    e->barrier();
+    e->dispatch(k_rw_rows, (nrows + 63) / 64, 1, 1, &none, sizeof none);
+    e->barrier();
     scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
-    {
-      Push p = P(1);
-      e->dispatch(k_rows, nrows, 1, 1, &p, sizeof p);
-    }
+    dispatch_args(e, k_rw_write, 8, none);
     e->barrier();
     dispatch_args(e, k_rowdata, 2, none);
     e->barrier();
     scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA);
     dispatch_args(e, k_data_copy, 3, none);
-    e->dispatch(k_assemble, nrows, 1, 1, &none, sizeof none);
+    div(e, K_NPAIRS, 32, K_NABLK);
     e->barrier();
-    scan(e, R_ROWCMD, 1, kNone, nrows, K_NCMDS);
-    {
-      Push p = P(1);
-      e->dispatch(k_assemble, nrows, 1, 1, &p, sizeof p);
-    }
+    // commands per wide tile, by blocks of 32 row-major pairs
+    set_args(e, K_NABLK, 2, 9);
+    e->barrier();
+    dispatch_args(e, k_as_span, 9, none);
+    e->barrier();
+    scan(e, R_ABSZ, 1, K_NABLK, 0, K_NABROW);
+    dispatch_args(e, k_as_count, 9, none);
+    e->barrier();
+    e->dispatch(k_as_tiles, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
+    e->barrier();
+    scan(e, R_TCMD, 1, kNone, nrows * ntw, K_NCMDS);
+    dispatch_args(e, k_as_write, 9, none);
+    e->dispatch(k_as_finish, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
     scan(e, R_WTFLAG, 1, kNone, nrows * ntw, K_NCOMPLEX);
     e->dispatch(k_lists, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
@@ -706,6 +743,10 @@ struct Builder::Impl {
   at_least(R_BROW, uint64_t(k[K_NBSPAN]) * 2);
   at_least(R_TCNT, c.pairs);
   at_least(R_TRES, k[K_NTILES]);
+  at_least(R_RBROW, k[K_NRBROW]);
+  at_least(R_ABSPAN, 2 * (uint64_t(c.pairs) / 32 + 2));
+  at_least(R_ABSZ, uint64_t(c.pairs) / 32 + 2);
+  at_least(R_ABROW, k[K_NABROW]);
     at_least(R_PIECES, uint64_t(c.pieces) * G1_PIECE_WORDS);
     at_least(R_SCRATCH, c.scratch);
     at_least(R_DATAUB, c.data_ub);

@@ -14,6 +14,13 @@ void set_args(uint3 tid : SV_DispatchThreadID) {
   gCtr[K_ARGS + 4u * pc.c + 2u] = 1u;
 }
 
+// gCtr[pc.c] = ceil(gCtr[pc.a] / pc.b)
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void set_div(uint3 tid : SV_DispatchThreadID) {
+  gCtr[pc.c] = (gCtr[pc.a] + pc.b - 1u) / pc.b;
+}
+
 // ---------------------------------------------------------------- scan
 // Exclusive prefix sums, in place, of n records of k words (k <= 4, each component on its own) at region pc.a.
 // pc.b = k; n = pc.c != ~0 ? gCtr[pc.c] : pc.d; totals to CTR[pc.e + c] (pc.e != ~0) and CTR[K_SCANTOTAL + c].
