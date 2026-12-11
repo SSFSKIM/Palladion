@@ -879,12 +879,19 @@ def gpu_struct_layout(t, path: str, out: list, seen: set, handles: list) -> None
         if name in seen:
             return
         seen.add(name)
+        after = None  # the first field with no offset (a handle, in Metal's reflection)
         for f in t.get("fields", []):
             fp = f"{path}.{f['name']}"
             b = f.get("binding", {})
             if b.get("kind") != "uniform":
                 handles.append((fp, f["type"]))
+                after = after or fp
                 continue
+            if after:
+                # Metal's reflection lays a struct out without its resource ids, so the offsets it gives the fields
+                # after one are not where the fields are: they could not be checked.
+                raise ShaderError(f"{fp} follows the handle {after}: a DescriptorHandle field comes after every other "
+                                  f"field of its struct (Metal's reflection gives the fields after one no true offset)")
             out.append((fp, "offset", b.get("offset")))
             out.append((fp, "size", b.get("size")))
             gpu_struct_layout(f["type"], fp, out, seen, handles)
@@ -925,7 +932,10 @@ def gpu_check_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> Non
             raise ShaderError(f"{module}: pushed block {p['name']!r} is missing from the Metal reflection")
         a, b, ha, hb = [], [], [], []
         gpu_struct_layout(p["type"]["elementType"], p["name"], a, set(), ha)
-        gpu_struct_layout(m["type"]["elementType"], p["name"], b, set(), hb)
+        try:
+            gpu_struct_layout(m["type"]["elementType"], p["name"], b, set(), hb)
+        except ShaderError as e:
+            raise ShaderError(f"{module}: {e}") from None
         # A DescriptorHandle is a uint2 in SPIR-V and a resource id (no offset reported) in Metal: 8 bytes on both.
         handle_paths = {h[0] for h in hb if h[1].get("kind") in ("resource", "samplerState")}
         # Metal's reflection leaves its resource ids out of a struct's size: a struct that holds a handle is compared

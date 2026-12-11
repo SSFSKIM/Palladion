@@ -173,6 +173,8 @@ public:
     // table of resource ids), released when the texture's memory is.
     virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
     virtual void releaseTableEntry(TableIndex) {}
+    // Where a shader reads a TableIndex's handle (Device::tableAddress).
+    virtual uint64_t tableAddress() const { return 0; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls

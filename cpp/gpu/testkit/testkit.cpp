@@ -1,0 +1,171 @@
+// The GPU battery's harness (palladion/gpu/testkit.h).
+#include "palladion/gpu/testkit.h"
+
+#include "../src/backends.h"
+#include "../src/core.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace palladion::gpu::testkit {
+
+namespace {
+bool envOn(const char* name) {
+    const char* v = std::getenv(name);
+    return v && std::strcmp(v, "1") == 0;
+}
+}  // namespace
+
+std::string executor() {
+    if (const char* e = std::getenv("PALLADION_GPU_EXECUTOR"); e && *e) return e;
+#ifdef __APPLE__
+    return "metal";
+#else
+    return "vulkan";
+#endif
+}
+
+bool appleGpu() {
+    const std::string e = executor();
+    return e == "metal" || e == "kosmickrisp";
+}
+
+bool required() { return envOn("PALLADION_REQUIRE_GPU"); }
+
+DeviceOptions options() {
+    DeviceOptions o;
+    const std::string e = executor();
+    o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
+    if (e == "lavapipe") o.adapter = "llvmpipe";
+    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY");
+    return o;
+}
+
+std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
+    const DeviceOptions base = options();
+    if (!o.backend) o.backend = base.backend;
+    if (o.adapter.empty()) o.adapter = base.adapter;
+    std::string error;
+    std::unique_ptr<Device> d = Device::create(o, &error);
+    if (!d && why) *why = error;
+    return d;
+}
+
+::testing::AssertionResult noErrors(const Device& d) {
+    const uint64_t n = d.errorCount();
+    if (n == 0) return ::testing::AssertionSuccess();
+    return ::testing::AssertionFailure() << n << " backend or interface error(s) counted on the " << executor()
+                                         << " device (the zero-error rule)";
+}
+
+std::string artifacts() {
+    const char* root = std::getenv("PALLADION_GPU_ARTIFACTS");
+    if (!root || !*root) return {};
+    std::filesystem::path p = std::filesystem::path(root) / executor();
+    std::error_code ec;
+    std::filesystem::create_directories(p, ec);
+    return ec ? std::string() : p.string();
+}
+
+std::string manifest(Device& d) {
+    std::string m = detail::backendOf(d).manifest();
+    // The class the device opened as, and the executor, beside the backend's own report.
+    std::ostringstream o;
+    o << "{\"executor\":\"" << executor() << "\",\"deviceClass\":\"" << className(d.deviceClass())
+      << "\",\"timestamps\":" << (d.facts().timestamps ? "true" : "false") << ",\"backend\":" << m << "}";
+    return o.str();
+}
+
+void writeManifest(Device& d) {
+    const std::string dir = artifacts();
+    if (dir.empty()) return;
+    std::ofstream(dir + "/manifest.json") << manifest(d) << "\n";
+}
+
+std::shared_ptr<Frame> admit(Device& d, const PassGraph& g) {
+    const Reservation r = d.need(g);
+    Admission a = d.admit(d.frameBudget(), r);
+    if (!a.frame) ADD_FAILURE() << "a frame of " << r.total() << " bytes was not admitted: " << a.what;
+    return a.frame;
+}
+
+std::string difference(const Captures& a, const Captures& b) {
+    if (a.size() != b.size())
+        return "the runs captured " + std::to_string(a.size()) + " and " + std::to_string(b.size()) + " slots";
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].size() != b[i].size())
+            return "capture " + std::to_string(i) + ": " + std::to_string(a[i].size()) + " and " +
+                   std::to_string(b[i].size()) + " bytes";
+        for (size_t k = 0; k < a[i].size(); ++k)
+            if (a[i][k] != b[i][k]) {
+                std::ostringstream o;
+                o << "capture " << i << ", byte " << k << ": " << int(a[i][k]) << " and " << int(b[i][k]);
+                return o.str();
+            }
+    }
+    return {};
+}
+
+::testing::AssertionResult derivedEqualsOracle(const Case& run, DeviceOptions base) {
+    Captures out[2];
+    for (int i = 0; i < 2; ++i) {
+        DeviceOptions o = base;
+        o.sync = i == 0 ? SyncMode::Derived : SyncMode::Oracle;
+        std::string why;
+        auto d = open(o, &why);
+        if (!d) return ::testing::AssertionFailure() << "no device: " << why;
+        out[i] = run(*d);
+        if (auto r = noErrors(*d); !r) return r;
+        if (i == 0 && fullBarriers(*d) != 0)
+            return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
+                                                 << " full dependencies";
+    }
+    if (const std::string diff = difference(out[0], out[1]); !diff.empty())
+        return ::testing::AssertionFailure() << "Derived and Oracle differ: " << diff;
+    return ::testing::AssertionSuccess();
+}
+
+::testing::AssertionResult poisonRuns(const Case& run, bool& equal, DeviceOptions base) {
+    Captures out[2];
+    const uint32_t patterns[2] = {0xDEADBEEFu, 0x13579BDFu};
+    for (int i = 0; i < 2; ++i) {
+        DeviceOptions o = base;
+        o.poison = true;
+        o.poisonPattern = patterns[i];
+        std::string why;
+        auto d = open(o, &why);
+        if (!d) return ::testing::AssertionFailure() << "no device: " << why;
+        out[i] = run(*d);
+        if (auto r = noErrors(*d); !r) return r;
+    }
+    equal = difference(out[0], out[1]).empty();
+    return ::testing::AssertionSuccess();
+}
+
+bool armNext(Device& d, Hook h) {
+    using H = detail::BackendImpl::Hook;
+    return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission
+                                        : h == Hook::LoseCompletionSignal ? H::LoseCompletionSignal
+                                                                          : H::DropFeedback);
+}
+
+uint64_t fullBarriers(Device& d) { return detail::backendOf(d).fullBarriers(); }
+uint64_t bufferAddress(Device& d, uint64_t buffer) { return detail::backendOf(d).bufferAddress(buffer); }
+
+CacheStats pipelineCacheStats(Device& d) {
+    const auto s = detail::backendOf(d).cacheStats();
+    return {s.hits, s.misses};
+}
+
+const VulkanObjects* vulkanObjects(Device& d) {
+    static thread_local VulkanObjects v;
+    const auto* h = static_cast<const detail::VulkanHandles*>(detail::backendOf(d).nativeHandles());
+    if (!h) return nullptr;
+    v = {h->instance, h->physicalDevice, h->device, h->queueFamily};
+    return &v;
+}
+
+}  // namespace palladion::gpu::testkit

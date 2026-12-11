@@ -195,6 +195,18 @@ struct P { uint* a; float3 v; float after; };
         gpu_compile(tmp_path, src)
 
 
+def test_a_field_after_a_handle_is_refused(tmp_path):
+    # Metal's reflection lays a struct out without its resource ids: the offset it gives `n` (24) is not where `n` is
+    # (40), so a field after a handle could not be checked, and is refused.
+    src = """
+struct P { uint* a; DescriptorHandle<RWTexture2D<uint>> img; uint n; };
+[[vk::push_constant]] ConstantBuffer<P> g;
+[shader("compute")] [numthreads(1, 1, 1)] void cs(uint3 t : SV_DispatchThreadID) { g.img[t.xy] = g.n; g.a[0] = 1; }
+"""
+    with pytest.raises(shaderc.ShaderError, match=r"g\.n follows the handle g\.img"):
+        gpu_compile(tmp_path, src)
+
+
 def test_structs_reached_through_pointers_are_compared(tmp_path, monkeypatch):
     # Slang lays a pointed-to struct out alike on both targets; the check must still walk it. A reflection in which the
     # Metal side moved a field behind a pointer is refused, naming the path through the pointer.

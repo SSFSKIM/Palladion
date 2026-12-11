@@ -691,6 +691,9 @@ public:
 
     // Every error counted against any submission or recording since the device opened.
     virtual uint64_t errorCount() const = 0;
+    // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
+    // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
+    virtual uint64_t tableAddress() const = 0;
 };
 
 }  // namespace palladion::gpu

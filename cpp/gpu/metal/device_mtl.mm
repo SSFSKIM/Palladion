@@ -274,6 +274,7 @@ public:
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override { return buffer ? bufferOf(buffer).gpuAddress : 0; }
     std::string manifest() const override { return manifest_; }
+    uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
 
     // Shared with the lists.
@@ -1005,7 +1006,9 @@ id<MTL4ComputeCommandEncoder> MtlList::computeEncoder() {
 void MtlList::bindPush(const void* push, uint32_t bytes, uint32_t slots) {
     if (!bytes || !push || !table) return;
     uint64_t off = (chunkUsed + 15) & ~uint64_t(15);  // a pushed block's alignment in the constant address space
-    if (chunks.empty() || off + bytes > kPushChunk) {
+    // Room for a whole pushed block after it: every buffer index an entry takes is bound here, and Metal's validation
+    // checks each against the largest block the entry's module declares.
+    if (chunks.empty() || off + kPushBytes > kPushChunk) {
         id<MTLBuffer> c = b.takeChunk();
         if (!c) {
             b.core->raise("metal: no memory for pushed data");
