@@ -9,7 +9,7 @@ package evaluated frame by frame (`golden.Evaluated`, which needs `pld-ir`). Whi
 suspend an object is V3's read (`updaters.suspenders`): until it lands the tests that need
 it use its double (`suspending`), and the same scenes through the seam are strict expected
 failures (`pending("suspenders")`). The pictures a built scene is held to within a play are
-V10's suspension golden's (`golden_pending`)."""
+V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.composition import AnimationGroup, LaggedStart
 
 from . import golden
-from .updater_seams import emitting, golden_pending, pending, suspending  # noqa: F401  (fixtures)
+from .updater_seams import emitting, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
 DT = 1 / FPS
@@ -458,23 +458,19 @@ def _manim_rows(run: dict, member: int = 0) -> tuple:
     return xs, golden.decode(run["style"])[:, member, 3]
 
 
-# Through the double of V3's read, against the golden as recorded (d3592c39, not merged): the
-# two live cases whose follower is set once at its line (`call_updater=True`) make its base
-# follow the tracker, and the compile's hold of a followed property under a suspension
-# overlaps the step clip (`follows`); the other six agree.
+# Held within each play, through the double of V3's read: each case's watched object's steps
+# frame to frame (Manim's first frame of a play steps by zero, so values within a play may
+# stand a whole number of steps apart) and its opacity at every frame. The two live cases
+# whose follower is set once at its line (`call_updater=True`) make its base follow the
+# tracker, and the compile's hold of a followed property under a suspension overlaps the
+# step clip: they wait on V3 (`follows`).
 _FOLLOWS = {HEAD_ONE[0], HEAD_ONE[3]}
-WITHIN = ("each case's watched object within its plays: its steps frame to frame (Manim's first frame of a play "
-          "steps by zero, so values within a play may stand a whole number of steps apart) and its opacity at "
-          "every frame")
 
 
 def _golden_case(name):
-    if name in _FOLLOWS:
-        mark = pytest.mark.xfail(strict=True, raises=(FileNotFoundError, updaters.WAITING["follows"]),
-                                 reason=f"{golden_pending.__module__}: V10's suspension golden, then V3's hold of a "
-                                        "followed property under a suspension (seam 'follows')")
-        return pytest.param(name, marks=mark, id=name[:60])
-    return pytest.param(name, marks=golden_pending(WITHIN), id=name[:60])
+    marks = [pending("follows", "the compile's hold of a followed property under a suspension")] \
+        if name in _FOLLOWS else []
+    return pytest.param(name, marks=marks, id=name[:60])
 
 
 @pytest.mark.parametrize("name", [_golden_case(n) for n in HEAD_ONE])

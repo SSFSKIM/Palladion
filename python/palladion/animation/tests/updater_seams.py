@@ -16,18 +16,10 @@ import pytest
 from palladion.animation import updaters
 from palladion.animation.updaters import WAITING
 
-GOLDEN = "V10's suspension golden (tests/parity/goldens/v10_suspension.json) is not recorded yet"
-
-
 def pending(seam: str, why: str = ""):
     """Marks a test that waits for `updaters.<seam>`'s read of V3's compile."""
     return pytest.mark.xfail(strict=True, raises=WAITING[seam],
                              reason=f"waits for updaters' seam {seam!r} (V3){f': {why}' if why else ''}")
-
-
-def golden_pending(why: str = ""):
-    """Marks a test that holds a built scene to V10's suspension golden, not recorded yet."""
-    return pytest.mark.xfail(strict=True, raises=FileNotFoundError, reason=f"{GOLDEN}{f': {why}' if why else ''}")
 
 
 @pytest.fixture
