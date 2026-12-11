@@ -62,11 +62,12 @@ struct StepBakeStats {
 /// The stage on `package`, the package built so far with the springs baked and every StepClip
 /// without its bake: one BakedTrackData per StepClip (`step` = a frame's Flicks, `dims` = the
 /// property's components, N + 1 samples, no derivatives), sorted by (track, clip). Nothing, with
-/// the diagnostics, when it refuses: BAKE_INPUT_UNAVAILABLE for a step clip on a node that
-/// reaches a bake made after this stage (a Morph), or whose step reads such a node, before any
-/// step is taken; STEP_NOT_FINITE for a step clip whose value at a frame is not finite, or whose
-/// change from the frame before overflows on a property mixed per component, at its first such
-/// frame (one per clip); BUILD_INTERNAL for a defect. `threads` is accepted for the stage's
+/// the diagnostics, when it refuses: BAKE_INPUT_UNAVAILABLE for a step clip on a node that reaches
+/// a bake made after this stage (a Morph), or whose step reads such a node, before any step is
+/// taken; STEP_NOT_FINITE for a step clip whose value at a frame is not finite, or whose change
+/// from the frame before overflows on a property mixed per component, at its first such frame: a
+/// refusal ends the loop at the end of its frame, and each clip refused in that same frame keeps
+/// its own diagnostic; BUILD_INTERNAL for a defect. `threads` is accepted for the stage's
 /// signature: the loop is sequential, and the bytes do not depend on it.
 std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsigned threads,
                                             ir::Diagnostics& diagnostics, StepBakeStats* stats = nullptr);

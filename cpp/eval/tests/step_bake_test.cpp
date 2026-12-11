@@ -794,9 +794,19 @@ TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
   // Refusal 7: a step clip that would reach a Morph (whose bake is made after this stage), named
   // with the chain. Each case on its own scene; with the fix (reading the morph's source
   // instead) it builds.
-  enum class How { ReadsItsProperty, ReadsItsWorld, OnTheMorph, ReadsTheBoxOfItsGroup, OnANodeThatReadsIt, Fix };
-  for (const How how : {How::ReadsItsProperty, How::ReadsItsWorld, How::OnTheMorph, How::ReadsTheBoxOfItsGroup,
-                        How::OnANodeThatReadsIt, How::Fix}) {
+  enum class How {
+    ReadsItsProperty,
+    ReadsItsWorld,
+    // A World read of the morph's child answered in the morph's frame (Read.frame): a frame is
+    // the target or its ancestor, so the target's reach names the morph, once.
+    ReadsInItsFrame,
+    OnTheMorph,
+    ReadsTheBoxOfItsGroup,
+    OnANodeThatReadsIt,
+    Fix
+  };
+  for (const How how : {How::ReadsItsProperty, How::ReadsItsWorld, How::ReadsInItsFrame, How::OnTheMorph,
+                        How::ReadsTheBoxOfItsGroup, How::OnANodeThatReadsIt, How::Fix}) {
     SCOPED_TRACE(int(how));
     Steps f;
     const bool grouped = how == How::ReadsTheBoxOfItsGroup;
@@ -805,6 +815,7 @@ TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
     const auto morph = f.morph(g, iv);
     const auto from = morph - 2;
     const auto x = f.tracker();
+    const auto child = how == How::ReadsInItsFrame ? f.s.path(morph, unit_square()) : 0u;
     const std::string at = "Morph (node " + std::to_string(morph) + ")";
     const std::string morph_says = at + " draws a Morph (its Path2D source) that is not baked yet: morphs are "
                                         "baked after this stage\n";
@@ -815,9 +826,12 @@ TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
       want = "BAKE_INPUT_UNAVAILABLE: track 1, clip 0: the StepClip on " + at + ".translation: " + morph_says;
     } else {
       const auto r = how == How::ReadsItsWorld ? f.read_index(morph, P::Translation, 12, false, S::ReadChannel::World)
+                     : how == How::ReadsInItsFrame
+                         ? f.read_index(child, P::Translation, 12, false, S::ReadChannel::World)
                      : grouped              ? f.read_index(g, P::Translation, 0, false, S::ReadChannel::AnchorBox)
                      : how == How::Fix      ? f.read_index(from, P::Translation, 0)
                                             : f.read_index(morph, P::Translation, 0);
+      if (how == How::ReadsInItsFrame) f.s.pkg->composition->reads[r]->frame = morph;
       if (how == How::OnANodeThatReadsIt) f.value(x, f.read(r));  // its start reads the morph
       const E step = how == How::OnANodeThatReadsIt ? f.p(1) + f.p(4) : f.p(1) + f.read(r);
       f.value_step(x, f.span(0, 6), step, 0);
@@ -826,7 +840,11 @@ TEST(StepBake, AStepClipThatReachesAMorphIsRefusedBeforeAnyStep) {
                  ? head + ": " + tracker + " reaches a value not baked yet, through " + tracker + " -> " + at + ": " +
                        morph_says
              : grouped ? head + " reads Group (node " + std::to_string(g) + "): " + morph_says
-                       : head + " reads " + at + ": " + morph_says;
+             : how == How::ReadsInItsFrame
+                 ? head + " reads Path (node " + std::to_string(child) + "): Path (node " + std::to_string(child) +
+                       ") reaches a value not baked yet, through Path (node " + std::to_string(child) + ") -> " + at +
+                       ": " + morph_says
+                                           : head + " reads " + at + ": " + morph_says;
     }
     f.finish(8);
     ir::Diagnostics d;

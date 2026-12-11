@@ -7,7 +7,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
 #include <tuple>
 
@@ -403,7 +402,8 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   // whose step reads such a node, before any step is taken. A node is taken with what it
   // reaches (its ancestors and its values' reads: NodeReach), not its children: a step clip on
   // a group never reads its morph child. A box read takes its target's subtree, as
-  // check_springs_before_steps does.
+  // check_springs_before_steps does. A read's frame is its target or an ancestor of it
+  // (validation), so the target's reach covers it.
   bool ok = true;
   for (const StepClipPlan& p : plan) {
     if (e.unbaked.empty()) break;
@@ -420,17 +420,13 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     refuse(p.node, false, "");
     const ClipGraph::Clip& gc = e.clip_graph->clip(p.track, p.clip);
     std::map<std::uint32_t, bool> targets;  // node -> whether a box read takes its subtree
-    std::set<std::uint32_t> frames;        // the nodes a read answers in
     for (const auto* list : {&gc.step_live, &gc.captured})
       for (std::uint32_t r : *list) {
         const auto& re = e.read_entries[r];
         targets[re.node] |= re.channel == S::ReadChannel::AnchorBox || re.channel == S::ReadChannel::PointsBox;
-        if (re.frame != kWorldFrame) frames.insert(re.frame);
       }
     for (const auto& [x, box] : targets)
       if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));
-    for (std::uint32_t x : frames)
-      if (x != p.node && !targets.contains(x)) refuse(x, false, " reads in the frame of " + node_name(comp, x));
   }
   if (!ok) return std::nullopt;
   return run_step_bakes(*evaluator, plan, d, stats);
