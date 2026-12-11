@@ -101,6 +101,8 @@ struct Args {
   uint32_t keep_mb = 128;
   int ref = 0;                // compose: the frame whose kept coverage the others are composited from
   bool ref_set = false;       // mixed: --ref given
+  bool mapped = false;        // mixed: --mapped (map_records, upload_mapped)
+  bool tile_list = false;     // check, time: --tile-list (the empty-tile probe: P6 over P4's list, P6e for the rest)
   bool denorm_rules = true;   // check: --no-denorm-rules turns the two denormal rules off (model and GPU alike)
   int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
   int back = 1;               // ref: the reference is the frame this many list positions back
@@ -204,6 +206,7 @@ int cmd_check(const Args& a) {
   go.debug_y = a.dbg_y;
   go.reuse = a.reuse;
   go.lite = a.lite;
+  go.tile_list = a.tile_list;
   go.keep = a.keep;
   go.keep_mb = a.keep_mb;
   go.denorm_rules = a.denorm_rules;
@@ -376,6 +379,7 @@ int cmd_profile(const Args& a) {
     go.reuse = false;
     go.knob = a.knob;
     go.lite = a.lite;
+    go.tile_list = a.tile_list;
     g2::Gpu gpu(*dev, file.paths, go);
     for (uint32_t fr : frames_of(a.frames, file.frame_count)) {
       const t0::DisplayList dl = pdl::frame(file, fr, std::stof(ss));
@@ -439,6 +443,7 @@ int cmd_time(const Args& a) {
     go.reuse = a.seq;
     go.knob = a.knob;
     go.lite = a.lite;
+    go.tile_list = a.tile_list;
     go.keep = a.keep;
     go.keep_mb = a.keep_mb;
     g2::Gpu gpu(*dev, file.paths, go);
@@ -638,9 +643,10 @@ int cmd_time(const Args& a) {
     };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
                 "\"batch\":%d,\"cpu_ms\":{",
-                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", a.tile_list ? "-tlist" : "",
+                jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool firstk = true;
     for (auto& [k, v] : cpu_f) {
       std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(v));
@@ -693,6 +699,7 @@ int cmd_compose(const Args& a) {
     go.keep = true;
     go.keep_mb = a.keep_mb;
     go.compose = a.compose;
+    go.knob = a.knob & 0xFFFF0000u;  // the composite's probes (the split's halves, its multiply form)
     g2::Gpu gpu(*dev, file.paths, go);
     const t0::DisplayList dr = pdl::frame(file, uint32_t(a.ref), scale);
     g2::GpuCounts c;
@@ -790,11 +797,11 @@ int cmd_compose(const Args& a) {
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
     std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
-                "\"frame\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
+                "\"frame\":%u,\"knob\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
                 a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
                 jesc(workload).c_str(),
-                dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
+                dls[0].width, dls[0].height, a.ref, frames[0], a.knob, median(ms),
                 median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
                 load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
     std::fflush(stdout);
@@ -919,7 +926,27 @@ int cmd_ref(const Args& a) {
 
 }  // namespace
 
-// mixed FILE [--frames LIST] [--scales S] [--ref R] [--sustain N] [--no-bs] [--compose plain|lanes|tg] [--backend B]
+// The model's records written as an executor writing in place would (map_records): offsets as base + index.
+std::vector<uint32_t> write_mapped(const std::vector<uint32_t>& kc, const std::vector<uint32_t>& kc_off, uint32_t base,
+                                   uint32_t* dst) {
+  std::memcpy(dst, kc.data(), kc.size() * 4);
+  std::vector<uint32_t> off(kc_off.size(), 0);
+  for (size_t t = 0; t < kc_off.size(); ++t) {
+    const uint32_t r = kc_off[t];
+    if (!r) continue;
+    const uint32_t h = kc[r], n = h & 0xFFFFu;
+    const uint32_t e0 = r + 1 + (((h >> 16) & 1u) ? 8u : 0u);
+    uint32_t ne = 0;
+    for (uint32_t j = 0; j < n; ++j) ne += kc[e0 + j] >> 31;
+    for (uint32_t c = e0 + n; c < e0 + n + 8 * ne; ++c)
+      if (kc[c]) dst[c] = kc[c] + base;
+    off[t] = r + base;
+  }
+  return off;
+}
+
+// mixed FILE [--frames LIST] [--scales S] [--ref R] [--sustain N] [--no-bs] [--compose plain|lanes|tg|split] [--mapped]
+//       [--backend B]
 //   The mixed row: kept coverage the CPU wrote (the model's records, as the CPU executor would write them) uploaded
 //   (Gpu::upload_records) and composited by the GPU's composite-only entry. Without --ref the listed frames
 //   alternate: a CPU frame (its own records uploaded, then composited with its paints) and a G2 frame (rendered in
@@ -927,6 +954,7 @@ int cmd_ref(const Args& a) {
 //   them, a G2 frame rendered in full between each two (a frame of another geometry must be refused). Every frame
 //   against the model's render byte for byte. Then one JSON line per scale for the first CPU frame: the host's
 //   upload_records ms (staging and relocation), the bytes, and the GPU ms of the upload's copies and the composite.
+//   --mapped: the CPU frames written in place (map_records, upload_mapped); the host ms is then upload_mapped's alone.
 int cmd_mixed(const Args& a) {
   const pdl::File file = pdl::read(a.file);
   const std::string name = a.file.substr(a.file.find_last_of('/') + 1);
@@ -1032,7 +1060,12 @@ int cmd_mixed(const Args& a) {
         model.render(dl, bg, m, nullptr);
         g2::GpuFrame f = gpu.set_frame(dl, bg);
         auto* e = dev->begin();
-        gpu.upload_records(e, f, m.kc, m.kc_off);
+        if (a.mapped) {
+          const g2::Gpu::MappedRecords mr = gpu.map_records(f, m.kc.size());
+          gpu.upload_mapped(e, f, m.kc.size(), write_mapped(m.kc, m.kc_off, mr.base, mr.words));
+        } else {
+          gpu.upload_records(e, f, m.kc, m.kc_off);
+        }
         gpu.record_compose(e, f);
         dev->wait(dev->submit(e));
         g2::GpuCounts cc;
@@ -1059,9 +1092,17 @@ int cmd_mixed(const Args& a) {
     for (int r = 0; r < a.sustain; ++r) {
       auto* e = dev->begin();
       ts[size_t(r)][0] = e->timestamp();
-      const Clock::time_point h0 = Clock::now();
-      gpu.upload_records(e, f, up_kc, up_off);
-      host_ms.push_back(ms_since(h0));
+      if (a.mapped) {
+        const g2::Gpu::MappedRecords mr = gpu.map_records(f, up_kc.size());
+        const std::vector<uint32_t> off = write_mapped(up_kc, up_off, mr.base, mr.words);
+        const Clock::time_point h0 = Clock::now();
+        gpu.upload_mapped(e, f, up_kc.size(), off);
+        host_ms.push_back(ms_since(h0));
+      } else {
+        const Clock::time_point h0 = Clock::now();
+        gpu.upload_records(e, f, up_kc, up_off);
+        host_ms.push_back(ms_since(h0));
+      }
       ts[size_t(r)][1] = e->timestamp();
       gpu.record_compose(e, f, &st[size_t(r)]);
       serials.push_back(dev->submit(e));
@@ -1079,11 +1120,11 @@ int cmd_mixed(const Args& a) {
     if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-mixed-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-mixed%s-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
                 "\"host_ms\":{\"upload_records\":%.4f},\"gpu_ms\":{\"upload\":%.4f,\"compose\":%.4f},"
                 "\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,"
                 "\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
-                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
+                a.mapped ? "-mapped" : "", a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : a.compose == 3 ? "split" : "plain", a.bs ? "-bs" : "",
                 jesc(workload).c_str(),
                 up_dl.width, up_dl.height, median(host_ms), median(up_ms), median(comp_ms),
                 median(up_ms) + median(comp_ms), (unsigned long long)(up_kc.size() * 4 + up_off.size() * 20),
@@ -1123,6 +1164,8 @@ int main(int argc, char** argv) {
       else if (s == "--fine") a.lite = next() == "lite";
       else if (s == "--keep") a.keep = true;
       else if (s == "--no-denorm-rules") a.denorm_rules = false;
+      else if (s == "--tile-list") a.tile_list = true;
+      else if (s == "--mapped") a.mapped = true;
       else if (s == "--back") a.back = std::stoi(next());
       else if (s == "--oracle") a.oracle = true;
       else if (s == "--compose") {

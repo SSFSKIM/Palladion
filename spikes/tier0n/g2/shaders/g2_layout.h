@@ -39,6 +39,7 @@
 #define F_BS 1u       // write b_s
 #define F_KEYS 2u     // compute and record the tile keys (reuse on)
 #define F_KEEP 4u     // write the kept-coverage form (R_KC records, R_KCI index; notes/g2.md "Kept coverage")
+#define F_TLIST 16u   // probe: P6 over P4's list of tiles with entries (indirect); P6e writes the empty tiles
 #define F_NODENORM 8u // the denormal rules off (src/denorm.h; only to show a test reaches them): the walk's direction
                       // compares raw coordinates
 #define C_BANDO 12    // 4 floats: the band O (FXP: segments cut beyond it)
@@ -71,7 +72,8 @@
 #define G2_KC_MAGIC 0x4B433032u
 #define R_KCI 8       // two banks of per tile 5 words: its record's offset in R_KC (0: no entries, the background; ~0: no
                       // record), its coverage key (4 lanes); a tile kept from the reference points at the reference's record
-#define R_COUNT 9
+#define R_TLIST 9     // with F_TLIST (a probe): the tiles with entries, in order (P4), P6's indirect grid
+#define R_COUNT 10
 #define G2_KC_PARTS 16u
 #define C_CHDR (C_REG + 2 * R_COUNT)  // 4 words: the coverage key's header (size, tolerance, pattern; no background)
 #define C_GKEY (C_CHDR + 4)          // 4 words: the frame's geometry key (draw count, shows bits, order, paths, transforms)
@@ -98,6 +100,7 @@
 #define A_P2 0
 #define A_P3 1
 #define A_P5 2
+#define A_P6 3        // with F_TLIST: P6's groups, a tile each (not set_args' 64 a group)
 #define K_DBG 64      // debug: 4 words per sorted entry (draw, kind | complex << 3 | bits << 4, cov, A low)
 #define K_KC 112      // kept coverage: G2_KC_PARTS bump counters (words used in each partition of R_KC)
 #define CTR_WORDS 128
