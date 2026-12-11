@@ -376,10 +376,18 @@ class PresenceMixin:
                 order = o0
                 post.setdefault(k, []).append((sdk_item, iv, order, handles))
                 continue
+            kept = []
             for h, was_on in handles:
                 n = h.node
                 if n.parent is None or n.parent is self.core.root:
-                    changes_of.setdefault(id(n), []).append(("in", self.item_of[id(iv)], "start", order))
+                    c = ("in", self.item_of[id(iv)], "start", order)
+                    # the model's order of branches the tree leaves unordered is a guess: bring a
+                    # node on only where the tree proves it off screen there
+                    if not was_on and not self._proven_off(id(n) in self.present, changes_of.get(id(n), []), c):
+                        continue
+                    changes_of.setdefault(id(n), []).append(c)
+                kept.append((h, was_on))
+            pre[k][-1] = (sdk_item, iv, order, kept)
 
         def readd(sdk_item, iv, order, handles, setup: bool) -> None:
             for h, was_on in handles:
@@ -724,6 +732,20 @@ class PresenceMixin:
             else:
                 out[key] = verdict(c, [], range(len(changes)))
         return out
+
+    def _proven_off(self, present: bool, changes: list, c: tuple) -> bool:
+        """Whether the tree proves a top node off screen at change `c`: the latest changes
+        proved before it are removals (with none, not added by `scene.add`), and no change
+        of it is left unordered against `c`."""
+        order = self._instant_order
+        latest: list = []
+        for e in changes:
+            r = order(e, c)
+            if r == 0:
+                return False
+            if r < 0 and not any(order(e, m) < 0 for m in latest):
+                latest = [m for m in latest if order(m, e) >= 0] + [e]
+        return all(e[0] == "out" for e in latest) if latest else not present
 
     def _verdict_at(self, present: bool, changes: list, c: tuple) -> bool:
         """`_on_screen`'s verdict for one introduction `c` that is not among `changes`,
