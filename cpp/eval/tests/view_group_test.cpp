@@ -11,7 +11,12 @@
 // - a function curve's sampling, which follows the octave of its drawn stretch and nothing finer
 //   (scene.cpp run_geometry: the tolerance rounds down to a power of two), so that a zoomed curve
 //   stays within the frame's tolerance; its ends are the same bits at every octave
-//   (ACurvesSampling* below).
+//   (ACurvesSampling* below);
+// - a draw past K5.d's switch (frame_snapshot.cpp rebased_draws): where its magnitude exceeds
+//   kRebaseM0 it is cut to a box about the view, re-based about a point in view and left out off
+//   it, so its geometry follows the view by design. The property is checked here in the plain
+//   form (set_rebase_form(Plain), as every draw was written before K5.d); the re-based form is
+//   held to the plain form's picture, and to float64's, by lattice_lines_test.cpp's K5d* tests.
 // A World or box read of content under the group is framed at the group or below it, or the
 // package is refused (AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow), so no read takes the
 // camera in.
@@ -1431,21 +1436,42 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const double px = 1920 / (8.0 * 16 / 9);  // the Package's frame
+  // In the plain form throughout (as before K5.d), and in the switch's (K5.d): past the switch, at
+  // the deep zooms, a draw is written inline and re-based, and one cut at the box about the view
+  // (its ends off the view) or left out as off it has no ends here to test.
+  for (const RebaseForm form : {RebaseForm::Plain, RebaseForm::Switch}) {
+  set_rebase_form(form);
   double least = std::numeric_limits<double>::infinity(), most = 0;
+  std::size_t rebased = 0;
+  const std::uint64_t culled = culled_draws();
   for (std::int64_t f = 0; f <= 61; ++f) {
     const auto bytes = snapshot_of(*e, f);
-    for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(0)->draws()) {
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    if (!draws) {  // every draw left out as off the view (the re-based form's cull)
+      EXPECT_EQ(form, RebaseForm::Switch) << "frame " << f;
+      continue;
+    }
+    for (const S::Draw2D* d : *draws) {
       const bool want = d->entity() == entity_of(*e, joined);
       ASSERT_TRUE(want || d->entity() == entity_of(*e, capped));
-      ir::Hash hash;
-      std::memcpy(hash.bytes.data(), d->geometry_as_PathGeometry()->path()->bytes()->data(), 32);
-      const auto resource = e->resource(hash);
-      ASSERT_TRUE(resource);
-      const auto* data = flatbuffers::GetRoot<S::PathData>(resource->data());
+      std::vector<double> pts;
+      if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
+        ASSERT_EQ(form, RebaseForm::Switch);
+        ++rebased;
+        if (g->points()->size() != 4 || g->verbs()->Get(0) != std::uint8_t(V::MoveTo)) continue;  // cut
+        for (const S::Vec2f* v : *g->points()) pts.insert(pts.end(), {double(v->x()), double(v->y())});
+      } else {
+        ir::Hash hash;
+        std::memcpy(hash.bytes.data(), d->geometry_as_PathGeometry()->path()->bytes()->data(), 32);
+        const auto resource = e->resource(hash);
+        ASSERT_TRUE(resource);
+        const auto* data = flatbuffers::GetRoot<S::PathData>(resource->data());
+        pts.assign(data->points()->begin(), data->points()->end());
+      }
       // The test on the points in scene units, in double, as stroke_draw takes it.
       const curve::Affine m = curve::scene_map(*d);
       auto scene = [&](std::uint32_t k) {
-        const double x = data->points()->Get(2 * k), y = data->points()->Get(2 * k + 1);
+        const double x = pts[2 * k], y = pts[2 * k + 1];
         return std::array<double, 2>{double(m.a) * x + double(m.c) * y + double(m.e),
                                      double(m.b) * x + double(m.d) * y + double(m.f)};
       };
@@ -1460,7 +1486,7 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
       std::vector<curve::Point> local, device;
       for (std::uint32_t k = 0; k < 4; ++k) {
         verbs.push_back(k == 0 ? curve::Verb::Move : curve::Verb::Line);
-        local.push_back({float(data->points()->Get(2 * k)), float(data->points()->Get(2 * k + 1))});
+        local.push_back({float(pts[2 * k]), float(pts[2 * k + 1])});
         device.push_back(to_px.apply(local.back()));
       }
       const curve::StrokeStyle style{2.0f, curve::Cap::Butt, curve::Join::Miter, 4};
@@ -1474,7 +1500,10 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
     }
   }
   EXPECT_LE(least, 1.1e-3 * 2);  // the zooms spanned, times the holder's scale of 2
-  EXPECT_GE(most, 0.9e3 * 2);
+  if (form == RebaseForm::Plain) EXPECT_GE(most, 0.9e3 * 2);
+  if (form == RebaseForm::Switch) EXPECT_GT(rebased + (culled_draws() - culled), 0u);  // the deep zooms pass the switch
+  }
+  set_rebase_form(RebaseForm::Switch);
 }
 
 // ------------------------------------------------------------------ the invariance property
@@ -1513,6 +1542,10 @@ std::vector<Variant> variants() {
 /// steps; `skip`'s draws are left out (named exceptions and other owners' expected failures).
 void expect_invariant(const Variant& v, const std::function<std::vector<std::uint32_t>(const ViewContent&)>& skip) {
   SCOPED_TRACE(v.name);
+  struct Plain {  // the plain form throughout (the header's K5.d exception)
+    Plain() { set_rebase_form(RebaseForm::Plain); }
+    ~Plain() { set_rebase_form(RebaseForm::Switch); }
+  } plain;
   ViewContent c;
   auto base = camera_scene({}, &c);
   auto moved = camera_scene(v.camera);
