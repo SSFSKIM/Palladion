@@ -97,13 +97,17 @@ struct HardwareSinkOptions {
     std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
     uint32_t keyframeInterval = 0;    // frames between key frames (0: two seconds)
-    double quality = 0.8;             // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]
+    // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]. Every hardware session is a master encode's (the
+    // daemon's encode job is the one production caller), so the owner's ruling of 2026-12-11, "Fast mode + higher
+    // quality", holds for all: speed priority on (vt_sink.mm), Quality 0.9, real-time off. NVENC stays at P1 and `qp`.
+    double quality = 0.9;
     uint32_t qp = 20;                 // NVENC's constant QP
     // The most frames given to the sink and not yet returned by the encoder; record() waits beyond it, so the
     // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. VideoToolbox's
     // frame delay and the ring of NVENC's exported buffers are sized from it. VideoToolbox's HEVC encoder holds more
     // than 8 frames before it returns one: at 8 it had to be flushed every ten frames or so, a quarter of the mini's
-    // 1080p rate; at 16 never (K7's report).
+    // 1080p rate; at 16 never (K7's report, at Quality 0.8 without speed priority; at 16 still never with both
+    // settings of the ruling above, K7.b's rate rows).
     uint32_t depth = 16;
     SinkFault fault = SinkFault::None;
     // With a fault: its control's structure (one surface or buffer for the reuse controls; every frame read by the

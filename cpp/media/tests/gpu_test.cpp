@@ -443,9 +443,10 @@ TEST_F(Encode, TheHardwareSinkDecodesToItsSources) {
         EXPECT_TRUE(j.pass) << inFlight << " in flight:\n" << j.summary();
     }
     if (dev().caps().backend == rhi::Backend::Metal) {
-        // A master encode prioritises encoding speed over quality, with real-time mode off (the owner's ruling of
+        // A master encode prioritises encoding speed at Quality 0.9, with real-time mode off (the owner's ruling of
         // 2026-12-11), as the session that encoded the stream just judged reports it.
         EXPECT_EQ(session["PrioritizeEncodingSpeedOverQuality"], "true");
+        EXPECT_EQ(session["Quality"], "0.9");
         EXPECT_EQ(session["RealTime"], "false");
         std::string json;
         for (const auto& [key, value] : session) json += (json.empty() ? "" : ", ") + ("\"" + key + "\": \"" + value + "\"");

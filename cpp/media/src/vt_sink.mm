@@ -68,9 +68,12 @@ public:
             CFStringRef key;
             CFTypeRef value;
         } props[] = {
-            // A master encode trades encoding effort for rate (the owner's ruling of 2026-12-11): on the mini's M2 Pro
-            // it doubles the rate (4K 102 against 52 fps) for about 2 dB of luma PSNR on the hardest content measured.
-            // Real-time mode, which changes the bytes and not the rate at 4K, stays off.
+            // A master encode prioritises encoding speed, at the Quality HardwareSinkOptions sets (the owner's ruling
+            // of 2026-12-11, "Fast mode + higher quality": speed priority on, Quality 0.9, real-time off). On the
+            // mini's M2 Pro it runs about 1.9 times the rate without it at 4K and 1.84 times at 1080p, at Quality 0.8
+            // or 0.9 alike. At 0.8 it cost 5.5 to 6.4 dB of mean luma PSNR on two scenes at 1080p; at 0.9 luma is at
+            // or above the 0.8 encode's without it, for more bytes (K7.b's rows). Real-time mode changed neither rate
+            // nor bytes there, and stays off.
             {kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue},
             {kVTCompressionPropertyKey_RealTime, kCFBooleanFalse},
             {kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel},
