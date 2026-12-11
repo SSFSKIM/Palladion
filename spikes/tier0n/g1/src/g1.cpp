@@ -71,7 +71,7 @@ struct Builder::Impl {
 
   gpu::Device& dev;
   Options opt;
-  gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_prep_flags, *k_prep_items, *k_prep_paints,
+  gpu::Kernel *k_set_args, *k_scan_reduce, *k_scan_top, *k_scan_down, *k_scan_one, *k_prep_flags, *k_prep_items, *k_prep_paints,
       *k_fl_items, *k_fl_points, *k_fl_count, *k_fl_kept, *k_fl_begins, *k_fl_records, *k_fl_emit, *k_fl_finish,
       *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sw_prep, *k_sw_tile, *k_sw_spans,
       *k_rowdata, *k_data_copy, *k_lists, *k_set_div, *k_rw_span, *k_rw_count, *k_rw_rows, *k_rw_write, *k_as_span,
@@ -108,6 +108,7 @@ struct Builder::Impl {
     k_scan_reduce = dev.kernel(u, "scan_reduce");
     k_scan_top = dev.kernel(u, "scan_top");
     k_scan_down = dev.kernel(u, "scan_down");
+    k_scan_one = dev.kernel(u, "scan_one");
     k_prep_flags = dev.kernel(u, "prep_flags");
     k_prep_items = dev.kernel(u, "prep_items");
     k_prep_paints = dev.kernel(u, "prep_paints");
@@ -384,14 +385,19 @@ struct Builder::Impl {
   void dispatch_args(gpu::Encoder* e, gpu::Kernel* k, uint32_t set, const Push& p) {
     e->dispatch_indirect(k, ctr, (K_ARGS + 4 * set) * 4, &p, sizeof p);
   }
-  void scan(gpu::Encoder* e, uint32_t region, uint32_t k, uint32_t count_slot, uint32_t n, uint32_t total) {
+  // `est`: the expected count (any value is correct; at most kScanOne takes one dispatch instead of four)
+  static constexpr uint64_t kScanOne = 16384;
+  void scan(gpu::Encoder* e, uint32_t region, uint32_t k, uint32_t count_slot, uint32_t n, uint32_t total,
+            uint64_t est = ~uint64_t(0)) {
     Push p;
     p.a = region;
     p.b = k;
     p.c = count_slot;
     p.d = n;
     p.e = total;
-    if (count_slot != kNone) {
+    if ((count_slot == kNone ? n : est) <= kScanOne) {
+      e->dispatch(k_scan_one, 1, 1, 1, &p, sizeof p);
+    } else if (count_slot != kNone) {
       set_args(e, count_slot, 1024, 15);
       e->barrier();
       dispatch_args(e, k_scan_reduce, 15, p);
@@ -417,6 +423,8 @@ struct Builder::Impl {
       return p;
     };
     const uint32_t ndraws = s.ndraws, nrows = s.nrows, ntw = s.ntw;
+    // the last built frame's counts as estimates (none yet: unknown, so the four-dispatch scan)
+    auto est = [&](uint32_t slot) -> uint64_t { return prod_ctr[K_NITEMS] ? prod_ctr[slot] : ~uint64_t(0); };
     e->fill(ctr, 0, CTR_WORDS * 4, 0);
     e->fill(work, off[R_OWNER] * 4, std::max<uint64_t>(uint64_t(nrows) * s.nt4, 1) * 4, 0);
     e->barrier();
@@ -433,40 +441,40 @@ struct Builder::Impl {
     if (v1_flatten) {
       dispatch_args(e, k_flatten_v1, 0, P(0));
       e->barrier();
-      scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND);
+      scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND, ndraws);
       dispatch_args(e, k_flatten_v1, 0, P(1));
       e->barrier();
     } else {
     // flatten, per verb (g1_flatten.slang)
     dispatch_args(e, k_fl_items, 0, none);
     e->barrier();
-    scan(e, R_IVB, 1, K_NITEMS, 0, K_NVERBS);
+    scan(e, R_IVB, 1, K_NITEMS, 0, K_NVERBS, ndraws);
     set_args(e, K_NVERBS, 64, 4);
     e->barrier();
     dispatch_args(e, k_fl_points, 4, none);
     e->barrier();
-    scan(e, R_VP, 2, K_NVERBS, 0, K_NPTS);
+    scan(e, R_VP, 2, K_NVERBS, 0, K_NPTS, s.nverbs);
     dispatch_args(e, k_fl_count, 4, none);
     e->barrier();
-    scan(e, R_VTB, 2, K_NVERBS, 0, K_NSEGBOUND);
+    scan(e, R_VTB, 2, K_NVERBS, 0, K_NSEGBOUND, s.nverbs);
     dispatch_args(e, k_fl_kept, 4, none);
     e->barrier();
-    scan(e, R_VK, 1, K_NVERBS, 0, K_NKEPT);
+    scan(e, R_VK, 1, K_NVERBS, 0, K_NKEPT, s.nverbs);
     dispatch_args(e, k_fl_begins, 4, none);
     e->barrier();
     dispatch_args(e, k_fl_records, 4, none);
     e->barrier();
-    scan(e, R_VR, 1, K_NVERBS, 0, K_NREC);
+    scan(e, R_VR, 1, K_NVERBS, 0, K_NREC, s.nverbs);
     dispatch_args(e, k_fl_emit, 4, none);
     dispatch_args(e, k_fl_finish, 6, none);
     e->barrier();
     }
     stamp("flatten");
     if (v1_bucket) {
-      scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
+      scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS, ndraws);
       dispatch_args(e, k_bucket_v1, 0, P(0));
       e->barrier();
-      scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
+      scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET, est(K_NPAIRS));
       dispatch_args(e, k_bucket_v1, 0, P(1));
       e->barrier();
       set_args(e, K_NBUCKET, 64, 1);
@@ -480,29 +488,29 @@ struct Builder::Impl {
       e->barrier();
     } else {
     // buckets and pieces, per block of 32 segments (g1_rows.slang)
-    scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
+    scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS, ndraws);
     dispatch_args(e, k_bk_items, 0, none);
     e->barrier();
-    scan(e, R_IB, 1, K_NITEMS, 0, K_NBLOCKS);
+    scan(e, R_IB, 1, K_NITEMS, 0, K_NBLOCKS, ndraws);
     set_args(e, K_NBLOCKS, 2, 5);
     set_args(e, K_NPAIRS, 64, 2);
     set_args(e, K_NPAIRS, 1, 3);
     e->barrier();
     dispatch_args(e, k_bk_span, 5, none);
     e->barrier();
-    scan(e, R_BSZ, 1, K_NBLOCKS, 0, K_NBSPAN);
+    scan(e, R_BSZ, 1, K_NBLOCKS, 0, K_NBSPAN, est(K_NBLOCKS));
     dispatch_args(e, k_bk_count, 5, none);
     e->barrier();
     dispatch_args(e, k_bk_pairs, 2, none);
     e->barrier();
-    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
+    scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET, est(K_NPAIRS));
     stamp("bucket");
     dispatch_args(e, k_bk_pieces, 5, none);
     e->barrier();
     dispatch_args(e, k_pair_sizes, 2, P(1));
     e->barrier();
     }
-    scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB);
+    scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB, est(K_NPAIRS));
     stamp("pieces");
     // the sweep: per pair, per tile, per pair (g1_sweep.slang)
     if (v1_sweep) {
@@ -510,7 +518,7 @@ struct Builder::Impl {
     } else {
       dispatch_args(e, k_sw_prep, 3, none);
       e->barrier();
-      scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES);
+      scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES, est(K_NPAIRS));
       set_args(e, K_NTILES, 2, 7);
       e->barrier();
       dispatch_args(e, k_sw_tile, 7, none);
@@ -535,7 +543,7 @@ struct Builder::Impl {
     e->barrier();
     dispatch_args(e, k_rw_span, 8, none);
     e->barrier();
-    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW);
+    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW, ndraws / 32 + 1);
     dispatch_args(e, k_rw_count, 8, none);
     e->barrier();
     e->dispatch(k_rw_rows, (nrows + 63) / 64, 1, 1, &none, sizeof none);
@@ -546,7 +554,7 @@ struct Builder::Impl {
     }
     dispatch_args(e, k_rowdata, 2, none);
     e->barrier();
-    scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA);
+    scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA, est(K_NPAIRS));
     dispatch_args(e, k_data_copy, 3, none);
     div(e, K_NPAIRS, 32, K_NABLK);
     e->barrier();
@@ -565,7 +573,7 @@ struct Builder::Impl {
     e->barrier();
     dispatch_args(e, k_as_span, 9, none);
     e->barrier();
-    scan(e, R_ABSZ, 1, K_NABLK, 0, K_NABROW);
+    scan(e, R_ABSZ, 1, K_NABLK, 0, K_NABROW, est(K_NPAIRS) / 32 + 1);
     dispatch_args(e, k_as_count, 9, none);
     e->barrier();
     e->dispatch(k_as_tiles, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);

@@ -95,6 +95,39 @@ void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   }
 }
 
+// The whole scan in one group of 1024 (chunks of 4096 with a carry): one dispatch instead of four, for the small
+// arrays most frames scan. Same sums, same results.
+[shader("compute")]
+[numthreads(1024, 1, 1)]
+void scan_one(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  uint n = scan_n(), k = pc.b;
+  for (uint c = 0u; c < k; ++c) {
+    uint carry = 0u;
+    for (uint base = 0u; base < n; base += 4096u) {
+      uint v[4];
+      uint s = 0u;
+      for (uint e = 0u; e < 4u; ++e) {
+        uint i = base + lid * 4u + e;
+        v[e] = i < n ? wget(pc.a, i * k + c) : 0u;
+        s += v[e];
+      }
+      uint t;
+      uint at = carry + wg_exclusive(s, lid, 1024u, t);
+      for (uint e = 0u; e < 4u; ++e) {
+        uint i = base + lid * 4u + e;
+        if (i < n) wput(pc.a, i * k + c, at);
+        at += v[e];
+      }
+      carry += t;
+    }
+    if (lid == 0u) {
+      gCtr[K_SCANTOTAL + c] = carry;
+      if (pc.e != 0xffffffffu) gCtr[pc.e + c] = carry;
+    }
+    AllMemoryBarrierWithGroupSync();
+  }
+}
+
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void scan_down(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
