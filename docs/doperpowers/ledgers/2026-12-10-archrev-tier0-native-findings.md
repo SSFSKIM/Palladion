@@ -503,3 +503,27 @@ empty 0.33 / 1.24, W-math 0.96 / 2.12, W-illus-flat 86.7 / 48.9, S-60k 31.1 / 42
 Every pass but fine is already small; fine walks every segment of its tile per pixel (W-illus-flat is slower at
 1080p than at 4K for that reason) with int64 sample tests and per-pixel local memory. Its rewrite (coverage scaled to
 the edges a pixel touches) is under way.
+
+**G2 after its fine-pass rework** [untimed, indicative: L4, bef95ec69, 17:21-17:23Z, a landing's premerge holding the
+L4 alongside (no foreign GPU process seen at any step); every check byte-identical to G2's CPU model]. What moved it:
+the fine pass first walked every segment of its tile per pixel (W-illus-flat 84 ms at 1080p); a sweep inside the tile
+(coverage only for segments meeting a pixel) brought it to 15.8 ms; removing per-thread spills changed little; a cycle
+profiler then showed the cost spread over all 47.5 k edged (tile, draw) entries (no long tail) and concentrated in
+masked pixels computed one thread over 64 samples; one subgroup per masked pixel and per arc test brought it to 5.8 ms.
+The opaque cut (a tile's list cut below its topmost opaque solid) removes 39% of W-illus-flat's entries (12.3 to 7.5 a
+tile). GPU ms a frame:
+
+| workload | G2 | the CPU path's bound (spike B) | fps, G2 / CPU path |
+|---|---|---|---|
+| W-math 1080p / 4K | 0.395 / 0.77 | 0.38 / 1.44 (GPU-bound) | 2,530 / 2,237; 1,300 / 649 |
+| W-illus-flat 1080p / 4K | 6.70 / 10.0 | 6.7 / 11.8 (cores) | 149 / 150; 100 / 85 |
+| S-60k 1080p / 4K | 9.94 / 18.8 | 10 (cores) / — | 101 / 100 |
+
+G2 spends 0.015-2 CPU core-ms a frame against the CPU path's 144-320 on all 28 cores.
+
+So far, the answer to the owner's question: exact arithmetic was not what made the GPU builder slow (R1: 6-12%);
+reproducing the CPU's shape was (G1: a 60-98-pass chain, production's order, the strip buffer; 8.9 + 2.3 ms on
+W-illus-flat 1080p). A design shaped by the output reaches the whole CPU path's rate with the CPU idle. The trade
+behind the rule: under the CPU path the GPU is 80-89% idle on heavy frames, so both executors together could approach
+the sum of their rates (about 1.8x on W-illus-flat 1080p), which needs bit identity between the executors (or
+accepting a one-code difference at edges between neighbouring frames) because a render would mix them frame by frame.
