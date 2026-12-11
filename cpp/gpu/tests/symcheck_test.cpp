@@ -64,6 +64,7 @@ uint32_t vkStages(uint32_t s) {
     if (s & kStageDepthTarget) v |= sc::vk::EarlyFragmentTests | sc::vk::LateFragmentTests;
     if (s & kStageCopy) v |= sc::vk::Copy | sc::vk::Clear;  // copies at COPY, fills (vkCmdFillBuffer) at CLEAR
     if (s & kStageIndirect) v |= sc::vk::DrawIndirect;
+    if (s & detail::kStageHost) v |= sc::vk::Host;
     return v;
 }
 uint32_t vkAccess(uint32_t a) {
@@ -77,6 +78,7 @@ uint32_t vkAccess(uint32_t a) {
     if (a & detail::kAccCopyRead) v |= sc::vk::TransferRead;
     if (a & detail::kAccCopyWrite) v |= sc::vk::TransferWrite;
     if (a & detail::kAccIndirectRead) v |= sc::vk::IndirectCommandRead;
+    if (a & detail::kAccHostRead) v |= sc::vk::HostRead;
     return v;
 }
 uint32_t mtlStages(uint32_t s) {
@@ -108,6 +110,7 @@ public:
         t_ = TraceDevice::create(cls, facts, o);
         if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
     }
+    ~Harness() { EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive"; }
     Device& d() { return t_->device(); }
     TraceDevice& trace() { return *t_; }
 
@@ -170,6 +173,7 @@ public:
         if (pending.empty()) return false;
         t_->complete(pending.front());
         observed_.push_back({int(order_.size()), pending.front()});
+        lastObserved_ = std::max(lastObserved_, pending.front());
         return true;
     }
     void completeAll() {
@@ -198,6 +202,11 @@ private:
     void noteSubmissions() {
         for (Serial s : t_->submitted())
             if (s > lastNoted_) order_.push_back(s), lastNoted_ = s;
+        // Under the oracle, submit waits for its submission: the host has seen it, and all before it, complete.
+        if (cfg_.sync == SyncMode::Oracle)
+            for (Serial s = lastObserved_ + 1; s <= t_->device().finished() && s <= lastNoted_; ++s)
+                if (std::find(order_.begin(), order_.end(), s) != order_.end())
+                    observed_.push_back({int(order_.size()), s}), lastObserved_ = s;
     }
     int resource(uint64_t buffer, uint64_t offset) {
         auto [it, fresh] = resources_.emplace(std::make_pair(buffer, offset), int(resources_.size()) + 1);
@@ -207,6 +216,7 @@ private:
     void passOps(std::vector<sc::Command>& out, const detail::SegmentRec& seg, uint32_t pass, int passId,
                  const std::vector<uint64_t>& pinned);
     void op(std::vector<sc::Command>& out, int res, uint32_t stage, bool write, uint32_t family, int passId);
+    std::vector<int> hostReads(Serial serial);
 
     Config cfg_;
     std::mt19937 rng_;
@@ -214,7 +224,7 @@ private:
     std::unique_ptr<TraceDevice> t_;
     std::vector<Serial> order_;                     // submissions in the order made
     std::vector<std::pair<int, Serial>> observed_;  // (submissions made before it, serial seen complete)
-    Serial lastNoted_ = 0;
+    Serial lastNoted_ = 0, lastObserved_ = 0;
     std::map<std::pair<uint64_t, uint64_t>, int> resources_;
     int graphs_ = 0;
     bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
@@ -316,6 +326,31 @@ void Harness::passOps(std::vector<sc::Command>& out, const detail::SegmentRec& s
     fill_ = false;
 }
 
+// The Readback slots whose last write lies in a segment of submission `serial`: what the host reads in that segment's
+// hook once it has seen the submission complete.
+std::vector<int> Harness::hostReads(Serial serial) {
+    std::vector<int> out;
+    auto rec = t_->submission(serial);
+    if (!rec) return out;
+    for (const detail::SegmentRec& seg : rec->segments) {
+        const PassGraph& g = *seg.graph;
+        for (uint32_t s = 0; s < g.slots.size(); ++s) {
+            const SlotDecl& sd = g.slots[s];
+            if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Readback || !seg.slotPlace[s].buffer) continue;
+            int32_t last = -1;
+            for (uint32_t si = 0; si < g.segments.size(); ++si)
+                for (uint32_t l = g.segments[si].firstList; l < g.segments[si].firstList + g.segments[si].listCount; ++l)
+                    for (uint32_t pi = g.lists[l].firstPass; pi < g.lists[l].firstPass + g.lists[l].passCount; ++pi)
+                        for (uint32_t u = 0; u < g.passes[pi].useCount; ++u) {
+                            const UseDecl& use = g.uses[g.passes[pi].firstUse + u];
+                            if (use.slot == s && use.access != Access::Read) last = int32_t(si);
+                        }
+            if (last == int32_t(seg.segment)) out.push_back(resource(seg.slotPlace[s].buffer, seg.slotPlace[s].offset));
+        }
+    }
+    return out;
+}
+
 sc::Program Harness::program() {
     noteSubmissions();
     sc::Program p;
@@ -344,6 +379,7 @@ sc::Program Harness::program() {
             sc::Event e;
             e.kind = sc::Event::Observe;
             e.observe.through = eventOf.at(observed_[nextObserve].second);
+            e.observe.reads = hostReads(observed_[nextObserve].second);
             p.events.push_back(e);
             ++nextObserve;
         }
@@ -351,7 +387,8 @@ sc::Program Harness::program() {
         sc::Event e;
         e.kind = sc::Event::Submit;
         e.submission.queue = int(rec->queue);
-        for (Serial w : rec->waits) e.submission.waits.push_back({eventOf.at(w), sc::vk::AllCommands});
+        for (const detail::SubmissionRec::Wait& w : rec->waits)
+            e.submission.waits.push_back({eventOf.at(w.serial), vkStages(w.stages)});
         auto& cmds = e.submission.commands;
         auto lay = [&](const std::vector<detail::Command>& list, const detail::SegmentRec* seg) {
             for (const detail::Command& c : list) {
@@ -380,6 +417,7 @@ sc::Program Harness::program() {
         sc::Event e;
         e.kind = sc::Event::Observe;
         e.observe.through = eventOf.at(observed_[nextObserve].second);
+        e.observe.reads = hostReads(observed_[nextObserve].second);
         p.events.push_back(e);
         ++nextObserve;
     }
@@ -400,10 +438,14 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         std::shared_ptr<Recording> rec;
         uint32_t next = 0;  // its next segment to submit
         std::vector<std::shared_ptr<Recording>> after;  // recordings whose every segment goes first
+        // A recording whose kept Readback slot this one carries: its segments settle first (the CPU reads the slot in
+        // their hooks; a write of it is refused before then).
+        std::shared_ptr<Recording> settledFirst;
     };
     std::vector<Unit> units;
     auto ready = [&](const Unit& u) {
         if (u.next >= u.rec->segments() || u.rec->state() != RecordingState::Recording) return false;
+        if (u.settledFirst && u.settledFirst->state() == RecordingState::Submitted) return false;
         for (auto& a : u.after) {
             for (const Unit& o : units)
                 if (o.rec == a && o.next < o.rec->segments()) return false;
@@ -430,6 +472,15 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         h.submit(refs);
         return true;
     };
+    // Submits and completes until nothing is left to submit (a unit may wait for another's completion).
+    auto drain = [&]() {
+        for (;;) {
+            while (submitSome()) {
+            }
+            h.completeAll();
+            if (!submitSome()) break;
+        }
+    };
     auto churn = [&]() {
         // Interleave: submit what is ready and complete some of it.
         for (uint32_t i = pick(3); i > 0; --i) submitSome();
@@ -440,25 +491,29 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
     struct Prod {
         std::shared_ptr<Product> p;
         std::shared_ptr<Recording> producer;
+        uint32_t components = 1;
     };
     std::vector<Prod> products;
     std::vector<std::shared_ptr<Frame>> producerFrames;
     for (uint32_t i = pick(3); i > 0; --i) {
-        auto p = d.product(d.derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "product " + std::to_string(i));
+        // One component or two, each written by its own slot (so, often, in different segments).
+        const uint32_t components = coin(40) ? 2 : 1;
+        std::vector<ComponentDesc> comps(components, ComponentDesc{SlotKind::Bytes, 256, {}, "c"});
+        auto p = d.product(d.derivedBudget(), comps, "product " + std::to_string(i));
         GenOptions o;
         o.metal = metal, o.surfaces = false, o.keepSome = false, o.indirectFromStreamOnly = streamIndirect;
         GenSlot made;
         made.role = GenSlot::ProductMade;
-        o.required = {made};
+        o.required.assign(components, made);
         GenGraph gg = randomGraph(rng, o);
         auto frame = h.admit();
         producerFrames.push_back(frame);
         Bindings b;
         b.slots.resize(gg.graph.slots.size());
-        b.slots[0] = {p, 0, nullptr, 0};
+        for (uint32_t c = 0; c < components; ++c) b.slots[c] = {p, c, nullptr, 0};
         auto r = h.record(frame, gg.graph, b);
-        units.push_back({r, 0, {}});
-        products.push_back({p, r});
+        units.push_back({r, 0, {}, nullptr});
+        products.push_back({p, r, components});
         frame->release();
         churn();
     }
@@ -483,15 +538,22 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             continue;
         }
         const uint32_t graphs = 1 + pick(3);
-        std::vector<std::pair<uint32_t, bool>> keptKeys;  // (key, texture)
+        struct KeptKey {
+            uint32_t key;
+            bool texture, readback;
+        };
+        std::vector<KeptKey> keptKeys;
+        std::set<uint32_t> readbackKeys;  // kept keys whose memory is a Readback slot's
         std::shared_ptr<Recording> previous;
         for (uint32_t gi = 0; gi < graphs; ++gi) {
             GenOptions o;
             o.metal = metal, o.surfaces = false, o.indirectFromStreamOnly = streamIndirect;
             o.firstKey = 100 + gi * 100;
             // Carry some of what the previous graph kept: its first use drawn as a read or a write.
-            for (auto [key, texture] : keptKeys)
+            bool carriesReadback = false;
+            for (auto [key, texture, readback] : keptKeys)
                 if (coin(70)) {
+                    carriesReadback |= readback;
                     GenSlot c;
                     c.role = GenSlot::Carried, c.key = key, c.carriedTexture = texture, c.kept = coin(50);
                     o.required.push_back(c);
@@ -524,7 +586,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             for (uint32_t s = 0; s < gg.slots.size(); ++s) {
                 if (gg.slots[s].role == GenSlot::ProductRead) {
                     const Prod& pr = products[reads[readIndex++]];
-                    b.slots[s] = {pr.p, 0, nullptr, 0};
+                    b.slots[s] = {pr.p, pick(pr.components), nullptr, 0};
                     after.push_back(pr.producer);
                 }
                 if (gg.slots[s].role == GenSlot::Surface) b.slots[s] = {nullptr, 0, surface, 0};
@@ -533,33 +595,33 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             // Pins: some of the uploaded ranges.
             for (auto& range : ranges)
                 if (coin(50)) EXPECT_TRUE(r->pin(range).ok());
-            units.push_back({r, 0, after});
+            units.push_back({r, 0, after, carriesReadback ? previous : nullptr});
             keptKeys.clear();
             for (uint32_t s = 0; s < gg.graph.slots.size(); ++s)
-                if (gg.graph.slots[s].kept) keptKeys.push_back({gg.graph.slots[s].key, gg.graph.slots[s].kind == SlotKind::Texture});
+                if (gg.graph.slots[s].kept)
+                    keptKeys.push_back({gg.graph.slots[s].key, gg.graph.slots[s].kind == SlotKind::Texture,
+                                        gg.graph.slots[s].memory == Memory::Readback ||
+                                            (gg.graph.slots[s].carried && readbackKeys.count(gg.graph.slots[s].key))});
+            readbackKeys.clear();
+            for (const KeptKey& k : keptKeys)
+                if (k.readback) readbackKeys.insert(k.key);
             previous = r;
             if (coin(30)) ranges.push_back(h.upload("late range"));
             churn();
             // A retry that writes the surface again waits for the earlier hand-off's completion.
             if (surface && surface->state() == SurfaceState::Finished && coin(50)) {
-                while (submitSome()) {
-                }
-                h.completeAll();
+                drain();
             }
         }
         // The frame loop: everything of the frame submitted; the surface given when it may be, then released.
         frame->release();
         if (coin(50)) {
-            while (submitSome()) {
-            }
-            h.completeAll();
+            drain();
             if (surface && surface->give()) surface->released();
         }
         churn();
     }
-    while (submitSome()) {
-    }
-    h.completeAll();
+    drain();
     for (auto& s : surfaces)
         if (s->state() == SurfaceState::Finished || s->state() == SurfaceState::ConsumerHeld) {
             s->give();
@@ -577,7 +639,7 @@ std::string firstFindings(const Config& c, uint32_t seed, const sc::Program& p, 
 constexpr uint32_t kSeeds = 3000;
 
 void sweep(const Config& c, uint32_t seeds = kSeeds) {
-    int findings = 0, graphs = 0;
+    int findings = 0, graphs = 0, hostReads = 0;
     std::string first;
     for (uint32_t seed = 1; seed <= seeds; ++seed) {
         Harness h(c, seed);
@@ -588,8 +650,12 @@ void sweep(const Config& c, uint32_t seeds = kSeeds) {
         if (!v.empty() && first.empty()) first = firstFindings(c, seed, p, v);
         findings += int(v.size());
         graphs += h.graphs();
+        for (const sc::Event& e : p.events)
+            if (e.kind == sc::Event::Observe) hostReads += int(e.observe.reads.size());
     }
     ::testing::Test::RecordProperty("graphs", graphs);
+    ::testing::Test::RecordProperty("host-reads", hostReads);
+    EXPECT_GT(hostReads, int(seeds)) << "Readback slots read by the host are judged";
     EXPECT_GE(graphs, int(3 * seeds));
     EXPECT_EQ(findings, 0) << first;
 }
@@ -603,6 +669,83 @@ TEST(SymCheck, EveryHazardIsOrderedUnderTheOracle) {
         c.sync = SyncMode::Oracle;
         sweep(c, 1000);
     }
+}
+
+// ---- The host's reads ----------------------------------------------------------------------------------------------
+
+// The model judges a host read: on Vulkan the write needs a barrier to HOST/HOST_READ before the signal the host saw;
+// on Metal the completion is enough (M6). And the lowering emits that barrier at the end of a segment holding a
+// Readback slot's last write.
+TEST(SymCheckHost, AReadbackIsVisibleToTheHostOnlyThroughItsBarrierOnVulkan) {
+    for (bool barrier : {false, true}) {
+        sc::Program p;
+        sc::Event sub;
+        sub.kind = sc::Event::Submit;
+        sc::Command w;
+        w.kind = sc::Command::Access;
+        w.op.resource = 1, w.op.stage = sc::vk::ComputeShader, w.op.access = sc::vk::ShaderStorageWrite, w.op.write = true;
+        w.op.pass = 1;
+        sub.submission.commands.push_back(w);
+        if (barrier) {
+            sc::Command b;
+            b.kind = sc::Command::Sync;
+            b.barrier = {sc::Barrier::Pipeline, sc::vk::ComputeShader, sc::vk::ShaderStorageWrite, sc::vk::Host,
+                         sc::vk::HostRead, false};
+            sub.submission.commands.push_back(b);
+        }
+        p.events.push_back(sub);
+        sc::Event obs;
+        obs.kind = sc::Event::Observe;
+        obs.observe.through = 0, obs.observe.reads = {1};
+        p.events.push_back(obs);
+        EXPECT_EQ(sc::check(p).empty(), barrier) << sc::describe(p);
+        p.api = sc::Api::Metal;
+        p.events[0].submission.commands.resize(1);
+        p.events[0].submission.commands[0].op.stage = sc::mtl::Dispatch;
+        EXPECT_TRUE(sc::check(p).empty()) << "M6";
+    }
+    // Before the host saw the submission complete, nothing makes it visible.
+    sc::Program p;
+    sc::Event sub;
+    sub.kind = sc::Event::Submit;
+    sc::Command w;
+    w.op.resource = 1, w.op.stage = sc::vk::ComputeShader, w.op.access = sc::vk::ShaderStorageWrite, w.op.write = true;
+    sub.submission.commands.push_back(w);
+    sc::Event earlier;
+    earlier.kind = sc::Event::Submit;
+    p.events = {earlier, sub};
+    sc::Event obs;
+    obs.kind = sc::Event::Observe;
+    obs.observe.through = 0, obs.observe.reads = {1};
+    p.events.push_back(obs);
+    EXPECT_FALSE(sc::check(p).empty());
+}
+
+TEST(SymCheckHost, TheLoweringEndsAReadbacksSegmentWithTheHostBarrier) {
+    Harness h(kVulkan, 1, true);
+    Builder b;
+    const uint32_t s = b.scratch(), rb = b.readback();
+    b.compute({{s, W, kStageCompute}});
+    b.compute({{s, R, kStageCompute}, {rb, W, kStageCompute}});
+    auto f = h.admit();
+    auto r = h.record(f, b.build());
+    h.submit({{r, 0}});
+    h.completeAll();
+    const sc::Program p = h.program();
+    int reads = 0;
+    for (const sc::Event& e : p.events)
+        if (e.kind == sc::Event::Observe) reads += int(e.observe.reads.size());
+    EXPECT_EQ(reads, 1);
+    EXPECT_TRUE(sc::check(p).empty()) << sc::describe(p);
+    // Without the segment's last barrier (the host one), the read is not made visible.
+    sc::Program q = p;
+    for (sc::Event& e : q.events)
+        if (e.kind == sc::Event::Submit) {
+            auto& c = e.submission.commands;
+            for (size_t i = c.size(); i-- > 0;)
+                if (c[i].kind == sc::Command::Sync && (c[i].barrier.dstStages & sc::vk::Host)) c.erase(c.begin() + long(i));
+        }
+    EXPECT_FALSE(sc::check(q).empty()) << sc::describe(q);
 }
 
 // ---- The mutations ----------------------------------------------------------------------------------------------------

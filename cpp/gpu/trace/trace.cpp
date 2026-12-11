@@ -81,12 +81,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
     uint64_t nextId = 0, made = 0;
+    uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
+    uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t clock = 1000;
 
     DeviceFacts facts() const override { return facts_; }
 
     bool allocate(detail::MemKind, uint64_t bytes, detail::Allocation& out) override {
         std::lock_guard<std::mutex> l(m);
+        if (allowed == 0) return false;
+        if (allowed != ~uint64_t(0)) --allowed;
         const uint64_t size = bytes ? bytes : 1;
         Mem mem;
         uint64_t id;
@@ -113,7 +117,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     void free(const detail::Allocation& a) override {
         std::lock_guard<std::mutex> l(m);
         auto it = live.find(a.id);
-        if (it == live.end()) return;
+        if (it == live.end()) {
+            ++badFrees;
+            return;
+        }
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
     }
@@ -236,6 +243,16 @@ std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial seri
 uint64_t TraceDevice::liveAllocations() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->live.size();
+}
+
+uint64_t TraceDevice::badFrees() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->badFrees;
+}
+
+void TraceDevice::refuseAllocationsAfter(uint64_t count) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->allowed = count;
 }
 
 uint64_t TraceDevice::allocationsMade() const {

@@ -18,6 +18,10 @@
 
 namespace palladion::gpu::detail {
 
+// Every piece of memory a slot, a stream region, a staging copy or a product component takes is rounded up to this.
+constexpr uint64_t kAlign = 256;
+inline uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What a backend provides
 // ---------------------------------------------------------------------------------------------------------------------
@@ -62,7 +66,13 @@ struct SubmissionRec {
     // into `uploads`, then the upload dependency). Transfer queue: the copies alone.
     std::vector<Command> head;
     std::vector<UploadRec> uploads;
-    std::vector<Serial> waits;  // transfer-queue submissions this one waits for (Vulkan)
+    // Transfer-queue submissions this one waits for (Vulkan), each at the stages that wait (the layer's stage bits; a
+    // backend records them as the wait's stage mask).
+    struct Wait {
+        Serial serial = 0;
+        uint32_t stages = 0;
+    };
+    std::vector<Wait> waits;
     std::vector<SegmentRec> segments;
 };
 

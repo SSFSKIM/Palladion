@@ -36,8 +36,6 @@ const char* memKindName(MemKind k) {
 
 namespace {
 
-constexpr uint64_t kAlign = 256;
-uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
 
 class DeviceImpl;
 class RecordingImpl;
@@ -217,6 +215,7 @@ public:
     uint64_t charged = 0;
     TableIndex index_ = kNoTableIndex;
     bool retired = false;
+    bool copyFailed = false;  // its staged copy did not complete cleanly (retire() does not hide it from readers)
 };
 
 class StagedImpl final : public Staged {
@@ -344,6 +343,8 @@ struct SlotBind {
 };
 
 struct SegState {
+    uint32_t errors = 0;  // its recording's errors, delivered with it (they fail it, and none of its pack-mates)
+    std::string what;
     Outcome outcome = Outcome::Completed;
     bool inHook = false;
     std::vector<SegRef> reads;                        // the last writers of the products and carried slots it reads
@@ -1095,6 +1096,10 @@ void RecordingImpl::maybeDone(Deferred& d) {
         sb.block = nullptr;
         if (sb.surface && sb.surface->state_ == SurfaceState::Bound && sb.surface->finisher.ledger == ledger)
             sb.surface->state_ = SurfaceState::Held, sb.surface->finisher = {};
+        // Its products and surfaces too: a product its owner dropped returns to its budget now, not when this
+        // recording's last handle goes.
+        sb.product.reset();
+        sb.surface.reset();
     }
     pins.clear();
     uploadingPins.clear();
@@ -1452,8 +1457,10 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         if (!parts[k]) continue;
         Arena a;
         if (!alloc(kinds[k], parts[k], a.alloc)) {
+            // Freed here, and only here: the frame never became one, and its destructor finds no arena.
             for (Arena& x : f->arenas) freeAlloc(x.alloc);
-            out.never = true;
+            f->arenas.clear();
+            // A wait, not never: the device's memory comes back as other frames finish.
             out.what = std::string("the device refused ") + std::to_string(parts[k]) + " bytes of " + memKindName(kinds[k]);
             return out;
         }
@@ -1657,6 +1664,14 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                     auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
                                                         kStageDepthTarget | kStageCopy | kStageTile,
                                                     kAccWrites, 0, false, false};
+                    // A product's producer is the segment holding the last write of any of its components here.
+                    std::map<ProductImpl*, int32_t> lastOfProduct;
+                    for (uint32_t s = 0; s < g.slots.size(); ++s)
+                        if (g.slots[s].own == Ownership::SharedDerived && g.slots[s].produced) {
+                            int32_t& last = lastOfProduct.try_emplace(
+                                static_cast<ProductImpl*>(bindings.slots[s].product.get()), -1).first->second;
+                            last = std::max(last, dv.slots[s].lastWriteSegment);
+                        }
                     for (uint32_t s = 0; s < g.slots.size(); ++s) {
                         const SlotDecl& sd = g.slots[s];
                         SlotBind& sb = r->slots[s];
@@ -1672,9 +1687,11 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];
                                 seed.obligations.readStages = p->readerStages[b.component];
-                                p->state_ = ProductState::Producing;
-                                p->producer = {r->ledger, dv.slots[s].lastWriteSegment};
-                                ++p->generation;
+                                if (p->producer.ledger != r->ledger) {  // once per product, not per component
+                                    p->state_ = ProductState::Producing;
+                                    p->producer = {r->ledger, lastOfProduct.at(p.get())};
+                                    ++p->generation;
+                                }
                                 // Readers recorded from now on name exactly these writes.
                                 for (size_t c = 0; c < p->comps_.size(); ++c)
                                     if (c == b.component) {
@@ -1794,6 +1811,18 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
     if (rec.queue == 0) lowerUploadBatch(rec.head, api_, opts_.sync, opts_.mutation);
 }
 
+namespace {
+// Whether segment `seg` of `g` has a writing use of slot `slot`.
+bool writesIn(const PassGraph& g, uint32_t slot, uint32_t seg) {
+    const SegmentDecl& sg = g.segments[seg];
+    for (uint32_t l = sg.firstList; l < sg.firstList + sg.listCount; ++l)
+        for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p)
+            for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u)
+                if (g.uses[u].slot == slot && g.uses[u].access != Access::Read) return true;
+    return false;
+}
+}  // namespace
+
 Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
@@ -1835,6 +1864,13 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 if (sd.own == Ownership::FrameLocal && sd.carried && !submitted(sb.carriedFrom))
                     why = "segment " + std::to_string(ref.segment) + " reads carried slot " + r->slotName(s) +
                           " before its last writer is submitted";
+                // A carried Readback slot's bytes are read by the CPU in the hook of its last writer's segment: a
+                // write of it waits for that hook to return (the CPU reads between graphs).
+                if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && sb.block &&
+                    sb.block->kind == MemKind::Readback && sb.carriedFrom && sb.carriedFrom.verdict() == Verdict::Pending &&
+                    writesIn(g, s, ref.segment))
+                    why = "segment " + std::to_string(ref.segment) + " writes carried Readback slot " + r->slotName(s) +
+                          " before the hook of its last writer's segment has returned";
             }
             if (!why.empty()) {
                 r->refuse("submit: " + why, d);
@@ -1851,7 +1887,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             headUploads(*rec, s, serial);
             if (api_ == Api::Vulkan && lastTransfer_ > waitedTransfer_) {
                 if (opts_.mutation != Mutation::TransferWait || opts_.sync == SyncMode::Oracle)
-                    rec->waits.push_back(lastTransfer_);
+                    rec->waits.push_back({lastTransfer_, kStagesAll});  // everything after it may read the copy
                 waitedTransfer_ = lastTransfer_;
             }
             for (const SegmentRef& ref : refs) {
@@ -1896,9 +1932,8 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     }
                 }
                 if (r->pendingErrors) {
-                    s.errors += r->pendingErrors;
-                    if (s.what.empty()) s.what = r->pendingWhat;
-                    r->pendingErrors = 0;
+                    st.errors = r->pendingErrors, st.what = r->pendingWhat;
+                    r->pendingErrors = 0, r->pendingWhat.clear();
                 }
                 rec->segments.push_back(std::move(sr));
                 s.segs.push_back({r, seg});
@@ -1921,15 +1956,14 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
 
 void DeviceImpl::settleBad(RecordingImpl& r, uint32_t from) {
     // Slot by slot, from segment `from` of the recording on: its products fail, its kept slots go, its surfaces are not
-    // given; what an earlier segment settled stays as it was.
-    r.poisoned = true;
+    // given; what an earlier segment settled stays as it was. It does not touch segments submitted before `from`: those
+    // complete as they would have (the recording's later segments are poisoned only where a verdict turns bad: pump).
     const PassGraph& g = *r.graph;
     for (uint32_t s = 0; s < g.slots.size(); ++s) {
         const SlotDecl& sd = g.slots[s];
-        const SlotFacts& f = r.derived->slots[s];
         SlotBind& sb = r.slots[s];
         if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.ledger == r.ledger &&
-            f.lastWriteSegment >= int32_t(from)) {
+            sb.product->producer.seg >= int32_t(from)) {
             sb.product->state_ = ProductState::Failed;
         }
         if (sd.own == Ownership::FrameLocal && sd.kept && r.frame) {
@@ -1949,7 +1983,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
         const SlotDecl& sd = g.slots[s];
         SlotBind& sb = r.slots[s];
         if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.ledger == r.ledger &&
-            r.derived->slots[s].lastWriteSegment == int32_t(seg) && sb.product->state_ == ProductState::Producing) {
+            sb.product->producer.seg == int32_t(seg) && sb.product->state_ == ProductState::Producing) {
             sb.product->state_ = ProductState::Complete;
             sb.product->producer = {};
         }
@@ -1967,8 +2001,10 @@ void DeviceImpl::pump() {
         const Serial serial = it->first;
         Outcome worst = s.failed || s.errors ? Outcome::Failed : Outcome::Completed;
         // Uploads first: they precede every segment of their submission.
-        for (auto& r : s.uploads)
+        for (auto& r : s.uploads) {
+            if (worst != Outcome::Completed) r->copyFailed = true;
             if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
+        }
         if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
             Deferred d;
             for (Upload& up : u->second) {
@@ -1986,19 +2022,20 @@ void DeviceImpl::pump() {
             SegState& st = rec->segs[seg];
             // A submission with an error counted against it did not complete cleanly: every segment of it failed.
             Outcome o = Outcome::Completed;
-            if (s.failed || s.errors) o = Outcome::Failed;
+            if (s.failed || s.errors || st.errors) o = Outcome::Failed;
             else if (rec->poisoned) o = Outcome::Invalidated;
             else {
                 for (const SegRef& w : st.reads)
                     if (w && w.verdict() != Verdict::Good) o = Outcome::Invalidated;
                 for (auto& r : st.uploads)
-                    if (r->state_ == RangeState::Failed) o = Outcome::Invalidated;
+                    if (r->copyFailed) o = Outcome::Invalidated;
             }
             st.outcome = o;
             if (o != Outcome::Completed && worst == Outcome::Completed) worst = o;
             SegmentEventImpl ev;
             ev.seg = seg;
-            ev.c.serial = serial, ev.c.outcome = o, ev.c.errors = s.errors, ev.c.what = s.what;
+            ev.c.serial = serial, ev.c.outcome = o, ev.c.errors = s.errors + st.errors;
+            ev.c.what = !s.what.empty() ? s.what : st.what;
             auto hook = rec->segmentHook;
             st.inHook = true;
             if (hook) {
@@ -2010,6 +2047,7 @@ void DeviceImpl::pump() {
             Deferred d;
             if (o != Outcome::Completed || ev.rejected) {
                 rec->ledger->verdict[seg] = Verdict::Bad;
+                rec->poisoned = true;  // its later segments are Invalidated
                 if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
@@ -2036,6 +2074,11 @@ void DeviceImpl::pump() {
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
+        for (const auto& sg : s.segs) {  // and its recordings' errors, which it delivered
+            const SegState& st = sg.rec->segs[sg.seg];
+            c.errors += st.errors;
+            if (c.what.empty()) c.what = st.what;
+        }
         auto waiters = std::move(s.waiters);
         completions_[serial] = c;
         subs_.erase(it);

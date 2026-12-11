@@ -93,7 +93,7 @@ uint32_t stagesOf(Api api, uint32_t mask) { return api == Api::Vulkan && (mask &
 uint32_t accessOf(Api api, uint32_t mask) {
     if (api != Api::Vulkan) return mask;
     constexpr uint32_t reads = vk::IndirectCommandRead | vk::ShaderSampledRead | vk::ShaderStorageRead |
-                               vk::ColorAttachmentRead | vk::DepthStencilRead | vk::TransferRead;
+                               vk::ColorAttachmentRead | vk::DepthStencilRead | vk::TransferRead | vk::HostRead;
     if (mask & vk::MemoryRead) mask |= reads;
     if (mask & vk::MemoryWrite) mask |= kVkWrites;
     return mask;
@@ -107,7 +107,7 @@ std::vector<Violation> check(const Program& p) {
     std::vector<int> signalOf(p.events.size(), -1);
     long pos[4] = {0, 0, 0, 0};
     int encoder = 0;
-    std::vector<int> barriers, hosts, waits, signals;
+    std::vector<int> barriers, hosts, waits, signals, hostReads;
     for (int e = 0; e < int(p.events.size()); ++e) {
         const Event& ev = p.events[e];
         if (ev.kind == Event::Observe) {
@@ -115,6 +115,15 @@ std::vector<Violation> check(const Program& p) {
             h.kind = Node::Host, h.event = e;
             hosts.push_back(int(g.nodes.size()));
             g.nodes.push_back(h);
+            // What the host reads after it: operations on no queue.
+            for (int c = 0; c < int(ev.observe.reads.size()); ++c) {
+                Node r;
+                r.kind = Node::Operation, r.event = e, r.command = c, r.queue = -1;
+                r.op.resource = ev.observe.reads[size_t(c)], r.op.stage = kHostStage, r.op.write = false;
+                r.op.access = api == Api::Vulkan ? uint32_t(vk::HostRead) : 0;
+                hostReads.push_back(int(g.nodes.size()));
+                g.nodes.push_back(r);
+            }
             continue;
         }
         const Submission& s = ev.submission;
@@ -167,6 +176,11 @@ std::vector<Violation> check(const Program& p) {
             // logically earlier or later stages. Submission order spans every submission to one queue (sync,
             // "synchronization-submission-order").
             const uint32_t src = andEarlier(api, B.barrier.srcStages), dst = andLater(api, B.barrier.dstStages);
+            // V7. A barrier whose destination is the host stage: its memory dependency with HOST_READ "performs a
+            // memory domain operation" making what is available in the device domain available in the host domain
+            // (sync, "synchronization-dependencies-available-and-visible"). It is a command of its batch, so the
+            // batch's signal follows it (V3, "every command in the same batch").
+            if (B.barrier.dstStages & vk::Host) g.edge(b, signalOf[size_t(B.event)]);
             for (int x = 0; x < n; ++x) {
                 const Node& X = g.nodes[x];
                 if (X.kind != Node::Operation || X.queue != B.queue) continue;
@@ -234,6 +248,12 @@ std::vector<Violation> check(const Program& p) {
             if (X.kind == Node::Operation && X.queue == B.queue && (X.op.stage & dst)) g.edge(b, x);
         }
     }
+    for (int x : hostReads) {
+        // V5b. A host read happens-before every later submission (cmdbuffers, vkQueueSubmit2: its first scope "includes
+        // execution of vkQueueSubmit on the host and anything that happened-before it"; Metal: a commit after it).
+        for (int y = x + 1; y < n; ++y)
+            if (g.nodes[y].kind == Node::Operation && g.nodes[y].event > g.nodes[x].event) g.edge(x, y);
+    }
     for (int b : hosts) {
         const Node& B = g.nodes[b];
         // V5, an assumption (sync_model.h): the host saw submissions up to `through` complete. By analogy with fences
@@ -262,6 +282,22 @@ std::vector<Violation> check(const Program& p) {
     auto visible = [&](int y, int x) {
         const Node& Y = g.nodes[y];
         const Node& X = g.nodes[x];
+        if (X.op.stage == kHostStage) {
+            // M6, an assumption: completion the host saw is the CPU's coherency point on Metal.
+            if (api == Api::Metal) return true;
+            // V7: a barrier that makes y available (its first access scope holds y's stage and write) with HOST and
+            // HOST_READ in its destination, and that happens-before the host's read. Host-coherent memory: available
+            // in the host domain is visible to the host.
+            for (int b : barriers) {
+                const Node& B = g.nodes[b];
+                if (!g.direct(y, b) || !(Y.op.stage & B.barrier.srcStages) || !(B.barrier.dstStages & vk::Host) ||
+                    !(B.barrier.dstAccess & vk::HostRead))
+                    continue;
+                if ((Y.op.access & kVkWrites & B.barrier.srcAccess) == (Y.op.access & kVkWrites) && g.before(b, x))
+                    return true;
+            }
+            return false;
+        }
         if (api == Api::Metal) {
             // M4, an assumption. A flushing barrier that y happens-before makes y visible to the work it is ordered
             // before.
@@ -374,8 +410,13 @@ std::string describe(const Program& p) {
     for (int e = 0; e < int(p.events.size()); ++e) {
         const Event& ev = p.events[e];
         if (ev.kind == Event::Observe) {
-            std::snprintf(buf, sizeof buf, "%d: host sees events up to %d complete\n", e, ev.observe.through);
+            std::snprintf(buf, sizeof buf, "%d: host sees events up to %d complete", e, ev.observe.through);
             s += buf;
+            for (int r : ev.observe.reads) {
+                std::snprintf(buf, sizeof buf, ", reads r%d", r);
+                s += buf;
+            }
+            s += "\n";
             continue;
         }
         std::snprintf(buf, sizeof buf, "%d: submission on queue %d", e, ev.submission.queue);

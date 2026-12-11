@@ -70,6 +70,10 @@ public:
     // Backend allocations alive now, and made since the device opened.
     uint64_t liveAllocations() const;
     uint64_t allocationsMade() const;
+    // Frees of an allocation that is not alive (never made, or freed already): a core bug; tests check it is zero.
+    uint64_t badFrees() const;
+    // The device grants `count` more allocations and refuses every one after (~0: all; the default).
+    void refuseAllocationsAfter(uint64_t count);
 
 private:
     struct Backend;

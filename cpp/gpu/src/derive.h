@@ -119,8 +119,8 @@ struct Derivation {
     std::vector<PassSync> passes;
     std::vector<SeedRef> seeds;
     // Vulkan: after a segment's last list, the dependency that makes the writes of the Readback slots whose last write
-    // lies in it visible to the host (dstStages kStageHost). Metal: none (shared memory is visible to the CPU once a
-    // command buffer has completed; tests/sync_model.h, assumption M5).
+    // lies in it visible to the host (dstStages kStageHost). Metal: none (shared memory is coherent with the CPU at
+    // command buffer boundaries: MTLResource.h, MTLStorageModeShared; tests/sync_model.h, assumption M6).
     std::vector<Dep> segmentHost;
     std::vector<SlotFacts> slots;
     std::vector<uint32_t> listOfPass, segmentOfList;

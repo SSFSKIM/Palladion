@@ -134,8 +134,9 @@ struct Completion {
     // The backend and interface errors counted against this submission. Every error is counted against a submission
     // and delivered with its completion, and also in Device::errorCount(), which the zero-error rule reads:
     //  - a rule of this interface broken while recording, or a validation message raised on a thread that is recording
-    //    a list: that recording's, delivered with the first submission of any of its segments, or by onDone if none is
-    //    ever submitted;
+    //    a list: that recording's, delivered with the next of its segments to be submitted (whose outcome it makes
+    //    Failed, and so the recording's later segments Invalidated; segments of other recordings in that submission and
+    //    the staged copies at its head are not touched), or by onDone if none is ever submitted;
     //  - raised inside submit: that submission;
     //  - the device's verdict: that submission (Metal: the commit's feedback, MTL4CommitFeedback.error, per
     //    commit:count:), or every outstanding one (Vulkan: a lost device, core Vulkan having no narrower report);
@@ -351,12 +352,15 @@ public:
 };
 
 struct Admission {
-    std::shared_ptr<Frame> frame;  // null: wait (Budget::whenRoom), or never (`never`, with `what`)
+    // Null: wait (Budget::whenRoom; `what` names the device's refusal when the budget had room but the device did
+    // not), or never (`never`, with `what`).
+    std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;
 };
 
-// The reservation one graph needs where it is the whole frame (transient textures count nothing on apple_tile).
+// The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
+// (transient textures count nothing on apple_tile; carried slots are memory the frame holds already).
 Reservation needOf(const PassGraph&, DeviceClass);
 uint64_t textureBytes(const TextureDesc&);
 
@@ -621,8 +625,9 @@ public:
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
     // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero, with the
     // offending recording Refused and an error counted against it, when a segment cannot be submitted (out of order,
-    // already submitted, of a recording no longer recording, or reading a product or carried slot whose last writing
-    // segment has not been submitted).
+    // already submitted, of a recording no longer recording, reading a product or carried slot whose last writing
+    // segment has not been submitted, or writing a carried Readback slot before the hook of the segment holding its
+    // last earlier write has returned: the CPU reads that slot there, between graphs).
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have

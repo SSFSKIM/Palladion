@@ -17,6 +17,11 @@
 //   - M4: on Metal, only a barrier with MTL4VisibilityOptionDevice makes a write visible, to the work that barrier
 //     orders after it. The header says MTL4VisibilityOptionNone "turns it into an execution barrier" and documents no
 //     other visibility operation (completion included).
+//   - M6: on Metal, the writes of a command buffer the host has seen complete are visible to the CPU. MTLResource.h,
+//     MTLStorageModeShared: "CPU and device will nominally both use the same underlying memory ... However, coherency
+//     is only guaranteed at command buffer boundaries". The layer's Readback rule leans on it.
+//   - Vulkan host reads (V7) assume host-coherent memory, which the layer's Readback memory is (M2 confirms): what is
+//     available in the host domain is visible to the host.
 //   - M5: on Metal, a write ordered after an earlier write through the host's observation of the earlier one's
 //     completion (V5) needs no visibility operation: it reads nothing, and the completed write can no longer land after
 //     it. The layer leans on this for one rule only (gpu.h: "a frame-local slot that is not carried: nothing"), where
@@ -46,6 +51,7 @@ enum Stage : uint32_t {
     Copy = 1u << 7,
     Clear = 1u << 8,
     AllCommands = 1u << 9,  // ALL_COMMANDS: every stage above
+    Host = 1u << 10,        // HOST: a pseudo-stage, the host's accesses; not among ALL_COMMANDS' (no queue runs it)
 };
 // VkAccessFlags2 bits the layer records.
 enum Access : uint32_t {
@@ -61,6 +67,7 @@ enum Access : uint32_t {
     TransferWrite = 1u << 9,
     MemoryRead = 1u << 10,   // "all read accesses"
     MemoryWrite = 1u << 11,  // "all write accesses"
+    HostRead = 1u << 12,
 };
 }  // namespace vk
 namespace mtl {
@@ -108,9 +115,14 @@ struct Submission {
     std::vector<Wait> waits;  // Vulkan
 };
 
-// The host has seen every submission up to and including `through` (an index in Program::events) complete.
+// The stage of a host access, on either API.
+constexpr uint32_t kHostStage = 1u << 30;
+
+// The host has seen every submission up to and including `through` (an index in Program::events) complete, and then
+// reads `reads` (resources: a Readback slot's bytes, read in its segment's hook).
 struct HostObserve {
     int through = 0;
+    std::vector<int> reads;
 };
 
 struct Event {

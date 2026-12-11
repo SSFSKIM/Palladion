@@ -2,6 +2,8 @@
 #include "palladion/gpu/device_class.h"
 #include "palladion/gpu/gpu.h"
 
+#include "core.h"
+
 #include <algorithm>
 
 namespace palladion::gpu {
@@ -100,7 +102,8 @@ Reservation needOf(const PassGraph& g, DeviceClass c) {
     Reservation r;
     for (const SlotDecl& s : g.slots) {
         if (s.own != Ownership::FrameLocal || s.carried) continue;  // a carried slot is memory the frame already holds
-        const uint64_t b = slotBytes(s, c);
+        const uint64_t b0 = slotBytes(s, c);
+        const uint64_t b = b0 ? detail::alignUp(b0) : 0;  // as a frame places it
         if (s.kind == SlotKind::Texture) r.textures += b;
         else if (s.memory == Memory::Stream) r.stream += b;
         else if (s.memory == Memory::Readback) r.readback += b;
