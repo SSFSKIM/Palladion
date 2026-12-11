@@ -290,7 +290,11 @@ struct ViewCutStats {
   std::size_t pieces = 0, most = 0, widest = 0;
   int deepest = 0;
 };
+/// `refused`, when given, counts the fill subpaths the cut refused to place: a crossing it would
+/// solve from two far ends or an extreme one, or a point it would write beyond the grown box. A
+/// subpath that is simply outside the box is not a refusal. The writer keeps a draw whose fill cut
+/// refuses anything in the plain form (frame_snapshot.cpp).
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
-                       ViewCutStats* stats = nullptr);
+                       ViewCutStats* stats = nullptr, std::size_t* refused = nullptr);
 
 }  // namespace palladion::eval

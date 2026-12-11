@@ -4676,71 +4676,134 @@ double total(const std::vector<float>& rgba) {
   return sum;
 }
 
-TEST(K5dWriter, AFillWhoseCornersAreFarCoversTheViewAsThePlainFormDoes) {
-  // A rectangle whose corners lie past 4e15 frame units (2^48 half extents of the fill's box:
-  // clip_curve's "far"), the view inside it: it covers the frame in the re-based form as in the
-  // plain form. Upright, and turned by 0.3 rad.
-  for (const double angle : {0.0, 0.3}) {
-    Still st(1, {0, 0});
-    const std::uint32_t g = st.s.group(st.view);
-    if (angle != 0) st.s.base(g, P::Angle, constant({angle}));
-    const double R = 1e16;
-    const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-R, -R, R, -R, R, R, -R, R}, true,
-                                    false, g);
-    Evaluated ev = evaluate(st.s);
-    ASSERT_TRUE(ev.e);
-    const std::uint32_t ent = ev.entity.at(n);
-    set_rebase_form(*ev.e, RebaseForm::Plain);
-    const auto plain = snapshot_of(*ev.e, 0);
-    set_rebase_form(*ev.e, RebaseForm::Switch);
-    const auto rebased = snapshot_of(*ev.e, 0);
-    const auto ds = draws_of(rebased, ent);
-    ASSERT_EQ(ds.size(), 1u) << "angle " << angle << ": the fill is written";
-    EXPECT_NE(ds.front()->geometry_as_InlinePath(), nullptr) << "angle " << angle << ": re-based";
-    for (std::size_t ri = 0; ri < 2; ++ri) {
-      const int W = kRes[ri].w, H = kRes[ri].h;
-      const double a = total(mirror(only(plain, {ent}), W, H, *ev.e)), b = total(mirror(only(rebased, {ent}), W, H, *ev.e));
-      EXPECT_EQ(a, double(W) * H) << "angle " << angle << ", " << kRes[ri].name << ": the plain form covers the frame";
-      EXPECT_EQ(b, double(W) * H) << "angle " << angle << ", " << kRes[ri].name << ": the re-based form covers it";
-    }
-  }
+/// The entity's draws in two snapshots, byte for byte.
+bool same_draws(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, std::uint32_t ent) {
+  return only(a, {ent}) == only(b, {ent});
 }
 
-TEST(K5dWriter, AFarFillsEdgeThroughTheViewIsDrawnWhereFloat64PutsIt) {
+TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
+  // C3's ruling on the bounded read (finding 1): a square of half side R frame units, turned by an
+  // angle, placed about the view (it covers the frame) or beside it (it misses the frame by 1.5 R),
+  // in each world kind, sizes by decade from 1e12 to 1e20. Every case ends in exactly one of two
+  // outcomes: written re-based (or culled) and covering exactly the frame's sample points the shape
+  // covers, or the plain form's bytes. The reference is exact: the frame's corners taken back to the
+  // square's own coordinates in long double, all inside it or all beyond one of its edges by a
+  // margin (a case that is neither is counted unchecked).
+  struct Kind {
+    const char* name;
+    double z, sx, sy;
+  };
+  const std::vector<Kind> kinds{{"identity", 1, 1, 1},
+                                {"zoom", 1e3, 1, 1},
+                                {"anisotropic", 1, 4, 0.25},
+                                {"a zero scale", 1, 1, 0},
+                                {"extreme", 1, 0x1p40, 0x1p-10}};
+  const std::vector<double> angles{0, 0.1, 0.29, 0.3, 0.31, 0.785, 1.08, 1.6, 2.5, 3.0};
+  const int W = 480, H = 270;
+  std::map<int, std::array<std::size_t, 3>> by_decade;  // re-based, plain, unchecked
+  std::size_t checked = 0;
+  for (int dec = 12; dec <= 20; ++dec) {
+    const double R = std::pow(10.0, dec);
+    for (const Kind& kd : kinds)
+      for (const double angle : angles)
+        for (const bool beside : {false, true}) {
+          Still st(kd.z, {0, 0});
+          const std::uint32_t g1 = st.s.group(st.view), g2 = st.s.group(g1);
+          st.s.base(g1, P::Scale, constant({kd.sx, kd.sy, 1}));
+          if (angle != 0) st.s.base(g2, P::Angle, constant({angle}));
+          const double L = R / kd.z, x0 = beside ? 2.5 * L : 0;
+          const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                          {x0 - L, -L, x0 + L, -L, x0 + L, L, x0 - L, L}, true, false, g2);
+          Evaluated ev = evaluate(st.s);
+          ASSERT_TRUE(ev.e);
+          const std::uint32_t ent = ev.entity.at(n);
+          set_rebase_form(*ev.e, RebaseForm::Plain);
+          const auto plain = snapshot_of(*ev.e, 0);
+          set_rebase_form(*ev.e, RebaseForm::Switch);
+          const auto got = snapshot_of(*ev.e, 0);
+          const std::string what = std::string(kd.name) + ", R 1e" + std::to_string(dec) + ", angle " + std::to_string(angle) +
+                                   (beside ? ", beside" : ", about");
+          auto& tally = by_decade[dec];
+          if (same_draws(got, plain, ent)) {
+            ++tally[1];
+            continue;
+          }
+          // Re-based: every draw inline, and the coverage exact where the reference decides it.
+          for (const S::Draw2D* d : draws_of(got, ent)) EXPECT_NE(d->geometry_as_InlinePath(), nullptr) << what;
+          // The reference: the frame's corners in the square's coordinates (undo z, the scale, the turn).
+          int want = -1;  // 1: covers the frame, 0: misses it, -1: unchecked
+          if (kd.sy == 0) {
+            want = 0;  // no area
+          } else {
+            const LD c = std::cos(LD(angle)), sn = std::sin(LD(angle)), m = LD(L) * LD(1e-6);
+            bool all_in = true;
+            std::array<bool, 4> beyond{true, true, true, true};  // all corners past x0 - L, x0 + L, -L, L
+            for (const LD fx : {-kHalfW, kHalfW})
+              for (const LD fy : {-kHalfH, kHalfH}) {
+                const LD gx = fx / LD(kd.z) / LD(kd.sx), gy = fy / LD(kd.z) / LD(kd.sy);
+                const LD lx = c * gx + sn * gy, ly = -sn * gx + c * gy;  // turned back
+                all_in = all_in && lx > LD(x0 - L) + m && lx < LD(x0 + L) - m && ly > -LD(L) + m && ly < LD(L) - m;
+                beyond[0] = beyond[0] && lx < LD(x0 - L) - m;
+                beyond[1] = beyond[1] && lx > LD(x0 + L) + m;
+                beyond[2] = beyond[2] && ly < -LD(L) - m;
+                beyond[3] = beyond[3] && ly > LD(L) + m;
+              }
+            if (all_in) want = 1;
+            else if (beyond[0] || beyond[1] || beyond[2] || beyond[3]) want = 0;
+          }
+          ++tally[0];
+          if (want < 0) {
+            ++tally[2];
+            continue;
+          }
+          ++checked;
+          const double cover = total(mirror(only(got, {ent}), W, H, *ev.e));
+          EXPECT_EQ(cover, want ? double(W) * H : 0.0) << what << ": re-based, covering " << cover << " of " << double(W) * H;
+        }
+  }
+  for (const auto& [dec, t] : by_decade)
+    std::printf("K5d far fill, R 1e%d frame units: %zu re-based (%zu of them unchecked), %zu plain\n", dec, t[0], t[2], t[1]);
+  EXPECT_GT(checked, 100u);
+}
+
+TEST(K5dWriter, AFarFillsEdgeThroughTheViewKeepsThePlainForm) {
   // A triangle with two corners 1e16 frame units off and its edge between them through the view
-  // (along (1, 2), 0.3 left of the centre): the edge is drawn, read on the frame's middle row
-  // against its long-double twin. What the test claims is float64's own limit: the corners are
-  // declared doubles, placed in double and double-double; z d = 1e16 is past the registered
-  // 1e9 and past the named float64 limit (0.05 px near z d = 4e12), so it asserts the edge within
-  // a pixel (it is drawn, and where the declared doubles put it) and reports the figure.
+  // (along (1, 2), 0.3 left of the centre): the fill's cut would solve that edge's crossings from two
+  // far ends, which it refuses, so the whole draw keeps the plain form: its edge is where trunk puts
+  // it, today's bytes.
   Still st(1, {0, 0});
   const double R = 1e16, ux = 1 / std::sqrt(5.0), uy = 2 / std::sqrt(5.0), x0 = -0.3;
   const std::vector<double> pts{x0 - R * ux, -R * uy, x0 + R * ux, R * uy, x0 + R * ux + R, R * uy};
-  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, pts, true, false);
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, pts, true, true);
   Evaluated ev = evaluate(st.s);
   ASSERT_TRUE(ev.e);
   const std::uint32_t ent = ev.entity.at(n);
-  const auto bytes = snapshot_of(*ev.e, 0);
-  ASSERT_EQ(draws_of(bytes, ent).size(), 1u) << "the fill is written";
-  // The twin: the region right of the edge, cut to the grown frame, in long double.
-  const LD X = kHalfW + kGrow, Y = kHalfH + kGrow;
-  auto edge_x = [&](LD y) { return LD(pts[0]) + (y - LD(pts[1])) * (LD(pts[2]) - LD(pts[0])) / (LD(pts[3]) - LD(pts[1])); };
-  const auto twin = twin_bytes(bytes, ent,
-                               {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo),
-                                std::uint8_t(V::LineTo), std::uint8_t(V::Close)},
-                               narrowed({{edge_x(-Y), -Y}, {X, -Y}, {X, Y}, {edge_x(Y), Y}}));
-  for (std::size_t ri = 0; ri < 2; ++ri) {
-    const int W = kRes[ri].w, H = kRes[ri].h;
-    const LD s = LD(W) * 9 / 128;
-    const auto got = mirror(only(bytes, {ent}), W, H, *ev.e), want = mirror(twin, W, H, *ev.e);
-    const int row = H / 2;
-    const LD yrow = (LD(H) / 2 - (row + LD(0.5))) / s;
-    const double at = double(LD(W) / 2 + s * edge_x(yrow)), half = 40.0 * W / 1920;
-    const double e = std::fabs(coverage(got, W, H, true, row, int(at - half), int(at + half)) -
-                               coverage(want, W, H, true, row, int(at - half), int(at + half))) * double(kSin);
-    std::printf("K5d far fill's edge through the view, %s: %.4f px against its twin\n", kRes[ri].name, e);
-    EXPECT_LE(e, 1.0) << kRes[ri].name;
-  }
+  set_rebase_form(*ev.e, RebaseForm::Plain);
+  const auto plain = snapshot_of(*ev.e, 0);
+  set_rebase_form(*ev.e, RebaseForm::Switch);
+  const std::uint64_t switched = switched_draws(*ev.e);
+  const auto got = snapshot_of(*ev.e, 0);
+  EXPECT_TRUE(same_draws(got, plain, ent)) << "the fill and its stroke, both plain";
+  EXPECT_EQ(switched_draws(*ev.e) - switched, 2u) << "both draws passed the switch";
+}
+
+TEST(K5dWriter, ADrawPastTheSwitchThatWritesNothingIsCounted) {
+  // A thin triangle whose bounds hold the view but which lies wholly beside it, at z |c| = 1e6: past
+  // the switch, not culled on its bounds, and its cut is empty. The census counts it at the decision
+  // (the bounded read, finding 2).
+  Still st(1e3, {1000, 0});
+  std::vector<double> pts;
+  for (const auto& q : std::vector<std::array<double, 2>>{{-100, -70}, {70, 100}, {70, 99}})
+    pts.insert(pts.end(), {st.c[0] + q[0] / st.z, st.c[1] + q[1] / st.z});
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, pts, true, false);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const std::uint64_t s0 = switched_draws(*ev.e), r0 = rebased_draws(*ev.e), c0 = culled_draws(*ev.e);
+  const auto got = snapshot_of(*ev.e, 0);
+  EXPECT_TRUE(draws_of(got, ev.entity.at(n)).empty());
+  EXPECT_EQ(rebased_draws(*ev.e) - r0, 0u);
+  EXPECT_EQ(culled_draws(*ev.e) - c0, 0u);
+  EXPECT_EQ(switched_draws(*ev.e) - s0, 1u);
 }
 
 TEST(K5dWriter, ASnapshotIsAPureFunctionOfItsInstantInEitherForm) {
@@ -4817,10 +4880,10 @@ void check_bound(const std::vector<BoundRun>& runs, std::int64_t every, bool pur
                 pure, impure, pure_secs);
 }
 
-std::vector<BoundRun> bound_runs(bool light) {
+std::vector<BoundRun> bound_runs(bool light, std::vector<int> decades = {}) {
   std::vector<BoundRun> out;
   const std::vector<double> zooms = light ? std::vector<double>{1e3} : std::vector<double>{1, 1e3, 1e6};
-  const std::vector<int> decades = light ? std::vector<int>{3, 6, 9} : std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+  if (decades.empty()) decades = light ? std::vector<int>{3, 6, 9} : std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
   for (double z : zooms)
     for (int d : decades) {
       out.push_back({fmt("routes z %g d %d", z, d), z, d, {}});
@@ -4840,6 +4903,37 @@ std::vector<BoundRun> bound_runs(bool light) {
   for (double z : disc_rows)
     for (int d : decades) out.push_back({fmt("disc z %g d %d", z, d), z, d, RigOpts{.disc = true}});
   return out;
+}
+
+/// Criterion 3 past the bound's decades (the bounded read, finding 3): the bound runs' populations at
+/// decades 10 to 13, every sampled instant compared in reverse and from a fresh evaluator. The bound
+/// itself is not asserted there (registered to z|c| <= 1e9); an instant refused is reported.
+void check_purity_only(const std::vector<BoundRun>& runs, std::int64_t every) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(runs.size(), [&](std::size_t k) {
+    RigOpts o = runs[k].o;
+    o.purity = true;
+    return run_job(runs[k].z, runs[k].d, every, o);
+  });
+  std::size_t pure = 0, impure = 0, refused = 0;
+  double pure_secs = 0;
+  for (std::size_t k = 0; k < runs.size(); ++k) {
+    const Job& j = outs[k];
+    pure += j.purity_checked, impure += j.purity_failed, pure_secs += j.purity_secs, refused += j.refused;
+    EXPECT_EQ(j.purity_failed, 0u) << runs[k].what << ": snapshots that differ in reverse or from a fresh evaluator";
+    EXPECT_EQ(j.purity_checked, 2 * j.instants) << runs[k].what;
+    EXPECT_GT(j.purity_checked, 0u) << runs[k].what;
+  }
+  std::printf("K5d purity (decades 10-13): %zu runs, %zu snapshots compared in reverse and fresh, %zu differ, %zu instants "
+              "refused; %.1f s of host time (summed over threads), %.0f s wall\n",
+              runs.size(), pure, impure, refused, pure_secs,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+TEST(K5dCriteria, PurityHoldsPastTheBoundsDecades) {
+  if (!std::getenv("K5D_CRITERIA")) GTEST_SKIP() << "the registration's populations: run with K5D_CRITERIA=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the rig's real camera needs an 80-bit long double";
+  check_purity_only(bound_runs(false, {10, 11, 12, 13}), probe_every());
 }
 
 TEST(K5dCriteria, TheBoundHoldsOnTheSuitesSample) {
@@ -4947,12 +5041,12 @@ TEST(K5dCriteria, TheSupportedExamplesStayPlain) {
     const std::int64_t frames = frame_count(*c->package());
     std::size_t over = 0;
     for (std::int64_t i = 0; i < frames; ++i) {
-      const std::uint64_t before = rebased_draws(*e) + culled_draws(*e);  // a culled draw passed the switch too
+      const std::uint64_t before = switched_draws(*e);  // counted at the decision, whatever is then written
       ir::Diagnostics d2;
       ASSERT_TRUE(e->snapshot(i, 1, d2)) << messages(d2);
-      over += rebased_draws(*e) + culled_draws(*e) - before;
+      over += switched_draws(*e) - before;
     }
-    EXPECT_EQ(over, 0u) << name << ": draws past the switch (re-based or culled) over " << frames << " frames";
+    EXPECT_EQ(over, 0u) << name << ": draws past the switch over " << frames << " frames";
     std::printf("K5d %s: %lld frames, %zu draws past the switch\n", name.c_str(), static_cast<long long>(frames), over);
   }
   for (const char* want : {"camera_pixels", "foundation_seams", "expr_surface", "vertex_form", "circle_area"})

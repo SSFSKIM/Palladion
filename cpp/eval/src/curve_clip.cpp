@@ -609,7 +609,8 @@ void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp,
 }  // namespace
 
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
-                       ViewCutStats* stats) {
+                       ViewCutStats* stats, std::size_t* refused) {
+  (void)refused;
   EvaluatedPath result;
   if (!path.complete) return result;  // never made drawable here
   const Affine m(world);

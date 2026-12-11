@@ -2447,6 +2447,12 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
   // drops for float32 against what the plain form's drops. Re-based only must stay 0; plain only
   // is an input past float32 whose piece in the box, if any, the re-based form still writes.
   std::size_t drop_both = 0, drop_rebased_only = 0, drop_plain_only = 0;
+  // Re-based only where an input coordinate exceeds half of float32's largest value: the anchor lies
+  // in the cut's bounds, so p - q0 can overflow only there (curve_clip.h). Counted apart, not failed.
+  std::size_t drop_rebased_only_past_half = 0;
+  // The caps reached, by world kind, and over the ordinary range.
+  std::array<std::size_t, 6> at_cap_by_kind{};
+  std::size_t at_cap_ordinary = 0;
   std::vector<std::string> drop_cases;
   // The work, over the ordinary range: the most pieces one segment took, and widest x (deepest + 1).
   std::size_t ordinary_most = 0, ordinary_product = 0;
@@ -2513,7 +2519,7 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
       // and in the ordinary range, the depth log2(curve size / box) and a few thousand pieces.
       bool ok = st.widest <= kViewCutWidest && st.most <= kViewCutWidest * std::size_t(st.deepest + 1);
       if (ordinary && !(st.deepest <= 64 && st.most <= 4096)) ok = false;
-      if (st.most > kViewCutPieces) ok = false;  // nothing exceeds the cap, anywhere
+      if (st.most > kViewCutPieces) ok = false;  // holds by construction (pieces() stops there): guards a broken cap
       if (ordinary) {
         ordinary_most = std::max(ordinary_most, st.most);
         ordinary_product = std::max(ordinary_product, st.widest * std::size_t(st.deepest + 1));
@@ -2522,7 +2528,11 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
       std::string why = ok ? "" : "work: " + std::to_string(st.widest) + " pieces at one depth, " + std::to_string(st.most) +
                                       " in all to depth " + std::to_string(st.deepest);
       widest = std::max(widest, st.widest);
-      if (st.deepest >= kViewCutDepth || st.most + 2 >= kViewCutPieces) ++at_cap;
+      if (st.deepest >= kViewCutDepth || st.most + 2 >= kViewCutPieces) {
+        ++at_cap;
+        ++at_cap_by_kind[std::size_t(kind)];
+        at_cap_ordinary += ordinary;
+      }
       // What is written: p - q0, q0 the writer's anchor clamped into the cut's bounds, in float32.
       Bounds ob;
       for (std::size_t k = 0; k + 1 < out.points.size(); k += 2)
@@ -2534,6 +2544,8 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
       auto f32 = [](double v) { return std::isfinite(float(v)); };
       bool held_input = true;  // every input coordinate finite in float32: what the plain form writes whole
       for (double v : p.points) held_input = held_input && f32(v);
+      bool under_half = true;  // every input coordinate within half of float32's largest value
+      for (double v : p.points) under_half = under_half && std::abs(v) <= 0.5 * double(std::numeric_limits<float>::max());
       bool unheld_here = false;
       std::size_t need = 0;
       for (std::uint8_t v : out.verbs) need += vc_count(v);
@@ -2572,7 +2584,8 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
           const bool rebased = rebased_drops(part);
           drop_both += plain && rebased;
           drop_plain_only += plain && !rebased;
-          if (rebased && !plain) {
+          if (rebased && !plain && !under_half) ++drop_rebased_only_past_half;
+          if (rebased && !plain && under_half) {
             ++drop_rebased_only;
             if (drop_cases.size() < 6) drop_cases.push_back("case " + std::to_string(c) + (what == ViewCut::Fill ? " fill" : " stroke") +
                                                             ", kind " + std::to_string(kind));
@@ -2712,16 +2725,77 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
               drop_both, drop_plain_only, drop_rebased_only);
   for (const std::string& d : drop_cases) std::printf("  re-based only: %s\n", d.c_str());
   EXPECT_GT(drop_both, 100u);
-  EXPECT_EQ(drop_rebased_only, 0u) << "the re-based form drops for float32 only what the plain form drops";
+  std::printf("  re-based only, with an input coordinate past half of float32's largest: %zu (the named limit)\n",
+              drop_rebased_only_past_half);
+  EXPECT_EQ(drop_rebased_only, 0u)
+      << "below half of float32's largest input coordinate, the re-based form drops for float32 only what the plain form drops";
   // The work bound: over the ordinary range, a segment takes at most widest x (deepest + 1) pieces,
   // and that product stays under the cap by a margin of 16 (measured: 176 against 4,096); nowhere does a segment exceed the cap,
   // which is the design's figure (a curve costs at most a few thousand pieces).
   std::printf("ViewCut sweep, ordinary range: at most %zu pieces of one segment, widest x (deepest + 1) at most %zu, "
               "deepest %d; cap %zu\n",
               ordinary_most, ordinary_product, ordinary_deepest, kViewCutPieces);
-  EXPECT_LE(ordinary_most, ordinary_product);
+  EXPECT_LE(ordinary_most, ordinary_product);  // holds by construction (a sum over depths of at most widest each)
   EXPECT_LE(16 * ordinary_product, kViewCutPieces);
   EXPECT_LE(kViewCutPieces, std::size_t(4096)) << "the design's figure: a curve costs at most a few thousand pieces";
+  // The caps bind only past the ordinary range and in the worlds whose image rounding exceeds the box.
+  std::printf("ViewCut sweep, caps reached by world kind (identity, zoom, turned, singular, a zero scale, extreme): "
+              "%zu %zu %zu %zu %zu %zu; ordinary %zu\n",
+              at_cap_by_kind[0], at_cap_by_kind[1], at_cap_by_kind[2], at_cap_by_kind[3], at_cap_by_kind[4], at_cap_by_kind[5],
+              at_cap_ordinary);
+  EXPECT_EQ(at_cap_ordinary, 0u);
+  EXPECT_EQ(at_cap_by_kind[0] + at_cap_by_kind[1] + at_cap_by_kind[2], 0u) << "no cap in the non-degenerate, non-extreme kinds";
+}
+
+TEST(ViewCut, AFillCrossingItCannotPlaceIsRefusedAndOneOutsideIsNot) {
+  // A square of half side 1e16 turned by 0.29 about the box: its edges cross the box's edge lines
+  // with both ends far, which the cut does not place (C3's ruling on the bounded read, finding 1).
+  // A square simply outside the box is no refusal.
+  const std::array<double, 2> half{16, 9};
+  const double R = 1e16, a = 0.29, c = std::cos(a), sn = std::sin(a);
+  std::vector<double> pts;
+  for (const auto& q : std::vector<std::array<double, 2>>{{-R, -R}, {R, -R}, {R, R}, {-R, R}})
+    pts.insert(pts.end(), {c * q[0] - sn * q[1], sn * q[0] + c * q[1]});
+  EvaluatedPath far = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {});
+  far.points = pts;
+  std::size_t refused = 0;
+  const EvaluatedPath out = view_cut(far, kIdentity, half, ViewCut::Fill, nullptr, &refused);
+  EXPECT_EQ(refused, 1u);
+  EXPECT_TRUE(out.verbs.empty());
+  const EvaluatedPath outside = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {100, 100, 200, 100, 150, 200});
+  refused = 0;
+  EXPECT_TRUE(view_cut(outside, kIdentity, half, ViewCut::Fill, nullptr, &refused).verbs.empty());
+  EXPECT_EQ(refused, 0u);
+  refused = 0;  // a square around the box, its corners near: cut, no refusal
+  const EvaluatedPath near = vc_path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, {-100, -100, 100, -100, 100, 100, -100, 100});
+  EXPECT_FALSE(view_cut(near, kIdentity, half, ViewCut::Fill, nullptr, &refused).verbs.empty());
+  EXPECT_EQ(refused, 0u);
+}
+
+TEST(ViewCut, ReBasedPointsOverflowOnlyPastHalfOfFloat32sLargestCoordinate) {
+  // The bounded read's counterexample (finding 5): world diag(4e-38, 1), translation (-2, -2000); a
+  // line from (-3e38, 2000) to (3e38, 2000), wholly in the box. The anchor, the preimage of the
+  // view's centre, is (5e37, 2000), inside the line's bounds; p - q0 = -3.5e38 at the left end
+  // overflows float32 though every input coordinate holds. With the ends at half of float32's largest
+  // value (1.7e38), every p - q0 holds: the limit curve_clip.h names.
+  Mat4 w = kIdentity;
+  w[0] = 4e-38, w[12] = -2, w[13] = -2000;
+  const std::array<double, 2> half{16, 9};
+  const double fmax = double(std::numeric_limits<float>::max());
+  for (const double x : {3e38, 0.5 * fmax}) {
+    const EvaluatedPath p = vc_path({V::MoveTo, V::LineTo}, {-x, 2000, x, 2000});
+    const EvaluatedPath out = view_cut(p, w, half, ViewCut::Stroke);
+    ASSERT_EQ(out.points.size(), 4u) << x;
+    Bounds b;
+    b.min = {std::min(out.points[0], out.points[2]), 2000, 0};
+    b.max = {std::max(out.points[0], out.points[2]), 2000, 0};
+    const std::array<double, 2> q0 = rebase_anchor(w, b);
+    bool held = true;
+    for (std::size_t k = 0; k + 1 < out.points.size(); k += 2)
+      held = held && std::isfinite(float(out.points[k] - q0[0])) && std::isfinite(float(out.points[k + 1] - q0[1]));
+    EXPECT_TRUE(std::isfinite(float(x))) << x << ": the plain form holds the input";
+    EXPECT_EQ(held, x <= 0.5 * fmax) << x << ": q0 = (" << q0[0] << ", " << q0[1] << ")";
+  }
 }
 
 TEST(ViewCut, AHugeCurveIsSplitWithinItsBudget) {

@@ -394,7 +394,7 @@ struct SceneEvaluator::Impl {
   /// touches no atomic). The reference path under the self-check (snapshot()) is not counted.
   struct Rebase {
     std::atomic<RebaseForm> form{RebaseForm::Switch};
-    std::atomic<std::uint64_t> rebased{0}, culled{0};
+    std::atomic<std::uint64_t> rebased{0}, culled{0}, switched{0};
   };
   mutable Rebase rebase;
 
@@ -580,6 +580,11 @@ inline std::uint64_t rebased_draws(const SceneEvaluator& e) {
   return impl_of(e).rebase.rebased.load(std::memory_order_relaxed);
 }
 inline std::uint64_t culled_draws(const SceneEvaluator& e) { return impl_of(e).rebase.culled.load(std::memory_order_relaxed); }
+/// The draws past the switch: counted at the decision, whatever is then written (none, culled,
+/// re-based, or plain again where the fill's cut refuses).
+inline std::uint64_t switched_draws(const SceneEvaluator& e) {
+  return impl_of(e).rebase.switched.load(std::memory_order_relaxed);
+}
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
