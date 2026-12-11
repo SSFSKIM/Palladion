@@ -19,10 +19,11 @@ are placed by the tree, never by solved times.
 presence's tree logic, `presence.py`, as before the model ran):
 
 - an item the model does not port, or one that declares to presence what the model does
-  not reproduce (`_unported`): a class written outside the SDK (whatever it overrides:
-  only the SDK's own classes are under `scenelist.animation_of`'s named mapping), or a
-  declaration (`introduces`, `removes`, `replaces`, `introduces_at_end`, `places`,
-  `places_at_end`) written outside it; a
+  not reproduce (`_unported`): a class not on the model's closed table (`table`: each
+  exact class a recorded case plays with Manim's lists, and the model class it is played
+  as), or one on it played as another model class; a declaration (`introduces`, `removes`,
+  `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
+  Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
   containers); an item the model plays as Manim's base `Animation` that declares more
   than its subject on and off by its two flags; one the SDK draws as a replacement of its
@@ -355,35 +356,79 @@ def _order_stop(order, edits: list, plays) -> str | None:
     return None
 
 
+_TABLE: dict | None = None
+
+
+def table() -> dict:
+    """The classes the model plays: each SDK class (exact, after `played`) the model decides
+    a play of, and the model class (`scenelist`'s) it is played as. A class is a row only by
+    a recorded case of the differential against the pinned release that plays it, as that
+    model class, with the model's lists equal to Manim's after every play
+    (`test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists`); a
+    reading of its begin, set-up, finish and clean-up is no way onto it. Every other class
+    is a stop (`_unported`). `Sequential`, `Parallel` and a narration are the timeline's
+    structure, not plays, and are no rows."""
+    global _TABLE
+    if _TABLE is None:
+        from palladion.animation.creation import ShowSubmobjectsOneByOne, Unwrite, Write
+        from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.indication import Indicate
+        from palladion.morph.fade import FadeTransform, FadeTransformPieces
+        from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
+        from palladion.morph.matching import TransformMatchingShapes
+        from palladion.morph.transform import ReplacementTransform
+
+        from .animation import Wait
+        from .composition import AnimationGroup, LaggedStart, Succession
+
+        _TABLE = {
+            FadeIn: SL.Animation, FadeOut: SL.Animation, Indicate: SL.Animation, Wait: SL.Wait,
+            ReplacementTransform: SL.ReplacementTransform, TransformFromCopy: SL.TransformFromCopy,
+            FadeTransform: SL.FadeTransform, FadeTransformPieces: SL.FadeTransformPieces,
+            TransformMatchingShapes: SL.TransformMatchingShapes,
+            ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
+            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
+            AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
+        }
+    return _TABLE
+
+
 def _unported(item) -> str | None:
     """Why the model does not decide a scene holding `item` (the module's docstring), else
     None."""
     from palladion.narration.narration import Narration
 
-    from .animation import Animation, Parallel, Sequential, played
+    from .animation import Parallel, Sequential, played
     from .composition import AnimationGroup, Succession
     from .presence import _own_presence
 
     it = played(item)
     name = type(it).__name__
-    if not type(it).__module__.startswith("palladion."):  # the named mapping covers the SDK's own classes only
-        return f"{name} is a class written outside the SDK, which the model does not port"
-    if isinstance(it, (Sequential, Parallel, Narration)):
+    if type(it) in (Sequential, Parallel, Narration):
         return None
-    if not isinstance(it, Animation):
-        return f"{name} is not an animation the model ports"
+    if getattr(it, "_layout_calls", None):  # named before the table, which holds no `.animate`
+        return f"{name} makes a layout call, which the model does not follow"
+    if list(getattr(it, "_structural", list)()):
+        return f"{name} poses a member of a layout container, which the model does not follow"
+    row = table().get(type(it))
+    if row is None:
+        return f"{name} is not a class the model plays (no recorded case plays it)"
     for decl in DECLARATIONS:
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
             return f"{name} declares its own {decl}"
-    if getattr(it, "_layout_calls", None):
-        return f"{name} makes a layout call, which the model does not follow"
-    if list(getattr(it, "_structural", list)()):
-        return f"{name} poses a member of a layout container, which the model does not follow"
     if isinstance(it, AnimationGroup):
+        # its row's model class is `animation_of`'s branch by name (an empty group plays
+        # `EmptyGroup`, at whose begin the model stops, as Manim raises)
+        if isinstance(it, Succession) and _holds_succession(it):
+            return ("a Succession holds a Succession under a member: the arm's port of nested set-ups waits for "
+                    "a recorded case")
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
     model = SL.animation_of(it)
+    if type(model) is not row:
+        return (f"{name} is played here as the model's {type(model).__name__}, which no recorded case covers "
+                f"(they play it as {row.__name__})")
     if type(model) is SL.Transform and not model.replace_mobject_with_target_in_scene and any(
             source is getattr(it, "mobject", None) for _, source in it.replaces()):
         return (f"{name} replaces its source where Manim's keeps it, wearing the target's shape (a named "
@@ -402,4 +447,18 @@ def _unported(item) -> str | None:
     return None
 
 
-__all__ = ["TREE_ONLY", "Step", "Verdicts", "verdicts"]
+def _holds_succession(group) -> bool:
+    """Whether a Succession lies under any of `group`'s members."""
+    from .animation import played
+    from .composition import Succession
+
+    stack = [played(a) for a in group.animations]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, Succession):
+            return True
+        stack.extend(played(a) for a in getattr(x, "animations", ()))
+    return False
+
+
+__all__ = ["TREE_ONLY", "Step", "Verdicts", "table", "verdicts"]

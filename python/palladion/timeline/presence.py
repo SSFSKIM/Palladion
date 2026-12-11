@@ -537,6 +537,9 @@ class PresenceMixin:
                 current[key] = sources(x for x in leaves(s.play)
                                        if id(x) not in later.get(key, ()) and id(x) not in model.finish)
             elif s.kind == "frame":
+                # every leaf under the member set up here: right only because a Succession
+                # holding a Succession is a stop (`listpresence._unported`), so no leaf under
+                # it has a set-up, or a finish, of its own
                 current.setdefault(key, set()).update(sources(leaves([s.item])))
             elif s.kind == "end":
                 current.pop(key, None)
