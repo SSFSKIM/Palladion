@@ -12,7 +12,7 @@
 namespace tier0n::CPUX_NS {
 namespace {
 
-alignas(64) int32_t g_sx[64], g_sy[64];
+alignas(64) int32_t g_sx[kLanes], g_sy[kLanes];
 
 inline bool cover(int32_t w, int rule) { return rule ? (w & 1) != 0 : w != 0; }
 
@@ -20,7 +20,7 @@ void add_range_plain(int32_t* acc, int ka, int kb, int32_t v) {
   for (int k = ka; k <= kb; ++k) acc[k] += v;
 }
 uint64_t mask_plain(const int32_t* acc, const LaneEdge* e, int n, int rule) {
-  alignas(64) int32_t w[64];
+  alignas(64) int32_t w[kLanes];
   std::memcpy(w, acc, sizeof w);
   for (int i = 0; i < n; ++i) {
     const LaneEdge& x = e[i];
@@ -32,7 +32,7 @@ uint64_t mask_plain(const int32_t* acc, const LaneEdge* e, int n, int rule) {
     }
   }
   uint64_t M = 0;
-  for (int k = 0; k < 64; ++k) M |= uint64_t(cover(w[k], rule)) << k;
+  for (int k = 0; k < kLanes; ++k) M |= uint64_t(cover(w[k], rule)) << k;
   return M;
 }
 
@@ -50,8 +50,8 @@ __attribute__((target("avx2"))) void add_range_avx2(int32_t* acc, int ka, int kb
   }
 }
 __attribute__((target("avx2"))) uint64_t mask_avx2(const int32_t* acc, const LaneEdge* e, int n, int rule) {
-  __m256i w[8];
-  for (int i = 0; i < 8; ++i) w[i] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + 8 * i));
+  __m256i w[kLanes / 8];
+  for (int i = 0; i < kLanes / 8; ++i) w[i] = _mm256_load_si256(reinterpret_cast<const __m256i*>(acc + 8 * i));
   for (int j = 0; j < n; ++j) {
     const LaneEdge& x = e[j];
     const __m256i lo = _mm256_set1_epi32(x.ka - 1), hi = _mm256_set1_epi32(x.kb + 1), dir = _mm256_set1_epi32(x.dir);
@@ -77,7 +77,7 @@ __attribute__((target("avx2"))) uint64_t mask_avx2(const int32_t* acc, const Lan
   }
   uint64_t M = 0;
   const __m256i zero = _mm256_setzero_si256(), one = _mm256_set1_epi32(1);
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < kLanes / 8; ++i) {
     const __m256i t = rule ? _mm256_and_si256(w[i], one) : w[i];
     const unsigned z = unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(_mm256_cmpeq_epi32(t, zero))));
     M |= uint64_t(~z & 0xffu) << (8 * i);
@@ -103,8 +103,8 @@ void add_range_neon(int32_t* acc, int ka, int kb, int32_t v) {
   }
 }
 uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
-  int32x4_t w[16];
-  for (int i = 0; i < 16; ++i) w[i] = vld1q_s32(acc + 4 * i);
+  int32x4_t w[kLanes / 4];
+  for (int i = 0; i < kLanes / 4; ++i) w[i] = vld1q_s32(acc + 4 * i);
   for (int j = 0; j < n; ++j) {
     const LaneEdge& x = e[j];
     const int32x4_t lo = vdupq_n_s32(x.ka), hi = vdupq_n_s32(x.kb), dir = vdupq_n_s32(x.dir);
@@ -128,7 +128,7 @@ uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
   uint64_t M = 0;
   const int32x4_t one = vdupq_n_s32(1);
   const uint32x4_t bitv = {1, 2, 4, 8};
-  for (int i = 0; i < 16; ++i) {
+  for (int i = 0; i < kLanes / 4; ++i) {
     const int32x4_t t = rule ? vandq_s32(w[i], one) : w[i];
     const uint32x4_t nz = vtstq_s32(t, t);
     M |= uint64_t(vaddvq_u32(vandq_u32(nz, bitv))) << (4 * i);
@@ -140,8 +140,8 @@ uint64_t mask_neon(const int32_t* acc, const LaneEdge* e, int n, int rule) {
 // by narrowing the 16 lane tests to 64 bytes and three pairwise adds of their bit weights, in place of a horizontal
 // add per vector.
 uint64_t mask_neon2(const int32_t* acc, const LaneEdge* e, int n, int rule) {
-  int32x4_t w[16];
-  for (int i = 0; i < 16; ++i) w[i] = vld1q_s32(acc + 4 * i);
+  int32x4_t w[kLanes / 4];
+  for (int i = 0; i < kLanes / 4; ++i) w[i] = vld1q_s32(acc + 4 * i);
   for (int j = 0; j < n; ++j) {
     const LaneEdge& x = e[j];  // 0 <= ka <= kb <= 63 (the caller drops empty ranges)
     const int i0 = x.ka >> 2, i1 = x.kb >> 2;
@@ -167,18 +167,26 @@ uint64_t mask_neon2(const int32_t* acc, const LaneEdge* e, int n, int rule) {
     }
   }
   const int32x4_t one = vdupq_n_s32(1);
-  uint8x16_t b[4];
-  for (int q = 0; q < 4; ++q) {
+  constexpr int kG = kLanes / 16;
+  uint8x16_t b[kG];
+  for (int q = 0; q < kG; ++q) {
     uint32x4_t nz[4];
     for (int k = 0; k < 4; ++k) nz[k] = rule ? vtstq_s32(w[4 * q + k], one) : vtstq_s32(w[4 * q + k], w[4 * q + k]);
     const uint16x8_t h0 = vmovn_high_u32(vmovn_u32(nz[0]), nz[1]), h1 = vmovn_high_u32(vmovn_u32(nz[2]), nz[3]);
     b[q] = vmovn_high_u16(vmovn_u16(h0), h1);  // lanes 16q .. 16q + 15, 0xff where covered
   }
   const uint8x16_t bitw = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
-  for (int q = 0; q < 4; ++q) b[q] = vandq_u8(b[q], bitw);
-  uint8x16_t s = vpaddq_u8(vpaddq_u8(b[0], b[1]), vpaddq_u8(b[2], b[3]));  // byte 4q + r: lanes 16q + 4r .. + 3
-  s = vpaddq_u8(s, s);                                                        // byte j: lanes 8j .. 8j + 7
-  return vgetq_lane_u64(vreinterpretq_u64_u8(s), 0);
+  for (int q = 0; q < kG; ++q) b[q] = vandq_u8(b[q], bitw);
+  if constexpr (kG == 4) {
+    uint8x16_t s = vpaddq_u8(vpaddq_u8(b[0], b[1]), vpaddq_u8(b[2], b[3]));  // byte 4q + r: lanes 16q + 4r .. + 3
+    s = vpaddq_u8(s, s);                                                        // byte j: lanes 8j .. 8j + 7
+    return vgetq_lane_u64(vreinterpretq_u64_u8(s), 0);
+  } else {
+    uint64_t M = 0;
+    for (int q = 0; q < kG; ++q)
+      M |= (uint64_t(vaddv_u8(vget_low_u8(b[q]))) | (uint64_t(vaddv_u8(vget_high_u8(b[q]))) << 8)) << (16 * q);
+    return M;
+  }
 }
 #endif
 }  // namespace

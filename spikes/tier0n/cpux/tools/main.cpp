@@ -30,6 +30,9 @@
 #include "tier0n/cpux.h"
 #include "tier0n/cpux10.h"
 #include "tier0n/cpux8.h"
+#include "tier0n/cpux_nm.h"
+#include "tier0n/cpux_s16.h"
+#include "tier0n/cpux_s32.h"
 #include "tier0n/judge.h"
 #include "tier0n/cpu/reuse.h"
 #include <unordered_map>
@@ -220,6 +223,16 @@ int cmd_time(const Opts& o) {
     tier0n::cpux10::Kept kept10;
     if (arms.count("kept8")) ex8 = std::make_unique<tier0n::cpux8::Executor>(threads);
     if (arms.count("kept10")) ex10 = std::make_unique<tier0n::cpux10::Executor>(threads);
+    // Q2's variants to the stored kept form: 32 and 16 samples, no masks
+    std::unique_ptr<tier0n::cpux_s32::Executor> exs32;
+    std::unique_ptr<tier0n::cpux_s16::Executor> exs16;
+    std::unique_ptr<tier0n::cpux_nm::Executor> exnm;
+    tier0n::cpux_s32::Kept kept_s32;
+    tier0n::cpux_s16::Kept kept_s16;
+    tier0n::cpux_nm::Kept kept_nm;
+    if (arms.count("kept_s32")) exs32 = std::make_unique<tier0n::cpux_s32::Executor>(threads);
+    if (arms.count("kept_s16")) exs16 = std::make_unique<tier0n::cpux_s16::Executor>(threads);
+    if (arms.count("kept_nm")) exnm = std::make_unique<tier0n::cpux_nm::Executor>(threads);
     for (const std::string& ss : scales) {
       const float scale = std::stof(ss);
       std::map<std::string, std::vector<double>> m;
@@ -286,6 +299,21 @@ int cmd_time(const Opts& o) {
           ex10->render(dl, pdl::background(f), nullptr);
           ex10->emit(kept10);
         });
+        run("kept_s32", [&] {
+          exs32->render(dl, pdl::background(f), nullptr);
+          exs32->emit(kept_s32);
+        });
+        run("kept_s16", [&] {
+          exs16->render(dl, pdl::background(f), nullptr);
+          exs16->emit(kept_s16);
+        });
+        run("kept_nm", [&] {
+          exnm->render(dl, pdl::background(f), nullptr);
+          exnm->emit(kept_nm);
+        });
+        if (arms.count("kept_s32")) m["kept_s32_MB"].push_back(double(kept_s32.used) * 4e-6);
+        if (arms.count("kept_s16")) m["kept_s16_MB"].push_back(double(kept_s16.used) * 4e-6);
+        if (arms.count("kept_nm")) m["kept_nm_MB"].push_back(double(kept_nm.used) * 4e-6);
         if (ex8) lane8[0] += double(ex8->counts().lane_tests), lane8[1] += double(ex8->counts().lane_wide);
         if (ex10) lane10[0] += double(ex10->counts().lane_tests), lane10[1] += double(ex10->counts().lane_wide);
         cpux::Frame out;
@@ -358,6 +386,36 @@ void model_canonical(const g2::Output& o, size_t t, std::vector<uint32_t>& out) 
 }
 
 // Kept coverage: the executor's canonical records against the model's, tile by tile.
+// render PDL FRAME SCALE OUT [--variant 64|s32|s16|nm] [--threads T]: the frame's RGBA8 over its background (rows top
+// to bottom, W * H * 4 bytes) into OUT, from the executor's coverage and its CPU composite: the FD15 shim's
+// candidate (TIER0N_CANDIDATE='<bin>/tier0n-cpux render {pdl} {frame} {scale} {out} --variant V').
+template <class Ex, class Fr>
+void render_to(const t0::DisplayList& dl, const std::array<float, 4>& bg, int threads, std::vector<uint8_t>& rgba) {
+  Ex ex(threads);
+  Fr out;
+  ex.render(dl, bg, &out);
+  rgba = std::move(out.rgba8);
+}
+int cmd_render(const Opts& o) {
+  if (o.pos.size() < 4) throw std::runtime_error("usage: tier0n-cpux render PDL FRAME SCALE OUT [--variant 64|s32|s16|nm]");
+  const pdl::File f = pdl::read(o.pos[0]);
+  const t0::DisplayList dl = pdl::frame(f, uint32_t(std::stoul(o.pos[1])), std::stof(o.pos[2]));
+  const std::array<float, 4> bg = pdl::background(f);
+  const std::string v = get(o, "--variant", "64");
+  const int threads = std::stoi(get(o, "--threads", "0"));
+  std::vector<uint8_t> rgba;
+  if (v == "64") render_to<cpux::Executor, cpux::Frame>(dl, bg, threads, rgba);
+  else if (v == "s32") render_to<tier0n::cpux_s32::Executor, tier0n::cpux_s32::Frame>(dl, bg, threads, rgba);
+  else if (v == "s16") render_to<tier0n::cpux_s16::Executor, tier0n::cpux_s16::Frame>(dl, bg, threads, rgba);
+  else if (v == "nm") render_to<tier0n::cpux_nm::Executor, tier0n::cpux_nm::Frame>(dl, bg, threads, rgba);
+  else throw std::runtime_error("--variant 64|s32|s16|nm");
+  if (rgba.size() != size_t(dl.width) * size_t(dl.height) * 4) throw std::runtime_error("render: wrong size");
+  std::ofstream os(o.pos[3], std::ios::binary);
+  os.write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
+  if (!os) throw std::runtime_error("render: cannot write " + o.pos[3]);
+  return 0;
+}
+
 int cmd_kept(const Opts& o) {
   const std::string path = o.pos.at(0);
   const pdl::File f = pdl::read(path);
@@ -681,6 +739,7 @@ int main(int argc, char** argv) {
       if (cmd == "keys") return cmd_keys(o);
       if (cmd == "fade") return cmd_fade(o);
       if (cmd == "lanecheck") return cmd_lanecheck(o);
+      if (cmd == "render") return cmd_render(o);
       if (cmd == "fpmode") {  // the executor's floating-point mode on every pool thread (0: IEEE, no FTZ or DAZ)
         cpux::Executor ex(std::stoi(get(o, "--threads", "0")));
         int nr = 0;

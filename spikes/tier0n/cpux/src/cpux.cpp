@@ -48,6 +48,22 @@ constexpr int kHalf = kGrid / 2;
 constexpr int64_t kAreaUnit = 65536 / kGrid;
 constexpr float kInvGrid = 1.f / float(kGrid);
 constexpr int64_t kLaneSpan = int64_t(1) << (30 - kGridShift), kLaneDecide = int64_t(1) << 31;
+// Q2's variants (CPUX_SAMPLES, lanes.h): 32 or 16 samples a pixel (narrower masks; the complexity rule and the
+// fragment resolve unchanged; masks still stored in two words), or 0: no masks, every touched pixel the clamped
+// winding integral composited per draw (the conflation form). 64: G2's function.
+constexpr bool kNoMask = CPUX_SAMPLES == 0;
+constexpr uint64_t kFullMask = kLanes == 64 ? ~0ull : (uint64_t(1) << kLanes) - 1;
+constexpr int kLaneShift = kLanes == 64 ? 6 : kLanes == 32 ? 5 : 4;
+// The narrower patterns (tools/gen_small_pattern.py): N-rooks, multi-jittered, the four 3D positions exact.
+// N = 32: seed 149, single-edge error 0.0824
+constexpr float kPat32X[32] = {0.546875f, 0.734375f, 0.984375f, 0.296875f, 0.375f, 0.859375f, 0.203125f, 0.046875f, 0.765625f, 0.578125f, 0.171875f, 0.421875f, 0.875f, 0.359375f, 0.015625f, 0.703125f, 0.328125f, 0.953125f, 0.828125f, 0.484375f, 0.125f, 0.671875f, 0.609375f, 0.078125f, 0.515625f, 0.921875f, 0.234375f, 0.109375f, 0.625f, 0.265625f, 0.796875f, 0.453125f};
+constexpr float kPat32Y[32] = {0.015625f, 0.046875f, 0.078125f, 0.109375f, 0.125f, 0.171875f, 0.203125f, 0.234375f, 0.265625f, 0.296875f, 0.328125f, 0.359375f, 0.375f, 0.421875f, 0.453125f, 0.484375f, 0.515625f, 0.546875f, 0.578125f, 0.609375f, 0.625f, 0.671875f, 0.703125f, 0.734375f, 0.765625f, 0.796875f, 0.828125f, 0.859375f, 0.875f, 0.921875f, 0.953125f, 0.984375f};
+constexpr int kPat32Bits[4] = {4, 12, 20, 28};
+// N = 16: seed 231, single-edge error 0.1250
+constexpr float kPat16X[16] = {0.09375f, 0.59375f, 0.375f, 0.78125f, 0.03125f, 0.28125f, 0.875f, 0.53125f, 0.84375f, 0.71875f, 0.125f, 0.34375f, 0.46875f, 0.96875f, 0.625f, 0.21875f};
+constexpr float kPat16Y[16] = {0.03125f, 0.09375f, 0.125f, 0.21875f, 0.28125f, 0.34375f, 0.375f, 0.46875f, 0.53125f, 0.59375f, 0.625f, 0.71875f, 0.78125f, 0.84375f, 0.875f, 0.96875f};
+constexpr int kPat16Bits[4] = {2, 6, 10, 14};
+
 
 // optional counters per phase (CPUX_PROF): summed over threads, in millions of ticks (x86: the TSC; arm64: the
 // virtual counter, 24 MHz on Apple, whose quantisation averages out over many sections) and in core-ms
@@ -77,9 +93,9 @@ double tick_hz() {  // ticks a second, against the steady clock over 50 ms (once
 }
 #endif
 enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPBounds, kPBinSort, kPGeomAll,
-       kPMask, kPAnalytic, kPSlots };
+       kPMask, kPAnalytic, kPMaskPx, kPSlots };
 const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin",
-                                "bounds", "bin_sort", "geometry_draws", "rec_mask_kernel", "rec_analytic"};
+                                "bounds", "bin_sort", "geometry_draws", "rec_mask_kernel", "rec_analytic", "mask_pixels"};
 thread_local uint64_t tl_prof[kPSlots];
 thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
 std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
@@ -232,7 +248,7 @@ struct Frags {
   C4 fc[kFragments];
   void reset() {
     for (int f = 0; f < kFragments; ++f) fm[f] = 0, fc[f] = {0, 0, 0, 0};
-    fm[0] = ~0ull;
+    fm[0] = kFullMask;
   }
   void apply_mask(uint64_t M, const C4& c, bool opaque) {
     if (!M) return;
@@ -289,7 +305,7 @@ struct Frags {
   void apply_all(const C4& c, bool opaque) {
     if (opaque) {
       for (int f = 0; f < kFragments; ++f) fm[f] = 0;
-      fm[0] = ~0ull;
+      fm[0] = kFullMask;
       fc[0] = c;
       return;
     }
@@ -300,7 +316,7 @@ struct Frags {
     for (int f = 0; f < kFragments; ++f)
       for (int k = 0; k < 4; ++k) acc[k] += uint64_t(std::popcount(fm[f])) * fc[f][size_t(k)];
     C4 r;
-    for (int k = 0; k < 4; ++k) r[size_t(k)] = uint32_t((acc[k] + 32) >> 6);
+    for (int k = 0; k < 4; ++k) r[size_t(k)] = uint32_t((acc[k] + uint64_t(kLanes / 2)) >> kLaneShift);
     return r;
   }
 };
@@ -427,15 +443,20 @@ struct Executor::Impl {
     fbuf.resize(size_t(pool.size()));
     scratch.resize(size_t(pool.size()));
     const t0::SamplePattern& pat = t0::standard_pattern();
-    for (int k = 0; k < 64; ++k) {
-      sxq[k] = int32_t(std::floor(double(pat.x[size_t(k)]) * kGrid));
-      syq[k] = int32_t(std::floor(double(pat.y[size_t(k)]) * kGrid));
+    const float* px = pat.x.data();
+    const float* py = pat.y.data();
+    const int* pb = pat.bits.data();
+    if constexpr (kLanes == 32) px = kPat32X, py = kPat32Y, pb = kPat32Bits;
+    if constexpr (kLanes == 16) px = kPat16X, py = kPat16Y, pb = kPat16Bits;
+    for (int k = 0; k < kLanes; ++k) {
+      sxq[k] = int32_t(std::floor(double(px[k]) * kGrid));
+      syq[k] = int32_t(std::floor(double(py[k]) * kGrid));
     }
-    for (int j = 0; j < 4; ++j) pos[j] = pat.bits[size_t(j)];
+    for (int j = 0; j < 4; ++j) pos[j] = pb[j];
     lk = &lanes(sxq, syq);
     for (int v = 0; v <= kGrid + 1; ++v) {
       int k = 0;
-      while (k < 64 && syq[k] < v) ++k;
+      while (k < kLanes && syq[k] < v) ++k;
       lane_ge[v] = int8_t(k);
     }
   }
@@ -723,6 +744,7 @@ struct Executor::Impl {
           twice[r] |= once[r] & ee.touch[r];
           once[r] |= ee.touch[r];
         }
+      if constexpr (kNoMask) std::memset(twice, 0, sizeof twice);  // no complex pixels: every one composites per draw
       std::memcpy(out.complex, twice, sizeof twice);
     }
     // per edged entry: the uniform pixels it covers, and a record per touched pixel
@@ -920,8 +942,8 @@ struct Executor::Impl {
       const bool over64 = act.size() > 64;
       for (int k = 0; k < nt; ++k) touching[k] = static_cast<const RE*>(act[size_t(k)]);
       const bool cx = (cxrow >> c) & 1;
-      bool an = false;
-      if (!cx && !over64 && nt <= kMaxShortcut) {
+      bool an = kNoMask;
+      if (!kNoMask && !cx && !over64 && nt <= kMaxShortcut) {
         const Edge* in[kMaxShortcut];
         for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
         an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
@@ -930,8 +952,9 @@ struct Executor::Impl {
         const uint64_t ta0 = tick();
         int64_t A = Abase + Aleft;
         int32_t wj[4] = {w4[0], w4[1], w4[2], w4[3]};
-        for (int k = 0; k < nt; ++k) {
-          const RE& p = *touching[k];
+        const int na = kNoMask ? int(act.size()) : nt;  // no masks: every edge meeting the pixel, beyond 64 too
+        for (int k = 0; k < na; ++k) {
+          const RE& p = kNoMask ? *static_cast<const RE*>(act[size_t(k)]) : *touching[k];
           const Edge& e = s.edges[p.e];
           if (e.dir == 0) continue;
           for (int j = 0; j < 4; ++j)
@@ -945,7 +968,8 @@ struct Executor::Impl {
         PT(kPAnalytic, ta0);
         continue;
       }
-      // a mask: the 64 lanes
+      // a mask: the lanes
+      const uint64_t tmp0 = tick();
       if (!have_acc) make_acc();
       LaneEdge le[96];
       int nle = 0;
@@ -990,18 +1014,20 @@ struct Executor::Impl {
       } else {
         unsigned bits = 0;
         for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
-        rec.push_back((uint32_t(std::popcount(M)) * 1024u) | (bits << 17));
+        rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
       }
+      PT(kPMaskPx, tmp0);
+      ++tl_cnt[4];
     }
   }
 
   // The 64 lanes' windings before the row's edges: K, and each corner vertex's sign on the lanes from its first sample
   // row on (the vertex's lane_ge; 64: none). The same integers as the prefix sum of per-lane deltas, without it.
   void init_acc(int32_t* acc, const EE& ee, int64_t Yp0, const Scratch& s) const {
-    std::fill(acc, acc + 64, int32_t(ee.K));
+    std::fill(acc, acc + kLanes, int32_t(ee.K));
     for (uint32_t v = ee.v0; v < ee.v1; ++v) {
       const int k = lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)];
-      if (k < 64) lk->add_range(acc, k, 63, s.cv[v].sign);
+      if (k < kLanes) lk->add_range(acc, k, kLanes - 1, s.cv[v].sign);
     }
   }
 
@@ -1026,8 +1052,8 @@ struct Executor::Impl {
       int nt = 0;
       for (uint32_t m = cm[c]; m; m &= m - 1) touching[nt++] = rb + std::countr_zero(m);
       const bool cx = (cxrow >> c) & 1;
-      bool an = false;
-      if (!cx && nt <= kMaxShortcut) {
+      bool an = kNoMask;
+      if (!kNoMask && !cx && nt <= kMaxShortcut) {
         const Edge* in[kMaxShortcut];
         for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
         an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
@@ -1057,6 +1083,7 @@ struct Executor::Impl {
         PT(kPAnalytic, ta0);
         continue;
       }
+      const uint64_t tmp0 = tick();
       if (!have_acc) {
         init_acc(acc, ee, Yp0, s);
         have_acc = true;
@@ -1111,8 +1138,10 @@ struct Executor::Impl {
       } else {
         unsigned bits = 0;
         for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
-        rec.push_back((uint32_t(std::popcount(M)) * 1024u) | (bits << 17));
+        rec.push_back((uint32_t(std::popcount(M)) * uint32_t(65536 / kLanes)) | (bits << 17));
       }
+      PT(kPMaskPx, tmp0);
+      ++tl_cnt[4];
     }
   }
 
@@ -1315,8 +1344,8 @@ struct Executor::Impl {
     for (uint32_t l = 0; l < 4; ++l) {
       uint32_t h = hash_lane(l, 0xFFFFFFFEu);
       h = hash_step(hash_step(hash_step(hash_step(h, uint32_t(kGridShift)), uint32_t(W_)), uint32_t(H_)), tol);
-      for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(sxq[q]));
-      for (int q = 0; q < 64; ++q) h = hash_step(h, uint32_t(syq[q]));
+      for (int q = 0; q < kLanes; ++q) h = hash_step(h, uint32_t(sxq[q]));
+      for (int q = 0; q < kLanes; ++q) h = hash_step(h, uint32_t(syq[q]));
       for (int q = 0; q < 4; ++q) h = hash_step(h, uint32_t(pos[q]));
       if (relative) {  // the tile's extent in the frame (what "outside the frame" makes zero)
         h = hash_step(h, uint32_t(std::min(kTile, W_ - (ti % TX_) * kTile)));
@@ -1349,8 +1378,8 @@ struct Executor::Impl {
     uint32_t tol;
     std::memcpy(&tol, &tol_, 4);
     out.insert(out.end(), {uint32_t(kGridShift), uint32_t(W_), uint32_t(H_), tol});
-    for (int q = 0; q < 64; ++q) out.push_back(uint32_t(sxq[q]));
-    for (int q = 0; q < 64; ++q) out.push_back(uint32_t(syq[q]));
+    for (int q = 0; q < kLanes; ++q) out.push_back(uint32_t(sxq[q]));
+    for (int q = 0; q < kLanes; ++q) out.push_back(uint32_t(syq[q]));
     for (int q = 0; q < 4; ++q) out.push_back(uint32_t(pos[q]));
     if (relative)
       out.insert(out.end(), {uint32_t(std::min(kTile, W_ - (ti % TX_) * kTile)), uint32_t(std::min(kTile, H_ - (ti / TX_) * kTile))});
@@ -1622,8 +1651,8 @@ struct Executor::Impl {
       stage_extra[std::string("Mcyc_") + kPNames[k]] = t * 1e-6;
       stage_extra[std::string("core_ms_") + kPNames[k]] = t / tick_hz() * 1e3;
     }
-    const char* cn[4] = {"n_entries", "n_unused", "n_row_edges", "n_touched"};
-    for (int k = 0; k < 4; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
+    const char* cn[5] = {"n_entries", "n_unused", "n_row_edges", "n_touched", "n_mask_px"};
+    for (int k = 0; k < 5; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
 #endif
     if (out) {
       out->width = W, out->height = H;
