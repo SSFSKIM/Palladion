@@ -1,0 +1,20 @@
+#version 460
+// H1 state initialisation (once per allocation): every pixel empty; every complex slot's fragments reset.
+#extension GL_GOOGLE_include_directive : require
+#include "h1_common.glsl"
+layout(local_size_x = 256) in;
+void main() {
+  uint q = gl_GlobalInvocationID.x;
+  if (q < pc.W * pc.H) {
+    dirty[q] = 0u;
+    ssc[q] = vec4(0.0);
+    stt[q] = vec4(1.0);
+    sent[q] = 0u;
+  }
+  if (q < pc.nfrag) {
+    uint b = q * 36u;
+    fmStore(b, 0u, uvec2(~0u));
+    for (uint f = 1u; f < KF; ++f) fmStore(b, f, uvec2(0u));
+    for (uint f = 0u; f < KF; ++f) fcStore(b, f, uvec4(0u));
+  }
+}
