@@ -13,6 +13,8 @@
 //                        later frame re-records that frame's GPU work (uploads, passes, composite;
 //                        the sink's conversion) with no CPU frame work: the GPU ceiling.
 // PALLADION_SPIKE_STAGES=1 times the frame path's stages on per-thread CPU clocks (Stage below).
+// PALLADION_SPIKE_WORKERS=N gives renderers the daemon makes N strip-builder threads, the caller
+// included (1: the strip build runs on the job's thread alone), in place of the preset's.
 // PALLADION_SPIKE_STATS names a file the encode job appends one JSON line to per job.
 #pragma once
 
@@ -59,6 +61,15 @@ inline bool stages_on() {
     return v && !std::strcmp(v, "1");
   }();
   return on;
+}
+
+// The strip builder's thread count PALLADION_SPIKE_WORKERS asks for; -1 when unset (the preset's).
+inline int workers() {
+  static const int n = [] {
+    const char* v = std::getenv("PALLADION_SPIKE_WORKERS");
+    return v && *v ? std::atoi(v) : -1;
+  }();
+  return n;
 }
 
 inline std::uint64_t thread_cpu_ns() {

@@ -238,8 +238,9 @@ int main(int argc, char** argv) {
   }
 
   // Spike B (branch spike/gpu-layer-ko only): the knock-out is read once, as the daemon starts.
-  std::fprintf(stderr, "palladiond[%d]: spike knock-out %s, stage clocks %s\n", static_cast<int>(::getpid()),
-               palladion::spike::ko_name(), palladion::spike::stages_on() ? "on" : "off");
+  std::fprintf(stderr, "palladiond[%d]: spike knock-out %s, stage clocks %s, strip workers %d\n",
+               static_cast<int>(::getpid()), palladion::spike::ko_name(), palladion::spike::stages_on() ? "on" : "off",
+               palladion::spike::workers());
 
   if (delay_listen > 0) {
     std::fprintf(stderr, "palladiond[%d]: waiting %ld s before it listens (--test-delay-listen)\n",

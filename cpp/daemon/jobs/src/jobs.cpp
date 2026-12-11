@@ -138,6 +138,7 @@ dl::RenderDelegate& delegate_for(Gpu& g, rhi::ResolvedPreset preset, ir::Diagnos
   } else {
     if (g.delegates.size() >= Gpu::kDelegates) g.delegates.pop_back();  // before the new one takes its memory
     render::frame::FrameOptions o;
+    o.worker_threads = spike::workers();  // spike B: -1 (the preset's) unless PALLADION_SPIKE_WORKERS is set
     g.delegates.emplace(g.delegates.begin(), key, std::make_unique<dl::RenderDelegate>(*g.device, std::move(preset), o));
   }
   (void)d;
