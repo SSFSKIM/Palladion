@@ -335,6 +335,16 @@ def _f32(v: str) -> float:
     return struct.unpack(">f", bytes.fromhex(v.split(":")[1]))[0]
 
 
+def test_pld_ir_evaluate_marks_a_lattice_nodes_path_as_its_read_path(pld_ir_build) -> None:
+    """`pld-ir evaluate` prints a LatticeLines node's read path (level 0's lines), marked
+    "lattice": true, and no other node's geometry so."""
+    assert pld_ir_build(scene_with(NumberPlane())).returncode == 0
+    geometries = [n["geometry"] for n in pld_ir_build.evaluate_json(0)["nodes"].values()]
+    marked = [g for g in geometries if g.get("lattice")]
+    assert len(marked) == 3 and all(g["kind"] == "Path" and g["verbs"] for g in marked)
+    assert len(geometries) > 3
+
+
 def test_a_frame_draws_one_form_only(pld_ir_build) -> None:
     """The lattice form's frame holds the lattice's draws (at 1x: the grid's main level, a
     direction each, and each axis line) and the axes' furniture; the hidden fixed lines draw
