@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -20,6 +21,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -480,6 +482,190 @@ TEST(LatticeStability, APieceTheCoincidenceTestClosesDrawsAsAnOpenOne) {
       EXPECT_LE(worst, 2.0f / 255) << worst * 255 << " codes";
     }
   }
+}
+
+// ------------------------------------------------------------------ the snapshot (C1's conditions)
+
+/// Plane A's grid under the view group at magnification `z`, between `before` and `after`
+/// squares in paint order; `width` its stroke width and `opacity` its stroke opacity.
+struct LatticeScene {
+  Package s;
+  std::uint32_t view = 0, before = 0, lattice = 0, after = 0;
+  explicit LatticeScene(double z, double width = 0.04, double alpha = 1, double scale = 1) {
+    view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({z, z, 1}));
+    before = s.path(view, unit_square());
+    s.base(before, P::StrokeWidth, constant({0.04}));
+    const auto holder = s.group(view);
+    s.base(holder, P::Scale, constant({scale, scale, 1}));
+    lattice = lattice_node(s, holder, width, alpha);
+    after = s.path(view, unit_square());
+    s.base(after, P::StrokeWidth, constant({0.04}));
+  }
+  static std::uint32_t lattice_node(Package& s, std::uint32_t parent, double width, double alpha) {
+    S::LatticeLinesT l;
+    l.origin = std::make_unique<S::Vec2>(0, 0);
+    l.step = std::make_unique<S::Vec2>(1, 1);
+    l.x_first = -7;
+    l.x_last = 7;
+    l.y_first = -3;
+    l.y_last = 3;
+    l.domain_min = std::make_unique<S::Vec2>(-64.0 / 9, -4);
+    l.domain_max = std::make_unique<S::Vec2>(64.0 / 9, 4);
+    l.follows_view = true;
+    l.ratios = {2, 5};
+    S::Path2DT p;
+    p.source.Set(std::move(l));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const auto n = s.add(std::move(k), parent, "LatticeLines");
+    s.base(n, P::StrokeWidth, constant({width}));
+    s.base(n, P::StrokeOpacity, constant({alpha}));
+    return n;
+  }
+  std::vector<std::uint8_t> snapshot() {
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    return snapshot_of(*e, 0);
+  }
+};
+
+TEST(LatticeSnapshot, DrawsAreContiguousStrokesOfTheNodesEntityInPaintOrder) {
+  // At 1.5x the finer level (halves) fades in: four draws, the finer level's family 1 and 0,
+  // then the main level's; at 1x only the main level's two.
+  for (const auto& [z, count] : {std::pair{1.5, 4u}, std::pair{1.0, 2u}}) {
+    LatticeScene t(z);
+    const auto bytes = t.snapshot();
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws->size(), count + 2) << z;
+    EXPECT_EQ(draws->Get(0)->entity(), t.before + 1);
+    EXPECT_EQ(draws->Get(draws->size() - 1)->entity(), t.after + 1);
+    for (std::uint32_t k = 1; k + 1 < draws->size(); ++k) {
+      const S::Draw2D* d = draws->Get(k);
+      EXPECT_EQ(d->entity(), t.lattice + 1) << z;
+      ASSERT_TRUE(d->stroke()) << "a lattice draw is a stroke";
+      EXPECT_EQ(d->fill_rule(), S::FillRule::NonZero);
+      ASSERT_TRUE(d->geometry_as_InlinePath());
+      EXPECT_LE(d->geometry_as_InlinePath()->verbs()->size(), 2 * std::size_t(kLatticeMaxLines));
+    }
+  }
+}
+
+TEST(LatticeSnapshot, NothingIsDrawnThatCannotShow) {
+  for (const auto& [what, width, alpha] : {std::tuple{"no width", 0.0, 1.0}, std::tuple{"no alpha", 0.04, 0.0}}) {
+    LatticeScene t(1.5, width, alpha);
+    const auto bytes = t.snapshot();
+    EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 2u) << what;
+  }
+  for (const auto& [what, prop] : {std::pair{"hidden", P::Visible}, std::pair{"transparent", P::Opacity}}) {
+    LatticeScene t(1.5);
+    t.s.base(t.lattice, prop, constant({0}));
+    const auto bytes = t.snapshot();
+    EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 2u) << what;
+  }
+}
+
+std::uint32_t f32_bits(float v) {
+  std::uint32_t u;
+  std::memcpy(&u, &v, 4);
+  return u;
+}
+
+TEST(LatticeSnapshot, AtViewScaleOneAMainDrawsWidthIsTheStrokeWidthsBits) {
+  // The width is StrokeWidth times each own StrokeScale from the root down, the view
+  // group's left out; a finer draw's is that times its weight.
+  for (const double width : {0.04, 0.0123456789, 3.0}) {
+    LatticeScene t(1, width);
+    const auto bytes = t.snapshot();
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    for (std::uint32_t k = 1; k + 1 < draws->size(); ++k)
+      EXPECT_EQ(f32_bits(draws->Get(k)->stroke()->width()), f32_bits(float(width))) << width;
+  }
+  LatticeScene g(1);
+  g.s.base(g.view, P::StrokeScale, constant({7}));  // the view group's own: left out
+  const auto holder = g.s.pkg->composition->nodes[g.lattice]->parent;
+  g.s.base(std::uint32_t(holder), P::StrokeScale, constant({10}));
+  const auto bytes = g.snapshot();
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  for (std::uint32_t k = 1; k + 1 < draws->size(); ++k)
+    EXPECT_EQ(f32_bits(draws->Get(k)->stroke()->width()), f32_bits(float(0.04 * 10)));
+}
+
+TEST(LatticeSnapshot, BoundedWorkAtExtremeMagnificationsAndScales) {
+  const double inf = std::numeric_limits<double>::infinity();
+  int written = 0;
+  for (const double v : {0.0, 5e-324, 1e-300, 1e300, inf}) {
+    for (const bool of_view : {true, false}) {
+      LatticeScene t(of_view ? v : 1, 0.04, 1, of_view ? 1 : v);
+      auto b = build(t.s);
+      ASSERT_TRUE(b);
+      auto e = evaluator(*b);
+      ASSERT_TRUE(e);
+      ir::Diagnostics d;
+      const auto bytes = e->snapshot(0, 1, d);
+      if (!bytes) {  // refused as any draw is whose transform does not fit a float (the square's, at 1e300x)
+        EXPECT_NE(messages(d).find("transform: holds a non-finite entry"), std::string::npos) << messages(d);
+        EXPECT_GE(v, 1e300);
+        continue;
+      }
+      ++written;
+      const auto* draws = root(*bytes).overlay()->steps()->Get(0)->draws();
+      std::size_t lattice = 0;
+      for (const S::Draw2D* dr : *draws) {
+        if (dr->entity() != t.lattice + 1) continue;
+        ++lattice;
+        const auto* g = dr->geometry_as_InlinePath();
+        ASSERT_TRUE(g);
+        EXPECT_LE(g->verbs()->size(), 2 * std::size_t(kLatticeMaxLines)) << v << of_view;
+        for (const S::Vec2f* p : *g->points()) EXPECT_TRUE(std::isfinite(p->x()) && std::isfinite(p->y())) << v;
+      }
+      EXPECT_LE(lattice, kLatticeMaxDraws) << v << of_view;
+    }
+  }
+  EXPECT_EQ(written, 7);  // all but 1e300 and inf for the view, and 1e300 for the plane
+}
+
+TEST(LatticeSnapshot, AFollowingLatticesBoundsAreUnboundedAndItsBoxReadsAreItsReadPaths) {
+  // Its local bounds run without end in x and y (background: no reader takes it for an
+  // obstacle); a box read of it, or of the group holding it, answers level 0's lines.
+  LatticeScene t(3);
+  using C = S::ReadChannel;
+  auto box = [&](std::uint32_t node, std::uint32_t component) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node;
+    r->channel = C::PointsBox;
+    r->property = P::Translation;
+    r->component = component;
+    r->frame = t.view;  // framed at the view group, as the engine requires under it
+    t.s.pkg->composition->reads.push_back(std::move(r));
+    return t.s.b.read(std::uint32_t(t.s.pkg->composition->reads.size() - 1));
+  };
+  const auto holder = std::uint32_t(t.s.pkg->composition->nodes[t.lattice]->parent);
+  const auto reader = t.s.path(t.view, unit_square());
+  t.s.base(reader, P::Translation, expr({box(t.lattice, 0).id, box(holder, 4).id, t.s.b.constant(0).id}));
+  auto b = build(t.s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_TRUE(std::isinf(sc.nodes[t.lattice].local_bounds.max[0]));
+  EXPECT_DOUBLE_EQ(sc.nodes[reader].world[12] / 3, -64.0 / 9);  // min x of level 0's lines
+  EXPECT_DOUBLE_EQ(sc.nodes[reader].world[13] / 3, 4);          // max y
+}
+
+TEST(LatticeSnapshot, OnACardItIsRefused) {
+  Package s;
+  s.camera();
+  const auto card = s.path(0, unit_square(), S::FillRule::NonZero, S::Embedding::PlanarInWorld);
+  LatticeScene::lattice_node(s, card, 0.04, 1);
+  auto b = build(s);
+  if (!b) return;  // refused at build
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*b->container, d));
+  EXPECT_NE(messages(d).find("not on an in-world card"), std::string::npos) << messages(d);
 }
 
 }  // namespace
