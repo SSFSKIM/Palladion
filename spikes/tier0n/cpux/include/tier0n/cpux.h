@@ -49,8 +49,8 @@ struct Frame {
 };
 
 // The kept coverage as G2 stores it (spikes/tier0n/g2/src/model.h, Output::kc_off and kc): per tile the word offset of
-// its record (0: none), and the records joined in tile order after a pad word, chunk offsets absolute. `used` words of
-// `kc` are the frame's; the buffer keeps its capacity from frame to frame, as a shared GPU buffer would.
+// its record (0: none), and the records joined in tile order after a pad word, chunk offsets absolute. `kc` holds
+// exactly the frame's words (`used`); its capacity is kept from frame to frame.
 struct Kept {
   std::vector<uint32_t> off, kc;
   size_t used = 0;

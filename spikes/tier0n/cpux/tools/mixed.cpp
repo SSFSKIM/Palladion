@@ -171,12 +171,13 @@ struct Workers {
   }
 };
 
-// The CPU worker's records into the compose instance, for frame f (set_frame of the same display list).
-void upload(g2::Gpu& gc, const g2::GpuFrame& f, const cpux::Kept& k) {
+// The CPU worker's records into the compose instance, recorded into `e` before the composite-only entry (g2.h
+// upload_records: staged through f's slot; f is set_frame() of the display list they describe).
+void upload(g2::Gpu& gc, tier0n::gpu::Encoder* e, const g2::GpuFrame& f, const cpux::Kept& k) {
 #ifdef G2_HAS_UPLOAD_RECORDS
-  gc.upload_records(f, k.kc.data(), k.used, k.off.data(), k.off.size(), f);
+  gc.upload_records(e, f, k.kc, k.off);
 #else
-  (void)gc, (void)f, (void)k;
+  (void)gc, (void)e, (void)f, (void)k;
   throw std::runtime_error("tier0n-mixed: this G2 has no upload_records (the CPU path needs it)");
 #endif
 }
@@ -232,8 +233,8 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
           ++done;
         }
         g2::GpuFrame f = gc.set_frame(dls[size_t(x->frame)], bg);
-        upload(gc, f, x->kept);
         auto* e = dev.begin();
+        upload(gc, e, f, x->kept);
         gc.record_compose(e, f);
         cq.push_back({dev.submit(e), f, x->frame, true});
         run.worker_ms.push_back(x->ms);

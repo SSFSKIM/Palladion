@@ -1034,7 +1034,7 @@ struct Executor::Impl {
     }
     if (k.off.size() != NT) k.off.assign(NT, 0);
     else std::memset(k.off.data(), 0, NT * sizeof(uint32_t));
-    if (k.kc.size() < at) k.kc.resize(size_t(at) + at / 8);
+    k.kc.resize(at);  // exactly the frame's words (capacity kept; growth zero-fills only the new words)
     k.kc[0] = 0;
     k.used = at;
     uint32_t* const kc = k.kc.data();
