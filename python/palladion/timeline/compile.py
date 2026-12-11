@@ -847,10 +847,10 @@ class Compiler(PresenceMixin):
           difference), so the emitter writes no split there either, or refuses; it says
           which.
 
-        Beside the frame clock's `declare_steps(node, span)` (frame_clock="manim"): the
-        same emitter declares the same updaters twice, per node and span before the
-        intervals are made (what makes a wait step), and per property here, at planning
-        (what the freeze leaves to it)."""
+        Beside the frame clock's planned `declare_steps(node, span)` (frame_clock="manim",
+        part 1 of its plan; not built yet): the same emitter will declare the same
+        updaters twice, per node and span before the intervals are made (what makes a
+        wait step), and per property here, at planning (what the freeze leaves to it)."""
         if self.__dict__.get("_freeze_planned"):
             raise RuntimeError(f"internal: {_name(node)}'s {prop} was declared stepped after freeze_unwritten "
                                "planned its holds; declare it from Animation._plan on, before the freeze")

@@ -541,11 +541,15 @@ def test_without_stepped_the_freeze_holds_each_followed_property_under_a_suspend
 
 
 def test_a_stepped_property_gets_no_hold_and_the_nodes_other_followed_properties_keep_theirs() -> None:
+    from palladion.mobject import ValueTracker
+
     a, b = _two_followed()
+    b.node.trim_end = ValueTracker(0.6).value  # the same property, followed, on another node
     s = TL.Scene(fps=30)
     s.add(a, b)
     s.timeline = TL.Sequential(_Steps(b, a, "trim_end"), Fade(a))
     assert _holds(s, a) == {"trim_start": [True], "trim_end": []}  # the emitter's split is trim_end's freeze
+    assert _holds(s, b)["trim_end"] == [True]  # declared per node: b's, which the fade of b suspends, is held
 
 
 def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) -> None:
