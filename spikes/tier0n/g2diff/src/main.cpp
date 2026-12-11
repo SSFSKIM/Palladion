@@ -15,12 +15,19 @@
 //       Both renders against the exact-area image of the whole frame (pld-exact's renderer, default 1e-3 px chords):
 //       RMS and maxima in codes over every pixel, and over the differing pixels by dominant cause which render is
 //       nearer the exact value.
+//   tier0n-g2-diff render FILE.pdl FRAME SCALE OUT [--grid F] [--threads N]
+//       G2's RGBA8 frame at a snap grid of 2^-F px (the FD15 shim's command form, as tier0n-g2-model render).
+//   Every command takes --grid F (8..12; 8 is G2's function, checked against the real model) and --oracle 0|1 (the
+//   FXP oracle at the same grid, default on for F <= 10, which FxpBuilder takes); each waits before every frame
+//   while the one-minute load is 30 or above.
 //   tier0n-g2-diff view FILE.pdl FRAME SCALE OUTDIR [--gain G] [--crops N] [--crop-size S] [--zoom Z] [--threads N]
 //       PNGs for looking: production's frame, G2's, |G2 - production| per channel times G, a map of each differing
 //       pixel's dominant cause, and Z x nearest-neighbour crops (production | G2 | difference) around the N worst
 //       pixels; a JSON of the frame's figures. Images never enter the repository.
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <cstdlib>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +36,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -102,19 +110,53 @@ std::vector<uint32_t> frames_of(const Opts& o, const pdl::File& f) {
   return out;
 }
 
+// ------------------------------------------------------------------ the load rule
+// The MacBook's rule (CLAUDE.md, the coordinator's brief): start a run only below a one-minute load of 30. Checked
+// before every frame; waits while it is 30 or above.
+void wait_load() {
+  for (;;) {
+    double l[1] = {0};
+    if (getloadavg(l, 1) != 1 || l[0] < 30.0) return;
+    std::fprintf(stderr, "tier0n-g2-diff: one-minute load %.1f, waiting\n", l[0]);
+    std::this_thread::sleep_for(std::chrono::seconds(30));
+  }
+}
+
 // ------------------------------------------------------------------ one frame through the four functions
 struct Frame {
   t0::DisplayList dl;
   gd::Background bg{};
   t0::StripBuffer sp, sx;
   std::vector<uint8_t> rp, rx;  // production's and the oracle's RGBA8 (the judge's composite)
-  g2::Output g;                 // G2's real model
+  std::vector<float> bp, bx;    // their b_s
+  g2::Output g;                 // G2's real model (grid 8 only)
   gd::Output d;                 // the diagnostic
-  uint64_t g2_mismatch = 0;     // pixels where the diagnostic's V0 != the real model
+  int grid = 8;
+  bool oracle = true;
+  uint64_t g2_mismatch = 0;     // pixels where the diagnostic's V0 != the real model (grid 8)
+  uint64_t bs_model_mismatch = 0;  // pixels where its b_s != the real model's (grid 8)
+  uint64_t bs_prod = 0, bs_oracle = 0;  // pixels whose b_s differs from production's, from the oracle's (bits)
 };
 
-void run_frame(const pdl::File& f, uint32_t frame, float scale, t0::ThreadPool& pool, Frame& fr, int dbg_x = -1,
-               int dbg_y = -1, gd::PixelDebug* dbg = nullptr) {
+struct RunOpts {
+  int grid = 8;
+  bool oracle = true;  // the FXP oracle at the same grid (FxpBuilder takes F <= 10)
+};
+RunOpts run_opts(const std::map<std::string, std::string>& kv) {
+  RunOpts r;
+  auto it = kv.find("--grid");
+  if (it != kv.end()) r.grid = std::stoi(it->second);
+  if (r.grid < 8 || r.grid > 12) throw std::runtime_error("--grid takes 8..12");
+  it = kv.find("--oracle");
+  r.oracle = it == kv.end() ? r.grid <= 10 : it->second != "0";
+  if (r.oracle && r.grid > 10) throw std::runtime_error("the FXP oracle takes a grid of at most 2^-10 (--oracle 0)");
+  return r;
+}
+
+void run_frame(const pdl::File& f, uint32_t frame, float scale, t0::ThreadPool& pool, Frame& fr, const RunOpts& ro,
+               int dbg_x = -1, int dbg_y = -1, gd::PixelDebug* dbg = nullptr) {
+  wait_load();
+  fr.grid = ro.grid, fr.oracle = ro.oracle;
   fr.dl = pdl::frame(f, frame, scale);
   const auto bgf = pdl::background(f);
   for (int k = 0; k < 4; ++k) fr.bg[size_t(k)] = bgf[size_t(k)];
@@ -125,26 +167,36 @@ void run_frame(const pdl::File& f, uint32_t frame, float scale, t0::ThreadPool& 
     t0::Overlay ov;
     t0::resolve(fr.sp, pool, ov);
     jd::composite(ov, bgf, fr.rp);
+    fr.bp = std::move(ov.alpha_at);
   }
-  {
+  if (ro.oracle) {
     tier0n::fxp::FxpBuilder b(pool);
-    b.build(fr.dl, cfg, fr.sx, 8, true);  // the judge's FXP oracle (judge.cpp: F = 8, float setup)
+    b.build(fr.dl, cfg, fr.sx, ro.grid, true);  // the judge's FXP oracle (judge.cpp: float setup) at this grid
     t0::Overlay ov;
     t0::resolve(fr.sx, pool, ov);
     jd::composite(ov, bgf, fr.rx);
+    fr.bx = std::move(ov.alpha_at);
   }
-  {
+  if (ro.grid == 8) {
     g2::Model m(pool);
     m.render(fr.dl, bgf, fr.g, nullptr);
   }
   gd::Diag dg(pool);
+  dg.grid(ro.grid);
   if (dbg_x >= 0) dg.debug_pixel(dbg_x, dbg_y);
-  const gd::Inputs in{&fr.sx, &fr.sp, fr.rx.data(), fr.rp.data()};
+  const gd::Inputs in{ro.oracle ? &fr.sx : nullptr, &fr.sp, ro.oracle ? fr.rx.data() : nullptr, fr.rp.data()};
   dg.render(fr.dl, fr.bg, in, fr.d);
   if (dbg) *dbg = dg.debug();
-  fr.g2_mismatch = 0;
+  fr.g2_mismatch = fr.bs_model_mismatch = fr.bs_prod = fr.bs_oracle = 0;
   const size_t n = size_t(fr.d.width) * size_t(fr.d.height);
-  for (size_t p = 0; p < n; ++p) fr.g2_mismatch += std::memcmp(&fr.d.g2[4 * p], &fr.g.rgba8[4 * p], 4) != 0;
+  for (size_t p = 0; p < n; ++p) {
+    if (ro.grid == 8) {
+      fr.g2_mismatch += std::memcmp(&fr.d.g2[4 * p], &fr.g.rgba8[4 * p], 4) != 0;
+      fr.bs_model_mismatch += std::memcmp(&fr.d.bs[4 * p], &fr.g.bs[4 * p], 16) != 0;
+    }
+    fr.bs_prod += std::memcmp(&fr.d.bs[4 * p], &fr.bp[4 * p], 16) != 0;
+    if (ro.oracle) fr.bs_oracle += std::memcmp(&fr.d.bs[4 * p], &fr.bx[4 * p], 16) != 0;
+  }
 }
 
 // ------------------------------------------------------------------ the tables
@@ -187,13 +239,16 @@ struct Agg {
   uint64_t cls[4][NB] = {};  // differing pixels by (G2 complex, production complex)
   uint64_t xp_by_code[256] = {};  // the FXP oracle against production (the edge rule under one resolve)
   uint64_t merged_x = 0, merged_g = 0, merged_p = 0;  // differing pixels whose fragments merged on that side
-  uint64_t g2_mismatch = 0, replica_mismatch = 0;
-  Worst worst;
+  uint64_t g2_mismatch = 0, replica_mismatch = 0, bs_model_mismatch = 0, bs_prod = 0, bs_oracle = 0;
+  uint64_t lane_edges = 0, lane_long = 0;
+  Worst worst, worst_edge;  // the largest difference; the largest among pixels the edge step moved
 
   void add_frame(const Frame& fr, uint32_t frame) {
     ++frames;
     g2_mismatch += fr.g2_mismatch;
     replica_mismatch += fr.d.replica_mismatch;
+    bs_model_mismatch += fr.bs_model_mismatch, bs_prod += fr.bs_prod, bs_oracle += fr.bs_oracle;
+    lane_edges += fr.d.lane_edges, lane_long += fr.d.lane_long;
     const gd::Output& o = fr.d;
     const size_t n = size_t(o.width) * size_t(o.height);
     pixels += n;
@@ -219,9 +274,9 @@ struct Agg {
       }
       ++cls[(o.cls[p] & 1) | ((o.cls[p] >> 1) & 2)][b];
       merged_g += (o.cls[p] >> 3) & 1, merged_x += (o.cls[p] >> 4) & 1, merged_p += (o.cls[p] >> 5) & 1;
-      if (d > worst.d) {
-        worst = Worst{d, frame, int(p % size_t(o.width)), int(p / size_t(o.width)), o.causes[p], o.dom[p], o.cls[p]};
-      }
+      const Worst here{d, frame, int(p % size_t(o.width)), int(p / size_t(o.width)), o.causes[p], o.dom[p], o.cls[p]};
+      if (d > worst.d) worst = here;
+      if (((o.causes[p] >> gd::kEdge) & 1) && d > worst_edge.d) worst_edge = here;
     }
   }
 };
@@ -270,11 +325,16 @@ std::string to_json(const std::string& key, const Agg& a) {
        ",\"prod\":" + std::to_string(a.merged_p) + "}";
   s += ",\"checks\":{\"g2_mismatch\":" + std::to_string(a.g2_mismatch) + ",\"replica_mismatch\":" +
        std::to_string(a.replica_mismatch) + "}";
-  const Worst& w = a.worst;
-  s += ",\"worst\":{\"d\":" + std::to_string(w.d) + ",\"frame\":" + std::to_string(w.frame) + ",\"x\":" +
-       std::to_string(w.x) + ",\"y\":" + std::to_string(w.y) + ",\"causes\":\"" + label_set(labels_of(w.causes)) +
-       "\",\"dominant\":\"" + std::string(w.dom < gd::kSteps ? gd::step_name(w.dom) : "none") + "\",\"cls\":" +
-       std::to_string(w.cls) + "}";
+  s += ",\"bs\":{\"vs_model\":" + std::to_string(a.bs_model_mismatch) + ",\"vs_prod\":" + std::to_string(a.bs_prod) +
+       ",\"vs_oracle\":" + std::to_string(a.bs_oracle) + "}";
+  s += ",\"lanes\":{\"edge_tests\":" + std::to_string(a.lane_edges) + ",\"too_long\":" + std::to_string(a.lane_long) + "}";
+  for (auto [name, wp] : {std::pair{"worst", &a.worst}, std::pair{"worst_edge", &a.worst_edge}}) {
+    const Worst& w = *wp;
+    s += ",\"" + std::string(name) + "\":{\"d\":" + std::to_string(w.d) + ",\"frame\":" + std::to_string(w.frame) +
+         ",\"x\":" + std::to_string(w.x) + ",\"y\":" + std::to_string(w.y) + ",\"causes\":\"" +
+         label_set(labels_of(w.causes)) + "\",\"dominant\":\"" +
+         std::string(w.dom < gd::kSteps ? gd::step_name(w.dom) : "none") + "\",\"cls\":" + std::to_string(w.cls) + "}";
+  }
   return s + "}";
 }
 
@@ -283,13 +343,14 @@ int cmd_attr(const Opts& o) {
   const pdl::File f = pdl::read(o.pos[0]);
   const std::vector<uint32_t> frames = frames_of(o, f);
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "4")));
-  std::string name = o.pos[0].substr(o.pos[0].find_last_of('/') + 1);
+  const RunOpts ro = run_opts(o.kv);
+  std::string name = o.pos[0].substr(o.pos[0].find_last_of('/') + 1) + (ro.grid == 8 ? "" : "@g" + std::to_string(ro.grid));
   for (const std::string& st : split(get(o, "--scales", "1"))) {
     const float scale = std::stof(st);
     Agg sum;
     for (uint32_t fi : frames) {
       Frame fr;
-      run_frame(f, fi, scale, pool, fr);
+      run_frame(f, fi, scale, pool, fr, ro);
       Agg one;
       one.add_frame(fr, fi);
       sum.add_frame(fr, fi);
@@ -361,7 +422,7 @@ int cmd_pixel(const Opts& o) {
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "4")));
   Frame fr;
   gd::PixelDebug dbg;
-  run_frame(f, frame, scale, pool, fr, x, y, &dbg);
+  run_frame(f, frame, scale, pool, fr, run_opts(o.kv), x, y, &dbg);
   const size_t p = size_t(y) * size_t(fr.d.width) + size_t(x);
   std::printf("pixel %s f%u s%s (%d, %d): d = %d codes, causes %s, dominant %s\n", o.pos[0].c_str(), frame,
               o.pos[2].c_str(), x, y, fr.d.d[p], label_set(labels_of(fr.d.causes[p])).c_str(),
@@ -446,7 +507,8 @@ int cmd_truth(const Opts& o) {
   const int threads = std::stoi(get(o, "--threads", "4"));
   t0::ThreadPool pool(threads);
   Frame fr;
-  run_frame(f, frame, scale, pool, fr);
+  const RunOpts ro = run_opts(o.kv);
+  run_frame(f, frame, scale, pool, fr, ro);
   const ref::pdl::DisplayList rdl = ref::pdl::load(o.pos[0]);
   ref::ExactOptions eo;
   eo.flatten_tolerance_px = std::stod(get(o, "--tolerance", "1e-3"));
@@ -460,6 +522,17 @@ int cmd_truth(const Opts& o) {
     double eg = 0, ep = 0;
   };
   Acc by[NL + 1];  // by dominant cause; [NL] all differing pixels
+  // the pixels the edge step moved (G2 differing from production, the step among its causes): whether the step's
+  // FXP-grid side (V6) is farther from exact than production's side (V7): "away" (the grid moved it away from exact),
+  // "toward", or equal; by the pixel's difference bucket
+  uint64_t e_away[NB] = {}, e_toward[NB] = {}, e_equal[NB] = {};
+  uint64_t e_away_half = 0, e_toward_half = 0;  // ... by more than half a code (not a rounding coin flip)
+  double e_pre = 0, e_post = 0;
+  struct EW {
+    int d = -1;
+    size_t p = 0;
+    double eg = 0, ep = 0;
+  } ew;
   double sg = 0, sp = 0, mg = 0, mp = 0;
   uint64_t g_half = 0, p_half = 0, g_one = 0, p_one = 0;
   for (size_t p = 0; p < n; ++p) {
@@ -473,6 +546,21 @@ int cmd_truth(const Opts& o) {
     mg = std::max(mg, eg), mp = std::max(mp, ep);
     g_half += eg > 0.5 + 1e-6, p_half += ep > 0.5 + 1e-6, g_one += eg > 1.0, p_one += ep > 1.0;
     if (!fr.d.d[p]) continue;
+    if ((fr.d.causes[p] >> gd::kEdge) & 1) {
+      double a = 0, b = 0;
+      for (int k = 0; k < 3; ++k) {
+        const double t = 255.0 * double(ex.px[4 * p + size_t(k)]);
+        a = std::max(a, std::fabs(double(fr.d.pre_edge[4 * p + size_t(k)]) - t));
+        b = std::max(b, std::fabs(double(fr.d.post_edge[4 * p + size_t(k)]) - t));
+      }
+      const int bk = bucket(fr.d.d[p]);
+      e_away_half += a > b + 0.5, e_toward_half += b > a + 0.5;
+      if (a > b) ++e_away[bk];
+      else if (a < b) ++e_toward[bk];
+      else ++e_equal[bk];
+      e_pre += a, e_post += b;
+      if (fr.d.d[p] > ew.d) ew = EW{fr.d.d[p], p, eg, ep};
+    }
     for (Acc* a : {&by[kStepLabel[fr.d.dom[p]]], &by[NL]}) {
       ++a->n;
       a->eg += eg, a->ep += ep;
@@ -502,8 +590,43 @@ int cmd_truth(const Opts& o) {
                   a.eg / double(a.n), a.ep / double(a.n));
     s += b;
   }
-  s += "}}";
+  s += "}";
+  {
+    uint64_t ne = 0;
+    for (int k = 0; k < NB; ++k) ne += e_away[k] + e_toward[k] + e_equal[k];
+    std::snprintf(b, sizeof b, ",\"edge_step\":{\"n\":%llu,\"away\":%s,\"toward\":%s,\"equal\":%s,"
+                  "\"away_by_half\":%llu,\"toward_by_half\":%llu,\"mean_fxp_side\":%.4f,\"mean_prod_side\":%.4f,\"worst\":{\"d\":%d,\"x\":%d,\"y\":%d,"
+                  "\"g2_from_exact\":%.3f,\"prod_from_exact\":%.3f}}",
+                  (unsigned long long)ne, arr(e_away, NB).c_str(), arr(e_toward, NB).c_str(), arr(e_equal, NB).c_str(),
+                  (unsigned long long)e_away_half, (unsigned long long)e_toward_half, ne ? e_pre / double(ne) : 0.0, ne ? e_post / double(ne) : 0.0, ew.d, int(ew.p % size_t(W)),
+                  int(ew.p / size_t(W)), ew.eg, ew.ep);
+    s += b;
+  }
+  s += ",\"grid\":" + std::to_string(ro.grid) + "}";
   std::printf("%s\n", s.c_str());
+  return 0;
+}
+
+// ------------------------------------------------------------------ G2's frame at a grid (the FD15 shim's command)
+// render FILE.pdl FRAME SCALE OUT [--grid F] [--threads N]: OUT gets width * height * 4 bytes of RGBA8 over the
+// background (tier0n-g2-model render's form), from the diagnostic at grid 2^-F (G2 itself at 8).
+int cmd_render(const Opts& o) {
+  if (o.pos.size() != 4) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
+  wait_load();
+  const pdl::File f = pdl::read(o.pos[0]);
+  const t0::DisplayList dl = pdl::frame(f, uint32_t(std::stoul(o.pos[1])), std::stof(o.pos[2]));
+  const auto bgf = pdl::background(f);
+  gd::Background bg;
+  for (int k = 0; k < 4; ++k) bg[size_t(k)] = bgf[size_t(k)];
+  t0::ThreadPool pool(std::stoi(get(o, "--threads", "4")));
+  gd::Diag dg(pool);
+  dg.grid(run_opts(o.kv).grid);
+  gd::Output out;
+  dg.render(dl, bg, gd::Inputs{}, out);
+  std::FILE* fp = std::fopen(o.pos[3].c_str(), "wb");
+  if (!fp || std::fwrite(out.g2.data(), 1, out.g2.size(), fp) != out.g2.size()) throw std::runtime_error("cannot write " + o.pos[3]);
+  std::fclose(fp);
+  std::printf("{\"grid\":%s,\"size\":[%d,%d]}\n", get(o, "--grid", "8").c_str(), out.width, out.height);
   return 0;
 }
 
@@ -525,7 +648,7 @@ int cmd_view(const Opts& o) {
   const int zoom = std::stoi(get(o, "--zoom", "8"));
   t0::ThreadPool pool(std::stoi(get(o, "--threads", "4")));
   Frame fr;
-  run_frame(f, frame, scale, pool, fr);
+  run_frame(f, frame, scale, pool, fr, run_opts(o.kv));
   const int W = fr.d.width, H = fr.d.height;
   const size_t n = size_t(W) * size_t(H);
   std::string base = o.pos[0].substr(o.pos[0].find_last_of('/') + 1);
@@ -624,6 +747,7 @@ int main(int argc, char** argv) {
     if (cmd == "pixel") return cmd_pixel(o);
     if (cmd == "view") return cmd_view(o);
     if (cmd == "truth") return cmd_truth(o);
+    if (cmd == "render") return cmd_render(o);
     throw std::runtime_error("unknown command " + cmd);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "tier0n-g2-diff: %s\n", e.what());
