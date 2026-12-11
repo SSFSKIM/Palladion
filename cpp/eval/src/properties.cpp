@@ -15,7 +15,7 @@ using P = schema::PropertyId;
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
 // source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
-// draws its own item, choice 0 (C3 AD9).
+// draws its own item, choice 0 (C3 AD9). A paint rank of 0: node order decides.
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -48,6 +48,7 @@ constexpr PropertyInfo kRows[] = {
     {P::MorphProgress, "morph_progress", 1, {0}},
     {P::Geometry, "geometry", 0, {}},
     {P::Choice, "choice", 1, {0}},
+    {P::PaintRank, "paint_rank", 1, {0}},
 };
 
 constexpr bool in_order() {

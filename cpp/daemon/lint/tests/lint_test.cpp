@@ -75,4 +75,23 @@ TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {
   EXPECT_NE(dump.find("[-1, -1, 0, 1, 1, 0]"), std::string::npos);
 }
 
+TEST(Lint, LayoutDumpNamesEachNodesZIndexAndPaintRank) {
+  // Paint order among siblings is (z_index, paint_rank), then node order: the dump states both.
+  et::Package p;
+  const std::uint32_t a = p.path(0, et::unit_square());
+  const std::uint32_t b = p.path(0, et::unit_square());
+  p.base(a, S::PropertyId::ZIndex, et::constant({1.5}));
+  p.base(a, S::PropertyId::PaintRank, et::constant({7}));
+  p.base(b, S::PropertyId::PaintRank, et::constant({-2.25}));
+  p.t().root = p.seq({p.frames(2)});
+  auto built = et::build(p);
+  ASSERT_TRUE(built);
+  auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t frames[] = {0};
+  const std::string dump = lint::layout_dump(*built->container, *e, frames);
+  EXPECT_NE(dump.find("\"z_index\": 1.5, \"paint_rank\": 7, \"opacity\""), std::string::npos) << dump;
+  EXPECT_NE(dump.find("\"z_index\": 0, \"paint_rank\": -2.25, \"opacity\""), std::string::npos) << dump;
+}
+
 }  // namespace
