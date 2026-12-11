@@ -3,8 +3,9 @@ in every compile and changes no package byte on the default path.
 
 Each scene of examples/SUPPORTED is compiled as the examples job builds it (from the
 repository's root: a wire's sites name files from the working directory) and its wire is
-compared with the one trunk e173b4a7 wrote, by digest (a package is `pld-ir build` of the
-wire and the blobs it names, so equal wires are equal packages), and with its own wire with
+compared with the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
+same five), by digest (a package is `pld-ir build` of the wire and the blobs it names, so
+equal wires are equal packages), and with its own wire with
 the model never run (`listpresence.TREE_ONLY`). The digests were taken on linux; a platform
 without its own is compared with the tree-only wire alone. Measuring needs `pld-measure`
 (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local blob store
@@ -26,19 +27,26 @@ from palladion.timeline import listpresence as LP
 ROOT = Path(__file__).resolve().parents[4]
 NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
                            if line.strip() and not line.startswith("#")))
-# sha256 of each scene's wire at trunk e173b4a7, compiled from the repository's root
+# sha256 of each scene's wire at the base f5d13d3a0, compiled from the repository's root
 TRUNK = {
     "linux": {
-        "foundation_seams": "c2fdacda8063eba90f82682da16dfbd9926423bf007192241e24a790293498da",
-        "expr_surface": "9cfe1d47f6ab49c2957d711c5ca2003a4ad20587d009942b434c7cec7e82bbc0",
-        "vertex_form": "4ae82a42243d28e520cb3be4a4dc6893717198ce13f4efdaf82a0918df1ef1d8",
-        "circle_area": "eb283636cbb261eedd829064874b67f3a859de3a915a0d1a91c96afb1b034350",
+        "foundation_seams": "f46b5332500a8f6f164ec1168ffeecc9f141d56c36db293eb622be2ce89717ba",
+        "expr_surface": "1a347eee2c7a6cad5442f9134a5f00fa857336b63edcf01f66f6634ae5244b34",
+        "vertex_form": "e49120bf183a26b40f142dec27231e2f8cc029b8b90ee3e013f707dddfccd641",
+        "circle_area": "05f88055e0fda1f3b9cef780cea99ae2e03b09850b04e110e05391d23881893d",
+        "camera_pixels": "4a837ec86a76387a0587035d1a9b72257a617b2f247eb520bb0527255d0dc7c5",
     },
 }
 
 
 def _wire(scene, arm):
-    return scene._to_wire(arm)  # one line: a wire holds its caller's line in sites
+    return scene._to_wire(arm)  # one line: a wire holds its caller's line in sites (camera_pixels' morph)
+
+
+def _scene(script: Path):
+    """The example's scene: its module's `scene`, else what its `build()` returns."""
+    ns = runpy.run_path(str(script), run_name="supported_example")
+    return ns["scene"] if "scene" in ns else ns["build"]()
 
 
 @pytest.fixture
@@ -66,10 +74,10 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
     monkeypatch.setattr(sys, "argv", [str(ROOT / "examples" / name / "scene.py")])
     script = Path("examples") / name / "scene.py"
     try:
-        default = _wire(runpy.run_path(str(script), run_name="supported_example")["scene"], None)
+        default = _wire(_scene(script), None)
     except UnboundSpeech as e:
         pytest.skip(f"{name}: its speech is not in the local blob store (ci/blobs/k9.json): {e}")
-    tree = _wire(runpy.run_path(str(script), run_name="supported_example")["scene"], LP.TREE_ONLY)
+    tree = _wire(_scene(script), LP.TREE_ONLY)
     assert default == tree, f"{name}: the model's run changed the default wire"
     platform = "linux" if sys.platform.startswith("linux") else sys.platform
     want = TRUNK.get(platform, {}).get(name)
