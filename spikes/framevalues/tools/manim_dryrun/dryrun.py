@@ -52,6 +52,7 @@ from pathlib import Path
 import numpy as np
 
 REL_TOL = 1e-9
+PAINT_TOL = 1e-9  # absolute, on rgba components in [0, 1] and stroke widths
 GENERIC_GROUPS = {"AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"}
 
 
@@ -102,6 +103,11 @@ def leaf_animation_map(animations):
         if mob is not None:
             for x in mob.get_family():
                 m[id(x)] = label
+        # a replacement target enters the scene at the animation's clean-up
+        tgt = getattr(anim, "target_mobject", None)
+        if tgt is not None and hasattr(tgt, "get_family"):
+            for x in tgt.get_family():
+                m.setdefault(id(x), label)
 
     for a in animations or []:
         walk(a, None)
@@ -131,12 +137,29 @@ class Snap:
     def drawn(self):
         return any(self.vis)
 
-    def paint_equal(self, o):
+    def paint_equal(self, o, tol=0.0):
+        """Paint (rgbas, sheen, stroke widths) equal, exactly or within an absolute tolerance."""
         a, b = self.paint, o.paint
         for x, y in zip(a[:3], b[:3]):
-            if x.shape != y.shape or not np.array_equal(x, y):
+            if x.shape != y.shape:
                 return False
-        return a[3] == b[3] and self.widths == o.widths
+            if not np.array_equal(x, y) and not (tol and np.abs(x - y).max() <= tol):
+                return False
+        if a[3] != b[3]:
+            return False
+        if tol:
+            return all(abs(u - v) <= tol for u, v in zip(self.widths, o.widths))
+        return self.widths == o.widths
+
+    def paint_equal32(self, o):
+        a, b = self.paint, o.paint
+        for x, y in zip(a[:3], b[:3]):
+            if x.shape != y.shape or not np.array_equal(x.astype(np.float32), y.astype(np.float32)):
+                return False
+        return a[3] == b[3] and self.widths32() == o.widths32()
+
+    def widths32(self):
+        return tuple(np.float32(w) for w in self.widths)
 
 
 def size_of(p0, p1):
@@ -158,14 +181,19 @@ def geom_class(p0, p1):
         return "translate", float(np.abs(d - d[0]).max() / scale)
     c0, c1 = p0.mean(0), p1.mean(0)
     A, B = p0 - c0, p1 - c1
+    # similarity (rotation/reflection + uniform scale + translation): closed-form Umeyama fit,
+    # which, unlike reading the general fit's linear part, is well defined for collinear points
+    U, S, Vt = np.linalg.svd(A.T @ B)
+    va = float((A * A).sum())
+    if va > 0:
+        Rm = U @ Vt
+        sc = float(S.sum()) / va
+        rs = float(np.abs(sc * (A @ Rm) - B).max())
+        if rs <= tol:
+            return "similarity", rs / scale
     L, *_ = np.linalg.lstsq(A, B, rcond=None)
     res = float(np.abs(A @ L - B).max())
     if res <= tol:
-        L2 = L[:2, :2]
-        G = L2.T @ L2
-        s2 = max((G[0, 0] + G[1, 1]) / 2, 1e-300)
-        if abs(G[0, 1]) <= 1e-7 * s2 and abs(G[0, 0] - G[1, 1]) <= 1e-7 * s2:
-            return "similarity", res / scale
         return "affine", res / scale
     return "nonaffine", res / scale
 
@@ -193,7 +221,10 @@ class Recorder:
         self.n_live_waits = 0
         self.img_frames = 0
         self.mobject_kinds = defaultdict(int)  # Manim class of drawn VMobjects, draw-frames
-        self.gc_counter = 0
+        self.tex_compiles = 0
+        self.label_ids: dict[str, int] = {}
+        self.frame_labels = []  # per frame record: label ids of its new/class-4/class-5 draws
+        self.text_renders = 0
 
     # ---------------------------------------------------------------- hooks
     def on_begin(self, scene):
@@ -316,9 +347,12 @@ class Recorder:
         pts4 = pts5 = ptsnew = 0
         drawn_ids = []
         n_noise = 0
-        geom_same = True  # for the paint-only metric (mobject level)
-        comp_same = True  # component-level visibility unchanged
+        all_eq64 = True   # every drawn VMobject's points and paint bit-identical (float64)
+        all_eq32 = True   # ... identical once rounded to float32
+        geom32 = True     # every drawn VMobject seen before, points and stroke widths identical in float32
+        comp_same = True  # every drawn VMobject's per-paint visibility (fill/stroke/background) unchanged
         img = 0
+        geo_labels = set()
         new_snaps = {}
         for m in dl:
             if not self._is_vm(m):
@@ -336,26 +370,41 @@ class Recorder:
             if last is None:
                 cls = "new"
                 ptsnew += n
-                geom_same = False
+                all_eq64 = all_eq32 = geom32 = False
             elif last.pts.shape != s.pts.shape:
                 cls = "count"
                 pts5 += n
-                geom_same = False
-            elif np.array_equal(last.pts, s.pts):
-                cls = "unchanged" if last.paint_equal(s) else "style"
-                if last.widths != s.widths:
-                    geom_same = False
+                all_eq64 = all_eq32 = geom32 = False
+            else:
+                eq64 = np.array_equal(last.pts, s.pts)
+                eq32 = eq64 or np.array_equal(last.pts.astype(np.float32), s.pts.astype(np.float32))
+                peq64 = last.paint_equal(s)
+                peq32 = peq64 or last.paint_equal32(s)
+                if not (eq64 and peq64):
+                    all_eq64 = False
+                if not (eq32 and peq32):
+                    all_eq32 = False
+                if not eq32 or last.widths32() != s.widths32():
+                    geom32 = False
                 if last.vis != s.vis:
                     comp_same = False
-            else:
-                geom_same = False
-                kind, r = geom_class(last.pts, s.pts)
-                if kind != "noise" and kind not in ("translate",):
-                    b = int(np.floor(np.log10(max(r, 1e-18))))
-                    self.resid_hist[max(b, -18)] += 1
-                if kind == "noise":
-                    n_noise += 1
-                    cls = "unchanged" if last.paint_equal(s) else "style"
+                if eq64:
+                    kind = "same"
+                else:
+                    kind, r = geom_class(last.pts, s.pts)
+                    if kind not in ("noise", "translate"):
+                        b = int(np.floor(np.log10(max(r, 1e-18))))
+                        self.resid_hist[max(b, -18)] += 1
+                if kind in ("same", "noise"):
+                    if kind == "noise":
+                        n_noise += 1
+                    if peq64:
+                        cls = "unchanged"
+                    elif last.paint_equal(s, tol=PAINT_TOL):
+                        cls = "unchanged"
+                        n_noise += 1
+                    else:
+                        cls = "style"
                 elif kind == "nonaffine":
                     cls = "nonaffine"
                     pts4 += n
@@ -370,6 +419,8 @@ class Recorder:
                 rec = self.attr[(cls, lab, int(boundary))]
                 rec[0] += 1
                 rec[1] += n
+                if cls in ("new", "nonaffine", "count"):
+                    geo_labels.add(self.label_ids.setdefault(lab, len(self.label_ids)))
         cam = self._cam_state(scene)
         cam_changed = self.prev_cam is not None and cam != self.prev_cam
         prev_set = set(self.prev_drawn)
@@ -377,22 +428,26 @@ class Recorder:
         disappeared = len(prev_set - cur_set)
         order_same = drawn_ids == self.prev_drawn
         changed_draws = len(drawn_ids) - counts["unchanged"]
-        static = order_same and changed_draws == 0 and not cam_changed and n_noise == 0
+        static64 = order_same and all_eq64 and not cam_changed
+        static32 = order_same and all_eq32 and not cam_changed
         static_tol = order_same and changed_draws == 0 and not cam_changed
-        differs = not static
-        paint_only = differs and order_same and geom_same and not cam_changed
+        # the lead's metric: a frame that differs (float32) whose draw list, points and stroke
+        # widths are identical (float32), so only paint changed
+        paint_only = (not static32) and order_same and geom32 and not cam_changed
         paint_only_comp = paint_only and comp_same
         self.frames.append([
             1, len(drawn_ids), *[counts[c] for c in CLASSES], pts4, pts5, ptsnew, disappeared,
-            int(static), int(static_tol), int(paint_only), int(paint_only_comp), int(cam_changed),
-            int(boundary), self.play_idx, int(self.cur_is_wait), img, n_noise,
+            int(static64), int(static32), int(static_tol), int(paint_only), int(paint_only_comp),
+            int(cam_changed), int(boundary), self.play_idx, int(self.cur_is_wait), img, n_noise,
         ])
+        self.frame_labels.append(sorted(geo_labels))
         if rep > 1:
             # the remaining frames of a frozen wait: identical to this one
             self.frames.append([
                 rep - 1, len(drawn_ids), 0, len(drawn_ids), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                1, 1, 0, 0, 0, 0, self.play_idx, int(self.cur_is_wait), img, 0,
+                1, 1, 1, 0, 0, 0, 0, self.play_idx, int(self.cur_is_wait), img, 0,
             ])
+            self.frame_labels.append([])
         if img:
             self.img_frames += rep
         # keep snapshots of mobjects not in this frame's list (they may be re-added) while alive
@@ -405,8 +460,8 @@ class Recorder:
 
 
 FRAME_FIELDS = ["rep", "draws", *CLASSES, "pts_nonaffine", "pts_count", "pts_new", "disappeared",
-                "static", "static_tol", "paint_only", "paint_only_comp", "cam_changed", "boundary",
-                "play", "is_wait", "img", "noise"]
+                "static64", "static32", "static_tol", "paint_only", "paint_only_comp", "cam_changed",
+                "boundary", "play", "is_wait", "img", "noise"]
 
 
 def install(rec: Recorder):
@@ -463,6 +518,29 @@ def install(rec: Recorder):
 
     def add_sound(self, *a, **k):
         return None
+
+    import manim.utils.tex_file_writing as tfw
+    import manimpango
+
+    orig_compile = tfw.compile_tex
+
+    def compile_tex(*a, **k):
+        rec.tex_compiles += 1
+        return orig_compile(*a, **k)
+
+    tfw.compile_tex = compile_tex
+    for owner in (manimpango, getattr(manimpango, "MarkupUtils", None)):
+        if owner is not None and hasattr(owner, "text2svg"):
+            orig_t2s = owner.text2svg
+
+            def t2s(*a, _orig=orig_t2s, **k):
+                rec.text_renders += 1
+                return _orig(*a, **k)
+
+            try:
+                owner.text2svg = t2s
+            except (AttributeError, TypeError):
+                pass
 
     CairoRenderer.init_scene = init_scene
     CairoRenderer.render = render
@@ -527,9 +605,13 @@ def main():
     out["n_plays"] = rec.n_plays
     out["n_frozen_waits"] = rec.n_frozen_waits
     out["n_live_waits"] = rec.n_live_waits
+    out["tex_compiles"] = rec.tex_compiles
+    out["text_renders"] = rec.text_renders
     out["frame_fields"] = FRAME_FIELDS
     out["frames"] = rec.frames
     out["attr"] = [[c, l, b, v[0], v[1]] for (c, l, b), v in rec.attr.items()]
+    out["labels"] = sorted(rec.label_ids, key=rec.label_ids.get)
+    out["frame_labels"] = rec.frame_labels
     out["resid_hist"] = dict(rec.resid_hist)
     out["mobject_kinds"] = dict(rec.mobject_kinds)
     Path(a.out).write_text(json.dumps(out))

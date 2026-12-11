@@ -20,6 +20,9 @@ for s in "${want[@]}"; do
     w_math)
       python3 -c "import importlib.util,sys; p='cpp/ir/tests/py/bench_builder.py'; s=importlib.util.spec_from_file_location('bb',p); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.scene().write_wire('$OUT/w_math.wire')" &&
         "$BIN/cpp/ir/pld-ir" build "$OUT/w_math.wire" -o "$OUT/w_math.pldn" ;;
+    camera_grid)
+      python3 spikes/framevalues/scenes/camera_grid.py "$OUT" &&
+        "$BIN/cpp/ir/pld-ir" build "$OUT/camera_grid.wire" -o "$OUT/camera_grid.pldn" ;;
     glyph_tiling)
       PLD_GLYPH_WRITE="$OUT" "$BIN/cpp/eval/pld_eval_paths_test" --gtest_also_run_disabled_tests \
         --gtest_filter=GlyphTiling.DISABLED_WritePackages > "$OUT/glyph_tiling.log" 2>&1; echo "glyph_tiling: $?" ;;

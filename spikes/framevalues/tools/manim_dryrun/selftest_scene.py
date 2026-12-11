@@ -19,3 +19,5 @@ class SelfTest(Scene):
         self.play(t.animate.set_value(10), run_time=0.5)        # updater:always_redraw
         self.play(FadeOut(c), run_time=0.5)                     # style
         self.wait(0.5)                                          # live wait (updater present)
+        txt = Text("ab")
+        self.play(Write(txt), run_time=0.5)                     # Text cache path

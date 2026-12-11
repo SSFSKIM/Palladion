@@ -609,6 +609,70 @@ int edit(const Args& a) {
   return 0;
 }
 
+
+// ------------------------------------------------------------------------- sheet
+
+/// A contact sheet's cost from cold: read and verify the package, open, and `n` frames spread
+/// evenly over the scene, the prototype against production (each its own cold open), best of reps.
+int sheet(const Args& a) {
+  const Options o = options_of(a);
+  const int reps = std::stoi(a.get("--reps", "5"));
+  const int n = std::stoi(a.get("--count", "12"));
+  std::map<std::string, std::uint64_t> best_p, best_q;
+  auto keep = [](std::map<std::string, std::uint64_t>& best, const std::map<std::string, std::uint64_t>& one) {
+    for (auto& [k, v] : one) best[k] = best.count(k) ? std::min(best[k], v) : v;
+  };
+  std::int64_t duration = 0;
+  for (int r = 0; r < reps; ++r) {
+    {  // production: parse and verify, create, n snapshots and keys
+      std::map<std::string, std::uint64_t> one;
+      std::uint64_t t = now_ns();
+      auto L = load(a.pos.at(0));
+      one["read_verify"] = now_ns() - t;
+      t = now_ns();
+      ir::Diagnostics d;
+      auto ev = SceneEvaluator::create(*L->c, d);
+      one["create"] = now_ns() - t;
+      duration = ev->duration();
+      t = now_ns();
+      for (int k = 0; k < n; ++k) {
+        const std::int64_t f = duration * k / n;
+        auto b = ev->snapshot(f, o.steps, d);
+        if (b) (void)ir::frame_key(*b);
+      }
+      one["frames"] = now_ns() - t;
+      one["total"] = one["read_verify"] + one["create"] + one["frames"];
+      keep(best_p, one);
+    }
+    {  // prototype: parse and verify, open (create, variance, resident, slots), n frames
+      std::map<std::string, std::uint64_t> one;
+      std::uint64_t t = now_ns();
+      auto L = load(a.pos.at(0));
+      one["read_verify"] = now_ns() - t;
+      t = now_ns();
+      std::map<std::string, std::uint64_t> open;
+      auto P = fv::Program::open(*L->c, o, &open);
+      one["open"] = now_ns() - t;
+      for (auto& [k, v] : open) one["open." + k] = v;
+      t = now_ns();
+      Worker w(*P);
+      for (int k = 0; k < n; ++k) (void)w.frame(duration * k / n);
+      one["frames"] = now_ns() - t;
+      one["total"] = one["read_verify"] + one["open"] + one["frames"];
+      keep(best_q, one);
+    }
+  }
+  std::printf("{\"package\": \"%s\", \"steps\": %u, \"count\": %d, \"reps\": %d,\n \"production_ms\": {", a.pos[0].c_str(),
+              o.steps, n, reps);
+  bool first = true;
+  for (auto& [k, v] : best_p) std::printf("%s\"%s\": %.3f", (first ? (first = false, "") : ", "), k.c_str(), double(v) / 1e6);
+  std::printf("},\n \"prototype_ms\": {");
+  first = true;
+  for (auto& [k, v] : best_q) std::printf("%s\"%s\": %.3f", (first ? (first = false, "") : ", "), k.c_str(), double(v) / 1e6);
+  std::printf("}}\n");
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -621,6 +685,7 @@ int main(int argc, char** argv) {
   if (cmd == "verify") return verify(a);
   if (cmd == "cost") return cost(a);
   if (cmd == "edit") return edit(a);
+  if (cmd == "sheet") return sheet(a);
   std::fprintf(stderr, "unknown command %s\n", cmd.c_str());
   return 64;
 }

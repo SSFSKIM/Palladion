@@ -666,7 +666,9 @@ std::unique_ptr<Program> Program::open(const ir::Container& pkg, Options options
 // ------------------------------------------------------------------------- worker
 
 Worker::Worker(const Program& p) : p_(p) {
-  scenes_.assign(p.options().steps, p.resident);
+  // Scene 0 now; a later shutter step's scene at the first frame whose steps do not hold.
+  scenes_.resize(p.options().steps);
+  scenes_[0] = p.resident;
   last_.assign(p.options().steps, std::numeric_limits<std::int64_t>::min());
   geo_id_.assign(p.options().steps, p.static_geo_id);
   touched_.assign(p.options().steps, std::vector<std::uint64_t>(p.e().nodes.size(), 0));
@@ -700,6 +702,7 @@ FrameOut Worker::frame(std::int64_t f, Timing* timing) {
   std::uint64_t gen_eval_ns = 0;
   for (std::size_t k = 0; k < m; ++k) {
     EvaluatedScene& sc = scenes_[k];
+    if (sc.nodes.empty()) sc = p_.resident;
     const std::int64_t t = times[k];
     if (last_[k] == t) continue;
     const std::vector<std::uint32_t>& all = p_.variance().maybe;
@@ -781,7 +784,7 @@ FrameOut Worker::frame(std::int64_t f, Timing* timing) {
     // frame's step count changed); else the worker's last records for it, shared.
     auto dynamic_node = [&](std::uint32_t i) -> const NodeRecs* {
       std::shared_ptr<const NodeRecs>& last = recs_[k][i];
-      const bool remake = !last || !same_m || touched_[k][i] == serial || !inline_rule.empty();
+      const bool remake = !last || !same_m || touched_[k][i] == serial || (!inline_rule.empty() && inline_rule[i]);
       if (remake) {
         auto nr = std::make_shared<NodeRecs>();
         if (sc.nodes[i].visible)
