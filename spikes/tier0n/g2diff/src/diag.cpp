@@ -1,8 +1,9 @@
 // G2 against production, pixel by pixel (diag.h). Lines marked "copied" are G2's model.cpp at 5930ffa88,
 // verbatim, so that V0 is G2's function (and checked against the real model at every pixel).
-// ---- copied: model.cpp lines 4-151
+// ---- copied: model.cpp (5930ffa88) lines 4-151
 #include "diag.h"
 #include "model.h"
+#include "denorm.h"
 
 #include <algorithm>
 #include <bit>
@@ -39,6 +40,146 @@ uint64_t mix64(uint64_t x) {  // splitmix64's finaliser (the candidate reuse key
   return x ^ (x >> 31);
 }
 namespace judge = tier0n::judge;
+
+// ---- copied: model.cpp (spike/tier0-native-g2 at 7d397f488) lines 34-169, the flatten with G2's two denormal rules
+using g2::flush_denormal;
+using g2::tiny_to_zero;
+// ------------------------------------------------------------------ flattening (production's curve::flatten)
+// cpp/curve/src/flatten.cpp's flatten, flatten_curve and emit, unchanged but for the two denormal rules (denorm.h)
+// when `rules`: the path's points and the transform's entries flushed as read, and the canonical direction compared
+// with tiny coordinates as 0. Without the rules it is production's flatten bit for bit (the kernels' Walk follows it).
+namespace flat {
+constexpr size_t kMaxCurveSegments = size_t(1) << 22;
+constexpr int kMaxDepth = 160;
+curve::Point eval(const curve::Point* q, int npts, float t) {
+  float mt = 1 - t;
+  if (npts == 3) {
+    float a = mt * mt, b = 2 * mt * t, c = t * t;
+    return {a * q[0].x + b * q[1].x + c * q[2].x, a * q[0].y + b * q[1].y + c * q[2].y};
+  }
+  float a = mt * mt * mt, b = 3 * mt * mt * t, c = 3 * mt * t * t, d = t * t * t;
+  return {a * q[0].x + b * q[1].x + c * q[2].x + d * q[3].x, a * q[0].y + b * q[1].y + c * q[2].y + d * q[3].y};
+}
+bool less(curve::Point a, curve::Point b) { return a.x < b.x || (a.x == b.x && a.y < b.y); }
+curve::Point mid(curve::Point a, curve::Point b) { return {0.5f * a.x + 0.5f * b.x, 0.5f * a.y + 0.5f * b.y}; }
+bool outside(const curve::Point* q, int npts, const curve::Bounds& v) {
+  bool l = true, r = true, t = true, b = true;
+  for (int i = 0; i < npts; ++i) {
+    l &= q[i].x < v.x0;
+    r &= q[i].x > v.x1;
+    t &= q[i].y < v.y0;
+    b &= q[i].y > v.y1;
+  }
+  return l || r || t || b;
+}
+void emit(const curve::Point* q, int npts, float tol, const curve::Bounds* view, int depth, std::vector<curve::Point>& out) {
+  if (view && outside(q, npts, *view)) {
+    out.push_back(q[npts - 1]);
+    return;
+  }
+  double n = curve::curve_steps(q, npts, tol);
+  if (!(n == n)) throw std::range_error("curve: non-finite control points");
+  if (depth >= kMaxDepth) throw std::range_error("curve: subdivision deeper than 160 halvings");
+  if (n <= curve::kMaxCurveSteps) {
+    if (out.size() + size_t(n) > kMaxCurveSegments)
+      throw std::length_error("curve: more than 2^22 segments within the tolerance");
+    int k = int(n);
+    for (int i = 1; i < k; ++i) out.push_back(eval(q, npts, float(i) / float(k)));
+    out.push_back(q[npts - 1]);
+    return;
+  }
+  curve::Point a[4], b[4];
+  if (npts == 3) {
+    curve::Point m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), c = mid(m01, m12);
+    a[0] = q[0], a[1] = m01, a[2] = c;
+    b[0] = c, b[1] = m12, b[2] = q[2];
+  } else {
+    curve::Point m01 = mid(q[0], q[1]), m12 = mid(q[1], q[2]), m23 = mid(q[2], q[3]);
+    curve::Point m012 = mid(m01, m12), m123 = mid(m12, m23), c = mid(m012, m123);
+    a[0] = q[0], a[1] = m01, a[2] = m012, a[3] = c;
+    b[0] = c, b[1] = m123, b[2] = m23, b[3] = q[3];
+  }
+  emit(a, npts, tol, view, depth + 1, out);
+  emit(b, npts, tol, view, depth + 1, out);
+}
+void flatten_curve(const curve::Point* cp, int npts, float tolerance, const curve::Bounds* view, bool rules,
+                   std::vector<curve::Point>& out) {
+  bool rev = false;
+  for (int i = 0; i < npts; ++i) {
+    curve::Point f = cp[i], r = cp[npts - 1 - i];
+    if (rules) {  // rule 2
+      f = {tiny_to_zero(f.x), tiny_to_zero(f.y)};
+      r = {tiny_to_zero(r.x), tiny_to_zero(r.y)};
+    }
+    if (less(r, f)) {
+      rev = true;
+      break;
+    }
+    if (less(f, r)) break;
+  }
+  curve::Point q[4];
+  for (int i = 0; i < npts; ++i) q[i] = cp[rev ? npts - 1 - i : i];
+  out.clear();
+  out.push_back(q[0]);
+  emit(q, npts, tolerance, view, 0, out);
+  if (rev) std::reverse(out.begin(), out.end());
+}
+curve::Affine flushed(const curve::Affine& m, bool rules) {  // rule 1
+  if (!rules) return m;
+  curve::Affine o = m;
+  o.a = flush_denormal(m.a), o.b = flush_denormal(m.b), o.c = flush_denormal(m.c);
+  o.d = flush_denormal(m.d), o.e = flush_denormal(m.e), o.f = flush_denormal(m.f);
+  return o;
+}
+curve::Point flushed(curve::Point p, bool rules) { return rules ? curve::Point{flush_denormal(p.x), flush_denormal(p.y)} : p; }
+void flatten(const curve::Path& path, const curve::Affine& m0, float tolerance, std::vector<curve::Segment>& out,
+             const curve::Bounds* view, bool rules) {
+  const curve::Affine m = flushed(m0, rules);
+  const curve::Point* pts = path.points().data();
+  curve::Point start, cur;
+  bool open = false;
+  std::vector<curve::Point> buf;
+  auto line = [&](curve::Point p) {
+    if (!(p == cur)) out.push_back({cur.x, cur.y, p.x, p.y});
+    cur = p;
+  };
+  auto begin = [&](curve::Point p) {
+    start = cur = p;
+    open = false;
+  };
+  for (curve::Verb v : path.verbs()) {
+    switch (v) {
+      case curve::Verb::Move:
+        if (open) line(start);
+        begin(m.apply(flushed(*pts++, rules)));
+        break;
+      case curve::Verb::Line: {
+        curve::Point p = m.apply(flushed(*pts++, rules));
+        line(p);
+        open = true;
+        break;
+      }
+      case curve::Verb::Quad:
+      case curve::Verb::Cubic: {
+        int np = v == curve::Verb::Quad ? 3 : 4;
+        curve::Point cp[4];
+        cp[0] = cur;
+        for (int k = 1; k < np; ++k) cp[k] = m.apply(flushed(*pts++, rules));
+        flatten_curve(cp, np, tolerance, view, rules, buf);
+        for (size_t i = 1; i < buf.size(); ++i) line(buf[i]);
+        cur = cp[np - 1];
+        open = true;
+        break;
+      }
+      case curve::Verb::Close:
+        if (open) line(start);
+        begin(start);
+        break;
+    }
+  }
+  if (open) line(start);
+}
+}  // namespace flat
 
 int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
   int64_t q = a / b;
@@ -419,10 +560,11 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
     // transform and the snap (the kernels compute the same before flattening)
     {
       float lx0 = 1e30f, ly0 = 1e30f, lx1 = -1e30f, ly1 = -1e30f;
-      for (const auto& p : d.path->points()) {
+      for (const auto& p0 : d.path->points()) {
+        const curve::Point p = flat::flushed(p0, true);
         lx0 = std::min(lx0, p.x), lx1 = std::max(lx1, p.x), ly0 = std::min(ly0, p.y), ly1 = std::max(ly1, p.y);
       }
-      const curve::Affine& m = d.transform;
+      const curve::Affine m = flat::flushed(d.transform, true);
       float xs[4], ys[4];
       const curve::Point cs[4] = {{lx0, ly0}, {lx1, ly0}, {lx0, ly1}, {lx1, ly1}};
       for (int k = 0; k < 4; ++k) {
@@ -451,8 +593,7 @@ void Diag::render(const t0::DisplayList& dl, const Background& bg, const Inputs&
       return;
     }
     std::vector<curve::Segment> raw;
-    curve::Bounds bb;
-    curve::flatten(*d.path, d.transform, tolerance, raw, {&bb, &view, nullptr});
+    flat::flatten(*d.path, d.transform, tolerance, raw, &view, true);
     for (const auto& s : raw) clip(grid, s.x0, s.y0, s.x1, s.y1, 0, w.segs);
     const int bw = w.tx1 - w.tx0 + 1, bh = w.ty1 - w.ty0 + 1;
     w.count.assign(size_t(bw) * size_t(bh), 0);
