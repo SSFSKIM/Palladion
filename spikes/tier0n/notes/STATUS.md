@@ -13,6 +13,7 @@ margin over production, and what limits it? Findings report (when written):
 | C0+ | improved CPU strips (bit-identical to production) + upload variants | `spike/tier0-native-cpu`, `.claude/worktrees/spike-tier0n-cpu` | started |
 | G1 | GPU compute strips (production's function, bit-identical), resident regime, batches | `spike/tier0-native-g1`, `.claude/worktrees/spike-tier0n-g1` | started |
 | H1 | hardware raster into per-pixel coverage state (Vulkan interlock; Metal ROG) | `spike/tier0-native-h1`, `.claude/worktrees/spike-tier0n-h1` | started |
+| FXP | a snapped fixed-point canonical-edge rule (no binary64; same on every backend), on the CPU: property, FD15, cost | `spike/tier0-native-fxp`, `.claude/worktrees/spike-tier0n-fxp` | started |
 | PA | prior art (Vello sparse strips GPU, Li et al., Rive) | notes only | started |
 | FX | two-class abutting fixture (resident paths vs CPU polylines) | this branch, `common/src/abut_classes.cpp` | done: notes/lead.md |
 
