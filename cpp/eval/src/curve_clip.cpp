@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <vector>
 
 namespace palladion::eval {
 namespace {
@@ -176,6 +178,36 @@ bool span_in_box(const Affine& m, const std::array<double, 2>& half, const std::
   return !before(t_out, t_in);
 }
 
+/// A segment's part in the box, as clip_curve decides and writes it (curve_clip.h): its written
+/// ends, and whether each is a cut. Nothing where no part of it is drawn: an end or an image that
+/// is not finite, ends farther apart than a double holds, both ends beyond one edge, both far or
+/// either extreme, no crossing in the box, a written point float32 cannot hold, or a cut imaged
+/// beyond the grown box (counted in `grown_box_drops`).
+struct LineCut {
+  std::array<double, 2> p0, p1;
+  bool cut0 = false, cut1 = false;
+};
+std::optional<LineCut> cut_line(const Affine& m, const std::array<double, 2>& half, double x0, double y0, double x1,
+                                double y1, std::size_t* grown_box_drops) {
+  if (!finite(x0, y0) || !finite(x1, y1)) return std::nullopt;
+  if (!finite(m.x(x0, y0), m.y(x0, y0)) || !finite(m.x(x1, y1), m.y(x1, y1)) || !finite(x1 - x0, y1 - y0))
+    return std::nullopt;  // beyond binary64 through the matrix, or ends farther apart than a double holds
+  const int c0 = outcode(m.x(x0, y0), m.y(x0, y0), half), c1 = outcode(m.x(x1, y1), m.y(x1, y1), half);
+  if ((c0 & c1) || (far(m.x(x0, y0), m.y(x0, y0), half) && far(m.x(x1, y1), m.y(x1, y1), half)) ||
+      extreme(m.x(x0, y0), m.y(x0, y0), half) || extreme(m.x(x1, y1), m.y(x1, y1), half))
+    return std::nullopt;  // beyond one edge; both far (a cut held only to 2^-104 of its size); a parameter would lose bits
+  const std::array<double, 2> a{x0, y0}, b{x1, y1};
+  Param t_in, t_out;
+  if ((c0 | c1) && !span_in_box(m, half, a, b, c0, c1, t_in, t_out)) return std::nullopt;
+  LineCut out{c0 ? at(a, b, t_in) : a, c1 ? at(a, b, t_out) : b, c0 != 0, c1 != 0};
+  if (!f32(out.p0[0], out.p0[1]) || !f32(out.p1[0], out.p1[1])) return std::nullopt;  // the snapshot would leave it out
+  if ((c0 && !within_grown(m, out.p0, half)) || (c1 && !within_grown(m, out.p1, half))) {
+    if (grown_box_drops) ++*grown_box_drops;  // a cut the arithmetic put beyond the grown box
+    return std::nullopt;
+  }
+  return out;
+}
+
 }  // namespace
 
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size) {
@@ -228,49 +260,14 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       if (alone && inside(m.x(x1, y1), m.y(x1, y1), half) && f32(x1, y1)) put(S::PathVerb::MoveTo, x1, y1);
       continue;
     }
-    const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
-    if (!finite(x0, y0) || !finite(x1, y1)) {
-      // As the snapshot narrows it: no segment touches a point that is not finite, and
-      // the run starts again at the next one.
+    // Each segment decided alone (cut_line): a segment not drawn ends the run, and the next
+    // starts after it.
+    const auto c = cut_line(m, half, pts[2 * i - 2], pts[2 * i - 1], x1, y1, grown_box_drops);
+    if (!c) {
       pen = false;
       continue;
     }
-    if (!finite(m.x(x0, y0), m.y(x0, y0)) || !finite(m.x(x1, y1), m.y(x1, y1)) || !finite(x1 - x0, y1 - y0)) {
-      // Beyond binary64 through the matrix, or ends farther apart than a double holds:
-      // no point of it can be placed, so it is dropped as an end that is not finite is.
-      pen = false;
-      continue;
-    }
-    const int c0 = outcode(m.x(x0, y0), m.y(x0, y0), half), c1 = outcode(m.x(x1, y1), m.y(x1, y1), half);
-    if ((c0 & c1) || (far(m.x(x0, y0), m.y(x0, y0), half) && far(m.x(x1, y1), m.y(x1, y1), half)) ||
-        extreme(m.x(x0, y0), m.y(x0, y0), half) || extreme(m.x(x1, y1), m.y(x1, y1), half)) {
-      // Both beyond one edge: nothing of it is in the box. Both ends far: a cut solved
-      // from an end that far is held only to 2^-104 of its size, which can exceed the
-      // bound, so it is not placed. An end extreme: a cut's parameter would lose bits.
-      pen = false;
-      continue;
-    }
-    const std::array<double, 2> a{x0, y0}, b{x1, y1};
-    Param t_in, t_out;
-    if ((c0 | c1) && !span_in_box(m, half, a, b, c0, c1, t_in, t_out)) {
-      pen = false;
-      continue;
-    }
-    const std::array<double, 2> p0 = c0 ? at(a, b, t_in) : a, p1 = c1 ? at(a, b, t_out) : b;
-    if (!f32(p0[0], p0[1]) || !f32(p1[0], p1[1])) {
-      // A point float32 cannot hold (a node whose local coordinates are enormous under a
-      // tiny scale): the snapshot would leave the segment out, so it is not written.
-      pen = false;
-      continue;
-    }
-    if ((c0 && !within_grown(m, p0, half)) || (c1 && !within_grown(m, p1, half))) {
-      // A cut whose image the arithmetic put beyond the grown box (where an image's terms
-      // cancel, the decision on rounded images or the combination's error relative to the
-      // local ends, through the matrix): not written, and the run ends here.
-      if (grown_box_drops) ++*grown_box_drops;
-      pen = false;
-      continue;
-    }
+    const auto& [p0, p1, c0, c1] = *c;
     if (!pen || c0) put(S::PathVerb::MoveTo, p0[0], p0[1]);
     put(S::PathVerb::LineTo, p1[0], p1[1]);
     pen = !c1;
@@ -278,8 +275,343 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   return out;
 }
 
-EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4&, const std::array<double, 2>&, ViewCut, ViewCutStats*) {
-  return path;  // K5.d: not written yet (the failing tests come first)
+namespace {
+
+using Pt = std::array<double, 2>;
+
+/// One segment of a subpath: its verb (LineTo, QuadTo, CubicTo) and its points, the start first.
+struct Seg {
+  S::PathVerb verb = S::PathVerb::LineTo;
+  std::array<Pt, 4> p{};
+  std::size_t n = 2;  // points held, the start included
+  bool closing = false;  // the line a Close draws back to the subpath's start
+};
+struct Subpath {
+  Pt start{};
+  std::vector<Seg> segs;
+  bool closed = false;
+};
+
+std::vector<Subpath> subpaths(const EvaluatedPath& path) {
+  std::vector<Subpath> out;
+  std::size_t at = 0;
+  std::optional<Pt> pen;
+  for (std::uint8_t v : path.verbs) {
+    const auto verb = S::PathVerb(v);
+    const std::size_t count = verb == S::PathVerb::Close     ? 0
+                              : verb == S::PathVerb::QuadTo  ? 2
+                              : verb == S::PathVerb::CubicTo ? 3
+                                                             : 1;
+    if (2 * (at + count) > path.points.size()) break;  // a malformed tail draws nothing
+    auto point = [&](std::size_t k) { return Pt{path.points[2 * (at + k)], path.points[2 * (at + k) + 1]}; };
+    if (verb == S::PathVerb::MoveTo) {
+      out.push_back({point(0), {}, false});
+      pen = point(0);
+    } else if (verb == S::PathVerb::Close) {
+      if (!out.empty() && !out.back().closed) {
+        out.back().closed = true;
+        pen = out.back().start;
+      }
+    } else if (pen) {
+      if (out.empty() || out.back().closed) out.push_back({*pen, {}, false});  // drawing on after a Close
+      Seg sg;
+      sg.verb = verb;
+      sg.n = count + 1;
+      sg.p[0] = *pen;
+      for (std::size_t k = 0; k < count; ++k) sg.p[k + 1] = point(k);
+      out.back().segs.push_back(sg);
+      pen = sg.p[count];
+    }
+    at += count;
+  }
+  for (Subpath& sp : out)  // a closed subpath's closing line, where its last point is not its start
+    if (sp.closed && !sp.segs.empty() && sp.segs.back().p[sp.segs.back().n - 1] != sp.start) {
+      Seg sg;
+      sg.p[0] = sp.segs.back().p[sp.segs.back().n - 1];
+      sg.p[1] = sp.start;
+      sg.closing = true;
+      sp.segs.push_back(sg);
+    }
+  return out;
+}
+
+/// The midpoint, without overflow.
+Pt mid(const Pt& a, const Pt& b) { return {a[0] / 2 + b[0] / 2, a[1] / 2 + b[1] / 2}; }
+
+/// De Casteljau at 1/2.
+std::pair<Seg, Seg> halve(const Seg& s) {
+  Seg l = s, r = s;
+  l.closing = r.closing = false;
+  if (s.n == 3) {
+    const Pt a = mid(s.p[0], s.p[1]), b = mid(s.p[1], s.p[2]), c = mid(a, b);
+    l.p = {s.p[0], a, c, {}};
+    r.p = {c, b, s.p[2], {}};
+  } else {
+    const Pt a = mid(s.p[0], s.p[1]), b = mid(s.p[1], s.p[2]), c = mid(s.p[2], s.p[3]);
+    const Pt d = mid(a, b), e = mid(b, c), f = mid(d, e);
+    l.p = {s.p[0], a, d, f};
+    r.p = {f, e, c, s.p[3]};
+  }
+  return {l, r};
+}
+
+enum class Kept { Beyond, Inside, Small, Split, NotFinite };
+
+/// Where a curve piece lies, by its control points' images: wholly beyond one edge, wholly in
+/// the box, spanning no more than a quarter of the half extents on each axis, or none of these.
+/// An image that is not finite is decided first, so a NaN steers nothing.
+Kept place(const Affine& m, const std::array<double, 2>& half, const Seg& s) {
+  int all = ~0, any = 0;
+  double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+  for (std::size_t k = 0; k < s.n; ++k) {
+    const double x = m.x(s.p[k][0], s.p[k][1]), y = m.y(s.p[k][0], s.p[k][1]);
+    if (!finite(s.p[k][0], s.p[k][1]) || !finite(x, y)) return Kept::NotFinite;
+    const int c = outcode(x, y, half);
+    all &= c;
+    any |= c;
+    if (k == 0) x0 = x1 = x, y0 = y1 = y;
+    x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+  }
+  if (all) return Kept::Beyond;
+  if (!any) return Kept::Inside;
+  if (x1 - x0 <= half[0] / 4 && y1 - y0 <= half[1] / 4) return Kept::Small;
+  return Kept::Split;
+}
+
+/// A curve segment's pieces in order, each with how it lies; a piece at the depth or the budget
+/// comes back as Split, which the caller writes as its chord.
+template <class F>
+void pieces(const Affine& m, const std::array<double, 2>& half, const Seg& s, ViewCutStats* stats, F&& visit) {
+  std::vector<std::pair<Seg, int>> stack{{s, 0}};
+  std::size_t visited = 0;
+  while (!stack.empty()) {
+    auto [sg, depth] = stack.back();
+    stack.pop_back();
+    ++visited;
+    Kept k = place(m, half, sg);
+    if (k == Kept::Split && depth < kViewCutDepth && visited + stack.size() + 2 <= kViewCutPieces) {
+      auto [l, r] = halve(sg);
+      stack.push_back({r, depth + 1});
+      stack.push_back({l, depth + 1});
+      continue;
+    }
+    visit(sg, k);
+  }
+  if (stats) {
+    stats->pieces += visited;
+    stats->most = std::max(stats->most, visited);
+  }
+}
+
+struct Out {
+  EvaluatedPath& path;
+  void move(const Pt& p) { put(S::PathVerb::MoveTo, {p}); }
+  void put(S::PathVerb v, std::initializer_list<Pt> pts) {
+    path.verbs.push_back(std::uint8_t(v));
+    for (const Pt& p : pts) path.points.insert(path.points.end(), {p[0], p[1]});
+  }
+  void seg(const Seg& s) {
+    if (s.n == 2) put(S::PathVerb::LineTo, {s.p[1]});
+    if (s.n == 3) put(S::PathVerb::QuadTo, {s.p[1], s.p[2]});
+    if (s.n == 4) put(S::PathVerb::CubicTo, {s.p[1], s.p[2], s.p[3]});
+  }
+};
+
+/// A stroke's subpath: runs of the segments' parts in the box, welded across a closed subpath's start.
+void stroke(const Affine& m, const std::array<double, 2>& half, const Subpath& sp, Out& out, ViewCutStats* stats) {
+  if (sp.segs.empty()) {  // a lone point: kept where it lies in the box
+    if (finite(sp.start[0], sp.start[1]) && inside(m.x(sp.start[0], sp.start[1]), m.y(sp.start[0], sp.start[1]), half))
+      out.move(sp.start);
+    return;
+  }
+  struct Run {
+    Pt start;
+    std::vector<Seg> segs;
+  };
+  std::vector<Run> runs;
+  bool open = false;          // the last run takes the next part that starts where it ends
+  bool broken = false;        // something of the subpath was cut or left out
+  bool first_at_start = false;  // the first run starts at the subpath's start
+  auto extend = [&](const Seg& s, bool cut_start) {
+    if (!open || cut_start) {
+      if (open) broken = true;
+      if (runs.empty() && !cut_start && s.p[0] == sp.start) first_at_start = true;
+      runs.push_back({s.p[0], {}});
+    }
+    runs.back().segs.push_back(s);
+    open = true;
+  };
+  auto line = [&](const Pt& a, const Pt& b, bool closing) {
+    const auto c = cut_line(m, half, a[0], a[1], b[0], b[1], nullptr);
+    if (!c) {
+      broken = true;
+      open = false;
+      return;
+    }
+    Seg s;
+    s.p[0] = c->p0;
+    s.p[1] = c->p1;
+    s.closing = closing && !c->cut0 && !c->cut1;
+    if (c->cut0 || c->cut1) broken = true;
+    extend(s, c->cut0);
+    if (c->cut1) open = false;
+  };
+  for (const Seg& sg : sp.segs) {
+    if (sg.n == 2) {
+      line(sg.p[0], sg.p[1], sg.closing);
+      continue;
+    }
+    pieces(m, half, sg, stats, [&](const Seg& pc, Kept k) {
+      switch (k) {
+        case Kept::Inside:
+        case Kept::Small: extend(pc, false); break;
+        case Kept::Split: line(pc.p[0], pc.p[pc.n - 1], false); break;  // at the depth or the budget: its chord
+        case Kept::Beyond:
+        case Kept::NotFinite:
+          broken = true;
+          open = false;
+          break;
+      }
+    });
+  }
+  if (sp.closed && !broken && runs.size() == 1) {  // nothing cut: the subpath as it was, its Close kept
+    out.move(sp.start);
+    for (const Seg& s : runs.front().segs)
+      if (!s.closing) out.seg(s);
+    out.put(S::PathVerb::Close, {});
+    return;
+  }
+  // A closed subpath's last run, open at its end (the closing line's end, the start), takes the
+  // first run, which starts there: the start keeps its join.
+  if (sp.closed && open && first_at_start && runs.size() > 1) {
+    Run& last = runs.back();
+    last.segs.insert(last.segs.end(), runs.front().segs.begin(), runs.front().segs.end());
+    runs.erase(runs.begin());
+  }
+  for (const Run& r : runs) {
+    out.move(r.start);
+    for (const Seg& s : r.segs) out.seg(s);
+  }
+}
+
+/// A fill's subpath: closed, its curves split (a piece beyond an edge or small across one becomes
+/// its chord), then Sutherland-Hodgman against the box's four half-planes.
+void fill(const Affine& m, const std::array<double, 2>& half, const Subpath& sp, Out& out, ViewCutStats* stats) {
+  {  // wholly in the box: the subpath as it was, closed
+    bool all_in = finite(sp.start[0], sp.start[1]) && inside(m.x(sp.start[0], sp.start[1]), m.y(sp.start[0], sp.start[1]), half);
+    for (const Seg& sg : sp.segs)
+      for (std::size_t k = 1; all_in && k < sg.n; ++k)
+        all_in = finite(sg.p[k][0], sg.p[k][1]) && inside(m.x(sg.p[k][0], sg.p[k][1]), m.y(sg.p[k][0], sg.p[k][1]), half);
+    if (all_in) {
+      if (sp.segs.empty()) return;
+      out.move(sp.start);
+      for (const Seg& sg : sp.segs)
+        if (!sg.closing) out.seg(sg);
+      out.put(S::PathVerb::Close, {});
+      return;
+    }
+  }
+  // The ring: edges in order, each ending at its last point; the start is the last edge's end.
+  std::vector<Seg> ring;
+  bool ok = finite(sp.start[0], sp.start[1]) && finite(m.x(sp.start[0], sp.start[1]), m.y(sp.start[0], sp.start[1]));
+  auto chord = [&](const Seg& s) {
+    Seg c;
+    c.p[0] = s.p[0];
+    c.p[1] = s.p[s.n - 1];
+    return c;
+  };
+  for (const Seg& sg : sp.segs) {
+    for (std::size_t k = 0; k < sg.n; ++k)
+      ok = ok && finite(sg.p[k][0], sg.p[k][1]) && finite(m.x(sg.p[k][0], sg.p[k][1]), m.y(sg.p[k][0], sg.p[k][1]));
+    if (!ok) break;
+    if (sg.n == 2) {
+      ring.push_back(sg);
+      continue;
+    }
+    pieces(m, half, sg, stats, [&](const Seg& pc, Kept k) {
+      if (k == Kept::NotFinite) ok = false;
+      ring.push_back(k == Kept::Inside ? pc : chord(pc));
+    });
+  }
+  if (!ok || ring.empty()) return;  // a subpath with a point or image that is not finite is left out whole
+  {
+    const Pt last = ring.back().p[ring.back().n - 1];
+    if (last != sp.start) {  // the implied closing edge
+      Seg c;
+      c.p[0] = last;
+      c.p[1] = sp.start;
+      ring.push_back(c);
+    }
+  }
+  for (int side = 0; side < 4 && !ring.empty(); ++side) {
+    const int axis = side / 2;
+    const double lim = side % 2 ? half[std::size_t(axis)] : -half[std::size_t(axis)];
+    auto img = [&](const Pt& p) { return axis == 0 ? m.x(p[0], p[1]) : m.y(p[0], p[1]); };
+    auto in = [&](const Pt& p) { return side % 2 ? img(p) <= lim : img(p) >= lim; };
+    // The edge's crossing, as clip_curve places a cut (span_in_box, at): solved once in
+    // double-double from the end nearer the edge. Both ends far, or either extreme, and the
+    // crossing is not held to the bound: the subpath is left out (curve_clip.h).
+    auto cross = [&](const Pt& a, const Pt& b) {
+      if ((far(m.x(a[0], a[1]), m.y(a[0], a[1]), half) && far(m.x(b[0], b[1]), m.y(b[0], b[1]), half)) ||
+          extreme(m.x(a[0], a[1]), m.y(a[0], a[1]), half) || extreme(m.x(b[0], b[1]), m.y(b[0], b[1]), half)) {
+        ok = false;
+        return a;
+      }
+      const DD ia = image(m, axis, a[0], a[1]), ib = image(m, axis, b[0], b[1]), d = sub(ib, ia);
+      if (d.hi == 0) return a;
+      const DD na = sub({lim, 0}, ia), nb = sub({lim, 0}, ib);
+      return at(a, b, std::abs(na.hi) <= std::abs(nb.hi) ? Param{false, div(na, d)} : Param{true, div(nb, {-d.hi, -d.lo})});
+    };
+    std::vector<Seg> next;
+    Pt prev = ring.back().p[ring.back().n - 1];
+    auto to = [&](const Pt& from, const Pt& p) {
+      Seg s;
+      s.p[0] = from;
+      s.p[1] = p;
+      next.push_back(s);
+    };
+    for (const Seg& e : ring) {
+      const Pt cur = e.p[e.n - 1];
+      const bool a = in(prev), b = in(cur);
+      if (e.n > 2) {  // a curve kept wholly in the box: in every half-plane
+        next.push_back(e);
+      } else if (a && b) {
+        to(prev, cur);
+      } else if (a) {
+        to(prev, cross(prev, cur));
+      } else if (b) {
+        const Pt c = cross(prev, cur);
+        to(next.empty() ? c : next.back().p[next.back().n - 1], c);
+        to(c, cur);
+      }
+      prev = cur;
+    }
+    ring = std::move(next);
+  }
+  if (!ok || ring.empty()) return;
+  for (const Seg& e : ring)  // a point the arithmetic put beyond the grown box: the subpath is left out
+    for (std::size_t k = 1; k < e.n; ++k)
+      if (!within_grown(m, e.p[k], half)) return;
+  out.move(ring.back().p[ring.back().n - 1]);
+  for (const Seg& e : ring) out.seg(e);
+  out.put(S::PathVerb::Close, {});
+}
+
+}  // namespace
+
+EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
+                       ViewCutStats* stats) {
+  EvaluatedPath result;
+  if (!path.complete) return result;  // never made drawable here
+  const Affine m(world);
+  Out out{result};
+  for (const Subpath& sp : subpaths(path)) {
+    if (what == ViewCut::Stroke)
+      stroke(m, half, sp, out, stats);
+    else
+      fill(m, half, sp, out, stats);
+  }
+  return result;
 }
 
 }  // namespace palladion::eval

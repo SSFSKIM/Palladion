@@ -523,6 +523,9 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+/// The reach of node i's stroke as the snapshot writes it, frame units: its width as float32,
+/// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
+double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
@@ -540,8 +543,8 @@ std::uint64_t clip_entries();
 /// empty or a term is NaN (the comparison then keeps the plain form).
 inline constexpr double kRebaseM0 = 0x1p10;
 double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b);
-/// For tests: the form the writer takes (Switch, the default, decides by the magnitude;
-/// Plain and Rebased force one for every draw the switch reaches), and the number of draws
+/// For tests: the form the writer takes on the calling thread (Switch, the default, decides by
+/// the magnitude; Plain and Rebased force one for every draw the switch reaches), and the number of draws
 /// written re-based and of re-based draws left out as off the view (the cull), in any
 /// evaluator of the process.
 enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };

@@ -2364,9 +2364,9 @@ TEST(ViewCut, AnOpenArcsFillClosesAlongItsChordAndItsStrokeDoesNot) {
 }
 
 TEST(ViewCut, ACurveCrossingTheBoxIsSplitThereAndKeptAsCurves) {
-  EvaluatedPath circle = vc_arc(20, {0, 0});  // three quarters, then the fourth
+  EvaluatedPath circle = vc_arc(12, {0, 0});  // three quarters, then the fourth: it crosses y = +-9
   {
-    const double k = 4.0 / 3 * std::tan(std::numbers::pi / 8), r = 20, a = 5 * std::numbers::pi / 4, b = 7 * std::numbers::pi / 4;
+    const double k = 4.0 / 3 * std::tan(std::numbers::pi / 8), r = 12, a = 5 * std::numbers::pi / 4, b = 7 * std::numbers::pi / 4;
     circle.verbs.push_back(std::uint8_t(V::CubicTo));
     circle.points.insert(circle.points.end(), {r * std::cos(a) - k * r * std::sin(a), r * std::sin(a) + k * r * std::cos(a),
                                                r * std::cos(b) + k * r * std::sin(b), r * std::sin(b) - k * r * std::cos(b),
@@ -2417,13 +2417,15 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
     if (kind == 3) w[4] = w[0] * 2, w[5] = w[1] * 2;  // rows dependent: singular
     if (kind == 4) w[1] = 0, w[5] = 0;                 // a scale of 0 on y
     if (kind == 5) w[0] = 0x1p100 * u(rng), w[5] = 0x1p-100 * u(rng);
-    w[12] = std::pow(10.0, double(rng() % 13)) * u(rng);
-    w[13] = std::pow(10.0, double(rng() % 13)) * u(rng);
-    const double hs = std::pow(2.0, double(int(rng() % 120) - 20));
+    // The ordinary range (curve_clip.h's): half extents 1 to 1e4, the origin's image within 1e3 of
+    // them, a zoom of 2^-20..2^20; anything else is any doubles.
+    const bool ordinary = kind <= 2 && rng() % 2 == 0;
+    const double hs = ordinary ? std::pow(2.0, double(rng() % 14)) : std::pow(2.0, double(int(rng() % 120) - 20));
     const std::array<double, 2> half{hs * (1 + std::abs(u(rng))), hs * (1 + std::abs(u(rng)))};
+    w[12] = (ordinary ? 1e3 * hs : std::pow(10.0, double(rng() % 13))) * u(rng);
+    w[13] = (ordinary ? 1e3 * hs : std::pow(10.0, double(rng() % 13))) * u(rng);
     // The path, in local units near the box's preimage or far off, with a point that is not
     // finite now and then.
-    const bool ordinary = kind <= 2 && rng() % 2 == 0;
     const double reach = ordinary ? hs / zoom * 4 : std::pow(10.0, double(int(rng() % 600) - 300));
     std::array<double, 2> centre{0, 0};
     if (!ordinary) centre = {reach * u(rng), reach * u(rng)};
@@ -2457,22 +2459,23 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
       ViewCutStats st;
       const EvaluatedPath out = view_cut(p, w, half, what, &st);
       bool ok = st.most <= kViewCutPieces;
+      std::string why = ok ? "" : "work";
       std::size_t need = 0;
       for (std::uint8_t v : out.verbs) need += vc_count(v);
-      ok = ok && need * 2 == out.points.size();
+      if (ok && need * 2 != out.points.size()) ok = false, why = "malformed";
       for (std::size_t k = 0; ok && k + 1 < out.points.size(); k += 2) {
         const double x = out.points[k], y = out.points[k + 1];
-        if (!std::isfinite(x) || !std::isfinite(y)) ok = false;
+        if (!std::isfinite(x) || !std::isfinite(y)) ok = false, why = "not finite";
         const auto q = vc_image(w, x, y);
         const double ex = 0x1p-40 * (std::abs(w[0] * x) + std::abs(w[4] * y) + std::abs(w[12]));
         const double ey = 0x1p-40 * (std::abs(w[1] * x) + std::abs(w[5] * y) + std::abs(w[13]));
-        if (!(std::abs(q[0]) <= 1.25 * half[0] * (1 + 0x1p-10) + ex && std::abs(q[1]) <= 1.25 * half[1] * (1 + 0x1p-10) + ey))
-          ok = false;
+        if (ok && !(std::abs(q[0]) <= 1.25 * half[0] * (1 + 0x1p-10) + ex && std::abs(q[1]) <= 1.25 * half[1] * (1 + 0x1p-10) + ey))
+          ok = false, why = "outside: (" + std::to_string(q[0] / half[0]) + ", " + std::to_string(q[1] / half[1]) + ") half extents";
       }
       if (what == ViewCut::Fill && ok) {  // every subpath closed
         for (std::size_t k = 0; k < out.verbs.size(); ++k)
-          if (out.verbs[k] == std::uint8_t(V::MoveTo) && k > 0 && out.verbs[k - 1] != std::uint8_t(V::Close)) ok = false;
-        if (!out.verbs.empty() && out.verbs.back() != std::uint8_t(V::Close)) ok = false;
+          if (out.verbs[k] == std::uint8_t(V::MoveTo) && k > 0 && out.verbs[k - 1] != std::uint8_t(V::Close)) ok = false, why = "open";
+        if (!out.verbs.empty() && out.verbs.back() != std::uint8_t(V::Close)) ok = false, why = "open";
       }
       if (ok && ordinary && lines_only && finite_in && what == ViewCut::Fill) {
         const auto in = vc_polygons(p, w), cut = vc_polygons(out, w);
@@ -2484,7 +2487,7 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
               near_edge = near_edge || vc_distance({x, y}, poly[e], poly[(e + 1) % poly.size()]) < 1e-6 * hs;
           if (near_edge) continue;
           ++winding_checked;
-          if (vc_winding(in, x, y) != vc_winding(cut, x, y)) ok = false;
+          if (vc_winding(in, x, y) != vc_winding(cut, x, y)) ok = false, why = "winding";
         }
       }
       if (ok && ordinary && lines_only && finite_in && what == ViewCut::Stroke) {
@@ -2496,13 +2499,31 @@ TEST(ViewCut, TheSweepHoldsEveryProperty) {
             ++kept_checked;
             double best = 1e300;
             for (const auto& g : got) best = std::min(best, vc_distance(q, g[0], g[1]));
-            if (!(best <= 1e-6 * hs)) ok = false;
+            if (!(best <= 1e-6 * hs)) ok = false, why = "dropped in the box by " + std::to_string(best / hs);
           }
+      }
+      if (const char* dbg = std::getenv("VC_CASE"); dbg && std::atoi(dbg) == c) {
+        std::printf("world %.17g %.17g %.17g %.17g %.17g %.17g half %.17g %.17g\n", w[0], w[1], w[4], w[5], w[12], w[13],
+                    half[0], half[1]);
+        auto dump = [&](const char* tag, const EvaluatedPath& q) {
+          std::printf("%s:", tag);
+          std::size_t at = 0;
+          for (std::uint8_t v : q.verbs) {
+            std::printf(" %d", int(v));
+            for (std::size_t k = 0; k < vc_count(v); ++k, ++at) {
+              const auto im = vc_image(w, q.points[2 * at], q.points[2 * at + 1]);
+              std::printf(" (%.6g %.6g)", im[0] / half[0], im[1] / half[1]);
+            }
+          }
+          std::printf("\n");
+        };
+        dump("in", p);
+        dump(what == ViewCut::Fill ? "fill" : "stroke", out);
       }
       if (!ok) {
         ++failures;
         ADD_FAILURE() << "case " << c << " (" << (what == ViewCut::Fill ? "fill" : "stroke") << "), kind " << kind
-                      << ", half " << half[0] << " x " << half[1] << ", pieces " << st.most;
+                      << ", half " << half[0] << " x " << half[1] << ", pieces " << st.most << ": " << why;
       }
     }
   }
