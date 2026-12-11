@@ -122,13 +122,23 @@ public:
     void charge(uint64_t bytes) {
         for (BudgetImpl* b = this; b; b = b->parent_) b->used_ += bytes;
     }
+    // Memory came back: every waiter under the same root is called, not only those on this budget's chain, since a
+    // waiter on a sibling may wait for device memory (a device refusal) that this frees. A waiter retries; a call that
+    // finds no room for it is a spurious wake, and it waits again.
     void credit(uint64_t bytes, Deferred& d) {
         if (!bytes) return;
-        for (BudgetImpl* b = this; b; b = b->parent_) {
-            b->used_ -= std::min(bytes, b->used_);
-            for (auto& f : b->room_) d.push_back(std::move(f));
-            b->room_.clear();
-        }
+        for (BudgetImpl* b = this; b; b = b->parent_) b->used_ -= std::min(bytes, b->used_);
+        root()->wakeAll(d);
+    }
+    BudgetImpl* root() {
+        BudgetImpl* b = this;
+        while (b->parent_) b = b->parent_;
+        return b;
+    }
+    void wakeAll(Deferred& d) {
+        for (auto& f : room_) d.push_back(std::move(f));
+        room_.clear();
+        for (auto& c : children_) c->wakeAll(d);
     }
     // Whether this budget lies on `o`'s chain to the root or `o` on this one's.
     bool related(const BudgetImpl* o) const {
@@ -1469,10 +1479,10 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             // Freed here, and only here: the frame never became one, and its destructor finds no arena.
             for (Arena& x : f->arenas) freeAlloc(x.alloc);
             f->arenas.clear();
-            // A wait when memory under this budget may come back (whenRoom is called as it does); never when the
-            // budget holds none, since nothing of the layer's could then wake the waiter.
+            // A wait when memory under this budget's root may come back (whenRoom is called as it does, on any budget
+            // under the root); never when the root holds none, since nothing of the layer's could then wake the waiter.
             out.what = std::string("the device refused ") + std::to_string(parts[k]) + " bytes of " + memKindName(kinds[k]);
-            out.never = b->used() == 0;
+            out.never = b->root()->usedLocked() == 0;
             return out;
         }
         a.free[0] = parts[k];

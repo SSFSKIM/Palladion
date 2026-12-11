@@ -193,7 +193,9 @@ public:
     virtual uint64_t used() const = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
-    // `fn` is called once, on the completion thread, when memory has come back to this budget.
+    // `fn` is called once, on the completion thread, when memory has come back to this budget or to any budget under
+    // the same root (a sibling's release may free the device memory a refusal waited for); the caller retries, and
+    // waits again if there is still no room.
     virtual void whenRoom(std::function<void()> fn) = 0;
 };
 
@@ -354,7 +356,7 @@ public:
 struct Admission {
     // Null: wait (Budget::whenRoom), or never (`never`, with `what`). A wait with a non-empty `what` is the device
     // refusing memory the budget had room for: `what` names the refusal, and whenRoom calls back when memory under the
-    // budget comes back. When the budget holds none, nothing could, and the answer is never with that `what`.
+    // budget's root comes back. When the root holds none, nothing could, and the answer is never with that `what`.
     std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;

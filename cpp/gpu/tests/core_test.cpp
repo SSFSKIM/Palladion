@@ -856,6 +856,31 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     EXPECT_TRUE(f.d().admit(f.d().frameBudget(), r).frame);
 }
 
+// Two jobs' budgets under the frame budget: a device refusal on the empty one is a wait while the other holds a frame,
+// and that frame's release wakes it.
+TEST(Budget, ADeviceRefusalOnAnEmptyChildWaitsForASiblingsMemory) {
+    Fixture f;
+    Budget* a = f.d().frameBudget().child("a", 32 * KiB);
+    Budget* b = f.d().frameBudget().child("b", 32 * KiB);
+    Reservation r;
+    r.scratch = 4 * KiB;
+    Admission held = f.d().admit(*b, r);
+    ASSERT_TRUE(held.frame) << held.what;
+    f.t->refuseAllocationsAfter(0);
+    Admission x = f.d().admit(*a, r);
+    EXPECT_FALSE(x.frame);
+    EXPECT_FALSE(x.never) << "the sibling's frame will finish and free device memory";
+    EXPECT_NE(x.what.find("the device refused"), std::string::npos) << x.what;
+    bool room = false;
+    a->whenRoom([&] { room = true; });
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    held.frame->release();
+    held.frame.reset();
+    f.d().finished();  // a device call: deferred callbacks run
+    EXPECT_TRUE(room);
+    EXPECT_TRUE(f.d().admit(*a, r).frame);
+}
+
 TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
     Fixture f;
     Budget& b = f.d().frameBudget();
