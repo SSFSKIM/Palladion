@@ -302,8 +302,10 @@ void pair_sizes(uint3 tid : SV_DispatchThreadID) {
   uint p = tid.x;
   if (p >= gCtr[K_NPAIRS]) return;
   uint q = p * G1_PAIR_WORDS;
-  wput(R_PAIRS, q + P_BOFF, wget(R_BCNT, 2u * p));
-  wput(R_PAIRS, q + P_POFF, wget(R_BCNT, 2u * p + 1u));
+  if (pc.a != 0u) {  // round one's bucket (G1_V1) wrote them itself
+    wput(R_PAIRS, q + P_BOFF, wget(R_BCNT, 2u * p));
+    wput(R_PAIRS, q + P_POFF, wget(R_BCNT, 2u * p + 1u));
+  }
   uint pt = wget(R_PAIRS, q + P_PT), nd = wget(R_PAIRS, q + P_ND);
   if (wget(R_PAIRS, q + P_PN) > 65536u) error(16u);  // the sweep's 16-bit piece index
   uint d = min(pt, cU(C_NT4));

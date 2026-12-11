@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <stdexcept>
@@ -18,6 +19,10 @@ G1_SPV(g1_flatten)
 G1_SPV(g1_rows)
 G1_SPV(g1_sweep)
 G1_SPV(g1_assemble)
+G1_SPV(g1_v1_flatten)
+G1_SPV(g1_v1_rows)
+G1_SPV(g1_v1_sweep)
+G1_SPV(g1_v1_assemble)
 
 namespace tier0n::g1 {
 
@@ -71,6 +76,9 @@ struct Builder::Impl {
       *k_bk_items, *k_bk_span, *k_bk_count, *k_bk_pairs, *k_bk_pieces, *k_pair_sizes, *k_sw_prep, *k_sw_tile, *k_sw_spans,
       *k_rowdata, *k_data_copy, *k_lists, *k_set_div, *k_rw_span, *k_rw_count, *k_rw_rows, *k_rw_write, *k_as_span,
       *k_as_count, *k_as_tiles, *k_as_write, *k_as_finish;
+  // round one's stages, for bisecting: G1_V1=flatten,bucket,sweep,rows,assemble (any of them)
+  gpu::Kernel *k_flatten_v1, *k_bucket_v1, *k_pieces_v1, *k_sweep_v1, *k_rows_v1, *k_assemble_v1;
+  bool v1_flatten = false, v1_bucket = false, v1_sweep = false, v1_rows = false, v1_assemble = false;
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr;  // resident regime
   gpu::Buffer *work = nullptr, *paints = nullptr, *data = nullptr, *tiles = nullptr, *cmds = nullptr,
               *lists = nullptr, *ctr = nullptr;
@@ -137,6 +145,22 @@ struct Builder::Impl {
     k_rowdata = dev.kernel(a, "rowdata");
     k_data_copy = dev.kernel(a, "data_copy");
     k_lists = dev.kernel(a, "lists");
+    k_flatten_v1 = dev.kernel(spv(tier0n_spv_g1_v1_flatten, tier0n_spv_g1_v1_flatten_words), "flatten_v1");
+    auto r1 = spv(tier0n_spv_g1_v1_rows, tier0n_spv_g1_v1_rows_words);
+    k_bucket_v1 = dev.kernel(r1, "bucket_v1");
+    k_pieces_v1 = dev.kernel(r1, "pieces_v1");
+    k_sweep_v1 = dev.kernel(spv(tier0n_spv_g1_v1_sweep, tier0n_spv_g1_v1_sweep_words), "sweep_v1");
+    auto a1 = spv(tier0n_spv_g1_v1_assemble, tier0n_spv_g1_v1_assemble_words);
+    k_rows_v1 = dev.kernel(a1, "rows_v1");
+    k_assemble_v1 = dev.kernel(a1, "assemble_v1");
+    if (const char* v = std::getenv("G1_V1")) {
+      std::string w = std::string(",") + v + ",";
+      v1_flatten = w.find(",flatten,") != std::string::npos;
+      v1_bucket = w.find(",bucket,") != std::string::npos;
+      v1_sweep = w.find(",sweep,") != std::string::npos;
+      v1_rows = w.find(",rows,") != std::string::npos;
+      v1_assemble = w.find(",assemble,") != std::string::npos;
+    }
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max(o.slots, 1u));
     for (auto& s : slots) {
@@ -286,6 +310,8 @@ struct Builder::Impl {
     at_least(R_FLAGS, n + 1);
     at_least(R_ITEMS, uint64_t(n + 1) * G1_ITEM_WORDS);
     at_least(R_PCNT, n + 1);
+    at_least(R_ICNT, uint64_t(n + 1) * 2);
+    at_least(R_BUCKET, 3u << 17);
     at_least(R_IVB, n + 1);
     at_least(R_IB, n + 1);
     at_least(R_VP, 2 * nv);
@@ -404,6 +430,13 @@ struct Builder::Impl {
     set_args(e, K_NITEMS, 1, 6);
     e->barrier();
     stamp("prepare");
+    if (v1_flatten) {
+      dispatch_args(e, k_flatten_v1, 0, P(0));
+      e->barrier();
+      scan(e, R_ICNT, 2, K_NITEMS, 0, K_NSEGBOUND);
+      dispatch_args(e, k_flatten_v1, 0, P(1));
+      e->barrier();
+    } else {
     // flatten, per verb (g1_flatten.slang)
     dispatch_args(e, k_fl_items, 0, none);
     e->barrier();
@@ -427,7 +460,25 @@ struct Builder::Impl {
     dispatch_args(e, k_fl_emit, 4, none);
     dispatch_args(e, k_fl_finish, 6, none);
     e->barrier();
+    }
     stamp("flatten");
+    if (v1_bucket) {
+      scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
+      dispatch_args(e, k_bucket_v1, 0, P(0));
+      e->barrier();
+      scan(e, R_BCNT, 2, K_NPAIRS, 0, K_NBUCKET);
+      dispatch_args(e, k_bucket_v1, 0, P(1));
+      e->barrier();
+      set_args(e, K_NBUCKET, 64, 1);
+      set_args(e, K_NPAIRS, 64, 2);
+      set_args(e, K_NPAIRS, 1, 3);
+      e->barrier();
+      stamp("bucket");
+      dispatch_args(e, k_pieces_v1, 1, none);
+      e->barrier();
+      dispatch_args(e, k_pair_sizes, 2, P(0));
+      e->barrier();
+    } else {
     // buckets and pieces, per block of 32 segments (g1_rows.slang)
     scan(e, R_PCNT, 1, K_NITEMS, 0, K_NPAIRS);
     dispatch_args(e, k_bk_items, 0, none);
@@ -448,23 +499,38 @@ struct Builder::Impl {
     stamp("bucket");
     dispatch_args(e, k_bk_pieces, 5, none);
     e->barrier();
-    dispatch_args(e, k_pair_sizes, 2, none);
+    dispatch_args(e, k_pair_sizes, 2, P(1));
     e->barrier();
+    }
     scan(e, R_PSIZE, 3, K_NPAIRS, 0, K_NDATA_UB);
     stamp("pieces");
     // the sweep: per pair, per tile, per pair (g1_sweep.slang)
-    dispatch_args(e, k_sw_prep, 3, none);
-    e->barrier();
-    scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES);
-    set_args(e, K_NTILES, 2, 7);
-    e->barrier();
-    dispatch_args(e, k_sw_tile, 7, none);
-    e->barrier();
-    dispatch_args(e, k_sw_spans, 3, none);
+    if (v1_sweep) {
+      dispatch_args(e, k_sweep_v1, 3, none);
+    } else {
+      dispatch_args(e, k_sw_prep, 3, none);
+      e->barrier();
+      scan(e, R_TCNT, 1, K_NPAIRS, 0, K_NTILES);
+      set_args(e, K_NTILES, 2, 7);
+      e->barrier();
+      dispatch_args(e, k_sw_tile, 7, none);
+      e->barrier();
+      dispatch_args(e, k_sw_spans, 3, none);
+    }
     div(e, K_NITEMS, 32, K_NIBLK);
     e->barrier();
     stamp("sweep");
     // each row's pairs in item order, by blocks of 32 items (g1_assemble.slang)
+    if (v1_rows) {
+      e->dispatch(k_rows_v1, nrows, 1, 1, &none, sizeof none);
+      e->barrier();
+      scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
+      {
+        Push p1 = P(1);
+        e->dispatch(k_rows_v1, nrows, 1, 1, &p1, sizeof p1);
+      }
+      e->barrier();
+    } else {
     set_args(e, K_NIBLK, 2, 8);
     e->barrier();
     dispatch_args(e, k_rw_span, 8, none);
@@ -477,6 +543,7 @@ struct Builder::Impl {
     scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
     dispatch_args(e, k_rw_write, 8, none);
     e->barrier();
+    }
     dispatch_args(e, k_rowdata, 2, none);
     e->barrier();
     scan(e, R_ROWDATA, 1, K_NPAIRS, 0, K_NDATA);
@@ -484,6 +551,16 @@ struct Builder::Impl {
     div(e, K_NPAIRS, 32, K_NABLK);
     e->barrier();
     // commands per wide tile, by blocks of 32 row-major pairs
+    if (v1_assemble) {
+      e->dispatch(k_assemble_v1, nrows, 1, 1, &none, sizeof none);
+      e->barrier();
+      scan(e, R_ROWCMD, 1, kNone, nrows, K_NCMDS);
+      {
+        Push p1 = P(1);
+        e->dispatch(k_assemble_v1, nrows, 1, 1, &p1, sizeof p1);
+      }
+      e->barrier();
+    } else {
     set_args(e, K_NABLK, 2, 9);
     e->barrier();
     dispatch_args(e, k_as_span, 9, none);
@@ -497,6 +574,7 @@ struct Builder::Impl {
     dispatch_args(e, k_as_write, 9, none);
     e->dispatch(k_as_finish, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
+    }
     scan(e, R_WTFLAG, 1, kNone, nrows * ntw, K_NCOMPLEX);
     e->dispatch(k_lists, (nrows * ntw + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
@@ -730,6 +808,7 @@ struct Builder::Impl {
     // counts the frame did reach size the regions derived from them exactly
     auto at_least = [&](int r, uint64_t words) { grow(r, words + 1024); };
     at_least(R_SEGS, uint64_t(c.seg_bound) * 4);
+  at_least(R_BUCKET, uint64_t(c.bucket) * 3);
   at_least(R_VP, uint64_t(k[K_NVERBS]) * 2 + 2);
   at_least(R_VTB, uint64_t(k[K_NVERBS]) * 2 + 2);
     at_least(R_CONT, k[K_NCONTBOUND]);
