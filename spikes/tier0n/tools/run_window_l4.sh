@@ -20,7 +20,7 @@ for s in $sections; do
     cpu) run cpu spike-tier0n-cpu "spikes/tier0n/cpu/timed.sh ~/.local/share/tier0n/data tier0n-cpu-l4-$stamp.jsonl $cpu_commit" ;;
     g1)  run g1 spike-tier0n-g1 "spikes/tier0n/g1/timed.sh ~/.local/share/tier0n/data tier0n-g1-l4-$stamp.jsonl" ;;
     h1)  run h1 spike-tier0n-h1 "spikes/tier0n/h1/timed.sh ~/.local/share/tier0n/data tier0n-h1-l4-$stamp.jsonl trim" ;;
-    s1)  run s1 spike-tier0-native "spikes/tier0n/tools/s1_compositor_l4.sh ~/.local/share/tier0n/data > tier0n-s1-l4-$stamp.jsonl" ;;
+    s1)  (cd "$root/spike-tier0-native" && tools/on l4 true); run s1 spike-tier0-native "spikes/tier0n/tools/s1_compositor_l4.sh ~/.local/share/tier0n/data > tier0n-s1-l4-$stamp.jsonl" ;;
   esac
 done
 ls -la "$res" | tail -6
