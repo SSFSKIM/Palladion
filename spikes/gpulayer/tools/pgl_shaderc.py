@@ -7,6 +7,12 @@ Runs slangc with production's flags (tools/shaders/pld_shaderc.py: -O2 -matrix-l
 -fvk-use-entrypoint-name) for -target spirv (validated with spirv-val, Vulkan 1.3) and -target metal, and writes
 DIR/<name>.gen.cpp defining palladion::gpu::shaders::<name>_spirv() and <name>_msl(). The MSL names no local path
 (slangc runs from the module's directory on a relative path). Entry points and threads per group are the caller's.
+
+--no-contract pins floating-point contraction off on both targets (design 4.12, fusion condition 4): every float
+arithmetic result in the SPIR-V is decorated NoContraction (what Slang's `precise` emits, applied to the whole module,
+since Slang has no module-wide switch), and the MSL starts with `#pragma METAL fp contract(off)` (MSL 4.1 section
+1.6.3: MTLMathModeSafe sets contraction to "on", which still fuses a*b+c within a statement; Slang drops `precise` on
+Metal with warning E56005).
 """
 import argparse
 import os
@@ -22,6 +28,40 @@ def run(cmd, cwd):
         sys.exit(1)
 
 
+# Float arithmetic whose result a driver may contract with another operation: OpFNegate, OpFAdd, OpFSub, OpFMul,
+# OpFDiv, OpVectorTimesScalar, OpMatrixTimesScalar, OpVectorTimesMatrix, OpMatrixTimesVector, OpMatrixTimesMatrix,
+# OpDot (result id is word 2 of each).
+_FLOAT_ARITH = {127, 129, 131, 133, 136, 142, 143, 144, 145, 146, 148}
+_ANNOTATIONS = {71, 72, 73, 74, 75, 332, 5632, 5633}
+_PREAMBLE = {2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 16, 17, 330, 331}  # up to and including debug names
+
+
+def no_contract(data):
+    import struct
+    w = list(struct.unpack(f"<{len(data) // 4}I", data))
+    decorated, have = set(), set()
+    insert_at, i = None, 5
+    results = []
+    while i < len(w):
+        n, op = w[i] >> 16, w[i] & 0xFFFF
+        if op == 71 and w[i + 2] == 42:  # OpDecorate ... NoContraction
+            have.add(w[i + 1])
+        if op in _ANNOTATIONS:
+            insert_at = i + n
+        elif insert_at is None and op not in _PREAMBLE:
+            insert_at = i
+        if op in _FLOAT_ARITH:
+            results.append(w[i + 2])
+        i += n
+    ins = []
+    for r in results:
+        if r not in have and r not in decorated:
+            decorated.add(r)
+            ins += [(3 << 16) | 71, r, 42]
+    w[insert_at:insert_at] = ins
+    return struct.pack(f"<{len(w)}I", *w)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True)
@@ -32,6 +72,7 @@ def main():
     ap.add_argument("-I", dest="inc", action="append", default=[])
     ap.add_argument("-D", dest="defs", action="append", default=[])
     ap.add_argument("--spirv-extra", action="append", default=[], help="extra slangc args for SPIR-V only")
+    ap.add_argument("--no-contract", action="store_true", help="pin floating-point contraction off on both targets")
     a = ap.parse_args()
     src = Path(a.src).resolve()
     out = Path(a.out_dir).resolve()
@@ -44,10 +85,15 @@ def main():
         common += ["-D" + d]
     spv, msl = out / f"{name}.spv", out / f"{name}.metal"
     run(common + ["-target", "spirv"] + a.spirv_extra + ["-o", str(spv)], src.parent)
+    if a.no_contract:
+        spv.write_bytes(no_contract(spv.read_bytes()))
     run([a.spirv_val, "--target-env", "vulkan1.3", str(spv)], src.parent)
     run(common + ["-target", "metal", "-o", str(msl)], src.parent)
     data = spv.read_bytes()
     text = msl.read_text()
+    if a.no_contract:
+        text = "#pragma METAL fp contract(off)\n" + text
+        msl.write_text(text)
     words = ",".join(str(b) for b in data)
     raw = text.replace(")pgl\"", ")pgl \"")
     gen = out / f"{name}.gen.cpp"
