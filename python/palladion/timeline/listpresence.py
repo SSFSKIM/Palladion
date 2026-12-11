@@ -30,10 +30,18 @@ presence's tree logic, `presence.py`, as before the model ran):
   where Manim's alignment pads a member list: every alignment between two objects may
   change both sides' families, and a padding stop built for the arm is built at that
   family level (the guards' exact record is the refusal's, not the arm's);
-- two edits the tree leaves unordered where one may add and the other may remove one
-  family (`_order_stop`): which shapes are drawn then depends on the solve. Edits the
-  tree leaves unordered are otherwise taken in authored order (the model's), as
-  presence's tree logic takes them;
+- two edits with no proven order (`_order_stop`): the model applies events in time order
+  and takes an order between two only from proof (the tree; frames the compile proves
+  before the solve, `scenelist._windows`; on one frame proven shared, Manim's order for an
+  instant's events), never authored order as a stand-in for time. Where two events that
+  may each edit the lists (any but a Wait's: its entry, an empty mobject nothing else
+  names, holds no member and draws nothing, so its place in the list changes no other
+  rule) have none, the lists may come out otherwise in the other order, so the scene
+  stops. So does a frame proven shared on
+  which the model's canonical order takes a set-up before another play's clean-up, where
+  Manim's plays give the clean-ups first. A decided scene is then right whichever way the
+  solve places two unproven events: of any two, one edits nothing, so each change the arm
+  writes is made at the edge of the event that makes it;
 - an owner whose members the author edited where Manim's replace had kept them
   (`_ManimLists.unfollowed`);
 - plays holding a group that run longer than `FRAME_LIMIT` frames in all (an
@@ -148,33 +156,29 @@ def _verdicts(compiler) -> Verdicts:
                     "Manim's frame loop plays in a compile")
         return out
     order = SL._Order(plays, fps)
+    if order.concurrent:
+        why = _order_stop(order, [not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
+                                  for e in order.events])
+        if why is not None:
+            out.stop = why
+            return out
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
-    # own rule for unordered edits, `_order_stop`)
+    # own rule for edits with no proven order, `_order_stop`)
     sl._guarded = True
     sl._pads, sl._reversed = {}, {}
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
     plans: dict = {}
-    reach: list = []
     for ev in order.events:
         sl._event = ev.index
-        before = sl.get_mobject_family_members()
-        touched = sl._families(_handles(ev))
         try:
             SL._apply(ev, sl, plans, fps)
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop = f"the model stops: {e}"
             return out
-        now = sl.get_mobject_family_members()
-        reach.append(_reach(ev, touched, now - before, before - now))
         step = _step(ev, sl, root_node, compiler)
         if step is not None:
             out.steps.append(step)
-    if order.concurrent:
-        why = _order_stop(order, reach)
-        if why is not None:
-            out.stop = why
-            return out
     _name(out, out.initial)
     for s in out.steps:
         _name(out, s.drawn)
@@ -254,52 +258,33 @@ def _together(play, compiler):
     return first
 
 
-def _handles(ev) -> list:
-    out = []
-    for a in SL._all_animations(ev.play.animations):
-        out.extend(h for h in a._handles() if h is not None)
-    return out
-
-
-def _reach(ev, touched: set, added: set, removed: set) -> tuple:
-    """What an event may add and may take off, as ids of family members: a begin or a
-    set-up may add what its play names (the play's adds, the introducers' set-ups); an end
-    may add and take off what its play names where a clean-up there does (a remover's,
-    a replacement's, a fade's or a matching's)."""
-    adds, removes = set(added), set(removed)
-    if ev.kind in ("begin", "frame"):
-        adds |= touched
-    elif any(_cleans(a) for a in SL._all_animations(ev.play.animations)):
-        adds |= touched
-        removes |= touched
-    return adds, removes
-
-
-def _cleans(a) -> bool:
-    """Whether `a`'s clean-up may add or take off: a remover's, a replacement's, a fade's
-    or a matching's."""
-    return a.is_remover() or isinstance(a, (SL.FadeTransform, SL.TransformMatchingShapes)) or (
-        isinstance(a, SL.Transform) and bool(getattr(a, "replace_mobject_with_target_in_scene", False)))
-
-
-def _order_stop(order, reach: list) -> str | None:
-    """A stop where two events the tree leaves unordered reach one family, one that may add
-    it and one that may take it off (`_reach`): which shapes are drawn depends on the solve."""
-    adders: dict = {}
-    removers: dict = {}
-    for i, (adds, removes) in enumerate(reach):
-        for x in adds:
-            adders.setdefault(x, []).append(i)
-        for x in removes:
-            removers.setdefault(x, []).append(i)
-    anc = order.anc
-    for x, rs in removers.items():
-        for i in adders.get(x, ()):
-            for j in rs:
-                if i != j and not (anc[j] >> i & 1) and not (anc[i] >> j & 1):
-                    a, b = order.events[i], order.events[j]
-                    return (f"two edits the timeline leaves unordered reach one family, one adding it "
-                            f"({SL._label(a.play)}) and one taking it off ({SL._label(b.play)})")
+def _order_stop(order, edits: list) -> str | None:
+    """A stop where two events that may edit the lists (`edits`, per event) have no proven
+    order, or where a frame proven shared holds a set-up the canonical order takes before
+    another play's clean-up (the module's docstring)."""
+    n = len(order.events)
+    mask = sum(1 << i for i in range(n) if edits[i])
+    for i in range(n):
+        if not edits[i]:
+            continue
+        unordered = mask & ~(order.anc[i] | order.desc[i] | (1 << i))
+        if unordered:
+            j = (unordered & -unordered).bit_length() - 1
+            a, b = order.events[min(i, j)], order.events[max(i, j)]
+            return f"two edits with no proven order: {SL._label(a.play)} ({a.kind}) and {SL._label(b.play)} ({b.kind})"
+    same: dict = {}  # (timed Par, frame) -> the events proven on it, in canonical order
+    for e in order.events:
+        w = order.windows.get(id(e))
+        if w is not None and w[1] == w[2]:
+            same.setdefault((id(w[0]), w[1]), []).append(e)
+    for evs in same.values():
+        for k, a in enumerate(evs):
+            if a.kind == "end" or not edits[a.index]:
+                continue
+            for b in evs[k + 1:]:
+                if b.kind == "end" and b.play is not a.play and edits[b.index]:
+                    return (f"on one frame the model takes a begin before an end: {SL._label(a.play)} ({a.kind}) "
+                            f"before {SL._label(b.play)} (end), where Manim's plays give the clean-up first")
     return None
 
 
