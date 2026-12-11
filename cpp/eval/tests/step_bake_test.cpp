@@ -147,8 +147,9 @@ bool same_bits(double a, double b) { return std::bit_cast<std::uint64_t>(a) == s
 /// A step clip's samples in a built package.
 std::vector<double> samples_of(const Built& b, std::uint32_t track, std::uint32_t clip) {
   const S::ScenePackage& pkg = *b.container->package();
-  for (const S::BakedTrack* row : *pkg.baked()->tracks())
-    if (row->track() == track && row->clip() == clip) {
+  const auto* rows = pkg.baked() ? pkg.baked()->tracks() : nullptr;
+  for (std::uint32_t k = 0; rows && k < rows->size(); ++k)
+    if (const S::BakedTrack* row = rows->Get(k); row->track() == track && row->clip() == clip) {
       const auto bytes = b.container->resource(row->data()->index());
       const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(bytes.data());
       EXPECT_EQ(data->derivatives() ? data->derivatives()->size() : 0u, 0u);
