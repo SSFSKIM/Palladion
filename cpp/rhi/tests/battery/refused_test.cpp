@@ -259,20 +259,20 @@ TEST_F(Refused, AnUploadRefusedBeforeACopyQueueEncoderFailsBothItsSubmissions) {
     CommandEncoder* e = d->beginCommands(Queue::Copy);
     e->copyBufferToBuffer(markerSource, 0, marker, 0, kWords * 4);
     const SubmitSerial s = d->submit(e);
+    // At once, while the copy queue's submission may still be pending: the main queue uses the texture whose upload was
+    // dropped, which the copy queue's encoder never touched. Its layout change is the uploads' main-queue submission's,
+    // which this one follows on its queue; one made on the copy queue would be unordered with it (synchronisation
+    // validation reports that).
+    Buffer* stagedBack = keep(d->createBuffer({256 * 4, kBufReadback | kBufCopyDst, "refused.staged-back"}));
+    CommandEncoder* e1 = d->beginCommands();
+    e1->copyTextureToBuffer(queued, stagedBack, 0, 256);
+    const SubmitSerial used = d->submit(e1);
     EXPECT_TRUE(failed(s)) << "the copy-queue submission did not fail";
     for (SubmitSerial x = before + 1; x <= s; ++x) EXPECT_TRUE(d->failedBetween(x - 1, x)) << "submission " << x;
     EXPECT_EQ(marked(), 0u) << "the copy ran";
     EXPECT_EQ(d->errorCount(), uint32_t(1 + (s - before))) << "the refusal and each failed submission";
     const uint32_t errors = d->errorCount();
-    // The main queue uses the texture whose upload was dropped, the copy queue's encoder never having touched it: its
-    // layout is where the tracking says, moved by the main queue's own submission (validation sees any mismatch).
-    {
-        Buffer* rb = keep(d->createBuffer({256 * 4, kBufReadback | kBufCopyDst, "refused.staged-back"}));
-        CommandEncoder* e1 = d->beginCommands();
-        e1->copyTextureToBuffer(queued, rb, 0, 256);
-        EXPECT_FALSE(failed(d->submit(e1)));
-        EXPECT_EQ(d->errorCount(), errors) << "an error using the texture whose upload was dropped";
-    }
+    EXPECT_FALSE(failed(used)) << "the main queue's use of the texture whose upload was dropped";
 
     CommandEncoder* e2 = d->beginCommands(Queue::Copy);
     stageOne();
