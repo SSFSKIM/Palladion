@@ -9,6 +9,9 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <gnu/libc-version.h>
 #include <string>
 #include <vector>
 
@@ -19,7 +22,8 @@
 
 namespace palladion::k5e {
 extern double stage_ms, memcpy_ms, alloc_ms, upload_rec_ms, queue_submit_ms, pack_ms, ensure_ms, write_ms, groups_ms, pass_ms;
-extern uint64_t allocs;
+extern uint64_t allocs, stage_flt, memcpy_flt, pack_flt, ensure_flt, write_flt, groups_flt, pass_flt;
+uint64_t minflt();
 }
 
 using namespace palladion;
@@ -50,6 +54,9 @@ static std::string load() {
 struct Phases {
   std::vector<double> decode, build_wall, build_stat, acquire, begin, record, submit, frame, pack, ensure, write, stage,
       memcpy, alloc, groups, pass, uprec, qsub;
+  // minor faults (process-wide) per phase, per frame
+  std::vector<double> f_decode, f_build, f_acquire, f_begin, f_record, f_pack, f_ensure, f_write, f_stage, f_memcpy, f_groups,
+      f_pass, f_submit, f_frame;
   void print(const char* loop, double wall, size_t n, int threads, uint64_t chunks) {
     auto m = [](const std::vector<double>& v) {
       char b[64];
@@ -64,6 +71,12 @@ struct Phases {
                 m(build_stat).c_str(), m(acquire).c_str(), m(begin).c_str(), m(record).c_str(), m(pack).c_str(), m(ensure).c_str(),
                 m(write).c_str(), m(stage).c_str(), m(memcpy).c_str(), m(alloc).c_str(), m(groups).c_str(), m(pass).c_str(),
                 m(submit).c_str(), m(uprec).c_str(), m(qsub).c_str(), m(frame).c_str(), load().c_str());
+    std::printf("{\"loop\": \"%s\", \"threads\": %d, \"minor_faults_median_mean\": {\"decode\": %s, \"build\": %s, \"acquire\": %s, "
+                "\"begin\": %s, \"record\": %s, \"pack\": %s, \"ensure\": %s, \"writeBuffer\": %s, \"stage\": %s, \"memcpy\": %s, "
+                "\"groups\": %s, \"pass\": %s, \"submit\": %s, \"frame_sum\": %s}}\n",
+                loop, threads, m(f_decode).c_str(), m(f_build).c_str(), m(f_acquire).c_str(), m(f_begin).c_str(), m(f_record).c_str(),
+                m(f_pack).c_str(), m(f_ensure).c_str(), m(f_write).c_str(), m(f_stage).c_str(), m(f_memcpy).c_str(), m(f_groups).c_str(),
+                m(f_pass).c_str(), m(f_submit).c_str(), m(f_frame).c_str());
     std::fflush(stdout);
   }
 };
@@ -79,6 +92,19 @@ int main(int argc, char** argv) {
       else throw std::runtime_error("unknown option " + a);
     }
     perf::pdl::File file = perf::pdl::read(argv[1]);
+    {
+      std::string thp, defrag, alloc = "glibc malloc";
+      std::getline(std::ifstream("/sys/kernel/mm/transparent_hugepage/enabled"), thp);
+      std::getline(std::ifstream("/sys/kernel/mm/transparent_hugepage/defrag"), defrag);
+      std::ifstream maps("/proc/self/maps");
+      for (std::string l; std::getline(maps, l);)
+        for (const char* a : {"jemalloc", "tcmalloc", "mimalloc"})
+          if (l.find(a) != std::string::npos) alloc = a;
+      const char* pre = std::getenv("LD_PRELOAD");
+      const char* tun = std::getenv("GLIBC_TUNABLES");
+      std::printf("{\"thp_enabled\": \"%s\", \"thp_defrag\": \"%s\", \"allocator\": \"%s\", \"glibc\": \"%s\", \"ld_preload\": %s, \"glibc_tunables\": %s}\n",
+                  thp.c_str(), defrag.c_str(), alloc.c_str(), gnu_get_libc_version(), pre ? "\"set\"" : "null", tun ? "\"set\"" : "null");
+    }
     rhi::DeviceOptions o;
     o.validation = false;
     o.onError = [](const char*) {};
@@ -97,13 +123,17 @@ int main(int argc, char** argv) {
       StripBuffer sb;
       if (cpu_and_sustain) {
         // pld-tier0-gpu replay's CPU loop and sustained-clock loop, as they run before its pipelined loop
-        std::vector<double> cpu;
+        std::vector<double> cpu, cpu_flt;
         for (uint32_t fr : frames) {
-          builder.build(perf::pdl::frame(file, fr, scale), cfg, sb);
+          DisplayList dl = perf::pdl::frame(file, fr, scale);
+          const uint64_t f0 = k::minflt();
+          builder.build(dl, cfg, sb);
+          cpu_flt.push_back(double(k::minflt() - f0));
           cpu.push_back(sb.stats.total_ms);
         }
-        std::printf("{\"loop\": \"cpu\", \"threads\": %d, \"build_stat_median_mean\": [%.3f, %.3f], \"load\": %s}\n", pool.size(),
-                    median(cpu), mean(cpu), load().c_str());
+        std::printf("{\"loop\": \"cpu\", \"threads\": %d, \"build_stat_median_mean\": [%.3f, %.3f], \"build_minor_faults_median_mean\": [%.0f, %.1f], "
+                    "\"build_minor_faults_first5\": [%.0f, %.0f, %.0f, %.0f, %.0f], \"load\": %s}\n", pool.size(),
+                    median(cpu), mean(cpu), median(cpu_flt), mean(cpu_flt), cpu_flt[0], cpu_flt[1], cpu_flt[2], cpu_flt[3], cpu_flt[4], load().c_str());
         const size_t samples = std::min<size_t>(frames.size(), 12);
         std::vector<double> gpu_ms;
         for (size_t s = 0; s < samples; ++s) {
@@ -137,21 +167,43 @@ int main(int argc, char** argv) {
         for (uint32_t fr : frames) {
           k::pack_ms = k::ensure_ms = k::write_ms = k::groups_ms = k::pass_ms = 0;
           k::stage_ms = k::memcpy_ms = k::alloc_ms = k::upload_rec_ms = k::queue_submit_ms = 0;
+          k::stage_flt = k::memcpy_flt = k::pack_flt = k::ensure_flt = k::write_flt = k::groups_flt = k::pass_flt = 0;
+          const uint64_t fa = k::minflt();
           const double a = now_ms();
           DisplayList dl = perf::pdl::frame(file, fr, scale);
           const double b = now_ms();
+          const uint64_t fb = k::minflt();
           builder.build(dl, cfg, sb);
           const double c = now_ms();
+          const uint64_t fc = k::minflt();
           uint32_t slot = fs_slots.acquire();
           const double d = now_ms();
+          const uint64_t fd = k::minflt();
           rhi::CommandEncoder* enc = dev->beginCommands();
           const double e = now_ms();
+          const uint64_t fe = k::minflt();
           const StripBuffer* steps[] = {&sb};
           gpu.record(*enc, slot, steps, false);
           const double f = now_ms();
+          const uint64_t ff = k::minflt();
           rhi::SubmitSerial s = dev->submit(enc);
           fs_slots.release(slot, s);
           const double g = now_ms();
+          const uint64_t fg = k::minflt();
+          ph.f_decode.push_back(double(fb - fa));
+          ph.f_build.push_back(double(fc - fb));
+          ph.f_acquire.push_back(double(fd - fc));
+          ph.f_begin.push_back(double(fe - fd));
+          ph.f_record.push_back(double(ff - fe));
+          ph.f_submit.push_back(double(fg - ff));
+          ph.f_frame.push_back(double(fg - fa));
+          ph.f_pack.push_back(double(k::pack_flt));
+          ph.f_ensure.push_back(double(k::ensure_flt));
+          ph.f_write.push_back(double(k::write_flt));
+          ph.f_stage.push_back(double(k::stage_flt));
+          ph.f_memcpy.push_back(double(k::memcpy_flt));
+          ph.f_groups.push_back(double(k::groups_flt));
+          ph.f_pass.push_back(double(k::pass_flt));
           if (serial) {
             dev->wait(s);
             ph.acquire.push_back(now_ms() - g);  // in the serial loop: submit to completion

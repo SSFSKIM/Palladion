@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
+#include <sys/resource.h>
 #include <cstring>
 #include <deque>
 #include <fstream>
@@ -163,7 +164,8 @@ constexpr uint64_t kStagingChunk = 4ull << 20;
 }  // namespace palladion::rhi::detail (K5.e probe counters, evidence only)
 namespace palladion::k5e {
 double stage_ms = 0, memcpy_ms = 0, alloc_ms = 0, upload_rec_ms = 0, queue_submit_ms = 0;
-uint64_t allocs = 0;
+uint64_t allocs = 0, stage_flt = 0, memcpy_flt = 0;
+uint64_t minflt() { struct rusage u; getrusage(RUSAGE_SELF, &u); return uint64_t(u.ru_minflt); }
 static double now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }
 namespace palladion::rhi::detail {
@@ -2187,12 +2189,16 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     if (!checkUploadTarget(errors, x->sync, b->desc.label)) return;
     VkBuffer src;
     uint64_t srcOffset;
+    const uint64_t k5e_f0 = k5e::minflt();
     const double k5e_t0 = k5e::now();
     uint8_t* k5e_dst = stage(size, src, srcOffset);
     const double k5e_t1 = k5e::now();
+    const uint64_t k5e_f1 = k5e::minflt();
     std::memcpy(k5e_dst, data, size);
     k5e::stage_ms += k5e_t1 - k5e_t0;
     k5e::memcpy_ms += k5e::now() - k5e_t1;
+    k5e::stage_flt += k5e_f1 - k5e_f0;
+    k5e::memcpy_flt += k5e::minflt() - k5e_f1;
     if (x->desc.usage & kBufReadback) {
         produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
         if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())

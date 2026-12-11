@@ -22,6 +22,8 @@ namespace palladion::k5e {
 extern double stage_ms, memcpy_ms, alloc_ms, upload_rec_ms, queue_submit_ms;
 extern uint64_t allocs;
 double pack_ms = 0, ensure_ms = 0, write_ms = 0, groups_ms = 0, pass_ms = 0;
+uint64_t pack_flt = 0, ensure_flt = 0, write_flt = 0, groups_flt = 0, pass_flt = 0;
+uint64_t minflt();
 }
 #include <chrono>
 namespace palladion::render::tier0 {
@@ -249,6 +251,7 @@ struct GpuResolve::Impl {
     Slot& S = slots[slot];
 
     const double k5e_t0 = k5e_now();
+    const uint64_t k5e_f0 = k5e::minflt();
     // Pack every step into the words and paints of the slot.
     S.words_host.clear();
     S.paints_host.clear();
@@ -281,6 +284,7 @@ struct GpuResolve::Impl {
     const uint64_t words_bytes = S.words_host.size() * 4, paints_bytes = S.paints_host.size() * sizeof(Paint);
 
     const double k5e_t1 = k5e_now();
+    const uint64_t k5e_f1 = k5e::minflt();
     using namespace rhi;
     ensure(S, S.words, words_bytes, limit, kBufStorage | kBufCopyDst, "tier0.words");
     ensure(S, S.paints, paints_bytes, limit, kBufStorage | kBufCopyDst, "tier0.paints");
@@ -288,11 +292,13 @@ struct GpuResolve::Impl {
     ensure(S, S.overlay, overlay_bytes, limit, kBufStorage | kBufCopySrc, "tier0.overlay");
     if (entity) ensure(S, S.entity, entity_bytes, limit, kBufStorage | kBufCopySrc, "tier0.entity");
     const double k5e_t2 = k5e_now();
+    const uint64_t k5e_f2 = k5e::minflt();
     dev.writeBuffer(S.words, 0, S.words_host.data(), words_bytes);
     if (paints_bytes) dev.writeBuffer(S.paints, 0, S.paints_host.data(), paints_bytes);
     dev.writeBuffer(S.uniforms, 0, S.uniforms_host.data(), S.uniforms_host.size());
 
     const double k5e_t3 = k5e_now();
+    const uint64_t k5e_f3 = k5e::minflt();
     while (S.groups.size() < n) {
       uint64_t off = kUniformStride * S.groups.size();
       BindGroupEntry e[4] = {{0, S.uniforms, off, sizeof(StepUniforms)}, {1, S.words}, {2, S.paints}, {3, S.overlay}};
@@ -309,6 +315,7 @@ struct GpuResolve::Impl {
     // The pass declares the entity group only when it writes the entity buffer (step 0's dispatches);
     // every wide tile is in one of the two lists, so a declared resource is always written.
     const double k5e_t4 = k5e_now();
+    const uint64_t k5e_f4 = k5e::minflt();
     std::vector<BindGroup*> declared(S.groups.begin(), S.groups.begin() + n);
     if (entity) declared.push_back(S.entity_group);
     // Race-free in this pass (rhi.h, raceFreeBuffers): each dispatch writes the overlay records and entity words of
@@ -336,11 +343,17 @@ struct GpuResolve::Impl {
     }
     pass->end();
     const double k5e_t5 = k5e_now();
+    const uint64_t k5e_f5 = k5e::minflt();
     k5e::pack_ms += k5e_t1 - k5e_t0;
     k5e::ensure_ms += k5e_t2 - k5e_t1;
     k5e::write_ms += k5e_t3 - k5e_t2;
     k5e::groups_ms += k5e_t4 - k5e_t3;
     k5e::pass_ms += k5e_t5 - k5e_t4;
+    k5e::pack_flt += k5e_f1 - k5e_f0;
+    k5e::ensure_flt += k5e_f2 - k5e_f1;
+    k5e::write_flt += k5e_f3 - k5e_f2;
+    k5e::groups_flt += k5e_f4 - k5e_f3;
+    k5e::pass_flt += k5e_f5 - k5e_f4;
     return {S.overlay, entity ? S.entity : nullptr, W, H, n};
   }
 };
