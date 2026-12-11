@@ -17,7 +17,7 @@ equal word for word to G2's model's, so a GPU composite of the kept form can con
 | geometry (per draw, parallel) | production's flatten (C0+'s copy: caller-owned buffers), FXP's cut and snap, G2's in-list bins (16 x 16 path tiles) and backdrop deltas, incidences by path tile (counting sort) |
 | lists (parallel) | per tile row its draws in paint order (chunks counted and scattered); per tile its entries in paint order, so no sort is needed; heaviest tiles first (a counting sort on the cost's bit width) |
 | coverage (per busy tile, parallel) | the opaque cut; per edged entry its edges, K and corr vertices, its edges per pixel row (pixel range by an exact reciprocal division, sample rows, centre-line crossing); touch bitmaps; complex pixels (two touching entries); per entry and pixel row the uniform pixels it covers (one winding swept along the centre line), and a record per touched pixel |
-| records | a short row (12 edges or fewer): every edge once per pixel; a long row: edges wholly left of the pixel swept as events, the edges meeting it kept in an active list. Analytic pixels (G2's chain test): the integer area of the wholly-left edges plus the float part of each meeting edge, rounded alone, and the four 3D lanes. Mask pixels: 64 int32 lanes (AVX2 or NEON); a sample's side test f = F + G_k, with F per edge and pixel in int64 and G_k = sx_k dy - sy_k dx in int32 (exact while dx, dy < 2^21 grid units; otherwise the int64 test lane by lane) |
+| records | a short row (12 edges or fewer): every edge once per pixel; a long row: edges wholly left of the pixel swept as events, the edges meeting it kept in an active list. Analytic pixels (G2's chain test): the integer area of the wholly-left edges plus the float part of each meeting edge, rounded alone, and the four 3D lanes. Mask pixels: 64 int32 lanes (AVX2 or NEON); a sample's side is the comparison G_k > -F, with F per edge and pixel in int64 (at or beyond ±2^31 it decides alone) and G_k = sx_k dy - sy_k dx in int32 (exact while dx, dy < 2^(30 - F) grid units, about 1,024 px at 2^-10; otherwise the int64 test lane by lane); F + G_k is never formed |
 
 The join, `TileCoverage` (cpux.h): per tile the complex pixels (16 rows of 16 bits); per entry, in paint order from
 the cut up, its draw, solid or not, per pixel row the pixels a uniform winding covers and the pixels its edges touch,
@@ -102,7 +102,7 @@ The executor computes in IEEE binary32 and binary64 with gradual underflow, as t
   (palladion-cpu, EPYC: 32 threads, 27 read; 28 threads, 26 read).
 - **The SIMD lanes are integers.** The 64-sample lanes (lanes.cpp) add and compare int32 only; the one float-typed
   instruction, AVX2's movemask of a cast, reads sign bits, which neither mode changes. Their inputs are integers on
-  the 2^-8 px grid, so no denormal can reach them.
+  the snap grid, so no denormal can reach them.
 - **The float work is scalar and compiled strictly.** Flatten (C0+'s copy of production's), the cut and snap (float
   midpoints, double rounding to the grid), the box margin and the analytic area's float32 parts per edge are scalar
   code built with `-O3 -ffp-contract=off -fno-fast-math`, set for every C and C++ target on every host by
@@ -118,11 +118,33 @@ The executor computes in IEEE binary32 and binary64 with gradual underflow, as t
   1 and 28 (palladion-cpu); against the model without the rules (`--no-denorm-rules 1`) 4 of 4 and 90 of 96 runs
   differ, so the fixtures reach both rules' paths.
 
+## The snap grid at 2^-10 px (ruled 2026-12-11)
+
+The executor computes on model.h's `kGridBits` (the namespace `cpux`); `cpux8` and `cpux10` are the same source
+built at 2^-8 and 2^-10 for comparison (`time --arms kept8,kept10`, `lanecheck`). Every grid-dependent value derives
+from F: the snap, the pattern floor(sample 2^F), a tile's 2^(F+4) units, the area unit 2^(16-F), the analytic part's
+2^-F, the uniform pixel's point at half a pixel, the band below 2^(24-F) px, and the lanes' bound 2^(30-F). Rows
+carry `grid_bits`; the executor's own coverage key hashes F into its header; `tier0n-mixed` passes F to G2's
+`upload_mapped` and refuses to start when it is not G2's (the stored form names no grid).
+
+Cost of the finer grid, kept10 / kept8 (the executor to the stored kept form, arms interleaved; palladion-cpu,
+loaded, other processes 6-16 cores, untimed): at 1 thread 0.97-1.00 on every workload at 1080p and 4K; at 28
+threads W-illus-flat 1.078 / 0.934 and S-60k 0.938 / 0.969 (1080p / 4K), W-math 0.91-1.33 at 0.3-0.6 ms a frame,
+which is noise. No workload is systematically slower. The int64 fallback takes 0.21% of mask side tests on W-math
+4K at 2^-10 and none elsewhere.
+
+The lanes against the int64 path (`lanecheck`: every frame with the lanes on and with every side test in int64,
+frames and stored kept forms compared, at both grids; palladion-cpu, 28 threads, 1080p and 4K): 0 mismatches on
+F-lanes (`tools/gen_lanes.py`: straight edges spanning 1,000-1,050 px, shared by two draws so their pixels take
+masks, and a translucent third; 65.6% of its 2^-10 tests take the int64 path), W-math (every 4th frame, 0.13%),
+W-illus-flat (every 10th) and S-60k (frames 0 and 4).
+
 ## The mixed row (one render, G2 on the GPU and the executor on the cores)
 
 `tools/mixed.cpp` (`tier0n-mixed`, run by `cpux/mixed.sh`): one device thread; G2 in full in its own instance (no
 reuse, no kept coverage, 3 frames in flight); W CPU workers, each an Executor up to the stored kept form, whose
-records go through G2's `upload_records` into a second instance (keep on, 2 slots) and its composite-only entry.
+records go through G2's `upload_records` (or, with `--mapped 1`, are written in place into G2's staging:
+`map_records`, then `upload_mapped`) into a second instance (keep on, 2 slots) and its composite-only entry.
 The scheduler hands each next frame to a free GPU slot, else to an idle worker. Per mode (gpu, cpu, mixed) a check
 pass reads every frame back against the model, then a rate pass reads nothing back. Before the passes, each kind of
 submission runs alone on the GPU (G2's frame; a CPU frame's upload plus composite) for its cost, and each mixed row
@@ -143,8 +165,15 @@ The retake with G2 at 3 slots and calibrated ceilings waits for the L4.
 
 ## Checks (all untimed)
 
-`tier0n-cpux check FILE --scales 1,2 --threads LIST` (G2's model and the executor, frame hashes compared): 0
-mismatches on F-abut-white, F-abut-color, F-axis, F-coverage, W-math (every 10th frame, 1080p and 4K), W-math-move,
+At 2^-10 (a276a1cae, G2's model of 776cc5e76; palladion-cpu, load 28-37, 1080p and 4K): `check` 0 mismatches on
+W-math (every 2nd frame), W-illus-flat (every 3rd), S-60k (every 2nd), G2-denorm, G2-denorm-fuzz, F-lanes, F-axis,
+F-abut-color, F-abut-white and F-coverage at 1 and 28 threads (524 runs), and on W-math-move, W-illus-flat-move,
+S-60k-move, W-math-paint-zero and W-illus-flat-paint-zero at 28; `kept` (canonical records and the whole stored
+buffer) 0 mismatches on W-math, W-illus-flat, S-60k (every 6th) and F-lanes at 28; `lanecheck` F-lanes 0 at both
+grids. F-axis and F-abut-color also equal at 1 thread on the MacBook.
+
+At 2^-8 (before the ruling): `tier0n-cpux check FILE --scales 1,2 --threads LIST` (G2's model and the executor, frame
+hashes compared): 0 mismatches on F-abut-white, F-abut-color, F-axis, F-coverage, W-math (every 10th frame, 1080p and 4K), W-math-move,
 W-math-paint-zero (Mac); W-illus-flat (every 6th), S-60k (all frames), W-illus-flat-move, S-60k-move,
 W-illus-flat-paint-zero, 1080p and 4K, at 1 and 28 threads (palladion-cpu; W-math, W-illus-flat and S-60k again
 after the band-local lists, 6c4404c35).
@@ -185,6 +214,8 @@ threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at
   row has the one-minute loads at its start and end.
 - `tier0n-cpux keys FILE.pdl... [--scales] [--every] [--relative 1]`; `tier0n-cpux fade FILE.pdl [--scale]`.
 - `tier0n-cpux-prof`: cycle counters (x86).
+- `tier0n-cpux lanecheck FILE.pdl [--scales] [--threads]`: the int32 lanes against the int64 path, both grids;
+  `cpux/tools/gen_lanes.py` writes F-lanes.
 - `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
 - `tier0n-mixed FILE.pdl --backend vulkan|metal [--every N] [--scales] [--loops L] [--modes gpu,cpu,mixed]
   [--workers W --worker-threads T] [--slots S] [--check 1]`, and `cpux/mixed.sh` around it.
