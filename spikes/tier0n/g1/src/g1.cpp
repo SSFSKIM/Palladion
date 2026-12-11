@@ -624,13 +624,13 @@ struct Builder::Impl {
     e->barrier();
     dispatch_args(e, k_rw_span, 8, none);
     e->barrier();
-    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW, ndraws / 32 + 1, 2, 11);
-    dispatch_args(e, k_rw_count, 11, none);
+    scan(e, R_RBSZ, 1, K_NIBLK, 0, K_NRBROW, ndraws / 32 + 1);
+    dispatch_args(e, k_rw_count, 8, none);
     e->barrier();
     e->dispatch(k_rw_rows, (nrows * 32 + 63) / 64, 1, 1, &none, sizeof none);
     e->barrier();
     scan(e, R_ROWCNT, 1, kNone, nrows, K_NROWPAIRS);
-    dispatch_args(e, k_rw_write, 11, none);
+    dispatch_args(e, k_rw_write, 8, none);
     e->barrier();
     }
     stamp("rows");
