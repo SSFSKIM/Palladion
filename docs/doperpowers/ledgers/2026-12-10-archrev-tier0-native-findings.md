@@ -453,3 +453,22 @@ and S-60k, the MacBook's CPU for W-math]:
 FXP's float32 and binary64 setups cost the same, so the binary64 that identity pins is free on a CPU core; FXP's snap
 pass and int64 side test cost 19-27% more. The CPU path keeps production's rule through C0+; FxpBuilder stays as the
 CPU oracle for GPU output under FXP's rule.
+
+**R1: what fp64 and the correctly rounded primitives cost G1** [timed; L4, G1 at b5a57eaec (round four), the same
+binary under each rule, uptime token `cae81ee8…`, 15:22-15:28Z; GPU ms a frame, resident, batch 1, strips only]:
+
+| workload | production's rule (fp64) | FXP's rule | change | where they differ most |
+|---|---|---|---|---|
+| W-math 1080p / 4K | 0.961 / 1.434 | 0.977 / 1.449 | +2% / +1% | flatten +0.05-0.06 (FXP's grid stage); sw_tile -0.03 |
+| W-illus-flat 1080p / 4K | 9.01 / 16.97 | 8.15 / 14.90 | -10% / -12% | pieces 1.77 to 1.02 / 3.70 to 1.98; sw_tile -0.3 / -0.6; flatten +0.3 |
+| S-60k 1080p | 12.92 | 12.13 | -6% | pieces 1.92 to 1.21; sw_tile -0.6; flatten +0.6 |
+| empty frame 1080p / 4K | 0.286 / 0.303 | 0.332 / 0.350 | +16% | 90 dispatches against 76 |
+
+Under FXP's rule both builders are checked identical to FxpBuilder (selftest; every workload, shuffled repeats,
+batches, regimes and widths). Dropping binary64 and the correctly rounded primitives buys 6-12% on heavy frames,
+almost all in the piece setup, and FXP's snap stage gives part of it back (on small frames all of it): the arithmetic
+identity pins is not what makes G1 slow. Round four's sweep in 8-tile chunks made small frames slower than round
+three (W-math 0.96 / 1.43 against 0.79 / 1.24 ms) and heavy frames level (9.01 / 16.97 / 12.92 against 8.93 / 16.80 /
+12.86); the comparison above is within one commit. Another checkout's build ran on the L4's CPU from 15:25:30Z (load
+7-16): the rows above ran before it; the later fp64 rows' GPU times match their unloaded counterparts within 1-2% and
+their CPU columns are inflated.
