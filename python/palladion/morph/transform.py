@@ -295,7 +295,7 @@ class Transform(Morphing):
             if nid not in ids:
                 continue
             for w in writers:
-                if w is None or lens.related(compiler, w, self) or compiler.before(w, self) \
+                if w is None or _related(compiler, w, self) or compiler.before(w, self) \
                         or compiler.before(self, w):
                     continue
                 raise NotImplementedError(
@@ -313,31 +313,31 @@ class Transform(Morphing):
                     f"before the {what}.")
 
     def _refuse_raw_result_clips(self, compiler) -> None:
-        """A result's node is written by this morph alone, and by what reads the results
+        """A result's node is this morph's own, written by it and by what reads the results
         through the source (the lens's): an item's clip on it is READ_ONLY_HANDLE's, and a
-        clip the author wrote on it directly, which no item records, is refused here, from
-        the writers the lens lists (`lens.writers`)."""
+        clip the author wrote on it directly, which the compile's record does not list (more
+        clips on the property than records), is refused here."""
         for n in self._result_nodes():
-            for w, prop in lens.writers(compiler, self, n):
-                if w is None:
+            for prop in dict.fromkeys(type(n)._prop_names().values()):
+                if len(n.clips(prop)) > len(compiler.written.get((id(n), prop), [])):
                     raise NotImplementedError(
                         f"{type(self).__name__}{at(self)}: a clip written on {_name(n)} directly ({prop}), which no "
                         "animation of the timeline records, changes a result of it, which the morph writes. Write "
                         "ReplacementTransform(a, b) and animate b, its target.")
 
     def _readers(self, compiler) -> None:
-        """What may read the results, asked of the lens: an item beside the play that names
-        a handle (`lens.unordered`); an item after it that names one, and a node that reads
-        live state at every instant (a follow, a live read in its base, a clip no item
-        recorded) (`lens.reads`). Until the lens answers, each waits for it: none builds on
-        the source as authored. A reader the lens resolves writes the results through it."""
+        """What may read the results, asked of the lens: each handle an item after the play,
+        or beside it, names stands for what the lens answers at that item (`lens.stands_for`,
+        which the lens's `at` will answer for every item, refusing one the tree does not
+        order against the play); a node that reads live state at every instant (a follow, a
+        live read in its base, a clip no item recorded) reads what `lens.reads` answers.
+        Until the lens answers, each waits for it: none builds on the source as authored."""
         from palladion.timeline.animation import Animation
 
-        lens.unordered(compiler, self)
         for it in compiler.items:
-            if isinstance(it, Animation) and lens.names(it) and not lens.related(compiler, it, self) \
-                    and compiler.before(self, it):
-                lens.reads(compiler, it, self)
+            if isinstance(it, Animation) and not _related(compiler, it, self) and not compiler.before(it, self):
+                for h in _names(it):
+                    lens.stands_for(compiler, it, h)
         for n in _live_readers(compiler):
             lens.reads(compiler, n, self)
 
@@ -493,6 +493,29 @@ def _live_readers(compiler) -> list:
                     out.append(n)
                     break
     return out
+
+
+def _names(item) -> list:
+    """The handles `item` names: a leaf's own, a group's suspended `group`."""
+    from palladion.mobject.handle import Mobject
+
+    hs = [getattr(item, "group", None)] if getattr(item, "animations", None) is not None else item._handles()
+    return [h for h in hs if isinstance(h, Mobject)]
+
+
+def _related(compiler, x, play) -> bool:
+    """Whether `x` is `play`, a copy of it (a wrapper's stand-in), or a group that holds it."""
+    y = x
+    while y is not None:
+        if y is play:
+            return True
+        y = y.__dict__.get("_copy_of")
+    place = compiler.places.get(id(play))
+    while place is not None and place.parent is not None:
+        if place.parent is x:
+            return True
+        place = compiler.places.get(id(place.parent))
+    return False
 
 
 def _walk(m) -> list:

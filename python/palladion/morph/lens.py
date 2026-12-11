@@ -1,10 +1,10 @@
 """The questions `Transform` asks of V3's per-item table (C3 AD15; V5): one seam each.
 
 AD15 makes `Transform(a, b)`'s source stand for the morph's results after the play. What a
-handle reaches after a play, and what writes a node during one, resolve through V3's
-per-item table and its one accessor (the lens), never through a walk of families standing
-in for it. Until the lens lands, each function here is the one place a question is asked,
-and raises `WaitsForLens` where its answer needs the table.
+handle reaches after a play, and what a live read reaches, resolve through V3's per-item
+table and its one accessor (the lens), never through a walk of families standing in for it.
+Until the lens lands, each function here is the one place a question is asked, and raises
+`WaitsForLens` where its answer needs the table.
 
 **Where a seam answers today.** Only where the table cannot change the answer: the
 substitutions a `Transform` adds are in force from its finish, ordered by the tree
@@ -32,7 +32,7 @@ class WaitsForLens(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForLens_{name}", (WaitsForLens,), {"seam": name})
-           for name in ("stands_for", "members_at", "writers", "reads", "unordered")}
+           for name in ("stands_for", "members_at", "reads")}
 
 
 def stands_for(compiler, item, handle) -> list:
@@ -59,56 +59,19 @@ def members_at(compiler, item, group) -> list:
     raise WAITING["members_at"]("what a plain group holds at an item waits for V3's lens (AD15)")
 
 
-def writers(compiler, item, node) -> list[tuple]:
-    """The writers of `node`, a node of a result, by a clip the tree does not order before
-    `item`: `(writer, property)` for each clip, `writer` None for a clip no item recorded
-    (a raw clip of the core, which the compile's record does not list).
-
-    AD15: "Every resolution of an item's handles to nodes reads through it": an item writes
-    a result where its handles resolve to it."""
-    if not _table_free(compiler, item):
-        raise WAITING["writers"]("the writers of a result's nodes during an item wait for V3's lens (AD15)")
-    out = []
-    for prop in dict.fromkeys(type(node)._prop_names().values()):
-        clips = node.clips(prop)
-        if not clips:
-            continue
-        recs = compiler.written.get((id(node), prop), [])
-        for leaf, by, _, _ in recs:
-            if not compiler.before(leaf, item):
-                out.extend((w, prop) for w in by)
-        if len(clips) > len(recs):  # a result's node is a morph's: the compile writes it only by its record
-            out.append((None, prop))
-    return list(dict.fromkeys(out))
-
-
-def reads(compiler, reader, play) -> bool:
-    """Whether `reader` reads a result of `play`, a `Transform`: an item of the timeline that
-    names a handle, or a node whose own expressions read live state (a follow, a live read
-    in its base, a clip no item recorded), which reads at every instant.
+def reads(compiler, node, play) -> bool:
+    """Whether `node`, which reads live state at every instant (a follow, a live read in its
+    base, a clip no item recorded: `transform._live_readers`), reads a result of `play`, a
+    `Transform`. The lens will answer it from V3's reverse index by authored node
+    (`substituted(node)` or its equal): which `Transform`s make the node a read reaches stand
+    for results, and from which finish. An item after or beside the play reads through its
+    handles, which resolve at the item (`stands_for`).
 
     AD15: "`.animate` chains and live reads go through the table below, and so read the
     results, which is Manim's answer"."""
-    from palladion.timeline.animation import Item
-
-    if _table_free(compiler, reader if isinstance(reader, Item) else None):
+    if _table_free(compiler, None):
         return False
-    raise WAITING["reads"]("whether an item reads a Transform's results waits for V3's lens (AD15)")
-
-
-def unordered(compiler, play) -> list:
-    """The items the tree does not order against `play`, a `Transform`, that name or reach a
-    member of its source's family (each refused by name, with the `Sequential` that orders
-    them). Its own groups, the members it holds and its copies are not among them.
-
-    AD15: "An item that names or reaches a member of `a`'s family and that the tree does not
-    order against the transform is refused, naming both and the `Sequential` that orders
-    them"."""
-    beside = [x for x in compiler.items if names(x) and not related(compiler, x, play)
-              and not compiler.before(x, play) and not compiler.before(play, x)]
-    if all(_table_free(compiler, x) for x in beside):
-        return []
-    raise WAITING["unordered"]("which items beside a Transform reach its source waits for V3's lens (AD15)")
+    raise WAITING["reads"]("whether a live read reaches a Transform's results waits for V3's lens (AD15)")
 
 
 def _table_free(compiler, item) -> bool:
@@ -121,33 +84,4 @@ def _table_free(compiler, item) -> bool:
                for x in compiler.items if isinstance(x, Transform))
 
 
-def names(item) -> list:
-    """The handles `item` names: a leaf's own, a group's suspended `group`."""
-    from palladion.mobject.handle import Mobject
-    from palladion.timeline.animation import Animation
-
-    if not isinstance(item, Animation):
-        return []
-    if getattr(item, "animations", None) is not None:
-        hs = [getattr(item, "group", None)]
-    else:
-        hs = item._handles()
-    return [h for h in hs if isinstance(h, Mobject)]
-
-
-def related(compiler, x, play) -> bool:
-    """Whether `x` is `play`, a copy of it (a wrapper's stand-in), or a group that holds it."""
-    y = x
-    while y is not None:
-        if y is play:
-            return True
-        y = y.__dict__.get("_copy_of")
-    place = compiler.places.get(id(play))
-    while place is not None and place.parent is not None:
-        if place.parent is x:
-            return True
-        place = compiler.places.get(id(place.parent))
-    return False
-
-
-__all__ = ["WAITING", "WaitsForLens", "members_at", "reads", "stands_for", "unordered", "writers"]
+__all__ = ["WAITING", "WaitsForLens", "members_at", "reads", "stands_for"]
