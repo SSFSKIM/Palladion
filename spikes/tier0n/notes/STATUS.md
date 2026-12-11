@@ -17,6 +17,15 @@ margin over production, and what limits it? Findings report (when written):
 | PA | prior art (Vello sparse strips GPU, Li et al., Rive) | notes only | done: notes/prior-art.md |
 | FX | two-class abutting fixture (resident paths vs CPU polylines) | this branch, `common/src/abut_classes.cpp` | done: notes/lead.md |
 
+| G2 | (round of 2026-12-11, byte identity lifted) a GPU-shaped Tier 0: FXP edge rule, order-free binning, coverage computed in the resolve, final colour written, keyed tile reuse; Vulkan then Metal | `spike/tier0-native-g2` (G1 worker) | designing / building offline; hosts wait for the coordinator |
+| JD | the judge without bytes: FD15 adapter for `judge_fixtures.py`, distribution against the CPU mirror, identity hashes, Z-* on outputs; and what the freedom buys a CPU builder | `spike/tier0-native-judge` (FXP worker) | building |
+
+Rules of the round (coordinator, binding): identity with production's bytes or between builders is not required; a ranked
+candidate meets the visual properties (bleed 0, FD15, `b_s` exact point tests, nonzero/even-odd, anchor rule), same-machine
+run-to-run identity over order, threads and batch, and writes every pixel every frame. The report judges in throughput
+terms: GPU ms and CPU core-ms a frame on each side, against the offline CPU path (a worker per core, one-core C0+ build,
+the fused resolve).
+
 ## Workloads (outside the repository: `~/.local/share/tier0n/data/`)
 
 | name | source | per frame (1080p / 4K) |
