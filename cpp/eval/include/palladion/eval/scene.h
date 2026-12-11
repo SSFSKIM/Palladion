@@ -120,7 +120,8 @@ struct NodeGeometry {
     PathResource,  // a PathData resource of the package: a Path2D's, a Glyph's outline, or a Text's or
                    // Equation's outlines; under a trim, where it is the whole range (path_ops.h draws_as_source)
     Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
-                   // a warp, or a path trimmed or dashed. A Screen curve that cannot show a fill and has
+                   // a warp, or a path trimmed or dashed; a LatticeLines' constant read path (its drawn
+                   // lines are the snapshot's, lattice_lines.h). A Screen curve that cannot show a fill and has
                    // no trim or dash has its drawn points cut to a box about the view through its world
                    // transform (curve_clip.h): by the snapshot alone, never here, so every reader of the
                    // scene sees the whole curve

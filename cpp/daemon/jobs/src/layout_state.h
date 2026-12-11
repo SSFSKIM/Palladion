@@ -130,9 +130,11 @@ struct States {
   // place in the flow, and so whose root, may change with it).
   std::vector<std::vector<std::uint32_t>> touched;
   // The swept program's outputs, in slot order, registered as a length is first read in some state
-  // (an ExprRef read in several states is one slot), and each slot's node and member.
+  // (an ExprRef read in several states is one slot), each slot's node and member, and the pose
+  // whose set holds it (-1 for the node's own).
   std::vector<std::uint32_t> outputs;
   std::vector<std::pair<std::uint32_t, const char*>> owner;
+  std::vector<int> owner_pose;
   bool first_shown = true;  // the state before every pose is on screen: no pose ends at frame 0
   /// A real state is on screen from its end to the next; the one before every pose is not where a
   /// pose ends at frame 0.

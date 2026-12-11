@@ -160,10 +160,20 @@ def test_a_dashed_line_whose_ends_vary_gives_the_engine_its_dash_length() -> Non
 def test_the_count_reads_the_ends_of_the_path_the_engine_is_given() -> None:
     from palladion.core import Path
 
-    # Ends within the closing tolerance: the path is emitted closed, so its chord is 0 (two dashes).
+    # Ends within the closing tolerance: the SDK states no Close, so the engine is given the
+    # open line and its chord, 8e-7: Manim's count, max(2, ceil(8e-7 / 1e-7 * 0.5)) = 4.
     near = G.DashedLine((0, 0, 0), (8e-7, 0, 0))
     near.node.dash = Dash(dash_length=1e-7)
-    assert isinstance(near.node, Path) and len(near.get_dash_pieces()) == 2
+    assert isinstance(near.node, Path) and len(near.get_dash_pieces()) == 4
+    # A path given with a Close (a core path an author or a plot writes) ends where its
+    # subpath began: the chord the engine counts from.
+    from palladion.geometry.dashed import emitted_ends
+    from palladion.ir.schema_fb import PathVerb as Verb
+
+    square = [0, 0, 1, 0, 1, 1, 0, 1]
+    open_ = [Verb.MoveTo, Verb.LineTo, Verb.LineTo, Verb.LineTo]
+    assert emitted_ends([*open_, Verb.Close], square) == ((0, 0), (0, 0))
+    assert emitted_ends(open_, square) == ((0, 0), (0, 1))
     # A trailing start with no curve is not emitted: the count is the line's.
     line = G.DashedLine((0, 0, 0), (3, 0, 0))
     line.start_new_path((10, 0, 0))

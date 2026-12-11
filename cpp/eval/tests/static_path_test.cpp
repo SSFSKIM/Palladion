@@ -4,14 +4,22 @@
 // A generated set: static steps under moving ancestors, live and captured reads (in
 // the world and in a moving frame), constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
-// poses and travels; every frame of each, at 1, 2 and 8 shutter steps.
+// poses and travels, morphs (in and out of their spans, chained, painted after their end,
+// trimmed and dashed, under a moving parent and a view group, captured by a step, and
+// unbaked at layout); every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "../src/scene_impl.h"
 #include "palladion/ir/hash.h"
@@ -121,6 +129,8 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   s.tween(fading, P::Opacity, span(8, 12), constant({1}), constant({0.25}));
   const auto raised = s.path(still, unit_square());
   s.tween(raised, P::ZIndex, span(15, 0), constant({0}), constant({3}));  // a step
+  const auto ranked = s.path(still, unit_square());
+  s.tween(ranked, P::PaintRank, span(18, 0), constant({0}), constant({2}));  // a step
   const auto hidden = s.path(still, unit_square());
   s.tween(hidden, P::Visible, span(20, 0), constant({1}), constant({0}));
   const auto sprung = s.path(still, unit_square());
@@ -131,6 +141,72 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   auto built = build(s);
   ASSERT_TRUE(built);
   same_as_reference("moving-ancestors", *built);
+}
+
+TEST(StaticPath, APaintRankChangesOnlyTheFramesItChangesWithin) {
+  // Siblings whose only change is their PaintRank: `stepped` steps from 0 to 2 at frame 10,
+  // `tweened` goes from 0 to 3 over frames 20 to 24, past `still`'s rank of 1 inside a frame.
+  // A step lands on its frame's opening, so it holds through that frame's shutter as through
+  // every other frame's: no frame reruns it, and frame 10 paints the new order at each of its
+  // steps. The tween's rank changes within frames 20 to 23, which rerun it; frames 19 and 24,
+  // on either side, hold. Every frame is the reference's, byte for byte.
+  Package s;
+  Spans span{s, {}};
+  // Placed apart: steps that differ only in the order of identical draws compare equal (the
+  // entity is no field of the comparison), and would be held as one.
+  const auto placed = [&](double x) {
+    const auto n = s.path(0, unit_square());
+    s.base(n, P::Translation, constant({x, 0, 0}));
+    return n;
+  };
+  const auto stepped = placed(0);
+  s.tween(stepped, P::PaintRank, span(10, 0), constant({0}), constant({2}));
+  const auto still = placed(0.5);
+  s.base(still, P::PaintRank, constant({1}));
+  const auto tweened = placed(1);
+  s.tween(tweened, P::PaintRank, span(20, 4), constant({0}), constant({3}));
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("paint-rank", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const auto step_of = [&](std::uint32_t n) {
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == n && impl.order[k].kind == EvalStep::Kind::Property &&
+          impl.order[k].property == P::PaintRank)
+        return k;
+    ADD_FAILURE() << "no PaintRank step for node " << n;
+    return std::uint32_t(-1);
+  };
+  const std::uint32_t step = step_of(stepped), tween = step_of(tweened);
+  for (std::int64_t f = 0; f < 30; ++f) {
+    const auto times = e->step_times(f, 8);
+    const auto rerun = impl.varying_steps(times.front(), times.back());
+    EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), step)) << "frame " << f;
+    EXPECT_EQ(bool(std::count(rerun.begin(), rerun.end(), tween)), f >= 20 && f < 24) << "frame " << f;
+  }
+  // Frame 9 paints `stepped` first, frame 10 last, at every step of its shutter.
+  const auto order = [&](std::int64_t f, std::uint32_t k) {
+    const auto bytes = snapshot_of(*e, f, 8);
+    const auto* steps = root(bytes).overlay()->steps();
+    const auto* draws = steps->Get(std::min<std::uint32_t>(k, steps->size() - 1))->draws();
+    std::vector<std::uint32_t> out;
+    for (const auto* d : *draws) out.push_back(d->entity());
+    return out;
+  };
+  for (std::uint32_t k = 0; k < 8; ++k) {
+    EXPECT_EQ(order(9, k).front(), stepped + 1) << k;
+    EXPECT_EQ(order(10, k).back(), stepped + 1) << k;
+  }
+  // Frame 10 is held (one overlay step for its shutter); frame 21 is not.
+  EXPECT_EQ(root(snapshot_of(*e, 10, 8)).overlay()->steps()->size(), 1u);
+  EXPECT_GT(root(snapshot_of(*e, 21, 8)).overlay()->steps()->size(), 1u);
+  // Inside frame 21 the tween's rank passes 1: its first step paints `tweened` before
+  // `still`, its last after.
+  EXPECT_EQ(order(21, 0), (std::vector<std::uint32_t>{tweened + 1, still + 1, stepped + 1}));
+  EXPECT_EQ(order(21, 7), (std::vector<std::uint32_t>{still + 1, tweened + 1, stepped + 1}));
 }
 
 TEST(StaticPath, AnAncestorsVaryingStrokeScaleMovesAStillStroke) {
@@ -762,6 +838,518 @@ TEST(StaticPath, ANodeThatAvoidsIsKeyedOnItsOwnRowsWithNoContainerAbove) {
     ASSERT_TRUE(a && b);
     for (const std::int64_t f : {0, 3}) EXPECT_EQ(key_of(*a, f, 8), key_of(*b, f, 8)) << "frame " << f;
     for (const std::int64_t f : {5, 8, 9, 11}) EXPECT_NE(key_of(*a, f, 8), key_of(*b, f, 8)) << "frame " << f;
+  }
+}
+
+// ------------------------------------------------------------------ morphs
+
+/// A Morph path from `source` to `target` over `interval`, under `parent`.
+std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
+                    std::uint32_t interval) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), parent, "Morph");
+}
+
+void style(Package& s, std::uint32_t node, std::array<double, 3> fill, double fill_opacity,
+           std::array<double, 3> stroke, double width) {
+  s.base(node, P::FillColor, constant({fill[0], fill[1], fill[2]}));
+  s.base(node, P::FillOpacity, constant({fill_opacity}));
+  s.base(node, P::StrokeColor, constant({stroke[0], stroke[1], stroke[2]}));
+  s.base(node, P::StrokeOpacity, constant({1}));
+  s.base(node, P::StrokeWidth, constant({width}));
+}
+
+std::vector<std::uint8_t> triangle() {
+  return path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::Close},
+                   {0, 0, 2, 0, 1, 2});
+}
+
+/// A square morphing into a triangle over `iv` under `parent`, each endpoint with its own
+/// style and hidden, its progress tweened 0 to 1 over `iv`.
+std::uint32_t square_to_triangle(Package& s, std::uint32_t iv, std::uint32_t parent = 0,
+                                 std::uint32_t endpoint_parent = 0) {
+  const auto a = s.path(endpoint_parent, unit_square());
+  const auto z = s.path(endpoint_parent, triangle());
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.12);
+  for (const auto n : {a, z}) s.base(n, P::Visible, constant({0}));
+  const auto m = morph(s, parent, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  return m;
+}
+
+using Kind = EvalStep::Kind;
+using Steps = std::set<std::pair<Kind, P>>;  // a node's steps, by kind (and property)
+
+/// The steps that run again over frame `frame`'s shutter steps, by node.
+std::map<std::uint32_t, Steps> rerun_of(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 8) {
+  const SceneEvaluator::Impl& impl = impl_of(e);
+  const std::vector<std::int64_t> times = e.step_times(frame, steps);
+  std::map<std::uint32_t, Steps> out;
+  for (std::uint32_t k : impl.varying_steps(times.front(), times.back())) {
+    const EvalStep& step = impl.order[k];
+    out[step.node].insert({step.kind, step.kind == Kind::Property ? step.property : P::Translation});
+  }
+  return out;
+}
+
+/// What a morph runs again while its progress moves and nothing else of it does.
+const Steps kMorphing = {{Kind::Property, P::MorphProgress}, {Kind::Property, P::FillColor},
+                         {Kind::Property, P::FillOpacity},   {Kind::Property, P::StrokeColor},
+                         {Kind::Property, P::StrokeOpacity}, {Kind::Property, P::StrokeWidth},
+                         {Kind::Geometry, P::Translation}};
+
+/// The first difference between a scene the static path gives (`a`) and one evaluated in full
+/// (`b`), every value compared by its bits (a NaN equals the same NaN); empty when there is none.
+std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b) {
+  auto bits = [](const auto& x, const auto& y) {
+    return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
+  };
+  auto same_double = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
+  auto same_bounds = [&](const Bounds& x, const Bounds& y) { return bits(x.min, y.min) && bits(x.max, y.max); };
+  if (a.nodes.size() != b.nodes.size()) return "node count";
+  for (std::size_t i = 0; i < a.nodes.size(); ++i) {
+    const EvaluatedNode &x = a.nodes[i], &y = b.nodes[i];
+    const std::string at = "node " + std::to_string(i) + ": ";
+    for (std::size_t k = 0; k < kPropertyCount; ++k)
+      if (!bits(x.properties[k], y.properties[k])) return at + "property " + std::to_string(k);
+    if (!bits(x.world, y.world) || !bits(x.local, y.local)) return at + "transform";
+    if (x.visible != y.visible || !same_double(x.opacity, y.opacity) || !same_double(x.stroke_scale, y.stroke_scale))
+      return at + "paint";
+    if (!same_bounds(x.bounds, y.bounds) || !same_bounds(x.local_bounds, y.local_bounds)) return at + "bounds";
+    if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
+        !x.geometry.path != !y.geometry.path)
+      return at + "geometry";
+    if (x.geometry.path && (x.geometry.path->verbs != y.geometry.path->verbs ||
+                            !bits(x.geometry.path->points, y.geometry.path->points)))
+      return at + "points";
+  }
+  // A later step's copy takes again only the reads of the steps it runs (evaluate_steps): each
+  // read `a` took is `b`'s.
+  for (std::size_t r = 0; r < a.reads.size() && r < b.reads.size(); ++r)
+    if (a.has_read[r] && (!b.has_read[r] || !same_double(a.reads[r], b.reads[r]))) return "read " + std::to_string(r);
+  return {};
+}
+
+/// Frame `frame` at `steps` shutter steps: each step's scene as the static path gives it equals,
+/// bit for bit, the scene evaluated in full at its time.
+void expect_steps_in_full(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 8) {
+  const SceneEvaluator::Impl& impl = impl_of(e);
+  const auto times = e.step_times(frame, steps);
+  std::vector<EvaluatedScene> fast;
+  impl.evaluate_steps(times, fast);
+  ASSERT_TRUE(fast.size() == 1 || fast.size() == times.size()) << fast.size();
+  for (std::size_t k = 0; k < times.size(); ++k)
+    EXPECT_EQ(scene_difference(fast[fast.size() == 1 ? 0 : k], impl.evaluate(times[k])), "")
+        << "frame " << frame << " step " << k << " of " << steps;
+}
+
+/// A square that morphs into a triangle over frames 5 to 25 (MorphProgress 0 to 1), each
+/// endpoint with its own style; a still square beside it; three nodes that read the morph's
+/// style: one's fill is the morph's fill, live; one's opacity follows its stroke width,
+/// live; one takes its fill opacity at the start of a ProgressClip over frames 10 to 20;
+/// and a label that follows the right edge of the morph's points, live.
+struct MorphScene {
+  Package s;
+  std::uint32_t m = 0, still = 0, fill = 0, dimmed = 0, captured = 0, label = 0;
+  MorphScene() {
+    Spans span{s, {}};
+    m = square_to_triangle(s, span(5, 20));
+    still = s.path(0, unit_square());
+    s.base(still, P::Translation, constant({3, 0, 0}));
+    style(s, still, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+    fill = s.path(0, unit_square());
+    s.base(fill, P::Translation, constant({-3, 0, 0}));
+    s.base(fill, P::FillColor, expr({read(s, m, C::Property, 0, P::FillColor).id,
+                                     read(s, m, C::Property, 1, P::FillColor).id,
+                                     read(s, m, C::Property, 2, P::FillColor).id}));
+    s.base(fill, P::FillOpacity, constant({1}));
+    dimmed = s.path(0, unit_square());
+    s.base(dimmed, P::Translation, constant({0, 3, 0}));
+    s.base(dimmed, P::FillColor, constant({1, 1, 1}));
+    s.base(dimmed, P::FillOpacity, constant({1}));
+    s.base(dimmed, P::Opacity, expr({(read(s, m, C::Property, 0, P::StrokeWidth) * 5.0).id}));
+    captured = s.path(0, unit_square());
+    s.base(captured, P::Translation, constant({0, -3, 0}));
+    s.base(captured, P::FillColor, constant({0, 0, 0}));
+    s.base(captured, P::FillOpacity, constant({1}));
+    progress(s, captured, P::Opacity, span(10, 10), {read(s, m, C::Property, 0, P::FillOpacity, true)});
+    label = s.path(0, unit_square());
+    s.base(label, P::Translation,
+           expr({(read(s, m, C::PointsBox, 3) + 1.5).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.base(label, P::FillColor, constant({1, 1, 0}));
+    s.base(label, P::FillOpacity, constant({1}));
+    span.finish(30);
+  }
+};
+
+TEST(StaticPathMorph, InsideItsSpanOutsideItAndAtEachEnd) {
+  // Every frame before, through and after the morph, its first and last frames included, at 1, 2
+  // and 8 steps: the bytes and diagnostics are the reference's. Inside the span the morph runs
+  // its progress, its five style steps and its points again, and nothing else of it; the live
+  // readers their reading steps (their paint, for the opacity; their transform, for the label);
+  // the still square and the capture held by its ProgressClip nothing.
+  MorphScene f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {5, 6, 12, 24}) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    EXPECT_EQ(steps[f.m], kMorphing);
+    EXPECT_EQ(steps.count(f.still), 0u);
+    EXPECT_EQ(steps.count(f.captured), 0u);
+    EXPECT_TRUE(steps[f.fill].count({Kind::Property, P::FillColor}));
+    EXPECT_TRUE(steps[f.dimmed].count({Kind::Property, P::Opacity}));
+    EXPECT_TRUE(steps[f.dimmed].count({Kind::Paint, P::Translation}));
+    EXPECT_TRUE(steps[f.label].count({Kind::Property, P::Translation}));
+    EXPECT_TRUE(steps[f.label].count({Kind::Transform, P::Translation}));
+    expect_steps_in_full(*e, frame);
+  }
+  // Before it (the frame whose last step is an eighth of a frame short of its start) and from
+  // the frame that opens at its end on, no step of the morph runs again.
+  for (const std::int64_t frame : {0, 4, 25, 29}) {
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun_of(*e, frame).count(f.m), 0u);
+    expect_steps_in_full(*e, frame);
+  }
+}
+
+TEST(StaticPathMorph, ACaptureOfItsStyleTakenWhileItPlays) {
+  // A tracker's step (a zero-length ProgressClip) at frame 12, inside the morph's span, captures
+  // the morph's fill red as it is then; a square is placed by the tracker, live. A captured read
+  // is taken once, at its clip's start, so the tracker holds over every frame: before the step,
+  // its base value; from the frame that opens at it, the capture. Its frames are the reference's.
+  Package s;
+  Spans span{s, {}};
+  const auto m = square_to_triangle(s, span(5, 20));
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({0, 0}));
+  progress(s, t, P::Value, span(12, 0), {read(s, m, C::Property, 0, P::FillColor, true), s.b.constant(0)});
+  const auto placed = s.path(0, unit_square());
+  s.base(placed, P::Translation, expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(2).id, s.b.constant(0).id}));
+  style(s, placed, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-captured-style", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (std::int64_t frame = 0; frame < 30; ++frame) {
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun_of(*e, frame).count(t), 0u);
+    expect_steps_in_full(*e, frame);
+  }
+  // The capture is the morph's fill red at the step: neither the source's nor the target's.
+  const double at_step = impl.evaluate(12 * s.frame).nodes[m][P::FillColor][0];
+  EXPECT_GT(at_step, 0.0);
+  EXPECT_LT(at_step, 1.0);
+  EXPECT_EQ(impl.evaluate(20 * s.frame).nodes[t][P::Value][0], at_step);
+  EXPECT_EQ(impl.evaluate(11 * s.frame).nodes[t][P::Value][0], 0.0);
+}
+
+TEST(StaticPathMorph, AMorphNotPlayingLeavesTheWholeStaticPath) {
+  // A morph and still content, nothing reading it: outside its span no step of the package runs
+  // again and every frame is one overlay step; inside it, exactly the morph's own steps that its
+  // progress moves.
+  Package s;
+  Spans span{s, {}};
+  const auto m = square_to_triangle(s, span(5, 10));
+  for (int k = 0; k < 4; ++k) {
+    const auto p = s.path(s.group(), unit_square());
+    s.base(p, P::Translation, constant({double(k), -2, 0}));
+    style(s, p, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+  }
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-not-playing", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 20; ++frame) {
+    SCOPED_TRACE(frame);
+    const auto steps = rerun_of(*e, frame);
+    const bool playing = frame >= 5 && frame < 15;
+    if (playing) {
+      EXPECT_EQ(steps.size(), 1u);
+      EXPECT_EQ(steps.count(m) ? steps.at(m) : Steps{}, kMorphing);
+    } else {
+      EXPECT_TRUE(steps.empty());
+    }
+    EXPECT_EQ(root(snapshot_of(*e, frame, 8)).overlay()->steps()->size(), playing ? 8u : 1u);
+  }
+}
+
+TEST(StaticPathMorph, TheFramesWhoseShuttersReachTheSpansStartAndEnd) {
+  // The timing solve puts a span's bounds on the frame grid, so the frame whose shutter interval
+  // reaches the morph's start is the one that opens at it, and the one before ends its last step
+  // short of it; at the end, the frame whose last steps run up to it and the one that opens at it.
+  // At 2, 3 and 8 steps, each step of those frames is the scene evaluated in full at its time.
+  MorphScene f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (const std::uint32_t steps : {2u, 3u, 8u})
+    for (const std::int64_t frame : {4, 5, 24, 25}) {
+      SCOPED_TRACE("frame " + std::to_string(frame) + " at " + std::to_string(steps) + " steps");
+      const bool inside = frame == 5 || frame == 24;
+      EXPECT_EQ(rerun_of(*e, frame, steps).count(f.m) ? rerun_of(*e, frame, steps).at(f.m) : Steps{},
+                inside ? kMorphing : Steps{});
+      expect_steps_in_full(*e, frame, steps);
+      // The progress moves within the frames inside, and holds in those outside.
+      const auto times = e->step_times(frame, steps);
+      const double first = impl.evaluate(times.front()).nodes[f.m][P::MorphProgress][0];
+      const double last = impl.evaluate(times.back()).nodes[f.m][P::MorphProgress][0];
+      EXPECT_EQ(first != last, inside) << first << " " << last;
+    }
+  for (const std::uint32_t steps : {1u, 8u})
+    for (const std::int64_t frame : {4, 5, 24, 25}) {
+      const auto got = snapshot_of(*e, frame, steps);
+      set_static_path(false);
+      const auto want = snapshot_of(*e, frame, steps);
+      set_static_path(true);
+      EXPECT_EQ(got, want) << "frame " << frame << " at " << steps << " steps";
+    }
+}
+
+TEST(StaticPathMorph, AChainWhoseEndpointIsAnEarlierMorph) {
+  // A square morphs into a ring over frames 2 to 12; held at its end, it is the source of a
+  // second morph into a triangle over frames 12 to 22. Each runs again only over its own span:
+  // the first link's steps hold while the second plays (its bake took the first as it drew).
+  Package s;
+  const auto first = s.frames(10), second = s.frames(10);
+  s.t().root = s.seq({s.frames(2), first, second, s.frames(4)});
+  const auto a = s.path(0, unit_square());
+  const auto z = s.path(0, path_data({S::PathVerb::MoveTo, S::PathVerb::LineTo, S::PathVerb::LineTo,
+                                      S::PathVerb::LineTo, S::PathVerb::Close, S::PathVerb::MoveTo,
+                                      S::PathVerb::LineTo, S::PathVerb::LineTo, S::PathVerb::LineTo,
+                                      S::PathVerb::Close},
+                                     {-2, -2, 2, -2, 2, 2, -2, 2, -1, -1, -1, 1, 1, 1, 1, -1}));
+  const auto tri = s.path(0, triangle());
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.12);
+  style(s, tri, {0, 0, 1}, 0.25, {1, 0, 1}, 0.08);
+  for (const auto n : {a, z, tri}) s.base(n, P::Visible, constant({0}));
+  const auto one = morph(s, 0, a, z, first);
+  s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+  const auto two = morph(s, 0, one, tri, second);
+  s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+  s.tween(one, P::Opacity, second, constant({1}), constant({0}));  // the first fades as the second plays
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-chain", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {2, 7, 11}) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    EXPECT_EQ(steps[one], kMorphing);
+    EXPECT_EQ(steps.count(two), 0u);
+  }
+  for (const std::int64_t frame : {12, 17, 21}) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    EXPECT_EQ(steps[two], kMorphing);
+    EXPECT_EQ(steps[one], (Steps{{Kind::Property, P::Opacity}, {Kind::Paint, P::Translation}}));
+    expect_steps_in_full(*e, frame);
+  }
+  for (const std::int64_t frame : {0, 22, 25}) EXPECT_TRUE(rerun_of(*e, frame).empty()) << frame;
+}
+
+TEST(StaticPathMorph, PaintAfterItsEnd) {
+  // A morph over frames 2 to 12, then paint written on the held result (C3 AD15) from frame 14:
+  // a fill tween from the current value, an additive stroke width, a released fill opacity, and
+  // the progress moved back under the paint. Between the morph and the paint the morph holds
+  // whole; under the paint, its clipped style steps run again and its points do only while the
+  // progress moves.
+  Package s;
+  const auto iv = s.frames(10), gap = s.frames(2), paint = s.frames(10), back = s.frames(4);
+  s.t().root = s.seq({s.frames(2), iv, gap, s.par({paint, s.seq({s.frames(6), back})}), s.frames(4)});
+  const auto m = square_to_triangle(s, iv);
+  s.tween(m, P::FillColor, paint, from_current(), constant({0, 0, 1}));
+  s.tween(m, P::StrokeWidth, paint, constant({0}), constant({0.1}), S::ClipMode::Additive);
+  const auto c = s.tween(m, P::FillOpacity, paint, from_current(), constant({0}));
+  s.track(m, P::FillOpacity).clips[c]->release = true;
+  s.tween(m, P::MorphProgress, back, from_current(), constant({0.5}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-paint-after-its-end", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {12, 13, 24, 27}) EXPECT_TRUE(rerun_of(*e, frame).empty()) << frame;
+  for (const std::int64_t frame : {14, 19}) {  // the paint, the progress held
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun_of(*e, frame)[m], (Steps{{Kind::Property, P::FillColor},
+                                             {Kind::Property, P::FillOpacity},
+                                             {Kind::Property, P::StrokeWidth}}));
+    expect_steps_in_full(*e, frame);
+  }
+  for (const std::int64_t frame : {20, 23}) {  // the progress moves under the paint
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun_of(*e, frame)[m], kMorphing);
+    expect_steps_in_full(*e, frame);
+  }
+}
+
+TEST(StaticPathMorph, AnEndpointUnderAMovingParent) {
+  // The source sits under a group that moves through the morph and after it: the morph's bake
+  // took it at the start, so the morph runs again only while its progress moves, and the
+  // endpoint's move runs only the endpoint's (and its parent's) steps.
+  Package s;
+  Spans span{s, {}};
+  const auto iv = span(5, 10);
+  const auto mover = s.group();
+  s.tween(mover, P::Translation, span(0, 30), constant({0, 0, 0}), constant({3, 1, 0}));
+  const auto m = square_to_triangle(s, iv, 0, mover);
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-endpoint-moving", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 30; ++frame) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    EXPECT_EQ(steps.count(m) ? steps.at(m) : Steps{}, frame >= 5 && frame < 15 ? kMorphing : Steps{});
+    EXPECT_TRUE(steps[mover].count({Kind::Transform, P::Translation}));
+  }
+  for (const std::int64_t frame : {4, 5, 10, 15, 20}) expect_steps_in_full(*e, frame);
+}
+
+TEST(StaticPathMorph, ATrimAndADashOnTheMorph) {
+  // A dashed morph whose trim end tweens through its span and its dash offset after it: its
+  // points run again under either, its style only while the progress moves.
+  Package s;
+  Spans span{s, {}};
+  const auto iv = span(5, 10);
+  const auto m = square_to_triangle(s, iv);
+  auto& path = *s.pkg->composition->nodes[m]->kind.AsPath2D();
+  path.dash = std::make_unique<S::DashT>();
+  path.dash->count = 5;
+  path.dash->ratio = 0.5;
+  s.tween(m, P::TrimEnd, span(8, 10), constant({0.2}), constant({1}));
+  s.tween(m, P::DashOffset, span(20, 5), constant({0}), constant({0.5}));
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-trim-dash", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const Steps points = {{Kind::Geometry, P::Translation}};
+  auto trim = points, dash = points;
+  trim.insert({Kind::Property, P::TrimEnd});
+  dash.insert({Kind::Property, P::DashOffset});
+  auto with_trim = kMorphing;
+  with_trim.insert({Kind::Property, P::TrimEnd});
+  const std::pair<std::int64_t, Steps> cases[] = {{6, kMorphing}, {10, with_trim}, {16, trim}, {19, Steps{}},
+                                                  {22, dash}, {26, Steps{}}};
+  for (const auto& [frame, want] : cases) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    EXPECT_EQ(steps.count(m) ? steps.at(m) : Steps{}, want);
+    expect_steps_in_full(*e, frame);
+  }
+}
+
+TEST(StaticPathMorph, UnderAViewGroup) {
+  // A morph and its endpoints under the camera's view group (C3 AD4), baked in the group's
+  // coordinates; the camera pans and zooms through the morph and after it. While the camera
+  // alone moves, the morph runs its transform again and neither its points nor its style.
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(0, 30), constant({0, 0, 0}), constant({2, -1, 0}));
+  s.tween(view, P::Scale, span(10, 20), constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  const auto m = square_to_triangle(s, span(5, 10), view, view);
+  const auto other = s.path(view, unit_square());
+  style(s, other, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-view-group", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 30; ++frame) {
+    SCOPED_TRACE(frame);
+    auto steps = rerun_of(*e, frame);
+    Steps want = {{Kind::Transform, P::Translation}};
+    if (frame >= 5 && frame < 15) want.insert(kMorphing.begin(), kMorphing.end());
+    EXPECT_EQ(steps[m], want);
+    EXPECT_EQ(steps[other], (Steps{{Kind::Transform, P::Translation}}));
+  }
+  for (const std::int64_t frame : {4, 5, 10, 15, 20}) expect_steps_in_full(*e, frame);
+}
+
+TEST(StaticPathMorph, AtLayoutWithItsBakeDeferred) {
+  // The layout stage's evaluator (EvaluatorOptions::defer_missing_bakes) on a package whose
+  // morph is not baked yet: a frame that draws it is refused alike with the static path on and
+  // off, at 1 and 8 steps; and each shutter step's scene is the full evaluation's, bit for bit,
+  // the NaN of the morph and of what reads it at every step, a moving node's later steps their
+  // own, never the first step's.
+  Package s;
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+  const auto g = s.group();
+  const auto m = square_to_triangle(s, iv, g);
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto styled = s.path(0, unit_square());
+  s.base(styled, P::Opacity, expr({read(s, m, C::Property, 0, P::FillOpacity).id}));
+  const auto free = s.path(0, unit_square());
+  s.tween(free, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+              ir::entity_stage(*pb, d))
+      << messages(d);
+  auto so_far = pb->closed_so_far(d);
+  ASSERT_TRUE(so_far) << messages(d);
+  auto c = ir::parse_container(so_far->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << messages(d);
+  auto e = SceneEvaluator::create(*c, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  ASSERT_TRUE(e) << messages(d);
+  ASSERT_TRUE(d.items().empty()) << messages(d);
+  for (const std::uint32_t steps : {1u, 8u})
+    for (const std::int64_t frame : {0, 5, 15, 24, 25, 29}) {
+      SCOPED_TRACE("frame " + std::to_string(frame) + " at " + std::to_string(steps) + " steps");
+      ir::Diagnostics on, off;
+      EXPECT_FALSE(e->snapshot(frame, steps, on));
+      set_static_path(false);
+      EXPECT_FALSE(e->snapshot(frame, steps, off));
+      set_static_path(true);
+      EXPECT_EQ(messages(on), messages(off));
+      EXPECT_NE(messages(on).find("BAKE_INPUT_UNAVAILABLE"), std::string::npos) << messages(on);
+    }
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (const std::int64_t frame : {0, 5, 15, 24, 25}) {
+    SCOPED_TRACE(frame);
+    expect_steps_in_full(*e, frame);
+    std::vector<EvaluatedScene> fast;
+    const auto times = e->step_times(frame, 8);
+    impl.evaluate_steps(times, fast);
+    for (const EvaluatedScene& step : fast)
+      for (const auto n : {m, reader, styled}) {
+        EXPECT_TRUE(std::isnan(step.nodes[n].world[12])) << n;
+        EXPECT_TRUE(std::isnan(step.nodes[n][P::FillOpacity][0])) << n;
+      }
+    if (frame >= 5 && frame < 25) {  // the free node moves within the frame, the copies with it
+      ASSERT_EQ(fast.size(), 8u);
+      EXPECT_NE(fast.front().nodes[free].world[12], fast.back().nodes[free].world[12]);
+    }
   }
 }
 

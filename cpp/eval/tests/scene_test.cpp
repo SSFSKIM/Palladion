@@ -16,6 +16,8 @@
 #include <numbers>
 #include <random>
 #include <set>
+#include <tuple>
+#include <vector>
 
 #include "../src/scene_impl.h"
 #include "palladion/eval/bake.h"
@@ -1561,6 +1563,89 @@ TEST(FrameSnapshot, PaintOrderFollowsZIndexAmongSiblings) {
   EXPECT_EQ(draws.Get(0)->entity(), b1 + 1);
   EXPECT_EQ(draws.Get(1)->entity(), c + 1);
   EXPECT_EQ(draws.Get(2)->entity(), a + 1);
+}
+
+/// The entities of the overlay's draws at `frame`'s first step, in paint order.
+std::vector<std::uint32_t> painted(const SceneEvaluator& e, std::int64_t frame, std::uint32_t steps = 1,
+                                   std::uint32_t step = 0) {
+  const auto bytes = snapshot_of(e, frame, steps);
+  std::vector<std::uint32_t> out;
+  const auto* st = root(bytes).overlay()->steps();
+  if (const auto* draws = st->Get(std::min<std::uint32_t>(step, st->size() - 1))->draws())
+    for (const auto* d : *draws) out.push_back(d->entity());
+  return out;
+}
+
+TEST(FrameSnapshot, PaintOrderAmongSiblingsOfEqualZIndexFollowsPaintRank) {
+  // Siblings sort by (z_index, paint_rank), both NaN as 0, node order last: a lower z_index
+  // first whatever its rank, a higher one last whatever its rank; at z_index 0 a negative
+  // rank, then NaN read as 0, then two equal ranks in node order, then the highest rank.
+  // A group's children follow it, ordered among themselves, ahead of a later sibling of
+  // its z_index whose rank is below theirs. Strokes only: one draw per path.
+  Package s;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto a = s.path(0, unit_square());   // z 0, rank 2
+  const auto b = s.path(0, unit_square());   // z 0, rank 1
+  const auto c = s.path(0, unit_square());   // z 0, rank 1: after b
+  const auto d = s.path(0, unit_square());   // z 0, rank NaN: as 0
+  const auto e = s.path(0, unit_square());   // z 0, rank -1
+  const auto lo = s.path(0, unit_square());  // z -1, rank 5: first
+  const auto g = s.group();                  // z 1, rank -5: after every z 0
+  const auto g1 = s.path(g, unit_square());  // rank 1 under g
+  const auto g2 = s.path(g, unit_square());  // rank 0 under g: before g1
+  const auto h = s.path(0, unit_square());   // z 1, rank 0: after g's subtree
+  const auto z0 = s.path(0, unit_square());  // z NaN (as 0), rank 0: d's key, so after d
+  for (auto [n, z, rank] : {std::tuple{a, 0.0, 2.0}, {b, 0.0, 1.0}, {c, 0.0, 1.0}, {d, 0.0, nan}, {e, 0.0, -1.0},
+                            {lo, -1.0, 5.0}, {g, 1.0, -5.0}, {h, 1.0, 0.0}, {z0, nan, 0.0}}) {
+    s.base(n, P::ZIndex, constant({z}));
+    s.base(n, P::PaintRank, constant({rank}));
+  }
+  s.base(g1, P::PaintRank, constant({1}));
+  s.base(g2, P::PaintRank, constant({0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto ev = evaluator(*built);
+  ASSERT_TRUE(ev);
+  EXPECT_TRUE(std::isnan(ev->evaluate(0).nodes[d][P::PaintRank][0])) << "held as NaN; only the order reads it as 0";
+  const std::vector<std::uint32_t> want = {lo + 1, e + 1, d + 1, z0 + 1, b + 1, c + 1, a + 1, g2 + 1, g1 + 1, h + 1};
+  EXPECT_EQ(painted(*ev, 0), want);
+}
+
+TEST(FrameSnapshot, ANodeWithNoPaintRankPaintsAsRankZero) {
+  // Unset, the rank is 0: a sibling ranked -1 goes before it, one ranked 0 after it (node order).
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto b = s.path(0, unit_square());
+  const auto c = s.path(0, unit_square());
+  s.base(b, P::PaintRank, constant({-1}));
+  s.base(c, P::PaintRank, constant({0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto ev = evaluator(*built);
+  ASSERT_TRUE(ev);
+  EXPECT_EQ(ev->evaluate(0).nodes[a][P::PaintRank][0], 0.0);
+  EXPECT_EQ(painted(*ev, 0), (std::vector<std::uint32_t>{b + 1, a + 1, c + 1}));
+}
+
+TEST(FrameSnapshot, APaintRankStepFlipsTheOrderAtItsFrame) {
+  // p and q at rank 0 paint in node order; a step at frame 10 raises p to 1. Frames up to 9
+  // paint p then q, at every shutter step; frame 10 and after, q then p.
+  Package s;
+  const auto p = s.path(0, unit_square());
+  const auto q = s.path(0, unit_square());
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10)});
+  s.tween(p, P::PaintRank, step, constant({1}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto ev = evaluator(*built);
+  ASSERT_TRUE(ev);
+  const std::vector<std::uint32_t> before = {p + 1, q + 1}, after = {q + 1, p + 1};
+  for (std::int64_t f : {0, 9}) {
+    EXPECT_EQ(painted(*ev, f), before) << "frame " << f;
+    for (std::uint32_t k = 0; k < 8; ++k) EXPECT_EQ(painted(*ev, f, 8, k), before) << "frame " << f << " step " << k;
+  }
+  for (std::int64_t f : {10, 11, 19}) EXPECT_EQ(painted(*ev, f), after) << "frame " << f;
 }
 
 TEST(FrameSnapshot, PlanarInWorldContentLiesOnItsCard) {

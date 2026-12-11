@@ -118,6 +118,13 @@ severity = "error"
 summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
 fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
 
+# -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
+
+[PLANE_LINES_END_IN_VIEW]
+severity = "error"
+summary = "A NumberPlane with no ranges runs on without end under the camera, but here a setting of the plane or something in the scene (the message names it) makes it draw as Manim's fixed lines, which have ends, and the scene has a camera call, so its lines can end inside the view."
+fix = "Give the plane x_range and y_range."
+
 # -- V1, the step clip (AD13): a recurrence the build iterates once per frame.
 
 [STEP_NOT_FINITE]
