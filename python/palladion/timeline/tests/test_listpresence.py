@@ -165,23 +165,61 @@ def test_a_layout_call_is_a_stop() -> None:
     assert "makes a layout call, which the model does not follow" in (LP._unported(anim) or "")
 
 
-@pytest.mark.parametrize("name, stop", [("own0483", "the model stops: "), ("own0789", "two edits the timeline leaves "
-                                                                                    "unordered reach one family")])
-def test_where_manim_raises_or_unordered_edits_add_and_remove_one_family_the_model_stops(name, stop) -> None:
+@pytest.mark.parametrize("name, stop", [("own0483", "the model stops: "), ("own0789", "two edits with no proven order")])
+def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop) -> None:
     v = _verdicts(LD.cases()[name])
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
-def test_branches_the_tree_leaves_unordered_that_add_and_remove_nothing_in_common_do_not_stop() -> None:
+def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach() -> None:
     """A native shape: a long Wait beside a Sequential of fades and an anchored Indicate of
-    another shape. Their adds are taken in authored order; nothing one adds the other
-    removes, so the model decides it."""
+    another shape. Nothing proves where the Indicate falls among the fades (an anchor makes
+    the Parallel's times the solve's), and either order gives other lists (the Indicate's
+    entry and the fades' adds take places at the end of the list in that order): a stop,
+    though nothing one edits the other takes off."""
     s = TL.Scene(fps=30)
     a, b, c = P.Square(), P.Circle(), P.Dot()
     s.add(c)
     s.timeline = TL.Parallel(TL.Wait(3), TL.Sequential(P.FadeIn(a), P.FadeOut(b)), P.Indicate(c).at(1.5))
     s.add(b)
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop() -> None:
+    """`FadeIn(a).at(5)` beside `FadeIn(a).at(1)`: authored order is no stand-in for time."""
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.timeline = TL.Parallel(P.FadeIn(a, run_time=0.5).at(5.0), P.FadeIn(a, run_time=0.5).at(1.0))
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_a_wait_needs_no_order_against_edits() -> None:
+    """A Wait edits no list, so its place among the edits beside it changes nothing."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(b)
+    s.timeline = TL.Parallel(TL.Wait(3).at(0.5), TL.Sequential(P.FadeIn(a), P.FadeOut(b)))
     assert _stop_of(s) is None
+
+
+@pytest.mark.parametrize("fade_out_first", [False, True])
+def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_first) -> None:
+    """`FadeOut(b)` ends on the frame `FadeIn(b)` begins, in two branches of a timed
+    Parallel. Manim's plays give an instant's clean-ups before its set-ups (b taken off,
+    then brought back on); the model's canonical order takes one frame's events in authored
+    order, which puts the begin first where its branch comes first: a stop there, not a
+    verdict with b off."""
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    s.add(b)
+    fade_in = TL.Sequential(TL.Wait(1), P.FadeIn(b, run_time=1))
+    fade_out = P.FadeOut(b, run_time=1)
+    s.timeline = TL.Parallel(*((fade_out, fade_in) if fade_out_first else (fade_in, fade_out)))
+    stop = _stop_of(s)
+    if fade_out_first:
+        assert stop is None
+    else:
+        assert (stop or "").startswith("on one frame the model takes a begin before an end")
 
 
 # -- the provisional order writer (stage A; replaced in stage B) --------------------------------
