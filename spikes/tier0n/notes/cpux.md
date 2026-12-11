@@ -256,6 +256,85 @@ rows 110.4, now even (at 4K 183 against 202). At 10 threads geometry is most of 
 its per-draw core time grows 1.85x at 10 threads against 1.23x at 6 (the four efficiency cores and memory traffic),
 where C0+'s items scale 6x; per-thread temporaries did not change it.
 
+## Q2: what the 64-sample masks cost, and what 32, 16 or no masks buy
+
+The owner's rule (challenge any constraint that caps speed) reopened root I4's hybrid: G2's complex pixels and
+simple non-chain pixels take 64-sample masks. Three builds of the executor behind `CPUX_SAMPLES` (lanes.h; 8fb300a26),
+each its own library beside the 64-sample one:
+
+- **s32, s16**: 32 or 16 samples, the complexity rule and the fragment resolve unchanged, int32 lanes kept. No
+  every-2nd or every-4th subset of the standard pattern is stratified in x (25 of 32 and 10 of 16 columns), and no
+  32-sample n-rooks subset holds the four 3D positions, so both patterns are new on the same 2^-10 grid
+  (`tools/gen_small_pattern.py`): n-rooks, multi-jittered (8 x 4 and 4 x 4 cells), the four 3D positions exact (b_s
+  stays a point test). Worst single-edge coverage error: 0.082 (32) and 0.125 (16), against 0.041 for the standard
+  64 (its every-2nd subset: 0.132, every-4th: 0.196).
+- **nm**: no masks. Every touched pixel of every draw takes the accumulated winding integral, clamped (`cov_of`),
+  and no pixel is complex, so every one composites per draw (the conflation form).
+
+Checks (palladion-cpu, 1080p and 4K, 1 and 32 threads): the 64-sample build is still G2's function (`check` 0
+mismatches on S-60k, W-illus-flat, F-lanes, G2-denorm-fuzz, F-coverage, F-axis; `kept` 0 on S-60k and
+W-illus-flat). The four builds' renders of F-lanes, S-60k, W-illus-flat and F-abut-white hash equal on x86 (AVX2)
+and arm64 (this Mac; NEON kernels neon2, neon1 and scalar all equal), so FD15's figures hold on both.
+
+**Share.** `tier0n-cpux-prof` times each mask pixel's whole branch (`mask_pixels`: the lanes' setup, kernel,
+fragments and record). palladion-cpu, the retake at foreign load 4-7 cores, share of the frame (kept form), 1 / 32
+threads:
+
+| workload | mask pixels / frame | mask pixels' share | the mask kernel alone | what `nm` removes (measured) |
+|---|---|---|---|---|
+| S-60k 1080p | 1.07 M of 1.60 M touched | 18.2 / 19.4% | 7.0% | 17% at 1 thread |
+| S-60k 4K | 1.57 M of 3.08 M | 15.3 / 17.5% | 5.8% | 18% |
+| W-illus-flat 1080p | 0.64 M of 0.74 M | 24.9 / 25.3% | 10.1% | 10% |
+| W-illus-flat 4K | 1.14 M of 1.35 M | 25.9 / 26.9% | 10.2% | 11% |
+
+The prof build runs 27-34% slower than the plain one on x86 (its counter reads sit in per-pixel sections), so
+its shares lean high. The last column is the measured saving: masks' cost net of the analytic area that replaces
+them, plus the chain tests and fragments that go with them. On the mini (734123074 rows, kernel only, 1 thread) the
+kernel's share is about twice x86's: S-60k 15.8 / 12.8% (1080p / 4K), W-illus-flat 18.7 / 20.0%.
+
+**Speed** (palladion-cpu, premerge load 14-23, untimed; arms interleaved frame by frame to the kept form, medians
+of 3; 64-sample build's ms over each variant's, round 1 / round 2):
+
+| workload | threads | 64 (ms) | s32 | s16 | nm |
+|---|---|---|---|---|---|
+| S-60k 1080p | 1 | 200.5 / 196.5 | 1.03 / 1.04 | 1.08 / 1.08 | 1.20 / 1.21 |
+| S-60k 4K | 1 | 327.1 / 387.5* | 1.04 / 1.24* | 1.06 / 1.25* | 1.21 / 1.25* |
+| S-60k 1080p | 32 | 15.7 / 13.7 | 0.97 / 1.03 | 1.00 / 1.05 | 1.12 / 1.20 |
+| S-60k 4K | 32 | 24.4 / 21.4 | 0.97 / 1.08 | 1.05 / 1.11 | 1.14 / 1.30 |
+| W-illus-flat 1080p | 1 | 108.6 / 105.4 | 1.05 / 1.05 | 1.09 / 1.09 | 1.11 / 1.11 |
+| W-illus-flat 4K | 1 | 172.0 / 172.8 | 1.05 / 1.06 | 1.10 / 1.10 | 1.13 / 1.13 |
+| W-illus-flat 1080p | 32 | 10.0 / 8.7 | 1.06 / 1.08 | 1.12 / 1.11 | 1.31 / 1.21 |
+| W-illus-flat 4K | 32 | 13.8 / 12.8 | 1.02 / 0.99 | 1.08 / 1.08 | 1.10 / 1.18 |
+
+\* disturbed: the 64-sample arm 18% slower than in round 1 (foreign load 21.6 cores). The kept form shrinks only
+under nm (S-60k 1080p 17.4 to 13.2 MB, W-illus-flat 9.1 to 6.5 MB).
+
+Narrower masks save about half (s32) or three quarters (s16) of the kernel's share and nothing else: the setup,
+the starting windings, fragments and the record are per pixel, not per lane. By that arithmetic the mini's larger
+kernel share caps s32 near 1.09-1.11x and s16 near 1.13-1.18x there too.
+
+**FD15** (`judge_fixtures.py` through the shim and `tier0n-cpux render`, frames 0-3, 1080p / 4K, worst over frames;
+palladion-cpu):
+
+| fixture | 64 | s32 | s16 | nm |
+|---|---|---|---|---|
+| F-abut-white: dB; bleed | 63.19 / 66.46; 0 | 62.97 / 66.35; 0 | 62.04 / 65.98; 0 | **29.36 / 32.35; 93 codes (fail)** |
+| F-abut-color: dB; max code | 56.94 / 59.93; 19 | 52.65 / 55.67; 35 | 48.69 / 51.70; 54 | **33.70 / 36.68; 77 (fail)** |
+| F-axis: dB; max code | 66.79 / 73.04; 8 | 62.30 / 66.45; 17 | 53.88 / 60.45; 31 | **40.53 / 44.33; 73 (fail)** |
+| F-coverage: max error (cap 0.12); RMS edge | 0.071 / 0.069; 0.011 | 0.117 / 0.120; 0.012 | **0.189 / 0.196 (fail)**; 0.013 | 0.063 / 0.058; 0.010 |
+| judged checks passed | 32 / 32 | 32 / 32 | 24 / 32 | 8 / 32 |
+
+s32 passes with F-coverage at its cap (0.1198 against 0.12) and F-abut-color 4 dB down. s16 fails F-coverage's
+maximum and leaves F-abut-color 0.7 dB above its floor. nm fails every fixture with shared edges: background shows
+through every abutting edge (F-abut-white's interior bleed 92 codes on each channel, about 30 dB), the conflation
+artefact; on lone edges (F-coverage) exact area beats the 64 samples.
+
+**Answer under the stop rule.** No variant reaches 1.3x on the heavy frames at 1 thread on x86 (best: nm on S-60k,
+1.20-1.21x), so each stops here with no tuning. The 64-sample masks cost 15-27% of the executor's frame on x86 by
+the counters, of which removing them outright recovers 10-18%, and the quality that removal costs is the abutting
+edge. The mini's row (`q2.sh ... check share time` under a gate hold, about 15 minutes with the build) can only
+change nm's figure.
+
 ## Checks (all untimed)
 
 At 2^-10 (a276a1cae, G2's model of 776cc5e76; palladion-cpu, load 28-37, 1080p and 4K): `check` 0 mismatches on
@@ -310,6 +389,9 @@ threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at
   `cpux/xprof.sh`, `cpux/final.sh`: the ARM work's mini rows (gate holds).
 - `tier0n-cpux lanecheck FILE.pdl [--scales] [--threads]`: the int32 lanes against the int64 path, both grids;
   `cpux/tools/gen_lanes.py` writes F-lanes.
+- `tier0n-cpux render PDL FRAME SCALE OUT [--variant 64|s32|s16|nm] [--threads T]`: a frame's RGBA8 (the FD15
+  shim's candidate command). `time` takes the arms `kept_s32`, `kept_s16`, `kept_nm`. `cpux/q2.sh <data> <out dir>
+  <commit> check|share|time|fd15...`: Q2's rows (Q2_HOST, Q2_THREADS).
 - `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
 - `tier0n-mixed FILE.pdl --backend vulkan|metal [--every N] [--scales] [--loops L] [--modes gpu,cpu,mixed]
   [--workers W --worker-threads T] [--slots S] [--check 1]`, and `cpux/mixed.sh` around it.
