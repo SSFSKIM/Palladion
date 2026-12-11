@@ -170,7 +170,10 @@ struct Builder::Impl {
     }
   }
   ~Impl() {
-    dev.idle();
+    try {
+      dev.idle();
+    } catch (...) {  // a lost device: report the error that lost it, not a terminate
+    }
     for (auto* b : {paths, verbs, points, work, paints, data, tiles, cmds, lists, ctr})
       if (b) dev.destroy(b);
     for (auto& s : slots)

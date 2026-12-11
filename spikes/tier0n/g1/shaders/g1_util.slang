@@ -7,7 +7,8 @@
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void set_args(uint3 tid : SV_DispatchThreadID) {
-  uint n = gCtr[pc.a] * max(pc.d, 1u);
+  // after an overflow every later dispatch is empty: its counts may come from regions a skipped stage left stale
+  uint n = overflowed() ? 0u : gCtr[pc.a] * max(pc.d, 1u);
   uint g = (n + pc.b - 1u) / pc.b;
   gCtr[K_ARGS + 4u * pc.c] = g;
   gCtr[K_ARGS + 4u * pc.c + 1u] = 1u;
@@ -18,7 +19,7 @@ void set_args(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void set_div(uint3 tid : SV_DispatchThreadID) {
-  gCtr[pc.c] = (gCtr[pc.a] + pc.b - 1u) / pc.b;
+  gCtr[pc.c] = overflowed() ? 0u : (gCtr[pc.a] + pc.b - 1u) / pc.b;
 }
 
 // ---------------------------------------------------------------- scan
@@ -53,6 +54,7 @@ uint wg_exclusive(uint v, uint lid, uint nthreads, out uint total) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void scan_reduce(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   for (uint c = 0u; c < k; ++c) {
     uint s = 0u;
@@ -69,6 +71,7 @@ void scan_reduce(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(1024, 1, 1)]
 void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   uint nb = (n + kScanBlock - 1u) / kScanBlock;
   uint per = (nb + 1023u) / 1024u;
@@ -100,6 +103,7 @@ void scan_top(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(1024, 1, 1)]
 void scan_one(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   for (uint c = 0u; c < k; ++c) {
     uint carry = 0u;
@@ -131,6 +135,7 @@ void scan_one(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void scan_down(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;  // before any barrier, so uniform in the group
   uint n = scan_n(), k = pc.b;
   for (uint c = 0u; c < k; ++c) {
     uint v[4];

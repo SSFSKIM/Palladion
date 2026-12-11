@@ -329,6 +329,7 @@ void as_finish(uint3 tid : SV_DispatchThreadID) {
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void lists(uint3 tid : SV_DispatchThreadID) {
+  if (overflowed()) return;
   uint t = tid.x, nt = cU(C_NTW) * cU(C_NROWS);
   if (t >= nt) return;
   uint rank = wget(R_WTFLAG, t);
