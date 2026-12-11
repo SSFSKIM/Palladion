@@ -489,26 +489,25 @@ def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
     assert child.parent is None and child not in inner.root.children
 
 
-def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
+def test_enrolling_a_parent_after_many_enrolled_children_is_linear(monkeypatch) -> None:
     """Counts the work and not the time, which is the machine's load as much as the code's: the
     lines Python runs while a parent is enrolled whose children the transaction holds already.
     A loop on one line counts once per pass, and a search of a list made inside C (`remove`,
-    `in`, `index`) runs the line of `Kid.__eq__` for each element it passes. Eight times the
-    children may run at most eight times the lines; a pass over the children for each child
-    runs sixty-four times. No collection runs while the lines are counted: one would run the
-    finalizers of whatever the suite left behind, and their lines are not the enroll's."""
+    `in`, `index`) runs the line of the `__eq__` given to `Group` here for each element it
+    passes. Eight times the children may run at most eight times the lines; a pass over the
+    children for each child runs sixty-four times. No collection runs while the lines are
+    counted: one would run the finalizers of whatever the suite left behind, and their lines
+    are not the enroll's."""
     import gc
     import sys
 
-    class Kid(Group):
-        def __eq__(self, other):
-            return self is other
-
-        __hash__ = object.__hash__
+    # On `Group` for this test alone, and not on a subclass: a node class made here would
+    # outlive the test among `Node`'s subclasses, which other tests enumerate.
+    monkeypatch.setattr(Group, "__eq__", lambda a, b: a is b, raising=False)
 
     def lines(k: int) -> int:
         s = scene()
-        kids = [Kid() for _ in range(k)]
+        kids = [Group() for _ in range(k)]
         ran = 0
 
         def line(frame, event, arg):
