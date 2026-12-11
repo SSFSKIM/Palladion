@@ -212,8 +212,14 @@ TEST(LatticeStability, APieceTheCoincidenceTestClosesDrawsAsAnOpenOne) {
   // Manim's test is per coordinate, |p0 - p1| <= 1e-6 + 1e-5 |p1|. A piece cut to the box is
   // 10 frame units long (the frame's 8 and an eighth of it each side) or 16.2 across: 10 / z
   // scene units. About c1000 each coordinate is about 707 units out, a tolerance of 0.00707:
-  // nothing closes at 1000x (0.01 > 0.00707); every piece closes at 10^6x, where a closed piece
-  // differs from an open one by up to 1.7 codes along its edges (reported).
+  // nothing closes at 1000x (0.01 > 0.00707); every piece closes at 10^6x. stroke.h, at
+  // stroke_draw, word for word:
+  // A piece the writer cut can pass the test where Manim's uncut line does not: once a
+  // magnification times a coordinate's distance from the scene origin reaches about 1e6 (a plane's
+  // lattice line cut to the view, C3 V7), the piece is stroked closed, and its edges differ from the
+  // open stroke by up to 1.7 codes (measured at 1e6x about (707.1004, -707.1003); C1's named limit,
+  // issue #257).
+  // Bound loosely here (2 codes), so a regression fails and the figure is printed.
   for (const double z : {1000.0, 1e6}) {
     const Camera c = panned(kCentres[2], z, 7);
     const auto as_is = plane_a(c), open = without_scene_maps(as_is);
@@ -231,15 +237,16 @@ TEST(LatticeStability, APieceTheCoincidenceTestClosesDrawsAsAnOpenOne) {
       covered += a[i];
     }
     std::printf("LATTICE closed piece  %gx about c1000: %zu pieces closed by the test; against the same draws open: "
-                "%zu px differ, %zu by over half a code, worst %.3g at (%zu, %zu): %.4f closed, %.4f open "
-                "(coverage %.0f px)\n", z, closed, differ, over_code, double(worst), at % kW, at / kW, double(a[at]),
+                "%zu px differ, %zu by over half a code, worst %.3g (%.2f codes) at (%zu, %zu): %.4f closed, %.4f open "
+                "(coverage %.0f px)\n", z, closed, differ, over_code, double(worst), double(worst) * 255, at % kW, at / kW, double(a[at]),
                 double(b[at]), covered);
     EXPECT_GT(covered, 1000.0);
     if (z == 1000) {
       EXPECT_EQ(closed, 0u);
       EXPECT_EQ(differ, 0u);
-    } else {  // reported, not bound: brought to C1 (K5.c's), 2026-12-10
+    } else {  // C1's named limit (issue #257): within 2 codes
       EXPECT_GT(closed, 0u);
+      EXPECT_LE(worst, 2.0f / 255) << worst * 255 << " codes";
     }
   }
 }
