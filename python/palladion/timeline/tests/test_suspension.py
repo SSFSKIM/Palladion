@@ -414,11 +414,11 @@ def test_suspenders_are_found_by_node_not_by_scanning_every_leaf(monkeypatch) ->
 
 class _Asks(Fade):
     """A fade that asks, from its plan, who suspends `ask`'s node (`Compiler.suspenders`),
-    and records the interval its own clips are written over."""
+    and records in `_WRITTEN` the interval its own clips are written over."""
 
     def __init__(self, mob, ask, **kwargs):
         super().__init__(mob, **kwargs)
-        self.ask, self.got, self.written = ask, None, {}
+        self.ask, self.got = ask, None
 
     def _plan(self, compiler) -> None:
         super()._plan(compiler)
@@ -446,13 +446,14 @@ def test_suspenders_names_each_suspending_item_with_the_interval_its_clips_are_w
     probe = _Asks(a, a, run_time=0.5)
     beside, other = _Logged(a), _Logged(b)
     not_suspending = _Unsuspending(a, (1.0, 0.0, 0.0))
-    s.timeline = TL.Sequential(probe, TL.Parallel(beside, not_suspending), other)
+    play = TL.Parallel(beside, not_suspending)
+    s.timeline = TL.Sequential(probe, play, other)
     _WRITTEN.clear()
     s.to_wire()
     assert [x for x, _ in probe.got] == [probe, beside]  # not `other` (b's), not the unsuspending writer
     for item, span in probe.got:  # under the default clock: the animation's own interval, as an anchor pair
         assert span is _WRITTEN[id(item)]
-        assert span is not probe.compiler.intervals[id(s.timeline)]
+    assert probe.got[1][1] is not probe.compiler.intervals[id(play)]  # the member's own, not its play's
     assert probe.compiler.suspenders(b.node) == [(other, _WRITTEN[id(other)])]
 
 
@@ -470,3 +471,31 @@ def test_suspenders_gives_a_succession_member_its_own_window_not_the_successions
     assert set(members) == {id(first), id(second)}  # a rate function other than linear remaps them
     spans = dict((id(x), iv) for x, iv in probe.got)
     assert spans[id(first)] is members[id(first)] and spans[id(second)] is members[id(second)]
+
+
+class _OwnTrim(Animation):
+    """Suspends updating, and writes its subject's `trim_end` through the compiler on its
+    own interval (`_write_clips`): in a lagged group, a member placed at its lag."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_end", to=(0.2,), during=interval)
+
+
+def test_suspenders_gives_a_lagged_groups_member_as_its_group_over_the_groups_own_span() -> None:
+    """A member of a lagged group that writes clips of its own is placed on an interval of
+    its own, but what suspends its node is the group, over the group's leaf interval: in
+    Manim the group suspends its members' objects from its own begin to its own finish
+    (`AnimationGroup.begin`, `finish`), which is the span `freeze_unwritten` holds."""
+    a, b = square(), square(at=(2.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    member = _OwnTrim(a)
+    group = TL.LaggedStart(member, Fade(b), lag_ratio=0.5)
+    probe = _Asks(b, a, run_time=0.5)
+    s.timeline = TL.Sequential(probe, group)
+    s.to_wire()
+    c = probe.compiler
+    assert any(m is member for m, _ in c.member_clips)  # placed on its own interval
+    leaf = dict((id(x), iv) for x, iv in c.leaves)[id(group)]
+    assert [(x, iv) for x, iv in probe.got] == [(group, leaf)]  # the group, over its leaf interval
+    assert all(x is not member for x, _ in probe.got) and leaf is not c.intervals[id(member)]

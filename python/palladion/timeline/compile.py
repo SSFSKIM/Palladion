@@ -777,7 +777,10 @@ class Compiler(PresenceMixin):
         member's), not its play's. Its `start` and `end` are the solver's anchors, which a
         clip placed against them follows (`during=`), not numbers: no time is solved while
         the compile runs. `prop` is accepted and not yet read: today an item suspends every
-        followed property of the nodes it holds (`frozen`, per node)."""
+        followed property of the nodes it holds (`frozen`, per node). The answer is taken
+        from the families as they stand when it is first asked in a compile, so an item
+        that grows a frozen subject's subtree in a later `_plan` or `emit` is not seen by
+        an earlier ask; nothing does that today."""
         del prop  # per node until the live and frozen rule makes it per property (AD7)
         spans = self.__dict__.get("_suspender_spans")
         if spans is None:
