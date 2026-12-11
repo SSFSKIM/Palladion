@@ -1,7 +1,9 @@
 """`Transform(a, b)` (C3 AD15; V5): a source that stands for its result. Each refusal
-the first cut makes beside the form it names, applied as worded and building
+that reads the morph beside the form it names, applied as worded and building
 (`test_transform_refusals.py`'s form); the chain's frames against Manim are
-`test_transform_chain.py`'s."""
+`test_transform_chain.py`'s. What waits for V3's lens (what a handle stands for after the
+play, what reads or writes a result) is a strict expected failure naming the seam
+(`transform_lens.pending`)."""
 
 from __future__ import annotations
 
@@ -12,7 +14,7 @@ from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential
 
 from . import golden
-from .test_transform_routes import REFUSED
+from .transform_lens import pending
 
 
 def _scene(*items, adds=()) -> Scene:
@@ -90,14 +92,25 @@ def test_replace_mobject_with_target_in_scene_is_a_replacement_transform() -> No
     assert wire(Transform, replace_mobject_with_target_in_scene=True) == wire(ReplacementTransform)
 
 
-def test_remover_is_refused_and_its_remedy_builds(built) -> None:
-    from palladion import FadeOut, ReplacementTransform, Square, Triangle
+def test_a_remover_builds_and_its_source_still_stands_for_the_results(built) -> None:
+    """`remover=True` takes the results off at the end (`test_transform_chain.py` compares
+    its frames with Manim's); the source still stands for them, so a later item on it waits
+    for the lens like any other (`test_a_later_transform_of_a_removed_source_hands_over`)."""
+    from palladion import Square, Triangle
     from palladion.morph import Transform
 
-    with pytest.raises(NotImplementedError, match=r"remover=True.*ReplacementTransform\(a, b\), FadeOut\(b\)"):
-        Transform(Square(), Triangle(), remover=True)
-    a, b = Square(), Triangle()
-    built(ReplacementTransform(a, b), FadeOut(b), adds=[a])
+    a = Square()
+    ev = built(Transform(a, Triangle(), remover=True, key="t"), adds=[a])
+    assert not ev.visible("t.morph", ev.spans["t"][1])
+
+
+@pending("stands_for", "visibility is apart from identity: the later play hands over from results off screen")
+def test_a_later_transform_of_a_removed_source_hands_over(built) -> None:
+    from palladion import Circle, Square, Triangle
+    from palladion.morph import Transform
+
+    a = Square()
+    built(Transform(a, Triangle(), remover=True), Transform(a, Circle()), adds=[a])
 
 
 # -- an item that names the source after the transform -------------------------------------
@@ -118,62 +131,69 @@ def _later_items():
     ]
 
 
-@pytest.mark.parametrize("index", range(6), ids=[n for n, _, _ in _later_items()])
-def test_an_item_naming_the_source_after_a_transform_is_refused_and_its_remedy_builds(index, built) -> None:
-    """What such an item reads of the source is the transform's results, which the
-    per-item lens (V3's) resolves; until it lands each is refused, naming the form to
-    write: a ReplacementTransform for the morph, and the item on its target."""
-    from palladion import Circle, ReplacementTransform, Square
+@pytest.mark.parametrize("index", [pytest.param(i, id=n, marks=pending("stands_for" if n.startswith("a Transform")
+                                                                       else "reads"))
+                                   for i, (n, _, _) in enumerate(_later_items())])
+def test_an_item_naming_the_source_after_a_transform_builds(index, built) -> None:
+    """What such an item reads of the source is the transform's results, which the lens
+    resolves."""
+    from palladion import Circle, Square
     from palladion.morph import Transform
 
     name, item, beside = _later_items()[index]
     a = Square()
-    refused = _scene(Transform(a, Circle()), item(a), adds=[a, *beside])
-    with pytest.raises(NotImplementedError, match=REFUSED):
-        refused.to_wire()
-    name, item, beside = _later_items()[index]
-    a, b = Square(), Circle()
-    built(ReplacementTransform(a, b), item(b), adds=[a, *beside])
+    built(Transform(a, Circle()), item(a), adds=[a, *beside])
 
 
-def test_a_transform_of_a_member_of_the_source_after_it_is_refused_and_its_remedy_builds(built) -> None:
-    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+@pending("stands_for", "the alignment kept two members two, so the member stands for its one result")
+def test_a_transform_of_a_member_of_the_source_after_it_builds(built) -> None:
+    from palladion import Circle, Square, Triangle, VGroup
     from palladion.morph import Transform
 
     x, y = Square(), Circle()
     g = VGroup(x, y)
-    with pytest.raises(NotImplementedError, match=REFUSED):
-        _scene(Transform(g, VGroup(Triangle(), Square(0.5))), Transform(x, Circle(0.2)), adds=[g]).to_wire()
-    x, y = Square(), Circle()
-    g, b = VGroup(x, y), VGroup(Triangle(), Square(0.5))
-    built(ReplacementTransform(g, b), Transform(b[0], Circle(0.2)), adds=[g])
+    built(Transform(g, VGroup(Triangle(), Square(0.5))), Transform(x, Circle(0.2)), adds=[g])
 
 
-UNORDERED = (r"Indicate at .* and Transform at .* both name .* does not order them.*Write the two in a "
-             r"Sequential: Sequential\(Indicate\(a\), Transform\(a, b\)\) for Indicate first, or "
-             r"Sequential\(ReplacementTransform\(a, b\), Indicate\(b\)\) for it after the morph")
+def _refused(scene, match: str) -> None:
+    """`scene` is refused by name, matching `match`; a seam waiting for the lens passes
+    through (the test's expected failure)."""
+    import re
+
+    from palladion.morph.lens import WaitsForLens
+
+    try:
+        scene.to_wire()
+    except WaitsForLens:
+        raise
+    except NotImplementedError as e:
+        assert re.search(match, str(e), re.S), str(e)
+    else:
+        raise AssertionError("built")
 
 
-def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_and_either_order_as_named_builds(
-        built) -> None:
-    """The refusal names the Sequential that builds for each order; applied to each scene
-    in the order it was written, it builds."""
-    from palladion import Circle, Indicate, ReplacementTransform, Square
+UNORDERED = r"Indicate at .* Transform at .*Sequential"
+
+
+def test_an_item_on_the_source_before_the_transform_builds(built) -> None:
+    from palladion import Circle, Indicate, Square
     from palladion.morph import Transform
-    from palladion.timeline import Parallel
 
-    a = Square()
-    with pytest.raises(NotImplementedError, match=UNORDERED):  # Indicate written second: meant after the morph
-        _scene(Parallel(Transform(a, Circle()), Indicate(a)), adds=[a]).to_wire()
-    a, b = Square(), Circle()
-    built(ReplacementTransform(a, b), Indicate(b), adds=[a])
-    a = Square()
-    with pytest.raises(NotImplementedError, match=UNORDERED):  # written first: meant before it
-        _scene(Parallel(Indicate(a), Transform(a, Circle())), adds=[a]).to_wire()
     a = Square()
     built(Indicate(a), Transform(a, Circle()), adds=[a])
 
 
+@pending("unordered", "the refusal names both and the Sequential that orders them (V3's, on the table)")
+def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_by_name(built) -> None:
+    from palladion import Circle, Indicate, Square
+    from palladion.morph import Transform
+    from palladion.timeline import Parallel
+
+    a = Square()
+    _refused(_scene(Parallel(Transform(a, Circle()), Indicate(a)), adds=[a]), UNORDERED)
+
+
+@pending("reads")
 def test_an_item_on_the_target_after_a_transform_builds(built) -> None:
     """The target is never the source's: an item on it after the transform reads the
     target as authored, and builds."""
@@ -187,23 +207,20 @@ def test_an_item_on_the_target_after_a_transform_builds(built) -> None:
 
 # -- writes on a result's node ---------------------------------------------------------------
 
-def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_target_builds(built) -> None:
-    """Paint written on a result after its morph would be dropped (the bake's paint
-    overrides the node's at every progress, until V2's paint cure), so every way to it is
-    refused by name: through the source (the per-item lens's refusal), through the drawn
-    handle `t.morph`, and on a pair's own node (READ_ONLY_HANDLE, both)."""
+def test_a_write_on_a_result_by_its_drawn_handle_or_node_is_refused_and_animating_a_replacements_target_builds(
+        built) -> None:
+    """A result is written by its morph and, once the lens lands, by what reads it through
+    the source; through the drawn handle `t.morph`, or a pair's own node, a write is refused
+    (READ_ONLY_HANDLE), naming the form to write."""
     from palladion import RED, Circle, ReplacementTransform, Square, Triangle, VGroup
     from palladion.morph import Transform
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject import Mobject
 
     a = Square()
-    with pytest.raises(NotImplementedError, match=REFUSED):
-        _scene(Transform(a, Circle()), a.animate.set_color(RED), adds=[a]).to_wire()
-    a = Square()
     t = Transform(a, Circle())
     with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE.*results of Transform.*Write "
-                                              r"ReplacementTransform\(a, b\) and paint b"):
+                                              r"ReplacementTransform\(a, b\) and animate b, its target\."):
         _scene(t, t.morph.animate.set_color(RED), adds=[a]).to_wire()
     a = Square()
     t = Transform(a, VGroup(Triangle(), Circle()))
@@ -212,18 +229,27 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     leaf = Mobject(t.morph.node.children[1])
     scene.timeline = Sequential(t, leaf.animate.set_fill(RED))
     with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: \w+'s clip on fill_color writes .*results of "
-                                              r"Transform.*Write ReplacementTransform\(a, b\) and paint b"):
+                                              r"Transform.*Write ReplacementTransform\(a, b\) and animate b"):
         scene.to_wire()
     a, b = Square(), Circle()
     built(ReplacementTransform(a, b), b.animate.set_color(RED), adds=[a])
+
+
+@pending("reads", "paint on a result after its morph shows (V2's paint head, schema 21)")
+def test_paint_on_the_source_after_a_transform_builds(built) -> None:
+    from palladion import RED, Circle, Square
+    from palladion.morph import Transform
+
+    a = Square()
+    built(Transform(a, Circle()), a.animate.set_color(RED), adds=[a])
 
 
 @pytest.mark.parametrize("cls", ["ReplacementTransform", "Transform"])
 def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls, built) -> None:
     """The drawn group's node and each pair's node are the morph's to write: a clip that
     reaches a pair's node by the node itself is refused, as one through `morph` is (a
-    `Transform`'s results are written by it and by a `FadeOut` that reads them through its
-    source)."""
+    `Transform`'s results are written by it and by what reads them through its source,
+    the lens's)."""
     import palladion.morph as A
     from palladion import FadeOut, Square, Triangle, VGroup
     from palladion.ir.diagnostics import DiagnosticError
@@ -243,37 +269,39 @@ def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls,
 
 # -- the chain ------------------------------------------------------------------------------
 
-def test_two_transforms_of_one_source_the_timeline_does_not_order_are_refused_and_in_a_sequential_build(
-        built) -> None:
+@pending("stands_for", "two links the tree does not order are refused by name, naming the Sequential")
+def test_two_transforms_of_one_source_the_timeline_does_not_order_are_refused_by_name() -> None:
     from palladion import Circle, Square, Triangle
     from palladion.morph import Transform
     from palladion.timeline import Parallel
 
     a = Square()
-    with pytest.raises(NotImplementedError, match=r"Transform at .* and Transform at .* both name .* does not "
-                                                  r"order them.*Write the two in a Sequential, in the order meant "
-                                                  r"\(either builds\): Sequential\(Transform\(a, b\), "
-                                                  r"Transform\(a, c\)\)"):
-        _scene(Parallel(Transform(a, Circle()), Transform(a, Triangle())), adds=[a]).to_wire()
+    _refused(_scene(Parallel(Transform(a, Circle()), Transform(a, Triangle())), adds=[a]),
+             r"Transform at .* Transform at .*Sequential")
+
+
+@pending("stands_for")
+def test_two_transforms_of_one_source_in_a_sequential_build(built) -> None:
+    from palladion import Circle, Square, Triangle
+    from palladion.morph import Transform
+
     a = Square()
     built(Transform(a, Circle()), Transform(a, Triangle()), adds=[a])
 
 
-def test_a_transforms_drawn_handle_as_a_morphs_end_is_refused_and_a_transform_of_its_source_builds(
-        built) -> None:
+def test_a_transforms_drawn_handle_as_a_morphs_end_is_refused_by_name() -> None:
     """`t.morph` draws the results and is not one: the results are reached through the
     source, which stands for them (a ReplacementTransform's `rt.morph` stays refused as an
-    end too, `test_transform_follow.py`: its results are its target)."""
+    end too, `test_transform_follow.py`: its results are its target). The form it names,
+    `Transform(a, c)`, is a chain: `test_two_transforms_of_one_source_in_a_sequential_build`."""
     from palladion import Circle, ReplacementTransform, Square, Triangle
     from palladion.morph import Transform
 
     a = Square()
     t = Transform(a, Circle())
-    with pytest.raises(NotImplementedError, match=r"draws a morph.*MORPH_ENDPOINT.*after a Transform, morph its "
-                                                  r"source, which stands for its results \(Transform\(a, c\)\)"):
+    with pytest.raises(NotImplementedError, match=r"draws a morph.*MORPH_ENDPOINT\): morph its source, which "
+                                                  r"stands for its results after the play \(Transform\(a, c\)\)$"):
         _scene(t, ReplacementTransform(t.morph, Triangle()), adds=[a]).to_wire()
-    a = Square()
-    built(Transform(a, Circle()), Transform(a, Triangle()), adds=[a])
 
 
 def test_a_padded_result_ends_transparent_by_paint_at_node_opacity_one(built) -> None:
@@ -316,6 +344,7 @@ def test_a_target_of_a_faded_copy_drawn_by_glyphs_is_refused_and_as_many_members
         assert len(t._ready()) == 3
 
 
+@pending("stands_for")
 def test_the_target_shown_and_moved_after_the_chain_leaves_its_results_alone(built) -> None:
     """The target is the author's: shown after the transforms and moved, it is drawn where
     the author puts it, and the results, read from it where each morph ends, stay where
@@ -365,21 +394,39 @@ def _movers():
     }
 
 
+HELD = (r"changes .* while Transform at .* plays, and that is its target .*which Manim copies when the play "
+        r"begins\. Change it before the Transform, in a Sequential\.$")
+
+
 @pytest.mark.parametrize("name", sorted(_movers()))
-def test_a_target_changed_while_the_play_runs_is_refused_and_after_it_builds(name, built) -> None:
+def test_a_target_changed_while_the_play_runs_is_refused_and_before_it_builds(name, built) -> None:
     from palladion import Circle, Square
     from palladion.morph import Transform
     from palladion.timeline import Parallel
 
     a, b = Square(), Circle()
     adds, mover = _movers()[name](b)
-    with pytest.raises(NotImplementedError, match=r"changes .* while Transform at .* plays, and that is its target "
-                                                  r".*hold the target still while it plays; change it before the "
-                                                  r"Transform or after it, in a Sequential"):
+    with pytest.raises(NotImplementedError, match=HELD):
         _scene(Parallel(Transform(a, b), mover), adds=[a, *adds]).to_wire()
     a, b = Square(), Circle()
     adds, mover = _movers()[name](b)
-    built(Transform(a, b), mover, adds=[a, *adds])
+    built(mover, Transform(a, b), adds=[a, *adds])
+
+
+def test_a_glyph_of_a_typeset_target_moved_while_the_play_runs_is_refused_and_before_it_builds() -> None:
+    """The morph pairs the target's glyphs, and each glyph holds still: a move of a part of
+    the equation is read on the glyphs' own nodes, under the equation's node."""
+    from palladion import RIGHT, MathTex, Square, VGroup
+    from palladion.morph import Transform
+    from palladion.tex.tests.conftest import FakeStructures
+    from palladion.timeline import Parallel
+
+    with using_measure_provider(FakeStructures()):
+        a, b = VGroup(Square(), Square(0.5)), MathTex("a", "b")
+        with pytest.raises(NotImplementedError, match=HELD):
+            _scene(Parallel(Transform(a, b), b[0].animate.shift(RIGHT)), adds=[a]).to_wire()
+        a, b = VGroup(Square(), Square(0.5)), MathTex("a", "b")
+        _scene(b[0].animate.shift(RIGHT), Transform(a, b), adds=[a]).to_wire()
 
 
 def test_a_target_that_follows_something_is_refused_and_placed_once_builds(built) -> None:
@@ -388,8 +435,8 @@ def test_a_target_that_follows_something_is_refused_and_placed_once_builds(built
 
     a, b, dot = Square(), Circle(), Dot()
     b.always.next_to(dot, UP)
-    with pytest.raises(NotImplementedError, match=r"its target .* follows something .*place the target once "
-                                                  r"\(next_to before the timeline, not always\)"):
+    with pytest.raises(NotImplementedError, match=r"its target .* follows something .*Place the target once, with "
+                                                  r"next_to before the timeline\.$"):
         _scene(Transform(a, b), adds=[a, dot]).to_wire()
     a, b, dot = Square(), Circle(), Dot()
     b.next_to(dot, UP)
@@ -408,14 +455,18 @@ def test_a_source_drawn_inside_an_owner_with_a_node_is_refused_and_a_replacement
     p, q = Square(), Circle(0.3)
     owner = Owned(p, q)
     with pytest.raises(NotImplementedError, match=r"of its source .* is drawn inside .*an owner with a node of its "
-                                                  r"own .*Write ReplacementTransform\(a, b\)"):
+                                                  r"own .*Write ReplacementTransform\(a, b\)\.$"):
         _scene(Transform(p, Circle()), owner.animate.shift(RIGHT), adds=[owner]).to_wire()
     p, q = Square(), Circle(0.3)
     owner = Owned(p, q)
-    built(ReplacementTransform(p, Circle()), owner.animate.shift(RIGHT), adds=[owner])
+    built(ReplacementTransform(p, Circle()), adds=[owner])
     p, q = Square(), Circle(0.3)
     group = VGroup(p, q)
     built(Transform(p, Circle()), adds=[group])
+
+
+FOLLOWS = (r"of its source .* follows something .*Write ReplacementTransform\(a, b\) and put the binding on "
+           r"b\.$")
 
 
 def test_a_source_that_follows_something_is_refused_and_the_binding_on_a_replacements_target_builds(built) -> None:
@@ -424,8 +475,7 @@ def test_a_source_that_follows_something_is_refused_and_the_binding_on_a_replace
 
     a, dot = Square(), Dot()
     a.always.next_to(dot, UP)
-    with pytest.raises(NotImplementedError, match=r"of its source .* follows something .*Write "
-                                                  r"ReplacementTransform\(a, b\) and put the binding on b"):
+    with pytest.raises(NotImplementedError, match=FOLLOWS):
         _scene(Transform(a, Circle()), adds=[a, dot]).to_wire()
     a, b, dot = Square(), Circle(), Dot()
     a.always.next_to(dot, UP)
@@ -433,6 +483,36 @@ def test_a_source_that_follows_something_is_refused_and_the_binding_on_a_replace
     built(ReplacementTransform(a, b), adds=[a, dot])
 
 
+def test_a_glyph_of_a_typeset_source_that_follows_something_is_refused_and_the_binding_on_b_builds() -> None:
+    """The morph pairs the source's glyphs: a glyph that follows something is read on its
+    own node, under the equation's."""
+    from palladion import UP, Dot, MathTex, ReplacementTransform, Square, VGroup
+    from palladion.morph import Transform
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a, dot = MathTex("a", "b"), Dot()
+        a[0].always.next_to(dot, UP)
+        with pytest.raises(NotImplementedError, match=FOLLOWS):
+            _scene(Transform(a, VGroup(Square(), Square(0.5))), adds=[a, dot]).to_wire()
+        a, b, dot = MathTex("a", "b"), VGroup(Square(), Square(0.5)), Dot()
+        a[0].always.next_to(dot, UP)
+        b[0].always.next_to(dot, UP)
+        _scene(ReplacementTransform(a, b), adds=[a, dot]).to_wire()
+
+
+def test_a_speed_changed_transform_builds(built) -> None:
+    """A Transform played through a wrapper: its stand-in is what the compile plays, and it
+    asks the lens as itself."""
+    from palladion import ChangeSpeed, Square, Triangle
+    from palladion.morph import Transform
+
+    a = Square()
+    ev = built(ChangeSpeed(Transform(a, Triangle(), key="t0"), {0.0: 1.0, 1.0: 2.0}), adds=[a])
+    assert "t0.morph" in ev.ids
+
+
+@pending("stands_for")
 def test_a_speed_changed_transform_then_a_later_link_builds(built) -> None:
     """The first link played through a wrapper (its stand-in is what the compile plays):
     the later link finds it in the tree."""
@@ -456,41 +536,18 @@ def test_a_target_group_one_member_of_which_is_shown_later_builds(built) -> None
 
     a, b, c = VGroup(Square(), Circle()), Triangle(), Square(0.5)
     b.node.key, c.node.key = "b", "c"
-    ev = built(Transform(a, VGroup(b, c)), FadeIn(b), adds=[a])
+    ev = built(FadeIn(b), Transform(a, VGroup(b, c)), adds=[a])
     last = len(ev.frames) - 1
     assert ev.visible("b", last) and not any(ev.visible("c", f) for f in range(last + 1))
     a, b, c = VGroup(Square(), Circle()), Triangle(), Square(0.5)
     owner = Owned(b, key="owner")
     c.node.key = "c"
-    ev = built(Transform(a, VGroup(b, c)), FadeIn(owner), adds=[a])
+    ev = built(FadeIn(owner), Transform(a, VGroup(b, c)), adds=[a])
     assert ev.visible("owner", len(ev.frames) - 1) and not ev.visible("c", len(ev.frames) - 1)
 
 
-def test_a_fade_of_the_source_writes_its_results_and_a_clip_on_them_by_another_item_is_refused(built) -> None:
-    """The results' nodes are their transform's, read only, and the plain FadeOut that
-    reads them through the source writes their opacity as well (the read-only owner for
-    the compile is the item that holds both); any other item's clip on them is refused by
-    the one text."""
-    from palladion import RED, Circle, FadeOut, FadeToColor, Square, Triangle, VGroup
-    from palladion.mobject import Mobject
-    from palladion.morph import Transform
-
-    a = Square()
-    t = Transform(a, VGroup(Triangle(), Circle()))
-    built(t, FadeOut(a), adds=[a])
-    a = Square()
-    t = Transform(a, VGroup(Triangle(), Circle()))
-    scene = _scene(t, adds=[a])
-    scene.to_wire()
-    scene.timeline = Sequential(t, FadeOut(a), FadeToColor(Mobject(t._nodes[1]), RED))
-    with pytest.raises(NotImplementedError, match=r"FadeToColor at .*, writing fill_color on a result, .*" + REFUSED):
-        scene.to_wire()
-
-
-@pytest.mark.xfail(strict=True, reason="a base edit is guarded by its handle's own mark (`handle._guard_edit`), and a "
-                                       "new handle on a result's node has none: consulting the node's mark is "
-                                       "handle.py's, V3's")
 def test_a_base_edit_of_a_result_through_a_handle_on_its_node_is_refused() -> None:
+    """A base edit reads the node's mark too (`handle._guard_edit`, V3's on trunk)."""
     from palladion import RIGHT, Circle, Square, Triangle, VGroup
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject import Mobject
@@ -515,49 +572,32 @@ def _painted_chain(before):
     return _scene(before(b), Transform(a, b), Transform(a, c), adds=[a])
 
 
+@pending("stands_for")
 def test_a_first_targets_paint_written_after_the_later_link_read_it_is_refused_and_a_plain_animation_builds(
         built) -> None:
     from palladion import Succession
     from palladion.rate import smooth
     from palladion.timeline import Wait
 
-    with pytest.raises(NotImplementedError, match=r"is written after this morph read it .*change the target's paint "
-                                                  r"with a plain animation of the Sequential, before the first "
-                                                  r"Transform"):
-        _painted_chain(lambda b: Succession(b.animate.set_fill(opacity=1.0), Wait(0.1), rate_func=smooth)).to_wire()
+    _refused(_painted_chain(lambda b: Succession(b.animate.set_fill(opacity=1.0), Wait(0.1), rate_func=smooth)),
+             r"is written after this morph read it .*\. Change the target's paint with a plain animation of the "
+             r"Sequential, before the first Transform\.$")
     _painted_chain(lambda b: b.animate.set_fill(opacity=1.0)).to_wire()
 
 
+@pending("stands_for")
 def test_a_first_targets_paint_the_compile_cannot_prove_is_refused_and_a_plain_animation_builds() -> None:
     from palladion import ValueTracker
 
     tracker = ValueTracker(1.0)
-    with pytest.raises(NotImplementedError, match=r"to a value the compile cannot prove where the morph samples it.*"
-                                                  r"change it with a plain animation the Sequential orders before "
-                                                  r"the Transform"):
-        _painted_chain(lambda b: b.animate.set_fill(opacity=tracker.live.get_value())).to_wire()
+    _refused(_painted_chain(lambda b: b.animate.set_fill(opacity=tracker.live.get_value())),
+             r"to a value the compile cannot prove where the morph samples it.*\. Change it with a plain animation "
+             r"the Sequential plays before the Transform\.$")
     _painted_chain(lambda b: b.animate.set_fill(opacity=1.0)).to_wire()
 
 
-@pytest.mark.parametrize("where", ["between", "after"])
-def test_a_third_item_writing_a_result_beside_its_fade_in_one_sequential_is_refused(where) -> None:
-    """With a plain FadeOut of the source in the Sequential, the results' read-only owner
-    for the compile is that Sequential (so the fade writes them); a third item in it that
-    writes a result's node by the node itself is still refused, by name."""
-    from palladion import RIGHT, Circle, FadeOut, Square
-    from palladion.mobject import Mobject
-    from palladion.morph import Transform
-
-    a = Square()
-    t = Transform(a, Circle())
-    scene = _scene(t, adds=[a])
-    scene.to_wire()
-    third = Mobject(t._nodes[0]).animate.shift(RIGHT)
-    items = [t, third, FadeOut(a)] if where == "between" else [t, FadeOut(a), third]
-    scene.timeline = Sequential(*items)
-    with pytest.raises(NotImplementedError, match=r"AnimationBuilder at .*, writing translation on a result, .*"
-                                                  + REFUSED):
-        scene.to_wire()
+PADDED = (r"faded copy .*changes what it draws, which the copy would not carry\. Give the target as many members as "
+          r"the source\.$")
 
 
 def test_a_padded_target_member_whose_geometry_an_animation_changed_is_refused_and_as_many_members_build(
@@ -570,8 +610,7 @@ def test_a_padded_target_member_whose_geometry_an_animation_changed_is_refused_a
 
     for before in (lambda b: ApplyPointwiseFunction(lambda p: 1.5 * p, b), lambda b: Create(b)):
         a, b = VGroup(Square(), Circle(), Triangle()), Square()
-        with pytest.raises(NotImplementedError, match=r"faded copy .*changes its geometry .*give the target as many "
-                                                      r"members as the source"):
+        with pytest.raises(NotImplementedError, match=PADDED):
             _scene(before(b), Transform(a, b), adds=[a]).to_wire()
         a, b = VGroup(Square(), Circle(), Triangle()), VGroup(Square(), Square(0.5), Square(0.3))
         built(before(b), Transform(a, b), adds=[a])

@@ -183,7 +183,7 @@ class Morphing(ManimAnimation):
         """The handle that draws the morph (the module's docstring): read only."""
         if self._group is None:
             self._group = Mobject(CoreGroup(type_name="Morphs"))
-            read_only(self._group, owner=self._owner(), why=self._why())
+            read_only(self._group, owner=self, why=self._why())
         return self._group
 
     def _why(self) -> str:
@@ -255,15 +255,14 @@ class Morphing(ManimAnimation):
         self._mark_read_only()
         return pairs
 
-    def _mark_read_only(self, owner=None) -> None:
-        """Marks each pair's node read only, owned by `owner`, by default the item that
-        writes it (`_owner`), as the drawn group's is (`morph`): a clip that reaches a pair's
-        node by the node itself, not through the group, is refused too (`read_only` marks a
-        handle's own node and its family's, and the group's handle holds no pair as a
-        member). A node already marked keeps its handle, which takes this owner. One pair
-        drawn on its own is marked by the handle it draws through (`_single`, what
-        `replaces` hands on), so an edit through that handle is refused as an edit of
-        `morph` is."""
+    def _mark_read_only(self) -> None:
+        """Marks each pair's node read only, owned by the item that writes it (`_owner`),
+        as the drawn group's is (`morph`): a clip that reaches a pair's node by the node
+        itself, not through the group, is refused too (`read_only` marks a handle's own
+        node and its family's, and the group's handle holds no pair as a member). A node
+        already marked keeps its handle, which takes this owner. One pair drawn on its own
+        is marked by the handle it draws through (`_single`, what `replaces` hands on), so an
+        edit through that handle is refused as an edit of `morph` is."""
         from palladion.mobject.handle import read_only_node
 
         for node in self._nodes:
@@ -272,7 +271,7 @@ class Morphing(ManimAnimation):
             if h is None:
                 h = Mobject(node)
                 self._marked.append(h)
-            read_only(h, owner=self._owner() if owner is None else owner, why=self._why())
+            read_only(h, owner=self._owner(), why=self._why())
 
     def _one_band(self, replaced: list) -> None:
         """Refuses a replaced family drawn by scene objects (the root's children, or nodes
@@ -372,17 +371,16 @@ class Morphing(ManimAnimation):
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's. A morph's
-        node is an end only as a `Transform`'s result (`standing.Result`), held at its end
-        (the build's held endpoint, V2's; the order is proved by `standing.routes`)."""
-        from .standing import Result
+        node is an end only as a `Transform`'s result (`results.Result`), held at its end
+        (the build's held endpoint, V2's), which a source stands for after it (V3's lens)."""
+        from .results import Result
 
         node = None if end.handle is None else end.handle.node
         held = isinstance(end.handle, Result)
         if node is not None and not held and (isinstance(node, Morph) or node.type_name == "Morphs"):
             raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
-                                      "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
-                                      "from that morph's target, which stands where it ends; after a Transform, "
-                                      "morph its source, which stands for its results (Transform(a, c))")
+                                      "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): "
+                                      f"{_morph_end_form(node)}")
         if not end.point and isinstance(node, CoreGroup):
             raise NotImplementedError(
                 f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws its members' "
@@ -686,6 +684,21 @@ class Morphing(ManimAnimation):
                             "after the morph, or give the two families the same number of members")
 
 
+def _morph_end_form(node) -> str:
+    """What to morph instead of a morph's drawn node: a `Transform`'s source, which stands
+    for its results after the play (AD15); another morph's target, which stands where it
+    ends."""
+    from palladion.mobject.handle import read_only_by, read_only_node
+
+    from .transform import Transform
+
+    h = read_only_node(node)
+    owner = None if h is None else read_only_by(h)[0]
+    if isinstance(owner, Transform):
+        return "morph its source, which stands for its results after the play (Transform(a, c))"
+    return "morph from that morph's target, which stands where it ends"
+
+
 def _no_points(end: End) -> bool:
     """Whether `end` is a leaf drawn by a node with no control points that no refusal of
     `_end_node` names (a layout container, a surface): the build would refuse it late."""
@@ -728,9 +741,9 @@ def _band(end: End):
 
 def _paint_of(end: End, prop: str):
     """An end's paint `prop` as the bake reads it: a point of an empty group's, its style;
-    a `Transform`'s result's, what its morph holds at its end (`standing.Result.paint`);
+    a `Transform`'s result's, what its morph holds at its end (`results.Result.paint`);
     else its node's authored value (a number, or an expression)."""
-    from .standing import Result
+    from .results import Result
 
     if isinstance(end.handle, Result):
         return end.handle.paint(prop)

@@ -1,12 +1,12 @@
-"""Every route to a `Transform`'s source after it, closed by default (C3 AD15; V5).
+"""Every route to a `Transform`'s source after it waits for V3's lens (C3 AD15; V5).
 
-Until the per-item lens (V3's table) a member of the source's family, after the
-transform, stands for its results, and only uses the goldens cover read them: a later
-`Transform` that takes the source as its source, a plain `FadeOut` of it, and an
-`Indicate` of a result of one pair (`test_transform_chain.py`). Every other route is
-refused by one text, naming the use and `ReplacementTransform(a, b)` with `b` named
-afterwards as the form to write, and that
-remedy, applied as worded, builds.
+After `Transform(a, b)` a member of `a`'s family stands for its results, and what an item
+or a live read reaches through it is V3's per-item table's to answer (`palladion.morph.lens`).
+Until the lens lands, each route stops at a seam (`lens.WaitsForLens`) rather than build on
+`a` as authored: every class of the vocabulary on the source after the play, in another
+place than its subject, and every live read of it. Each test states what the lens turns
+green: the scene builds (`transform_lens.pending`, a strict expected failure raised by the
+seam and nothing else).
 
 The classes swept are the vocabulary's (`palladion.vocabulary`), so a class added later is
 swept: one with no entry below, whose constructor does not take the subject alone, fails
@@ -22,14 +22,7 @@ import palladion.vocabulary as V
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.animation import Item
 
-ALLOWED = {"FadeOut", "Indicate", "Transform"}
-# Classes that copy their subject when they are constructed and never name it again: what
-# they draw is the subject as authored, the coverage row's named difference for each (a
-# change the timeline makes before them is not in the copies), so they reach no result.
-COPIES = {"Broadcast", "ShowPassingFlashWithThinningStrokeWidth"}
-REFUSED = (r"after Transform at .*: from then on .* stands for that Transform's results, and until the per-item lens "
-           r"\(C3 AD15, V3's table\) only a later Transform of it, a plain FadeOut of it and an Indicate of a result "
-           r"of one pair read them\. Write ReplacementTransform\(a, b\) for the morph and name b afterwards")
+from .transform_lens import pending
 
 
 def _scene(*items, adds=()) -> Scene:
@@ -64,8 +57,7 @@ def _sub():
 
 
 # The item each class builds on `x` as its subject, where the class does not take it alone.
-# None: the class names no mobject (nothing to sweep). A group or wrapper holds an item on
-# `x` that is not allowed (`ScaleInPlace`), or a FadeOut where it is no longer plain inside it.
+# None: the class names no mobject (nothing to sweep). A group or a wrapper holds an item on `x`.
 SUBJECT = {
     "Wait": None,
     "Hold": None,
@@ -143,77 +135,56 @@ def _make(table: dict, name: str, x):
     return _cls(name)(x)
 
 
-def _outcome(make):
-    """Builds Transform(a, Circle()) then `make(a)` (items after it, and what is added),
-    and the remedy, ReplacementTransform(a, b) then `make(b)`; returns
-    ("built" | the refusal's message, the remedy's error or None)."""
-    from palladion import Circle, ReplacementTransform, Square
+def _built(make) -> None:
+    """Builds Transform(a, Circle()) then `make(a)` (what is added, the items after it)."""
+    from palladion import Circle, Square
     from palladion.morph import Transform
 
     a = Square()
     _MADE.clear()
     adds, after = make(a)
-    try:
-        _scene(Transform(a, Circle()), *after, adds=[a, *adds, *_MADE]).to_wire()
-        got = "built"
-    except NotImplementedError as e:
-        got = str(e)
-    a, b = Square(), Circle()
-    _MADE.clear()
-    adds, after = make(b)
-    try:
-        _scene(ReplacementTransform(a, b), *after, adds=[a, *adds, *_MADE]).to_wire()
-        remedy = None
-    except Exception as e:  # noqa: BLE001 (reported by the assertion)
-        remedy = f"{type(e).__name__}: {e}"
-    return got, remedy
+    _scene(Transform(a, Circle()), *after, adds=[a, *adds, *_MADE]).to_wire()
 
 
-def _check(name: str, got: str, remedy, allowed: bool) -> None:
-    import re
-
-    if allowed:
-        assert got == "built", f"{name}: {got}"
-        return
-    assert got != "built", f"{name}: built, where it reaches a result the goldens do not cover"
-    assert re.search(REFUSED, got, re.S), f"{name}: refused, but not by the route's refusal: {got}"
-    assert remedy is None, f"{name}: the remedy, applied as worded, does not build: {remedy}"
-
-
-@pytest.mark.parametrize("name", _classes())
-def test_each_class_on_the_source_after_a_transform_is_allowed_or_refused_by_the_one_text(name) -> None:
-    x = _sub()
-    try:
-        made = _make(SUBJECT, name, x)
-    except TypeError as e:
-        pytest.fail(f"{name} takes more than its subject: give it an entry in SUBJECT ({e})")
-    if made is None:
-        return
-    got, remedy = _outcome(lambda x: ([], [_make(SUBJECT, name, x)]))
-    _check(name, got, remedy, name in ALLOWED and name not in SUBJECT or name == "Transform" or name in COPIES)
+def _swept(table: dict, names: list) -> list:
+    """The classes of `names` that name `x` in `table`'s place, each waiting for the seam
+    its route asks: a later Transform of the source, what the source stands for at it; any
+    other item, whether it reads the results. A later Transform, of the source or into it,
+    asks what each of its ends stands for."""
+    out = []
+    for name in names:
+        try:
+            made = _make(table, name, _sub())
+        except TypeError as e:
+            raise AssertionError(f"{name} takes more than its subject: give it an entry in SUBJECT ({e})") from None
+        if made is not None:
+            seam = "stands_for" if name == "Transform" else "reads"
+            out.append(pytest.param(name, id=name, marks=pending(seam)))
+    return out
 
 
-@pytest.mark.parametrize("name", sorted(OTHER))
-def test_each_class_naming_the_source_in_another_place_is_refused_by_the_one_text(name) -> None:
-    got, remedy = _outcome(lambda x: ([], [OTHER[name](x)]))
-    _check(f"{name} (another place)", got, remedy, False)
+@pytest.mark.parametrize("name", _swept(SUBJECT, _classes()))
+def test_each_class_on_the_source_after_a_transform_builds(name) -> None:
+    _built(lambda x: ([], [_make(SUBJECT, name, x)]))
 
 
-@pytest.mark.parametrize("name", sorted(LIVE))
-def test_each_live_read_of_the_source_is_refused_by_the_one_text(name) -> None:
-    got, remedy = _outcome(LIVE[name])
-    _check(name, got, remedy, False)
+@pytest.mark.parametrize("name", _swept(OTHER, sorted(OTHER)))
+def test_each_class_naming_the_source_in_another_place_builds(name) -> None:
+    _built(lambda x: ([], [OTHER[name](x)]))
 
 
-def test_an_indicate_of_a_result_of_several_pairs_or_with_a_lag_is_refused_and_its_remedy_builds() -> None:
-    """Indicate reads the result through a handle on its one Morph node (`standing.view`):
-    a result of several pairs, and a lagged indication of it, stay refused by the one text."""
-    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+@pytest.mark.parametrize("name", [pytest.param(n, id=n, marks=pending("reads")) for n in sorted(LIVE)])
+def test_each_live_read_of_the_source_builds(name) -> None:
+    _built(LIVE[name])
+
+
+@pytest.mark.parametrize("target, kw", [
+    pytest.param("group", {}, id="a result of several pairs", marks=pending("reads")),
+    pytest.param("one", {"lag_ratio": 0.5}, id="lagged", marks=pending("reads"))])
+def test_an_indicate_of_a_result_of_several_pairs_or_with_a_lag_builds(target, kw) -> None:
+    from palladion import Circle, Square, Triangle, VGroup
     from palladion.morph import Transform
 
-    for target, kw in ((lambda: VGroup(Triangle(), Circle()), {}), (Triangle, {"lag_ratio": 0.5})):
-        a = Square()
-        with pytest.raises(NotImplementedError, match=REFUSED):
-            _scene(Transform(a, target()), V.Indicate(a, **kw), adds=[a]).to_wire()
-        a, b = Square(), target()
-        _scene(ReplacementTransform(a, b), V.Indicate(b, **kw), adds=[a]).to_wire()
+    a = Square()
+    b = VGroup(Triangle(), Circle()) if target == "group" else Triangle()
+    _scene(Transform(a, b), V.Indicate(a, **kw), adds=[a]).to_wire()
