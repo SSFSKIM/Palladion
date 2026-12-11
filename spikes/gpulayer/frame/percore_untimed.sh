@@ -8,7 +8,9 @@
 set -uo pipefail
 data="${1:?usage: percore_untimed.sh <data dir> [percore.py options]}"
 shift
-cmake --build --preset release --target pgl-frames ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} 2>&1 | grep -E "error|FAILED" | head
+# PERCORE_JOBS caps the build's jobs (the mini's build: 4).
+cmake --build --preset release --target pgl-frames ${PERCORE_JOBS:+-j $PERCORE_JOBS} ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} 2>&1 | grep -E "error|FAILED" | head
+[[ -x build/release/bin/pgl-frames ]] || { echo "percore_untimed.sh: pgl-frames did not build" >&2; exit 2; }
 bin=build/release/bin/pgl-frames
 s=build/pgl-scratch/percore
 rm -rf "$s"
