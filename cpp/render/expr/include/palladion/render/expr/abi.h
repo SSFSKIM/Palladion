@@ -30,12 +30,12 @@
 //   F = job[kJobOutF] + s * count:      sample i at F + i:   flags (kFlag* bits)
 //   I = job[kJobOutI] + s * cells * 6:  cell c at I + 6 c: two triangles, uint32 indices
 //                                        into the step's draw stream (the index stream)
-//   S = job[kJobOutS] + s:              the step's seam word (kSeam* bits), after I; it takes
-//                                        space only where there are cells, and
-//                                        job[kJobOutS] = kNoRegion where there is no seam
-//                                        word (kJobOutS, below);
-//                                        it is the pre-pass's own word: no reader of the
-//                                        streams reads it
+//   S = job[kJobOutS] + s * W:          the step's W = ceil((gridU + gridV) / kGroupSize) seam
+//                                        words (kSeam* bits), after I, where there are cells
+//                                        (else W = 0); job[kJobOutS] = kNoRegion where there
+//                                        is no seam word (kJobOutS, below). They are the
+//                                        pre-pass's own words: no reader of the streams
+//                                        reads them
 // Collapsed leaves (kJobLeafStride 0) are one step; otherwise there is one set per step,
 // in step order.
 //
@@ -71,15 +71,16 @@
 // The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone closes,
 // (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
 // derivatives, flags and the index stream stay each side's own, so a crease where a
-// range closes shades as it would without the weld. The decision is
-// carried by the step's seam word S: the evaluation pass's thread 0 of the step writes it 0,
-// one thread of the fix-up pass decides each pair, and the pairs' bits (kSeamOpenU or V
-// where the pair does not coincide, kSeamExtentU or V where an edge beside it has length)
-// reach it by atomic ORs, the deciding threads of a SIMD group combining theirs first; and
-// in the flags pass one thread for each last-column and each last-row sample reads it and,
-// where that sample's range closes, writes the sample's position from its source's (the
-// corner's writer is the last column's thread where u closes, the last row's where v alone
-// does). The bound, for each coordinate k:
+// range closes shades as it would without the weld. The seam has two dispatches of its own
+// (expr_seam.slang), each over gridV + gridU threads a step, recorded only where there is a
+// seam word: one in the fix-up pass decides, thread i the u pair of row i for i < gridV and
+// the v pair of column i - gridV after it, and each workgroup of kGroupSize threads writes
+// its pairs' bits, combined (kSeamOpenU or V where a pair does not coincide, kSeamExtentU or
+// V where an edge beside it has length), to its own seam word, zero included, so every seam
+// word has one writer in every recording; one in the flags pass reads the step's words and,
+// where a range closes, one thread for each last-column and each last-row sample writes the
+// sample's position from its source's (the corner's writer is the last column's thread where
+// u closes, the last row's where v alone does). The bound, for each coordinate k:
 //   |a_k - b_k| <= 2^-14 (n - 1) c + 2^-18 max(|a_k|, |b_k|),
 // n the samples along the range and c the longest grid edge (its largest coordinate
 // difference) along it at either end in
@@ -111,11 +112,14 @@
 // (one of u and v runs backwards), so it faces N's side as the winding does. For a curve
 // the fallback is the direction from its previous to its next sample (either end standing
 // in for a missing neighbour), negated when u1 < u0. Three passes write the streams: the
-// evaluation pass (A, B, F, and S's zero), the fix-up pass (fallback normals, the index
-// stream, S's bits) and the flags pass (kFlagNormalUndetermined, and a closed range's
-// positions, above). No pass reads a word another thread of it writes, with one
-// exception: the fix-up pass's threads raise bits in S with atomic ORs. Each discards the
-// value its OR returns, and the word they leave is the same in whatever order they run.
+// evaluation pass (A, B, F), the fix-up pass (fallback normals and the index stream, and the
+// seam's decision, S) and the flags pass (kFlagNormalUndetermined, and the seam's copy: a
+// closed range's positions, above). No dispatch reads a word another thread of it writes
+// (the decision's workgroups combine their bits in group memory). Within the fix-up pass the
+// decision reads the P words of A and F and writes S, the main dispatch writes the N words of
+// A and I; within the flags pass the copy reads S and the first column's (row's) P words and
+// writes the last column's (row's), the main dispatch reads F and the N words of A and writes
+// F: neither of a pass's two dispatches writes a word the other reads or writes.
 // Where the fallback is undetermined too (no usable
 // neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
 // kFlagNormalUndetermined is set as well. Flags are diagnostics: a draw needs none.
@@ -154,14 +158,14 @@ inline constexpr std::uint32_t kJobOutA = 10;
 inline constexpr std::uint32_t kJobOutB = 11;    // kNoRegion: no derivative stream
 inline constexpr std::uint32_t kJobOutF = 12;
 inline constexpr std::uint32_t kJobOutI = 13;
-// kNoRegion: no seam word, so nothing is welded: a curve, explicit points, and a recording
-// with PrepassOptions::bench.no_seam (benchmarks and tests only, never a render: the
-// reference the seam's tests compare with).
+// kNoRegion: no seam word, so nothing is welded and the seam's dispatches are not recorded:
+// a curve, explicit points, and a recording with PrepassOptions::bench.no_seam (benchmarks
+// and tests only, never a render: the reference the seam's tests compare with).
 inline constexpr std::uint32_t kJobOutS = 14;
 inline constexpr std::uint32_t kJobWords = 16;
 inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
 
-// The seam word's bits (S above).
+// A seam word's bits (S above).
 inline constexpr std::uint32_t kSeamOpenU = 1;
 inline constexpr std::uint32_t kSeamOpenV = 2;
 inline constexpr std::uint32_t kSeamExtentU = 4;
@@ -182,10 +186,10 @@ inline constexpr std::uint32_t kCellIndices = 6;
 inline constexpr std::uint32_t kDrawStride = 24;
 
 // Output size: per step, kSampleBytes per sample (A, F), kDerivativeSampleBytes more per
-// sample with the derivative stream (B), kCellBytes per cell (I) and kSeamBytes where there
-// are cells (S), so a job writes steps * (count * (kSampleBytes [+ kDerivativeSampleBytes])
-// + cells * kCellBytes [+ kSeamBytes]) bytes in one buffer: 28 bytes a sample, or 52 with
-// derivatives, 24 a cell and 4 a step.
+// sample with the derivative stream (B), kCellBytes per cell (I) and kSeamBytes per seam word
+// (S, W words where there are cells), so a job writes steps * (count * (kSampleBytes
+// [+ kDerivativeSampleBytes]) + cells * kCellBytes + W * kSeamBytes) bytes in one buffer:
+// 28 bytes a sample, or 52 with derivatives, 24 a cell and 4 a seam word.
 // The pre-pass refuses (prepass.h) a job over the device's largest storage binding, or of
 // more than kMaxSamplesPerStep samples per step or kMaxSteps steps (the dispatch sizes every
 // Vulkan device takes: 65535 groups per dimension); nothing is truncated or split.

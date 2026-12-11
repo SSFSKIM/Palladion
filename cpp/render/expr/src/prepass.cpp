@@ -45,8 +45,10 @@ std::uint64_t Outputs::flags_offset(std::uint32_t step) const {
 std::uint64_t Outputs::index_offset(std::uint32_t step) const {
   return flags_offset(steps) + kWord * std::uint64_t(step) * cells * abi::kCellIndices;
 }
-std::uint64_t Outputs::seam_offset(std::uint32_t step) const { return index_offset(steps) + abi::kSeamBytes * std::uint64_t(step); }
-std::uint64_t Outputs::bytes() const { return cells != 0 ? seam_offset(steps) : index_offset(steps); }
+std::uint64_t Outputs::seam_offset(std::uint32_t step) const {
+  return index_offset(steps) + kWord * std::uint64_t(step) * seam_words;
+}
+std::uint64_t Outputs::bytes() const { return seam_offset(steps); }
 
 // ------------------------------------------------------------------ kernels
 
@@ -123,10 +125,12 @@ struct Prepass::Impl {
   rhi::Device& dev;
   PrepassOptions options;
   rhi::ShaderModule* interp_module = nullptr;
+  rhi::ShaderModule* seam_module = nullptr;
   rhi::BindGroupLayout* layout = nullptr;
   rhi::Backend backend;
   std::uint64_t id = next_owner_id();
   rhi::ComputePipeline *interp = nullptr, *fixup = nullptr, *flags = nullptr;
+  rhi::ComputePipeline *seam_decide = nullptr, *seam_copy = nullptr;  // expr_seam.slang
   /// By structure, derivative stream and, for benchmarks only, a serial that makes every
   /// prepare a never-seen kernel (0 otherwise).
   std::map<std::tuple<ir::Hash, bool, std::uint32_t>, std::shared_ptr<Kernel>> kernels;
@@ -156,11 +160,14 @@ struct Prepass::Impl {
       if (k->pipeline) dev.destroy(k->pipeline);
       if (k->module) dev.destroy(k->module);
     }
+    if (seam_copy) dev.destroy(seam_copy);
+    if (seam_decide) dev.destroy(seam_decide);
     if (flags) dev.destroy(flags);
     if (fixup) dev.destroy(fixup);
     if (interp) dev.destroy(interp);
     if (layout) dev.destroy(layout);
     if (interp_module) dev.destroy(interp_module);
+    if (seam_module) dev.destroy(seam_module);
   }
 
   void emit(Kernel& k, const Lowered& l) {
@@ -269,7 +276,9 @@ struct Prepass::Impl {
     const std::uint64_t cells =
         mode == abi::kModeGrid && surface_normal && samples != 0 ? std::uint64_t(grid.u - 1) * (grid.v - 1) : 0;
     const std::uint64_t sample_bytes = abi::kSampleBytes + (s.derivatives ? abi::kDerivativeSampleBytes : 0);
-    const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes + (cells != 0 ? abi::kSeamBytes : 0));
+    // The seam words: one per workgroup of the decision, over gridV + gridU pairs (abi.h), for a grid surface.
+    const std::uint64_t seam_words = cells != 0 ? (std::uint64_t(grid.u) + grid.v + abi::kGroupSize - 1) / abi::kGroupSize : 0;
+    const std::uint64_t bytes = steps * (samples * sample_bytes + cells * abi::kCellBytes + seam_words * abi::kSeamBytes);
     const std::uint64_t limit = output_limit();
     const std::string over = samples > abi::kMaxSamplesPerStep
                                  ? "over " + std::to_string(abi::kMaxSamplesPerStep) + " samples per step"
@@ -287,6 +296,7 @@ struct Prepass::Impl {
     o.steps = static_cast<std::uint32_t>(steps);
     o.count = static_cast<std::uint32_t>(samples);
     o.cells = static_cast<std::uint32_t>(cells);
+    o.seam_words = static_cast<std::uint32_t>(seam_words);
     o.derivatives = s.derivatives;
     // The evaluator last: under Kernel this waits for the kernel; a rejected one is refused.
     if (s.kernel && o.count != 0 && !pipeline(*s.kernel)) return s.kernel->error;
@@ -344,8 +354,8 @@ struct Prepass::Impl {
     job[abi::kJobOutF] = static_cast<std::uint32_t>(o.flags_offset(0) / kWord);
     job[abi::kJobOutI] = static_cast<std::uint32_t>(o.index_offset(0) / kWord);
     // A surface's seam word, for each step (abi.h); kNoRegion where nothing is welded.
-    job[abi::kJobOutS] = o.cells != 0 && !options.bench.no_seam ? static_cast<std::uint32_t>(o.seam_offset(0) / kWord)
-                                                                  : abi::kNoRegion;
+    const bool seam = o.seam_words != 0 && !options.bench.no_seam;
+    job[abi::kJobOutS] = seam ? static_cast<std::uint32_t>(o.seam_offset(0) / kWord) : abi::kNoRegion;
     dev.writeBuffer(b.job, 0, job, sizeof job);
     if (!leaves.empty()) dev.writeBuffer(b.leaves, 0, leaves.data(), leaves.size() * 4);
     if (!uv.empty()) dev.writeBuffer(b.uv, 0, uv.data(), uv.size() * 4);
@@ -355,16 +365,35 @@ struct Prepass::Impl {
 
     BindGroup* groups[] = {b.group};
     const std::uint32_t gx = (o.count + abi::kGroupSize - 1) / abi::kGroupSize;
+    // The seam's dispatches (expr_seam.slang), beside the fix-up and flags passes' own: one thread per pair of end
+    // samples, gridV + gridU a step, only where there is a seam word. Each touches the output buffer at words its
+    // pass's main dispatch does not, so the pass names the buffer race-free (rhi.h ComputePassDesc):
+    //  - fix-up pass: exprSeamDecide reads the P words of A and the flag words F of the end columns (rows) and those
+    //    beside them, and writes the step's seam words S; exprFixup writes the N words of A (fallback normals) and
+    //    the index stream I, and reads P, F and job words. Neither writes a word the other reads or writes.
+    //  - flags pass: exprSeamCopy reads S and the first column's (row's) P words and writes the last column's (row's)
+    //    P words; exprFlags reads the flag words F and the N words of A and writes F. Neither writes a word the other
+    //    reads or writes.
+    Buffer* race_free[] = {b.out};
+    const std::uint32_t sx = (grid.u + grid.v + abi::kGroupSize - 1) / abi::kGroupSize;
     std::size_t t = 0;
-    const std::pair<ComputePipeline*, const char*> passes[] = {
-        {eval, "expr evaluate"}, {fixup, "expr fixup"}, {flags, "expr flags"}};
-    for (const auto& [p, label] : passes) {
+    const std::tuple<ComputePipeline*, ComputePipeline*, const char*> passes[] = {
+        {eval, nullptr, "expr evaluate"}, {fixup, seam ? seam_decide : nullptr, "expr fixup"},
+        {flags, seam ? seam_copy : nullptr, "expr flags"}};
+    for (const auto& [p, sp, label] : passes) {
       if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
-      ComputePass* pass = enc.beginComputePass({groups, label});
+      ComputePassDesc pd{groups, label};
+      if (sp) pd.raceFreeBuffers = race_free;
+      ComputePass* pass = enc.beginComputePass(pd);
       if (!pass) return refuse(std::string("the device refused the pass ") + label);
       pass->setPipeline(p);
       pass->setBindGroup(abi::kGroup, b.group);
       pass->dispatch(gx, o.steps);
+      if (sp) {
+        pass->setPipeline(sp);
+        pass->dispatch(sx, o.steps);
+        ++stats.seam_dispatches;
+      }
       pass->end();
     }
     if (options.bench.timestamps) o.timestamps[t++] = enc.writeTimestamp();
@@ -400,6 +429,16 @@ std::unique_ptr<Prepass> Prepass::create(rhi::Device& device, const PrepassOptio
   impl->flags = device.createComputePipeline({{impl->interp_module, "exprFlags"}, layouts, "expr flags"});
   if (!impl->interp || !impl->fixup || !impl->flags) {
     error = "the expression interpreter's pipelines were rejected";
+    return nullptr;
+  }
+  // The seam's module shares the interpreter's bind-group layout (abi.h): the same ParameterBlock.
+  impl->seam_module = rhi::createShaderModule(device, shaders::expr_seam());
+  if (impl->seam_module) {
+    impl->seam_decide = device.createComputePipeline({{impl->seam_module, "exprSeamDecide"}, layouts, "expr seam decide"});
+    impl->seam_copy = device.createComputePipeline({{impl->seam_module, "exprSeamCopy"}, layouts, "expr seam copy"});
+  }
+  if (!impl->seam_decide || !impl->seam_copy) {
+    error = "the expression pre-pass's seam module or pipelines were rejected";
     return nullptr;
   }
   if (options.evaluator == Evaluator::Kernel) {

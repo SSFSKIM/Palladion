@@ -13,7 +13,11 @@
 // --only scene: only examples/expr_surface's surface (64 x 96, one step), which `frame` runs after E01-E20 too.
 //
 // --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobOutS = kNoRegion): closed ranges left as evaluated, the
-// attribution arm of K8.s's timed block.
+// attribution arm of K8.s's timed block. The same file builds against a pre-pass without that option (trunk's arm of
+// the block), where --no-seam changes nothing.
+//
+// frame also times every grid surface (E01-E20 with two parameters) at 6,144 samples (64 x 96, expr_surface's size),
+// without the derivative stream: rows with "samples":6144.
 //
 // Timing is valid only on a device with real timestamps (not KosmicKrisp), run under the
 // machine's measurement lock (tools/run_bench.sh), with validation off.
@@ -69,6 +73,12 @@ std::vector<float> leaves_of(const pe::testing::ReferenceExpr& e) {
   for (const auto& node : e.graph.nodes) n += node.op == pe::ExprOp::Time || node.op == pe::ExprOp::RuntimeInput ||
                                       node.op == pe::ExprOp::Read;
   return std::vector<float>(n, static_cast<float>(e.time));
+}
+
+/// PrepassOptions::bench.no_seam where the pre-pass has it (K8.s); nothing on one without.
+template <class O>
+void set_no_seam(O& o, bool v) {
+  if constexpr (requires { o.bench.no_seam; }) o.bench.no_seam = v;
 }
 
 Grid grid_of(const pe::testing::ReferenceExpr& e, std::uint32_t side) {
@@ -198,7 +208,7 @@ int main(int argc, char** argv) {
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
       PrepassOptions po = options(ev);
       po.bench.timestamps = true;
-      po.bench.no_seam = no_seam;
+      set_no_seam(po, no_seam);
       std::string err;
       auto pp = Prepass::create(*dev, po, err);
       for (const auto& e : exprs)
@@ -210,6 +220,14 @@ int main(int argc, char** argv) {
                << ",\"derivative_stream\":" << (derivatives ? "true" : "false") << ",\"total_ms\":" << f[0]
                << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2] << ",\"flags_ms\":" << f[3] << "}";
           out << line.str() << "\n";
+          if (e.params == 2 && !derivatives) {  // the small-surface cell: 64 x 96
+            Grid small = grid_of(e, 1024);
+            small.u = 64, small.v = 96;
+            const auto fs = b.frame(*pp, e.graph, e.outputs, e.params, small, leaves_of(e), false, e.id);
+            out << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id
+                << "\",\"samples\":6144,\"surface\":true,\"derivative_stream\":false,\"total_ms\":" << fs[0]
+                << ",\"eval_ms\":" << fs[1] << ",\"fixup_ms\":" << fs[2] << ",\"flags_ms\":" << fs[3] << "}\n";
+          }
           if (e.id[0] == 'E') {
             const std::string k = std::string(name(ev)) + (derivatives ? " with derivatives" : "");
             summary[k + " frame ms"].push_back(f[0]);
@@ -234,7 +252,7 @@ int main(int argc, char** argv) {
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
       PrepassOptions po = options(ev);
       po.bench.timestamps = true;
-      po.bench.no_seam = no_seam;
+      set_no_seam(po, no_seam);
       std::string err;
       auto pp = Prepass::create(*dev, po, err);
       const auto f = b.frame(*pp, sb.graph, outs, 2, g, leaves, false, "expr_surface");

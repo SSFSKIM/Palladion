@@ -898,7 +898,12 @@ struct Recorded {
   const std::uint32_t* p(std::uint32_t step, std::uint32_t i) const { return w.data() + o.draw_offset(step) / 4 + 6 * i; }
   std::uint32_t flags(std::uint32_t step, std::uint32_t i) const { return w[o.flags_offset(step) / 4 + i]; }
   const std::uint32_t* cell(std::uint32_t step, std::uint32_t c) const { return w.data() + o.index_offset(step) / 4 + 6 * c; }
-  std::uint32_t seam(std::uint32_t step) const { return w[o.seam_offset(step) / 4]; }
+  /// The step's seam words ORed: the bits the copy reads (abi.h S).
+  std::uint32_t seam(std::uint32_t step) const {
+    std::uint32_t b = 0;
+    for (std::uint32_t k = 0; k < o.seam_words; ++k) b |= w[o.seam_offset(step) / 4 + k];
+    return b;
+  }
 };
 
 /// Prepares `f` with the derivative stream, so every stream the pre-pass can write is compared.
@@ -967,7 +972,7 @@ void expect_weld(const Recorded& on, const Recorded& off, const Fixture& f, cons
     const std::uint32_t sw = on.seam(st);
     EXPECT_EQ(!(sw & kabi::kSeamOpenU) && (sw & kabi::kSeamExtentU), cu) << f.name << " step " << st << " seam word " << sw;
     EXPECT_EQ(!(sw & kabi::kSeamOpenV) && (sw & kabi::kSeamExtentV), cv) << f.name << " step " << st << " seam word " << sw;
-    allowed[on.o.seam_offset(st) / 4] = 1;
+    for (std::uint32_t k = 0; k < on.o.seam_words; ++k) allowed[on.o.seam_offset(st) / 4 + k] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const std::uint32_t x = i % g.u, y = i / g.u;
       const bool dest = (cu && x == g.u - 1) || (cv && y == g.v - 1);
@@ -1382,17 +1387,76 @@ TEST_P(Streams, AStaleSeamWordDecidesNothing) {
   }
 }
 
-/// Root I3 on the seam: the same job recorded twice gives the same words.
+/// Root I3 on the seam: the same job recorded twice gives the same words, every seam word included (each is written
+/// whole in every recording), at a small grid, at examples/expr_surface's (64 x 96) and at 2^20 samples (1024 x 1024).
+/// With PLD_K8S_DUMP_WORDS=<dir>, each job's words are also written there (K8.s's comparison with the in-kernel form).
 TEST_P(Streams, SeamIsTheSameRunToRun) {
   using namespace seam;
   std::string err;
   auto pp = Prepass::create(dev(), options(GetParam()), err);
   ASSERT_TRUE(pp) << err;
-  const Fixture fx = fixture("torus", {96, 48, 0, 1, 0, 1}, {0.0f, 0.4f, 1.3f, 2.9f},
-                             [](auto u, auto v, auto t, auto) { return torus(u, v, t); });
-  const Recorded a = record(dev(), *pp, fx), b = record(dev(), *pp, fx);
-  ASSERT_TRUE(a.o.buffer && b.o.buffer);
-  EXPECT_EQ(a.w, b.w);
+  const char* dump = std::getenv("PLD_K8S_DUMP_WORDS");
+  for (const Grid& g : {Grid{96, 48, 0, 1, 0, 1}, Grid{64, 96, 0, 1, 0, 1}, Grid{1024, 1024, 0, 1, 0, 1}}) {
+    const Fixture fx = fixture("torus " + std::to_string(g.u) + " x " + std::to_string(g.v), g, {0.0f, 0.4f, 1.3f, 2.9f},
+                               [](auto u, auto v, auto t, auto) { return torus(u, v, t); });
+    const Recorded a = record(dev(), *pp, fx), b = record(dev(), *pp, fx);
+    ASSERT_TRUE(a.o.buffer && b.o.buffer) << fx.name;
+    EXPECT_EQ(a.w, b.w) << fx.name;
+    if (dump)
+      std::ofstream(std::string(dump) + "/" + name(GetParam()) + "-" + std::to_string(g.u) + "x" + std::to_string(g.v) + ".bin",
+                    std::ios::binary)
+          .write(reinterpret_cast<const char*>(a.w.data()), std::streamsize(a.w.size() * 4));
+  }
+}
+
+/// The seam's dispatches are recorded only where a range can be welded (abi.h): never for a curve, explicit points
+/// or a grid surface with the weld off, whose recordings dispatch what they did before the seam; two for each
+/// recording of a grid surface with it on.
+TEST_P(Streams, SeamDispatchesOnlyWhereItWelds) {
+  using namespace seam;
+  Prepasses pp = prepasses(dev(), GetParam());
+  ASSERT_TRUE(pp.on && pp.off);
+  const Fixture surface = fixture("torus", {48, 24, 0, 1, 0, 1}, {0.0f, 1.0f},
+                                  [](auto u, auto v, auto t, auto) { return torus(u, v, t); });
+  auto dispatches = [](Prepass& p) { return p.stats().seam_dispatches; };
+  // A surface, weld on: two a recording.
+  std::uint64_t before = dispatches(*pp.on);
+  ASSERT_TRUE(record(dev(), *pp.on, surface).o.buffer);
+  EXPECT_EQ(dispatches(*pp.on), before + 2);
+  // A surface, weld off: none.
+  before = dispatches(*pp.off);
+  ASSERT_TRUE(record(dev(), *pp.off, surface).o.buffer);
+  EXPECT_EQ(dispatches(*pp.off), before);
+  // A curve (one parameter, gridV 1): none, and no seam words.
+  {
+    pe::Builder b;
+    const auto u = b.param(0), t = b.time();
+    const auto x = pe::cos(u + 0.0 * t), y = pe::sin(u), z = 0.0 * u;
+    const std::uint32_t out[3] = {x.id, y.id, z.id};
+    std::string err;
+    auto c = pp.on->prepare(b.graph, out, 1, err, SurfaceOptions{});
+    ASSERT_TRUE(c) << err;
+    before = dispatches(*pp.on);
+    rhi::CommandEncoder* enc = dev().beginCommands();
+    const Outputs o = pp.on->record(*enc, *c, Grid{64, 1, 0, float(kTau), 0, 0}, std::vector<float>{0.5f});
+    ASSERT_TRUE(o.buffer) << o.error;
+    read_back(dev(), enc, o);
+    EXPECT_EQ(dispatches(*pp.on), before);
+    EXPECT_EQ(o.seam_words, 0u);
+  }
+  // Explicit points of a surface: none, and no seam words.
+  {
+    auto s = prepare(*pp.on, surface);
+    ASSERT_TRUE(s);
+    before = dispatches(*pp.on);
+    const std::vector<float> uv = {0.0f, 0.0f, 0.5f, 0.5f, 1.0f, 1.0f};
+    rhi::CommandEncoder* enc = dev().beginCommands();
+    const Outputs o = pp.on->record_points(*enc, *s, uv, std::vector<float>{0.5f}, true);
+    ASSERT_TRUE(o.buffer) << o.error;
+    read_back(dev(), enc, o);
+    EXPECT_EQ(dispatches(*pp.on), before);
+    EXPECT_EQ(o.seam_words, 0u);
+  }
 }
 
 TEST_F(Gpu, RecordRefusesWhatItCannotRun) {

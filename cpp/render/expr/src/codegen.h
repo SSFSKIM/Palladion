@@ -39,8 +39,6 @@ class Target {
   virtual V load(Buf, V index) = 0;
   /// Out: a uint.
   virtual void store(V index, V value) = 0;
-  /// Out: stores `value` at `index` only where `cond` holds.
-  virtual void store_if(V cond, V index, V value) = 0;
   /// The global invocation id's component k (uint).
   virtual V gid(int k) = 0;
   virtual void return_if(V cond) = 0;

@@ -322,10 +322,6 @@ void walk_kernel(const Lowered& L, const EmitOptions& o, Target& T) {
   const V i = T.gid(0), step = T.gid(1);
   const V count = job(kJobCount);
   T.return_if(T.un(Un::Not, T.bin(Bin::ULt, i, count)));
-  // The step's seam word starts at zero; the fix-up pass raises its bits (abi.h).
-  const V seam = job(kJobOutS);
-  T.store_if(T.bin(Bin::And, T.bin(Bin::UEq, i, T.ulit(0)), T.un(Un::Not, T.bin(Bin::UEq, seam, T.ulit(kNoRegion)))),
-             add(seam, step), T.ulit(0));
 
   // The sample's parameters: explicit points, or the grid.
   const V points = T.bin(Bin::UEq, job(kJobMode), T.ulit(kModePoints));

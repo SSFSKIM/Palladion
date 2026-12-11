@@ -3,7 +3,6 @@
 //    presets. Its rules are the operation table's derivative rules in f32, as the emitted kernels'
 //    (cpp/render/expr/src/codegen.cpp) and the CPU model's (tape_cpu.cpp).
 //  * exprFixup: after either evaluator, the fallback normals of flagged samples and the index stream.
-//  * exprFlags: the undetermined normals' flag, and the seam: a range that closes on itself gets equal position bits.
 // The ParameterBlock below is the pre-pass ABI (abi.h): its layout is the one bind-group layout of both
 // evaluators, and every payload is an array of 4-byte scalars.
 
@@ -22,7 +21,7 @@ static const uint kCounters = 8;  // kTapeCounters
 // abi.h
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
-                  kJobOutI = 13, kJobOutS = 14;
+                  kJobOutI = 13;
 static const uint kNoRegion = 0xFFFFFFFFu;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
@@ -147,8 +146,6 @@ void writeSample(uint i, uint step, float3 P, float3 Pu, float3 Pv) {
 void exprInterpret(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     if (i >= gExpr.job[kJobCount]) return;
-    // The step's seam word starts at zero; the fix-up pass raises its bits (abi.h).
-    if (i == 0u && gExpr.job[kJobOutS] != kNoRegion) gExpr.outw[gExpr.job[kJobOutS] + step] = 0u;
     Sample sm = sampleOf(i, step);
     // Not zeroed: a tape writes every register (all three channels) before it reads it, and
     // zeroing 3 x kRegs floats per thread cost more than the evaluation itself (a pass over
@@ -281,48 +278,9 @@ float orientation(bool surface) {
     return surface ? su * sv : su;
 }
 
-// The seam (abi.h, "A range that closes on itself"): a pair of end samples coincides when
-// |a_k - b_k| <= kSeamCell (n - 1) c + kSeamMag max(|a_k|, |b_k|) for each coordinate k. Derivation: the end of a closed range is its start
-// plus a period only up to the f32 rounding of the end parameter as the expression carries it, half an ulp of f32(2 pi)
-// at unit scale, which is 2^-25 of the closing curve's length, about (n - 1) c; and up to f32 rounding of coordinates of
-// the pair's magnitude, a few ulp. Measured at K8.s on Vulkan (L4), both evaluators: closed seams at about 2^-11 of the
-// bound at unit scale, and at 1/4 of it for a range starting at 1000 rad; on Metal they were bit-equal already.
-static const float kSeamCell = 1.0 / 16384.0;  // 2^-14
-static const float kSeamMag = 1.0 / 262144.0;  // 2^-18: 32 to 64 ulp of the magnitude
-static const uint kSeamOpenU = 1u, kSeamOpenV = 2u, kSeamExtentU = 4u, kSeamExtentV = 8u;  // the seam word's bits
-
-float maxAbs3(float3 d) { return max(abs(d.x), max(abs(d.y), abs(d.z))); }
-bool posFlag(uint f, uint j) { return (gExpr.outw[f + j] & kFlagPosition) != 0u; }
-
-// One pair of end samples of the range along u (alongU) or v: the open bit when the pair does not coincide within the
-// bound, the extent bit when the range has a cell of non-zero length beside it.
-uint seamPair(uint a, uint f, uint gu, uint gv, bool alongU, uint k) {
-    uint n = alongU ? gu : gv, m = alongU ? gv : gu, st = alongU ? 1u : gu;
-    uint openBit = alongU ? kSeamOpenU : kSeamOpenV, extentBit = alongU ? kSeamExtentU : kSeamExtentV;
-    uint j0 = alongU ? k * gu : k, jl = j0 + (n - 1u) * st;
-    float cell = 0.0;
-    for (int d = -1; d <= 1; ++d) {
-        int kk = int(k) + d;
-        if (kk < 0 || kk >= int(m)) continue;
-        uint q0 = alongU ? uint(kk) * gu : uint(kk), ql = q0 + (n - 1u) * st;
-        if (!posFlag(f, q0) && !posFlag(f, q0 + st)) cell = max(cell, maxAbs3(positionAt(a, q0 + st) - positionAt(a, q0)));
-        if (!posFlag(f, ql) && !posFlag(f, ql - st)) cell = max(cell, maxAbs3(positionAt(a, ql) - positionAt(a, ql - st)));
-    }
-    if (!finite_(cell)) return openBit;
-    uint bits = 0.0 < cell ? extentBit : 0u;
-    bool p0 = posFlag(f, j0), pl = posFlag(f, jl);
-    if (p0 || pl) return (p0 && pl) ? bits : bits | openBit;
-    float3 A = positionAt(a, j0), B = positionAt(a, jl);
-    // Per coordinate: a large coordinate's rounding allowance excuses a gap in that coordinate only.
-    float3 bound = kSeamCell * float(n - 1u) * cell + kSeamMag * max(abs(A), abs(B));
-    bool3 near = abs(B - A) <= bound;
-    return (near.x && near.y && near.z) ? bits : bits | openBit;
-}
-
-// Pass 2: the fallback normals, the index stream and the seam word's bits. It reads the flag words and positions the
-// evaluation pass wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this
-// pass reads, and raises bits in the seam word with atomic ORs whose returned values it discards (abi.h's one
-// exception: the word they leave does not depend on their order), so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
+// Pass 2: the fallback normals and the index stream. It reads the flag words and positions the evaluation pass
+// wrote and writes only flagged samples' normals and each cell's indices, words no other thread of this pass reads,
+// so it has no race. Thread 0 always writes its normal (re-writing it where it is not replaced), so the pass
 // performs the write it declares whenever it runs (the Metal backend's derived synchronisation needs that).
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -376,37 +334,6 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
         gExpr.outw[o + 5u] = asuint(n.z);
     }
 
-    // The seam's decision (abi.h): one thread for each pair decides it, the threads i < gridV the u pairs (row i) and
-    // the next gridU the v pairs (column i - gridV), so the deciding threads are contiguous (any thread may decide:
-    // positions and flags are read only in this pass). Writes to one address are serialised, so not every decider
-    // writes: for each bit, the lowest lane holding it among the lanes of that bit's own wave operation raises it in
-    // the step's seam word with an atomic OR, whose returned value is discarded. A wave operation counts its active
-    // lanes only, so a SIMD group only partly made of deciding threads combines those alone; and each bit is decided by
-    // one operation with no separate election (the four are separate instructions, the loop unrolled), so however a
-    // target splits the lanes, each set raises its own bits and none is lost. At most four ORs a group, usually one or
-    // two.
-    uint sw = gExpr.job[kJobOutS];
-    if (sw != kNoRegion && grid && surface && gv > 1u && i < gv + gu) {
-        uint bits = 0u;
-        if (i < gv) {
-            if (gu >= 3u) bits = seamPair(a, f, gu, gv, true, i);
-        } else {
-            if (gv >= 3u) bits = seamPair(a, f, gu, gv, false, i - gv);
-        }
-        uint raise = 0u, lane = WaveGetLaneIndex();
-        [ForceUnroll]
-        for (uint b = 0u; b < 4u; ++b) {
-            bool has = (bits & (1u << b)) != 0u;
-            uint4 m = WaveActiveBallot(has);  // the lanes of this operation that hold bit b
-            uint lowest = m.x != 0u ? firstbitlow(m.x)
-                        : m.y != 0u ? 32u + firstbitlow(m.y)
-                        : m.z != 0u ? 64u + firstbitlow(m.z)
-                                    : 96u + firstbitlow(m.w);
-            if (has && lane == lowest) raise |= 1u << b;
-        }
-        if (raise != 0u) InterlockedOr(gExpr.outw[sw + step], raise);
-    }
-
     // The index stream: thread (x, y) writes cell (x, y), counter-clockwise seen from N's side.
     if (grid && surface && gv > 1u && x + 1u < gu && y + 1u < gv) {
         uint cells = (gu - 1u) * (gv - 1u);
@@ -427,50 +354,17 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
 }
 
 // Pass 3: the flag words, each read and written by its own thread only: a fallback normal pass 2 left zero is
-// undetermined. And the seam (abi.h): where the step's seam word says a range closed, its last column's (row's)
-// positions are written with its first's bits, by dense threads: thread y < gridV writes sample (gridU - 1, y), thread
-// gridV + x writes (x, gridV - 1), one writer per destination. A destination's position words are read by no thread of
-// this pass and a source is never a destination, so no thread reads a word another writes; and a copying thread reads
-// no flag word (a destination's is its own thread's to write), so the copy is unconditional: a position-flagged
-// destination takes its source's bits too. Within a closed range a pair is flagged on both sides or on neither, and
-// neither side of a flagged pair is drawn.
-// Every thread writes its flag word, so the pass performs the write it declares.
+// undetermined. Every thread writes its word, so the pass performs the write it declares.
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void exprFlags(uint3 gid : SV_DispatchThreadID) {
     uint i = gid.x, step = gid.y;
     uint count = gExpr.job[kJobCount];
     if (i >= count) return;
-    // Everything the common path loads comes before the flag store, so a thread that copies nothing (every thread but
-    // the copying ones below gridV + gridU) performs no load after its store.
-    uint sw = gExpr.job[kJobOutS];
-    uint gu = max(gExpr.job[kJobGridU], 1u), gv = gExpr.job[kJobGridV];
-    bool copying = sw != kNoRegion && i < gv + gu;
     uint f = gExpr.job[kJobOutF] + step * count;
     uint o = gExpr.job[kJobOutA] + step * count * 6u + 6u * i;
     uint flags = gExpr.outw[f + i];
     if ((flags & kFlagNormalFallback) != 0u && (gExpr.outw[o + 3u] | gExpr.outw[o + 4u] | gExpr.outw[o + 5u]) == 0u)
         flags |= kFlagNormalUndetermined;
     gExpr.outw[f + i] = flags;
-
-    // The seam's copy, by the threads below gridV + gridU only.
-    if (!copying) return;
-    uint sb = gExpr.outw[sw + step];
-    bool cu = gu >= 3u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
-    bool cv = gv >= 3u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
-    uint dst, src;
-    if (i < gv) {  // u: row y = i, (gridU - 1, y) from (0, y); the corner from (0, 0) when v closes too
-        if (!cu) return;
-        dst = i * gu + gu - 1u;
-        src = (cv && i + 1u == gv) ? 0u : i * gu;
-    } else {  // v: column x = i - gridV, (x, gridV - 1) from (x, 0); the corner is the u thread's when u closes
-        uint x = i - gv;
-        if (!cv || (cu && x + 1u == gu)) return;
-        dst = (gv - 1u) * gu + x;
-        src = x;
-    }
-    uint a = gExpr.job[kJobOutA] + step * count * 6u;
-    gExpr.outw[a + 6u * dst + 0u] = gExpr.outw[a + 6u * src + 0u];
-    gExpr.outw[a + 6u * dst + 1u] = gExpr.outw[a + 6u * src + 1u];
-    gExpr.outw[a + 6u * dst + 2u] = gExpr.outw[a + 6u * src + 2u];
 }
