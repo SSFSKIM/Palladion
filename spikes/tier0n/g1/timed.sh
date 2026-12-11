@@ -14,7 +14,8 @@
 #   paint only and nothing changed: W-math-paint and W-illus-flat-paint 1080p and 4K, resident, batch 1 and 8;
 #     geometry on the same files (every 4th frame), batch 1, for the three classes on the same frames.
 #   the fixed per-frame floor: an empty frame (no draws) at 1080p and 4K, batch 1 and 8.
-# G1_BIN overrides the binary (a dry run of a copy).
+# G1_BIN overrides the binary (a dry run of a copy). G1_ARGS is passed to every run: `--rule fxp` times FXP's rule
+# (variant g1-fxp-<class>); on the mini `--backend metal --rule fxp` (the same matrix through Metal).
 set -euo pipefail
 data="${1:?usage: timed.sh <data dir> <out.jsonl>}"
 out="${2:?usage: timed.sh <data dir> <out.jsonl>}"
@@ -22,16 +23,18 @@ if [[ "${G1_TIMED_INNER:-}" != 1 ]]; then
   G1_TIMED_INNER=1 exec tools/measure "$0" "$data" "$out"
 fi
 bin=${G1_BIN:-build/release/bin/tier0n-g1}
-token=$(cat /proc/sys/kernel/random/boot_id)
+if [[ -r /proc/sys/kernel/random/boot_id ]]; then token=$(cat /proc/sys/kernel/random/boot_id)
+else token=$(sysctl -n kern.boottime | sed 's/[^0-9]*\([0-9]*\).*/boot-\1/'); fi
+read -r -a extra <<< "${G1_ARGS:-}"
 commit=$(cat .pld-sync-commit 2>/dev/null || echo unknown)
 nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.max.sm,temperature.gpu --format=csv,noheader >&2 || true
 run() {  # workload scales frames regime class batch
   "$bin" time "$data/$1.pdl" --workload "$1" --scales "$2" --frames "$3" --regime "$4" --class "$5" --batch "$6" \
-    --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" | tee -a "$out"
+    --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" ${extra[@]+"${extra[@]}"} | tee -a "$out"
 }
 for b in 1 8; do
   "$bin" time "$data/W-math.pdl" --workload W-math-empty --scales 1,2 --frames 0 --empty --class geometry --batch $b \
-    --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" | tee -a "$out"
+    --sustain 20 --cpu-reps 5 --commit "$commit" --token "$token" ${extra[@]+"${extra[@]}"} | tee -a "$out"
   run W-math 1,2 every:2 resident geometry $b
   run W-illus-flat 1,2 every:6 resident geometry $b
   run S-60k 1 all resident geometry $b

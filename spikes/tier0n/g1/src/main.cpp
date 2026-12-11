@@ -135,7 +135,7 @@ uint64_t digest(const Overlay& o) {
 
 struct Args {
   std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", anchor = "first", workload,
-      rule = "production",
+      rule = "production", backend = "vulkan",
       commit = "unknown",
                          token = "unknown";
   int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5, gpu_batch = 0;
@@ -143,6 +143,21 @@ struct Args {
   long shuffle = -1;
   bool resolve = false, resolve_all = false, validation = false, reuse = true, classes = false;
 };
+
+// --backend vulkan|metal (Metal: macOS builds with the Metal backend; it has no binary64, so it needs --rule fxp)
+std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend, const std::string& rule,
+                                                 const tier0n::gpu::Options& o) {
+  if (backend == "vulkan") return tier0n::gpu::vulkan(o);
+  if (backend == "metal") {
+#if defined(TIER0N_HAVE_METAL)
+    if (rule != "fxp") throw std::runtime_error("--backend metal needs --rule fxp (Metal has no binary64)");
+    return tier0n::gpu::metal(o);
+#else
+    throw std::runtime_error("this build has no Metal backend");
+#endif
+  }
+  throw std::runtime_error("--backend vulkan|metal");
+}
 
 tier0n::g1::Rule rule_of(const std::string& r) {
   if (r == "production") return tier0n::g1::Rule::Production;
@@ -173,8 +188,8 @@ int cmd_check(const Args& a) {
   perf::pdl::File file = perf::pdl::read(a.file);
   tier0n::gpu::Options o;
   o.validation = a.validation;
-  auto dev = tier0n::gpu::vulkan(o);
-  std::printf("device: %s | %s\n", dev->info().adapter.c_str(), dev->info().driver.c_str());
+  auto dev = make_device(a.backend, a.rule, o);
+  std::printf("device: %s | %s | %s\n", dev->info().backend.c_str(), dev->info().adapter.c_str(), dev->info().driver.c_str());
   tier0n::g1::Options go;
   go.regime = regime_of(a.regime);
   go.rule = rule_of(a.rule);
@@ -282,7 +297,8 @@ int cmd_check(const Args& a) {
 // first, so the two compute the same float32 operations). Same report as check.
 int cmd_anchor(const Args& a) {
   perf::pdl::File file = perf::pdl::read(a.file);
-  auto dev = tier0n::gpu::vulkan({});
+  if (a.rule != "production") throw std::runtime_error("anchor: its oracle is production's builder (--rule production)");
+  auto dev = make_device(a.backend, a.rule, {});
   std::printf("device: %s | %s\n", dev->info().adapter.c_str(), dev->info().driver.c_str());
   tier0n::g1::Options go;
   go.reuse = false;
@@ -383,7 +399,7 @@ std::string jesc(const std::string& s) {
 
 int cmd_time(const Args& a) {
   perf::pdl::File file = perf::pdl::read(a.file);
-  auto dev = tier0n::gpu::vulkan({});
+  auto dev = make_device(a.backend, a.rule, {});
   const auto& info = dev->info();
   const std::string workload = a.workload.empty() ? a.file : a.workload;
   const int B = std::max(a.batch, 1);
@@ -602,9 +618,9 @@ int cmd_time(const Args& a) {
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
     const char* rg = go.regime == tier0n::g1::Regime::Resident ? "resident" : "per-frame";
-    std::printf("{\"ws\":\"G1\",\"variant\":\"g1-fp64-%s\",\"regime\":\"%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
+    std::printf("{\"ws\":\"G1\",\"variant\":\"g1-%s-%s\",\"regime\":\"%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,"
                 "\"frames\":%zu,\"batch\":%d,\"threads\":1,\"cpu_ms\":{",
-                a.cls.c_str(), rg, jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+                a.rule == "fxp" ? "fxp" : "fp64", a.cls.c_str(), rg, jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool first = true;
     double cpu_sum = 0;
     for (auto& [k, v] : cpu_f) {
@@ -659,6 +675,7 @@ int main(int argc, char** argv) {
       else if (s == "--validation") a.validation = true;
       else if (s == "--regime") a.regime = next();
       else if (s == "--rule") a.rule = next();
+      else if (s == "--backend") a.backend = next();
       else if (s == "--batch") a.batch = std::stoi(next());
       else if (s == "--repeat") a.repeat = std::stoi(next());
       else if (s == "--shuffle") a.shuffle = std::stol(next());
