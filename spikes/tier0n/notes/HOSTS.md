@@ -10,6 +10,4 @@
 - Timed runs on any host: never by a workstream; scripts are prepared and the lead requests the window.
 - `palladion-cpu`: Linux builds, under repo-facts' rules (load-limited ninja, one build per checkout at a time,
   `df -h ~` before a cold build: stop and report below 52 GB free).
-- This MacBook: builds at 4 jobs (tools/env); GPU programs only through tools/env under the load guard
-  (start below a one-minute load of 30, stop above 60), only kernels whose loops are all bounded and that
-  already passed on the L4 or on a CPU model; anything that could hang a GPU waits for the mini.
+- This MacBook: builds at 4 jobs (tools/env). **No GPU program of ours runs on the MacBook at all, however short (coordinator's rule, 2026-12-11): every Metal check goes to the mini.**
