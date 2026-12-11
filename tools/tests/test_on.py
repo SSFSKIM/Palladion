@@ -77,15 +77,15 @@ def test_a_daemon_left_running_is_named_as_possibly_shared_with_what_harms_nobod
     note = r.stderr.split(f"{p.pid} palladiond (", 1)[1]
     assert note.startswith("a Palladion daemon, which may be another session's") and "shares one" in note, r.stderr
     assert "stopping it ends every job on it" in note and "wait for that" in note, r.stderr
-    assert "run beside it with --no-sync" in note, r.stderr
+    assert "Wait for them or end only those that are yours, or run beside them with --no-sync" in note, r.stderr
     assert "safe to stop" not in r.stderr and "daemon stop" not in r.stderr and f"kill {p.pid}" not in r.stderr, r.stderr
 
 
-def test_a_gate_refusal_names_a_daemon_without_offering_no_sync():
+def test_a_daemon_note_offers_waiting_and_leaves_the_rest_to_its_caller():
     sys.path.insert(0, str(REPO / "tools/lib"))
     import on as on_lib
 
-    note = on_lib.describe_procs([f"proc\t123\t{on_lib.DAEMON}\t\t\t"], beside=False)
+    note = on_lib.describe_procs([f"proc\t123\t{on_lib.DAEMON}\t\t\t"])  # the gate's refusal has no --no-sync
     assert "stopping it ends every job on it" in note and "wait for that" in note
     assert "--no-sync" not in note and "safe to stop" not in note
 

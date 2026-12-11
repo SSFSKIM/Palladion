@@ -935,8 +935,8 @@ def alive(pid: int) -> bool:
 
 
 def orphans_refusal(where: str, lines: list[str]) -> str:
-    return (f"{where} still has processes of an earlier run or command: {on.describe_procs(lines, beside=False)}; "
-            "end them or wait for them, and run again (the gate stops nothing there)")
+    return (f"{where} still has processes of an earlier run or command: {on.describe_procs(lines)}; "
+            "wait for them or end only those that are yours, and run again (the gate stops nothing there)")
 
 
 def cmd_exec(a) -> int:

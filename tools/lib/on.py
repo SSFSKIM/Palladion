@@ -157,10 +157,10 @@ def not_own_filter(run_id: str | None) -> str:
                 '$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : ($3 != d || $6 == "" || "x" $6 != "x" tag))'))
 
 
-def describe_procs(lines: list[str], beside: bool = True) -> str:
+def describe_procs(lines: list[str]) -> str:
     """The processes `procs_under` printed, for a refusal: pids and names; one a gate run
     left with that run, and what to do about it; any other daemon named as one, with what
-    stopping it costs and what harms nobody (waiting, or with `beside`, running beside it)."""
+    stopping it costs and that waiting harms nobody (the caller's sentence gives the rest)."""
     procs = [x.split("\t") for x in lines if x.startswith("proc\t") and len(x.split("\t")) >= 3]
     parts = []
     for _, pid, cmd, *rest in procs:
@@ -177,8 +177,7 @@ def describe_procs(lines: list[str], beside: bool = True) -> str:
             notes.append("a Palladion daemon, which may be another session's: every checkout on the machine whose "
                          "palladiond has the same bytes shares one through the user's runtime directory, so "
                          "stopping it ends every job on it, theirs too; it ends itself once no client has used it "
-                         "for its idle limit (PALLADION_DAEMON_IDLE_EXIT, 0 for never), so wait for that"
-                         + (", or run beside it with --no-sync" if beside else ""))
+                         "for its idle limit (PALLADION_DAEMON_IDLE_EXIT, 0 for never), so wait for that")
         parts.append(f"{pid} {cmd}" + (f" ({'; '.join(notes)})" if notes else ""))
     return ", ".join(parts)
 
@@ -256,7 +255,8 @@ def sync(target: str, commit: str | None) -> None:
                              "(a sync could replace files under one); run beside them with --no-sync")
         if r.returncode == 3:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
-                             f"{describe_procs(r.stdout.splitlines())}. End them, or run beside them with --no-sync")
+                             f"{describe_procs(r.stdout.splitlines())}. Wait for them or end only those that are "
+                             "yours, or run beside them with --no-sync")
         if r.returncode:
             sys.stderr.write(r.stderr)
             raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
