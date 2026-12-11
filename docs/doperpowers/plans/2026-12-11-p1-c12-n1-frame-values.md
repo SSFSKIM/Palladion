@@ -12,7 +12,7 @@ When `N1` is on trunk, C++ code holding a built package can open it once and ask
 
 - [x] (2026-12-11) Stage 1: the residue settled against trunk (Grounding); this plan written, self-reviewed, and read once for buildability by `doperpowers:adversarial-reviewer`. Its seven findings are folded: the read rule per channel in `D5` (its critical one: a box read and a read in a frame were followed too narrowly), the resident scene never written after it is shared, memo hits checked under the self-check, resident slots that can be emptied, the opened scene owning its bytes, the wider watch list with a tripwire, and `--all-modes` covering the item's six cells.
 - [x] (2026-12-11) The plan read and accepted by `C12`'s writer (the composite at `ce5994686`, which applies eleven of this plan's entries); stage 2 started, on the branch `c12/n1-frame-values`, by `doperpowers:plan-executor`, with its report in `2026-12-11-p1-c12-n1-frame-values.report.md` beside this file.
-- [ ] `M1` — the description's form, its hashes, the snapshot bridge.
+- [ ] `M1` — the description's form, its hashes, the snapshot bridge. Built and reviewed (2026-12-11): the branch at `e8e31aa96`, pull request #288, `doperpowers:review-code` at high with one finding fixed (the bridge refuses a bool stored as anything but 0 or 1); proofs on `palladion-cpu` in the report; the macOS build not yet run. The landing is asked of `C12`'s writer; the box is ticked when it is in.
 - [ ] `M2` — the frame program on one thread.
 - [ ] `M3` — generators, workers on many threads, opening.
 - [ ] `M4` — the gate job, the timed rows, the report.
