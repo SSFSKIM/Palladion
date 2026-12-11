@@ -115,13 +115,17 @@ requirements and never relaxes a plan.
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid, its command and any gate run that left
     it; `--no-sync` runs beside them.
-  - `palladion-cpu` (32 cores) is shared by every session's builds, so three rules hold there.
+  - `palladion-cpu` (32 cores) is shared by every session's builds, so four rules hold there.
     A build passes ninja a load limit: `tools/on` exports `PALLADION_BUILD_LOAD` there
     (`build_load`), so `cmake --build --preset <p> ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`
     (Cargo's own jobs do not follow it); without a limit a dozen builds at once each take ten
     times as long. One build or test run per checkout at a time: ninja does not lock a build
     directory, and a remote run outlives a local command that timed out or was stopped, so look
-    for processes under your checkout first and wait for them or stop them by pid. The rule
+    for processes under your checkout first and wait for them or stop them by pid. Keep at
+    least 50 GB free there: a gate run needs only `min_free_gb` (30) to start, but every lane's
+    hand builds share the disk and a cold release plus sanitize checkout is about 9.4 GB. So
+    read `df -h ~` there before a cold build, and below the floor first remove your own
+    checkouts of landed or dropped heads, by name. The rule
     against stopping processes or deleting files by a pattern holds here as on every machine
     (`CLAUDE.md`, Traps).
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
@@ -273,6 +277,10 @@ requirements and never relaxes a plan.
   directly.
 
 ## Landing
+
+These are the lander's steps. A lane pushes its branch, opens its pull request and runs the named
+jobs its change needs; it runs neither the `premerge` group nor `--post`, which set the statuses a
+landing is admitted on.
 
 1. Push the branch and open a pull request into `main`.
 2. Before landing:
