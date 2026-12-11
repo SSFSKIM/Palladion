@@ -720,7 +720,8 @@ struct SyncCounters {
     // then holds is what its last 64 submissions read, not the most it ever held. A new chunk is the upload's size
     // rounded up to one of eight sizes per doubling (at least 4 MiB), and an upload reuses a free chunk only of at most
     // twice that size, so a frame that grows slowly adds chunks in the log of its growth, and memory follows uploads
-    // that shrink.
+    // that shrink. On Metal a released chunk leaves this count at once, while its memory stays in the device's residency
+    // set until the set's next commit (at the latest the next submit).
     uint64_t stagingBytesHeld = 0;
     uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
                                          // work (on Metal, writes with nothing in flight go in place instead)
