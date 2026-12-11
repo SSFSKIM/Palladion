@@ -541,6 +541,13 @@ TEST(Stroke, AStraightCurveClosedIsTheLineWithItsEndsJoinedAndABentOneKeepsItsLo
     EXPECT_EQ(contours(stroke(loop, st, 1e-3f)), 2u) << int(j);
     EXPECT_EQ(contours(stroke(line({{0, 0}, {10, 0}, {5, 0.5f}}, true), st, 1e-3f)), 2u) << int(j);
   }
+  // A curve bent within a coarse tolerance is taken in one step: two vertices, but its end tangents
+  // tilt 11 degrees from its closing chord, so its corners stay joined (spikes under Miter, as
+  // Cairo's spline faces give them), not flattened into a line's ends.
+  Path shallow;
+  shallow.move_to({0, 0}).quad_to({5, 1}, {10, 0}).close();
+  for (Join j : {Join::Miter, Join::Bevel, Join::Round})
+    EXPECT_EQ(contours(stroke(shallow, style(2, Cap::Butt, j), 1.0f)), 2u) << int(j);
 }
 
 namespace {

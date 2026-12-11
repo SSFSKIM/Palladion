@@ -35,8 +35,10 @@ struct StrokeStyle {
 // nothing when it is closed, and with butt caps nothing. A closed one is what the pinned Manim's
 // Cairo camera strokes (it closes every such subpath, stroke_draw below), and Cairo draws a closed
 // degenerate subpath as a dot under round caps and not at all otherwise. A closed subpath whose
-// flattened centre line is exactly two distinct vertices (one line segment, a straight curve the
-// flattener takes in one step, or lines that come back to the same two points) runs out and back
+// flattened centre line is exactly two distinct vertices, at each of which its true tangents turn
+// back (one line segment, a straight curve the flattener takes in one step, or lines that come
+// back to the same two points; not a curve bent within the tolerance and closed by its chord, whose
+// end tangents tilt from the chord's) runs out and back
 // over the same ground, and is stroked as Cairo strokes it: one contour, the segment's body with,
 // at each end, the join of a half turn, which is flat at the end point under Miter (at any limit)
 // and Bevel and a half disc under Round; the cap plays no part, as for any closed subpath. That

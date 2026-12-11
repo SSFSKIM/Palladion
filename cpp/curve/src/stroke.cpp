@@ -410,7 +410,9 @@ class Outline {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
       return dot_(poly.p[0], out);
     }
-    if (poly.closed && poly.p.size() == 2) return there_and_back(poly, out);
+    if (poly.closed && poly.p.size() == 2 && same_tangent(poly.t_in[0], poly.t_out[0] * -1.0) &&
+        same_tangent(poly.t_in[1], poly.t_out[1] * -1.0))
+      return there_and_back(poly, out);
     Poly rev = reversed(poly);
     side(poly);
     if (poly.closed) flush(out);
@@ -419,8 +421,10 @@ class Outline {
   }
 
  private:
-  // A closed subpath whose centre line is two vertices: out along one segment and back over the
-  // same ground. Its two sides as loops would each cover the whole line, winding it twice; Cairo
+  // A closed subpath whose centre line is two vertices at each of which it turns back (a curve
+  // bent within the tolerance, taken in one step and closed by its chord, has tilted end tangents
+  // and keeps its corners, as Cairo's spline faces give them): out along one segment and back over
+  // the same ground. Its two sides as loops would each cover the whole line, winding it twice; Cairo
   // strokes it as one line whose ends are the joins of a half turn, which no miter limit lets
   // through: flat at the end point for Miter and Bevel, a half disc for Round. That is the open
   // line's one contour with those ends as its caps, from the open line's own vertices and true
