@@ -33,7 +33,8 @@ unevenly and never turns it. A stretch (`stretch`, `stretch_to_fit_*`, and Manim
 `camera.frame_width = w`, which stretches): the zoom is one number. A size that follows a value
 (Manim's frame updater that sets its width from a tracker). Manim's per-frame and saved-state
 methods raise as on every mobject (MANIM_IDIOM), `save_state` and `restore` with the frame's own
-form. `clear_updaters`: a camera that follows a value follows it for the whole scene.
+form. `clear_updaters` after an updater whose centre follows a value: the camera follows it
+for the whole scene (with nothing that follows, the call does nothing).
 
 **A frame updater** (`frame.add_updater(fn)`, `fn` without `dt`) is read once, at its line:
 what it sets is recorded. A centre is the frame's (a camera that follows the value, from the
@@ -204,6 +205,8 @@ class CameraFrame:
 
     # -- stated values --------------------------------------------------------------------
     def _place(self, center=None, height=None) -> CameraFrame:
+        if center is not None:  # a stated centre replaces one an updater recorded
+            self._updater_follows = False
         V.set_frame(self._scene, center=center, height=height)
         return self
 
@@ -296,6 +299,8 @@ class CameraFrame:
             height = _number(height[1], height[0]) / (self._aspect() if height[0] == "width" else 1.0)
         if center is not None or height is not None:
             self._place(center=center, height=height)
+        if center is not None:  # what `clear_updaters` would stop: a centre that follows a value
+            self._updater_follows = _is_expr(center[0]) or _is_expr(center[1])
         return self
 
     def save_state(self, *args, **kwargs):
@@ -305,6 +310,10 @@ class CameraFrame:
         _saved_state()
 
     def clear_updaters(self, recursive: bool = True) -> CameraFrame:
+        """Refused while an updater's centre follows a value; otherwise nothing follows, and
+        there is nothing to stop."""
+        if not self.__dict__.get("_updater_follows"):
+            return self
         raise NotImplementedError(
             "camera.frame.clear_updaters: a camera that follows a value (its updater, read once) follows it for the "
             "whole scene, so there is no instant at which it stops. Drop the call, and the camera follows its value "

@@ -347,6 +347,25 @@ def test_clear_updaters_is_refused_and_dropping_it_builds() -> None:
     s.to_wire()
 
 
+@pytest.mark.parametrize("before", ["nothing", "an updater to a point", "a following updater, then a point"])
+def test_clear_updaters_when_nothing_follows_does_nothing(before, pld_ir_build) -> None:
+    """Refused only while an updater's centre follows a value (the test above); otherwise
+    there is nothing to stop, and the call returns the frame and the scene builds."""
+    s = TL.Scene(fps=10)
+    s.add(square())
+    frame = s.camera.frame
+    x = ValueTracker(0.0)
+    if before == "an updater to a point":
+        frame.add_updater(lambda m: m.move_to([1.0, 0.5, 0]))
+    elif before == "a following updater, then a point":
+        frame.add_updater(lambda m: m.move_to([x.value, 0, 0]))
+        frame.move_to([1.0, 0.5, 0])  # the stated centre replaces the followed one
+    assert frame.clear_updaters() is frame
+    assert not V._followed(V.view_group(s))
+    s.timeline = TL.Sequential(x.animate(run_time=1).set_value(2.0), TL.Wait(0.1))
+    assert pld_ir_build(s).returncode == 0
+
+
 def test_after_the_dropped_clear_the_camera_still_follows(pld_ir_build) -> None:
     """The named difference, as a fact: where Manim's camera stops at x = 1, this one follows
     the value to the scene's end, so the square (at x 0..1) is drawn 3 units left at the end."""
