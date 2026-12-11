@@ -1104,6 +1104,15 @@ with no CPU work. The tg loader is chosen on both backends. Writing records cost
 3.19 to 3.63 ms, S-60k 7.20 to 8.17 at 1080p), mostly the key pass over every segment. A frame writes records only when
 the plan will pin it, so most frames pay nothing.
 
+**The split composite** is byte-identical to the model on every check, and is faster than tg in the same run by 13-36%
+[untimed, indicative; L4, e630780ea's parent]. It runs two kernels:
+- every simple pixel, in a kernel with no fragment code;
+- only the tiles with complex pixels, in one subgroup per tile, those pixels compacted one a lane.
+
+1080p / 4K, split against tg: W-illus-flat 0.59 / 1.20 against 0.67 / 1.77, W-illus-flat-paint 0.82 / 1.94 against
+1.13 / 3.01, S-60k 0.80 / 1.62 against 1.09 / 2.48, W-math 0.064 / 0.35 against 0.093 / 0.42. It was built for Metal
+(section 15.4), where it is not yet run.
+
 **Reuse by reference** [untimed, indicative; L4, 08f1bfe25, no other GPU process, load 3-5]. A frame N reuses tiles
 from a pinned reference R, compared by key at the same position, with paints from N's draws at the same rank. Every N
 is byte-identical to the model's render at 1080p and 4K, and an oracle mode that recomputes every served tile's record
@@ -1297,6 +1306,11 @@ So G2 can carry the compositor without giving up a property. The work is:
   W-math the fixed passes dominate: an empty frame costs 0.083 / 0.248 ms.
 - **On S-60k**, a 16 x 16 tile collects many small shapes (up to 48 entries a tile), and few tiles repeat between
   frames.
+- **Not the limit on the L4:**
+  - barriers: the fine pass's per-entry barrier sequence costs 0.08 / 0.22 ms with no work on W-illus-flat, 2-6% of
+    the pass;
+  - empty tiles: skipping them by a tile list saves 19% / 34% of W-math's fine pass (0.124 to 0.100, 0.306 to 0.201
+    ms) and nothing on W-illus-flat or S-60k.
 - **On Metal**, the composite is compute-bound. Fragment code runs on whole subgroups for a few complex lanes
   (restructure under way), and every phase is 10-20x the L4's.
 
