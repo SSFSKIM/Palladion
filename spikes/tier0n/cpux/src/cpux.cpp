@@ -314,6 +314,7 @@ struct Executor::Impl {
   std::vector<uint32_t> band_hist, band_emit;
   std::vector<uint32_t> tile_stamp, busy_prev;  // the frame a tile was last busy in; last frame's busy tiles
   uint32_t frame_no = 0;
+  std::vector<uint32_t> vis;  // the draws that can show
   std::map<std::string, double> stage, stage_extra;
   float tol_ = 0.05f;
   int W_ = 0, H_ = 0, TX_ = 0, TY_ = 0;
@@ -1229,13 +1230,19 @@ struct Executor::Impl {
     }
     const size_t ND = dl.draws.size();
     if (draws.size() < ND) draws.resize(ND);
-    constexpr int kChunk = 8;
-    pool.run(int((ND + kChunk - 1) / kChunk), [&](int ch, int tid) {
-      const size_t b = size_t(ch) * kChunk, e = std::min(ND, b + kChunk);
+    // the draws that can show (alpha above 0, a path) in parallel, a draw or 8 at a time; the others marked here
+    vis.clear();
+    for (size_t i = 0; i < ND; ++i)
+      if (dl.draws[i].color[3] == 0.f || dl.draws[i].path->empty()) draws[i].visible = false, draws[i].segs.clear();
+      else vis.push_back(uint32_t(i));
+    const int kChunk = vis.size() >= size_t(pool.size()) * 64 ? 8 : 1;
+    pool.run(int((vis.size() + size_t(kChunk) - 1) / size_t(kChunk)), [&](int ch, int tid) {
+      const size_t b = size_t(ch) * size_t(kChunk), e = std::min(vis.size(), b + size_t(kChunk));
 #ifdef CPUX_PROF
       for (auto& x : tl_prof) x = 0;
 #endif
-      for (size_t i = b; i < e; ++i) geometry(dl.draws[i], draws[i], grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
+      for (size_t k = b; k < e; ++k)
+        geometry(dl.draws[vis[k]], draws[vis[k]], grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
 #ifdef CPUX_PROF
       for (int k = kPFlatten; k <= kPBin; ++k) g_prof[k] += tl_prof[k];
 #endif
