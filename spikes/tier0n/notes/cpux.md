@@ -226,6 +226,36 @@ ledger's timed mini figure, wide-tile width 64), overlapped: a frame every max(C
 - **The Mac's candidate is the CPU path alone** (the executor, then G2's split composite): equal to round one on
   W-illus-flat (-2% / +1%), 22-27% below it on S-60k, the executor's ARM cost on that workload.
 
+## S-60k on ARM (the Mac's form: the executor, then G2's split composite)
+
+At the timed mini row of 2018Z the executor to the kept form was 24 / 26% (1080p, 1 / 10 threads) and 10 / 21% (4K)
+dearer than C0+ on S-60k. Method: C0+'s stages beside the executor's on the same frames (time rows carry `c0_*`), the
+executor's phase counters on arm64 (`tier0n-cpux-prof`, the virtual counter in core-ms), Time Profiler line
+histograms on the mini (`xprof.sh`), and each change A/B'd against a runtime switch in one gate hold (`ab.sh`), byte
+checked against the model on palladion-cpu (check, kept, lanecheck) and on the mini. All untimed (load 5-12).
+
+| change | S-60k effect (mini) |
+|---|---|
+| NEON mask: range masks on the end vectors, multiply-subtract, one narrowing movemask (86c915b09) | kept -3.2% / -2.7% (1080p / 4K, 1 thread), -1.3 to -2.2% at 10 |
+| kept writer: chunk sizes once, short copies inlined (fbcf76045) | emit 8.6 -> 7.2 ms (1080p), 16.5 -> 13.8 (4K): about -1% |
+| geometry: one-column and one-tile draws without divisions or sort (fbcf76045) | none measurable |
+| lanes' starting windings by fill and range adds, a pixel's edges from column bitmasks (734123074) | kept/C0+ 1.189 -> 1.139 (1080p, 1 thread), 1.072 -> 1.053 (4K) |
+| list phase from a dense per-draw header (767d1e0d1) | lists -23% (4.8 -> 3.7 ms), kept -1% |
+| row edges: span kept from the count, touched columns gathered while placing (e4747c570) | kept -2.5 to -2.7% at 1 thread |
+| wholly-left edges into the lanes once per row (477332fe5, reverted) | none (145.1 against 145.2 ms) |
+| geometry's temporaries per thread (ea9b1ef2d, reverted) | -0.3% at 1 thread, +0.4% at 10 |
+
+Two successive changes under 2% ended the work. Closing row (results/tier0n-cpux-mini-final-g10, 50ce7f558), kept /
+C0+: S-60k 1.162 / 1.196 (1080p, 1 / 10 threads), 1.030 / 1.135 (4K); W-illus-flat 0.842 / 0.979, 0.801 / 0.980;
+W-math 1.12 / 1.10, 0.99 / 0.97 (at 0.4-2 ms a frame).
+
+Where S-60k's remaining cost sits (1080p, 1 thread, ms; executor against C0+): geometry 24.4 against items 13.9,
+G2's per-draw rules (the flushed bounds pass about 4, the snap about 4, binning and the incidence sort about 8);
+the kept form's emit 7.2 against C0+'s write 1.0 (17 MB a frame); lists 3.7 against 0.7; coverage 111.0 against
+rows 110.4, now even (at 4K 183 against 202). At 10 threads geometry is most of what remains (5.4 against 2.4 ms):
+its per-draw core time grows 1.85x at 10 threads against 1.23x at 6 (the four efficiency cores and memory traffic),
+where C0+'s items scale 6x; per-thread temporaries did not change it.
+
 ## Checks (all untimed)
 
 At 2^-10 (a276a1cae, G2's model of 776cc5e76; palladion-cpu, load 28-37, 1080p and 4K): `check` 0 mismatches on
@@ -276,7 +306,8 @@ threads, a count no longer run there): W-math 1080p 1.48 / 1.65 / 15.7 / 34.8 at
   to the join, `kept` the join then the stored kept form, `full` with the CPU composite, `model` G2's model; every
   row has the one-minute loads at its start and end.
 - `tier0n-cpux keys FILE.pdl... [--scales] [--every] [--relative 1]`; `tier0n-cpux fade FILE.pdl [--scale]`.
-- `tier0n-cpux-prof`: cycle counters (x86).
+- `tier0n-cpux-prof`: phase counters (x86 TSC, arm64 virtual counter; core-ms). `cpux/phases.sh`, `cpux/ab.sh`,
+  `cpux/xprof.sh`, `cpux/final.sh`: the ARM work's mini rows (gate holds).
 - `tier0n-cpux lanecheck FILE.pdl [--scales] [--threads]`: the int32 lanes against the int64 path, both grids;
   `cpux/tools/gen_lanes.py` writes F-lanes.
 - `cpux/wmath.sh`: the W-math row for the L4 (`tools/on l4 --no-sync ...`, CPU only).
