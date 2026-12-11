@@ -1210,6 +1210,20 @@ The kept form equals the model's on the mini (untimed check after the timed rows
 W-math 4K from +12% / +44% to +1% / +3%. It took about a third of S-60k's overhead, against nearly all of it on x86.
 The grid change itself costs nothing measurable (section 14).
 
+**S-60k on ARM, by phase** [untimed; mini through the gate; 89d53173c]. At 1 thread, S-60k 1080p, the executor
+costs 157 ms against C0+'s 127.5. By phase, the executor's excess over C0+'s nearest stage:
+- geometry against items: +10.7 ms;
+- emit against write: +7.6 ms;
+- coverage against rows: +5.9 ms;
+- lists: +4.2 ms.
+
+The same fixed costs appear on x86 in the same proportions. There the coverage phase runs 18% under C0+'s row pass
+and pays for them, while on ARM it only matches it. The difference is the 64-sample masks: NEON has 4 lanes where
+AVX2 has 8, so the same kernel takes twice the instructions, and in the mini's profile the mask kernel is 18% of the
+render. A leaner NEON mask (range masks only on the end vectors, one narrowing movemask), byte-checked against the
+model, takes 3% off (S-60k kept against C0+ 1.225 to 1.186 at 1080p). The kept-form writer, then geometry and lists,
+are being worked.
+
 So a CPU executor of G2's function costs about what C0+ costs: less on illustration, and level to 5% more at one thread
 elsewhere. Its multi-thread scaling on small frames and on S-60k at 4K is still behind C0+'s.
 
