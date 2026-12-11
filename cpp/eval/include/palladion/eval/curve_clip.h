@@ -269,10 +269,16 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 enum class ViewCut : std::uint8_t { Fill, Stroke };
 inline constexpr std::size_t kViewCutPieces = std::size_t(1) << 16;
 inline constexpr int kViewCutDepth = 2100;
-/// What one cut did, for tests: the pieces its curves' splits visited, and the most any one
-/// curve segment visited.
+/// The work bound the sweep holds the split to: at most this many pieces of one curve segment at
+/// any one depth, so a segment costs at most kViewCutWidest times (its depth + 1) pieces. A piece
+/// that is split has a hull whose images cross one of the box's four edge lines (its outcodes share
+/// no bit and are not all zero); measured over the sweep's 40,000 cuts, at most 32.
+inline constexpr std::size_t kViewCutWidest = 32;
+/// What one cut did, for tests: the pieces its curves' splits visited, the most any one curve
+/// segment visited, the most one segment visited at any one depth, and the deepest a split went.
 struct ViewCutStats {
-  std::size_t pieces = 0, most = 0;
+  std::size_t pieces = 0, most = 0, widest = 0;
+  int deepest = 0;
 };
 EvaluatedPath view_cut(const EvaluatedPath& path, const Mat4& world, const std::array<double, 2>& half, ViewCut what,
                        ViewCutStats* stats = nullptr);

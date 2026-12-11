@@ -962,6 +962,8 @@ void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxe
 void set_clip_reuse(bool on) { g_clip_reuse.store(on, std::memory_order_relaxed); }
 std::uint64_t clip_entries() { return g_clip_entries.load(std::memory_order_relaxed); }
 
+std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b) { return clamped_anchor(world, b); }
+
 double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
   if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
   const double px = std::max(std::abs(b.min[0]), std::abs(b.max[0]));

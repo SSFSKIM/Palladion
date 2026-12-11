@@ -384,10 +384,15 @@ template <class F>
 void pieces(const Affine& m, const std::array<double, 2>& half, const Seg& s, ViewCutStats* stats, F&& visit) {
   std::vector<std::pair<Seg, int>> stack{{s, 0}};
   std::size_t visited = 0;
+  std::vector<std::size_t> at_depth;  // for the stats only
   while (!stack.empty()) {
     auto [sg, depth] = stack.back();
     stack.pop_back();
     ++visited;
+    if (stats) {
+      if (at_depth.size() <= std::size_t(depth)) at_depth.resize(std::size_t(depth) + 1, 0);
+      ++at_depth[std::size_t(depth)];
+    }
     Kept k = place(m, half, sg);
     if (k == Kept::Split && depth < kViewCutDepth && visited + stack.size() + 2 <= kViewCutPieces) {
       auto [l, r] = halve(sg);
@@ -400,6 +405,8 @@ void pieces(const Affine& m, const std::array<double, 2>& half, const Seg& s, Vi
   if (stats) {
     stats->pieces += visited;
     stats->most = std::max(stats->most, visited);
+    for (std::size_t n : at_depth) stats->widest = std::max(stats->widest, n);
+    stats->deepest = std::max(stats->deepest, int(at_depth.size()) - 1);
   }
 }
 

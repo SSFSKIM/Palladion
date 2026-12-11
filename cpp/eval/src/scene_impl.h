@@ -556,6 +556,9 @@ std::uint64_t clip_entries();
 /// the largest magnitude float32 carries for that draw on a frame axis. NaN where `b` is
 /// empty or a term is NaN (the comparison then keeps the plain form).
 inline constexpr double kRebaseM0 = 0x1p10;
+/// The q0 a re-based draw is written about (frame_snapshot.cpp): the local point `world` draws at
+/// the frame's centre, clamped axis by axis into `b`, the cut geometry's bounds (b not empty).
+std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b);
 double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b);
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
