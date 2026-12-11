@@ -22,7 +22,7 @@ uptime >&2
 for w in W-illus-flat S-60k; do
   case "$w" in W-illus-flat) frames="--every 4" ;; *) frames="--every 1" ;; esac
   for l in "${layouts[@]}"; do
-    "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops 3 --modes gpu,cpu,mixed \
+    "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops "${LOOPS:-3}" --modes gpu,cpu,mixed \
       --workers "${l%x*}" --worker-threads "${l#*x}" --check 1 |
       python3 -c '
 import json, sys
