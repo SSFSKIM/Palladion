@@ -683,3 +683,20 @@ median of 5: 1080p C0+ 1.81 / 0.307, the CPU executor to the join 1.84 / 0.398 (
 CPU as well 37.0 / 3.34; 4K C0+ 3.31 / 0.475, executor 2.95 / 0.931 (-11% / +96%), with the composite 143 / 15.1. Level
 at one thread; at 28 threads on this small frame its per-tile list phase (0.16 / 0.56 ms) does not yet scale. The CPU
 composite costs 20-50x the coverage: the join belongs at coverage.
+
+**Reuse by reference** [untimed, indicative: L4, 08f1bfe25, 18:32-18:35Z, no other GPU process, load 3-5 from the
+model's renders on the CPU]. A frame N reuses tiles from a pinned reference R, compared by key at the same position,
+with paints from N's draws at the same rank; every N byte-identical to the model's render at 1080p and 4K, and an
+oracle mode (every served tile's record recomputed) finds 0 differing on all three files at both sizes. Tiles served, %
+of non-empty tiles, 1080p / 4K, with R 1, 4, 8 and 28 frames back: W-illus-flat-move40 95.8 / 97.5, 95.1 / 96.7, 94.5 /
+96.2, 93.7 / 95.5; S-60k-move40 24.9 / 52.4, 14.9 / 39.3, 9.8 / 36.4, 10.7 / 38.2; W-math-move 78-79 / 76-77 at every
+distance (15 the farthest it holds). GPU ms of N with a reference against the same frame in full: W-illus-flat-move40
+2.05-2.14 / 4.36-4.48 against 3.90 / 7.49 (41-47% less; the fine pass 3.20 to 1.22 and 6.09 to 2.8), almost
+independent of distance; S-60k-move40 7.72 (R 1 back) and 8.3-8.6 (4 or more back) against 8.20 at 1080p, where writing
+N's own records costs more than the 10-15% of tiles served saves, and 11.4-13.4 against 15.9 at 4K; W-math-move 0.34 /
+0.66, unchanged (its fine pass is 0.14 ms). Writing N's records only when N will itself be pinned removes the S-60k
+loss. Distance from the reference costs little on the owner's kind of change (a few shapes moving); with 28 frames in
+flight the nearest completed frame still serves 94-96% of W-illus-flat's tiles. The paint-only W-illus-flat-paint 4K
+row re-measured quietly: 2.82 ms (load 3.4-3.5, no other GPU process; the earlier 5.65 was contention), with a
+composite variant that is about 20% slower on the L4 than the plain one, so about 2.3 ms is expected from the plain
+kernel.
