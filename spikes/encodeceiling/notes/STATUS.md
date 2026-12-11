@@ -26,3 +26,16 @@ Branch `spike/encode-ceiling`, local only, never pushed.
 - [ ] untimed quality encodes (NVENC, VT) — need a ~15 min gap per host
 - [ ] timed window (booked ~09:15Z): L4 25 min, mini 30 min — `window/host.sh`
 - Hosts closed to this spike until the dispatcher opens them.
+
+## Interim findings (untimed or off-host; not yet verdict figures)
+- Software quality sweep (palladion-cpu, 144 encodes): math content is tiny (0.2–1 Mb/s at 4K for x265 q22) and
+  saturates VMAF (4K model 99.8–100); illus and 3d discriminate presets. PSNR is capped at 60 dB by libvmaf.
+- Exact static share of the owner's Manim scenes (rendered at 60 fps; PNG runs over movie frames): calcab
+  S01–S04 code 39–55 % of frames as distinct pictures (skip route ~1.8–2.6x); engine foundation_seams 20 %
+  (4.9x). Decoded-md5 survey of published finals is invalid (lossy refinement makes static frames differ).
+- Untimed indications on the mini: VT HEVC 1080p 197 fps (1 session) vs 181 (2): no gain from sessions;
+  speed+realtime 308 fps; ProRes 422 HQ 4K 426 fps (2 sessions); HEVC and ProRes engines run concurrently
+  (198 + 630 fps at 1080p). VT holds at most 9 surfaces (HEVC/H.264), releases in submission order without
+  reordering. NVENC: no input-ring limit to 600; slot order free; ring >= bframes + lookahead + 2.
+- Skip route: HEVC needs one active reference (NVENC `--refs 1`); AV1 repeat = 5-byte show_existing TU;
+  YouTube docs silent on VFR; ProRes and HEVC listed as supported upload formats, AV1 not listed.
