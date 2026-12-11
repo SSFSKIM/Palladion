@@ -191,7 +191,7 @@ def main():
     ap.add_argument("--backend", default=None)
     ap.add_argument("--frames", default=None)
     ap.add_argument("--max-threads", type=int, default=os.cpu_count() or 8)
-    ap.add_argument("--allow-gpu-hang", action="store_true", help="run drop-pass on Metal too (it hangs the GPU)")
+    ap.add_argument("--allow-hang", action="store_true", help="run the mutations on Metal too (drop-pass hung the GPU)")
     ap.add_argument("--matrix", choices=("pairwise", "extremes"), default="pairwise",
                     help="extremes: only today's shape and the all-on shape (long inputs)")
     a = ap.parse_args()
@@ -263,13 +263,13 @@ def main():
                           target="texture", upload="copy", binding="root", sync="derived")
             # pack 1 puts each frame's resolve right before its composite (the race drop-pass opens); pack 32 records
             # a list's resolves first, so its first composite comes 32 resolves later (phase order hides the race).
-            # On Metal, drop-pass hangs the GPU (the backend's watchdog aborts the process, which then cannot exit while
-            # the command buffer is stuck): only with --allow-gpu-hang (notes/harness.md).
-            modes = ("drop-pass", "drop-join") if ref_j.get("backend") != "metal" or a.allow_gpu_hang else ("drop-join",)
+            # On Metal a dropped barrier hung the GPU (notes/harness.md): the mutations run there only with --allow-hang.
+            metal = ref_j.get("backend") == "metal"
+            modes = ("drop-pass", "drop-join") if not metal or a.allow_hang else ()
             for m in modes:
                 for fused, pack, ser in ((False, 1, False), (False, 32, False), (True, 1, False), (False, 1, True)):
                     c = fit(dict(stress, sync=m, fused=fused, pack=pack, serialize=ser), max_slots)
-                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14", "--repeat", "3"], out, f"{tag0}.{m}{int(fused)}{pack}{int(ser)}")
+                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14", "--repeat", "3"] + (["--allow-hang"] if metal else []), out, f"{tag0}.{m}{int(fused)}{pack}{int(ser)}")
                     n, diff = compare(ref, h)
                     say({"input": name, "check": f"mutation {m}", "config": c, "frames_compared": n,
                          "frames_changed": len(diff), "repeat_mismatches": j.get("repeat_mismatches"),

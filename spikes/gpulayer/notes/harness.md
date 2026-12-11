@@ -130,10 +130,19 @@ host-memory Stream rows), P (pipeline creation times). Run only in a window the 
   submission (`MTL4CommandQueueErrorDomain` error 1), reported by the device as a failed submission (`wait` threw;
   the run stopped with the message), not a crash. Metal commits memory at first use, so a slot budget that fits at
   creation can fail at submission: `--mem-gb` and `timed.sh` keep runs well under the machine's memory.
-- `drop-pass` on Metal hangs the GPU (mini, 2026-12-11 06:32Z): pack 1, 10 workers, unfused; no wrong pixels, no
-  progress: the backend's watchdog aborted after 20 s ("submission 14 outstanding with no progress ... aborting
-  (crash-only)"; again at submission 40 fused), and the aborted process stayed in the exiting state (`?E`, SIGKILL
-  ignored) with the command buffer stuck. `identity.py` runs it on Metal only with `--allow-gpu-hang`.
+- Incident, the mini, 2026-12-11: on Metal a dropped barrier gave a hang, not wrong pixels. `identity.py`'s mutation
+  rows ran `pgl-frames --sync drop-pass` on W-math at 1080p (10 workers, one frame per list, unfused resolve then
+  composite then texture copy, copy uploads, shuffled, completion by serial). With the in-list barriers dropped the GPU
+  made no progress; the Metal backend's watchdog fired, "submission 14 is outstanding with no progress observed for
+  20.3 s (completed through 13, outcomes through 13, last submitted 33; bound 20 s): aborting (crash-only)", and in
+  the next run (the same with the fused resolve) "submission 40 is outstanding with no progress observed for 20.2 s
+  (completed through 39, outcomes through 39, last submitted 59; bound 20 s): aborting (crash-only)". The first
+  aborted process (from about 06:32Z) stayed in the exiting state (`ps` state `?E`, parent launchd) through SIGTERM
+  and SIGKILL, still so at 06:50Z, presumably while its command buffer stayed on the GPU; escalated to the
+  coordinator (a reboot is not the spike's to make). Since then `pgl-frames` refuses `--sync drop-pass` and
+  `drop-join` on Metal without `--allow-hang`, `identity.py` runs no mutation on Metal without `--allow-hang`, and no
+  script run in a timed window has a mutation row. On Vulkan (the L4) the same mutations completed: drop-pass gave
+  one wrong frame render in 360, drop-join none.
 - Mutations on real frames are weak evidence: `drop-pass` changed one frame render in 360 at 1080p on the L4 (a
   repeat whose hash differed, pack 1, 28 workers) and nothing at 4K or on the mini; phase-by-phase packs put a
   frame's composite many resolves after its resolve, hiding the race. `drop-join` changes nothing by construction:

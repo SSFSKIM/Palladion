@@ -61,6 +61,7 @@ const char* kUsage = R"(usage: pgl-frames (--pdl FILE [--scale S] | --package FI
 paths:   --path layer|prod|renderer        (default layer; renderer: packages only)
 frames:  --frames LIST (a,b-c; default all) --repeat R --shuffle SEED
 device:  --backend metal|vulkan --validation --sync derived|oracle|drop-pass|drop-join|retire-reads
+         --allow-hang (Metal: run drop-pass or drop-join, which can hang the GPU)
 layer:   --threads N (workers; 0: one per core) --pool P (strip threads per worker; 0: cores / workers)
          --pack B (frames per list) --depth D (lists in flight per worker; slots per worker = B x D)
          --lists-per-submit L (0: all waiting) --serialize --wait frame|none
@@ -126,7 +127,7 @@ struct Args {
     uint32_t width = 0, height = 0;
     int repeat = 1, threads = 1, pool = 0, pack = 1, depth = 2, listsPerSubmit = 0, wide = 64;
     uint64_t shuffle = 0;
-    bool shuffled = false, validation = false, serialize = false, pipelineTimes = false, reuseStats = false;
+    bool shuffled = false, validation = false, serialize = false, pipelineTimes = false, reuseStats = false, allowHang = false;
     double memGb = 8, ringMb = 64;
     pgl::Frame2DOptions opt;
     bool depthSet = false;
@@ -158,6 +159,7 @@ Args parse(int argc, char** argv) {
             a.shuffled = true;
         } else if (s == "--backend") a.backend = next();
         else if (s == "--validation") a.validation = true;
+        else if (s == "--allow-hang") a.allowHang = true;
         else if (s == "--sync") a.sync = next();
         else if (s == "--threads") a.threads = std::stoi(next());
         else if (s == "--pool") a.pool = std::stoi(next());
@@ -703,6 +705,9 @@ std::unique_ptr<gpu::Device> makeLayerDevice(const Args& a, std::atomic<uint64_t
     };
     const bool metal = a.backend.empty() ? metalDefault() : a.backend == "metal";
     if (!a.backend.empty() && a.backend != "metal" && a.backend != "vulkan") throw std::runtime_error("--backend metal|vulkan");
+    // On Metal a dropped barrier hung the GPU (the mini, 2026-12-11: notes/harness.md), not wrong pixels.
+    if (metal && (o.sync == gpu::SyncMode::DropPassBarriers || o.sync == gpu::SyncMode::DropListJoins) && !a.allowHang)
+        throw std::runtime_error("--sync " + a.sync + " on Metal can hang the GPU (notes/harness.md); give --allow-hang to run it");
     auto dev = gpu::createDevice(metal ? gpu::Backend::Metal : gpu::Backend::Vulkan, o);
     if (!dev) throw std::runtime_error("no device");
     return dev;
