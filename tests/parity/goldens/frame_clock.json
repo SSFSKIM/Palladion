@@ -2197,7 +2197,7 @@
    "members": [
     1
    ],
-   "name": "succession_one_object (as a script writes it): Succession(a.animate.shift(RIGHT), a.animate.shift(UP)), 0.13 s then 0.12 s, in a 0.25 s play. Each builder makes the dot's `target` when it is written (`generate_target`), and both are built into animations only when the Succession is, so both hold the second's target: the first member takes the dot to (0, 1), the second holds it there",
+   "name": "succession_one_object (builders share a target; evidence for the builder question, not part 1's acceptance): Succession(a.animate.shift(RIGHT), a.animate.shift(UP)), 0.13 s then 0.12 s, in a 0.25 s play. Each builder makes the dot's `target` when it is written (`generate_target`), and both are built into animations only when the Succession is, so both hold the second's target: the first member takes the dot to (0, 1), the second holds it there",
    "plays": [
     [
      "s"
@@ -2381,7 +2381,7 @@
    "members": [
     1
    ],
-   "name": "succession_one_object (each built where it is written): the same two members, each `.build()` before the next is written, so each keeps its own target made from the dot at the origin; the second begins at the hand-off from where the first left the dot and travels from (1, 0) to (0, 1), undoing the first's shift",
+   "name": "succession_one_object (builder snapshots; evidence for the builder question, not part 1's acceptance): the same two members, each `.build()` before the next is written, so each keeps its own target, a snapshot of the dot at the origin; the second begins at the hand-off from where the first left the dot and travels from (1, 0) to (0, 1), undoing the first's shift",
    "plays": [
     [
      "s"
@@ -2564,6 +2564,204 @@
      "Succession",
      "$m1a",
      "$m2a"
+    ]
+   ],
+   "watch": [
+    "a"
+   ]
+  },
+  {
+   "add": [
+    "a"
+   ],
+   "fps": 30,
+   "line": "frame-clock plan, section 8, part 1",
+   "members": [
+    1
+   ],
+   "name": "succession_one_object (absolute; part 1's acceptance case): a Succession of two members on one dot, move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each built where it is written, in a 0.25 s play. Each target is a place, not a step from a snapshot, so the values do not depend on the builder: the dot goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are under test",
+   "plays": [
+    [
+     "s"
+    ]
+   ],
+   "runs": [
+    {
+     "calls": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "frames": 8,
+     "live": [
+      [
+       "_MethodAnimation",
+       "Succession",
+       false,
+       false
+      ],
+      [
+       "_MethodAnimation",
+       "Succession",
+       false,
+       false
+      ]
+     ],
+     "members": [
+      1
+     ],
+     "points": [
+      {
+       "f64le": "exSuR+F6tD8AAAAAAAAAAAAAAAAAAAAAexSuR+F6tD+fFRIw/rmVPwAAAAAAAAAAV0f6uIFSsj8NewkuF0ilPwAAAAAAAAAA3gT/T432rD/cBP9PjfasPwAAAAAAAAAA3gT/T432rD/cBP9PjfasPwAAAAAAAAAADnsJLhdIpT9WR/q4gVKyPwAAAAAAAAAAoBUSMP65lT97FK5H4Xq0PwAAAAAAAAAAjmupIjuXVjx7FK5H4Xq0PwAAAAAAAAAAjmupIjuXVjx7FK5H4Xq0PwAAAAAAAAAAnhUSMP65lb97FK5H4Xq0PwAAAAAAAAAADXsJLhdIpb9XR/q4gVKyPwAAAAAAAAAA3AT/T432rL/eBP9PjfasPwAAAAAAAAAA3AT/T432rL/eBP9PjfasPwAAAAAAAAAAVkf6uIFSsr8OewkuF0ilPwAAAAAAAAAAexSuR+F6tL+hFRIw/rmVPwAAAAAAAAAAexSuR+F6tL+Oa6kiO5dmPAAAAAAAAAAAexSuR+F6tL+Oa6kiO5dmPAAAAAAAAAAAexSuR+F6tL+cFRIw/rmVvwAAAAAAAAAAV0f6uIFSsr8NewkuF0ilvwAAAAAAAAAA3wT/T432rL/cBP9PjfasvwAAAAAAAAAA3wT/T432rL/cBP9PjfasvwAAAAAAAAAAD3sJLhdIpb9WR/q4gVKyvwAAAAAAAAAAoxUSMP65lb97FK5H4Xq0vwAAAAAAAAAAqhD/WWzxcLx7FK5H4Xq0vwAAAAAAAAAAqhD/WWzxcLx7FK5H4Xq0vwAAAAAAAAAAmxUSMP65lT97FK5H4Xq0vwAAAAAAAAAADHsJLhdIpT9XR/q4gVKyvwAAAAAAAAAA2wT/T432rD/fBP9PjfasvwAAAAAAAAAA2wT/T432rD/fBP9PjfasvwAAAAAAAAAAVUf6uIFSsj8PewkuF0ilvwAAAAAAAAAAehSuR+F6tD+kFRIw/rmVvwAAAAAAAAAAexSuR+F6tD+Oa6kiO5d2vAAAAAAAAAAAsItU4r6H1T8AAAAAAAAAAAAAAAAAAAAAsItU4r6H1T+gFRIw/rmVPwAAAAAAAAAAZpin/qb91D8NewkuF0ilPwAAAAAAAAAALOdoOtgH1D/cBP9PjfasPwAAAAAAAAAALOdoOtgH1D/cBP9PjfasPwAAAAAAAAAA8TUqdgkS0z9WR/q4gVKyPwAAAAAAAAAA6idqc6bE0T97FK5H4Xq0PwAAAAAAAAAAkAZpkAZp0D97FK5H4Xq0PwAAAAAAAAAAkAZpkAZp0D97FK5H4Xq0PwAAAAAAAAAAbMrPWs0azj97FK5H4Xq0PwAAAAAAAAAAXK5PVQeAyz9XR/q4gVKyPwAAAAAAAAAA6UvSzGmUyT/eBP9PjfasPwAAAAAAAAAA6UvSzGmUyT/eBP9PjfasPwAAAAAAAAAAdelURMyoxz8OewkuF0ilPwAAAAAAAAAA4wL7fJyUxj+hFRIw/rmVPwAAAAAAAAAA4wL7fJyUxj+Oa6kiO5dmPAAAAAAAAAAA4wL7fJyUxj+Oa6kiO5dmPAAAAAAAAAAA4wL7fJyUxj+cFRIw/rmVvwAAAAAAAAAAdOlURMyoxz8NewkuF0ilvwAAAAAAAAAA6EvSzGmUyT/cBP9PjfasvwAAAAAAAAAA6EvSzGmUyT/cBP9PjfasvwAAAAAAAAAAXK5PVQeAyz9WR/q4gVKyvwAAAAAAAAAAbMrPWs0azj97FK5H4Xq0vwAAAAAAAAAAkAZpkAZp0D97FK5H4Xq0vwAAAAAAAAAAkAZpkAZp0D97FK5H4Xq0vwAAAAAAAAAA6idqc6bE0T97FK5H4Xq0vwAAAAAAAAAA8TUqdgkS0z9XR/q4gVKyvwAAAAAAAAAALOdoOtgH1D/fBP9PjfasvwAAAAAAAAAALOdoOtgH1D/fBP9PjfasvwAAAAAAAAAAZZin/qb91D8PewkuF0ilvwAAAAAAAAAAr4tU4r6H1T+kFRIw/rmVvwAAAAAAAAAAsItU4r6H1T+Oa6kiO5d2vAAAAAAAAAAAIMleuWL44j8AAAAAAAAAAAAAAAAAAAAAIMleuWL44j+fFRIw/rmVPwAAAAAAAAAAe0+Ix1az4j8NewkuF0ilPwAAAAAAAAAA3vZoZW844j/cBP9PjfasPwAAAAAAAAAA3vZoZW844j/cBP9PjfasPwAAAAAAAAAAQJ5JA4i94T9WR/q4gVKyPwAAAAAAAAAAPZfpgdYW4T97FK5H4Xq0PwAAAAAAAAAAkAZpkAZp4D97FK5H4Xq0PwAAAAAAAAAAkAZpkAZp4D97FK5H4Xq0PwAAAAAAAAAAxuvQPW123z97FK5H4Xq0PwAAAAAAAAAAvt0QOwop3j9XR/q4gVKyPwAAAAAAAAAAhCzSdjsz3T/eBP9PjfasPwAAAAAAAAAAhCzSdjsz3T/eBP9PjfasPwAAAAAAAAAASnuTsmw93D8OewkuF0ilPwAAAAAAAAAAAojmzlSz2z+hFRIw/rmVPwAAAAAAAAAAAojmzlSz2z+Oa6kiO5dmPAAAAAAAAAAAAojmzlSz2z+Oa6kiO5dmPAAAAAAAAAAAAojmzlSz2z+cFRIw/rmVvwAAAAAAAAAASnuTsmw93D8NewkuF0ilvwAAAAAAAAAAhCzSdjsz3T/cBP9PjfasvwAAAAAAAAAAhCzSdjsz3T/cBP9PjfasvwAAAAAAAAAAvt0QOwop3j9WR/q4gVKyvwAAAAAAAAAAxuvQPW123z97FK5H4Xq0vwAAAAAAAAAAkAZpkAZp4D97FK5H4Xq0vwAAAAAAAAAAkAZpkAZp4D97FK5H4Xq0vwAAAAAAAAAAPZfpgdYW4T97FK5H4Xq0vwAAAAAAAAAAQJ5JA4i94T9XR/q4gVKyvwAAAAAAAAAA3vZoZW844j/fBP9PjfasvwAAAAAAAAAA3vZoZW844j/fBP9PjfasvwAAAAAAAAAAe0+Ix1az4j8PewkuF0ilvwAAAAAAAAAAIMleuWL44j+kFRIw/rmVvwAAAAAAAAAAIMleuWL44j+Oa6kiO5d2vAAAAAAAAAAAaEyTAeYs6z8AAAAAAAAAAAAAAAAAAAAAaEyTAeYs6z+fFRIw/rmVPwAAAAAAAAAAw9K8D9rn6j8MewkuF0ilPwAAAAAAAAAAJ3qdrfJs6j/cBP9PjfasPwAAAAAAAAAAJ3qdrfJs6j/cBP9PjfasPwAAAAAAAAAAiSF+Swvy6T9WR/q4gVKyPwAAAAAAAAAAhRoeyllL6T97FK5H4Xq0PwAAAAAAAAAA2Ymd2Imd6D97FK5H4Xq0PwAAAAAAAAAA2Ymd2Imd6D97FK5H4Xq0PwAAAAAAAAAALPkc57nv5z97FK5H4Xq0PwAAAAAAAAAAKPK8ZQhJ5z9XR/q4gVKyPwAAAAAAAAAAi5mdAyHO5j/eBP9PjfasPwAAAAAAAAAAi5mdAyHO5j/eBP9PjfasPwAAAAAAAAAA7kB+oTlT5j8OewkuF0ilPwAAAAAAAAAASsenry0O5j+gFRIw/rmVPwAAAAAAAAAASsenry0O5j+Oa6kiO5dmPAAAAAAAAAAASsenry0O5j+Oa6kiO5dmPAAAAAAAAAAASsenry0O5j+cFRIw/rmVvwAAAAAAAAAA7kB+oTlT5j8MewkuF0ilvwAAAAAAAAAAi5mdAyHO5j/cBP9PjfasvwAAAAAAAAAAi5mdAyHO5j/cBP9PjfasvwAAAAAAAAAAKPK8ZQhJ5z9WR/q4gVKyvwAAAAAAAAAALPkc57nv5z97FK5H4Xq0vwAAAAAAAAAA2Ymd2Imd6D97FK5H4Xq0vwAAAAAAAAAA2Ymd2Imd6D97FK5H4Xq0vwAAAAAAAAAAhRoeyllL6T97FK5H4Xq0vwAAAAAAAAAAiSF+Swvy6T9XR/q4gVKyvwAAAAAAAAAAJ3qdrfJs6j/fBP9PjfasvwAAAAAAAAAAJ3qdrfJs6j/fBP9PjfasvwAAAAAAAAAAw9K8D9rn6j8PewkuF0ilvwAAAAAAAAAAaEyTAeYs6z+kFRIw/rmVvwAAAAAAAAAAaEyTAeYs6z+Oa6kiO5d2vAAAAAAAAAAALBoJ+ObV8D8Ox3Ecx3GcPwAAAAAAAAAALBoJ+ObV8D9W7kGm4hWpPwAAAAAAAAAAWd0d/2Cz8D9KLyFefcCxPwAAAAAAAAAACzEOTu118D8y9BtvuJe1PwAAAAAAAAAACzEOTu118D8y9BtvuJe1PwAAAAAAAAAAvIT+nHk48D8ZuRaA8265PwAAAAAAAAAAdAKduEHK7z8/hsoOU5e7PwAAAAAAAAAAyHEcx3Ec7z8/hsoOU5e7PwAAAAAAAAAAyHEcx3Ec7z8/hsoOU5e7PwAAAAAAAAAAG+Gb1aFu7j8/hsoOU5e7PwAAAAAAAAAAF9o7VPDH7T8auRaA8265PwAAAAAAAAAAeoEc8ghN7T8z9BtvuJe1PwAAAAAAAAAAeoEc8ghN7T8z9BtvuJe1PwAAAAAAAAAA3Sj9jyHS7D9KLyFefcCxPwAAAAAAAAAAOa8mnhWN7D9Y7kGm4hWpPwAAAAAAAAAAOa8mnhWN7D8Rx3Ecx3GcPwAAAAAAAAAAOa8mnhWN7D8Rx3Ecx3GcPwAAAAAAAAAAOa8mnhWN7D/ExX6xI996PwAAAAAAAAAA3Sj9jyHS7D8aXkJ/zjyMvwAAAAAAAAAAeoEc8ghN7T+sQoyDU3udvwAAAAAAAAAAeoEc8ghN7T+sQoyDU3udvwAAAAAAAAAAF9o7VPDH7T8lq7vjH2ymvwAAAAAAAAAAG+Gb1aFu7j9wRSMB37yqvwAAAAAAAAAAyHEcx3Ec7z9wRSMB37yqvwAAAAAAAAAAyHEcx3Ec7z9wRSMB37yqvwAAAAAAAAAAdAKduEHK7z9wRSMB37yqvwAAAAAAAAAAvIT+nHk48D8nq7vjH2ymvwAAAAAAAAAACzEOTu118D+yQoyDU3udvwAAAAAAAAAACzEOTu118D+yQoyDU3udvwAAAAAAAAAAWd0d/2Cz8D8iXkJ/zjyMvwAAAAAAAAAALBoJ+ObV8D+kxX6xI996PwAAAAAAAAAALBoJ+ObV8D8Jx3Ecx3GcPwAAAAAAAAAAH6Yutz/I6D/iOI7jOI7TPwAAAAAAAAAAH6Yutz/I6D87Wo/G2OnUPwAAAAAAAAAAeixYxTOD6D9DaE/JOzfWPwAAAAAAAAAA3dM4Y0wI6D99GY6NCi3XPwAAAAAAAAAA3dM4Y0wI6D99GY6NCi3XPwAAAAAAAAAAP3sZAWWN5z+3ysxR2SLYPwAAAAAAAAAAO3S5f7Pm5j8Bvnk18azYPwAAAAAAAAAAj+M4juM45j8Bvnk18azYPwAAAAAAAAAAj+M4juM45j8Bvnk18azYPwAAAAAAAAAA4lK4nBOL5T8Bvnk18azYPwAAAAAAAAAA3ktYG2Lk5D+3ysxR2SLYPwAAAAAAAAAAQfM4uXpp5D99GY6NCi3XPwAAAAAAAAAAQfM4uXpp5D99GY6NCi3XPwAAAAAAAAAApZoZV5Pu4z9DaE/JOzfWPwAAAAAAAAAA/yBDZYep4z88Wo/G2OnUPwAAAAAAAAAA/yBDZYep4z/iOI7jOI7TPwAAAAAAAAAA/yBDZYep4z/iOI7jOI7TPwAAAAAAAAAA/yBDZYep4z+IF40AmTLSPwAAAAAAAAAApJoZV5Pu4z+ACc39NeXQPwAAAAAAAAAAQfM4uXpp5D+OsBxzzt7PPwAAAAAAAAAAQfM4uXpp5D+OsBxzzt7PPwAAAAAAAAAA3ktYG2Lk5D8ZTp/qMPPNPwAAAAAAAAAA4lK4nBOL5T+GZ0UjAd/MPwAAAAAAAAAAj+M4juM45j+GZ0UjAd/MPwAAAAAAAAAAj+M4juM45j+GZ0UjAd/MPwAAAAAAAAAAO3S5f7Pm5j+GZ0UjAd/MPwAAAAAAAAAAP3sZAWWN5z8YTp/qMPPNPwAAAAAAAAAA3dM4Y0wI6D+NsBxzzt7PPwAAAAAAAAAA3dM4Y0wI6D+NsBxzzt7PPwAAAAAAAAAAeSxYxTOD6D+ACc39NeXQPwAAAAAAAAAAHqYutz/I6D+HF40AmTLSPwAAAAAAAAAAH6Yutz/I6D/iOI7jOI7TPwAAAAAAAAAAyi+W/GLJ3z+rqqqqqqriPwAAAAAAAAAAyi+W/GLJ3z9XOyuceljjPwAAAAAAAAAAfzzpGEs/3z9bQosdLP/jPwAAAAAAAAAARouqVHxJ3j/5mqp/E3rkPwAAAAAAAAAARouqVHxJ3j/5mqp/E3rkPwAAAAAAAAAAC9prkK1T3T+V88nh+vTkPwAAAAAAAAAAA8yrjUoG3D87baDTBjrlPwAAAAAAAAAAqqqqqqqq2j87baDTBjrlPwAAAAAAAAAAqqqqqqqq2j87baDTBjrlPwAAAAAAAAAAUImpxwpP2T87baDTBjrlPwAAAAAAAAAASHvpxKcB2D+V88nh+vTkPwAAAAAAAAAADsqqANkL1z/5mqp/E3rkPwAAAAAAAAAADsqqANkL1z/5mqp/E3rkPwAAAAAAAAAA1RhsPAoW1j9bQosdLP/jPwAAAAAAAAAAiyW/WPKL1T9YOyuceljjPwAAAAAAAAAAiyW/WPKL1T+rqqqqqqriPwAAAAAAAAAAiyW/WPKL1T+rqqqqqqriPwAAAAAAAAAAiyW/WPKL1T/+GSq52vzhPwAAAAAAAAAA1RhsPAoW1j/6Eso3KVbhPwAAAAAAAAAADsqqANkL1z9duqrVQdvgPwAAAAAAAAAADsqqANkL1z9duqrVQdvgPwAAAAAAAAAASHvpxKcB2D/AYYtzWmDgPwAAAAAAAAAAUImpxwpP2T8c6LSBThvgPwAAAAAAAAAAqqqqqqqq2j8c6LSBThvgPwAAAAAAAAAAqqqqqqqq2j8c6LSBThvgPwAAAAAAAAAAA8yrjUoG3D8c6LSBThvgPwAAAAAAAAAAC9prkK1T3T/AYYtzWmDgPwAAAAAAAAAARouqVHxJ3j9duqrVQdvgPwAAAAAAAAAARouqVHxJ3j9duqrVQdvgPwAAAAAAAAAAfzzpGEs/3z/6Eso3KVbhPwAAAAAAAAAAyi+W/GLJ3z/+GSq52vzhPwAAAAAAAAAAyi+W/GLJ3z+rqqqqqqriPwAAAAAAAAAAriaeFY0EzD/kOI7jOI7rPwAAAAAAAAAAriaeFY0EzD+QyQ7VCDzsPwAAAAAAAAAAG0BETl3wyj+U0G5WuuLsPwAAAAAAAAAAqN3Gxb8EyT8yKY64oV3tPwAAAAAAAAAAqN3Gxb8EyT8yKY64oV3tPwAAAAAAAAAANHtJPSIZxz/Oga0aidjtPwAAAAAAAAAAJF/JN1x+xD90+4MMlR3uPwAAAAAAAAAAcBzHcRzHwT90+4MMlR3uPwAAAAAAAAAAcBzHcRzHwT90+4MMlR3uPwAAAAAAAAAAeLOJV7kfvj90+4MMlR3uPwAAAAAAAAAAWnuJTC3quD/Oga0aidjtPwAAAAAAAAAAcbaOO/IStT8yKY64oV3tPwAAAAAAAAAAcbaOO/IStT8yKY64oV3tPwAAAAAAAAAAivGTKrc7sT+U0G5WuuLsPwAAAAAAAAAAzEjAN68mrj+SyQ7VCDzsPwAAAAAAAAAAzEjAN68mrj/kOI7jOI7rPwAAAAAAAAAAzEjAN68mrj/kOI7jOI7rPwAAAAAAAAAAzEjAN68mrj83qA3yaODqPwAAAAAAAAAAivGTKrc7sT8zoa1wtznqPwAAAAAAAAAAcLaOO/IStT+WSI4O0L7pPwAAAAAAAAAAcLaOO/IStT+WSI4O0L7pPwAAAAAAAAAAWHuJTC3quD/5726s6EPpPwAAAAAAAAAAdrOJV7kfvj9Vdpi63P7oPwAAAAAAAAAAcBzHcRzHwT9Vdpi63P7oPwAAAAAAAAAAcBzHcRzHwT9Vdpi63P7oPwAAAAAAAAAAI1/JN1x+xD9Vdpi63P7oPwAAAAAAAAAAM3tJPSIZxz/5726s6EPpPwAAAAAAAAAAp93Gxb8EyT+WSI4O0L7pPwAAAAAAAAAAp93Gxb8EyT+WSI4O0L7pPwAAAAAAAAAAGkBETl3wyj8zoa1wtznqPwAAAAAAAAAAriaeFY0EzD83qA3yaODqPwAAAAAAAAAAriaeFY0EzD/kOI7jOI7rPwAAAAAAAAAAexSuR+F6tD8AAAAAAADwPwAAAAAAAAAAexSuR+F6tD9WSMD451bwPwAAAAAAAAAAV0f6uIFSsj/YS3C5QKrwPwAAAAAAAAAA3gT/T432rD8n+H9qtOfwPwAAAAAAAAAA3gT/T432rD8n+H9qtOfwPwAAAAAAAAAADnsJLhdIpT91pI8bKCXxPwAAAAAAAAAAoBUSMP65lT9I4XoUrkfxPwAAAAAAAAAAjmupIjuXVjxI4XoUrkfxPwAAAAAAAAAAjmupIjuXVjxI4XoUrkfxPwAAAAAAAAAAnhUSMP65lb9I4XoUrkfxPwAAAAAAAAAADXsJLhdIpb91pI8bKCXxPwAAAAAAAAAA3AT/T432rL8n+H9qtOfwPwAAAAAAAAAA3AT/T432rL8n+H9qtOfwPwAAAAAAAAAAVkf6uIFSsr/YS3C5QKrwPwAAAAAAAAAAexSuR+F6tL9XSMD451bwPwAAAAAAAAAAexSuR+F6tL8AAAAAAADwPwAAAAAAAAAAexSuR+F6tL8AAAAAAADwPwAAAAAAAAAAexSuR+F6tL9Tb38OMFLvPwAAAAAAAAAAV0f6uIFSsr9PaB+NfqvuPwAAAAAAAAAA3wT/T432rL+yDwArlzDuPwAAAAAAAAAA3wT/T432rL+yDwArlzDuPwAAAAAAAAAAD3sJLhdIpb8Vt+DIr7XtPwAAAAAAAAAAoxUSMP65lb9xPQrXo3DtPwAAAAAAAAAAqhD/WWzxcLxxPQrXo3DtPwAAAAAAAAAAqhD/WWzxcLxxPQrXo3DtPwAAAAAAAAAAmxUSMP65lT9xPQrXo3DtPwAAAAAAAAAADHsJLhdIpT8Vt+DIr7XtPwAAAAAAAAAA2wT/T432rD+yDwArlzDuPwAAAAAAAAAA2wT/T432rD+yDwArlzDuPwAAAAAAAAAAVUf6uIFSsj9PaB+NfqvuPwAAAAAAAAAAehSuR+F6tD9Tb38OMFLvPwAAAAAAAAAAexSuR+F6tD8AAAAAAADwPwAAAAAAAAAA",
+       "shape": [
+        9,
+        32,
+        3
+       ]
+      }
+     ],
+     "present": [
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ],
+      [
+       true
+      ]
+     ],
+     "run_time": 0.25,
+     "style": {
+      "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+      "shape": [
+       9,
+       1,
+       9
+      ]
+     },
+     "time": 0.26666666666666666,
+     "written": 8
+    }
+   ],
+   "steps": [
+    [
+     "new",
+     "a",
+     "Dot",
+     {
+      "point": [
+       0.0,
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    [
+     "new",
+     "lin",
+     "rate_linear"
+    ],
+    [
+     "let",
+     "m1_b",
+     "a",
+     "animate",
+     [],
+     {
+      "rate_func": "$lin",
+      "run_time": 0.13
+     }
+    ],
+    [
+     "let",
+     "m1_m",
+     "m1_b",
+     "move_to",
+     {
+      "list": [
+       {
+        "point": [
+         1.0,
+         0.0,
+         0.0
+        ]
+       }
+      ]
+     }
+    ],
+    [
+     "let",
+     "m1",
+     "m1_m",
+     "build",
+     []
+    ],
+    [
+     "let",
+     "m2_b",
+     "a",
+     "animate",
+     [],
+     {
+      "rate_func": "$lin",
+      "run_time": 0.12
+     }
+    ],
+    [
+     "let",
+     "m2_m",
+     "m2_b",
+     "move_to",
+     {
+      "list": [
+       {
+        "point": [
+         0.0,
+         1.0,
+         0.0
+        ]
+       }
+      ]
+     }
+    ],
+    [
+     "let",
+     "m2",
+     "m2_m",
+     "build",
+     []
+    ],
+    [
+     "new",
+     "s",
+     "Succession",
+     "$m1",
+     "$m2"
     ]
    ],
    "watch": [

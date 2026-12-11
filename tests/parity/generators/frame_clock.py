@@ -23,12 +23,16 @@ cases with no script, of Manim's own arithmetic:
   member, which shows its end from the group's first frame (`AnimationGroup.interpolate`'s zero run time).
 - `lagged`: a `LaggedStart` of three linear 1 s shifts at lag 0.3 (ends 1.0, 1.3, 1.6) given run_time 0.55 s,
   16.5 frames, 17 by `np.arange`: each member's alpha clip(0.55 * alpha_group / 0.55 * 1.6 - start, 0, 1).
-- `succession_one_object`, in two forms: a `Succession` of two `.animate` members on one dot (0.13 s right,
-  0.12 s up) in a 0.25 s play. As a script writes it, both builders exist before the Succession builds them,
-  and each builder's `generate_target` replaced the dot's one `target`, so both members hold the second's
-  target: the dot goes to (0, 1) in the first member and stays. Built where each is written, each keeps its
-  own target made from the dot at the origin, and the second member begins at the hand-off from where the
-  first left the dot: it travels from (1, 0) to (0, 1), undoing the first's shift.
+- `succession_one_object`, in three forms, two members on one dot in a 0.25 s play (0.13 s, then 0.12 s).
+  Part 1's acceptance case is the absolute one: `move_to` (1, 0) then `move_to` (0, 1), each built where it is
+  written. Its values do not depend on the builder, so only the frame windows are under test. The other two
+  are evidence for the builder question, with `.shift(RIGHT)` then `.shift(UP)`:
+  - builders share a target: as a script writes it, both builders exist before the Succession builds them,
+    and each builder's `generate_target` replaced the dot's one `target`, so both members hold the second's
+    target; the dot goes to (0, 1) in the first member and stays;
+  - builder snapshots: built where each is written, each keeps its own target, a snapshot of the dot at the
+    origin; the second member begins at the hand-off from where the first left the dot and travels from
+    (1, 0) to its snapshot's (0, 1), undoing the first's shift.
 
 The golden is `goldens/frame_clock.json`, `_golden.write`'s document of `_scene_loop.record`'s cases.
 """
@@ -211,7 +215,8 @@ def expect_shared(r):
                  y=close(r.y(0, "a"), want[:, 1]))
 
 
-case("succession_one_object (as a script writes it): Succession(a.animate.shift(RIGHT), a.animate.shift(UP)), "
+case("succession_one_object (builders share a target; evidence for the builder question, not part 1's "
+     "acceptance): Succession(a.animate.shift(RIGHT), a.animate.shift(UP)), "
      "0.13 s then 0.12 s, in a 0.25 s play. Each builder makes the dot's `target` when it is written "
      "(`generate_target`), and both are built into animations only when the Succession is, so both hold the "
      "second's target: the first member takes the dot to (0, 1), the second holds it there",
@@ -227,13 +232,31 @@ def expect_built(r):
                  y=close(r.y(0, "a"), want[:, 1]), undone=abs(r.x(0, "a")[n]) < 1e-12)
 
 
-case("succession_one_object (each built where it is written): the same two members, each `.build()` before the "
-     "next is written, so each keeps its own target made from the dot at the origin; the second begins at the "
+case("succession_one_object (builder snapshots; evidence for the builder question, not part 1's acceptance): "
+     "the same two members, each `.build()` before the "
+     "next is written, so each keeps its own target, a snapshot of the dot at the origin; the second begins at the "
      "hand-off from where the first left the dot and travels from (1, 0) to (0, 1), undoing the first's shift",
      dot("a") + [["new", "lin", "rate_linear"]]
      + shift("m1", "a", RIGHT, run_time=0.13, rate_func="$lin") + [["let", "m1a", "m1", "build", []]]
      + shift("m2", "a", UP, run_time=0.12, rate_func="$lin") + [["let", "m2a", "m2", "build", []]]
      + [["new", "s", "Succession", "$m1a", "$m2a"]],
+     [["s"]], ["a"], expect_built, ("a",))
+
+
+def move_to(name, obj, to, **anim_kw):
+    """`obj.animate(**anim_kw).move_to(to).build()` as `name`: an absolute verb, built where it is written."""
+    return [["let", f"{name}_b", obj, "animate", [], anim_kw],
+            ["let", f"{name}_m", f"{name}_b", "move_to", {"list": [{"point": list(to)}]}],
+            ["let", name, f"{name}_m", "build", []]]
+
+
+case("succession_one_object (absolute; part 1's acceptance case): a Succession of two members on one dot, "
+     "move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each built where it is written, in a 0.25 s play. "
+     "Each target is a place, not a step from a snapshot, so the values do not depend on the builder: the dot "
+     "goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are under test",
+     dot("a") + [["new", "lin", "rate_linear"]]
+     + move_to("m1", "a", RIGHT, run_time=0.13, rate_func="$lin") + move_to("m2", "a", UP, run_time=0.12, rate_func="$lin")
+     + [["new", "s", "Succession", "$m1", "$m2"]],
      [["s"]], ["a"], expect_built, ("a",))
 
 

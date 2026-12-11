@@ -84,10 +84,13 @@ def test_subframe_plays_and_waits_are_one_frame():
 
 
 def test_two_members_on_one_object():
-    shared, built = by_name("succession_one_object (as"), by_name("succession_one_object (each")
+    shared, built = by_name("succession_one_object (builders share"), by_name("succession_one_object (builder snap")
+    absolute, = by_name("succession_one_object (absolute")
     s, b = centres(shared[0]["runs"][0]), centres(built[0]["runs"][0])
     assert np.allclose(s[:, 0], 0.0) and np.allclose(s[4:, 1], 1.0)  # both members hold the second's target
     # frame 3 (0.1 s) is in the first member; frame 4 (0.1333 s) in the second, which starts at (1, 0)
     s4 = (4 * T - 0.13) / 0.12
     assert np.allclose(b[3], (0.1 / 0.13, 0.0)) and np.allclose(b[4], (1 - s4, s4))
     assert np.allclose(b[-1], (0.0, 1.0))  # the second undoes the first's shift
+    # the acceptance case: the same windows, values set by places, not by the builder
+    assert np.allclose(centres(absolute["runs"][0]), b)
