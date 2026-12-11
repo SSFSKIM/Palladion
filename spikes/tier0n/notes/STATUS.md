@@ -1,0 +1,38 @@
+# spike/tier0-native — status
+
+Question: with Vulkan 1.4 on the L4 and Metal 4 on Apple silicon used without a portability constraint,
+what is the fastest mechanism for Tier 0 that meets its correctness properties, per backend, by what
+margin over production, and what limits it? Findings report (when written):
+`docs/doperpowers/ledgers/2026-12-10-archrev-tier0-native-findings.md`. Branch is local only.
+
+## Workstreams (each on its own local branch and worktree, merged here by the lead)
+
+| id | what | branch / worktree | state |
+|---|---|---|---|
+| WL | workloads, oracles, shared comparison (`common/`, `tools/`) | this branch | built |
+| C0+ | improved CPU strips (bit-identical to production) + upload variants | `spike/tier0-native-cpu`, `.claude/worktrees/spike-tier0n-cpu` | started |
+| G1 | GPU compute strips (production's function, bit-identical), resident regime, batches | `spike/tier0-native-g1`, `.claude/worktrees/spike-tier0n-g1` | started |
+| H1 | hardware raster into per-pixel coverage state (Vulkan interlock; Metal ROG) | `spike/tier0-native-h1`, `.claude/worktrees/spike-tier0n-h1` | started |
+| PA | prior art (Vello sparse strips GPU, Li et al., Rive) | notes only | started |
+
+## Workloads (outside the repository: `~/.local/share/tier0n/data/`)
+
+| name | source | per frame (1080p / 4K) |
+|---|---|---|
+| `W-math` | blob store (`ci/blobs/k5.json`), 120 frames | 2,337 draws; 4.4–5.2 k / 5.8–6.5 k segments |
+| `W-illus-flat` | `tools/flat_illus.py` over `spike/s1`'s `W-illus` (gradients to their mean stop, layers dropped, layer opacity folded): what production renders | 10,055 draws; 539 k / 708 k segments; 8.4 M / 16.8 M strip words |
+| `S-60k`, `S-100k` | `tools/gen_stress.py` (circles, triangles, an abutting grid; 8 frames) | 60 k / 100 k draws; S-100k is refused by production (16-bit paint index) |
+| `F-*` | `spike/s1` fixtures | |
+
+## Checks
+
+- `tier0n::compare` (`common/`): strip buffers equivalent per wide tile (commands, data words, complex bits,
+  paints, lists) independent of layout; overlays bit-identical. `tier0n-selfcheck` exercises it on production.
+
+## Measured
+
+(nothing timed yet; hosts: see HOSTS.md)
+
+## Next
+
+See each workstream's notes in `notes/`.

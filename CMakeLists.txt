@@ -32,6 +32,7 @@ set(PALLADION_DIRECTORIES
   perf/tools/pdl                                    # K5
   perf/tools/w3d                                    # K6
   perf                                              # K9
+  spikes/tier0n                                     # spike/tier0-native (local branch only)
 )
 foreach(dir IN LISTS PALLADION_DIRECTORIES)
   add_subdirectory(${dir})

@@ -1,0 +1,13 @@
+# Host rules for this spike's workstreams (kept current by the lead; read before every remote GPU use)
+
+- `mini`: CLOSED (untimed included) until the lead says otherwise.
+- `palladion-l4`: open for UNTIMED development under `tools/l4 hold --for <work + 10 min> --reason "tier0n <ws>: <what>"`;
+  release the hold (`tools/l4 release <id>`) when the batch ends. Sibling spikes share it: take no figures.
+  Announced blocks when nobody of ours may touch it (no ssh, no tools/on, no hold):
+  - (none yet; one two-minute replay block expected after about 05:40Z on 2026-12-10, announced here when relayed)
+- Timed runs on any host: never by a workstream; scripts are prepared and the lead requests the window.
+- `palladion-cpu`: Linux builds, under repo-facts' rules (load-limited ninja, one build per checkout at a time,
+  `df -h ~` before a cold build: stop and report below 52 GB free).
+- This MacBook: builds at 4 jobs (tools/env); GPU programs only through tools/env under the load guard
+  (start below a one-minute load of 30, stop above 60), only kernels whose loops are all bounded and that
+  already passed on the L4 or on a CPU model; anything that could hang a GPU waits for the mini.
