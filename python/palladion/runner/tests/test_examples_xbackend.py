@@ -200,14 +200,21 @@ def test_the_remedy_finds_a_split_a_largest_first_order_misses(monkeypatch):
 
 @pytest.mark.parametrize("made,said", [
     ({"a": 9000, "b": 9000, "c": 9000}, "three or more"),  # any two of them are over the cap
-    ({"a": 3000, "b": 20000, "c": 4000}, "for the scenes b,"),  # b alone is over it: no job holds b
+    ({"a": 3000, "b": 20000, "c": 4000}, "b: each alone is over the cap"),  # no job holds b
 ])
 def test_the_remedy_says_when_two_jobs_are_not_enough(monkeypatch, tmp_path, capsys, made, said):
     _sized(monkeypatch, made)
     monkeypatch.setattr(RC, "ARTIFACT_CAP", 16000)
     assert _carrier(monkeypatch, tmp_path, ["a", "b", "c"]) == 1
     text = capsys.readouterr().out
-    assert said in text and ("alone is over the cap" in text) == ("b," in said)
+    assert said in text and "No second carrier job is named" in text and "second carrier job on" not in text
+
+
+def test_past_sixteen_scenes_the_remedy_claims_only_what_it_found(monkeypatch):
+    monkeypatch.setattr(RC, "ARTIFACT_CAP", 11)
+    sizes = (5, 5, 4, 3, 3, 2) + (0,) * 11  # a split exists (5+4+2, 5+3+3); largest first misses it
+    group, why = RC.second_group([{"scene": f"s{i}", "node_bytes": n} for i, n in enumerate(sizes)], 0)
+    assert group == [] and "may still exist" in why
 
 
 def test_a_scene_without_a_kept_run_fails_by_name(monkeypatch, tmp_path, capsys):

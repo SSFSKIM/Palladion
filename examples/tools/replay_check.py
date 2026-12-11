@@ -473,11 +473,12 @@ CARRIED_RUN = ("scene.pldn", "frames.json", "report.json")  # of the kept run, b
 
 def second_group(results: list[dict], fixed: int) -> tuple[list[str], str]:
     """The remedy the carrier names at the cap: the fewest scenes (in list order) a second carrier job would take so
-    that both nodes, each with `fixed` bytes of its own beside its scenes', are within ARTIFACT_CAP, and "". Where no
-    two jobs can hold the set, the reason instead: the scenes that no job can hold, or that two jobs are not enough."""
+    that both nodes, each with `fixed` bytes of its own beside its scenes', are within ARTIFACT_CAP, and "". Where it
+    finds no such split, no scenes and the reason: the scenes no job can hold, that no split into two fits, or (past
+    16 scenes, where it tries only largest first) that that order found none."""
     alone = [r["scene"] for r in results if fixed + r["node_bytes"] > ARTIFACT_CAP]
     if alone:
-        return alone, "each of those scenes alone is over the cap, so no carrier job can hold it"
+        return [], f"{' '.join(alone)}: each alone is over the cap, so no carrier job can hold it"
     sizes = [r["node_bytes"] for r in results]
     total = sum(sizes)
     if len(results) <= 16:  # every split, fewest moved first
@@ -493,9 +494,10 @@ def second_group(results: list[dict], fixed: int) -> tuple[list[str], str]:
             here += r["node_bytes"]
         else:
             moved_set.add(r["scene"])
-    group = [r["scene"] for r in results if r["scene"] in moved_set]
     there = fixed + sum(r["node_bytes"] for r in results if r["scene"] in moved_set)
-    return group, "" if there <= ARTIFACT_CAP else "that group is over the cap too, so split it again"
+    if there > ARTIFACT_CAP:
+        return [], "placing the scenes largest first found no split into two jobs within the cap; one may still exist"
+    return [r["scene"] for r in results if r["scene"] in moved_set], ""
 
 
 def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
@@ -551,7 +553,7 @@ def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
         print(f"xbackend-carrier: FAIL: over the cap of {cap} MiB a node, so the gate would copy none of it back. "
               + (f"Remedy: a second carrier job on `mac` (ci/jobs.d/k9.toml) running `--xbackend-only` for the scenes "
                  f"{' '.join(group)}, this job given the rest, and examples-xbackend consuming both (issue #251)"
-                 + (f"; {why}" if why else "") if group else f"Remedy: more carrier jobs (issue #251): {why}"))
+                 if group else f"No second carrier job is named: {why} (issue #251)"))
     return 0 if all(not r["failures"] for r in results) and not over else 1
 
 
