@@ -1040,50 +1040,63 @@ struct Executor::Impl {
   }
   // the records into dst[0, kept_words_) (dst[0] the pad), every offset written as base + its index in dst; off: one
   // word a tile (base + record index, 0: none)
+  // Write-only and in address order (G2's staging on Vulkan is write-combined: no reads, no patching): each
+  // record's chunk table is computed first, from the row words, then the record goes out word after word.
   void write_kept(uint32_t* const kc, uint32_t base, uint32_t* const off) {
     const double t0 = now_ms();
     const size_t NT = tiles.size();
     std::memset(off, 0, NT * sizeof(uint32_t));
     kc[0] = 0;
     pool.run(TY_, [&](int r, int) {
+      std::vector<uint32_t> tab;
       uint32_t at = band_emit[size_t(r)];
       for (uint32_t cc : band_busy[size_t(r)]) {
         const size_t t = size_t(r) * size_t(TX_) + cc;
         off[t] = base + at;
         const TileCoverage& tc = tiles[t];
-        uint32_t* r0 = kc + at;
         size_t ne = 0;
         for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
         const size_t n = tc.entries.size();
-        size_t w = 0;
-        r0[w++] = uint32_t(n) | (ne >= 2 ? 1u << 16 : 0u);
-        if (ne >= 2)
-          for (int q = 0; q < 8; ++q) r0[w++] = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
-        for (const auto& e : tc.entries)
-          r0[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && e.opaque ? 1u << 30 : 0u);
-        uint32_t* tab = r0 + w;
-        w += 8 * ne;
-        size_t ei = 0;
+        const bool cxf = ne >= 2;
+        // the chunk table: each edged entry's chunks follow the table, in entry then row-pair order
+        tab.assign(8 * ne, 0);
+        uint32_t w = uint32_t(1 + (cxf ? 8 : 0) + n + 8 * ne);
+        {
+          size_t ei = 0;
+          for (const auto& e : tc.entries) {
+            if (e.solid) continue;
+            for (int c = 0; c < 8; ++c) {
+              if ((e.covered[2 * c] | e.touched[2 * c] | e.covered[2 * c + 1] | e.touched[2 * c + 1]) == 0) continue;
+              tab[8 * ei + size_t(c)] = base + at + w;
+              w += 2 + uint32_t(std::popcount(uint32_t(e.touched[2 * c]))) +
+                   uint32_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
+                   uint32_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
+                   uint32_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
+            }
+            ++ei;
+          }
+        }
+        uint32_t* o = kc + at;
+        *o++ = uint32_t(n) | (cxf ? 1u << 16 : 0u);
+        if (cxf)
+          for (int q = 0; q < 8; ++q) *o++ = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
+        for (const auto& e : tc.entries) *o++ = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && e.opaque ? 1u << 30 : 0u);
+        if (ne) std::memcpy(o, tab.data(), 8 * ne * 4), o += 8 * ne;
         for (const auto& e : tc.entries) {
           if (e.solid) continue;
           const uint32_t* src = tc.records.data() + e.rec;
           for (int c = 0; c < 8; ++c) {
             const uint32_t rw0 = uint32_t(e.covered[2 * c]) | (uint32_t(e.touched[2 * c]) << 16);
             const uint32_t rw1 = uint32_t(e.covered[2 * c + 1]) | (uint32_t(e.touched[2 * c + 1]) << 16);
-            if ((rw0 | rw1) == 0) {
-              tab[8 * ei + size_t(c)] = 0;
-              continue;
-            }
-            tab[8 * ei + size_t(c)] = base + at + uint32_t(w);
-            r0[w++] = rw0, r0[w++] = rw1;
+            if ((rw0 | rw1) == 0) continue;
+            *o++ = rw0, *o++ = rw1;
             const size_t words = size_t(std::popcount(uint32_t(e.touched[2 * c]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
                                  size_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
-            std::memcpy(r0 + w, src, words * 4);
-            src += words, w += words;
+            std::memcpy(o, src, words * 4);
+            src += words, o += words;
           }
-          ++ei;
         }
         at += emit_size[t];
       }
