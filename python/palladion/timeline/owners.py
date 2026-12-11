@@ -500,21 +500,12 @@ def _unported(u: SL.Unported) -> ModelStopped:
         return f"the {_cls(by)} at {_site(by)}" if by is not None else "a step of a play"
 
     if u.kind == "unwrite":
+        # Facts that hold whichever way Manim searches its lists: which list a replace reaches,
+        # and what it does there, depend on the reversed order, which the model does not follow.
         how, *what = d["edit"]
-
-        def where(owner, list_name) -> str:
-            if owner is not None:
-                return f"the members of {_desc(owner)}"
-            return "the scene's foreground list" if list_name == "foreground_mobjects" else "the scene's list"
-
-        if how == "remove":  # a replace takes its target out of a list it visits, before it finds the source
-            doing = f"takes {_desc(what[0])} out of {where(*what[1:])}"
-        elif how == "write":
-            doing = f"writes {_desc(what[1])} in place of {_desc(what[0])} in {where(*what[2:])}"
-        else:
-            doing = f"takes {_desc(what[0])} apart"
+        doing = f"takes {_desc(what[0])} apart" if how == "split" else "calls Manim's replace"
         fact = (f"{it} plays {_desc(d['subject'])}, and Manim reverses the member lists of its family from its begin "
-                f"to its finish; between the two {who(d['by'])} {doing}, {no}")
+                f"to its finish; between the two {who(d['by'])} {doing}, {no} while those lists are reversed")
     elif u.kind == "padding":
         owner = _desc(d["owner"])
         doing = {"write": f"writes into the members of {owner}", "split": f"takes {owner} apart",

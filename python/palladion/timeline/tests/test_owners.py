@@ -3152,17 +3152,17 @@ def test_a_reversed_write_stops_the_model_where_a_replace_or_a_split_comes_betwe
     assert e.guard == "unwrite" and e.item is ns["i_a2"], str(e)
     assert str(e).startswith(
         f"The Unwrite at {at(ns['i_a2'])} plays {made(ns['g'])}, and Manim reverses the member lists of its family "
-        f"from its begin to its finish; between the two the ReplacementTransform at {at(ns['i_a1'])} writes "
-        f"{made(ns['t'])} in place of {made(ns['p'])} in the members of {made(ns['left'])}, which the model of "
-        "Manim's scene lists does not port. "), str(e)
-    # the replace takes its target out of a list it visits before it finds the source: the stop is there
+        f"from its begin to its finish; between the two the ReplacementTransform at {at(ns['i_a1'])} calls Manim's "
+        "replace, which the model of Manim's scene lists does not port while those lists are reversed. "), str(e)
+    # the replace takes its target out of a list it visits before it finds the source, and the stop is there;
+    # which list Manim's reversed search reaches is not the model's, so the refusal names none
     p, t, w, c = Dot(), Triangle(), Square(), Circle()
     left, right = VGroup(t, w), VGroup(p, c)
     g = VGroup(left, right)
     rt = ReplacementTransform(p, t)
     e = _guarded(scene(g, timeline=Parallel(rt, Unwrite(g, run_time=1))))
-    assert e.guard == "unwrite" and f"between the two the ReplacementTransform at {at(rt)} takes {made(t)} out of " \
-        f"the members of {made(left)}, which the model" in str(e), str(e)
+    assert e.guard == "unwrite" and f"between the two the ReplacementTransform at {at(rt)} calls Manim's replace, " \
+        "which the model" in str(e) and made(left) not in str(e) and made(right) not in str(e), str(e)
     split = _record("stop_unwrite_beside_split")  # no replacement: the compile's model, run on its own
     assert split["after"][0]["mobjects"][:2] == ["c", "w"]  # Manim leaves the pieces reversed
     with pytest.raises(AssertionError):
@@ -3173,7 +3173,8 @@ def test_a_reversed_write_stops_the_model_where_a_replace_or_a_split_comes_betwe
     e = O._unported(stopped.value.unported)
     assert e.guard == "unwrite" and e.item.site == ns["i_a1"].site, str(e)
     _facts_only(e)
-    assert f"between the two the FadeIn at {at(ns['i_a4'])} takes {made(ns['g'])} apart, " in str(e), str(e)
+    assert f"between the two the FadeIn at {at(ns['i_a4'])} takes {made(ns['g'])} apart, which the model of " \
+        "Manim's scene lists does not port while those lists are reversed. " in str(e), str(e)
     first = _record("unwrite_first")
     assert [a["a"] for a in first["steps"][1][1]] == ["Unwrite", "ReplacementTransform"] and \
         {k: v for k, v in first.items() if k not in ("name", "steps", "after")} == \
@@ -3301,8 +3302,8 @@ def test_a_step_the_model_does_not_port_stops_it_with_the_facts(name):
         assert msg.startswith(f"The Unwrite at {at(item)} plays {made(handles['g'])}, and Manim reverses the member "
                               "lists of its family from its begin to its finish; between the two the "
                               f"ReplacementTransform at ") and \
-            f" writes {made(handles['t'])} in place of {made(handles['p'])} in the members of " \
-            f"{made(handles['left'])}, which the model" in msg, msg
+            " calls Manim's replace, which the model of Manim's scene lists does not port while those lists are " \
+            "reversed." in msg and made(handles["left"]) not in msg, msg
     if name == "self_containing":  # Manim's family walk recurses without end (row 7 of the table)
         g, t, p = (made(handles[k]) for k in ("g", "t", "p"))
         assert msg.startswith(f"The ReplacementTransform at {at(item)} writes {t} in place of {p} in the members of "
