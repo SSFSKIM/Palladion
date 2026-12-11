@@ -1,0 +1,358 @@
+// tier0n-mixed: one render shared by the GPU and the CPU cores, frame by frame (notes/cpux.md, "The mixed row").
+//   GPU frames   G2 in full (g2.h), its own instance (no kept coverage, no reuse).
+//   CPU frames   a pool of workers, each an Executor up to G2's stored kept form (cpux.h emit), uploaded into a second
+//                G2 instance and composited there with the frame's paints by the composite-only entry.
+//   scheduler    the device thread hands the next frame to whichever side is free: a GPU slot, or an idle worker.
+//
+//   tier0n-mixed FILE.pdl [--backend vulkan|metal] [--scales 1,2] [--frames LIST | --every N] [--loops L]
+//                [--modes gpu,cpu,mixed] [--workers W] [--worker-threads T] [--slots S] [--check 1] [--model-threads M]
+// Per scale and mode, one JSON line: frames rendered (the frame list L times), wall seconds, frames per second, the
+// frames each side took, and with --check the frames whose RGBA8 and b_s (halves) equal G2's model's (every frame
+// is read back and compared, whichever side took it; a check pass is separate from the timed pass, which reads
+// nothing back). Untimed unless run inside the measurement lock on a quiet host.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "g2.h"
+#include "model.h"
+#include "palladion/perf/pdl.h"
+#include "palladion/render/tier0/thread_pool.h"
+#include "tier0n/cpu/reuse.h"
+#include "tier0n/cpux.h"
+#include "tier0n/judge.h"
+
+namespace pdl = palladion::perf::pdl;
+namespace jd = tier0n::judge;
+namespace g2 = tier0n::g2;
+namespace t0 = palladion::render::tier0;
+namespace cpux = tier0n::cpux;
+namespace cpu = tier0n::cpu;
+
+namespace {
+
+double now_s() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+std::vector<std::string> split(const std::string& s) {
+  std::vector<std::string> v;
+  size_t a = 0;
+  while (a <= s.size()) {
+    const size_t b = s.find(',', a);
+    v.push_back(s.substr(a, b == std::string::npos ? std::string::npos : b - a));
+    if (b == std::string::npos) break;
+    a = b + 1;
+  }
+  return v;
+}
+std::string load() {
+  double l[3] = {0, 0, 0};
+  getloadavg(l, 3);
+  char b[64];
+  std::snprintf(b, sizeof b, "[%.2f, %.2f, %.2f]", l[0], l[1], l[2]);
+  return b;
+}
+
+std::unique_ptr<tier0n::gpu::Device> make_device(const std::string& backend) {
+  tier0n::gpu::Options o;
+  if (backend == "vulkan") return tier0n::gpu::vulkan(o);
+#ifdef __APPLE__
+  if (backend == "metal") return tier0n::gpu::metal(o);
+#endif
+  throw std::runtime_error("--backend vulkan|metal");
+}
+
+// a frame's output identity: RGBA8 bytes and b_s as halves
+cpu::Key128 out_hash(const std::vector<uint8_t>& rgba, const std::vector<uint16_t>& bs) {
+  const cpu::Key128 a = cpu::hash_bytes(rgba.data(), rgba.size(), 0x72676261);
+  const cpu::Key128 b = cpu::hash_bytes(bs.data(), bs.size() * 2, a.a);
+  return {a.a ^ b.b, a.b ^ b.a};
+}
+
+// The CPU workers: each its own Executor; a job is a frame index; its result the frame's stored kept form.
+struct Workers {
+  struct W {
+    std::unique_ptr<cpux::Executor> ex;
+    cpux::Kept kept;
+    int frame = -1;      // the job
+    bool busy = false, ready = false;
+    double ms = 0;       // the last job's wall ms
+    std::thread th;
+  };
+  std::vector<std::unique_ptr<W>> w;
+  std::mutex mu;
+  std::condition_variable cv_job, cv_done;
+  bool stop = false;
+  const std::vector<t0::DisplayList>* dls = nullptr;
+  std::array<float, 4> bg{};
+
+  Workers(int n, int threads) {
+    for (int i = 0; i < n; ++i) {
+      auto x = std::make_unique<W>();
+      x->ex = std::make_unique<cpux::Executor>(threads);
+      w.push_back(std::move(x));
+    }
+    for (auto& x : w) x->th = std::thread([this, p = x.get()] { loop(*p); });
+  }
+  ~Workers() {
+    {
+      std::lock_guard<std::mutex> l(mu);
+      stop = true;
+    }
+    cv_job.notify_all();
+    for (auto& x : w) x->th.join();
+  }
+  void loop(W& x) {
+    for (;;) {
+      int f;
+      {
+        std::unique_lock<std::mutex> l(mu);
+        cv_job.wait(l, [&] { return stop || (x.busy && !x.ready); });
+        if (stop) return;
+        f = x.frame;
+      }
+      const double t0 = now_s();
+      x.ex->render((*dls)[size_t(f)], bg, nullptr);
+      x.ex->emit(x.kept);
+      x.ms = (now_s() - t0) * 1e3;
+      {
+        std::lock_guard<std::mutex> l(mu);
+        x.ready = true;
+      }
+      cv_done.notify_all();
+    }
+  }
+  // hand frame f to an idle worker; false when none is idle
+  bool give(int f) {
+    std::lock_guard<std::mutex> l(mu);
+    for (auto& x : w)
+      if (!x->busy) {
+        x->frame = f, x->busy = true, x->ready = false;
+        cv_job.notify_all();
+        return true;
+      }
+    return false;
+  }
+  bool any_idle() {
+    std::lock_guard<std::mutex> l(mu);
+    for (auto& x : w)
+      if (!x->busy) return true;
+    return false;
+  }
+  // a worker whose result is ready (nullptr: none); `wait`: block until one is, while any is busy
+  W* take(bool wait) {
+    std::unique_lock<std::mutex> l(mu);
+    auto find = [&]() -> W* {
+      for (auto& x : w)
+        if (x->busy && x->ready) return x.get();
+      return nullptr;
+    };
+    if (W* r = find()) return r;
+    if (!wait) return nullptr;
+    bool any_busy = false;
+    for (auto& x : w) any_busy = any_busy || x->busy;
+    if (!any_busy) return nullptr;
+    cv_done.wait(l, [&] { return find() != nullptr; });
+    return find();
+  }
+  void release(W* x) {
+    std::lock_guard<std::mutex> l(mu);
+    x->busy = false, x->ready = false;
+  }
+};
+
+// The CPU worker's records into the compose instance, for frame f (set_frame of the same display list).
+void upload(g2::Gpu& gc, const g2::GpuFrame& f, const cpux::Kept& k) {
+#ifdef G2_HAS_UPLOAD_RECORDS
+  gc.upload_records(f, k.kc.data(), k.used, k.off.data(), k.off.size(), f);
+#else
+  (void)gc, (void)f, (void)k;
+  throw std::runtime_error("tier0n-mixed: this G2 has no upload_records (the CPU path needs it)");
+#endif
+}
+
+struct Run {
+  double wall_s = 0;
+  int gpu_frames = 0, cpu_frames = 0, checked = 0, equal = 0;
+  std::vector<double> worker_ms;
+};
+
+// One pass over `seq` (indices into dls) in mode "gpu", "cpu" or "mixed"; with `want`, every frame read back and its
+// output identity compared with want[frame].
+Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const std::vector<t0::DisplayList>& dls,
+         const std::array<float, 4>& bg, const std::vector<int>& seq, const std::string& mode,
+         const std::vector<cpu::Key128>* want) {
+  Run run;
+  const bool use_gpu = mode != "cpu", use_cpu = mode != "gpu";
+  struct Fl {
+    uint64_t serial;
+    g2::GpuFrame f;
+    int frame;
+    bool compose;
+  };
+  std::deque<Fl> gq;       // G2-in-full frames in flight, oldest first
+  std::deque<Fl> cq;       // compose frames in flight
+  const size_t S = gf.slots(), SC = gc.slots();
+  std::vector<uint8_t> rgba;
+  std::vector<uint16_t> bsh;
+  auto complete = [&](Fl& x) {
+    dev.wait(x.serial);
+    g2::GpuCounts c;
+    g2::Gpu& g = x.compose ? gc : gf;
+    if (g.finish(x.f, c)) throw std::runtime_error("tier0n-mixed: overflow after warming");
+    if (c.error) throw std::runtime_error("tier0n-mixed: " + g2::Gpu::error_text(c.error));
+    if (want) {
+      g.read(x.f, rgba, &bsh);
+      ++run.checked;
+      if (out_hash(rgba, bsh) == (*want)[size_t(x.frame)]) ++run.equal;
+      else std::fprintf(stderr, "tier0n-mixed: frame %d (%s) differs from the model\n", x.frame, x.compose ? "cpu" : "gpu");
+    }
+    (x.compose ? run.cpu_frames : run.gpu_frames) += 1;
+  };
+  size_t next = 0, done = 0;
+  const double t0 = now_s();
+  while (done < seq.size()) {
+    bool moved = false;
+    // CPU results: upload and composite (one compose in flight per compose slot)
+    if (use_cpu)
+      while (Workers::W* x = wk->take(false)) {
+        if (cq.size() >= SC) {
+          complete(cq.front());
+          cq.pop_front();
+          ++done;
+        }
+        g2::GpuFrame f = gc.set_frame(dls[size_t(x->frame)], bg);
+        upload(gc, f, x->kept);
+        auto* e = dev.begin();
+        gc.record_compose(e, f);
+        cq.push_back({dev.submit(e), f, x->frame, true});
+        run.worker_ms.push_back(x->ms);
+        wk->release(x);
+        moved = true;
+      }
+    // hand out frames: a free GPU slot first, then idle workers
+    while (next < seq.size() && use_gpu && gq.size() < S) {
+      g2::GpuFrame f = gf.set_frame(dls[size_t(seq[next])], bg);
+      auto* e = dev.begin();
+      gf.record(e, f);
+      gq.push_back({dev.submit(e), f, seq[next], false});
+      ++next;
+      moved = true;
+    }
+    while (next < seq.size() && use_cpu && wk->give(seq[next])) ++next, moved = true;
+    if (moved) continue;
+    // nothing to hand out: complete the oldest GPU work, else wait for a worker
+    if (!gq.empty()) {
+      complete(gq.front());
+      gq.pop_front();
+      ++done;
+    } else if (use_cpu && wk->take(true)) {
+      continue;
+    } else if (!cq.empty()) {
+      complete(cq.front());
+      cq.pop_front();
+      ++done;
+    }
+  }
+  run.wall_s = now_s() - t0;
+  return run;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    if (argc < 2) throw std::runtime_error("usage: tier0n-mixed FILE.pdl [options]");
+    std::map<std::string, std::string> o;
+    for (int i = 2; i + 1 < argc; i += 2) o[argv[i]] = argv[i + 1];
+    auto get = [&](const char* k, const char* d) { return o.count(k) ? o[k] : std::string(d); };
+    const std::string path = argv[1];
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    const pdl::File file = pdl::read(path);
+    const std::array<float, 4> bg = pdl::background(file);
+    std::vector<uint32_t> frames;
+    if (o.count("--frames"))
+      for (auto& s : split(o["--frames"])) frames.push_back(uint32_t(std::stoul(s)));
+    else
+      for (uint32_t i = 0; i < file.frame_count; i += uint32_t(std::stoul(get("--every", "1")))) frames.push_back(i);
+    const int loops = std::stoi(get("--loops", "3"));
+    const int nwork = std::stoi(get("--workers", "1")), wthreads = std::stoi(get("--worker-threads", "0"));
+    const bool check = get("--check", "1") == "1";
+    auto dev = make_device(get("--backend", "vulkan"));
+    const auto& info = dev->info();
+    for (const std::string& ss : split(get("--scales", "1"))) {
+      const float scale = std::stof(ss);
+      std::vector<t0::DisplayList> dls;
+      for (uint32_t f : frames) dls.push_back(pdl::frame(file, f, scale));
+      // the model's output identity per frame (outside every pass)
+      std::vector<cpu::Key128> want;
+      if (check) {
+        t0::ThreadPool mp(std::stoi(get("--model-threads", "0")));
+        g2::Model model(mp);
+        for (const auto& dl : dls) {
+          g2::Output m;
+          model.render(dl, bg, m, nullptr);
+          std::vector<uint16_t> h(m.bs.size());
+          for (size_t i = 0; i < h.size(); ++i) h[i] = jd::to_half(m.bs[i]);
+          want.push_back(out_hash(m.rgba8, h));
+        }
+      }
+      g2::GpuOptions gfo;
+      gfo.bs = true, gfo.capture = check, gfo.reuse = false, gfo.keep = false;
+      gfo.slots = uint32_t(std::stoi(get("--slots", "2")));
+      g2::GpuOptions gco = gfo;
+      gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
+      g2::Gpu gf(*dev, file.paths, gfo), gc(*dev, file.paths, gco);
+      Workers wk(nwork, wthreads);
+      wk.dls = &dls, wk.bg = bg;
+      // warm: every frame once through G2 in full (regions grown); the compose instance by a G2 frame of its own
+      for (size_t i = 0; i < dls.size(); ++i)
+        for (g2::Gpu* g : {&gf, &gc})
+          for (int k = 0;; ++k) {
+            g2::GpuFrame f = g->set_frame(dls[i], bg);
+            auto* e = dev->begin();
+            g->record(e, f);
+            dev->wait(dev->submit(e));
+            g2::GpuCounts c;
+            if (!g->finish(f, c)) break;
+            if (k > 32) throw std::runtime_error("tier0n-mixed: still overflowing");
+          }
+      std::vector<int> seq;
+      for (int l = 0; l < loops; ++l)
+        for (size_t i = 0; i < dls.size(); ++i) seq.push_back(int(i));
+      for (const std::string& mode : split(get("--modes", "gpu,cpu,mixed"))) {
+        Run chk;
+        if (check) chk = pass(*dev, gf, gc, &wk, dls, bg, std::vector<int>(seq.begin(), seq.begin() + long(dls.size())),
+                              mode, &want);
+        const Run r = pass(*dev, gf, gc, &wk, dls, bg, seq, mode, nullptr);
+        std::vector<double> wm = r.worker_ms;
+        std::sort(wm.begin(), wm.end());
+        std::printf("{\"ws\": \"cpux\", \"tool\": \"mixed\", \"workload\": \"%s\", \"width\": %d, \"height\": %d, "
+                    "\"mode\": \"%s\", \"frames\": %zu, \"wall_s\": %.3f, \"fps\": %.2f, \"gpu_frames\": %d, "
+                    "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
+                    "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
+                    "\"backend\": \"%s\", \"adapter\": \"%s\", \"load\": %s, \"untimed\": true}\n",
+                    name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
+                    double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
+                    wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
+                    chk.cpu_frames, info.backend.c_str(), info.adapter.c_str(), load().c_str());
+        std::fflush(stdout);
+        if (check && chk.equal != chk.checked) return 1;
+      }
+    }
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "tier0n-mixed: %s\n", e.what());
+    return 2;
+  }
+  return 0;
+}
