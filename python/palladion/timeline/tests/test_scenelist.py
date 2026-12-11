@@ -87,8 +87,9 @@ class Replay:
         return {"mobjects": n(self.scene.mobjects), "foreground": n(self.scene.foreground_mobjects),
                 "members": {g: n(self.scene.submobjects(self.objs[g])) for g in self.recorded}}
 
-    def run(self) -> int:
-        """Replays the case, comparing after every play; returns the number of plays."""
+    def run(self, guard: bool = False) -> int:
+        """Replays the case, comparing after every play; returns the number of plays.
+        `guard`: as the compile runs the model (`SL.run`'s)."""
         after = iter(self.case["after"])
         plays = 0
         for step, arg in self.case["steps"]:
@@ -109,9 +110,9 @@ class Replay:
                 play = SL.Play(*(self.build(a) for a in arg))
                 if "raises" in want:
                     with pytest.raises(SL.ManimRaises, match=want["raises"]):
-                        SL.run(self.scene, play)
+                        SL.run(self.scene, play, guard=guard)
                     return plays
-                [res] = SL.run(self.scene, play)
+                [res] = SL.run(self.scene, play, guard=guard)
                 got = self.state()
                 assert got == want, f"{self.case['name']}, play {plays}: {arg}"
                 assert [id(x) for x in res.mobjects] == [id(x) for x in self.scene.mobjects]

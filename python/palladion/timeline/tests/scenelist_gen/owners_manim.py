@@ -640,8 +640,35 @@ def moved_after(s):
     return {"t": _centre(t), "r": _centre(r), "p": _centre(p)}
 
 
+def guards(s):
+    """The guards' cases (`test_owners`' guard tests): own0844 as written for Manim, which
+    guard P1 #2 spares (what is on the scene at the end); and the read's
+    `TransformFromCopy` whose padding reaches the scene, which guard (e) stops: its
+    target's members after it (Manim's alignment pads them with a copy) and after a later
+    replacement of its last member, which writes that slot."""
+    out = {}
+    sc = _fresh()
+    x0, x1, x2, t1, t2 = M.Square(), M.Star(), M.Circle(), M.Triangle(), M.Star()
+    g0 = M.VGroup(x1, x0, x2)
+    g1 = M.VGroup(g0, x2)
+    sc.add(g1, g0, x2)
+    sc.play(M.FadeTransform(x0, t1))
+    sc.play(M.Succession(M.TransformMatchingShapes(g0, x1), M.ReplacementTransform(x0, t2)))
+    out["own0844"] = _on(sc, dict(x0=x0, x1=x1, x2=x2, t1=t1, t2=t2))
+    sc = _fresh()
+    x, y, z, p, q, t = M.Dot(), M.Square(), M.Star(), M.Circle(), M.Triangle(), M.Dot()
+    g = M.VGroup(p, q)
+    sc.play(M.TransformFromCopy(M.VGroup(x, y, z), g))
+    names = {id(p): "p", id(q): "q", id(t): "t"}
+    out["padded"] = {"g": _names_of(g.submobjects, names)}
+    sc.play(M.ReplacementTransform(q, t))
+    out["padded"]["after"] = _names_of(g.submobjects, names)
+    return out
+
+
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
-         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4]
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4,
+         guards]
 
 
 def _writable(case) -> bool:

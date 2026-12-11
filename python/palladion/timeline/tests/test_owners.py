@@ -33,7 +33,9 @@ from palladion import (
     Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform, Sequential, Square,
     Star, Succession, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
 )
-from palladion.animation import Add
+from palladion import rate as R
+from palladion.animation import Add, ChangeSpeed, ShowSubmobjectsOneByOne, Unwrite
+from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
@@ -43,6 +45,7 @@ from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENER
 
 MANIM = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())
 LAGGED = json.loads((Path(__file__).parent / "scenelist_gen" / "lagged.json").read_text())
+PADDING = json.loads((Path(__file__).parent / "scenelist_gen" / "padding.json").read_text())
 
 
 def scene(*added, timeline):
@@ -561,12 +564,16 @@ def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
 
 
 # -- what is not refused ----------------------------------------------------------------------
-def test_an_empty_succession_builds():
-    """The SDK plays an empty group (Manim raises): it has no list effect, and the model
-    runs (a replacement is in the timeline) past it."""
+@pytest.mark.parametrize("group", [Succession, AnimationGroup])
+def test_an_empty_group_stops_the_model_where_manim_raises_and_builds(group):
+    """Guard (g), the read's shape: the SDK plays an empty animation group, at whose begin
+    Manim raises. The model stops there as Manim does (no play after it is judged), and the
+    scene builds."""
     p, r, t = Square(), Circle(), Triangle()
-    s = scene(VGroup(p, r), timeline=Sequential(Succession(), ReplacementTransform(p, t), Wait(1)))
-    assert Compiler(s).owners.scene_list is not None
+    g = VGroup(p, r)
+    s = scene(g, timeline=Sequential(group(run_time=1), ReplacementTransform(p, t), FadeOut(g)))
+    owners = Compiler(s).owners
+    assert isinstance(owners.stopped, SL.ManimRaises) and owners.edges == []
     s.to_wire()
 
 
@@ -2099,18 +2106,14 @@ def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off():
 
 def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
     """The group's rate function moves its member's set-up from 3 s (its linear clock) to
-    about 1.4 s, before the other branch's fade at 2 s: the model does not keep the
-    solver's clock, so a `Succession` turns the windows off and the pair is refused."""
-    from palladion import rate as R
-    from palladion.timeline.scenelist import OrderRefused
-
+    about 1.4 s, before the other branch's fade at 2 s: the model does not keep that
+    clock, so the play stops it (guard P1 #4)."""
     s_, b, c, t = Square(), Circle(), Dot(), Triangle()
     E, m = VGroup(s_, b), VGroup(b, c)
     s = scene(m, E, timeline=Sequential(Parallel(Sequential(Wait(1), FadeOut(c)),
                                                  Succession(Wait(3), FadeIn(m), rate_func=R.rush_from)),
                                         ReplacementTransform(s_, t)))
-    with pytest.raises(OrderRefused):
-        s.to_wire()
+    assert _guarded(s).guard == "rate"
 
 
 @pytest.mark.parametrize("name", ["gen0183", "own0311", "gen0362"])
@@ -2574,50 +2577,240 @@ def test_the_model_plays_the_owner_cases_as_in_manim():
     assert sum(Replay(case).run() for case in MANIM["cases"]) >= 1000
 
 
+def _compiled_as_in_manim(case, tmp_path) -> int:
+    """`case` written as an SDK script, its timings included, and its timeline played by
+    the compile's model, guards on, one play at a time from the scene's own lists: the
+    lists and every recorded group's members after each play are the record's (Manim's).
+    Returns the number of plays."""
+    path = tmp_path / f"{case['name']}.py"
+    path.write_text(Script(case).source()[0])
+    ns = runpy.run_path(str(path))
+    s = ns["s"]
+    names = {id(v): k for k, v in ns.items() if k in case["leaves"] or k in dict(case["groups"])}
+    objs = {k: ns[k] for k in [*case["leaves"], *dict(case["groups"])]}
+    label = {id(v): k[2:] for k, v in ns.items() if k.startswith("i_")}
+    root = SL.from_timeline(s.timeline, s.core.frame)
+    steps = root.children if isinstance(root, SL.Seq) else [root]
+    assert all(isinstance(p, SL.Play) for p in steps), case["name"]
+    recorded = [g for g, _ in case["groups"]]
+    for play in steps:
+        for anim in SL._all_animations(play.animations):
+            at, kind = label[id(anim.item)], type(anim).__name__
+            made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart") else \
+                anim.mobject if kind in ("FadeTransform", "Wait") else None
+            if made is not None:
+                names[id(made)], objs[at] = at, made
+                if kind != "Wait":
+                    recorded.append(at)
+            if kind == "FadeTransform":
+                names[id(made.members[1])] = at + "'"
+    manim = s._manim
+    sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=O._members_now)
+    for play, want in zip(steps, case["after"], strict=True):
+        [got] = SL.run(sl, play, fps=float(s.frame_rate), guard=True)
+        n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
+        seen = {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
+                "members": {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}}
+        assert seen == want, (case["name"], play.item, seen, want)
+    return len(steps)
+
+
 def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
     """`lagged.json`: a `LaggedStart` with its lag ratio set and members of unequal length,
-    one of which brings an owner on, then a replacement that writes into that owner. Each
-    is written as an SDK script, timings included, and the compile's model plays its
-    timeline: the lists and every recorded group's members after every play are the
-    pinned Manim's (whose edits are made at the group's set-up and clean-up, so lengths
-    move none)."""
-    from palladion.timeline import scenelist as SL
-
-    plays = wrote = 0
-    for case in LAGGED["cases"]:
-        path = tmp_path / f"{case['name']}.py"
-        path.write_text(Script(case).source()[0])
-        ns = runpy.run_path(str(path))
-        s = ns["s"]
-        names = {id(v): k for k, v in ns.items() if k in case["leaves"] or k in dict(case["groups"])}
-        objs = {k: ns[k] for k in [*case["leaves"], *dict(case["groups"])]}
-        label = {id(v): k[2:] for k, v in ns.items() if k.startswith("i_")}
-        root = SL.from_timeline(s.timeline, s.core.frame)
-        steps = root.children if isinstance(root, SL.Seq) else [root]
-        assert all(isinstance(p, SL.Play) for p in steps), case["name"]
-        recorded = [g for g, _ in case["groups"]]
-        for play in steps:
-            for anim in SL._all_animations(play.animations):
-                at, kind = label[id(anim.item)], type(anim).__name__
-                made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart") else \
-                    anim.mobject if kind in ("FadeTransform", "Wait") else None
-                if made is not None:
-                    names[id(made)], objs[at] = at, made
-                    if kind != "Wait":
-                        recorded.append(at)
-                if kind == "FadeTransform":
-                    names[id(made.members[1])] = at + "'"
-        manim = s._manim
-        sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=O._members_now)
-        for play, want in zip(steps, case["after"], strict=True):
-            [got] = SL.run(sl, play, fps=float(s.frame_rate))
-            n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
-            seen = {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
-                    "members": {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}}
-            assert seen == want, (case["name"], play.item, seen, want)
-            plays += 1
-        wrote += case["after"][-1]["members"]["g"] != ["p", "r"]
+    one of which brings an owner on, then a replacement that writes into that owner. The
+    compile's model leaves the pinned Manim's lists after every play (`_compiled_as_in_manim`;
+    Manim's edits are made at the group's set-up and clean-up, so lengths move none)."""
+    plays = sum(_compiled_as_in_manim(case, tmp_path) for case in LAGGED["cases"])
+    wrote = sum(case["after"][-1]["members"]["g"] != ["p", "r"] for case in LAGGED["cases"])
     assert len(LAGGED["cases"]) >= 100 and plays >= 300 and wrote == len(LAGGED["cases"]), (plays, wrote)
+
+
+def test_a_transform_whose_padding_reaches_only_copies_leaves_manims_lists(tmp_path):
+    """`padding.json`: transforms between groups of unequal member counts where, at every
+    depth of Manim's alignment that pads, the shorter list is a copy's (a Transform's or
+    ReplacementTransform's longer source, a TransformFromCopy's longer target), flat and
+    one level down, and hand row 14's equation shape; then a replacement into the
+    transform's held side and a fade of its owner. Guard (e) spares every one, and the
+    model, guards on, leaves the pinned Manim's lists after every play: in the replay of
+    the record, and through the compile where the SDK writes the transform (not a
+    `Transform`)."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    kinds = set()
+    plays = compiled = 0
+    for case in PADDING["cases"]:
+        plays += Replay(case).run(guard=True)
+        kind = case["steps"][1][1][0]["a"]
+        kinds.add((kind, "hl" in dict(case["groups"])))
+        if _writable(case):
+            compiled += _compiled_as_in_manim(case, tmp_path)
+    assert {(k, nested) for k in ("Transform", "ReplacementTransform", "TransformFromCopy")
+            for nested in (False, True)} <= kinds
+    assert "pad_equation" in {c["name"] for c in PADDING["cases"]} and plays >= 250 and compiled >= 150, \
+        (plays, compiled)
+
+
+def _guarded(s) -> O.ModelStopped:
+    """The refusal of a play of a kind the model does not port: facts alone."""
+    e = _stopped(s)
+    assert e.kind == "unported", str(e)
+    _facts_only(e)
+    assert str(e).endswith("So the model stops there, and whether Manim's replace writes into a group this scene "
+                           "names after it is not known."), str(e)
+    return e
+
+
+def _one_by_one():
+    p, q, t = Square(), Circle(), Triangle()
+    g = VGroup(p, q)
+    show = ShowSubmobjectsOneByOne(g)
+    return scene(g, timeline=Sequential(show, ReplacementTransform(p, t))), show, dict(g=g)
+
+
+def _rate():
+    p, c, d, t = Square(), Circle(), Dot(), Triangle()
+    g, h = VGroup(p, c), VGroup(p, d)
+    eased = Succession(Wait(1), FadeIn(g), rate_func=R.rush_into)
+    s = scene(timeline=Sequential(Parallel(eased, Succession(Wait(1.2), FadeIn(h, run_time=.8))),
+                                  ReplacementTransform(p, t)))
+    return s, eased, dict(g=g, h=h)
+
+
+def _change_speed():
+    p, q, t = Square(), Circle(), Triangle()
+    g = VGroup(p, q)
+    fast = ChangeSpeed(FadeIn(p), {0: 1})
+    return scene(g, timeline=Sequential(AnimationGroup(fast), ReplacementTransform(p, t))), fast, dict(g=g)
+
+
+def _arc(cls):
+    def make():
+        p, q, t = Square(), Circle(), Triangle()
+        g = VGroup(p, q)
+        arc = cls(p, t)
+        return scene(g, timeline=Sequential(arc, FadeOut(g))), arc, dict(g=g)
+    return make
+
+
+def _unwrite():
+    p, t = Dot(), Triangle()
+    left, right = VGroup(p, Square()), VGroup(p, Circle())
+    g = VGroup(left, right)
+    out = Unwrite(g, run_time=1)
+    return scene(g, timeline=Parallel(ReplacementTransform(p, t), out)), out, dict(g=g, left=left, right=right, p=p)
+
+
+def _matching(option):
+    def make():
+        a, b, c, d, p, u = Square(), Circle(), Square(), Star(), Dot(), Star()
+        src, tgt = VGroup(a, b), VGroup(c, d)
+        kw = {"key_map": {b: d}} if option == "key_map" else {option: True}
+        tms = TransformMatchingShapes(src, tgt, **kw)
+        return scene(src, p, timeline=Sequential(tms, ReplacementTransform(p, u))), tms, dict(src=src)
+    return make
+
+
+def _self_containing():
+    p = Square()
+    g = VGroup(p)
+    t = VGroup(g)
+    rt = ReplacementTransform(p, t)
+    return scene(g, timeline=Sequential(rt)), rt, dict(g=g, t=t)
+
+
+def _succession_lag():
+    a, b, t = VGroup(Dot(), Square()), Circle(), Triangle()
+    succ = Succession(Wait(2), FadeIn(a, run_time=.5), FadeIn(b, run_time=1), lag_ratio=0)
+    return scene(timeline=Sequential(succ, ReplacementTransform(a[0], t))), succ, dict(a=a)
+
+
+def _padded():
+    """The read's: the copy's target `g` (two members) aligned with a copy of three, then
+    its last member replaced (`owners_manim.json`'s `guards`: Manim pads `g` to three, the
+    copy in the middle, and the replacement writes the third slot)."""
+    x, y, z, p, q, t = Dot(), Square(), Star(), Circle(), Triangle(), Dot()
+    g = VGroup(p, q)
+    tfc = TransformFromCopy(VGroup(x, y, z), g)
+    return scene(timeline=Sequential(tfc, ReplacementTransform(q, t))), tfc, dict(g=g)
+
+
+def _annotated():
+    """The read's P1 #2: a square `s` holding a small dot `p`; in one play the dot replaced,
+    then the square matched to a square holding a triangle."""
+    s_, p, t_, u = Square(), Dot(), Square(), Star()
+    s_.add(p)
+    t_.add(Triangle())
+    rt = ReplacementTransform(p, u)
+    return scene(s_, timeline=Parallel(rt, TransformMatchingShapes(s_, t_))), rt, dict(s=s_, p=p)
+
+
+GUARDS = {"one_by_one": _one_by_one, "rate": _rate, "change_speed": _change_speed,
+          "clockwise": _arc(ClockwiseTransform), "counterclockwise": _arc(CounterclockwiseTransform),
+          "unwrite": _unwrite, "transform_mismatches": _matching("transform_mismatches"),
+          "fade_transform_mismatches": _matching("fade_transform_mismatches"), "key_map": _matching("key_map"),
+          "self_containing": _self_containing, "succession_lag": _succession_lag, "padding": _padded,
+          "matching_parent": _annotated}
+KIND = {"clockwise": "arc", "counterclockwise": "arc", "transform_mismatches": "matching",
+        "fade_transform_mismatches": "matching", "key_map": "matching"}
+
+
+@pytest.mark.parametrize("name", list(GUARDS))
+def test_a_play_of_a_kind_the_model_does_not_port_stops_it_with_the_facts(name):
+    """Each guard on the read's shape for its kind: the scene is refused as one the model
+    stops in, naming the item by its class and line, with the facts its detection
+    records and no source expression."""
+    s, item, handles = GUARDS[name]()
+    e = _guarded(s)
+    assert e.guard == KIND.get(name, name) and e.item is item, str(e)
+    msg = str(e)
+    assert msg.startswith(f"The {type(item).__name__} at {at(item)} "), msg
+    _no_source(msg, *handles)
+    if name == "padding":
+        assert MANIM["guards"]["padded"] == {"g": ["p", "Circle", "q"], "after": ["p", "Circle", "t"]}
+        assert f"aligns {made(handles['g'])}, of 2 members, with a copy of " in msg
+    if name == "matching_parent":
+        assert f"replaces {made(handles['p'])}, which is in the family of {made(handles['s'])}" in msg
+    if KIND.get(name) == "arc":
+        assert msg.startswith(f"The {type(item).__name__} at {at(item)} is a kind of play which the model of "
+                              "Manim's scene lists does not port. So the model stops there"), msg
+    if name == "unwrite":
+        assert f"in whose family {made(handles['p'])} is a member of both {made(handles['left'])} and " \
+               f"{made(handles['right'])}" in msg
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_the_reversal_guard_is_keyed_on_reverse(reverse):
+    """Manim inverts the member lists of a `Write` played with `reverse` (`Unwrite`'s
+    default): `Write(reverse=True)` of the shared-member shape is stopped, and
+    `Unwrite(reverse=False)` of it is not."""
+    from palladion.animation import Write
+
+    p, t = Dot(), Triangle()
+    left, right = VGroup(p, Square()), VGroup(p, Circle())
+    g = VGroup(left, right)
+    play = Write(g, reverse=True) if reverse else Unwrite(g, reverse=False)
+    s = scene(g, timeline=Parallel(ReplacementTransform(p, t), play))
+    if reverse:
+        assert _guarded(s).guard == "unwrite"
+    else:
+        assert getattr(Compiler(s).owners.stopped, "unported", None) is None
+
+
+def test_p1_2_a_replacement_inside_a_group_the_matching_plays_builds_and_draws_manims_picture(pld_ir, tmp_path):
+    """Guard P1 #2 spares own0844: its replacement's source is in the matching's source
+    family under groups with no points of their own. It builds, and what is on the
+    scene at the end is the pinned Manim's (`owners_manim.json`'s `guards`)."""
+    case = next(c for c in MANIM["cases"] if c["name"] == "own0844")
+    path = tmp_path / "own0844.py"
+    path.write_text(Script(case).source()[0])
+    ns = runpy.run_path(str(path))
+    for k in case["leaves"]:
+        ns[k].node.key = k
+    owners = Compiler(ns["s"]).owners
+    assert owners.stopped is None
+    ev, last = _evaluated(pld_ir, ns["s"])
+    want = MANIM["guards"]["own0844"]
+    assert {k: ev.visible(k, last) for k in want} == want
 
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
