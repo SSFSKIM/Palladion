@@ -100,8 +100,18 @@ def pairwise(params, seed=7, extra=()):
     return combos
 
 
+def fit(c, max_slots):
+    """The configuration within the frame-memory budget: depth 1 from pack 4 up, and fewer workers when
+    workers x pack x depth slots would not fit (the run records what it ran)."""
+    c = dict(c)
+    c["depth"] = 1 if c["pack"] >= 4 else 2
+    c["threads"] = max(1, min(c["threads"], max_slots // (c["pack"] * c["depth"])))
+    return c
+
+
 def layer_args(c):
     a = ["--path", "layer", "--threads", str(c["threads"]), "--pack", str(c["pack"]), "--wait", c["wait"],
+         "--depth", str(c.get("depth", 2)),
          "--target", c["target"], "--upload", c["upload"], "--binding", c["binding"], "--sync", c["sync"]]
     if c["shuffle"]:
         a += ["--shuffle", "11"]
@@ -167,17 +177,19 @@ def main():
     inputs = []
     if a.pdl:
         for s in a.scales.split(","):
-            inputs.append((f"{Path(a.pdl).stem}@{s}", ["--pdl", a.pdl, "--scale", s]))
+            inputs.append((f"{Path(a.pdl).stem}@{s}", ["--pdl", a.pdl, "--scale", s], 1920 * 1080 * float(s) ** 2))
     for p in a.package:
-        inputs.append((f"{Path(p).stem}@{a.size}", ["--package", p, "--size", a.size]))
+        w, h = (int(x) for x in a.size.split("x"))
+        inputs.append((f"{Path(p).stem}@{a.size}", ["--package", p, "--size", a.size], w * h))
     failed = 0
     summary = []
 
     def say(d):
         print(json.dumps(d), flush=True)
 
-    for name, inp in inputs:
+    for name, inp, pixels in inputs:
         base = common + inp
+        max_slots = max(1, int(12e9 // (pixels * 26)))  # a slot: Y5 (16 B), the frame and its readback (4 + 4 B), ~2 B spare
         tag0 = name.replace("@", "_").replace("x", "_")
         ref_j, ref = run(a.bin, base + ["--path", "prod"], out, f"{tag0}.prod")
         say({"input": name, "check": "reference", "frames": len(ref), "errors": ref_j.get("errors"),
@@ -207,7 +219,8 @@ def main():
             combos = pairwise(params, extra=extra)
             bad = 0
             for k, c in enumerate(combos):
-                j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "12"], out, f"{tag0}.m{k}")
+                c = fit(c, max_slots)
+                j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14"], out, f"{tag0}.m{k}")
                 n, diff = compare(ref, h)
                 ok = n == len(ref) and not diff and not j.get("errors") and not j.get("repeat_mismatches")
                 bad += not ok
@@ -220,8 +233,8 @@ def main():
                           target="texture", upload="copy", binding="root", sync="derived")
             for m in ("drop-pass", "drop-join"):
                 for fused in (False, True):
-                    c = dict(stress, sync=m, fused=fused)
-                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "12", "--repeat", "3"], out, f"{tag0}.{m}{int(fused)}")
+                    c = fit(dict(stress, sync=m, fused=fused), max_slots)
+                    j, h = run(a.bin, base + layer_args(c) + ["--mem-gb", "14", "--repeat", "3"], out, f"{tag0}.{m}{int(fused)}")
                     n, diff = compare(ref, h)
                     say({"input": name, "check": f"mutation {m}", "config": c, "frames_compared": n,
                          "frames_changed": len(diff), "repeat_mismatches": j.get("repeat_mismatches"),
