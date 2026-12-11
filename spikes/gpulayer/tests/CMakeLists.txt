@@ -1,0 +1,16 @@
+# The GPU layer's tests (GPU work: the mini or the L4 only; see spikes/gpulayer/notes/STATUS.md).
+add_executable(pgl_smoke_test smoke_test.cpp)
+pgl_shader(pgl_smoke_test smoke.slang)
+pgl_shader(pgl_smoke_test smoke_tex.slang)
+pgl_shader(pgl_smoke_test smoke_gpu_sized.slang)
+pgl_shader(pgl_smoke_test smoke_legacy.slang)
+target_compile_options(pgl_smoke_test PRIVATE -Wall -Wextra)
+target_link_libraries(pgl_smoke_test PRIVATE pgl GTest::gtest_main)
+set_target_properties(pgl_smoke_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The derivation without a GPU.
+add_executable(pgl_sync_test sync_test.cpp)
+target_include_directories(pgl_sync_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_compile_options(pgl_sync_test PRIVATE -Wall -Wextra)
+target_link_libraries(pgl_sync_test PRIVATE pgl GTest::gtest_main)
+add_test(NAME pgl_sync_test COMMAND pgl_sync_test)

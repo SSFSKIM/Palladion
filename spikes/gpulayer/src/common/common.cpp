@@ -1,0 +1,31 @@
+// The backend-independent parts of palladion/gpu/gpu.h.
+#include <cstdio>
+
+#include "base.h"
+
+namespace palladion::gpu {
+
+const char* backendName(Backend b) { return b == Backend::Metal ? "metal" : "vulkan"; }
+
+uint32_t bytesPerTexel(Format f) {
+    switch (f) {
+        case Format::R8Unorm: return 1;
+        case Format::RG8Unorm: case Format::R16Float: return 2;
+        case Format::RGBA8Unorm: case Format::BGRA8Unorm: case Format::RG16Float: case Format::R32Uint:
+        case Format::R32Float: case Format::Depth32Float: return 4;
+        case Format::RGBA16Float: case Format::RG32Float: return 8;
+        case Format::RGBA32Float: return 16;
+        case Format::Undefined: return 0;
+    }
+    return 0;
+}
+
+std::unique_ptr<Device> createDevice(Backend b, const DeviceOptions& o) {
+    return b == Backend::Metal ? detail::createMetalDevice(o) : detail::createVulkanDevice(o);
+}
+
+namespace legacy {
+Binder& binder(Device& d) { return static_cast<detail::DeviceBase&>(d).binder(); }
+}  // namespace legacy
+
+}  // namespace palladion::gpu

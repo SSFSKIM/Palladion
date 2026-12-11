@@ -36,3 +36,8 @@ set(PALLADION_DIRECTORIES
 foreach(dir IN LISTS PALLADION_DIRECTORIES)
   add_subdirectory(${dir})
 endforeach()
+
+# Spike B of the architecture revision (spike/gpu-layer only, never merged): the GPU layer prototype.
+if(EXISTS "${CMAKE_SOURCE_DIR}/spikes/gpulayer/CMakeLists.txt")
+  add_subdirectory(spikes/gpulayer)
+endif()
