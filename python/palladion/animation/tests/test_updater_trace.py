@@ -1,0 +1,206 @@
+"""The emitter's tracer (C3 AD13, V5): an updater run once, at the compile, on views of
+what it reaches, each write classed by its path from the first parameter, per written
+property of each node (binding: never per function, never by object identity)."""
+
+from __future__ import annotations
+
+from collections import deque
+
+import numpy as np
+import pytest
+
+from palladion import Dot, Square, ValueTracker, VGroup
+from palladion.animation import updaters
+from palladion.animation.updaters import UpdaterRefused, trace
+from palladion.theme import constants as C
+from palladion.timeline import Scene
+
+DT = 0.1
+
+
+def _scene(*handles):
+    s = Scene(fps=10)
+    s.add(*handles)
+    return s
+
+
+def _key(handle, prop):
+    return (id(handle.node), prop)
+
+
+def test_a_write_through_the_first_parameter_is_the_arguments():
+    d = Dot()
+    _scene(d)
+    t = trace(lambda m, dt: m.shift(C.RIGHT * 4 * dt), d, dt=DT, split=True)
+    w = t.writes[_key(d, "translation")]
+    assert w.path == "argument" and w.incremental and w.handle is d
+
+
+def test_the_same_object_through_a_closure_is_a_captured_name():
+    d = Dot()
+    _scene(d)
+    t = trace(lambda m, dt: d.shift(C.RIGHT * 4 * dt), d, dt=DT, split=True)
+    assert t.writes[_key(d, "translation")].path == "captured"
+
+
+def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object():
+    """Unsplit, a write through the captured name and one through the argument land on one
+    view (`m is d`), so their composition is Manim's and no path is told."""
+    d = Dot()
+    _scene(d)
+    seen = deque()  # a probe outside the trace's rebinding (a library's container)
+
+    def upd(m, dt):
+        seen.append(m is d)
+        d.shift(C.RIGHT * dt)
+        m.shift(C.UP * dt)
+
+    t = trace(upd, d, dt=DT)
+    w = t.writes[_key(d, "translation")]
+    assert w.path is None and not t.both and list(seen) == [True]
+    t = trace(upd, d, dt=DT, split=True)
+    assert list(seen) == [True, False] and t.both
+
+
+def test_members_and_a_verbs_returned_self_are_the_argument():
+    a, b = Dot(), Square()
+    g = VGroup(a, b)
+    _scene(g)
+    t = trace(lambda m: m[1].set_x(2.0).set_y(1.0), g, dt=DT, split=True)
+    w = t.writes[_key(b, "translation")]
+    assert w.path == "argument" and not w.incremental
+
+
+def test_a_property_written_both_ways_in_one_call_is_found():
+    d = Dot()
+    _scene(d)
+    t = trace(lambda m, dt: (m.shift(C.RIGHT * dt), d.shift(C.UP * dt)), d, dt=DT, split=True)
+    assert [(n is d.node, p) for n, p, _, _ in t.both] == [(True, "translation")]
+
+
+def test_another_objects_captured_write_and_its_kind():
+    d, lab, inc = Dot(), Dot(), Dot()
+    t_ = ValueTracker(0.0)
+    _scene(d, lab, inc, t_)
+
+    def upd(m, dt):
+        lab.set_x(t_.get_value())
+        inc.shift(C.RIGHT * 4 * dt)
+
+    t = trace(upd, d, dt=DT, split=True)
+    assert t.writes[_key(lab, "translation")].path == "captured"
+    assert not t.writes[_key(lab, "translation")].incremental
+    assert t.writes[_key(inc, "translation")].incremental
+
+
+def test_a_tracker_advanced_and_set():
+    t_ = ValueTracker(0.0)
+    _scene(t_)
+    assert trace(lambda m, dt: m.increment_value(dt), t_, dt=DT).writes[_key(t_, "value")].incremental
+    assert not trace(lambda m: m.set_value(3.0), t_, dt=DT).writes[_key(t_, "value")].incremental
+
+
+def test_the_step_goes_to_a_parameter_named_dt_alone():
+    """Manim's `Mobject.update`: `updater(self, dt)` only when a parameter is named `dt`;
+    a second parameter of another name keeps its default."""
+    d = Dot()
+    _scene(d)
+    got = deque()
+    trace(lambda m, k=7: got.append(k), d, dt=DT)
+    trace(lambda m, dt: got.append(dt), d, dt=DT)
+    assert list(got) == [7, DT]
+
+
+def test_a_bound_method_and_a_staticmethod_bind_their_first_parameter():
+    class Ball(Dot):
+        speed = 2.0
+
+        def tick(self, m, dt):
+            m.shift(C.RIGHT * self.speed * dt)
+
+        @staticmethod
+        def drift(self, dt):
+            self.shift(C.UP * dt)
+
+    b = Ball()
+    _scene(b)
+    w = trace(b.tick, b, dt=DT, split=True).writes[_key(b, "translation")]
+    assert w.path == "argument"
+    w = trace(Ball.drift, b, dt=DT, split=True).writes[_key(b, "translation")]
+    assert w.path == "argument"
+
+
+def test_the_step_is_the_edit_from_the_previous_frame():
+    from palladion.core.nodes import Components, StepState
+    from palladion.expr import const, param
+
+    d = Dot()
+    _scene(d)
+    w = trace(lambda m, dt: m.shift(C.RIGHT * 4 * dt), d, dt=DT).writes[_key(d, "translation")]
+    s = StepState(Components((const(1.0), const(2.0), const(0.0))), param(5), param(4), param(0))
+    out = w.step(s)
+    assert [float(x) for x in out] == [1.0 + 4 * DT, 2.0, 0.0]
+
+
+def test_python_state_between_frames_is_refused_naming_a_tracker():
+    d = Dot()
+    _scene(d)
+    st = {"x": 0.0}
+
+    def upd(m, dt):
+        st["x"] += 4 * dt
+        m.move_to(C.RIGHT * st["x"])
+
+    with pytest.raises(UpdaterRefused, match=r"Keep st on a ValueTracker"):
+        trace(upd, d, dt=DT)
+    assert st == {"x": 0.0}
+
+    count = 0
+
+    def tick(m):
+        nonlocal count
+        count += 1
+
+    with pytest.raises(UpdaterRefused, match="Keep count on a ValueTracker"):
+        trace(tick, d, dt=DT)
+
+
+def test_the_remedy_for_python_state_traces():
+    d = Dot()
+    x = ValueTracker(0.0)
+    _scene(d, x)
+
+    def upd(m, dt):
+        x.increment_value(4 * dt)
+        m.move_to(C.RIGHT * x.get_value())
+
+    t = trace(upd, d, dt=DT)
+    assert set(t.writes) == {_key(x, "value"), _key(d, "translation")}
+
+
+def test_reads_of_python_state_are_constants():
+    d = Dot()
+    _scene(d)
+    speed = np.array([1.0, 0.0, 0.0])
+    t = trace(lambda m, dt: m.shift(speed * dt), d, dt=DT)
+    assert _key(d, "translation") in t.writes
+
+
+def test_a_handle_the_trace_does_not_rebind_is_refused():
+    d, e = Dot(), Dot()
+    _scene(d, e)
+
+    class Box:  # a library's object: its attribute is not rebound
+        pass
+
+    Box.__module__ = "numpy"
+    box = Box()
+    box.target = e
+    updaters._author  # noqa: B018  (the rule the trace follows: only the author's functions are copied)
+
+    def far(m):
+        type(box).__dict__  # noqa: B018
+        box.target.node.translation = (1.0, 0.0, 0.0)
+
+    with pytest.raises(UpdaterRefused, match="through a name the emitter does not follow"):
+        trace(far, d, dt=DT)
