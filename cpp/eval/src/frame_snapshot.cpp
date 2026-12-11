@@ -51,8 +51,15 @@
 //   frame about its centre, grown by the stroke's reach), not where it crosses the frame's
 //   edge; and the switch is decided per draw and per step, so one frame may hold a node
 //   re-based at one step and plain at another.
-//   Every other draw, and every draw of an ordinary scene, is written as before: the switch
-//   is a pure function of the step's values.
+//   Every other draw is written as before, and so is every draw of a scene whose draws all
+//   stay at or below kRebaseM0 (no supported example passes it): the switch is a pure
+//   function of the step's values. A plot the curve clip cuts is the named exception: its
+//   cut reaches that clip's box, 2^7 frames each way (curve_clip.h; 1,024 frame units in y,
+//   kRebaseM0 exactly, and about 1,820 in x at 16:9). Its magnitude there is about that
+//   reach plus twice the view's offset along the axis (z |c|, c the view's centre in the
+//   plot's units), so one cut at the box's y edge stays plain while the view is centred on
+//   the plot's origin, at any zoom, and passes the switch once the view moves off it; one cut
+//   at the box's x edge passes it even then.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
