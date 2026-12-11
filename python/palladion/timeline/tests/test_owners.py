@@ -3036,9 +3036,10 @@ def _first_stop(states) -> tuple:
     raise AssertionError("the model did not stop")
 
 
-def test_an_alignment_another_step_of_its_play_meets_records_both_families(tmp_path):
+def test_an_alignment_another_step_of_its_play_meets_records_its_held_sides_family(tmp_path):
     """The model does not order the begins inside a play: an alignment met in its play by
-    another animation of either side's family records both families with no pairing, and a
+    another animation of either side's family (of a kind that can change a member list)
+    records the family of the object it holds, with no pairing, and a
     `TransformMatchingShapes` stops where its source's family holds a recorded object. The
     second read's shapes, each recorded under the pinned Manim (`guarded.json`): a
     `Transform` beside a reversed `Write` of its family (Manim aligns the reversed lists and

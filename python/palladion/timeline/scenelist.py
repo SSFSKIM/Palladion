@@ -1337,9 +1337,49 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         del plans[id(play)]  # only an open play keeps a plan
 
 
-# `_guard`'s exact record of an alignment alone in its play (`_aligned`); off, every alignment
-# records both families as possibly changed, as one beside another step of its families does
+# `_guard`'s exact record of an alignment alone in its play (`_aligned`), and the held side's
+# record of one met in it (`_HOLDS`); off, every alignment records both families as possibly
+# changed
 _EXACT_ALIGNMENT = True
+
+
+def _holds():
+    """The ported kinds that align (exact class) whose partner Manim aligns as a copy, each
+    with the pinned Manim 0.20.1 source that shows it (manim/animation/): a met alignment of
+    one records the family of the object it holds alone (records are per object, so a member
+    of both families is reached through the held side's); any other kind records both."""
+    return {
+        # `Transform.begin` aligns `self.mobject` with `self.target_copy`, a copy of the target,
+        # never the target (transform.py:199-211); `ReplacementTransform` keeps that begin
+        Transform, ReplacementTransform,
+        # `Transform`'s, with the target as its mobject and the source as its target
+        # (transform.py:309-310)
+        TransformFromCopy,
+        # its group holds the source and a copy of the target (transform.py:846); its begin
+        # aligns the source's members with that copy's (transform.py:925), and its clean-up's
+        # `restore` aligns the source with its state saved at construction (transform.py:842, 890)
+        FadeTransformPieces,
+        # the same group and clean-up; its begin is `Animation.begin` alone (transform.py:858)
+        FadeTransform,
+    }
+
+
+def _never_edits(b) -> bool:
+    """`b`, an animation of a play, is of a kind (exact class, the model's or its SDK item's)
+    whose own steps never change a member list, by the pinned Manim 0.20.1 source
+    (manim/animation/); every other kind that meets an alignment's families counts:
+    `Indicate` aligns its mobject with a scaled, coloured copy of itself
+    (indication.py:164-167); `FadeIn`'s target is its mobject (fading.py:139-140) and
+    `FadeOut`'s a faded copy of it (fading.py:187-188, 90), each aligned as a copy
+    (transform.py:199-211); `AnimationGroup`, `LaggedStart`, `Succession` and `ChangeSpeed`
+    set up, begin, finish and clean up by their members' (composition.py:86-116, 238-260,
+    297; speedmodifier.py:285-296), each member judged as itself."""
+    from palladion.animation.fading import FadeIn as _SdkFadeIn, FadeOut as _SdkFadeOut
+    from palladion.animation.indication import Indicate as _SdkIndicate
+
+    return type(b) in (Indicate, FadeIn, FadeOut, AnimationGroup, LaggedStart, Succession, ChangeSpeed) or \
+        type(getattr(b, "item", None)) in (_SdkIndicate, _SdkFadeIn, _SdkFadeOut) and \
+        type(b) in (Animation, Transform)
 
 
 def _guard(play: Play, scene: SceneList) -> None:
@@ -1350,8 +1390,9 @@ def _guard(play: Play, scene: SceneList) -> None:
     (`SceneList._padded_edit`); every other read of it is the model's, as the copies are
     faded and never named. The model does not order the begins inside a play: the exact
     record (`_aligned`) is kept for an alignment no other animation of its play meets (no
-    family of what it plays holds an object of either side's family), and for one that
-    is met both sides' families are recorded, with no pairing (`FadeTransform`'s clean-up
+    family of what it plays holds an object of either side's family; a kind that never
+    changes a member list does not count, `_never_edits`), and for one that is met the held
+    side's family is recorded, with no pairing (`_holds`; `FadeTransform`'s clean-up
     restores its source, which aligns it with its state at the play's start). A
     `TransformMatchingShapes` stops at its `_bind` where its source's family holds a
     recorded object, and its own `Transform` of the groups of its source's parts records
@@ -1374,10 +1415,11 @@ def _guard(play: Play, scene: SceneList) -> None:
             p = parent[id(p)]
             up.add(id(p))
         sides = scene.family(held) | scene.family(other)
-        met = any(id(b) not in up and any(sides & scene.family(h) for h in b._handles() if h is not None)
-                  for b in anims)
+        met = any(id(b) not in up and not _never_edits(b) and
+                  any(sides & scene.family(h) for h in b._handles() if h is not None) for b in anims)
         if met or not _EXACT_ALIGNMENT:
-            marks = [(x, {"fact": "unknown"}) for x in [*scene.get_family(held), *scene.get_family(other)]]
+            sides_ = [held] if _EXACT_ALIGNMENT and type(a) in _holds() else [held, other]
+            marks = [(x, {"fact": "unknown"}) for f in sides_ for x in scene.get_family(f)]
         else:
             marks = _aligned(scene, held, other, pieces) if type(a) is not FadeTransform else []
         for x, fact in marks:
