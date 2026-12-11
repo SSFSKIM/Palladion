@@ -2,12 +2,15 @@
 // row and per pixel row instead of per pixel; every float operation is the model's, in its order.
 #include "tier0n/cpux.h"
 
+#include "lanes.h"
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
+#include <atomic>
 
 #include "../../cpu/src/flat.h"
 #include "palladion/curve/flatten.h"
@@ -24,6 +27,20 @@ namespace judge = tier0n::judge;
 
 constexpr int kTile = 16, kGrid = 256, kTileGrid = kTile * kGrid, kFragments = 6, kMaxShortcut = 8;
 
+// optional cycle counters per phase (CPUX_PROF): summed over threads, in millions
+#if defined(CPUX_PROF) && defined(__x86_64__)
+#include <x86intrin.h>
+inline uint64_t tick() { return __rdtsc(); }
+#else
+inline uint64_t tick() { return 0; }
+#endif
+enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPSlots };
+const char* kPNames[kPSlots] = {"gather", "row_edges", "centre", "records", "complex"};
+thread_local uint64_t tl_prof[kPSlots];
+thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
+std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
+#define PT(slot, t) tl_prof[slot] += tick() - (t)
+
 double now_ms() {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -33,6 +50,15 @@ inline int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
   return (a % b != 0 && a < 0) ? q - 1 : q;
 }
 inline int64_t cdiv(int64_t a, int64_t b) { return -fdiv(-a, b); }  // ceil(a / b), b > 0
+// floor(a / b) for b > 0 and |a|, b < 2^52: the double quotient is within half an ulp of the true one, so its floor is
+// off by at most one, which one exact product corrects
+inline int64_t fdivq(int64_t a, int64_t b) {
+  int64_t q = int64_t(std::floor(double(a) / double(b)));
+  const int64_t r = a - q * b;
+  if (r < 0) --q;
+  else if (r >= b) ++q;
+  return q;
+}
 
 // ------------------------------------------------------------------ the edge rule (G2's model, FXP's)
 struct Seg {
@@ -268,11 +294,12 @@ struct Executor::Impl {
   std::vector<Entry> entries;
   std::vector<TileCoverage> tiles;
   std::vector<std::pair<uint64_t, int>> order;
-  std::map<std::string, double> stage;
+  std::map<std::string, double> stage, stage_extra;
   Counts counts;
   int32_t sxq[64], syq[64];
   int pos[4];
   int8_t lane_ge[258];  // the first lane whose sample row offset is >= v, for v in [0, 256]
+  const Lanes* lk = nullptr;
 
   explicit Impl(int threads) : pool(threads) {
     fbuf.resize(size_t(pool.size()));
@@ -283,6 +310,7 @@ struct Executor::Impl {
       syq[k] = int32_t(std::floor(double(pat.y[size_t(k)]) * kGrid));
     }
     for (int j = 0; j < 4; ++j) pos[j] = pat.bits[size_t(j)];
+    lk = &lanes(sxq, syq);
     for (int v = 0; v <= 257; ++v) {
       int k = 0;
       while (k < 64 && syq[k] < v) ++k;
@@ -391,6 +419,19 @@ struct Executor::Impl {
 
   // ---- the coverage of one tile
   void coverage(int ti, int TX, int W, int H, Scratch& s, TileCoverage& out) {
+#ifdef CPUX_PROF
+    const uint64_t tt0 = tick();
+    for (auto& x : tl_prof) x = 0;
+    for (auto& x : tl_cnt) x = 0;
+#endif
+    coverage_(ti, TX, W, H, s, out);
+#ifdef CPUX_PROF
+    tl_prof[kPGather] = tick() - tt0;
+    for (int k = 0; k < kPSlots; ++k) g_prof[k] += tl_prof[k];
+    for (int k = 0; k < 8; ++k) g_cnt[k] += tl_cnt[k];
+#endif
+  }
+  void coverage_(int ti, int TX, int W, int H, Scratch& s, TileCoverage& out) {
     const int tx = ti % TX, ty = ti / TX;
     const int64_t L = int64_t(tx) * kTileGrid, top = int64_t(ty) * kTileGrid;
     const Entry* all = entries.data() + tile_first[size_t(ti)];
@@ -407,6 +448,7 @@ struct Executor::Impl {
     // the in-frame pixels of the tile, per row
     const int wcols = std::min(kTile, W - tx * kTile), hrows = std::min(kTile, H - ty * kTile);
     const uint16_t colmask = uint16_t((1u << wcols) - 1);
+    tl_cnt[0] += n - cut;
     // gather the edged entries: their edges, K, corr vertices, row edges, touch bitmaps
     s.edges.clear();
     s.cv.clear();
@@ -435,6 +477,7 @@ struct Executor::Impl {
       ee.K = K;
       ee.e1 = uint32_t(s.edges.size());
       ee.v1 = uint32_t(s.cv.size());
+      uint64_t tr = tick();
       // row edges, then bucketed by row (stable)
       s.re2.clear();
       int rowcnt[16] = {};
@@ -451,8 +494,8 @@ struct Executor::Impl {
           const int64_t lo = xr.lo - L * xr.den, hi = xr.hi - L * xr.den;
           RE re;
           re.e = ei;
-          re.clo = int16_t(std::clamp<int64_t>(cdiv(lo, D) - 1, -1, 16));
-          re.chi = int16_t(std::clamp<int64_t>(fdiv(hi, D), -1, 16));
+          re.clo = int16_t(std::clamp<int64_t>(-fdivq(-lo, D) - 1, -1, 16));
+          re.chi = int16_t(std::clamp<int64_t>(fdivq(hi, D), -1, 16));
           re.row = int8_t(r);
           re.ka = 0, re.kb = -1, re.cc = 17;
           if (e.dir != 0) {
@@ -462,7 +505,7 @@ struct Executor::Impl {
             const int64_t Y = Yp0 + 128;
             if (in_rows(e, Y)) {
               const int64_t P = (Y - e.yt) * e.dx - (L + 128 - e.xt) * e.dy;
-              re.cc = int8_t(std::clamp<int64_t>(fdiv(P, int64_t(kGrid) * e.dy) + 1, 0, 16));
+              re.cc = int8_t(std::clamp<int64_t>(fdivq(P, int64_t(kGrid) * e.dy) + 1, 0, 16));
             }
           }
           s.re2.push_back(re);
@@ -486,6 +529,8 @@ struct Executor::Impl {
         }
         ee.touch[r] = uint16_t(r < hrows ? (t & colmask) : 0);
       }
+      PT(kPRowEdges, tr);
+      tl_cnt[2] += s.re2.size();
       s.ee.push_back(ee);
     }
     // complex pixels: two or more edged entries touch them
@@ -510,6 +555,7 @@ struct Executor::Impl {
         const int64_t Yp0 = top + int64_t(r) * kGrid, Yp1 = Yp0 + kGrid;
         const RE* rb = s.re.data() + ee.rowoff[r];
         const RE* rendp = s.re.data() + ee.rowoff[r + 1];
+        const uint64_t tc0 = tick();
         // centre windings
         const uint16_t untouched = uint16_t(~ee.touch[r] & colmask);
         if (untouched) {
@@ -517,159 +563,259 @@ struct Executor::Impl {
           const int64_t Yc = Yp0 + 128;
           for (uint32_t v = ee.v0; v < ee.v1; ++v)
             if (s.cv[v].y <= Yc) base += s.cv[v].sign;
+          bool any = false;
           int32_t delta[18] = {};
           for (const RE* p = rb; p < rendp; ++p)
-            if (p->cc <= 16) delta[p->cc] += s.edges[p->e].dir;
-          int64_t wv = base;
-          uint16_t covered = 0;
-          for (int c = 0; c < kTile; ++c) {
-            wv += delta[c];
-            if (cover(wv, w.rule)) covered |= uint16_t(1u << c);
-          }
-          oe.covered[r] = uint16_t(covered & untouched);
-        }
-        uint16_t t = ee.touch[r];
-        while (t) {
-          const int c = std::countr_zero(t);
-          t &= uint16_t(t - 1);
-          const bool cx = (out.complex[r] >> c) & 1;
-          const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
-          // the lanes' windings (64 sample rows), when needed: K, the corr vertices, every row edge's side
-          auto lanes = [&](int32_t* wl) {
-            for (int k = 0; k < 64; ++k) {
-              int64_t v = ee.K;
-              const int64_t Y = Yp0 + syq[k];
-              for (uint32_t q = ee.v0; q < ee.v1; ++q)
-                if (s.cv[q].y <= Y) v += s.cv[q].sign;
-              wl[k] = int32_t(v);
-            }
-            for (const RE* p = rb; p < rendp; ++p) {
-              const Edge& e = s.edges[p->e];
-              if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
-              if (c > p->chi) {
-                for (int k = p->ka; k <= p->kb; ++k) wl[k] += e.dir;
-              } else {
-                for (int k = p->ka; k <= p->kb; ++k)
-                  if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
-              }
-            }
-          };
-          int32_t wl[64];
-          if (cx) {
-            lanes(wl);
-            uint64_t M = 0;
-            for (int k = 0; k < 64; ++k)
-              if (cover(wl[k], w.rule)) M |= 1ull << k;
-            out.records.push_back(uint32_t(M));
-            out.records.push_back(uint32_t(M >> 32));
-            continue;
-          }
-          // simple: analytic when the draw's edges in the pixel are one open chain (the model's test)
-          const Edge* in[kMaxShortcut];
-          int nin = 0;
-          bool analytic = true;
-          for (const RE* p = rb; p < rendp; ++p)
-            if (c >= p->clo && c <= p->chi) {
-              if (nin == kMaxShortcut) {
-                analytic = false;
-                break;
-              }
-              in[nin++] = &s.edges[p->e];
-            }
-          if (analytic && nin >= 2) {
-            const int nn = nin;
-            int next[kMaxShortcut], prevc[kMaxShortcut] = {};
-            for (int a = 0; a < nn && analytic; ++a) {
-              next[a] = -1;
-              for (int b = 0; b < nn; ++b)
-                if (b != a && in[b]->sx == in[a]->ex && in[b]->sy == in[a]->ey) {
-                  if (next[a] >= 0) analytic = false;
-                  next[a] = b;
-                }
-              if (next[a] >= 0) ++prevc[next[a]];
-            }
-            int heads = 0, head = 0;
-            for (int a = 0; a < nn && analytic; ++a) {
-              if (prevc[a] > 1) analytic = false;
-              if (prevc[a] == 0) ++heads, head = a;
-            }
-            if (analytic && heads > 1) analytic = false;
-            int order[kMaxShortcut], len = 0;
-            if (analytic) {
-              int a = heads == 1 ? head : 0;
-              for (int k = 0; k < nn && a >= 0; ++k) {
-                order[len++] = a;
-                a = next[a];
-                if (a == order[0]) break;
-              }
-              if (len != nn) analytic = false;
-            }
-            const bool closed = analytic && heads == 0;
-            for (int k = 0; analytic && k + (closed ? 0 : 1) < nn; ++k) {
-              const Edge& a = *in[size_t(order[k])];
-              const Edge& b = *in[size_t(order[(k + 1) % nn])];
-              if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) analytic = false;
-              int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
-              if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
-            }
-            if (analytic && closed) analytic = false;
-            bool xp = true, xn = true, yp = true, yn = true;
-            for (int k = 0; analytic && k < nn; ++k) {
-              const Edge& a = *in[size_t(k)];
-              xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
-            }
-            if (analytic && !(xp || xn || yp || yn)) analytic = false;
-          }
-          uint32_t cov, bits = 0;
-          if (analytic) {
-            int64_t A = ee.K * 65536;
-            for (uint32_t q = ee.v0; q < ee.v1; ++q) A += s.cv[q].sign * std::clamp<int64_t>(Yp1 - s.cv[q].y, 0, kGrid) * kGrid;
-            for (const RE* p = rb; p < rendp; ++p) {
-              const Edge& e = s.edges[p->e];
-              if (e.dir == 0) continue;
-              int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
-              if (ya >= yb) continue;
-              int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
-              int64_t lo = std::min(na, nb), hi = std::max(na, nb);
-              int64_t part;
-              if (hi <= Xp0 * e.dy) {
-                part = (yb - ya) * kGrid;
-              } else if (lo >= Xp1 * e.dy) {
-                part = 0;
-              } else {
-                const float sl = float(e.dx) / float(e.dy);
-                float xa, xb;
-                if (ya - e.yt <= e.yt + e.dy - yb) {
-                  const float x0 = float(e.xt - Xp0);
-                  xa = x0 + float(ya - e.yt) * sl;
-                  xb = x0 + float(yb - e.yt) * sl;
-                } else {
-                  const float x1 = float(e.xt + e.dx - Xp0);
-                  xa = x1 - float(e.yt + e.dy - ya) * sl;
-                  xb = x1 - float(e.yt + e.dy - yb) * sl;
-                }
-                const float h = float(yb - ya) * 0x1p-8f;
-                const float v = h * area_right(xa * 0x1p-8f, xb * 0x1p-8f, 0.f);
-                part = int64_t(std::floor(v * 65536.f + 0.5f));
-              }
-              A += e.dir * part;
-            }
-            cov = cov_of(A, w.rule);
-            lanes(wl);
-            for (int j = 0; j < 4; ++j)
-              if (cover(wl[pos[j]], w.rule)) bits |= 1u << j;
+            if (p->cc <= 16) delta[p->cc] += s.edges[p->e].dir, any = true;
+          if (!any) {  // no edge crosses the row's centre line: one winding along it
+            oe.covered[r] = cover(base, w.rule) ? untouched : 0;
           } else {
-            lanes(wl);
-            uint64_t M = 0;
-            for (int k = 0; k < 64; ++k)
-              if (cover(wl[k], w.rule)) M |= 1ull << k;
-            cov = uint32_t(std::popcount(M)) * 1024u;
-            for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+            int64_t wv = base;
+            uint16_t covered = 0;
+            for (int c = 0; c < kTile; ++c) {
+              wv += delta[c];
+              covered |= uint16_t(uint32_t(cover(wv, w.rule)) << c);
+            }
+            oe.covered[r] = uint16_t(covered & untouched);
           }
-          out.records.push_back(cov | (bits << 17));
         }
+        PT(kPCentre, tc0);
+        const uint64_t tr0 = tick();
+        if (ee.touch[r]) row_records(ee, w, r, L, Yp0, Yp1, rb, rendp, out.complex[r], s, out.records);
+        PT(kPRecords, tr0);
+        tl_cnt[3] += std::popcount(ee.touch[r]);
       }
     }
+  }
+
+  // The chain test (the model's): the draw's edges meeting the pixel form one open chain, linked end to start, joints
+  // in the closed pixel, no fold back, monotone in x or in y; at most kMaxShortcut of them.
+  static bool chain(const Edge* const* in, int nn, int64_t Xp0, int64_t Xp1, int64_t Yp0, int64_t Yp1) {
+    if (nn < 2) return true;
+    bool analytic = true;
+    int next[kMaxShortcut], prevc[kMaxShortcut] = {};
+    for (int a = 0; a < nn && analytic; ++a) {
+      next[a] = -1;
+      for (int b = 0; b < nn; ++b)
+        if (b != a && in[b]->sx == in[a]->ex && in[b]->sy == in[a]->ey) {
+          if (next[a] >= 0) analytic = false;
+          next[a] = b;
+        }
+      if (next[a] >= 0) ++prevc[next[a]];
+    }
+    int heads = 0, head = 0;
+    for (int a = 0; a < nn && analytic; ++a) {
+      if (prevc[a] > 1) analytic = false;
+      if (prevc[a] == 0) ++heads, head = a;
+    }
+    if (analytic && heads > 1) analytic = false;
+    int order[kMaxShortcut], len = 0;
+    if (analytic) {
+      int a = heads == 1 ? head : 0;
+      for (int k = 0; k < nn && a >= 0; ++k) {
+        order[len++] = a;
+        a = next[a];
+        if (a == order[0]) break;
+      }
+      if (len != nn) analytic = false;
+    }
+    const bool closed = analytic && heads == 0;
+    for (int k = 0; analytic && k + (closed ? 0 : 1) < nn; ++k) {
+      const Edge& a = *in[size_t(order[k])];
+      const Edge& b = *in[size_t(order[(k + 1) % nn])];
+      if (a.ex < Xp0 || a.ex > Xp1 || a.ey < Yp0 || a.ey > Yp1) analytic = false;
+      int64_t ux = a.ex - a.sx, uy = a.ey - a.sy, vx = b.ex - b.sx, vy = b.ey - b.sy;
+      if (ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0) analytic = false;
+    }
+    if (analytic && closed) analytic = false;
+    bool xp = true, xn = true, yp = true, yn = true;
+    for (int k = 0; analytic && k < nn; ++k) {
+      const Edge& a = *in[size_t(k)];
+      xp = xp && a.ex >= a.sx, xn = xn && a.ex <= a.sx, yp = yp && a.ey >= a.sy, yn = yn && a.ey <= a.sy;
+    }
+    if (analytic && !(xp || xn || yp || yn)) analytic = false;
+    return analytic;
+  }
+
+  // The records of one edged entry's touched pixels in one pixel row, in column order. The winding at a sample is K,
+  // the corr vertices at or above its row, the edges wholly left of its pixel over its row (column > chi), and the
+  // side tests of the edges meeting its pixel. The side test f = (X - xt) dy - (Y - yt) dx splits as F (per edge and
+  // pixel, int64) + G_k (per sample: sx_k dy - sy_k dx, |G_k| < 2^30 when |dx|, |dy| < 2^21), so a sample's test is
+  // an int32 comparison unless |F| decides it alone.
+  void row_records(const EE& ee, const DrawW& w, int r, int64_t L, int64_t Yp0, int64_t Yp1, const RE* rb,
+                   const RE* rend, uint16_t cxrow, const Scratch& s, std::vector<uint32_t>& rec) const {
+    const uint16_t T = ee.touch[r];
+    const int nre = int(rend - rb);
+    // lane bases: K and the corr vertices (all 64 lanes when the row has a mask pixel; else the four 3D lanes)
+    int32_t base4[4];
+    for (int j = 0; j < 4; ++j) {
+      int64_t v = ee.K;
+      const int64_t Y = Yp0 + syq[pos[j]];
+      for (uint32_t q = ee.v0; q < ee.v1; ++q)
+        if (s.cv[q].y <= Y) v += s.cv[q].sign;
+      base4[j] = int32_t(v);
+    }
+    alignas(64) int32_t acc[64];
+    bool have_acc = false;
+    auto make_acc = [&] {
+      int32_t d[65] = {};
+      d[0] = int32_t(ee.K);
+      for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, 257)]] += s.cv[v].sign;
+      int32_t a = 0;
+      for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
+      have_acc = true;
+    };
+    // a long row: the edges wholly left swept as events (column chi + 1), so each pixel tests only those meeting it
+    const bool sweep = nre > 24;
+    int done_col = 0;  // events applied to acc for columns < done_col
+    thread_local std::vector<const RE*> ev;
+    uint32_t start[18] = {};
+    if (sweep) {
+      for (const RE* p = rb; p < rend; ++p)
+        if (s.edges[p->e].dir != 0 && p->ka <= p->kb) ++start[std::clamp<int>(p->chi + 1, 0, 16) + 1];
+      for (int b = 0; b < 17; ++b) start[b + 1] += start[b];
+      ev.resize(start[17]);
+      uint32_t at[17];
+      for (int b = 0; b < 17; ++b) at[b] = start[b];
+      for (const RE* p = rb; p < rend; ++p)
+        if (s.edges[p->e].dir != 0 && p->ka <= p->kb) ev[at[std::clamp<int>(p->chi + 1, 0, 16)]++] = p;
+    }
+    const RE* touching[64];
+    uint16_t t = T;
+    while (t) {
+      const int c = std::countr_zero(t);
+      t &= uint16_t(t - 1);
+      const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
+      int nt = 0;
+      bool over64 = false;
+      for (const RE* p = rb; p < rend; ++p)
+        if (c >= p->clo && c <= p->chi) {
+          if (nt == 64) {
+            over64 = true;
+            break;
+          }
+          touching[nt++] = p;
+        }
+      const bool cx = (cxrow >> c) & 1;
+      bool an = false;
+      if (!cx && !over64 && nt <= kMaxShortcut) {
+        const Edge* in[kMaxShortcut];
+        for (int k = 0; k < nt; ++k) in[k] = &s.edges[touching[k]->e];
+        an = chain(in, nt, Xp0, Xp1, Yp0, Yp1);
+      }
+      if (an) {
+        rec.push_back(analytic(ee, w, c, Xp0, Yp0, Yp1, rb, rend, s, base4));
+        continue;
+      }
+      // a mask: the 64 lanes
+      if (!have_acc) make_acc();
+      LaneEdge le[96];
+      int nle = 0;
+      alignas(64) int32_t wl[64];
+      const int32_t* basep = acc;
+      bool copied = false;
+      auto slow = [&](const Edge& e, int ka, int kb) {  // the int64 test, lane by lane
+        if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
+        for (int k = ka; k <= kb; ++k)
+          if (right_of(e, Xp0 + sxq[k], Yp0 + syq[k])) wl[k] += e.dir;
+      };
+      auto test = [&](const RE& p) {
+        const Edge& e = s.edges[p.e];
+        if (e.dir == 0 || p.ka > p.kb) return;
+        const int64_t F = (Xp0 - e.xt) * e.dy - (Yp0 - e.yt) * e.dx;
+        const bool small = e.dy < (1 << 21) && e.dx < (1 << 21) && e.dx > -(1 << 21);
+        if (small && F <= -(int64_t(1) << 30)) return;  // every sample left of it
+        if (!small || nle == 96) return slow(e, p.ka, p.kb);
+        const bool all = F >= (int64_t(1) << 30);
+        le[nle++] = {int32_t(all ? 0 : -F), int32_t(e.dy), int32_t(e.dx), int32_t(e.dir), p.ka, p.kb, all ? 1 : 0};
+      };
+      if (sweep) {
+        for (; done_col <= c; ++done_col)
+          for (uint32_t k = start[done_col]; k < start[done_col + 1]; ++k)
+            lk->add_range(acc, ev[k]->ka, ev[k]->kb, int32_t(s.edges[ev[k]->e].dir));
+        if (over64) {
+          for (const RE* p = rb; p < rend; ++p)
+            if (c >= p->clo && c <= p->chi) test(*p);
+        } else {
+          for (int k = 0; k < nt; ++k) test(*touching[k]);
+        }
+      } else {
+        for (const RE* p = rb; p < rend; ++p) {
+          const Edge& e = s.edges[p->e];
+          if (e.dir == 0 || p->ka > p->kb || c < p->clo) continue;
+          if (c > p->chi) {
+            if (nle == 96) {
+              if (!copied) std::memcpy(wl, basep, sizeof wl), basep = wl, copied = true;
+              for (int k = p->ka; k <= p->kb; ++k) wl[k] += e.dir;
+            } else {
+              le[nle++] = {0, 0, 0, int32_t(e.dir), p->ka, p->kb, 1};
+            }
+          } else {
+            test(*p);
+          }
+        }
+      }
+      const uint64_t M = lk->mask(basep, le, nle, w.rule);
+      if (cx) {
+        rec.push_back(uint32_t(M));
+        rec.push_back(uint32_t(M >> 32));
+      } else {
+        unsigned bits = 0;
+        for (int j = 0; j < 4; ++j) bits |= unsigned((M >> pos[j]) & 1) << j;
+        rec.push_back((uint32_t(std::popcount(M)) * 1024u) | (bits << 17));
+      }
+    }
+  }
+
+  // An analytic pixel's record: the winding integral at 2^-16 (the model's sum, edge by edge) and its b_s bits (the
+  // four 3D lanes: their bases, the edges wholly left of the pixel, the side tests of the edges meeting it).
+  uint32_t analytic(const EE& ee, const DrawW& w, int c, int64_t Xp0, int64_t Yp0, int64_t Yp1, const RE* rb,
+                    const RE* rend, const Scratch& s, const int32_t* base4) const {
+    const int64_t Xp1 = Xp0 + kGrid;
+    int64_t A = ee.K * 65536;
+    for (uint32_t q = ee.v0; q < ee.v1; ++q) A += s.cv[q].sign * std::clamp<int64_t>(Yp1 - s.cv[q].y, 0, kGrid) * kGrid;
+    int32_t wj[4] = {base4[0], base4[1], base4[2], base4[3]};
+    for (const RE* p = rb; p < rend; ++p) {
+      const Edge& e = s.edges[p->e];
+      if (e.dir == 0) continue;
+      if (c > p->chi) {
+        for (int j = 0; j < 4; ++j)
+          if (pos[j] >= p->ka && pos[j] <= p->kb) wj[j] += e.dir;
+      } else if (c >= p->clo) {
+        for (int j = 0; j < 4; ++j)
+          if (pos[j] >= p->ka && pos[j] <= p->kb && right_of(e, Xp0 + sxq[pos[j]], Yp0 + syq[pos[j]])) wj[j] += e.dir;
+      }
+      int64_t ya = std::max(e.yt, Yp0), yb = std::min(e.yt + e.dy, Yp1);
+      if (ya >= yb) continue;
+      int64_t na = e.xt * e.dy + (ya - e.yt) * e.dx, nb = e.xt * e.dy + (yb - e.yt) * e.dx;
+      int64_t lo = std::min(na, nb), hi = std::max(na, nb);
+      int64_t part;
+      if (hi <= Xp0 * e.dy) {
+        part = (yb - ya) * kGrid;
+      } else if (lo >= Xp1 * e.dy) {
+        part = 0;
+      } else {
+        const float sl = float(e.dx) / float(e.dy);
+        float xa, xb;
+        if (ya - e.yt <= e.yt + e.dy - yb) {
+          const float x0 = float(e.xt - Xp0);
+          xa = x0 + float(ya - e.yt) * sl;
+          xb = x0 + float(yb - e.yt) * sl;
+        } else {
+          const float x1 = float(e.xt + e.dx - Xp0);
+          xa = x1 - float(e.yt + e.dy - ya) * sl;
+          xb = x1 - float(e.yt + e.dy - yb) * sl;
+        }
+        const float h = float(yb - ya) * 0x1p-8f;
+        const float v = h * area_right(xa * 0x1p-8f, xb * 0x1p-8f, 0.f);
+        part = int64_t(std::floor(v * 65536.f + 0.5f));
+      }
+      A += e.dir * part;
+    }
+    unsigned bits = 0;
+    for (int j = 0; j < 4; ++j)
+      if (cover(wj[j], w.rule)) bits |= 1u << j;
+    return cov_of(A, w.rule) | (bits << 17);
   }
 
   // ---- composite one tile from its coverage (G2's model's arithmetic)
@@ -810,6 +956,11 @@ struct Executor::Impl {
       coverage(ti, TX, W, H, scratch[size_t(tid)], tiles[size_t(ti)]);
     });
     const double t3 = now_ms();
+#ifdef CPUX_PROF
+    for (int k = 0; k < kPSlots; ++k) stage_extra[std::string("Mcyc_") + kPNames[k]] = double(g_prof[k].exchange(0)) * 1e-6;
+    const char* cn[4] = {"n_entries", "n_unused", "n_row_edges", "n_touched"};
+    for (int k = 0; k < 4; ++k) stage_extra[cn[k]] = double(g_cnt[k].exchange(0));
+#endif
     if (out) {
       out->width = W, out->height = H;
       out->rgba8.resize(size_t(W) * size_t(H) * 4);
@@ -821,6 +972,7 @@ struct Executor::Impl {
     }
     const double t4 = now_ms();
     stage = {{"geometry", t1 - t0}, {"lists", t2 - t1}, {"coverage", t3 - t2}, {"composite", t4 - t3}, {"total_cov", t3 - t0}};
+    for (auto& [k, v] : stage_extra) stage[k] = v;
   }
 };
 
