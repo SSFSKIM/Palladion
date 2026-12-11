@@ -583,7 +583,7 @@ def _membership(real, name: str, via: str = ".animate") -> Exception:
         how = "introduce the new member with `Add(x)` (at once) or `FadeIn(x)`, after adding it to the collection " \
               "before the timeline"
     elif name == "remove":
-        how = "take it off screen with `Remove(x)` or `FadeOut(x)`"
+        how = "take it off screen with `FadeOut(x, run_time=0)` (at once) or `FadeOut(x)`"
     else:
         how = "set the order before the timeline names the collection"
     return TypeError(f"`{via}.{name}(...)` on {real!r} changes its members, which is not a value that moves: {how}"
