@@ -1029,55 +1029,6 @@ TEST(StepBake, ProgressIsOneAtTheLastSampleOnly) {
   }
 }
 
-// Manim 0.20.1's run of one dt updater across play 0.5 s, wait 0.5 s, play 0.5 s at 30 fps
-// (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/clock.py, its output clock.out): the
-// accumulated dt at each frame written, as printed there (rounded to 12 decimals). A child's
-// first frame steps by 0, every later frame by 1/30, so frame k of child i holds (k - i)/30.
-TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
-  static constexpr double manim[45] = {
-      0.0,      0.033333333333, 0.066666666667, 0.1, 0.133333333333, 0.166666666667, 0.2, 0.233333333333,
-      0.266666666667, 0.3, 0.333333333333, 0.366666666667, 0.4, 0.433333333333, 0.466666666667,
-      0.466666666667, 0.5, 0.533333333333, 0.566666666667, 0.6, 0.633333333333, 0.666666666667, 0.7,
-      0.733333333333, 0.766666666667, 0.8, 0.833333333333, 0.866666666667, 0.9, 0.933333333333,
-      0.933333333333, 0.966666666667, 1.0, 1.033333333333, 1.066666666667, 1.1, 1.133333333333,
-      1.166666666667, 1.2, 1.233333333333, 1.266666666667, 1.3, 1.333333333333, 1.366666666667, 1.4};
-  // The engine adds the frame period, the double nearest 1/30; Manim adds t - last_t over
-  // np.arange's times (Scene.update_to_time), which differ from it in the last bits. A rerun of
-  // the same scene printing every double found the two sums bit-identical at 23 of the 45 frames
-  // and at most 1.2e-15 apart elsewhere, so the printed rounding (5e-13) bounds the comparison.
-  constexpr double tolerance = 6e-13;
-  Steps f(30);
-  const auto x = f.tracker();
-  const std::uint32_t children[3] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "wait 0.5 s"),
-                                     f.s.frames(15, "play 0.5 s")};
-  f.s.t().root = f.s.seq({children[0], children[1], children[2]});
-  const E dt = select(eq(f.p(0), f.c(1)), f.c(0), f.p(4));
-  std::uint32_t clips[3];
-  for (int i = 0; i < 3; ++i) clips[i] = f.value_step(x, children[i], f.p(1) + dt, 0);
-  auto b = must_build(f);
-  ASSERT_TRUE(b);
-  auto e = evaluator(*b);
-  ASSERT_TRUE(e);
-  const std::uint32_t t = f.track(x, P::Value);
-  const double period = FrameGrid::seconds(e->grid().frame_start(1));
-  double sum = 0, worst = 0;  // the engine's arithmetic: k - i additions of the period
-  for (std::int64_t k = 0; k < 45; ++k) {
-    const std::int64_t i = k / 15, j = k - 15 * i;  // child i, its sample j
-    SCOPED_TRACE("frame " + std::to_string(k) + ", child " + std::to_string(i));
-    if (j > 0) sum += period;
-    const std::vector<double> v = samples_of(*b, t, clips[i]);
-    ASSERT_EQ(v.size(), 16u * 2);
-    const double baked = v[std::size_t(j) * 2];
-    EXPECT_TRUE(same_bits(baked, sum)) << baked << " vs " << sum;
-    const double shown = e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0];
-    EXPECT_TRUE(same_bits(shown, baked)) << "evaluated " << shown << ", baked " << baked;
-    EXPECT_NEAR(baked, manim[k], tolerance);
-    EXPECT_NEAR(baked, double(k - i) / 30, tolerance);
-    worst = std::max(worst, std::abs(baked - manim[k]));
-  }
-  std::printf("manim frame clock: max |engine - printed Manim| over 45 frames %.3g\n", worst);
-}
-
 /// SHA-256 of 64-bit words, each little-endian, in order.
 std::string sha256_hex(const std::vector<std::uint64_t>& words) {
   std::vector<std::uint8_t> bytes;
@@ -1106,6 +1057,68 @@ std::string hexd(double x) {
   return buf;
 }
 
+// Manim 0.20.1's run of one dt updater across play 0.5 s, wait 0.5 s, play 0.5 s at 30 fps, as
+// Scene(frame_clock="manim") translates it: one step clip per root child, dt = where(progress == 1,
+// 0, j T - (j - 1) T), j = floor(elapsed / T + 0.5), T the frame period (the long run below says why
+// that form). The reference is Manim's own doubles: clock_hex.py
+// (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/, run in the pinned 0.20.1 venv)
+// reran clock.py's scene and wrote each frame's dt and accumulated dt as hex (clock_hex.out). A
+// child's first frame steps by 0, so frame k of child i holds about (k - i)/30; the engine's
+// values must equal Manim's bit for bit at every frame, and evaluation must show the bake.
+TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
+  // Manim's accumulated dt at each of the 45 frames, and its dt at a child's frames 0..14 (the
+  // same in each of the three 15-frame children).
+  static constexpr double manim[45] = {
+      0x0.0p+0,              0x1.1111111111111p-5,  0x1.1111111111111p-4,  0x1.999999999999ap-4,
+      0x1.1111111111111p-3,  0x1.5555555555555p-3,  0x1.999999999999ap-3,  0x1.ddddddddddddep-3,
+      0x1.1111111111111p-2,  0x1.3333333333333p-2,  0x1.5555555555555p-2,  0x1.7777777777777p-2,
+      0x1.999999999999ap-2,  0x1.bbbbbbbbbbbbcp-2,  0x1.ddddddddddddep-2,  0x1.ddddddddddddep-2,
+      0x1.0000000000000p-1,  0x1.1111111111111p-1,  0x1.2222222222222p-1,  0x1.3333333333333p-1,
+      0x1.4444444444444p-1,  0x1.5555555555555p-1,  0x1.6666666666666p-1,  0x1.7777777777777p-1,
+      0x1.8888888888888p-1,  0x1.9999999999999p-1,  0x1.aaaaaaaaaaaaap-1,  0x1.bbbbbbbbbbbbcp-1,
+      0x1.ccccccccccccdp-1,  0x1.ddddddddddddep-1,  0x1.ddddddddddddep-1,  0x1.eeeeeeeeeeeefp-1,
+      0x1.0000000000000p+0,  0x1.0888888888889p+0,  0x1.1111111111112p+0,  0x1.199999999999ap+0,
+      0x1.2222222222223p+0,  0x1.2aaaaaaaaaaacp+0,  0x1.3333333333334p+0,  0x1.3bbbbbbbbbbbcp+0,
+      0x1.4444444444444p+0,  0x1.4ccccccccccccp+0,  0x1.5555555555555p+0,  0x1.5dddddddddddep+0,
+      0x1.6666666666666p+0};
+  static constexpr double manim_dt[15] = {
+      0x0.0p+0,             0x1.1111111111111p-5, 0x1.1111111111111p-5, 0x1.1111111111112p-5,
+      0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111114p-5, 0x1.1111111111110p-5,
+      0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5,
+      0x1.1111111111118p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5};
+  Steps f(30);
+  const auto x = f.tracker();
+  const std::uint32_t children[3] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "wait 0.5 s"),
+                                     f.s.frames(15, "play 0.5 s")};
+  f.s.t().root = f.s.seq({children[0], children[1], children[2]});
+  const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+  const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+  std::uint32_t clips[3];
+  for (int i = 0; i < 3; ++i) clips[i] = f.s.step(x, P::Value, children[i], {(f.p(1) + dt).id, dt.id});
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::uint32_t t = f.track(x, P::Value);
+  const double period = FrameGrid::seconds(e->grid().frame_start(1));
+  double constant_sum = 0;  // the constant-period form: k - i additions of the period
+  int constant_apart = 0;
+  for (std::int64_t k = 0; k < 45; ++k) {
+    const std::int64_t i = k / 15, q = k - 15 * i;  // child i, its sample q
+    SCOPED_TRACE("frame " + std::to_string(k) + ", child " + std::to_string(i));
+    const std::vector<double> v = samples_of(*b, t, clips[i]);
+    ASSERT_EQ(v.size(), 16u * 2);
+    const double baked = v[std::size_t(q) * 2], baked_dt = v[std::size_t(q) * 2 + 1];
+    EXPECT_TRUE(same_bits(baked, manim[k])) << "engine " << hexd(baked) << ", Manim " << hexd(manim[k]);
+    EXPECT_TRUE(same_bits(baked_dt, manim_dt[q])) << "dt: engine " << hexd(baked_dt) << ", Manim " << hexd(manim_dt[q]);
+    const double shown = e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0];
+    EXPECT_TRUE(same_bits(shown, baked)) << "evaluated " << hexd(shown) << ", baked " << hexd(baked);
+    if (q > 0) constant_sum += period;
+    constant_apart += !same_bits(constant_sum, manim[k]);
+  }
+  EXPECT_EQ(constant_apart, 22) << "frames where a constant-period sum differs from Manim's (clock_hex.out)";
+}
+
 // Manim hands an updater dt = t_q - t_{q-1} over np.arange's times, not a constant period, and its
 // accumulated sum drifts from a sum of 1/30 by thousands of ulp over a long scene: enough that a
 // timer `acc >= n` fires a frame apart from Manim's at 313 of 600 whole seconds. Written with the
@@ -1113,11 +1126,11 @@ std::string hexd(double x) {
 // is Manim's arithmetic; one step clip per root child, 0 at progress 1 (the child's last sample,
 // so the zero step lands on the next child's first frame).
 //
-// The reference is Manim's own run, not a formula: drift_hex.py (runs-repo/ beside drift.py,
-// under ~/.local/share/palladion-c3/v1/frameclock/, in the pinned 0.20.1 venv) reran drift.py's
-// scene, six children, 18,026 frames at 30 fps, and wrote every frame's dt and accumulated dt as
-// hex doubles (drift_hex.out). Embedded here: the frame count, each child's frames, SHA-256 of
-// the 18,026 dt doubles and of the 18,026 accumulated doubles (each as little-endian binary64 in
+// The reference is Manim's own run, not a formula: drift_hex.py (beside drift.py in
+// docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/, run in the pinned 0.20.1 venv)
+// reran drift.py's scene, six children, 18,026 frames at 30 fps, and wrote every frame's dt and
+// accumulated dt as hex doubles (drift_hex.out). Embedded here: the frame count, each child's
+// frames, SHA-256 of the 18,026 dt doubles and of the 18,026 accumulated doubles (each as little-endian binary64 in
 // frame order), spot values, and SHA-256 of the frames where `acc >= n` first holds (int64 LE).
 //
 // On a mismatch the test says where: it recomputes Manim's values by the np.arange rule
