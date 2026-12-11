@@ -257,10 +257,6 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 //   Replacing a run outside a half-plane by the segment of its edge between its exit and its
 //   entry adds a loop lying wholly outside, of winding 0 about any point inside, so the
 //   winding number of every point inside the box is unchanged, nonzero and even-odd alike.
-//   A crossing is solved as clip_curve solves a cut; one with an extreme end, or one the
-//   arithmetic puts beyond the box grown by 2^-10, leaves its subpath out. Both ends far is
-//   solved all the same: a fill whose corners lie far past the view (a rectangle that covers
-//   it) is cut, its crossings held to float64's own limit rather than the stroke's bound.
 //   A subpath with a point or image that is not finite is left out whole.
 // - Total: for any doubles, infinities and NaN included, it terminates. A coordinate or image
 //   that is not finite is decided before any comparison that steers the split (a NaN hull
