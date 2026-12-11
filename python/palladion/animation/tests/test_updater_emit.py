@@ -135,8 +135,54 @@ def test_writers_of_one_property_not_one_after_the_other_are_refused(emitting):
     a.add_updater(lambda m, dt: lab.shift(C.RIGHT * dt))
     b.add_updater(mover())
     lab.add_updater(lambda m, dt: m.shift(C.UP * dt))
-    with pytest.raises(UpdaterRefused, match=r"in one updater\.$"):
+    with pytest.raises(UpdaterRefused, match=r"^the updater at test_updater_emit\.py:\d+ \(on <Dot key='lab'>\) and "
+                                             r"the updater at test_updater_emit\.py:\d+ \(on <Dot key='lab'>\) both "
+                                             r"write Dot\['lab'\]'s translation in one frame, .* Write translation of "
+                                             r"Dot\['lab'\] in one updater\.$"):
         scene(a, b, lab, timeline=Sequential(Wait(1))).to_wire()
+    a, b, lab = dot("a"), dot("b"), dot("lab")
+    b.add_updater(mover())
+    lab.add_updater(lambda m, dt: (m.shift(C.RIGHT * dt), m.shift(C.UP * dt)))
+    scene(a, b, lab, timeline=Sequential(Wait(1))).to_wire()
+
+
+def test_a_handle_reached_through_a_librarys_object_is_refused_and_the_remedy_builds(emitting):
+    from collections import deque
+
+    d, e = dot("d"), dot("e")
+    held = deque([e])
+    d.add_updater(lambda m, dt: held[0].shift(C.RIGHT * dt))
+    with pytest.raises(UpdaterRefused, match=r"^the updater at test_updater_emit\.py:\d+ changes Dot\['e'\]'s "
+                                             r"points through a name the emitter does not follow .* Give the "
+                                             r"updater the handle of Dot\['e'\] through a closure\.$"):
+        scene(d, e, timeline=Sequential(Wait(0.5))).to_wire()
+    d, e = dot("d"), dot("e")
+    d.add_updater(lambda m, dt: e.shift(C.RIGHT * dt))
+    scene(d, e, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_state_kept_in_python_other_than_a_number_is_refused_and_the_remedy_builds(emitting):
+    d = dot("d")
+    hist = []
+
+    def step(m, dt):
+        hist.append(dt)
+        m.set_x(len(hist) * 0.4)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match=r"^the updater step keeps state in Python between frames \(hist\), .* "
+                                             r"Keep hist on a ValueTracker, read with get_value\(\) and advanced "
+                                             r"with increment_value\(\)\.$"):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert hist == []
+    d, hist = dot("d"), ValueTracker(0.0)
+
+    def step(m, dt):
+        hist.increment_value(1.0)
+        m.set_x(hist.get_value() * 0.4)
+
+    d.add_updater(step)
+    scene(d, hist, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 def test_attach_and_remove_during_the_scene_are_items_of_the_timeline(emitting, steps, pld_ir, tmp_path):
@@ -625,8 +671,8 @@ def test_a_trace_that_parts_between_object_and_copy_is_refused_and_the_remedy_bu
             m.shift(C.RIGHT * dt)
 
     s, _ = _fading(d, upd)
-    with pytest.raises(UpdaterRefused, match=r"Write the updater so that it does the same whether its first "
-                                             r"parameter is .* or a copy of it\.$"):
+    with pytest.raises(UpdaterRefused, match=r"Write the updater to do the same with a copy of .* as its first "
+                                             r"parameter as with .* itself\.$"):
         s.to_wire()
     d = dot("d")
     s, _ = _fading(d, lambda m, dt: m.shift(C.RIGHT * dt))

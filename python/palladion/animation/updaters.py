@@ -692,9 +692,9 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
             f"{_updater_name(fn)} advances {label}, a number it keeps on {owner!r}, while a play copies {handle!r}: "
             "Manim clones the number for the play and drops the clone's changes at its end. "
             f"Keep {label} in a ValueTracker the updater reads through a closure.")
-    numbers = [k for k in kept if _scalar(k[2])]
+    numbers = [k for k in kept if k[0][0] in _VALUED and _scalar(k[2]) and _scalar(k[3])]
     if state is None or len(numbers) < len(kept):
-        place, name, _, _, fn = next((k for k in kept if state is None or not _scalar(k[2])), kept[0])
+        place, name, _, _, fn = next((k for k in kept if state is None or k not in numbers), kept[0])
         raise UpdaterRefused(
             f"{_updater_name(fn)} keeps state in Python between frames ({', '.join(dict.fromkeys(k[1] for k in kept))}), "
             "which a step clip carries only where it is a number: each frame's step is traced once, at the compile. "
@@ -707,6 +707,9 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
         out.writes[(id(node), "value")] = Write(node, "value", None, None, "captured", True, [],
                                                 fn=_state_step(now, node), growing=(True,), origin=fn)
     return out
+
+
+_VALUED = ("cell", "global", "item", "attr", "hattr")  # places that hold one value (not a size, keys, an array)
 
 
 def _scalar(v) -> bool:
@@ -922,7 +925,8 @@ def _view_family(v) -> list:
 
 def _snapshot(handle) -> dict:
     """What the trace must leave as it is: every node's authored values in the tree that
-    holds `handle`, by identity (a write replaces the stored object)."""
+    holds `handle`, its properties and its geometry (a path's points), by identity (a
+    write replaces the stored object)."""
     top = handle.node
     while top is not None and top.parent is not None:
         top = top.parent
@@ -930,15 +934,21 @@ def _snapshot(handle) -> dict:
     stack = [top] if top is not None else []
     while stack:
         n = stack.pop()
-        out[id(n)] = (n, n.stated_properties())
+        out[id(n)] = (n, _authored(n))
         stack.extend(n.children)
+    return out
+
+
+def _authored(n) -> dict:
+    out = {k: v for k, v in vars(n).items() if k[:1] != "_" and k not in ("children", "parent")}
+    out.update(n.stated_properties())
     return out
 
 
 def _refuse_reached(handle, before: dict, fn) -> None:
     for n, props in before.values():
-        now = n.stated_properties()
-        changed = [k for k in set(props) | set(now) if props.get(k) is not now.get(k)]
+        now = _authored(n)
+        changed = [k for k in sorted(set(props) | set(now)) if props.get(k) is not now.get(k)]
         if changed:
             raise UpdaterRefused(
                 f"{_updater_name(fn)} changes {_node_name(n)}'s {changed[0]} through a name the emitter does not "
@@ -1411,7 +1421,8 @@ class _Clock:
         return self.c.point(TimePoint(pt.item, pt.which))[0]
 
     def order(self, pts: list, why) -> list:
-        """`pts` from first to last, each instant once; refused where the tree does not order two."""
+        """`pts` from first to last, each instant once; an `AssertionError` (`why(p)`) where
+        the tree does not order two."""
         out: list = []
         for p in pts:
             k = 0
@@ -1422,7 +1433,7 @@ class _Clock:
             if k < len(out) and self.same(out[k], p):
                 continue
             if k < len(out) and not self.le(p, out[k]) or k > 0 and not self.le(out[k - 1], p):
-                raise UpdaterRefused(why(p))
+                raise AssertionError(why(p))
             out.insert(k, p)
         return out
 
@@ -1594,11 +1605,11 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
     if not windows:
         return []
     _refuse_after_replacement(compiler, clock, h, windows)
-    fn0 = windows[0][1]
+    # Every point is the scene's start or end or an edge of a child of the root Sequential
+    # (`_placed`), which the tree orders: a point it does not is this module's error.
     pts = clock.order([START, END] + [p for w in windows for p in w[2:4]],
-                      lambda p: f"{_updater_name(fn0)} on {h!r} starts or stops at {p!r}, which the timeline does "
-                                f"not order against its other points. Put each {ITEMS['add']} and "
-                                f"{ITEMS['remove']} of it between two children of the scene's root Sequential.")
+                      lambda p: f"the updaters of {h!r}: the timeline does not order {p!r} against the scene's "
+                                "other points of attachment, which stand between children of its root Sequential")
 
     def index(p):
         return next(k for k, q in enumerate(pts) if clock.same(p, q))
@@ -1690,8 +1701,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             raise UpdaterRefused(
                 f"{_updater_name(fn or fns[0])} does not do the same when its first parameter is {h!r} and when it "
                 f"is a copy of it, as it is for each copy {_play(under)} at {_where(under.site)} makes while it "
-                f"plays on {h!r}: the two traces part at {parted}. Write the updater so that it does the same "
-                f"whether its first parameter is {h!r} or a copy of it.")
+                f"plays on {h!r}: the two traces part at {parted}. Write the updater to do the same with a copy of "
+                f"{h!r} as its first parameter as with {h!r} itself.")
     animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
