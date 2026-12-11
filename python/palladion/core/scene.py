@@ -962,16 +962,12 @@ class _Emitter:
         for n, _ in order:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
-        # Step clips (C3 AD13), in the order written: a given order is its own rank; a clip
-        # without one ranks after every clip written before it (and before a larger given
-        # order), alone. The ranks numbered densely, equal ones kept equal.
-        keys, top = {}, None
-        for c in sorted((c for clips in tracks.values() for c in clips if c.kind == "step"), key=lambda c: c.seq):
-            key = (c.order, 0, 0) if c.order is not None else ((top[0] if top else 0), 1, c.seq)
-            keys[id(c)] = key
-            top = key if top is None or key > top else top
-        ranks = {k: i for i, k in enumerate(sorted(set(keys.values())))}
-        self.step_order = {i: ranks[k] for i, k in keys.items()}
+        # Step clips (C3 AD13): their updaters' order, numbered densely per scene; one
+        # updater's clips share it.
+        ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}
+        ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].seq))}
+        self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
+                           if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
         pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
 

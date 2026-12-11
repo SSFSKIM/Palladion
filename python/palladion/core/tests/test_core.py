@@ -576,16 +576,14 @@ def test_a_step_is_refused_at_the_authors_line_when_it_cannot_be_one() -> None:
         a.step("translation", lambda st: (st.value[0],), during=b)
     with pytest.raises(TypeError, match="function of a StepState"):
         a.step("opacity", 0.5, during=b)
-    with pytest.raises(TypeError, match="order is an int"):
-        a.step("opacity", lambda st: st.value[0], during=b, order=1.5)
     a.step("opacity", lambda st: st.value[0], during=b)
     with pytest.raises(ValueError, match="already stepped over this interval: pass both functions as one sequence"):
         a.step("opacity", lambda st: st.value[0] * 2, during=b)
 
 
 def test_the_wire_carries_each_step_clip_with_its_step_and_a_dense_order() -> None:
-    # Without `order`, each clip ranks after every step clip of the scene written before it
-    # (no accidental tie); a given order is its own rank, and equal given orders stay equal.
+    # Each call is an updater of its own, after every one made before it: the orders are the
+    # order of writing, numbered densely per scene, never tied, whatever other scenes wrote.
     def scene(extra: int):
         for _ in range(extra):  # step clips of another scene, written first: no effect on this one's bytes
             Path([0, 1], [[0, 0], [1, 0]]).step("opacity", lambda st: st.value, during=Scene().beat(1))
@@ -594,19 +592,16 @@ def test_the_wire_carries_each_step_clip_with_its_step_and_a_dense_order() -> No
         s.add(a, c)
         b1, b2 = s.beat(1), s.beat(1)
         s.timeline = s.seq(b1, b2)
-        c.step("value", lambda st: (st.value[0] + st.dt, st.value[1]), during=b1)  # first, no order
-        a.step("opacity", lambda st: st.value[0] * 0.5, during=b1, order=10)
-        a.step("translation", lambda st: st.value, during=b2, order=-3)
-        a.step("angle", lambda st: st.value[0] + c.read("value"), during=b2)  # after all of the above
-        a.step("z_index", lambda st: st.value, during=b2)  # after that, not tied with it
-        a.step("stroke_scale", lambda st: st.value, during=b1, order=10)  # tied with opacity, as given
+        c.step("value", lambda st: (st.value[0] + st.dt, st.value[1]), during=b1)
+        a.step("opacity", lambda st: st.value[0] * 0.5, during=b1)
+        a.step("translation", lambda st: st.value, during=b2)
+        a.step("angle", lambda st: st.value[0] + c.read("value"), during=b2)
         return s
 
     s = scene(0)
     clips = {(prop, iv): (len(outs), order) for _, prop, iv, outs, order in _step_clips(s)}
-    assert clips == {(fb.PropertyId.Translation, 1): (3, 0), (fb.PropertyId.Value, 0): (2, 1),
-                     (fb.PropertyId.Opacity, 0): (1, 2), (fb.PropertyId.StrokeScale, 0): (1, 2),
-                     (fb.PropertyId.Angle, 1): (1, 3), (fb.PropertyId.ZIndex, 1): (1, 4)}
+    assert clips == {(fb.PropertyId.Value, 0): (2, 0), (fb.PropertyId.Opacity, 0): (1, 1),
+                     (fb.PropertyId.Translation, 1): (3, 2), (fb.PropertyId.Angle, 1): (1, 3)}
     assert s.to_wire() == scene(3).to_wire()
 
 
@@ -648,7 +643,7 @@ def test_a_built_package_carries_the_step_clip_and_waits_for_its_bake(pld_ir, tm
     c.tween("value", to=(3.0, 0.0), during=b1)
     a.step("translation", lambda st: (st.value[0] + c.read("value") * st.dt,
                                       st.value[1] + a.read("opacity", captured=True) * st.progress,
-                                      st.value[2] + st.elapsed * 0.0), during=b2, order=4)
+                                      st.value[2] + st.elapsed * 0.0), during=b2)
     p = _built(pld_ir, s, tmp_path)
     assert p.returncode == 0, p.stderr
     dump = json.loads(subprocess.run([pld_ir, "dump", str(tmp_path / "scene.pldn")], capture_output=True, text=True,

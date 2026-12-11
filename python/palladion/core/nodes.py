@@ -206,7 +206,14 @@ class StepState:
     progress: Expr
 
 
-_STEP_WRITES = itertools.count()  # the order step clips are written in (Clip.seq)
+class _Updater:
+    """Whose step clips write in one place of a frame's order (C3 AD13): made in order, so an
+    updater made later stands later. Every `Node.step` call makes its own."""
+
+    _made = itertools.count()
+
+    def __init__(self):
+        self.seq = next(_Updater._made)
 
 
 @dataclass(eq=False)
@@ -223,8 +230,7 @@ class Clip:
     additive: bool = False
     release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
-    order: int | None = None  # step: as given to Node.step (None: a new order, after every one written before)
-    seq: int = 0  # step: when it was written
+    updater: object = None  # step: its _Updater, which orders it among a frame's step clips
 
 
 def _copied_value(v):
@@ -535,7 +541,7 @@ class Node:
         return clip
 
     # -- a recurrence, iterated once per frame and baked (C3 AD13) -------------------
-    def step(self, prop: str, fn, *, during, order: int | None = None, release: bool = False, site=None) -> Clip:
+    def step(self, prop: str, fn, *, during, release: bool = False, site=None) -> Clip:
         """Steps `prop` once per frame over `during` by `fn(s)`, which returns the
         property's components from a `StepState`: `s.value` the value at the previous
         frame (the current value on the absolute layer at the clip's start), `s.dt` the
@@ -551,14 +557,11 @@ class Node:
         updaters of one property compose. Two step clips of one property over the same
         interval are refused here; pass their functions as one sequence.
 
-        `order` ranks step clips that advance at the same frame, lower first; clips of
-        equal order are simultaneous (each reads the others at the previous frame). With
-        none given, the clip takes a new order of its own, after that of every step clip of
-        the scene written before it and before any larger order given, so step clips run in
-        the order they were written and never tie by accident. The package numbers the
-        orders densely per scene. Traced, never stored."""
-        # TODO(C3 AD13): an explicit form for two step clips of one updater, which share an
-        # order on purpose; its design is not fixed yet.
+        Step clips that advance at the same frame run in the order they were written: each
+        call is an updater of its own, after every one made before it, so two never tie by
+        accident (the package numbers them densely per scene). Traced, never stored."""
+        # TODO(C3 AD13): the public form for one updater's writes (which tie on purpose) and
+        # for placing updaters by key goes to V5 first (the step-clip paper, section 6).
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if p.components == 0:
@@ -566,8 +569,6 @@ class Node:
         fns = tuple(fn) if isinstance(fn, (list, tuple)) else (fn,)
         if not fns or not all(callable(f) for f in fns):
             raise TypeError(f"{what}: step() takes a function of a StepState, or a sequence of them")
-        if order is not None and (isinstance(order, bool) or not isinstance(order, (int, np.integer))):
-            raise TypeError(f"{what}: order is an int or None, not {type(order).__name__}")
         for c in self._clips:
             if c.kind == "step" and c.prop is p and c.interval is during:
                 raise ValueError(f"{what} is already stepped over this interval: pass both functions as one "
@@ -581,8 +582,7 @@ class Node:
             if len(out) != n:
                 raise ValueError(f"{prop}: expected {n} component(s), got {len(out)}")
             value = out
-        clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site),
-                    order=None if order is None else int(order), seq=next(_STEP_WRITES))
+        clip = Clip(p, during, "step", expr=value, release=bool(release), site=site_of(site), updater=_Updater())
         self._clips.append(clip)
         return clip
 
