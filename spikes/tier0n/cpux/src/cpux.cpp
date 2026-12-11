@@ -973,6 +973,81 @@ struct Executor::Impl {
       }
     return {all + cut, n - cut};
   }
+  // the stored kept form: sizes per busy tile, offsets in tile order, then the records, in parallel
+  std::vector<uint32_t> emit_size;
+  void emit(Kept& k) {
+    const double t0 = now_ms();
+    const size_t NT = tiles.size();
+    emit_size.resize(NT);
+    pool.run(int((NT + 255) / 256), [&](int g, int) {
+      for (size_t t = size_t(g) * 256; t < std::min(NT, size_t(g + 1) * 256); ++t) {
+        const TileCoverage& tc = tiles[t];
+        if (tc.entries.empty()) {
+          emit_size[t] = 0;
+          continue;
+        }
+        size_t ne = 0, chunks = 0;
+        for (const auto& e : tc.entries) {
+          if (e.solid) continue;
+          ++ne;
+          for (int c = 0; c < 8; ++c) chunks += ((e.covered[2 * c] | e.touched[2 * c] | e.covered[2 * c + 1] | e.touched[2 * c + 1]) != 0);
+        }
+        emit_size[t] = uint32_t(1 + (ne >= 2 ? 8 : 0) + tc.entries.size() + 8 * ne + 2 * chunks + tc.records.size());
+      }
+    });
+    if (k.off.size() != NT) k.off.assign(NT, 0);
+    size_t at = 1;
+    for (size_t t = 0; t < NT; ++t) {
+      k.off[t] = emit_size[t] ? uint32_t(at) : 0u;
+      at += emit_size[t];
+    }
+    if (k.kc.size() < at) k.kc.resize(at + at / 8);
+    k.kc[0] = 0;
+    k.used = at;
+    uint32_t* const kc = k.kc.data();
+    pool.run(int((NT + 63) / 64), [&](int g, int) {
+      for (size_t t = size_t(g) * 64; t < std::min(NT, size_t(g + 1) * 64); ++t) {
+        if (!emit_size[t]) continue;
+        const TileCoverage& tc = tiles[t];
+        const uint32_t base = k.off[t];
+        uint32_t* r = kc + base;
+        size_t ne = 0;
+        for (const auto& e : tc.entries) ne += e.solid ? 0 : 1;
+        const size_t n = tc.entries.size();
+        size_t w = 0;
+        r[w++] = uint32_t(n) | (ne >= 2 ? 1u << 16 : 0u);
+        if (ne >= 2)
+          for (int q = 0; q < 8; ++q) r[w++] = uint32_t(tc.complex[2 * q]) | (uint32_t(tc.complex[2 * q + 1]) << 16);
+        for (const auto& e : tc.entries)
+          r[w++] = e.draw | (e.solid ? 0u : 1u << 31) | (e.solid && draws[e.draw].opaque ? 1u << 30 : 0u);
+        uint32_t* tab = r + w;
+        w += 8 * ne;
+        size_t ei = 0;
+        for (const auto& e : tc.entries) {
+          if (e.solid) continue;
+          const uint32_t* src = tc.records.data() + e.rec;
+          for (int c = 0; c < 8; ++c) {
+            const uint32_t rw0 = uint32_t(e.covered[2 * c]) | (uint32_t(e.touched[2 * c]) << 16);
+            const uint32_t rw1 = uint32_t(e.covered[2 * c + 1]) | (uint32_t(e.touched[2 * c + 1]) << 16);
+            if ((rw0 | rw1) == 0) {
+              tab[8 * ei + size_t(c)] = 0;
+              continue;
+            }
+            tab[8 * ei + size_t(c)] = base + uint32_t(w);
+            r[w++] = rw0, r[w++] = rw1;
+            const size_t words = size_t(std::popcount(uint32_t(e.touched[2 * c]))) +
+                                 size_t(std::popcount(uint32_t(e.touched[2 * c] & tc.complex[2 * c]))) +
+                                 size_t(std::popcount(uint32_t(e.touched[2 * c + 1]))) +
+                                 size_t(std::popcount(uint32_t(e.touched[2 * c + 1] & tc.complex[2 * c + 1])));
+            std::memcpy(r + w, src, words * 4);
+            src += words, w += words;
+          }
+          ++ei;
+        }
+      }
+    });
+    stage["emit"] = now_ms() - t0;
+  }
   void canonical(int ti, std::vector<uint32_t>& out) const {
     out.clear();
     const TileCoverage& tc = tiles[size_t(ti)];
@@ -1284,6 +1359,7 @@ int Executor::tiles_x() const { return impl_->TX_; }
 void Executor::canonical(int tile, std::vector<uint32_t>& out) const { impl_->canonical(tile, out); }
 std::array<uint32_t, 4> Executor::coverage_key(int tile, bool relative) const { return impl_->coverage_key(tile, relative); }
 void Executor::key_input(int tile, bool relative, std::vector<uint32_t>& out) const { impl_->key_input(tile, relative, out); }
+void Executor::emit(Kept& k) { impl_->emit(k); }
 const std::map<std::string, double>& Executor::stage_ms() const { return impl_->stage; }
 const Counts& Executor::counts() const { return impl_->counts; }
 

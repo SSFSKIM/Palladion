@@ -48,6 +48,14 @@ struct Frame {
   std::vector<float> bs;
 };
 
+// The kept coverage as G2 stores it (spikes/tier0n/g2/src/model.h, Output::kc_off and kc): per tile the word offset of
+// its record (0: none), and the records joined in tile order after a pad word, chunk offsets absolute. `used` words of
+// `kc` are the frame's; the buffer keeps its capacity from frame to frame, as a shared GPU buffer would.
+struct Kept {
+  std::vector<uint32_t> off, kc;
+  size_t used = 0;
+};
+
 struct Counts {  // per frame, for the notes
   uint64_t segments = 0, incidences = 0, entries = 0, culled = 0, edged = 0;
   uint64_t touched = 0, complex_px = 0, analytic = 0, masked = 0, record_words = 0;
@@ -77,6 +85,8 @@ class Executor {
   // The key's input in canonical order (for distinctness): the header words, then per entry (rank, rule, backdrop,
   // edged, segment count) and its segments sorted; with relative, the tile's in-frame width and height as well.
   void key_input(int tile, bool relative, std::vector<uint32_t>& out) const;
+  // The last render's coverage in G2's stored kept form, written in parallel (stage_ms()["emit"]).
+  void emit(Kept& k);
   // wall ms of the last render's phases: geometry, lists, coverage, composite
   const std::map<std::string, double>& stage_ms() const;
   const Counts& counts() const;

@@ -160,6 +160,7 @@ int cmd_time(const Opts& o) {
     g2::Model model(mpool);
     cpu::FastBuilder c0(threads);
     cpux::Executor ex(threads);
+    cpux::Kept kept;
     for (const std::string& ss : scales) {
       const float scale = std::stof(ss);
       std::map<std::string, std::vector<double>> m;
@@ -199,6 +200,12 @@ int cmd_time(const Opts& o) {
           m["join_record_words"].push_back(rec);
           m["join_busy_tiles"].push_back(busy);
         }
+        run("kept", [&] {
+          ex.render(dl, pdl::background(f), nullptr);
+          ex.emit(kept);
+          for (auto& [k, v] : ex.stage_ms()) m["kept_" + k].push_back(v);
+        });
+        if (arms.count("kept")) m["kept_MB"].push_back(double(kept.used) * 4e-6);
         cpux::Frame out;
         run("full", [&] { ex.render(dl, pdl::background(f), &out); });
       }
@@ -278,7 +285,7 @@ int cmd_kept(const Opts& o) {
   model.keep(true);
   std::vector<std::unique_ptr<cpux::Executor>> ex;
   for (int t : threads) ex.push_back(std::make_unique<cpux::Executor>(t));
-  uint64_t tiles = 0, records = 0, bad = 0, words = 0;
+  uint64_t tiles = 0, records = 0, bad = 0, words = 0, bad_buf = 0;
   std::vector<uint32_t> a, b;
   for (const std::string& ss : scales)
     for (uint32_t fr : frames) {
@@ -287,6 +294,16 @@ int cmd_kept(const Opts& o) {
       model.render(dl, pdl::background(f), ref);
       for (auto& e : ex) {
         e->render(dl, pdl::background(f), nullptr);
+        cpux::Kept kept;
+        e->emit(kept);
+        const bool same = kept.off == ref.kc_off && kept.used == ref.kc.size() &&
+                          std::equal(ref.kc.begin(), ref.kc.end(), kept.kc.begin());
+        if (!same) {
+          if (bad_buf < 5)
+            std::printf("{\"stored_form_differs\": \"%s f%u s%s\", \"model_words\": %zu, \"cpux_words\": %zu}\n",
+                        name_of(path).c_str(), fr, ss.c_str(), ref.kc.size(), kept.used);
+          ++bad_buf;
+        }
         for (size_t t = 0; t < ref.kc_off.size(); ++t) {
           model_canonical(ref, t, a);
           e->canonical(int(t), b);
@@ -303,10 +320,10 @@ int cmd_kept(const Opts& o) {
       }
     }
   std::printf("{\"ws\": \"cpux\", \"tool\": \"kept\", \"workload\": \"%s\", \"frames\": %zu, \"scales\": \"%s\", \"tiles\": %llu, "
-              "\"records\": %llu, \"words\": %llu, \"mismatches\": %llu}\n",
+              "\"records\": %llu, \"words\": %llu, \"mismatches\": %llu, \"stored_form_mismatches\": %llu}\n",
               name_of(path).c_str(), frames.size(), get(o, "--scales", "1").c_str(), (unsigned long long)tiles,
-              (unsigned long long)records, (unsigned long long)words, (unsigned long long)bad);
-  return bad ? 1 : 0;
+              (unsigned long long)records, (unsigned long long)words, (unsigned long long)bad, (unsigned long long)bad_buf);
+  return bad || bad_buf ? 1 : 0;
 }
 
 // The coverage key's collisions. Over every tile of every frame of the files at each scale: per distinct key input
