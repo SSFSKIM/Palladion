@@ -10,6 +10,7 @@
 #include <stdexcept>
 
 #include "g2_layout.h"
+#include "model.h"
 #include "palladion/render/tier0/fixed.h"
 #include "palladion/render/tier0/pattern.h"
 #include "palladion/render/tier0/strips.h"
@@ -23,6 +24,9 @@ tier0n::gpu::Module tier0n_mod_g2_fine_lite();
 namespace tier0n::g2 {
 
 namespace curve = palladion::curve;
+
+static_assert(G2_GRID_BITS == kGridBits, "the kernels' snap grid (g2_layout.h) is the model's (model.h)");
+static_assert(G2_TILE == kTile && G2_TILE_GRID == kTileGrid && G2_AREA_UNIT == kAreaUnit, "derived grid constants");
 
 namespace {
 
@@ -240,7 +244,7 @@ struct Gpu::Impl {
     const int W = dl.width, H = dl.height;
     if (W <= 0 || H <= 0) throw std::invalid_argument("g2: empty frame");
     const int WA = (W + 63) / 64 * 64, HA = (H + 3) / 4 * 4;
-    const float b = std::min(1024.f, float((int64_t(1) << 16) - 1) - float(std::max(WA, HA)));
+    const float b = std::min(1024.f, float(kGridLimit - 1) - float(std::max(WA, HA)));  // model.cpp's band
     if (!(b >= 4.f)) throw std::invalid_argument("g2: frame too large for the grid");
     const int TX = (W + 15) / 16, TY = (H + 15) / 16;
     f.width = W;
@@ -253,10 +257,11 @@ struct Gpu::Impl {
     rec.clear();
     uint32_t nd = 0;
     std::vector<uint32_t> vis_dl, dl_vis(dl.draws.size(), 0xFFFFFFFFu);
-    // the geometry key (the composite-only entry's guard): draw count, and per draw in order its shows bit, path,
-    // transform and rule (paint is not in it)
+    // the geometry key (the composite-only entry's guard): the grid, the draw count, and per draw in order its shows
+    // bit, path, transform and rule (paint is not in it)
     uint32_t gk[4];
-    for (uint32_t l = 0; l < 4; ++l) gk[l] = hash_step(hash_lane(l, 0xFFFFFFFDu), uint32_t(dl.draws.size()));
+    for (uint32_t l = 0; l < 4; ++l)
+      gk[l] = hash_step(hash_step(hash_lane(l, 0xFFFFFFFDu), uint32_t(G2_GRID_BITS)), uint32_t(dl.draws.size()));
     for (size_t di = 0; di < dl.draws.size(); ++di) {
       const t0::Draw& d = dl.draws[di];
       const auto& c = d.color;
@@ -338,12 +343,13 @@ struct Gpu::Impl {
     const t0::SamplePattern& pat = t0::standard_pattern();
     for (int j = 0; j < 4; ++j) cw[C_POS + j] = uint32_t(pat.bits[size_t(j)]);
     for (int k = 0; k < 64; ++k) {
-      cw[C_SXQ + k] = uint32_t(int32_t(std::floor(double(pat.x[size_t(k)]) * 256.0)));
-      cw[C_SYQ + k] = uint32_t(int32_t(std::floor(double(pat.y[size_t(k)]) * 256.0)));
+      cw[C_SXQ + k] = uint32_t(int32_t(std::floor(double(pat.x[size_t(k)]) * double(G2_GRID))));
+      cw[C_SYQ + k] = uint32_t(int32_t(std::floor(double(pat.y[size_t(k)]) * double(G2_GRID))));
     }
-    for (uint32_t l = 0; l < 4; ++l) {  // the coverage key's header: size, tolerance, pattern (no background, no form)
+    for (uint32_t l = 0; l < 4; ++l) {  // the coverage key's header: grid, size, tolerance, pattern (no background, no
+                                        // form); the grid by name, so two grids' keys differ by construction
       uint32_t h = hash_lane(l, 0xFFFFFFFEu);
-      for (uint32_t w : {uint32_t(W), uint32_t(H), cw[C_TOL]}) h = hash_step(h, w);
+      for (uint32_t w : {uint32_t(G2_GRID_BITS), uint32_t(W), uint32_t(H), cw[C_TOL]}) h = hash_step(h, w);
       for (int k = 0; k < 64; ++k) h = hash_step(h, cw[C_SXQ + k]);
       for (int k = 0; k < 64; ++k) h = hash_step(h, cw[C_SYQ + k]);
       for (int j = 0; j < 4; ++j) h = hash_step(h, cw[C_POS + j]);
@@ -510,10 +516,15 @@ struct Gpu::Impl {
     s.up_bank = u;
     s.up_words = words;
     s.up_ref = ref_bank;
-    return {static_cast<uint32_t*>(s.up->map) + 8, uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1)};
+    return {static_cast<uint32_t*>(s.up->map) + 8, uint32_t(uint64_t(u) * bank + G2_KC_HDR - 1), G2_GRID_BITS};
   }
-  void upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off) {
+  void upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off,
+                     int grid_bits) {
     Slot& s = slots[f.slot];
+    if (grid_bits != G2_GRID_BITS) {
+      s.up_bank = 3;
+      throw std::invalid_argument("g2: upload: the records are of another snap grid than the kernels'");
+    }
     if (s.up_bank > 1 || s.up_words != words || s.up_ref != ref_bank)
       throw std::logic_error("g2: upload_mapped without its map_records (or the reference changed between them)");
     if (kc_off.size() != s.tiles) throw std::invalid_argument("g2: upload: kc_off is not the frame's tile count");
@@ -584,7 +595,7 @@ struct Gpu::Impl {
       }
       off[t] = r + base;
     }
-    upload_mapped(e, f, std::max<size_t>(kc.size(), 1), off);
+    upload_mapped(e, f, std::max<size_t>(kc.size(), 1), off, kGridBits);
   }
 
   bool finish(const GpuFrame& f, GpuCounts& c) {
@@ -660,8 +671,9 @@ void Gpu::upload_records(gpu::Encoder* e, const GpuFrame& f, const std::vector<u
   impl_->upload_records(e, f, kc, kc_off);
 }
 Gpu::MappedRecords Gpu::map_records(const GpuFrame& f, size_t words) { return impl_->map_records(f, words); }
-void Gpu::upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off) {
-  impl_->upload_mapped(e, f, words, kc_off);
+void Gpu::upload_mapped(gpu::Encoder* e, const GpuFrame& f, size_t words, const std::vector<uint32_t>& kc_off,
+                        int grid_bits) {
+  impl_->upload_mapped(e, f, words, kc_off, grid_bits);
 }
 void Gpu::record_compose(gpu::Encoder* e, const GpuFrame& f, std::vector<std::pair<std::string, uint32_t>>* stamps) {
   impl_->record_compose(e, f, stamps);

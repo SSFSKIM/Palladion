@@ -196,7 +196,7 @@ uint clip_node(float4 g, uint d, out float4 out_seg) {
 
 // ---------------------------------------------------------------- binning one snapped segment
 static const uint kModeCount = 0u, kModePlace = 1u;
-static const int64_t kTG = 4096;  // grid units a tile
+static const int64_t kTG = G2_TILE_GRID;  // grid units a tile
 
 struct Bin {
   uint mode;
@@ -211,7 +211,8 @@ struct Bin {
     const int64_t ymin = e.yt, ymax = e.yt + e.dy;
     const int TY = cI(C_TY), TX = cI(C_TX);
     const int rlast = ty0 + bh - 1, clast = tx0 + bw - 1;
-    int r0 = int(max(ymin >> 12, int64_t(ty0))), r1 = int(min(ymax >> 12, int64_t(rlast)));  // floor(y / 4096)
+    int r0 = int(max(ymin >> G2_TILE_GRID_BITS, int64_t(ty0)));  // floor(y / kTG)
+    int r1 = int(min(ymax >> G2_TILE_GRID_BITS, int64_t(rlast)));
     for (int r = r0; r <= r1 && r < TY; ++r) {
       int64_t lo, hi, den;
       if (!x_in_band(e, int64_t(r) * kTG, int64_t(r + 1) * kTG, lo, hi, den)) continue;
@@ -237,8 +238,8 @@ struct Bin {
       }
     }
     if (mode != kModeCount || e.dy <= 0) return;
-    int q0 = int(max((ymin + kTG - 1) >> 12, int64_t(ty0)));
-    int q1 = int(min((ymax - 1) >> 12, int64_t(rlast)));
+    int q0 = int(max((ymin + kTG - 1) >> G2_TILE_GRID_BITS, int64_t(ty0)));
+    int q1 = int(min((ymax - 1) >> G2_TILE_GRID_BITS, int64_t(rlast)));
     for (int r = q0; r <= q1 && r < TY; ++r) {
       int64_t top = int64_t(r) * kTG;
       int64_t Q = mul32(e.xt, e.dy) + mul32(top - e.yt, e.dx);
@@ -278,7 +279,8 @@ struct Bin {
   }
 
   [mutating] void out_part(float4 g) {
-    float X0 = rne(g.x * 256.0f), Y0 = rne(g.y * 256.0f), X1 = rne(g.z * 256.0f), Y1 = rne(g.w * 256.0f);
+    const float S = float(G2_GRID);  // exact: |g| < 2^(24 - G2_GRID_BITS) px inside the band
+    float X0 = rne(g.x * S), Y0 = rne(g.y * S), X1 = rne(g.z * S), Y1 = rne(g.w * S);
     if (X0 == X1 && Y0 == Y1) return;
     grid_segment(int4(int(X0), int(Y0), int(X1), int(Y1)));
   }

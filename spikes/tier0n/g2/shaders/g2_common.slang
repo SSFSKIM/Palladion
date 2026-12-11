@@ -46,18 +46,19 @@ int64_t fdiv(int64_t a, int64_t b) {  // floor(a / b), b > 0
 }
 
 // A product of two grid quantities, exact: every operand the kernels multiply is a snapped coordinate (|v| < 2^24:
-// the grid allows frames up to 2^16 px at 2^8 a pixel), a difference of two, a pixel or tile corner, a count of
+// frames and the band stay below 2^(24 - G2_GRID_BITS) px), a difference of two, a pixel or tile corner, a count of
 // tiles, or a side of the band (< 2^25 in magnitude), so each fits int32 and the 32 x 32 -> 64 product is exact.
 // Backends without a native 64-bit multiply (Apple GPUs) do this in two 32-bit multiplies instead of four.
 int64_t mul32(int64_t a, int64_t b) { return int64_t(int(a)) * int64_t(int(b)); }
 
-// floor(num / (den * 4096)) for den > 0 (the tile column of a crossing): a float estimate corrected by exact
+// floor(num / (den * G2_TILE_GRID)) for den > 0 (the tile column of a crossing): a float estimate corrected by exact
 // products, so no 64-bit division (|num| < 2^50, den < 2^25: the estimate is within 2 of the quotient, which lies
-// within 2^14 of the frame; far outside it the result is clamped, and the callers clamp to the frame's tiles anyway)
+// within 2^14 of the frame; far outside it the result is clamped, and the callers clamp to the frame's tiles anyway;
+// |q den G2_TILE_GRID| < 2^20 2^25 2^14 = 2^59)
 int64_t floor_tiles(int64_t num, int64_t den) {
-  int q = int(clamp(floor(float(num) / (float(den) * 4096.0f)), -1048576.0f, 1048576.0f));
-  for (int i = 0; i < 8 && mul32(q, den) * 4096 > num; ++i) q -= 1;
-  for (int i = 0; i < 8 && mul32(q + 1, den) * 4096 <= num; ++i) q += 1;
+  int q = int(clamp(floor(float(num) / (float(den) * float(G2_TILE_GRID))), -1048576.0f, 1048576.0f));
+  for (int i = 0; i < 8 && mul32(q, den) * G2_TILE_GRID > num; ++i) q -= 1;
+  for (int i = 0; i < 8 && mul32(q + 1, den) * G2_TILE_GRID <= num; ++i) q += 1;
   return q;
 }
 

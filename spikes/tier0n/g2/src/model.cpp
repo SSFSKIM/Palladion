@@ -407,7 +407,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
   const curve::Bounds view{-1.f, -1.f, float(WA + 1), float(HA + 1)};
   Grid grid;
   {
-    const float lim = float((int64_t(1) << 16) - 1);
+    const float lim = float(kGridLimit - 1);  // FxpBuilder's band: 2^(24 - F) - 1 px
     const float b = std::min(1024.f, lim - float(std::max(WA, HA)));
     if (!(b >= 4.f)) throw std::invalid_argument("g2: frame too large for the grid");
     grid.o = curve::Bounds{-b, -b, float(WA) + b, float(HA) + b};
@@ -664,8 +664,9 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
       out.key_local[size_t(ti)] = kl;
       out.tile_entries[size_t(ti)] = uint32_t(all.size());
     }
-    if (keep_) {  // the coverage key: the tile key less paint (an opaque flip that moves the cut changes the entries)
-      uint64_t kk = 0;
+    if (keep_) {  // the coverage key: the tile key less paint (an opaque flip that moves the cut changes the entries);
+                  // seeded by the grid, so records of two grids never share a key
+      uint64_t kk = mix64(0xC0FE0000ull + uint64_t(kGridBits));
       for (size_t i = cut; i < all.size(); ++i) {
         uint64_t h = mix64(uint64_t(i - cut) + 0x9E3779B97F4A7C15ull);
         h = mix64(h ^ uint64_t(work[all[i].draw].paint.rule) ^ (uint64_t(all[i].edged) << 2));
@@ -695,8 +696,8 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
     };
     auto corr_area = [&](const Edge& e, int64_t Yp1) {  // the same, integrated over a pixel row, 2^16 a pixel
       int64_t a = 0;
-      if (e.sx < L && e.sy > top) a -= std::clamp<int64_t>(Yp1 - e.sy, 0, kGrid) * kGrid;
-      if (e.ex < L && e.ey > top) a += std::clamp<int64_t>(Yp1 - e.ey, 0, kGrid) * kGrid;
+      if (e.sx < L && e.sy > top) a -= std::clamp<int64_t>(Yp1 - e.sy, 0, kGrid) * kAreaUnit;
+      if (e.ex < L && e.ey > top) a += std::clamp<int64_t>(Yp1 - e.ey, 0, kGrid) * kAreaUnit;
       return a;
     };
     auto winding = [&](const Ed& ed, int64_t X, int64_t Y) {
@@ -747,7 +748,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
           } else if (!touches[i]) {  // no edge in the pixel: one winding over it
             ++ts.uniform;
             kind = 2;
-            bool c = cover(winding(eds[i], Xp0 + 128, Yp0 + 128), p.rule);
+            bool c = cover(winding(eds[i], Xp0 + kGrid / 2, Yp0 + kGrid / 2), p.rule);
             cov = c ? 65536 : 0;
             bits = c ? 15 : 0;
             M = c ? ~0ull : 0;
@@ -826,7 +827,7 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
                 int64_t lo = std::min(na, nb), hi = std::max(na, nb);
                 int64_t part;
                 if (hi <= Xp0 * e.dy) {
-                  part = (yb - ya) * kGrid;  // the pixel lies right of the edge over these rows
+                  part = (yb - ya) * kAreaUnit;  // the pixel lies right of the edge over these rows
                 } else if (lo >= Xp1 * e.dy) {
                   part = 0;
                 } else {
@@ -842,8 +843,8 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
                     xa = x1 - float(e.yt + e.dy - ya) * sl;
                     xb = x1 - float(e.yt + e.dy - yb) * sl;
                   }
-                  const float h = float(yb - ya) * 0x1p-8f;
-                  const float v = h * area_right(xa * 0x1p-8f, xb * 0x1p-8f, 0.f);
+                  const float h = float(yb - ya) * kInvGrid;
+                  const float v = h * area_right(xa * kInvGrid, xb * kInvGrid, 0.f);
                   part = int64_t(std::floor(v * 65536.f + 0.5f));
                 }
                 A += e.dir * part;
@@ -976,7 +977,9 @@ void Model::render(const t0::DisplayList& dl, const Background& bg, Output& out,
 }
 
 uint64_t Model::geometry_key(const t0::DisplayList& dl) {
-  uint64_t h = mix64(uint64_t(dl.draws.size()) ^ (uint64_t(dl.width) << 32) ^ (uint64_t(dl.height) << 48));
+  // the grid first: records of two grids never pass each other's guard
+  uint64_t h = mix64(mix64(uint64_t(kGridBits)) ^ uint64_t(dl.draws.size()) ^ (uint64_t(dl.width) << 32) ^
+                     (uint64_t(dl.height) << 48));
   for (const t0::Draw& d : dl.draws) {
     const bool shows = !(d.color[3] == 0.f || d.path->empty());
     h = mix64(h ^ uint64_t(reinterpret_cast<uintptr_t>(d.path)) ^ (shows ? 1ull << 63 : 0));

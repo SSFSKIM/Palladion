@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -29,6 +30,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "model.h"
@@ -327,6 +329,17 @@ int cmd_kept(const Opts& o) {
   return bad;
 }
 
+// The MacBook's rule (the CPU model runs there below a one-minute load of 30): checked before every frame a command
+// renders; waits while the load is 30 or above
+void wait_load() {
+  for (;;) {
+    double l[1] = {0};
+    if (getloadavg(l, 1) != 1 || l[0] < 30.0) return;
+    std::fprintf(stderr, "tier0n-g2-model: one-minute load %.1f, waiting\n", l[0]);
+    std::this_thread::sleep_for(std::chrono::seconds(30));
+  }
+}
+
 int cmd_render(const Opts& o) {
   if (o.pos.size() != 4) throw std::runtime_error("render FILE.pdl FRAME SCALE OUT");
   const pdl::File f = pdl::read(o.pos[0]);
@@ -341,6 +354,7 @@ int cmd_render(const Opts& o) {
   }
   g2::Output out;
   g2::Stats st;
+  wait_load();
   m.render(pdl::frame(f, frame, scale), pdl::background(f), out, &st);
   write_file(o.pos[3], out.rgba8.data(), out.rgba8.size());
   if (o.kv.count("--bs")) write_file(o.kv.at("--bs"), out.bs.data(), out.bs.size() * sizeof(float));
@@ -385,6 +399,7 @@ int cmd_judge(const Opts& o) {
   std::map<std::pair<size_t, size_t>, jd::Result> sums;  // (scale, oracle)
   uint64_t mismatched = 0, renders = 0;
   for (const Job& j : jobs) {
+    wait_load();
     g2::Model m(*pools.at(j.threads));
     m.denorm_rules(!o.flags.count("--no-denorm-rules"));
     g2::Output out;
@@ -407,9 +422,10 @@ int cmd_judge(const Opts& o) {
     if (judged[key]) continue;
     judged[key] = true;
     std::string line = "{\"key\":\"" + name + " f" + std::to_string(frames[j.fi]) + " s" + scale_text[j.si] +
-                       "\",\"hash\":\"" + h + "\",\"model_ms\":" + std::to_string(int(ms)) + ",\"stats\":" + stats_json(st);
+                       "\",\"grid\":" + std::to_string(g2::kGridBits) + ",\"hash\":\"" + h + "\",\"model_ms\":" + std::to_string(int(ms)) + ",\"stats\":" + stats_json(st);
     for (size_t oi = 0; oi < oracles.size(); ++oi) {
-      const jd::Reference ref = jd::reference(f, frames[j.fi], scales[j.si], oracles[oi], judge_pool);
+      const jd::Reference ref = jd::reference(f, frames[j.fi], scales[j.si], oracles[oi], judge_pool, t0::Mode::Hybrid64,
+                                                  g2::kGridBits);
       const jd::Result r = jd::compare(ref, cand);
       jd::accumulate(sums[{j.si, oi}], r);
       line += ",\"" + std::string(jd::oracle_name(oracles[oi])) + "\":" + jd::to_json(r);
@@ -554,6 +570,7 @@ int cmd_anchor(const Opts& o) {
     g2::Model m(pool);
     g2::Output out;
     g2::Stats st;
+    wait_load();
     m.render(pdl::frame(f, 0, 1.f), pdl::background(f), out, &st);
     const jd::Anchor a = jd::anchor_band(dir, form, frame_of(out));
     std::printf("%s\n", jd::to_json(a).c_str());

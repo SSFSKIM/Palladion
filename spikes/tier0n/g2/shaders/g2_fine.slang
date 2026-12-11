@@ -13,7 +13,8 @@
 //     both forms are the exact winding, and the analytic parts round per segment the same way.
 #include "g2_common.slang"
 
-static const uint kTileGrid = 4096u;
+static const uint kTileGrid = uint(G2_TILE_GRID);
+static const float kInvGrid = 1.0f / float(G2_GRID);  // 2^-G2_GRID_BITS: grid units to pixels, exactly
 
 // G2_PROFILE (a SPIR-V variant, `tier0n-g2 profile`): cycle counts of the fine pass's phases (thread 0, barrier to
 // barrier: the group's critical path) and of each pixel form (every thread), into the debug counters
@@ -247,8 +248,8 @@ int corr(Edge e, int64_t Lx, int64_t Ty, int64_t Y) {
 }
 int64_t corr_area(Edge e, int64_t Lx, int64_t Ty, int64_t Yp1) {
   int64_t a = 0;
-  if (e.sx < Lx && e.sy > Ty) a -= clamp(Yp1 - e.sy, int64_t(0), int64_t(256)) * 256;
-  if (e.ex < Lx && e.ey > Ty) a += clamp(Yp1 - e.ey, int64_t(0), int64_t(256)) * 256;
+  if (e.sx < Lx && e.sy > Ty) a -= clamp(Yp1 - e.sy, int64_t(0), int64_t(G2_GRID)) * G2_AREA_UNIT;
+  if (e.ex < Lx && e.ey > Ty) a += clamp(Yp1 - e.ey, int64_t(0), int64_t(G2_GRID)) * G2_AREA_UNIT;
   return a;
 }
 // e's signed part of the pixel's winding integral (2^16 a pixel; model.cpp's analytic branch)
@@ -260,7 +261,7 @@ int64_t part(Edge e, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
   int64_t lo = min(na, nb), hi = max(na, nb);
   int64_t p;
   if (hi <= mul32(Xp0, e.dy)) {
-    p = (yb - ya) * 256;
+    p = (yb - ya) * G2_AREA_UNIT;
   } else if (lo >= mul32(Xp1, e.dy)) {
     p = 0;
   } else {
@@ -276,10 +277,10 @@ int64_t part(Edge e, int64_t Xp0, int64_t Yp0, int64_t Xp1, int64_t Yp1) {
       xa = x1 - float(int(e.yt + e.dy - ya)) * sl;
       xb = x1 - float(int(e.yt + e.dy - yb)) * sl;
     }
-    float h = float(int(yb - ya)) * 0.00390625f;
+    float h = float(int(yb - ya)) * kInvGrid;
     // j from the constants, not a literal: with a literal 0, Slang's SPIR-V backend folds (1 - a) - (1 - b) to b - a
     // and 0.5 (u0 + u1) to 0.5 (2 - (a + b)), which are not the model's float operations
-    float v = h * area_right(xa * 0.00390625f, xb * 0.00390625f, cF(C_FZERO));
+    float v = h * area_right(xa * kInvGrid, xb * kInvGrid, cF(C_FZERO));
     p = int64_t(int(floor(v * 65536.0f + 0.5f)));
   }
   return int64_t(e.dir) * p;
@@ -386,15 +387,15 @@ uint q8(float x) {
 // the entry; a second entry makes the pixel complex); mode 1: list the segment (id: its index in the entry) in buffer
 // buf.
 void visit_row(Edge e, int64_t L, int64_t top, int py, uint mode, uint id, uint buf) {
-  const int64_t Y0 = top + int64_t(py) * 256, Y1 = Y0 + 256;
+  const int64_t Y0 = top + int64_t(py) * G2_GRID, Y1 = Y0 + G2_GRID;
   int64_t lo, hi, den;
   if (!x_in_band(e, Y0, Y1, lo, hi, den)) return;
   const float fl = float(lo) / float(den), fh = float(hi) / float(den);
-  const int c0 = max(int(floor((fl - float(L)) * 0.00390625f)) - 1, 0);
-  const int c1 = min(int(floor((fh - float(L)) * 0.00390625f)) + 1, 15);
+  const int c0 = max(int(floor((fl - float(L)) * kInvGrid)) - 1, 0);
+  const int c1 = min(int(floor((fh - float(L)) * kInvGrid)) + 1, 15);
   for (int c = c0; c <= c1; ++c) {
-    const int64_t X0 = L + int64_t(c) * 256;
-    if (lo > mul32(X0 + 256, den) || hi < mul32(X0, den)) continue;
+    const int64_t X0 = L + int64_t(c) * G2_GRID;
+    if (lo > mul32(X0 + G2_GRID, den) || hi < mul32(X0, den)) continue;
     const uint pp = uint(py) * 16u + uint(c);
     if (mode == 0u) {
       uint old;
@@ -411,17 +412,17 @@ void visit_row(Edge e, int64_t L, int64_t top, int py, uint mode, uint id, uint 
 }
 // every pixel row of the tile the segment's closed y extent reaches
 void visit(Edge e, int64_t L, int64_t top, uint mode, uint id, uint buf) {
-  const int py0 = int(clamp(((e.yt - top) >> 8) - 1, int64_t(0), int64_t(15)));
-  const int py1 = int(clamp((e.yt + e.dy - top) >> 8, int64_t(0), int64_t(15)));
+  const int py0 = int(clamp(((e.yt - top) >> G2_GRID_BITS) - 1, int64_t(0), int64_t(15)));
+  const int py1 = int(clamp((e.yt + e.dy - top) >> G2_GRID_BITS, int64_t(0), int64_t(15)));
   for (int py = py0; py <= py1; ++py) visit_row(e, L, top, py, mode, id, buf);
 }
 
-// The first column whose corner (L + 256 c, Y) lies right of e (0 to 16), e crossing the row (in_rows(e, Y))
+// The first column whose corner (L + G2_GRID c, Y) lies right of e (0 to 16), e crossing the row (in_rows(e, Y))
 int first_right(Edge e, int64_t L, int64_t Y) {
   const float x = float(e.xt) + float(Y - e.yt) * (float(e.dx) / float(e.dy));
-  int c = clamp(int(floor((x - float(L)) * 0.00390625f)) + 1, 0, 16);
-  for (int i = 0; i < 17 && c > 0 && right_of(e, L + int64_t(c - 1) * 256, Y); ++i) c -= 1;
-  for (int i = 0; i < 17 && c < 16 && !right_of(e, L + int64_t(c) * 256, Y); ++i) c += 1;
+  int c = clamp(int(floor((x - float(L)) * kInvGrid)) + 1, 0, 16);
+  for (int i = 0; i < 17 && c > 0 && right_of(e, L + int64_t(c - 1) * G2_GRID, Y); ++i) c -= 1;
+  for (int i = 0; i < 17 && c < 16 && !right_of(e, L + int64_t(c) * G2_GRID, Y); ++i) c += 1;
   return c;
 }
 
@@ -925,7 +926,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   PROF(const uint pc2 = pclk(); pAcc[1] = pc2 - pc1;)
 
   const bool complex = sCx[lid] != 0u;
-  const int64_t Xp0 = int64_t(px) * 256, Yp0 = int64_t(py) * 256, Xp1 = Xp0 + 256, Yp1 = Yp0 + 256;
+  const int64_t Xp0 = int64_t(px) * G2_GRID, Yp0 = int64_t(py) * G2_GRID, Xp1 = Xp0 + G2_GRID, Yp1 = Yp0 + G2_GRID;
   uint4 sc = uint4(0u, 0u, 0u, 0u);
   Frags fr;
   fr.overflows = 0u;
@@ -955,13 +956,13 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         const uint j = i >> 4;
         const int r = int(i & 15u);
         Edge e = seg_at(sBase[s] + j);
-        const int64_t Y = top + int64_t(r) * 256;
+        const int64_t Y = top + int64_t(r) * G2_GRID;
         if (r == 0 && e.dir != 0 && in_rows(e, top) && right_of(e, L, top)) InterlockedAdd(sKacc[buf], -e.dir);
         int corr0 = 0;
         if (e.sx < L && e.sy > top && e.sy <= Y) corr0 -= 1;
         if (e.ex < L && e.ey > top && e.ey <= Y) corr0 += 1;
         if (corr0 != 0) InterlockedAdd(sDelta[buf][uint(r) * 16u], corr0);
-        if (Y > e.yt + e.dy || Y + 256 < e.yt) continue;  // the segment does not reach the row's closed band
+        if (Y > e.yt + e.dy || Y + G2_GRID < e.yt) continue;  // the segment does not reach the row's closed band
         if (e.dir != 0 && in_rows(e, Y)) {
           const int c = first_right(e, L, Y);
           if (c < 16) InterlockedAdd(sDelta[buf][uint(r) * 16u + uint(c)], e.dir);
@@ -1017,7 +1018,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
         const int sx0 = sSX[lane], sy0 = sSY[lane], sx1 = sSX[lane + 32u], sy1 = sSY[lane + 32u];
         for (uint q = wv; q < nq && q < 256u; q += 8u) {
           const uint pp = QI[q];
-          const int64_t X0 = L + int64_t(pp & 15u) * 256, Y0 = top + int64_t(pp >> 4) * 256;
+          const int64_t X0 = L + int64_t(pp & 15u) * G2_GRID, Y0 = top + int64_t(pp >> 4) * G2_GRID;
           const uint ntq = sTN[buf][pp];
           const bool listed = ntq <= 8u;
           const uint m = listed ? ntq : cnt;
@@ -1034,7 +1035,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
               for (uint j0 = 0u; j0 < cnt; j0 += 32u) {
                 const uint jl = j0 + lane;
                 const int4 rl = jl < cnt ? raw_at(sBase[s] + jl) : int4(0, 0, 0, 0);
-                uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + 256, Y0, Y0 + 256)).x;
+                uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + G2_GRID, Y0, Y0 + G2_GRID)).x;
                 for (uint b = 0u; b < 32u && hit != 0u; ++b) {
                   const uint l = firstbitlow(hit);
                   hit &= hit - 1u;
@@ -1049,8 +1050,9 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 #endif
             const Edge e = edge_of(r);
             const int64_t Kp = Kq - int64_t(WaveActiveSum(lane < 8u && has ? at_corner(e, X0, Y0) : 0));
-            if (arc_lanes(r, has, i, ntq, X0, Y0, X0 + 256, Y0 + 256)) {
-              const int a = lane < 8u && has ? int(corr_area(e, X0, Y0, Y0 + 256) + part(e, X0, Y0, X0 + 256, Y0 + 256)) : 0;
+            if (arc_lanes(r, has, i, ntq, X0, Y0, X0 + G2_GRID, Y0 + G2_GRID)) {
+              const int64_t X1 = X0 + G2_GRID, Y1 = Y0 + G2_GRID;
+              const int a = lane < 8u && has ? int(corr_area(e, X0, Y0, Y1) + part(e, X0, Y0, X1, Y1)) : 0;
               const int64_t A = Kp * 65536 + int64_t(WaveActiveSum(a));
               const uint k = cU(C_POS + j);
               const int t = has ? at_sample(e, X0, Y0, sSX[k], sSY[k]) : 0;
@@ -1080,7 +1082,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
             for (uint j0 = 0u; j0 < cnt; j0 += 32u) {
               const uint jl = j0 + lane;
               const int4 rl = jl < cnt ? raw_at(sBase[s] + jl) : int4(0, 0, 0, 0);
-              uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + 256, Y0, Y0 + 256)).x;
+              uint hit = WaveActiveBallot(jl < cnt && meets(edge_of(rl), X0, X0 + G2_GRID, Y0, Y0 + G2_GRID)).x;
               for (uint b = 0u; b < 32u && hit != 0u; ++b) {
                 const uint l = firstbitlow(hit);
                 hit &= hit - 1u;

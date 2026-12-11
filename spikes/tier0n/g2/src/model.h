@@ -1,7 +1,7 @@
 // G2's function on the CPU: the oracle G2's GPU kernels must equal byte for byte, and the place its rules are stated.
 //
 // G2 is a GPU-shaped Tier 0 for the round in which byte identity with production is lifted (notes/g2.md). It meets
-// the visual properties with FXP's edge rule (segments snapped to 2^-8 px, an exact integer side test) and draws the
+// the visual properties with FXP's edge rule (segments snapped to 2^-10 px, an exact integer side test) and draws the
 // final colour directly: no strip buffer. Per frame:
 //   1. flatten (production's flatten, its view and tolerance) and FXP's grid (the far-segment cut and the snap);
 //   2. bin: every segment into the 16 x 16 tiles whose closed box it meets ("in-list"), and a backdrop delta at
@@ -25,8 +25,21 @@ namespace tier0n::g2 {
 namespace t0 = palladion::render::tier0;
 
 inline constexpr int kTile = 16;           // pixels per tile side
-inline constexpr int kGrid = 256;          // grid units per pixel (FXP's F = 8)
+// The snap grid: 2^-F px (FXP's F; ruled 2026-12-11, from 8). Every grid-dependent constant of the function derives
+// from kGridBits here, and the kernels' from G2_GRID_BITS (shaders/g2_layout.h; g2.cpp asserts they agree):
+//   kGrid       grid units a pixel (2^F); the 64-sample pattern is floor(sample * kGrid)
+//   kTileGrid   grid units a tile (2^(F + 4)): binning, the backdrop's crossing column floor(Q / (dy kTileGrid))
+//   kAreaUnit   the winding integral's unit (2^16 a pixel) per grid unit of a pixel-wide row: 2^(16 - F)
+//   kInvGrid    2^-F, the analytic area's float conversion from grid units to pixels (exact)
+//   kGridLimit  frames and the band O stay below 2^(24 - F) px, so every snapped coordinate is an exact float and an
+//               int32 (|x| 2^F < 2^24), and every side-test product stays below 2^51
+inline constexpr int kGridBits = 10;
+inline constexpr int kGrid = 1 << kGridBits;
 inline constexpr int kTileGrid = kTile * kGrid;
+inline constexpr int kAreaUnit = 65536 / kGrid;
+inline constexpr float kInvGrid = 1.f / float(kGrid);
+inline constexpr int kGridLimit = 1 << (24 - kGridBits);
+static_assert(kGridBits >= 3 && kGridBits <= 10, "FxpBuilder's range, and kAreaUnit an integer");
 inline constexpr int kFragments = 6;       // fragments of a complex pixel (production's KF)
 inline constexpr int kMaxShortcut = 8;     // segments of one draw in a pixel beyond which analytic area is not tried
 

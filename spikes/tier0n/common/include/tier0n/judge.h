@@ -63,7 +63,8 @@ uint16_t to_half(float f);
 
 enum class Oracle : uint8_t {
   Production = 0,  // production's StripBuilder (binary64 canonical-edge rule)
-  Fxp = 1,         // FXP's builder, F = 8, float32 piece setup (spikes/tier0n/fxp; the rule G1's Metal kernels and G2 use)
+  Fxp = 1,         // FXP's builder, float32 piece setup (spikes/tier0n/fxp; the rule G1's Metal kernels and G2 use), on
+                   // a 2^-F px grid: reference()'s fxp_bits, 8 by default (G1's); G2's tools pass its own (model.h)
 };
 Oracle parse_oracle(const std::string& s);  // "prod" | "production", "fxp"
 const char* oracle_name(Oracle o);
@@ -76,9 +77,10 @@ struct Reference {
 };
 
 // Builds frame `frame` of `file` at `scale` with the oracle's builder in `mode` (hybrid64 unless a candidate
-// computes another mode's function), resolves it with production's CPU mirror and composites it.
+// computes another mode's function), resolves it with production's CPU mirror and composites it. fxp_bits: the FXP
+// oracle's grid, 2^-F px (3..10; production's oracle ignores it).
 Reference reference(const palladion::perf::pdl::File& file, uint32_t frame, float scale, Oracle oracle,
-                    t0::ThreadPool& pool, t0::Mode mode = t0::Mode::Hybrid64);
+                    t0::ThreadPool& pool, t0::Mode mode = t0::Mode::Hybrid64, int fxp_bits = 8);
 
 // ------------------------------------------------------------------ the distribution
 

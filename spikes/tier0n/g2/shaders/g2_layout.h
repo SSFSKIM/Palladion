@@ -54,7 +54,7 @@
 #define C_NDL 30      // the display list's draws (DRAWS holds, after the C_ND records, each visible draw's display-list
                       // index, then each display-list draw's visible ordinal or ~0)
 #define C_HDR 160     // 4 words: the frame header's hash (size, background, output form, tolerance, pattern)
-#define C_SXQ 32      // 64 ints: floor(sample x * 256)
+#define C_SXQ 32      // 64 ints: floor(sample x * G2_GRID)
 #define C_SYQ 96      // 64 ints
 #define C_REG 164     // per region: word offset into WORK, capacity (in records)
 #define R_DRAWX 0
@@ -116,5 +116,10 @@
 #define E_LANES 64u   // a subgroup's lanes are not 32 consecutive threads of the group (the fine pass's prefix and ballots need it)
 
 #define G2_TILE 16
-#define G2_GRID 256
+// the snap grid, 2^-G2_GRID_BITS px: model.h kGridBits (g2.cpp asserts they agree), each derived constant as there
+#define G2_GRID_BITS 10
+#define G2_GRID (1 << G2_GRID_BITS)                  // grid units a pixel
+#define G2_TILE_GRID_BITS (G2_GRID_BITS + 4)         // log2 of G2_TILE * G2_GRID
+#define G2_TILE_GRID (1 << G2_TILE_GRID_BITS)        // grid units a tile
+#define G2_AREA_UNIT (65536 / G2_GRID)               // the winding integral (2^16 a pixel) per grid unit of a row
 #define G2_MAX_ENT 512  // at least 512: the fine pass's phase B reuses sKey, sPt and sOrd (dead after the sort) as 256- and 512-word arrays
