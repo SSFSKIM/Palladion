@@ -451,21 +451,119 @@ uint vis_of(uint i) { return gDraws[cU(C_ND) * (G2_DRAW_WORDS + 1u) + i]; }
 // ---------------------------------------------------------------- composite from kept coverage
 // The tile's pixels from a record r (its coverage) and this frame's draws: the entry of rank j is sDraw[d0 + j] (the
 // composite-only entry: the record's own draws; the fine pass: this frame's at the same rank). The composite is the
-// fine pass's, in the same order.
-void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {
+// fine pass's, in the same order. Three loaders of the per-entry data, byte for byte the same (the kernel shape is
+// per backend): plain (every pixel loads what it needs), lanes (32 entries a batch loaded across a subgroup's lanes,
+// taken by broadcast), tg (32 entries a batch staged in threadgroup memory by the group, two barriers a batch).
+struct KPix {
+  uint4 sc;
+  Frags fr;
+  float4 tr;
+  bool complex;
+  uint q, cx32;
+  [mutating] void init(uint lid, uint cxw) {
+    q = lid & 31u;
+    cx32 = cxw;
+    complex = ((cx32 >> q) & 1u) != 0u;
+    sc = uint4(0u, 0u, 0u, 0u);
+    fr.overflows = 0u;
+    if (complex) fr.reset();
+    tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
+  }
+  // one entry: its paint (flags, fixed colour, alpha) and, for an edged one, this subgroup's chunk and its two rows
+  [mutating] void entry(uint fli, uint4 fx, float alpha, bool edged, uint chi, uint ri0, uint ri1) {
+    const bool opaque = (fli & 2u) != 0u;
+    uint cov = 65536u, bits = 15u;
+    uint2 M = uint2(0xffffffffu, 0xffffffffu);
+    bool mask = false;
+    if (edged) {
+      cov = 0u;
+      bits = 0u;
+      M = uint2(0u, 0u);
+      const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
+      if (((met >> q) & 1u) != 0u) {
+        const uint before = met & ((1u << q) - 1u);
+        const uint a = chi + 2u + countbits(before) + countbits(before & cx32);
+        if (complex) {
+          M = uint2(gWork[kcw(a)], gWork[kcw(a + 1u)]);
+          mask = true;
+          cov = popc2(M) * 1024u;
+          [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
+            const uint s = cU(C_POS + k);
+            bits |= ((((s >> 5) != 0u ? M.y : M.x) >> (s & 31u)) & 1u) << k;
+          }
+        } else {
+          const uint w = gWork[kcw(a)];
+          cov = w & 0x1FFFFu;
+          bits = w >> 17;
+        }
+      } else if (((full >> q) & 1u) != 0u) {
+        cov = 65536u;
+        bits = 15u;
+        M = uint2(0xffffffffu, 0xffffffffu);
+      }
+    }
+    if (complex) {
+      if (mask) fr.apply_mask(M, fx, opaque);
+      else if (cov != 0u) fr.apply_all(fx, opaque);
+    } else if (cov != 0u) {
+      uint4 cc = scale_fixed(fx, cov);
+      sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
+    }
+    const float om = 1.0f - alpha;
+    if ((bits & 1u) != 0u) tr.x = tr.x * om;
+    if ((bits & 2u) != 0u) tr.y = tr.y * om;
+    if ((bits & 4u) != 0u) tr.z = tr.z * om;
+    if ((bits & 8u) != 0u) tr.w = tr.w * om;
+  }
+  void write(bool inframe, uint p) {
+    uint4 c = complex ? fr.mean() : sc;
+    if (!inframe) return;
+    const float k = 1.0f - float(c.w) * 5.9604644775390625e-08f;  // 2^-24
+    uint o = 0u;
+    o |= q8(float(c.x) * 5.9604644775390625e-08f + k * cF(C_BG)) << 0u;
+    o |= q8(float(c.y) * 5.9604644775390625e-08f + k * cF(C_BG + 1u)) << 8u;
+    o |= q8(float(c.z) * 5.9604644775390625e-08f + k * cF(C_BG + 2u)) << 16u;
+    o |= q8(float(c.w) * 5.9604644775390625e-08f + k * cF(C_BG + 3u)) << 24u;
+    gOut[p] = o;
+    if ((cU(C_FLAGS) & F_BS) != 0u) {
+      gBs[2u * p] = to_half(1.0f - tr.x) | (to_half(1.0f - tr.y) << 16);
+      gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
+    }
+  }
+};
+
+void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {  // plain
   const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
   const bool cxf = (hdr & 0x10000u) != 0u;
-  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu);
-  const uint q = lid & 31u, sg = lid >> 5, cx32 = cxf ? gWork[kcw(r + 1u + sg)] : 0u;
-  const bool complex = ((cx32 >> q) & 1u) != 0u;
-  uint4 sc = uint4(0u, 0u, 0u, 0u);
-  Frags fr;
-  fr.overflows = 0u;
-  if (complex) fr.reset();
-  float4 tr = float4(1.0f, 1.0f, 1.0f, 1.0f);
-  uint erb = 0u;  // edged entries before this batch
-  // 32 entries a batch: lane i loads entry j0 + i's word, paint, and its chunk (this subgroup's two rows) at once, so
-  // the loads are independent and wide; the per-entry loop below takes them by broadcast
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint er = 0u;
+  for (uint j = 0u; j < n; ++j) {
+    const uint db = sDraw[d0 + j] * G2_DRAW_WORDS;
+    const bool ed = (gWork[kcw(e0 + j)] & 0x80000000u) != 0u;
+    uint ch = 0u, r0 = 0u, r1 = 0u;
+    if (ed) {
+      ch = gWork[kcw(tab0 + 8u * er + sg)];
+      er += 1u;
+      if (ch != 0u) {
+        r0 = gWork[kcw(ch)];
+        r1 = gWork[kcw(ch + 1u)];
+      }
+    }
+    k.entry(gDraws[db + 11u], uint4(gDraws[db + 12u], gDraws[db + 13u], gDraws[db + 14u], gDraws[db + 15u]),
+            asfloat(gDraws[db + 10u]), ed, ch, r0, r1);
+  }
+  k.write(inframe, p);
+}
+
+void compose_pixels_lanes(uint r, uint d0, uint lid, bool inframe, uint p) {
+  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), q = lid & 31u, sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint erb = 0u;
   for (uint j0 = 0u; j0 < n; j0 += 32u) {
     const uint jl = j0 + q;
     uint ew = 0u, fl = 0u, ch = 0u, r0 = 0u, r1 = 0u, al = 0u;
@@ -488,71 +586,66 @@ void compose_pixels(uint r, uint d0, uint lid, bool inframe, uint p) {
     }
     erb += countbits(eb);
     const uint m = min(32u, n - j0);
-    for (uint i = 0u; i < m; ++i) {
-      const uint fli = WaveReadLaneAt(fl, i);
-      const bool opaque = (fli & 2u) != 0u;
-      const uint4 fx = uint4(WaveReadLaneAt(fxl.x, i), WaveReadLaneAt(fxl.y, i), WaveReadLaneAt(fxl.z, i),
-                             WaveReadLaneAt(fxl.w, i));
-      const float alpha = asfloat(WaveReadLaneAt(al, i));
-      uint cov = 65536u, bits = 15u;
-      uint2 M = uint2(0xffffffffu, 0xffffffffu);
-      bool mask = false;
-      if (((eb >> i) & 1u) != 0u) {
-        const uint chi = WaveReadLaneAt(ch, i);
-        const uint ri0 = WaveReadLaneAt(r0, i), ri1 = WaveReadLaneAt(r1, i);
-        cov = 0u;
-        bits = 0u;
-        M = uint2(0u, 0u);
-        const uint met = (ri0 >> 16) | (ri1 & 0xFFFF0000u), full = (ri0 & 0xFFFFu) | (ri1 << 16);
-        if (((met >> q) & 1u) != 0u) {
-          const uint before = met & ((1u << q) - 1u);
-          const uint a = chi + 2u + countbits(before) + countbits(before & cx32);
-          if (complex) {
-            M = uint2(gWork[kcw(a)], gWork[kcw(a + 1u)]);
-            mask = true;
-            cov = popc2(M) * 1024u;
-            [ForceUnroll] for (uint k = 0u; k < 4u; ++k) {
-              const uint s = cU(C_POS + k);
-              bits |= ((((s >> 5) != 0u ? M.y : M.x) >> (s & 31u)) & 1u) << k;
-            }
-          } else {
-            const uint w = gWork[kcw(a)];
-            cov = w & 0x1FFFFu;
-            bits = w >> 17;
-          }
-        } else if (((full >> q) & 1u) != 0u) {
-          cov = 65536u;
-          bits = 15u;
-          M = uint2(0xffffffffu, 0xffffffffu);
+    for (uint i = 0u; i < m; ++i)
+      k.entry(WaveReadLaneAt(fl, i), uint4(WaveReadLaneAt(fxl.x, i), WaveReadLaneAt(fxl.y, i), WaveReadLaneAt(fxl.z, i),
+              WaveReadLaneAt(fxl.w, i)), asfloat(WaveReadLaneAt(al, i)), ((eb >> i) & 1u) != 0u,
+              WaveReadLaneAt(ch, i), WaveReadLaneAt(r0, i), WaveReadLaneAt(r1, i));
+  }
+  k.write(inframe, p);
+}
+
+groupshared uint tEw[32], tFl[32], tAl[32], tRk[32], tFx[128], tCh[256], tR[512];
+groupshared uint tTot;
+void compose_pixels_tg(uint r, uint d0, uint lid, bool inframe, uint p) {
+  const uint hdr = gWork[kcw(r)], n = min(hdr & 0xFFFFu, uint(FINE_ENT));
+  const bool cxf = (hdr & 0x10000u) != 0u;
+  const uint e0 = r + 1u + (cxf ? 8u : 0u), tab0 = e0 + (hdr & 0xFFFFu), sg = lid >> 5;
+  KPix k;
+  k.init(lid, cxf ? gWork[kcw(r + 1u + sg)] : 0u);
+  uint erb = 0u;
+  for (uint j0 = 0u; j0 < n; j0 += 32u) {
+    GroupMemoryBarrierWithGroupSync();  // the previous batch's reads are done
+    if (lid < 32u) {  // the batch's entries: word, paint, edged rank (one subgroup)
+      const uint jl = j0 + lid;
+      uint ew = 0u;
+      if (jl < n) {
+        ew = gWork[kcw(e0 + jl)];
+        const uint db = sDraw[d0 + jl] * G2_DRAW_WORDS;
+        tAl[lid] = gDraws[db + 10u];
+        tFl[lid] = gDraws[db + 11u];
+        [ForceUnroll] for (uint c = 0u; c < 4u; ++c) tFx[4u * lid + c] = gDraws[db + 12u + c];
+      }
+      const bool ed = jl < n && (ew & 0x80000000u) != 0u;
+      const uint eb = WaveActiveBallot(ed).x;
+      tEw[lid] = ew;
+      tRk[lid] = countbits(eb & ((1u << lid) - 1u));
+      if (lid == 0u) tTot = countbits(eb);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    {  // one thread per (entry, subgroup's chunk): the chunk offset and its two rows
+      const uint i = lid >> 3, c = lid & 7u;
+      uint ch = 0u, a0 = 0u, a1 = 0u;
+      if (j0 + i < n && (tEw[i] & 0x80000000u) != 0u) {
+        ch = gWork[kcw(tab0 + 8u * (erb + tRk[i]) + c)];
+        if (ch != 0u) {
+          a0 = gWork[kcw(ch)];
+          a1 = gWork[kcw(ch + 1u)];
         }
       }
-      if (complex) {
-        if (mask) fr.apply_mask(M, fx, opaque);
-        else if (cov != 0u) fr.apply_all(fx, opaque);
-      } else if (cov != 0u) {
-        uint4 cc = scale_fixed(fx, cov);
-        sc = (opaque && cov >= 65536u) ? cc : over(sc, cc);
-      }
-      const float om = 1.0f - alpha;
-      if ((bits & 1u) != 0u) tr.x = tr.x * om;
-      if ((bits & 2u) != 0u) tr.y = tr.y * om;
-      if ((bits & 4u) != 0u) tr.z = tr.z * om;
-      if ((bits & 8u) != 0u) tr.w = tr.w * om;
+      tCh[lid] = ch;
+      tR[2u * lid] = a0;
+      tR[2u * lid + 1u] = a1;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    erb += tTot;
+    const uint m = min(32u, n - j0);
+    for (uint i = 0u; i < m; ++i) {
+      const uint x = 8u * i + sg;
+      k.entry(tFl[i], uint4(tFx[4u * i], tFx[4u * i + 1u], tFx[4u * i + 2u], tFx[4u * i + 3u]), asfloat(tAl[i]),
+              (tEw[i] & 0x80000000u) != 0u, tCh[x], tR[2u * x], tR[2u * x + 1u]);
     }
   }
-  uint4 c = complex ? fr.mean() : sc;
-  if (!inframe) return;
-  const float k = 1.0f - float(c.w) * 5.9604644775390625e-08f;  // 2^-24
-  uint o = 0u;
-  o |= q8(float(c.x) * 5.9604644775390625e-08f + k * cF(C_BG)) << 0u;
-  o |= q8(float(c.y) * 5.9604644775390625e-08f + k * cF(C_BG + 1u)) << 8u;
-  o |= q8(float(c.z) * 5.9604644775390625e-08f + k * cF(C_BG + 2u)) << 16u;
-  o |= q8(float(c.w) * 5.9604644775390625e-08f + k * cF(C_BG + 3u)) << 24u;
-  gOut[p] = o;
-  if ((cU(C_FLAGS) & F_BS) != 0u) {
-    gBs[2u * p] = to_half(1.0f - tr.x) | (to_half(1.0f - tr.y) << 16);
-    gBs[2u * p + 1u] = to_half(1.0f - tr.z) | (to_half(1.0f - tr.w) << 16);
-  }
+  k.write(inframe, p);
 }
 
 [shader("compute")]
@@ -1161,9 +1254,7 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
 // solid's opacity is as recorded (the cut). The composite is the fine pass's, in the same order.
 groupshared uint cStale;
 
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void g2_compose(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+void compose_tile(uint3 gid, uint lid, uint variant) {
   const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
   const uint t = gid.x, tx = t % TX, ty = t / TX;
   const uint px = tx * 16u + (lid & 15u), py = ty * 16u + (lid >> 4);
@@ -1214,5 +1305,17 @@ void g2_compose(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     if (lid == 0u) error(E_STALE);
     return;
   }
-  compose_pixels(r, 0u, lid, inframe, p);
+  if (variant == 1u) compose_pixels_lanes(r, 0u, lid, inframe, p);
+  else if (variant == 2u) compose_pixels_tg(r, 0u, lid, inframe, p);
+  else compose_pixels(r, 0u, lid, inframe, p);
 }
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 0u); }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_lanes(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 1u); }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_compose_tg(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) { compose_tile(gid, lid, 2u); }

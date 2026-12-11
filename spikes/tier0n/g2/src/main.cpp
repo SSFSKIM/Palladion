@@ -103,6 +103,7 @@ struct Args {
   int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
   int back = 1;               // ref: the reference is the frame this many list positions back
   bool oracle = false;        // ref: kept tiles are computed anyway and their records compared with the reference's
+  uint32_t compose = 0;       // compose: the loader (plain, lanes, tg)
 };
 
 // One tile's kept record in the canonical form (notes/g2.md "Kept coverage"): header, complex pixels, entry words,
@@ -687,6 +688,7 @@ int cmd_compose(const Args& a) {
     go.reuse = false;
     go.keep = true;
     go.keep_mb = a.keep_mb;
+    go.compose = a.compose;
     g2::Gpu gpu(*dev, file.paths, go);
     const t0::DisplayList dr = pdl::frame(file, uint32_t(a.ref), scale);
     g2::GpuCounts c;
@@ -783,10 +785,11 @@ int cmd_compose(const Args& a) {
     if (cc.error) throw std::runtime_error("g2: " + g2::Gpu::error_text(cc.error));
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2-compose-%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"ref\":%d,"
                 "\"frame\":%u,\"gpu_ms\":{\"compose\":%.4f},\"gpu_total_ms\":%.4f,\"record_bytes\":%llu,"
                 "\"backend\":\"%s\",\"adapter\":\"%s\",\"load\":%.2f,\"commit\":\"%s\",\"uptime_token\":\"%s\"}\n",
-                a.bs ? "-bs" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
+                a.compose == 1 ? "lanes" : a.compose == 2 ? "tg" : "plain", a.bs ? "-bs" : "", jesc(workload).c_str(),
+                dls[0].width, dls[0].height, a.ref, frames[0], median(ms),
                 median(ms), (unsigned long long)(c.kc_words * 4), info.backend.c_str(), jesc(info.adapter).c_str(),
                 load[0], jesc(a.commit).c_str(), jesc(a.token).c_str());
     std::fflush(stdout);
@@ -941,6 +944,10 @@ int main(int argc, char** argv) {
       else if (s == "--keep") a.keep = true;
       else if (s == "--back") a.back = std::stoi(next());
       else if (s == "--oracle") a.oracle = true;
+      else if (s == "--compose") {
+        const std::string v = next();
+        a.compose = v == "lanes" ? 1u : v == "tg" ? 2u : v == "plain" ? 0u : throw std::runtime_error("--compose plain|lanes|tg");
+      }
       else if (s == "--keep-mb") a.keep_mb = uint32_t(std::stoul(next()));
       else if (s == "--ref") a.ref = std::stoi(next());
       else if (s == "--drop") a.drop = std::stoi(next());

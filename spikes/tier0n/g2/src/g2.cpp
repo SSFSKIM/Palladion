@@ -87,7 +87,7 @@ struct Gpu::Impl {
     k_scan = dev.kernel(geom, "g2_scan");
     k_place = dev.kernel(geom, "g2_place");
     k_fine = dev.kernel(fine, "g2_fine");
-    k_compose = dev.kernel(fine, "g2_compose");
+    k_compose = dev.kernel(fine, o.compose == 1 ? "g2_compose_lanes" : o.compose == 2 ? "g2_compose_tg" : "g2_compose");
     upload_resident(ps);
     ctr = dev.create(CTR_WORDS * 4, gpu::Mem::Device);
     slots.resize(std::max<uint32_t>(opt.slots, 1));
