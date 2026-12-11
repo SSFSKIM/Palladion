@@ -341,7 +341,8 @@ int cmd_check(const Args& a) {
           if (a.judge) {
             std::string line = "{\"key\":\"" + label + "\",\"hash\":\"" + h + "\"";
             for (jd::Oracle o : {jd::Oracle::Fxp, jd::Oracle::Production}) {
-              const jd::Reference ref = jd::reference(file, k.frame, std::stof(st[k.si]), o, pool);
+              const jd::Reference ref = jd::reference(file, k.frame, std::stof(st[k.si]), o, pool, t0::Mode::Hybrid64,
+                                                      g2::kGridBits);
               line += ",\"" + std::string(jd::oracle_name(o)) + "\":" + jd::to_json(jd::compare(ref, cand));
             }
             std::printf("%s}\n", line.c_str());
@@ -1062,7 +1063,7 @@ int cmd_mixed(const Args& a) {
         auto* e = dev->begin();
         if (a.mapped) {
           const g2::Gpu::MappedRecords mr = gpu.map_records(f, m.kc.size());
-          gpu.upload_mapped(e, f, m.kc.size(), write_mapped(m.kc, m.kc_off, mr.base, mr.words));
+          gpu.upload_mapped(e, f, m.kc.size(), write_mapped(m.kc, m.kc_off, mr.base, mr.words), g2::kGridBits);
         } else {
           gpu.upload_records(e, f, m.kc, m.kc_off);
         }
@@ -1096,7 +1097,7 @@ int cmd_mixed(const Args& a) {
         const g2::Gpu::MappedRecords mr = gpu.map_records(f, up_kc.size());
         const std::vector<uint32_t> off = write_mapped(up_kc, up_off, mr.base, mr.words);
         const Clock::time_point h0 = Clock::now();
-        gpu.upload_mapped(e, f, up_kc.size(), off);
+        gpu.upload_mapped(e, f, up_kc.size(), off, g2::kGridBits);
         host_ms.push_back(ms_since(h0));
       } else {
         const Clock::time_point h0 = Clock::now();

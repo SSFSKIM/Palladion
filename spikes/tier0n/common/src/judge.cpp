@@ -87,13 +87,14 @@ uint16_t to_half(float f) {
   return uint16_t(sign | h);
 }
 
-Reference reference(const pdl::File& file, uint32_t frame, float scale, Oracle oracle, t0::ThreadPool& pool, t0::Mode mode) {
+Reference reference(const pdl::File& file, uint32_t frame, float scale, Oracle oracle, t0::ThreadPool& pool,
+                    t0::Mode mode, int fxp_bits) {
   const t0::DisplayList dl = pdl::frame(file, frame, scale);
   t0::StripBuffer sb;
   const t0::Config cfg{mode, 64, nullptr, t0::kFlattenTolerance};
   if (oracle == Oracle::Fxp) {
     tier0n::fxp::FxpBuilder b(pool);
-    b.build(dl, cfg, sb, 8, true);
+    b.build(dl, cfg, sb, fxp_bits, true);
   } else {
     t0::StripBuilder b(pool);
     b.build(dl, cfg, sb);
