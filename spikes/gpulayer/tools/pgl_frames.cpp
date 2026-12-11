@@ -121,7 +121,7 @@ std::vector<std::string> split(const std::string& s, char sep = ',') {
 // ---------------------------------------------------------------------------------------------------------------------
 
 struct Args {
-    std::string path = "layer", pdl, package, frames, backend, sync = "derived", wait = "none", delivery = "hash", hashes, dump;
+    std::string path = "layer", pdl, package, frames, backend, sync = "derived", wait = "none", delivery = "hash", hashes, dump, label;
     float scale = 1;
     uint32_t width = 0, height = 0;
     int repeat = 1, threads = 1, pool = 0, pack = 1, depth = 2, listsPerSubmit = 0, wide = 64;
@@ -206,6 +206,7 @@ Args parse(int argc, char** argv) {
         else if (s == "--delivery") a.delivery = next();
         else if (s == "--hashes") a.hashes = next();
         else if (s == "--dump") a.dump = next();
+        else if (s == "--label") a.label = next();
         else if (s == "--wide") a.wide = std::stoi(next());
         else if (s == "--mem-gb") a.memGb = std::stod(next());
         else if (s == "--ring-mb") a.ringMb = std::stod(next());
@@ -216,7 +217,7 @@ Args parse(int argc, char** argv) {
             std::exit(0);
         } else throw std::runtime_error("unknown option " + s);
     }
-    if (a.pdl.empty() == a.package.empty()) throw std::runtime_error("give one of --pdl and --package");
+    if (!a.pipelineTimes && a.pdl.empty() == a.package.empty()) throw std::runtime_error("give one of --pdl and --package");
     if (a.path != "layer" && a.path != "prod" && a.path != "renderer") throw std::runtime_error("--path layer|prod|renderer");
     if (a.path == "renderer" && a.package.empty()) throw std::runtime_error("--path renderer renders packages only");
     if (a.wait != "frame" && a.wait != "none") throw std::runtime_error("--wait frame|none");
@@ -1071,7 +1072,7 @@ int main(int argc, char** argv) {
         const double n = double(std::max<size_t>(1, res.order.size()));
         const char* token = std::getenv("PGL_UPTIME_TOKEN");
         std::printf(
-            "{\"tool\": \"pgl-frames\", \"path\": %s, %s, \"input\": %s, \"package\": %s, \"width\": %u, \"height\": %u, "
+            "{\"tool\": \"pgl-frames\", \"label\": %s, \"path\": %s, %s, \"input\": %s, \"package\": %s, \"width\": %u, \"height\": %u, "
             "\"scale\": %s, \"wide\": %d, \"frames\": %zu, \"distinct_frames\": %zu, \"tier1_frames_left_out\": %llu, "
             "\"empty_overlay_frames\": %llu, \"repeat\": %d, \"shuffle\": %s, \"delivery\": %s, \"wall_ms\": %.3f, "
             "\"fps\": %.2f, \"cpu_ms_per_frame\": {\"eval\": %.4f, \"strips\": %.4f, \"pack\": %.4f, \"record\": %.4f, "
@@ -1079,7 +1080,7 @@ int main(int argc, char** argv) {
             "\"wall_ms_per_frame\": %.4f, \"process_cpu_ms_per_frame\": %.4f, \"cpu_unattributed_ms_per_frame\": %.4f, "
             "\"strips_cpu_exact\": %s, \"gpu_busy_ms_per_frame\": %s, \"gpu_sum_ms_per_frame\": %s, \"submissions\": %llu, \"errors\": %llu, \"repeat_mismatches\": %llu, "
             "\"setup_ms\": %.1f, \"load\": %s, \"uptime_token\": %s%s}\n",
-            jsonStr(a.path).c_str(), deviceJson.c_str(), jsonStr(in.name).c_str(), in.package ? "true" : "false", in.W, in.H,
+            jsonStr(a.label).c_str(), jsonStr(a.path).c_str(), deviceJson.c_str(), jsonStr(in.name).c_str(), in.package ? "true" : "false", in.W, in.H,
             fmt(in.scale).c_str(), a.wide, res.order.size(), byFrame.size() ? byFrame.size() : in.frames.size(),
             (unsigned long long)in.tier1Frames, (unsigned long long)res.emptyOverlay, a.repeat,
             a.shuffled ? std::to_string(a.shuffle).c_str() : "null", jsonStr(a.delivery).c_str(), res.wallMs,
