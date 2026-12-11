@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import palladion as P
+from palladion import rate as R
 from palladion.timeline import scenelist as SL
 
 RECORD = json.loads((Path(__file__).parent / "scenelist_gen" / "scenelist.json").read_text())
@@ -44,33 +45,67 @@ class Replay:
 
     def build(self, a: dict):
         kind, label = a["a"], a["label"]
+        kw = {"run_time": float(a["run_time"])} if "run_time" in a else {}
+        if kind == "ChangeSpeed":  # the held animation's length scaled and its clock remapped, as the SDK's stand-in
+            from palladion.animation.speedmodifier import _remap, _segments
+
+            [x] = a["anims"]
+            held = self.build(x)
+            _, total, segments = _segments({float(k): v for k, v in a["speedinfo"].items()})
+            held.run_time *= total
+            if isinstance(held, SL.AnimationGroup):
+                held.rate_func = _remap(held.rate_func, total, segments)
+            return SL.ChangeSpeed(held, label=label)
         if kind in ("AnimationGroup", "LaggedStart", "Succession"):
-            anim = getattr(SL, kind)(*(self.build(x) for x in a["anims"]), label=label)
+            if "lag_ratio" in a:
+                kw["lag_ratio"] = a["lag_ratio"]
+            if "rate_func" in a:
+                kw["rate_func"] = getattr(R, a["rate_func"])
+            anim = getattr(SL, kind)(*(self.build(x) for x in a["anims"]), label=label, **kw)
             self._name(label, anim.group)
             self.recorded.append(label)
             return anim
         if kind == "Wait":
-            anim = SL.Wait(label=label)
+            anim = SL.Wait(label=label, **kw)
             self._name(label, anim.mobject)
             return anim
         if kind in ("FadeIn", "FadeOut"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
-            anim = getattr(SL, kind)(*(self.objs[x] for x in ms), label=label)
+            anim = getattr(SL, kind)(*(self.objs[x] for x in ms), label=label, **kw)
             if len(ms) > 1:
                 self._name(label, anim.mobject)
                 self.recorded.append(label)
             return anim
         if kind == "Indicate":
-            return SL.Indicate(self.objs[a["m"]], label=label)
+            return SL.Indicate(self.objs[a["m"]], label=label, **kw)
+        if kind == "ShowSubmobjectsOneByOne":
+            anim = SL.ShowSubmobjectsOneByOne(self.objs[a["m"]], label=label, **kw)
+            self._name(label, anim.mobject)
+            self.recorded.append(label)
+            return anim
+        if kind in ("Write", "Unwrite"):  # Manim's: `remover` defaults to `reverse`, `introducer` is not `reverse`
+            reverse = a.get("reverse", kind == "Unwrite")
+            flags = {"introducer": not reverse, "remover": a.get("remover", reverse)}
+            cls = SL.ReversedWrite if reverse else SL.Animation
+            return cls(self.objs[a["m"]], label=label, **flags, **kw)
+        if kind in ("ClockwiseTransform", "CounterclockwiseTransform"):  # Manim's: a Transform along an arc
+            return SL.Transform(self.objs[a["m"]], self.objs[a["t"]], label=label, **kw)
         if kind == "TransformMatchingShapes":
             keys = a["keys"]
+            options = {k: a[k] for k in ("transform_mismatches", "fade_transform_mismatches") if k in a}
+            if "key_map" in a:
+                options["key_map"] = {keys[x]: keys[y] for x, y in a["key_map"].items()}
             anim = SL.TransformMatchingShapes(self.objs[a["m"]], self.objs[a["t"]], label=label,
-                                              key=lambda q: keys[self.names[id(q)]])
-            for m in (anim.group, anim.ts, anim.fs, anim.fade_target_copy):
-                self._name(m.label, m)
+                                              key=lambda q: keys[self.names[id(q)]], **options, **kw)
+            made = [anim.group, anim.ts, anim.fs, anim.fade_target_copy, anim.km, anim._kmp]
+            for m in anim.animations:  # a FadeTransformPieces' group of the mismatches, and its copy
+                made += [m.mobject, *getattr(m.mobject, "members", ())]
+            for m in made:
+                if isinstance(m, SL.Made) and m.label is not None and id(m) not in self.names:
+                    self._name(m.label, m)
             self.matching.append(anim)
             return anim
-        anim = getattr(SL, kind)(self.objs[a["m"]], self.objs[a["t"]], label=label)
+        anim = getattr(SL, kind)(self.objs[a["m"]], self.objs[a["t"]], label=label, **kw)
         if a.get("replace") is False:
             anim.replace_mobject_with_target_in_scene = False
         if kind in ("FadeTransform", "FadeTransformPieces"):
@@ -106,6 +141,8 @@ class Replay:
                 assert {k: got[k] for k in ("mobjects", "foreground")} == next(after), self.case["name"]
             else:
                 want = next(after)
+                if self.case.get("copies") and "members" in want:  # the model adds no faded copy (`play_case`)
+                    want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
                 plays += 1
                 play = SL.Play(*(self.build(a) for a in arg))
                 if "raises" in want:

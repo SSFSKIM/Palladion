@@ -23,7 +23,13 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
   `TransformMatchingShapes`, `AnimationGroup`, `LaggedStart`, `Succession`. A
   `TransformMatchingShapes` also records `"keys"`: Manim's `get_mobject_key` of each part
   of its source and target, by name, at its construction (this process's hashes: what
-  matters is which are equal, and the order Python's `set` gives over them).
+  matters is which are equal, and the order Python's `set` gives over them). The guard
+  records' (`ported.py`) add: `"rate_func"` (a rate function of Manim's, by name),
+  `ShowSubmobjectsOneByOne` (`"m"`; its group is named by its label), `ChangeSpeed`
+  (`"anims"`: the one it holds, `"speedinfo"`), `ClockwiseTransform`,
+  `CounterclockwiseTransform`, `Write` and `Unwrite` (`"m"`, `"reverse"`, `"remover"`), and on a
+  `TransformMatchingShapes` `"transform_mismatches"`, `"fade_transform_mismatches"` and
+  `"key_map"` (part name -> part name, given to Manim as their keys).
 - `after`: one entry per play: `{"mobjects": [...], "foreground": [...], "members":
   {group: [...]}}`, or `{"raises": "Could not find"}` for a play whose clean-up Manim's
   `Scene.replace` refuses (the case ends there). Objects are named by the case's names
@@ -32,7 +38,9 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
   a `Wait`'s empty `Mobject` (its label), TransformMatchingShapes' group (its label), its
   copy of the target's unmatched parts (label + ".fade_target"), its internal groups
   (label + ".ts", ".fs") and its groups of one key (label + ".k<i>", in order of their
-  first part in the source's family). `members` covers the
+  first part in the source's family; a `key_map`'s group label + ".km" and its
+  `FadeTransformPieces`' group label + ".kmp", a `fade_transform_mismatches`'
+  `FadeTransformPieces`' group label + ".ftp"). `members` covers the
   case's groups and the labelled groups made so far (not TransformMatchingShapes', whose
   members are Manim's internal groups).
 
@@ -83,8 +91,11 @@ class Excluded(Exception):
 
 
 # -- running a case in Manim -----------------------------------------------------------
-def play_case(case: dict) -> list:
-    """The case's `after`, from Manim's dry run (raises Excluded)."""
+def play_case(case: dict, copies: bool | str = False) -> list:
+    """The case's `after`, from Manim's dry run (raises Excluded). `copies`: a named group's
+    members may hold the faded copies Manim's alignment pads them with (named "?"), and
+    the case is not excluded for them (the scene's lists still may not hold one, unless
+    `copies` is "all")."""
     names: dict[int, str] = {}
     objs: dict[str, object] = {}
     recorded: list[str] = []  # groups whose members are recorded, in order made
@@ -103,6 +114,21 @@ def play_case(case: dict) -> list:
     def build(a: dict):
         kind, label = a["a"], a["label"]
         kw = {k: a[k] for k in ("run_time", "lag_ratio") if k in a}
+        if "rate_func" in a:
+            kw["rate_func"] = getattr(M.rate_functions, a["rate_func"])
+        if kind == "ChangeSpeed":  # no updater here takes a step: the flag's assertion is about two unplayed
+            [held] = a["anims"]
+            return M.ChangeSpeed(build(held), {float(k): v for k, v in a["speedinfo"].items()},
+                                 affects_speed_updaters=False, **kw)
+        if kind == "ShowSubmobjectsOneByOne":
+            anim = M.ShowSubmobjectsOneByOne(objs[a["m"]], **kw)
+            names[id(anim.mobject)] = label
+            objs[label] = anim.mobject
+            recorded.append(label)
+            return anim
+        if kind in ("Write", "Unwrite"):
+            kw.update({k: a[k] for k in ("reverse", "remover") if k in a})
+            return getattr(M, kind)(objs[a["m"]], **kw)
         if kind in GROUPS:
             anim = getattr(M, kind)(*(build(x) for x in a["anims"]), **kw)
             names[id(anim.group)] = label
@@ -131,6 +157,11 @@ def play_case(case: dict) -> list:
                     raise Excluded("padding")
                 keys[names[id(q)]] = M.TransformMatchingShapes.get_mobject_key(q)
             a["keys"] = keys  # this process's hashes: their equalities and Python's set order over them
+            for k in ("transform_mismatches", "fade_transform_mismatches"):
+                if k in a:
+                    kw[k] = a[k]
+            if "key_map" in a:  # by part: each part's key
+                kw["key_map"] = {keys[x]: keys[y] for x, y in a["key_map"].items()}
         anim = getattr(M, kind)(src, tgt, **kw)
         if kind == "ReplacementTransform" and a.get("replace") is False:
             anim.replace_mobject_with_target_in_scene = False
@@ -142,12 +173,22 @@ def play_case(case: dict) -> list:
         if kind == "TransformMatchingShapes":
             names[id(anim.group)] = label
             names[id(anim.to_remove[1])] = label + ".fade_target"
-            ts, fs = anim.animations[0].mobject, anim.animations[1].mobject
+            ts, rest = anim.animations[0].mobject, list(anim.animations[1:])
+            km = None
+            if isinstance(rest[0], M.FadeTransformPieces) and len(rest) > 1:  # a key_map's, then the mismatches'
+                kmp = rest.pop(0).mobject
+                km = kmp[0]
+                names[id(kmp)], names[id(km)], names[id(kmp[1])] = label + ".kmp", label + ".km", label + ".kmp'"
+            fs = rest[0].mobject
+            if isinstance(rest[0], M.FadeTransformPieces):
+                names[id(fs)], names[id(fs[1])] = label + ".ftp", label + ".ftp'"
+                fs = fs[0]
             names[id(ts)], names[id(fs)] = label + ".ts", label + ".fs"
             first: dict = {}
             for i, q in enumerate(parts):
                 first.setdefault(id(q), i)
-            groups = sorted([*ts.submobjects, *fs.submobjects],
+            groups = sorted({id(sg): sg for sg in [*ts.submobjects, *fs.submobjects,
+                                                    *(km.submobjects if km is not None else ())]}.values(),
                             key=lambda sg: min(first[id(q)] for q in sg.submobjects))
             for i, sg in enumerate(groups):
                 names[id(sg)] = f"{label}.k{i}"
@@ -183,7 +224,8 @@ def play_case(case: dict) -> list:
                     rec = {"mobjects": [name(m) for m in self.mobjects],
                            "foreground": [name(m) for m in self.foreground_mobjects],
                            "members": {g: [name(m) for m in objs[g].submobjects] for g in recorded}}
-                    seen = rec["mobjects"] + rec["foreground"] + [x for v in rec["members"].values() for x in v]
+                    seen = ([] if copies == "all" else rec["mobjects"] + rec["foreground"]) + (
+                        [] if copies else [x for v in rec["members"].values() for x in v])
                     if "?" in seen:
                         raise Excluded("padding")
                     after.append(rec)
