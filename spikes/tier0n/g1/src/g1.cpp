@@ -21,6 +21,12 @@ G1_MOD(g1_v1_flatten)
 G1_MOD(g1_v1_rows)
 G1_MOD(g1_v1_sweep)
 G1_MOD(g1_v1_assemble)
+G1_MOD(g1_util_fxp)
+G1_MOD(g1_flatten_fxp)
+G1_MOD(g1_rows_fxp)
+G1_MOD(g1_sweep_fxp)
+G1_MOD(g1_assemble_fxp)
+G1_MOD(g1_fxp_fxp)
 
 namespace tier0n::g1 {
 
@@ -75,6 +81,7 @@ struct Builder::Impl {
       *k_sw_big, *k_sw_tmap, *k_sw_tile, *k_sw_spans,
       *k_rowdata, *k_data_copy, *k_lists, *k_set_div, *k_rw_span, *k_rw_count, *k_rw_rows, *k_rw_write, *k_as_span,
       *k_as_count, *k_as_tiles, *k_as_write, *k_as_finish;
+  gpu::Kernel *k_fx_count = nullptr, *k_fx_conts = nullptr, *k_fx_emit = nullptr, *k_fx_items = nullptr;  // FXP
   // round one's stages, for bisecting: G1_V1=flatten,bucket,sweep,rows,assemble (any of them)
   gpu::Kernel *k_flatten_v1, *k_bucket_v1, *k_pieces_v1, *k_sweep_v1, *k_rows_v1, *k_assemble_v1;
   bool v1_flatten = false, v1_bucket = false, v1_sweep = false, v1_rows = false, v1_assemble = false;
@@ -102,7 +109,8 @@ struct Builder::Impl {
   uint32_t prod_ctr[CTR_WORDS] = {};
 
   Impl(gpu::Device& d, const Options& o) : dev(d), opt(o) {
-    auto u = tier0n_mod_g1_util();
+    const bool fxp = o.rule == Rule::Fxp;
+    auto u = fxp ? tier0n_mod_g1_util_fxp() : tier0n_mod_g1_util();
     k_set_args = dev.kernel(u, "set_args");
     k_scan_reduce = dev.kernel(u, "scan_reduce");
     k_scan_top = dev.kernel(u, "scan_top");
@@ -111,7 +119,7 @@ struct Builder::Impl {
     k_prep_flags = dev.kernel(u, "prep_flags");
     k_prep_items = dev.kernel(u, "prep_items");
     k_prep_paints = dev.kernel(u, "prep_paints");
-    auto fl = tier0n_mod_g1_flatten();
+    auto fl = fxp ? tier0n_mod_g1_flatten_fxp() : tier0n_mod_g1_flatten();
     k_fl_items = dev.kernel(fl, "fl_items");
     k_fl_points = dev.kernel(fl, "fl_points");
     k_fl_count = dev.kernel(fl, "fl_count");
@@ -120,7 +128,7 @@ struct Builder::Impl {
     k_fl_records = dev.kernel(fl, "fl_records");
     k_fl_emit = dev.kernel(fl, "fl_emit");
     k_fl_finish = dev.kernel(fl, "fl_finish");
-    auto r = tier0n_mod_g1_rows();
+    auto r = fxp ? tier0n_mod_g1_rows_fxp() : tier0n_mod_g1_rows();
     k_bk_items = dev.kernel(r, "bk_items");
     k_bk_pairinit = dev.kernel(r, "bk_pairinit");
     k_bk_span = dev.kernel(r, "bk_span");
@@ -128,13 +136,20 @@ struct Builder::Impl {
     k_bk_pairs = dev.kernel(r, "bk_pairs");
     k_bk_pieces = dev.kernel(r, "bk_pieces");
     k_pair_sizes = dev.kernel(r, "pair_sizes");
-    auto sw = tier0n_mod_g1_sweep();
+    auto sw = fxp ? tier0n_mod_g1_sweep_fxp() : tier0n_mod_g1_sweep();
     k_sw_prep = dev.kernel(sw, "sw_prep");
     k_sw_big = dev.kernel(sw, "sw_big");
     k_sw_tmap = dev.kernel(sw, "sw_tmap");
     k_sw_tile = dev.kernel(sw, "sw_tile");
     k_sw_spans = dev.kernel(sw, "sw_spans");
-    auto a = tier0n_mod_g1_assemble();
+    auto a = fxp ? tier0n_mod_g1_assemble_fxp() : tier0n_mod_g1_assemble();
+    if (fxp) {
+      auto x = tier0n_mod_g1_fxp_fxp();
+      k_fx_count = dev.kernel(x, "fx_count");
+      k_fx_conts = dev.kernel(x, "fx_conts");
+      k_fx_emit = dev.kernel(x, "fx_emit");
+      k_fx_items = dev.kernel(x, "fx_items");
+    }
     k_set_div = dev.kernel(u, "set_div");
     k_rw_span = dev.kernel(a, "rw_span");
     k_rw_count = dev.kernel(a, "rw_count");
@@ -148,15 +163,18 @@ struct Builder::Impl {
     k_rowdata = dev.kernel(a, "rowdata");
     k_data_copy = dev.kernel(a, "data_copy");
     k_lists = dev.kernel(a, "lists");
-    k_flatten_v1 = dev.kernel(tier0n_mod_g1_v1_flatten(), "flatten_v1");
-    auto r1 = tier0n_mod_g1_v1_rows();
-    k_bucket_v1 = dev.kernel(r1, "bucket_v1");
-    k_pieces_v1 = dev.kernel(r1, "pieces_v1");
-    k_sweep_v1 = dev.kernel(tier0n_mod_g1_v1_sweep(), "sweep_v1");
-    auto a1 = tier0n_mod_g1_v1_assemble();
-    k_rows_v1 = dev.kernel(a1, "rows_v1");
-    k_assemble_v1 = dev.kernel(a1, "assemble_v1");
-    if (const char* v = std::getenv("G1_V1")) {
+    // round one's stages (production's rule only)
+    if (!fxp) {
+      k_flatten_v1 = dev.kernel(tier0n_mod_g1_v1_flatten(), "flatten_v1");
+      auto r1 = tier0n_mod_g1_v1_rows();
+      k_bucket_v1 = dev.kernel(r1, "bucket_v1");
+      k_pieces_v1 = dev.kernel(r1, "pieces_v1");
+      k_sweep_v1 = dev.kernel(tier0n_mod_g1_v1_sweep(), "sweep_v1");
+      auto a1 = tier0n_mod_g1_v1_assemble();
+      k_rows_v1 = dev.kernel(a1, "rows_v1");
+      k_assemble_v1 = dev.kernel(a1, "assemble_v1");
+    }
+    if (const char* v = fxp ? nullptr : std::getenv("G1_V1")) {
       std::string w = std::string(",") + v + ",";
       v1_flatten = w.find(",flatten,") != std::string::npos;
       v1_bucket = w.find(",bucket,") != std::string::npos;
@@ -285,17 +303,43 @@ struct Builder::Impl {
     f(C_TOL, tolerance);
     cw[C_MAXPAINTS] = t0::kMaxPaints;
     const t0::SamplePattern* pat = s.pat;
+    const bool fxp = opt.rule == Rule::Fxp;
+    // FXP (strips_fxp.cpp's set_pattern): the pattern floored to the grid of 2^-8 px, the floats read back from it
+    auto q = [&](float v) { return int32_t(std::floor(double(v) * 256.0)); };
     for (int k = 0; k < 64; ++k) {
-      f(C_SX + k, pat->x[size_t(k)]);
-      f(C_SY + k, pat->y[size_t(k)]);
+      float sx = pat->x[size_t(k)], sy = pat->y[size_t(k)];
+      if (fxp) {
+        cw[C_SXQ + k] = uint32_t(q(sx));
+        cw[C_SYQ + k] = uint32_t(q(sy));
+        sx = float(double(q(sx)) / 256.0);
+        sy = float(double(q(sy)) / 256.0);
+      }
+      f(C_SX + k, sx);
+      f(C_SY + k, sy);
     }
     // production's set_pattern: the 3D positions sorted by their mask bit
     int idx[4] = {0, 1, 2, 3};
     std::sort(idx, idx + 4, [&](int a, int b) { return pat->bits[size_t(a)] < pat->bits[size_t(b)]; });
     for (int j = 0; j < 4; ++j) {
+      size_t k = size_t(pat->bits[size_t(idx[j])]);
       cw[C_ORDER4 + j] = uint32_t(idx[j]);
-      f(C_P4X + j, pat->x[size_t(pat->bits[size_t(idx[j])])]);
-      f(C_P4Y + j, pat->y[size_t(pat->bits[size_t(idx[j])])]);
+      f(C_P4X + j, fxp ? float(double(q(pat->x[k])) / 256.0) : pat->x[k]);
+      f(C_P4Y + j, fxp ? float(double(q(pat->y[k])) / 256.0) : pat->y[k]);
+      cw[C_SXQ4 + j] = uint32_t(q(pat->x[k]));
+      cw[C_SYQ4 + j] = uint32_t(q(pat->y[k]));
+    }
+    if (fxp) {  // the bands (strips_fxp.cpp's build): snapped coordinates stay exact floats, products small
+      const float lim = float((int64_t(1) << (24 - 8)) - 1);
+      const float b = std::min(1024.f, lim - float(std::max(s.WA, s.HA)));
+      if (!(b >= 4.f)) throw std::invalid_argument("g1: frame too large for FXP's grid");
+      f(C_BANDO, -b);
+      f(C_BANDO + 1, -b);
+      f(C_BANDO + 2, float(s.WA) + b);
+      f(C_BANDO + 3, float(s.HA) + b);
+      f(C_BANDI, -1.f);
+      f(C_BANDI + 1, -1.f);
+      f(C_BANDI + 2, float(s.WA + 1));
+      f(C_BANDI + 3, float(s.HA + 1));
     }
     for (int r = 0; r < R_COUNT; ++r) {
       cw[C_REG + 2 * r] = uint32_t(off[r]);
@@ -341,6 +385,13 @@ struct Builder::Impl {
     at_least(R_TPAIR, 1u << 16);
     at_least(R_BITEM, 1u << 14);
     at_least(R_BIGLIST, 1u << 10);
+    if (opt.rule == Rule::Fxp) {
+      at_least(R_RAWSEG, 4u << 16);
+      at_least(R_RAWCONT, 1u << 14);
+      at_least(R_FXN, 1u << 16);
+      at_least(R_FXCF, 1u << 14);
+      at_least(R_FXCN, 1u << 14);
+    }
     at_least(R_SEGS, 4u << 16);
     at_least(R_CONT, 1u << 14);
     at_least(R_PAIRS, G1_PAIR_WORDS << 16);
@@ -438,6 +489,7 @@ struct Builder::Impl {
     auto est = [&](uint32_t slot) -> uint64_t { return prod_ctr[K_NITEMS] ? prod_ctr[slot] : ~uint64_t(0); };
     e->fill(ctr, 0, CTR_WORDS * 4, 0);
     e->fill(work, off[R_OWNER] * 4, std::max<uint64_t>(uint64_t(nrows) * s.nt4, 1) * 4, 0);
+    if (opt.rule == Rule::Fxp) e->fill(work, off[R_FXCF] * 4, std::max<uint64_t>(cap[R_FXCF], 1) * 4, 0xffffffffu);
     e->barrier();
     Push none;
     e->dispatch(k_prep_flags, (ndraws + 63) / 64, 1, 1, &none, sizeof none);
@@ -479,6 +531,22 @@ struct Builder::Impl {
     dispatch_args(e, k_fl_emit, 4, none);
     dispatch_args(e, k_fl_finish, 6, none);
     e->barrier();
+    }
+    if (opt.rule == Rule::Fxp) {
+      // FXP's grid on flatten's output (g1_fxp.slang): counts, places, the snapped segments, the items again
+      set_args(e, K_NSEGBOUND, 64, 14);
+      set_args(e, K_NCONTBOUND, 64, 16);
+      e->barrier();
+      dispatch_args(e, k_fx_count, 14, none);
+      e->barrier();
+      scan(e, R_FXN, 1, K_NSEGBOUND, 0, K_NSNAP, est(K_NSEGBOUND));
+      dispatch_args(e, k_fx_conts, 16, none);
+      e->barrier();
+      scan(e, R_FXCN, 1, K_NCONTBOUND, 0, K_NFXCONT, est(K_NCONTBOUND));
+      dispatch_args(e, k_fx_emit, 14, none);
+      e->barrier();
+      dispatch_args(e, k_fx_items, 6, none);
+      e->barrier();
     }
     stamp("flatten");
     if (v1_bucket) {
@@ -813,6 +881,7 @@ struct Builder::Impl {
     c.tiles = k[K_NTILES];
     c.blocks = k[K_NBLOCKS];
     c.big = k[K_ARGS + 4 * A_BIG];
+    c.snapped = k[K_NSNAP];
     if (f.cls != Class::Geometry) return false;
     if (!(c.error & E_OVERFLOW)) {
       if (c.error) {
@@ -852,6 +921,14 @@ struct Builder::Impl {
     at_least(R_TCNT, c.pairs);
     at_least(R_TRES, k[K_NTILES]);
     at_least(R_TPAIR, k[K_NTILES]);
+    if (opt.rule == Rule::Fxp) {
+      at_least(R_RAWSEG, uint64_t(c.seg_bound) * 4);
+      at_least(R_RAWCONT, k[K_NCONTBOUND]);
+      at_least(R_FXN, c.seg_bound);
+      at_least(R_FXCF, k[K_NCONTBOUND]);
+      at_least(R_FXCN, k[K_NCONTBOUND]);
+      at_least(R_SEGS, uint64_t(k[K_NSNAP]) * 4);
+    }
     at_least(R_BITEM, k[K_NBLOCKS]);
     at_least(R_RBROW, k[K_NRBROW]);
     at_least(R_ABSPAN, 2 * (uint64_t(c.pairs) / 32 + 2));

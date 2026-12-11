@@ -136,7 +136,7 @@ void bk_count(uint3 tid : SV_DispatchThreadID) {
   if (R < 0 || R >= int(cU(C_NROWS))) return;
   Lane x = lane_at(j, l, wget(R_BITEM, j));
   bool c = x.has && x.a <= R && R <= x.b;
-  uint e = WaveActiveCountBits(c);
+  uint e = wave_count(c);
   uint n = WaveActiveSum(c ? piece_count(x.g, R) : 0u);
   if (l == 0u) {
     wput(R_BROW, 2u * r, e);
@@ -207,9 +207,7 @@ void mark_tiles(uint it, int R, int j0, int j1) {
   }
 }
 
-void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, double x0,
-                 double slope, float slopef) {
-  uint o = pos * G1_PIECE_WORDS;
+void write_head(uint o, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb) {
   wput(R_PIECES, o, flags);
   wput(R_PIECES, o + 1u, s);
   wput(R_PIECES, o + 2u, uint(j0));
@@ -218,10 +216,27 @@ void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float l
   wputf(R_PIECES, o + 5u, lb);
   wputf(R_PIECES, o + 6u, xa);
   wputf(R_PIECES, o + 7u, xb);
+}
+#if G1_FXP
+// words 8..11: the canonical edge on the grid (Xt, Yt, DX, DY), what FXP's side test reads
+void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, int4 e) {
+  uint o = pos * G1_PIECE_WORDS;
+  write_head(o, flags, s, j0, j1, la, lb, xa, xb);
+  wput(R_PIECES, o + 8u, uint(e.x));
+  wput(R_PIECES, o + 9u, uint(e.y));
+  wput(R_PIECES, o + 10u, uint(e.z));
+  wput(R_PIECES, o + 11u, uint(e.w));
+}
+#else
+void write_piece(uint pos, uint flags, uint s, int j0, int j1, float la, float lb, float xa, float xb, double x0,
+                 double slope, float slopef) {
+  uint o = pos * G1_PIECE_WORDS;
+  write_head(o, flags, s, j0, j1, la, lb, xa, xb);
   wputd(R_PIECES, o + 8u, x0);
   wputd(R_PIECES, o + 10u, slope);
   wputf(R_PIECES, o + 12u, slopef);
 }
+#endif
 
 // the (tile, piece) entries and the delta a piece gives the sweep (production's sweep skips pieces with j0 >= WA)
 void count_for_sweep(uint p, int j0, int j1, int dir) {
@@ -242,7 +257,11 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     int r = floor_clamped(gy0, y0 - 1, y0 + 4) - y0;
     if (r < 0 || r > 3) return;
     int j0 = floor_clamped(fminp(gx0, gx1), -1, WA + 1), j1 = floor_clamped(fmaxp(gx0, gx1), -1, WA + 1);
+#if G1_FXP
+    write_piece(pos, uint(r) | (1u << 2), s, j0, j1, 0.0, 0.0, 0.0, 0.0, int4(0, 0, 0, 0));
+#else
     write_piece(pos, uint(r) | (1u << 2), s, j0, j1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+#endif
     mark_tiles(it, R, j0, j1);
     count_for_sweep(p, j0, j1, 0);
     return;
@@ -250,6 +269,36 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
   bool down = gy1 > gy0;
   float xt = down ? gx0 : gx1, yt = down ? gy0 : gy1;
   float xb = down ? gx1 : gx0, yb = down ? gy1 : gy0;
+#if G1_FXP
+  // FXP with its float32 setup (strips_fxp.cpp, float_setup): the canonical edge on the grid (the snapped floats
+  // times 2^8 are exact integers) for the side test; the crossings that place the columns and feed the analytic
+  // area in float32 from the canonical endpoint nearer the row, the columns padded to cover their error
+  int4 e = int4(int(xt * 256.0f), int(yt * 256.0f), 0, 0);
+  e.z = int(xb * 256.0f) - e.x;
+  e.w = int(yb * 256.0f) - e.y;
+  float dxf = xb - xt, sl = div_rn(dxf, yb - yt);
+  float pad = 1e-2f + (abs(xt) + abs(dxf)) * 9.5367431640625e-7f;  // 2^-20
+  int rb = max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
+  int re = min(3, -floor_clamped(-yb, -(y0 + 5), -(y0 - 1)) - 1 - y0);
+  for (int r = rb; r <= re; ++r) {
+    float py = float(y0 + r);
+    float ya = fmaxp(yt, py), yb2 = fminp(yb, py + 1.0f);
+    if (!(ya < yb2)) continue;
+    bool top = py <= 0.5f * yt + 0.5f * yb;
+    float axf = top ? xt : xb, ayf = top ? yt : yb;
+    float pxa = axf + (ya - ayf) * sl, pxb = axf + (yb2 - ayf) * sl;
+    float la = ya - py, lb = yb2 - py;
+    float mn = fminp(pxa, pxb), mx = fmaxp(pxa, pxb);
+    int j0 = floor_clamped(mn - pad, -1, WA + 1), j1 = floor_clamped(mx + pad, -1, WA + 1);
+    int dir = down ? 1 : -1;
+    uint k0 = uint(first64(la)), k1 = uint(first64(lb)), k40 = uint(first4(la)), k41 = uint(first4(lb));
+    uint flags = uint(r) | (uint(dir + 1) << 2) | (k40 << 5) | (k41 << 8) | (k0 << 16) | (k1 << 24);
+    write_piece(pos, flags, s, j0, j1, la, lb, pxa, pxb, e);
+    mark_tiles(it, R, j0, j1);
+    count_for_sweep(p, j0, j1, dir);
+    pos += 1u;
+  }
+#else
   double dslope = (double(xb) - double(xt)) / (double(yb) - double(yt));
   double ymid = 0.5 * (double(yt) + double(yb));
   int rb = max(0, floor_clamped(yt, y0 - 1, y0 + 4) - y0);
@@ -275,6 +324,7 @@ void make_pieces(uint it, uint s, int R, uint p, uint pos, float4 gg) {
     count_for_sweep(p, j0, j1, dir);
     pos += 1u;
   }
+#endif
 }
 
 [shader("compute")]

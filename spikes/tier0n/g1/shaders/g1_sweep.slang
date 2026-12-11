@@ -25,8 +25,12 @@ struct Piece {
   uint seg;
   int j0, j1;
   float la, lb, xa, xb;
+#if G1_FXP
+  int Xt, Yt, DX, DY;  // the canonical edge on the grid of 2^-8 px
+#else
   double x0, slope;
   float slopef;
+#endif
 };
 
 Piece load_piece(uint pos) {
@@ -47,17 +51,34 @@ Piece load_piece(uint pos) {
   p.lb = wgetf(R_PIECES, o + 5u);
   p.xa = wgetf(R_PIECES, o + 6u);
   p.xb = wgetf(R_PIECES, o + 7u);
+#if G1_FXP
+  p.Xt = int(wget(R_PIECES, o + 8u));
+  p.Yt = int(wget(R_PIECES, o + 9u));
+  p.DX = int(wget(R_PIECES, o + 10u));
+  p.DY = int(wget(R_PIECES, o + 11u));
+#else
   p.x0 = wgetd(R_PIECES, o + 8u);
   p.slope = wgetd(R_PIECES, o + 10u);
   p.slopef = wgetf(R_PIECES, o + 12u);
+#endif
   return p;
 }
 
+#if G1_FXP
+// FXP's side test: the sample (X, Y) = (j 2^8 + sxq, py 2^8 + syq) on the grid is right of the canonical edge
+// exactly when (X - Xt) DY - (Y - Yt) DX > 0, in int64: side_c(j) + side_a(sample) > 0 (strips_fxp.cpp's C(j) + A[k])
+int64_t side_a(Piece p, int sxq, int syq) { return int64_t(sxq) * int64_t(p.DY) - int64_t(syq) * int64_t(p.DX); }
+int64_t side_c(Piece p, int j, int py) {
+  return (int64_t(j) * 256 - int64_t(p.Xt)) * int64_t(p.DY) - (int64_t(py) * 256 - int64_t(p.Yt)) * int64_t(p.DX);
+}
+int cI(uint i) { return int(gConst[i]); }
+#else
 // the canonical edge's x at sample (sx, sy) minus sx: production's `t[k]`
 float edge_t(Piece p, float sx, float sy) {
   if (p.near) return (p.xa + (sy - p.la) * p.slopef) - sx;
   return float(p.x0 + (double(sy) - double(p.la)) * p.slope) - sx;
 }
+#endif
 
 bool cover(int w, uint rule) { return rule != 0u ? (w & 1) != 0 : w != 0; }
 
@@ -90,6 +111,33 @@ Seg load_seg(uint seg_base, uint s) {
   g.y1 = wgetf(R_SEGS, o + 3u);
   return g;
 }
+#if G1_FXP
+// On snapped segments (multiples of 2^-8 below 2^16 px) production's binary64 orientation, box and joint tests are
+// exact, so they equal these on the grid's integers (|differences| < 2^25, products < 2^50).
+typealias Coord = int64_t;
+Coord qc(float v) { return Coord(int(v * 256.0f)); }
+Coord orient(Coord ax, Coord ay, Coord bx, Coord by, Coord cx, Coord cy) {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+bool in_box(Seg s, Coord x, Coord y) {
+  Coord x0 = qc(s.x0), x1 = qc(s.x1), y0 = qc(s.y0), y1 = qc(s.y1);
+  return min(x0, x1) <= x && x <= max(x0, x1) && min(y0, y1) <= y && y <= max(y0, y1);
+}
+bool touch(Seg a, Seg b) {
+  Coord ax0 = qc(a.x0), ay0 = qc(a.y0), ax1 = qc(a.x1), ay1 = qc(a.y1);
+  Coord bx0 = qc(b.x0), by0 = qc(b.y0), bx1 = qc(b.x1), by1 = qc(b.y1);
+  Coord o1 = orient(ax0, ay0, ax1, ay1, bx0, by0), o2 = orient(ax0, ay0, ax1, ay1, bx1, by1);
+  Coord o3 = orient(bx0, by0, bx1, by1, ax0, ay0), o4 = orient(bx0, by0, bx1, by1, ax1, ay1);
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true;
+  return (o1 == 0 && in_box(a, bx0, by0)) || (o2 == 0 && in_box(a, bx1, by1)) || (o3 == 0 && in_box(b, ax0, ay0)) ||
+         (o4 == 0 && in_box(b, ax1, ay1));
+}
+// production's joint test: the segments' directions are opposite and collinear
+bool reverses(Seg a, Seg b) {
+  Coord ux = qc(a.x1) - qc(a.x0), uy = qc(a.y1) - qc(a.y0), vx = qc(b.x1) - qc(b.x0), vy = qc(b.y1) - qc(b.y0);
+  return ux * vy - uy * vx == 0 && ux * vx + uy * vy < 0;
+}
+#else
 double orient(double ax, double ay, double bx, double by, double cx, double cy) {
   return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
 }
@@ -104,6 +152,12 @@ bool touch(Seg a, Seg b) {
   return (o1 == 0.0 && in_box(a, b.x0, b.y0)) || (o2 == 0.0 && in_box(a, b.x1, b.y1)) ||
          (o3 == 0.0 && in_box(b, a.x0, a.y0)) || (o4 == 0.0 && in_box(b, a.x1, a.y1));
 }
+bool reverses(Seg a, Seg b) {
+  double ux = double(a.x1) - double(a.x0), uy = double(a.y1) - double(a.y0);
+  double vx = double(b.x1) - double(b.x0), vy = double(b.y1) - double(b.y0);
+  return ux * vy - uy * vx == 0.0 && ux * vx + uy * vy < 0.0;
+}
+#endif
 
 bool single_arc(inout uint seg[8], uint n, float px, float py, uint seg_base, uint nseg, uint cont_base, uint ncont) {
   for (uint i = 1u; i < n; ++i) {  // std::sort
@@ -137,9 +191,7 @@ bool single_arc(inout uint seg[8], uint n, float px, float py, uint seg_base, ui
   for (uint k = 0u; k < joints; ++k) {
     Seg a = load_seg(seg_base, run[k]), b = load_seg(seg_base, run[(k + 1u) % n]);
     if (!(a.x1 >= px && a.x1 <= px + 1.0f && a.y1 >= py && a.y1 <= py + 1.0f)) return false;
-    double ux = double(a.x1) - double(a.x0), uy = double(a.y1) - double(a.y0);
-    double vx = double(b.x1) - double(b.x0), vy = double(b.y1) - double(b.y0);
-    if (ux * vy - uy * vx == 0.0 && ux * vx + uy * vy < 0.0) return false;
+    if (reverses(a, b)) return false;
   }
   for (uint k = 0u; k < n; ++k)
     for (uint l = k + 2u; l < n; ++l) {
@@ -316,10 +368,10 @@ void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     bool dl;
     piece_keys(pi, i, a, b, dl, j1);
     uint nt = b >= a ? uint(b - a + 1) : 0u;
-    uint dp = dpos + WavePrefixCountBits(dl), tp = tpos + WavePrefixSum(nt);
+    uint dp = dpos + wave_prefix_count(dl), tp = tpos + WavePrefixSum(nt);
     if (dl) wput(R_SCRATCH, pi.dbase + dp, (uint(j1 + 1) << 16) | i);
     for (int t = a; t <= b; ++t) wput(R_SCRATCH, pi.tbase + tp + uint(t - a), (uint(t) << 16) | i);
-    dpos += WaveActiveCountBits(dl);
+    dpos += wave_count(dl);
     tpos += WaveActiveSum(nt);
   }
   for (uint i = pi.nd + lane; i < ndp; i += 32u) wput(R_SCRATCH, pi.dbase + i, 0xffffffffu);
@@ -334,12 +386,12 @@ void sw_prep(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     uint i = c0 + lane;
     bool head;
     uint tile = tile_entry(pi, i, head);
-    uint at = nt + WavePrefixCountBits(head);
+    uint at = nt + wave_prefix_count(head);
     if (head) {
       wput(R_SCRATCH, pi.tlist + 2u * at, tile);
       wput(R_SCRATCH, pi.tlist + 2u * at + 1u, i);
     }
-    nt += WaveActiveCountBits(head);
+    nt += wave_count(head);
   }
   if (lane == 0u) {
     wput(R_PAIRS, pi.q + 13u, nt);
@@ -630,16 +682,26 @@ void sw_tile(uint3 tid : SV_DispatchThreadID) {
     for (uint e = ti; e < te; ++e) {
       Piece pp = load_piece(poff + (wget(R_SCRATCH, pi.tbase + e) & 0xffffu));
       if (pp.k0 >= pp.k1) continue;
+#if G1_FXP
+      int64_t sA = side_a(pp, cI(C_SXQ + lane), cI(C_SYQ + lane)), sB = side_a(pp, cI(C_SXQ + lane + 32u), cI(C_SYQ + lane + 32u));
+#else
       float tA = edge_t(pp, sxA, syA), tB = edge_t(pp, sxB, syB);
+#endif
       bool inA = pp.k0 <= lane && lane < pp.k1, inB = pp.k0 <= lane + 32u && lane + 32u < pp.k1;
       int ja = max(pp.j0, xt), jb = min(pp.j1, xt + 3);
       [ForceUnroll] for (uint jj = 0u; jj < 4u; ++jj) {
         int j = xt + int(jj);
         if (j < ja || j > jb) continue;
+#if G1_FXP
+        int64_t cj = side_c(pp, j, y0 + int(pp.r));
+        bool rA = cj + sA > 0, rB = cj + sB > 0;
+#else
+        bool rA = tA < float(j), rB = tB < float(j);
+#endif
         [ForceUnroll] for (uint r = 0u; r < 4u; ++r)
           if (r == pp.r) {
-            if (inA && tA < float(j)) aA[r * 4u + jj] += pp.dir;
-            if (inB && tB < float(j)) aB[r * 4u + jj] += pp.dir;
+            if (inA && rA) aA[r * 4u + jj] += pp.dir;
+            if (inB && rB) aB[r * 4u + jj] += pp.dir;
           }
       }
     }
@@ -686,9 +748,16 @@ void sw_tile(uint3 tid : SV_DispatchThreadID) {
         float h = pp.lb - pp.la;
         myacc = myacc + (float(pp.dir) * h) * area_right(pp.xa, pp.xb, float(myj));
         if (pp.k40 < pp.k41) {
+#if G1_FXP
+          int64_t c4 = side_c(pp, myj, y0 + int(pp.r));
+#endif
           [ForceUnroll] for (uint kk = 0u; kk < 4u; ++kk) {
-            float t4 = edge_t(pp, p4x[kk], p4y[kk]);
-            if (t4 < float(myj) && pp.k40 <= kk && kk < pp.k41) my4[kk] += pp.dir;
+#if G1_FXP
+            bool right = c4 + side_a(pp, cI(C_SXQ4 + kk), cI(C_SYQ4 + kk)) > 0;
+#else
+            bool right = edge_t(pp, p4x[kk], p4y[kk]) < float(myj);
+#endif
+            if (right && pp.k40 <= kk && kk < pp.k41) my4[kk] += pp.dir;
           }
         }
       }

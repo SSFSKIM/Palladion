@@ -78,7 +78,7 @@ void rw_count(uint3 tid : SV_DispatchThreadID) {
   uint j = record_block(r, R_RBSZ, gCtr[K_NIBLK]);
   int R = int(wget(R_RBSPAN, 2u * j)) + int(r - wget(R_RBSZ, j));
   ItemLane x = item_lane(j, l);
-  uint c = WaveActiveCountBits(x.has && x.r0 <= R && R <= x.r1);
+  uint c = wave_count(x.has && x.r0 <= R && R <= x.r1);
   if (l == 0u) wput(R_RBROW, r, c);
 }
 
@@ -119,7 +119,7 @@ void rw_write(uint3 tid : SV_DispatchThreadID) {
   if (R < 0 || R >= int(cU(C_NROWS))) return;
   ItemLane x = item_lane(j, l);
   bool c = x.has && x.r0 <= R && R <= x.r1;
-  uint rank = WavePrefixCountBits(c);
+  uint rank = wave_prefix_count(c);
   if (c) wput(R_ROWPAIRS, wget(R_ROWCNT, uint(R)) + wget(R_RBROW, r) + rank, wget(R_PCNT, x.it) + uint(R - x.r0));
 }
 

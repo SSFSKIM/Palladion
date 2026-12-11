@@ -13,6 +13,15 @@
 // item (first of equal values kept, as fminp/fmaxp keep it).
 #include "g1_common.slang"
 
+// The FXP rule's builds flatten into the raw regions; g1_fxp.slang snaps them into R_SEGS and R_CONT.
+#if G1_FXP
+#define G1_SEG_OUT R_RAWSEG
+#define G1_CONT_OUT R_RAWCONT
+#else
+#define G1_SEG_OUT R_SEGS
+#define G1_CONT_OUT R_CONT
+#endif
+
 static const uint kMaxCurveSteps = 4096u;
 static const uint kMaxCurveSegments = 1u << 22;
 static const uint kMaxDepth = 160u;
@@ -101,10 +110,10 @@ struct Emit {
     if (!(p.x == cur.x && p.y == cur.y)) {
       if (mode == 2u) {
         uint s = (seg_out + n) * 4u;
-        wputf(R_SEGS, s, cur.x);
-        wputf(R_SEGS, s + 1u, cur.y);
-        wputf(R_SEGS, s + 2u, p.x);
-        wputf(R_SEGS, s + 3u, p.y);
+        wputf(G1_SEG_OUT, s, cur.x);
+        wputf(G1_SEG_OUT, s + 1u, cur.y);
+        wputf(G1_SEG_OUT, s + 2u, p.x);
+        wputf(G1_SEG_OUT, s + 3u, p.y);
       }
       n += 1u;
     }
@@ -367,7 +376,7 @@ void fl_emit(uint3 tid : SV_DispatchThreadID) {
   uint k0 = wget(R_VK, vb.g) - wget(R_VK, vb.first);  // the item's segments before this verb's
   if (wget(R_VR, vb.g) != (vb.g + 1u < gCtr[K_NVERBS] ? wget(R_VR, vb.g + 1u) : gCtr[K_NREC])) {
     uint cont = wget(R_VTB, 2u * vb.first + 1u) + (wget(R_VR, vb.g) - wget(R_VR, vb.first));
-    wput(R_CONT, cont, k0);
+    wput(G1_CONT_OUT, cont, k0);
   }
   if (kept_of(vb.g) == 0u) return;
   Emit e = emit_in(2u);

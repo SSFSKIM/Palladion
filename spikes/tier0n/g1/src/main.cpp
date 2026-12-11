@@ -37,6 +37,7 @@
 #include "palladion/perf/pdl.h"
 #include "palladion/render/tier0/resolve.h"
 #include "tier0n/compare.h"
+#include "tier0n/fxp.h"
 
 using namespace palladion;
 using namespace palladion::render::tier0;
@@ -134,12 +135,31 @@ uint64_t digest(const Overlay& o) {
 
 struct Args {
   std::string cmd, file, frames = "all", scales = "1", regime = "resident", cls = "geometry", anchor = "first", workload,
+      rule = "production",
       commit = "unknown",
                          token = "unknown";
   int wide = 64, batch = 1, repeat = 1, slots = 0, sustain = 20, pipelined = 0, cpu_reps = 5, gpu_batch = 0;
   bool empty = false;
   long shuffle = -1;
   bool resolve = false, resolve_all = false, validation = false, reuse = true, classes = false;
+};
+
+tier0n::g1::Rule rule_of(const std::string& r) {
+  if (r == "production") return tier0n::g1::Rule::Production;
+  if (r == "fxp") return tier0n::g1::Rule::Fxp;
+  throw std::runtime_error("--rule production|fxp");
+}
+
+// the CPU builder G1 must equal: production's, or FXP's (frac_bits 8, float32 setup) under --rule fxp
+struct Oracle {
+  StripBuilder prod;
+  tier0n::fxp::FxpBuilder fxp;
+  bool use_fxp;
+  Oracle(ThreadPool& pool, const std::string& rule) : prod(pool), fxp(pool), use_fxp(rule_of(rule) == tier0n::g1::Rule::Fxp) {}
+  void build(const DisplayList& dl, const Config& cfg, StripBuffer& out) {
+    if (use_fxp) fxp.build(dl, cfg, out, 8, true);
+    else prod.build(dl, cfg, out);
+  }
 };
 
 tier0n::g1::Regime regime_of(const std::string& r) {
@@ -157,12 +177,13 @@ int cmd_check(const Args& a) {
   std::printf("device: %s | %s\n", dev->info().adapter.c_str(), dev->info().driver.c_str());
   tier0n::g1::Options go;
   go.regime = regime_of(a.regime);
+  go.rule = rule_of(a.rule);
   go.slots = uint32_t(std::max(a.batch, 1));
   go.reuse = a.reuse;
   go.capture = true;
   tier0n::g1::Builder g1(*dev, file.paths, go);
   ThreadPool pool(0);
-  StripBuilder prod(pool);
+  Oracle prod(pool, a.rule);
   struct Want {
     uint64_t strips = 0, overlay = 0;
     bool seen = false;
@@ -373,6 +394,7 @@ int cmd_time(const Args& a) {
     if (list.empty()) throw std::runtime_error("no frames to time");
     tier0n::g1::Options go;
     go.regime = regime_of(a.regime);
+    go.rule = rule_of(a.rule);
     go.slots = uint32_t(a.slots > 0 ? a.slots : 2 * B);
     go.reuse = a.cls != "geometry";
     tier0n::g1::Builder g1(*dev, file.paths, go);
@@ -636,6 +658,7 @@ int main(int argc, char** argv) {
       else if (s == "--resolve-all") a.resolve = a.resolve_all = true;
       else if (s == "--validation") a.validation = true;
       else if (s == "--regime") a.regime = next();
+      else if (s == "--rule") a.rule = next();
       else if (s == "--batch") a.batch = std::stoi(next());
       else if (s == "--repeat") a.repeat = std::stoi(next());
       else if (s == "--shuffle") a.shuffle = std::stol(next());
