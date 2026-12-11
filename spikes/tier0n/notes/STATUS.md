@@ -10,8 +10,8 @@ margin over production, and what limits it? Findings report (when written):
 | id | what | branch / worktree | state |
 |---|---|---|---|
 | WL | workloads, oracles, shared comparison (`common/`, `tools/`) | this branch | built |
-| C0+ | improved CPU strips (bit-identical to production) + coverage reuse (geometry-keyed) + upload variants | `spike/tier0-native-cpu`, `.claude/worktrees/spike-tier0n-cpu` | reuse control holds (W-illus-flat, S-60k, zero fixture); W-math, L4, upload variants next |
-| G1 | GPU compute strips (production's function, bit-identical), resident regime, batches | `spike/tier0-native-g1`, `.claude/worktrees/spike-tier0n-g1` | started |
+| C0+ | improved CPU strips (bit-identical to production) + coverage cache (geometry key with shows bit) + upload variants | `spike/tier0-native-cpu` (merged 1f52041d5) | done untimed (notes/cpu.md): FastBuilder ~1.5-2x production at 28 threads, same function; cache: geometry-unchanged frames 0.01-1 ms; ReBAR over 23 GB on the L4; timed.sh at 64995511e: L4 ~6 min, mini ~70 s |
+| G1 | GPU compute strips (production's function, bit-identical), resident regime, batches, anchor form | `spike/tier0-native-g1` (round one merged dea7b0bf0) | bit-identical to production on every frame checked on the L4, deterministic over repeats/shuffles/batches, reuse classes correct; untimed GPU slow (W-math ~9-13 ms, W-illus-flat ~71-93 ms) because flatten and bucket walk a path per thread: round two (parallel flatten per curve/point, bucket per segment) in progress before the window; timed.sh ~8.5 min |
 | H1 | hardware raster into per-pixel coverage state (Vulkan interlock; Metal ROG) | `spike/tier0-native-h1`, `.claude/worktrees/spike-tier0n-h1` | Vulkan round one done (merged 840163008): bit-identical to production mask64 on L4, untimed ~25-30x production's GPU on W-illus-flat (DRAM composite state + coverage re-derivation), ~2x on W-math; stopped on Vulkan, timed.sh in the round-one batch. Now: Metal tile-memory strip resolve straight to output (Apple no-intermediate candidate) |
 | FXP | a snapped fixed-point canonical-edge rule (no binary64; same on every backend), on the CPU: property, FD15, cost | `spike/tier0-native-fxp` (merged a9f9044fd) | done: notes/fxp.md. Recommends adoption; Metal ports use it, Vulkan keeps fp64 for bit identity with production |
 | PA | prior art (Vello sparse strips GPU, Li et al., Rive) | notes only | started |
@@ -39,7 +39,7 @@ over repeated runs (run-to-run identity beside exactness).
 
 ## Measured
 
-(nothing timed yet; hosts: see HOSTS.md)
+Nothing timed yet. Timed window requested (about 09:15-09:30Z): L4 ~22 min (C0+ 6, G1 8.5, H1 trim 1, S1 compositor 2), mini ~8 min (C0+ 70 s, H1 Metal tile resolve); untimed L4 gap of 45 min for G1 round two before it.
 
 ## Next
 
