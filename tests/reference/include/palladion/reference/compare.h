@@ -29,6 +29,29 @@ struct CodeDiff {
 };
 CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<int>& thresholds = {0, 1, 3, 8});
 
+// ---- isolated pixels (xbackend-3d) ---------------------------------------------------------
+
+// The pixels beyond 8 codes, each with whether it is isolated: no in-image neighbour (its eight,
+// or the five or three it has at the image's edge or corner) differs between the images by more
+// than 1 code in any channel. xbackend-3d excepts an isolated pixel from "none
+// beyond 8 codes" (K6.i): two rasterisers snap a vertex to their 1/256-pixel grids from positions
+// a few ulps apart, so one 3D sample of a pixel at an edge can be covered on one backend only.
+//
+// What it gives up (FD15): a single isolated pixel that is wrong on one backend (a one-sample
+// firefly, a one-sample crack) is not caught. In resolved pixels it cannot be told from a tie;
+// one that matters clusters or multiplies, where the isolation test or the first clause catches
+// it. A pixel that recurs at one place from frame to frame is listed in the member's report and
+// is not failed: on a still scene a true tie recurs the same way. A still closed surface with a
+// crack shows as such a recurring pixel, and `K8.s` closes it in the mesh, where a crack is
+// exact: its mesh test is the check for it.
+struct IsolatedPixel {
+  int x = 0, y = 0;
+  int code = 0;                      // the pixel's largest channel difference
+  std::array<int, 4> ref{}, cand{};  // its value on each image
+  bool isolated = false;
+};
+std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref, const ImageU8& cand);  // the profile's 8 and 1, fixed
+
 // Per-pixel largest channel difference, black at 0, a ramp saturating at 8 codes, and any
 // pixel at 1 code or more never black (S1's heatmap).
 ImageU8 diff_heatmap(const ImageU8& ref, const ImageU8& cand);
@@ -128,12 +151,14 @@ struct Verdict {
 };
 
 // Image profiles: "within-1" (every pixel within 1 code), "xbackend-3d" (at least 99.99% of
-// pixels within 1 code, none beyond 8, entity indices differ on at most 0.001%; needs the
-// entity measure), "psnr-48", "f-abut-white" (zero bleed on the interior eroded by exactly one
-// pixel and PSNR at least 48 dB; needs the bleed measure). Returns false for an unknown name;
-// throws when a needed measure is missing.
+// pixels within 1 code, none beyond 8 except an isolated pixel, entity indices differ on at most
+// 0.001%; needs the entity measure, and `beyond8` (pixels_beyond of the same images) to except
+// anything: without it every pixel beyond 8 fails), "psnr-48", "f-abut-white" (zero bleed on the interior eroded by
+// exactly one pixel and PSNR at least 48 dB; needs the bleed measure). Returns false for an
+// unknown name; throws when a needed measure is missing.
 bool apply_image_profile(const std::string& profile, const CodeDiff& d, const std::optional<Bleed>& b,
-                         const std::optional<EntityDiff>& e, Verdict& out);
+                         const std::optional<EntityDiff>& e, Verdict& out,
+                         const std::vector<IsolatedPixel>* beyond8 = nullptr);
 // "f-coverage": coverage error at most 0.12 per pixel and RMS over edge pixels at most 0.025.
 bool apply_coverage_profile(const std::string& profile, const CoverageError& c, Verdict& out);
 // "decode" (the hand-off sequence: equal frame counts, every plane at least 35 dB, every plane

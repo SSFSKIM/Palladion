@@ -18,6 +18,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <functional>
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/morph_bake.h"
@@ -27,6 +28,7 @@
 #include "palladion/eval/resources.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
+#include "view_group_scene.h"
 
 namespace palladion::eval {
 // range.cpp's test seam (range.h's friend), declared token for token as range.cpp has it.
@@ -168,13 +170,15 @@ Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
 
 /// Builds without the bake stage: the package at layout, a Spring unbaked. With
 /// `so_far`, closed as the build hands it to layout (PackageBuild::closed_so_far), which
-/// does not ask finish()'s question of whether every Morph has its bake.
-std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false) {
+/// does not ask finish()'s question of whether every Morph has its bake. Without
+/// `validated`, the validation stage is skipped: for a stage copy of a refusal validation
+/// makes first.
+std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false, bool validated = true) {
   ir::Diagnostics d;
   auto out = std::make_unique<Built>();
   const std::vector<std::uint8_t> wire = p.wire();
   auto pb = ir::PackageBuild::from_wire(wire, d);
-  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
+  if (!pb || (validated && !ir::validate_stage(*pb, d)) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
       !ir::entity_stage(*pb, d)) {
     ADD_FAILURE() << messages(d);
     return nullptr;
@@ -207,11 +211,50 @@ struct Oracle {
   std::vector<std::vector<std::uint32_t>> children;
   std::map<std::int64_t, EvaluatedScene> scenes;
 
+  // The view group (Composition.view_group) and each node's parent: a node below the group is
+  // answered in the group's coordinates (range.h), the locals below it composed top-down as
+  // scene.cpp's relative() composes them.
+  std::uint32_t view = kWorldFrame;
+  std::vector<std::int32_t> parents;
+  std::vector<char> in_view;
+
   Oracle(const Built& b, const SceneEvaluator& ev) : built(b), e(ev) {
-    const auto* nodes = b.container->package()->composition()->nodes();
+    const auto* comp = b.container->package()->composition();
+    const auto* nodes = comp->nodes();
     children.resize(nodes->size());
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->parent() >= 0) children[std::size_t(nodes->Get(i)->parent())].push_back(i);
+    view = comp->view_group();
+    in_view.assign(nodes->size(), 0);
+    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+      parents.push_back(nodes->Get(i)->parent());
+      if (const std::int32_t p = nodes->Get(i)->parent(); p >= 0) {
+        children[std::size_t(p)].push_back(i);
+        in_view[i] = std::uint32_t(p) == view || in_view[std::size_t(p)];
+      }
+    }
+  }
+  /// scene.cpp's multiply: s = s + (a[k * 4 + r] * b[c * 4 + k]) from s = 0.
+  static Mat4 times(const Mat4& a, const Mat4& b) {
+    Mat4 out{};
+    for (int c = 0; c < 4; ++c)
+      for (int r = 0; r < 4; ++r) {
+        double sum = 0;
+        for (int k = 0; k < 4; ++k) sum = sum + (a[std::size_t(k * 4 + r)] * b[std::size_t(c * 4 + k)]);
+        out[std::size_t(c * 4 + r)] = sum;
+      }
+    return out;
+  }
+  /// `m`'s transform in the coordinates its answers are in: its world, or below the view group.
+  Mat4 placed(const EvaluatedScene& sc, std::uint32_t m) const {
+    if (!in_view[m]) return sc.nodes[m].world;
+    const std::int32_t p = parents[m];
+    return std::uint32_t(p) == view ? sc.nodes[m].local : times(placed(sc, std::uint32_t(p)), sc.nodes[m].local);
+  }
+  /// The factor a length on screen is divided by in the answer's units for `m`: the view
+  /// group's magnification below it (a similarity in these tests), else 1.
+  double units(const EvaluatedScene& sc, std::uint32_t m) const {
+    if (!in_view[m]) return 1;
+    const Mat4& g = sc.nodes[view].world;
+    return std::sqrt(g[0] * g[0] + g[1] * g[1]);
   }
   const EvaluatedScene& at(std::int64_t t) {
     auto it = scenes.find(t);
@@ -232,7 +275,10 @@ struct Oracle {
   }
   /// The PointsBox read of `n` at the instant: subtree_box, as take_reads calls it.
   std::array<double, 6> box(const EvaluatedScene& sc, std::uint32_t n) const {
-    return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); });
+    if (!in_view[n]) return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); });
+    std::map<std::uint32_t, Mat4> held;
+    return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); },
+                       [&](std::uint32_t m) -> const Mat4& { return held[m] = placed(sc, m); });
   }
 };
 
@@ -440,11 +486,12 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
             // not complete is not drawn).
             const bool strokes = stroke_shows(stroke_width(en), en[P::StrokeOpacity][0]);
             if (!opacity_shows(en.opacity) || !(fill_shows(en[P::FillOpacity][0]) || strokes)) continue;
-            const double half = strokes ? double(float(stroke_width(en))) / 2 : 0;
+            // On screen; in the group's units below the view group (its magnification divided out).
+            const double half = strokes ? std::abs(double(float(stroke_width(en)))) / 2 / o.units(sc, n) : 0;
             if (en.geometry.path && !en.geometry.path->complete) continue;
             const auto p = o.path(sc, m);
             if (!p) continue;
-            const Mat4& w = sc.nodes[m].world;
+            const Mat4 w = o.in_view[n] ? o.placed(sc, m) : sc.nodes[m].world;  // n's frame, for all of it
             for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
               const double x = p->points[2 * k], y = p->points[2 * k + 1];
               if (!std::isfinite(x) || !std::isfinite(y)) continue;
@@ -2116,19 +2163,14 @@ TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
       << messages(d);
 }
 
-constexpr std::string_view kFramed = "a read in a frame (Read.frame) is not enclosed yet";
-
-TEST(RangeRefusals, AReadInAFrameIsRefusedWhereItIsUsedAndItsWorldFormEncloses) {
+TEST(RangeEvaluator, AReadInAFrameComposesBelowItsFrame) {
   // A parent at x = 10 holds a child square at x = 2. The child's World x read in the parent's
   // frame (Read.frame) is 2, its world read 12; its points box's right edge in that frame is 3.
-  // This file encloses only world reads, so each framed read is refused by name where a value
-  // uses it, live over a range or taken once at a clip's start, and never enclosed as its world
-  // read; a World read's refusal says to compose the frame's inverse, a box read's that the
-  // world box does not give the box in a turned frame. A node that does not reach them keeps
-  // its enclosure. Written as the refusals say (the parent only translates), the same values
-  // are enclosed.
+  // A framed read is enclosed as the product of the locals below its frame (scene.cpp's
+  // relative()), live over a range or taken once at a clip's start, never as its world read; the
+  // same values written through world reads (the parent only translates) are enclosed too.
   struct Nodes {
-    std::uint32_t live = 0, once = 0, boxed = 0, other = 0;
+    std::uint32_t live = 0, once = 0, boxed = 0;
   };
   auto scene = [](Package& s, bool framed_form, Nodes& n) {
     const auto parent = s.group();
@@ -2151,64 +2193,152 @@ TEST(RangeRefusals, AReadInAFrameIsRefusedWhereItIsUsedAndItsWorldFormEncloses) 
     n.boxed = s.path(0, unit_square());
     s.base(n.boxed, P::Translation,
            expr({in_parent(C::PointsBox, 3, false).id, s.b.constant(0).id, s.b.constant(0).id}));
-    n.other = s.path(0, unit_square());
-    s.base(n.other, P::Translation, constant({3, 0, 0}));
   };
-  const std::string_view world_remedy = "compose the frame's inverse";
-  const std::string_view box_remedy = "the world box does not give the box in a turned frame";
-  Nodes n;
-  {
+  for (const bool framed : {true, false}) {
+    SCOPED_TRACE(framed ? "framed" : "through world reads");
+    Nodes n;
     Package s;
-    scene(s, true, n);
+    scene(s, framed, n);
     Subject x(s);
     ASSERT_TRUE(x.ok());
     const std::int64_t f = s.frame;
     ir::Diagnostics d;
     const auto got = x.r->property(n.live, P::Translation, 0, 0, 4 * f, d);
-    EXPECT_FALSE(got) << (got ? std::to_string(got->lo) + " " + std::to_string(got->hi) : "");
-    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, world_remedy})) << messages(d);
-    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(n.once, P::Translation, 0, 4 * f, 6 * f, d)); });
-    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, world_remedy})) << messages(d);
-    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(n.boxed, P::Translation, 0, 0, 4 * f, d)); });
-    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, box_remedy, "layout's avoidance"}))
-        << messages(d);
-    EXPECT_FALSE(says(d, "LAYOUT_UNSUPPORTED", {world_remedy})) << messages(d);
-    ir::Diagnostics none;
-    const auto kept = x.r->property(n.other, P::Translation, 0, 0, 4 * f, none);
-    ASSERT_TRUE(kept) << messages(none);
-    EXPECT_EQ(kept->lo, 3);
-    EXPECT_EQ(kept->hi, 3);
-    EXPECT_TRUE(none.items().empty()) << messages(none);
+    ASSERT_TRUE(got) << messages(d);
+    EXPECT_TRUE(got->contains(2)) << got->lo << " " << got->hi;
+    EXPECT_LT(got->hi, 12);
+    if (framed) EXPECT_TRUE(got->is_point());  // a constant: the evaluator's value itself
+    // Taken at the clip's start (frame 2) plus its progress, (t - 2) / 10 frames: over [4, 6)
+    // from 2.2 at frame 4 to its last Flick's value, within [2, 3].
+    const auto caught = x.r->property(n.once, P::Translation, 0, 4 * f, 6 * f, d);
+    ASSERT_TRUE(caught) << messages(d);
+    EXPECT_TRUE(caught->contains(2.0 + 0.2)) << caught->lo << " " << caught->hi;
+    EXPECT_TRUE(caught->contains(2.0 + double(4 * f - 1) / double(10 * f))) << caught->lo << " " << caught->hi;
+    EXPECT_GE(caught->lo, 2);
+    EXPECT_LE(caught->hi, 3);
+    const auto boxed = x.r->property(n.boxed, P::Translation, 0, 0, 4 * f, d);
+    ASSERT_TRUE(boxed) << messages(d);
+    EXPECT_TRUE(boxed->contains(3)) << boxed->lo << " " << boxed->hi;
+    if (framed) EXPECT_TRUE(boxed->is_point());
+    EXPECT_TRUE(d.items().empty()) << messages(d);
   }
+}
+
+TEST(RangeEvaluator, ABoxInItsParentsFrameOfASquarePlacedByItsOwnBoxIsNoCycle) {
+  // A square placed by its own PointsBox in its own frame (playback's ReadFrame
+  // ABoxInItsOwnFrameReadsNothingOfItsOwnTransform), under a group that scales by 2; a reader
+  // takes the square's PointsBox in the group's frame, asked cold. That box's transform reads the
+  // square's own-frame box: the same node over the same range, another frame (another answer),
+  // and no cycle. Contained, as the evaluator gives it.
   Package s;
-  scene(s, false, n);
-  Subject x(s);
-  ASSERT_TRUE(x.ok());
-  const std::int64_t f = s.frame;
+  s.t().root = s.frames(4);
+  const auto g = s.group();
+  s.base(g, P::Scale, constant({2, 2, 1}));
+  const auto sq = s.path(g, unit_square());
+  auto in = [&](std::uint32_t frame) {
+    const E leaf = read(s, sq, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->frame = frame;
+    return leaf;
+  };
+  s.base(sq, P::Translation, expr({in(sq).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({in(g).id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
   ir::Diagnostics d;
-  const auto got = x.r->property(n.live, P::Translation, 0, 0, 4 * f, d);
-  ASSERT_TRUE(got) << messages(d);
-  EXPECT_TRUE(got->contains(2)) << got->lo << " " << got->hi;
-  EXPECT_LT(got->hi, 12);
-  // Taken at the clip's start (frame 2) plus its progress, (t - 2) / 10 frames: over [4, 6)
-  // from 2.2 at frame 4 to its last Flick's value, within [2, 3].
-  const auto caught = x.r->property(n.once, P::Translation, 0, 4 * f, 6 * f, d);
-  ASSERT_TRUE(caught) << messages(d);
-  EXPECT_TRUE(caught->contains(2.0 + 0.2)) << caught->lo << " " << caught->hi;
-  EXPECT_TRUE(caught->contains(2.0 + double(4 * f - 1) / double(10 * f))) << caught->lo << " " << caught->hi;
-  EXPECT_GE(caught->lo, 2);
-  EXPECT_LE(caught->hi, 3);
-  const auto boxed = x.r->property(n.boxed, P::Translation, 0, 0, 4 * f, d);
-  ASSERT_TRUE(boxed) << messages(d);
-  EXPECT_TRUE(boxed->contains(3)) << boxed->lo << " " << boxed->hi;
+  const auto v = t.r->property(reader, P::Translation, 0, 0, s.frame, d);
+  ASSERT_TRUE(v) << messages(d);
+  const double want = t.e->evaluate(0).nodes[reader][P::Translation][0];
+  EXPECT_TRUE(v->contains(want)) << want << " " << show(*v);
   EXPECT_TRUE(d.items().empty()) << messages(d);
 }
 
-TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheFramedRefusal) {
+TEST(RangeEvaluator, ABoxReadInItsOwnFrameByItsOwnPlaceIsAnsweredWithAndWithoutATrial) {
+  // N, under a moving group, has an untracked Translation that reads its own PointsBox in its own
+  // frame; its scale tweens. RangeEvaluator::box(N) asks N's box in the header's frame, whose
+  // transform reads N's own-frame box: another answer of the same node, no cycle. Answered asked
+  // cold; then over every range of the row, without a trial origin and with one about N's origin
+  // (0, 0), each holding playback's box at the row's instants.
+  Package s;
+  const auto iv = s.frames(8);
+  s.t().root = s.seq({iv, s.frames(4)});
+  const auto p = s.group();
+  s.tween(p, P::Translation, iv, constant({0, 0, 0}), constant({1, -0.5, 0}));
+  const auto n = s.path(p, unit_square());
+  s.tween(n, P::Scale, iv, constant({1, 1, 1}), constant({0.5, 2, 1}));
+  const E own = read(s, n, C::PointsBox, 3);
+  s.pkg->composition->reads.back()->frame = n;
+  s.base(n, P::Translation, expr({own.id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  {  // Cold, without a trial: no answer of N's own-frame box held yet, as contain() would warm it.
+    auto cold = ranges(*t.built);
+    ASSERT_TRUE(cold);
+    ir::Diagnostics d;
+    EXPECT_TRUE(cold->box(n, 0, 12 * s.frame, d)) << messages(d);
+  }
+  Tally tally;
+  t.check("a box read in its own frame by its own place", tally, {p, n});
+  Oracle o(*t.built, *t.e);
+  const std::vector<std::int64_t> bounds = boundaries(*t.built, *t.e);
+  const std::array<Interval, 2> origin = {Interval{-0.25, 0.25}, Interval{-0.25, 0.25}};
+  for (const auto& [t0, t1] : ranges_of(*t.built, *t.e, bounds)) {
+    ir::Diagnostics d;
+    const auto bx = t.r->box(n, t0, t1, d, &origin);
+    ASSERT_TRUE(bx) << "[" << t0 << ", " << t1 << ") " << messages(d);
+    for (const std::int64_t x : instants(*t.e, t0, t1, bounds)) {
+      const std::array<double, 6> want = o.box(o.at(x), n);
+      for (std::size_t k = 0; k < 6; ++k)
+        EXPECT_TRUE(bx->components[k].contains(want[k]))
+            << "at " << x << ": component " << k << " = " << want[k] << " outside " << show(bx->components[k]);
+    }
+  }
+}
+
+TEST(RangeEvaluator, AnAncestorPlacedByItsDescendantsBoxInItsFrameIsAnswered) {
+  // X's Translation reads its descendant N's PointsBox in X's frame; X sits under A, and a reader
+  // at the root takes N's PointsBox in A's frame. N's box in A's frame (and in the header's, asked
+  // of every node) runs through X's transform, which reads N's box in X's frame: another answer,
+  // no cycle. Answered asked cold, each way, and contained over the row.
+  Package s;
+  const auto iv = s.frames(8);
+  s.t().root = s.seq({iv, s.frames(4)});
+  const auto a = s.group();
+  s.base(a, P::Scale, constant({2, 2, 1}));
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({-1, 0.5, 0}));
+  const auto x = s.group(a);
+  const auto n = s.path(x, unit_square());
+  s.tween(n, P::Translation, iv, constant({0.25, 0, 0}), constant({0.75, 0.5, 0}));
+  auto in = [&](std::uint32_t frame) {
+    const E leaf = read(s, n, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->frame = frame;
+    return leaf;
+  };
+  s.base(x, P::Translation, expr({(-in(x)).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({in(a).id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  // Cold: no answer of X's transform held yet, as contain() would warm it asking node by node.
+  for (const bool through_box : {false, true}) {
+    auto cold = ranges(*t.built);
+    ASSERT_TRUE(cold);
+    ir::Diagnostics d;
+    const std::int64_t end = 12 * s.frame;
+    if (through_box)
+      EXPECT_TRUE(cold->box(n, 0, end, d)) << messages(d);
+    else
+      EXPECT_TRUE(cold->property(reader, P::Translation, 0, 0, end, d)) << messages(d);
+  }
+  Tally tally;
+  t.check("an ancestor placed by its descendant's box in its frame", tally, {a, x, n, reader});
+  EXPECT_GT(tally.checks, 0u);
+}
+
+TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheTrialsRefusal) {
   // p is tried at an origin; m, in p's subtree, captures its sibling k's World x in p's frame
-  // when its clip starts. The capture is a read in a frame, refused as such (with its remedy)
-  // before the trial is: the trial's refusal would name a cause that rewriting the read as the
-  // framed refusal says does not remove.
+  // when its clip starts. A framed read is enclosed now; a value a clip takes once that may read
+  // a node whose origin is on trial is refused as such (no scene holds a trial), with the chain.
   Package s;
   const TrialScene t = trial_scene(s);
   const auto m = s.path(t.p, unit_square());
@@ -2222,9 +2352,10 @@ TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheFramedRefusal) {
   const std::int64_t f = s.frame;
   const std::array<Interval, 2> trial = {Interval::point(4), Interval::point(0)};
   const auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->box(t.p, 6 * f, 7 * f, d, &trial)); });
-  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {kFramed, "compose the frame's inverse", "the captures of"}))
-      << messages(d);
-  EXPECT_FALSE(says(d, "LAYOUT_UNSUPPORTED", {"on trial"})) << messages(d);
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"on trial", "the captures of"})) << messages(d);
+  // Without a trial the capture is the evaluator's: k's x in p's frame, 0.
+  ir::Diagnostics plain;
+  EXPECT_TRUE(x.r->box(t.p, 6 * f, 7 * f, plain)) << messages(plain);
 }
 
 // ------------------------------------------------------------------ runtime inputs
@@ -3452,6 +3583,936 @@ TEST(RangeEvaluator, ATravelIsOneMoreLayoutRow) {
   EXPECT_GT(tally.instants, 0u);
 }
 
+// ------------------------------------------------------------------ the view group's stroke
+
+// A stroked square of half-size 0.5 under the 2D camera's view group (package.fbs
+// Composition.view_group), the group set by `camera`; its footprint asked over the first frame.
+struct ViewStroke {
+  ir::Diagnostics d;
+  std::optional<std::vector<FootprintBox>> feet;
+  std::optional<SweptBox> box;
+};
+using GroupSetup = std::function<void(Package&, std::uint32_t g, std::uint32_t span)>;
+ViewStroke view_stroke(const GroupSetup& camera, double width = 0.04, bool view = true, std::uint32_t* depth = nullptr,
+                       bool validated = true) {
+  Package s;
+  const std::uint32_t span = s.frames(10);
+  s.t().root = span;
+  std::uint32_t parent = 0;
+  if (depth)
+    for (std::uint32_t k = 0; k < *depth; ++k) parent = s.group(parent);
+  const std::uint32_t g = s.group(parent);
+  s.pkg->composition->nodes[g]->key = "view";
+  if (view) s.pkg->composition->view_group = g;
+  camera(s, g, span);
+  const std::uint32_t shape = s.path(g, unit_square());
+  s.base(shape, P::Scale, constant({0.5, 0.5, 1}));
+  s.base(shape, P::StrokeWidth, constant({width}));
+  ViewStroke out;
+  auto b = build_unbaked(s, {}, true, validated);
+  if (!b) return out;
+  auto r = ranges(*b);
+  if (!r) return out;
+  out.feet = r->footprint(shape, 0, s.frame, out.d);
+  ir::Diagnostics bd;
+  out.box = r->box(shape, 0, s.frame, bd);
+  EXPECT_TRUE(out.box) << messages(bd);
+  return out;
+}
+
+E self_scale_x(Package& s, std::uint32_t g, bool captured_read = false, std::uint32_t component = 0) {
+  return read(s, g, C::Property, component, P::Scale, captured_read);
+}
+
+// The group's StrokeScale is its magnification by the package's structure, never by values
+// (range.cpp view_group_stroke_problem): each accepted form answers the footprint, in the group's
+// units the square's points widened by half its StrokeWidth; each refused one names the group,
+// the condition and the remedy.
+TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
+  struct Case {
+    const char* name;
+    GroupSetup camera;
+    const char* refused;  // a part of the refusal; null: accepted
+    // Validation refuses the group's Rotation other than the identity first (check_view_group:
+    // the camera turns by Angle); the stage's about-z test is its own copy, and laxer (it admits
+    // a turn about z written as a Rotation), asked here of a build no validation has read.
+    bool unvalidated = false;
+  };
+  const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
+  const std::vector<Case> cases = {
+      {"nothing set", [](Package&, std::uint32_t, std::uint32_t) {}, nullptr},
+      {"a constant zoom and its stroke scale",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 2, 7}));
+         s.base(g, P::StrokeScale, constant({2}));
+       },
+       nullptr},
+      {"a mirrored constant zoom and its magnitude",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({-2, -2, 1}));
+         s.base(g, P::StrokeScale, constant({2}));
+       },
+       nullptr},
+      {"a mirrored constant zoom and its signed value",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({-2, -2, 1}));
+         s.base(g, P::StrokeScale, constant({-2}));
+       },
+       nullptr},
+      {"abs of a live read, a tween of uniform constants, a turn by Angle tweened",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({5, 5, 2}));
+         s.tween(g, P::Angle, span, constant({0}), constant({3}));
+         sdk(s, g);
+       },
+       nullptr},
+      {"a Rotation about z, constant and tweened (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.base(g, P::Rotation, constant({0, 0, 0.6, 0.8}));
+         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0.6, 0.8}));
+         sdk(s, g);
+       },
+       nullptr, true},
+      {"a Spring on the Rotation (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.spring(g, P::Rotation, span, constant({0, 0, 0.6, 0.8}), 100, 10);
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone", true},
+      {"a plain live read, a slider fanned to x and y",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         const E z = s.slider("zoom") + 0.5;
+         s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
+         s.base(g, P::StrokeScale, expr({self_scale_x(s, g).id}));
+       },
+       nullptr},
+      {"two Const nodes of one value, a progress clip fanned",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.base(g, P::Scale, expr({s.b.constant(3).id, s.b.constant(3).id, s.b.constant(1).id}));
+         const E k = s.b.param(0) + 1.0;
+         progress(s, g, P::Scale, span, {k, k, s.b.param(3)});
+         sdk(s, g);
+       },
+       nullptr},
+      {"a stroke scale held at 1 under a zoom",
+       [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({2, 2, 1})); },
+       "is not its scale's x"},
+      {"an uneven scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 0.5, 1}));
+         sdk(s, g);
+       },
+       "base scale does not give x and y as one expression"},
+      {"a tween to an uneven scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({2, 3, 1}));
+         sdk(s, g);
+       },
+       "scale clip 0 does not give x and y"},
+      {"a Spring on the scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.spring(g, P::Scale, span, constant({2, 2, 1}), 100, 10);
+         sdk(s, g);
+       },
+       "scale clip 0 does not give x and y"},
+      {"twice the zoom",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 2, 1}));
+         s.base(g, P::StrokeScale, expr({(abs(self_scale_x(s, g)) * 2.0).id}));
+       },
+       "neither a live read of its own scale's x"},
+      {"a read of the scale's y",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g, false, 1)).id}));
+       },
+       "neither a live read of its own scale's x"},
+      {"a constant stroke scale beside a scale track",
+       [](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({2, 2, 1}));
+         s.base(g, P::StrokeScale, constant({1}));
+       },
+       "a constant while a track writes its scale"},
+      {"a stroke scale a track writes",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         sdk(s, g);
+         s.tween(g, P::StrokeScale, span, constant({1}), constant({2}));
+       },
+       "stroke_scale is written by a track"},
+      {"a tilt out of the plane (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Rotation, constant({0.3, 0, 0, 0.95}));
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone", true},
+      {"a tween into a tilt (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0.3, 0, 0.95}));
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone", true},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    const ViewStroke v = view_stroke(c.camera, 0.04, true, nullptr, !c.unvalidated);
+    ASSERT_TRUE(v.box);  // a box reaches no stroke: never refused for the camera's sake
+    if (c.refused) {
+      EXPECT_FALSE(v.feet);
+      EXPECT_TRUE(says(v.d, "LAYOUT_UNSUPPORTED", {"Group[view] (node 1)", c.refused, "write the group's stroke_scale"}))
+          << messages(v.d);
+      continue;
+    }
+    ASSERT_TRUE(v.feet) << messages(v.d);
+    ASSERT_EQ(v.feet->size(), 4u);  // unfilled: a hull per segment
+    double least = 0;
+    for (const FootprintBox& f : *v.feet) least = std::min(least, f.min[0]);
+    // Half the StrokeWidth in the group's units at every zoom, widened by (1 + 2^-22) for f32's
+    // narrowing and products taken in another order.
+    EXPECT_LE(least, -0.5 - 0.02 * (1 + 0x1p-22));
+    EXPECT_GT(least, -0.5 - 0.02 - 1e-8);
+  }
+}
+
+// The group's ancestors add nothing by structure: a StrokeScale of 1 and a scale of magnification
+// 1 (a turn in the plane allowed); else refused, naming the group and the ancestor.
+TEST(RangeViewGroup, TheGroupsAncestorsAddNothing) {
+  std::uint32_t one = 1;
+  const auto sdk = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    s.base(0, P::Angle, constant({0.4}));
+    s.base(0, P::Scale, constant({-1, 1, 3}));
+  };
+  const ViewStroke turned = view_stroke(sdk, 0.04, true, &one);
+  EXPECT_TRUE(turned.feet) << messages(turned.d);
+  const ViewStroke scaled = view_stroke(
+      [](Package& s, std::uint32_t g, std::uint32_t) { s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::Scale, constant({2, 2, 1})); },
+      0.04, true, &one);
+  EXPECT_FALSE(scaled.feet);
+  EXPECT_TRUE(says(scaled.d, "LAYOUT_UNSUPPORTED", {"Group[view]", "lies under", "magnification 1"})) << messages(scaled.d);
+  const ViewStroke stroked = view_stroke(
+      [](Package& s, std::uint32_t g, std::uint32_t) { s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::StrokeScale, constant({2})); },
+      0.04, true, &one);
+  EXPECT_FALSE(stroked.feet);
+  EXPECT_TRUE(says(stroked.d, "LAYOUT_UNSUPPORTED", {"lies under", "stroke_scale is not a constant 1"})) << messages(stroked.d);
+  // An ancestor's Rotation: validation refuses any but the identity first; the stage's copy admits
+  // a turn about z and refuses a tilt.
+  const auto rotated = [](double x, double z, double w) {
+    return [=](Package& s, std::uint32_t g, std::uint32_t) {
+      s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+      s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::Rotation, constant({x, 0, z, w}));
+    };
+  };
+  const ViewStroke flat = view_stroke(rotated(0, 0.6, 0.8), 0.04, true, &one, false);
+  EXPECT_TRUE(flat.feet) << messages(flat.d);
+  const ViewStroke tilted = view_stroke(rotated(0.3, 0, 0.95), 0.04, true, &one, false);
+  EXPECT_FALSE(tilted.feet);
+  EXPECT_TRUE(says(tilted.d, "LAYOUT_UNSUPPORTED", {"lies under", "scale or rotation is not a constant of magnification 1"}))
+      << messages(tilted.d);
+}
+
+// A Glyph's transform takes in its selected typeset item's linear part, which its Scale does not
+// state (scene.cpp local_of): a view group under one, or one that is one, has a magnification the
+// structure cannot read, and is refused by name where a stroke's reach is needed; the remedy as
+// worded answers. (Unvalidated builds: the stage's check is asked whatever validation admits.)
+TEST(RangeViewGroup, AGlyphThatHoldsTheGroupIsRefusedByName) {
+  enum class Case { Under, Is, Remedied };
+  for (const Case c : {Case::Under, Case::Is, Case::Remedied}) {
+    SCOPED_TRACE(c == Case::Under ? "the group under a Glyph" : c == Case::Is ? "the group a Glyph" : "the group out of it");
+    Package s;
+    const std::uint32_t span = s.frames(10);
+    s.t().root = span;
+    const HandEquation e = three_items(s, true);
+    const std::uint32_t g = c == Case::Is ? e.glyphs[0] : s.group(c == Case::Under ? e.glyphs[0] : 0);
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    const std::uint32_t shape = s.path(g, unit_square());
+    s.base(shape, P::StrokeWidth, constant({0.04}));
+    // Typeset before the entity stage binds its Glyphs (build_typeset's order), no validation.
+    ir::Diagnostics bd;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, bd);
+    ASSERT_TRUE(pb) << messages(bd);
+    e.typeset(*pb);
+    ASSERT_TRUE(ir::solve_stage(*pb, bd) && ir::resolve_stage(*pb, bd) && ir::entity_stage(*pb, bd)) << messages(bd);
+    auto closed = pb->closed_so_far(bd);
+    ASSERT_TRUE(closed) << messages(bd);
+    auto b = std::make_unique<Built>();
+    b->file = std::move(closed->file);
+    b->container = ir::parse_container(b->file, ir::Verify::Full, bd);
+    ASSERT_TRUE(b->container) << messages(bd);
+    auto r = ranges(*b);
+    ASSERT_TRUE(r);
+    ir::Diagnostics d;
+    const auto feet = r->footprint(shape, 0, s.frame, d);
+    if (c == Case::Remedied) {
+      EXPECT_TRUE(feet) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(feet);
+    if (c == Case::Under)
+      EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED",
+                       {"[view] (node", "lies under", "a Glyph, whose transform takes in its selected typeset item's",
+                        "take the view group out of the Glyph"}))
+          << messages(d);
+    else
+      EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"[view] (node", "is a Glyph", "make the view group a Group"}))
+          << messages(d);
+  }
+}
+
+// "May a stroke show" below the group is asked of StrokeWidth times the StrokeScale below it with
+// no f32 narrowing: a width f32 rounds to 0 still draws once the camera's factor multiplies it, so
+// it is counted under any zoom. Outside a view group the snapshot's own test decides (it does not
+// draw). A width of 0 throughout never needs the group's structure.
+TEST(RangeViewGroup, ATinyStrokeUnderTheGroupIsCounted) {
+  const auto zoom = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::Scale, constant({1e40, 1e40, 1}));
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+  };
+  ASSERT_EQ(float(1e-46), 0.0f);
+  const ViewStroke under = view_stroke(zoom, 1e-46);
+  ASSERT_TRUE(under.feet) << messages(under.d);
+  EXPECT_EQ(under.feet->size(), 4u);  // unfilled: a hull per segment, each widened by its reach
+  for (const FootprintBox& f : *under.feet) EXPECT_LT(f.min[0], f.max[0]);
+  const ViewStroke plain = view_stroke([](Package&, std::uint32_t, std::uint32_t) {}, 1e-46, false);
+  ASSERT_TRUE(plain.feet) << messages(plain.d);
+  EXPECT_TRUE(plain.feet->empty());
+  // No stroke, no structure needed: a filled shape of width 0 under a group whose check fails.
+  const ViewStroke none = view_stroke([](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::Scale, constant({2, 0.5, 1}));
+  }, 0.0);
+  EXPECT_TRUE(none.feet) << messages(none.d);
+}
+
+// The stroke product's differential against an earlier engine (C3's cut: the product as playback
+// takes it): every footprint of a grid of stroked scenes without a camera read, hashed bytewise
+// (FNV-1a over node, min, max, may_jump, or the refusal's code). Run with
+// --gtest_also_run_disabled_tests at two commits; the same printed hash is the evidence.
+TEST(RangeViewGroup, DISABLED_StrokeFootprintBytes) {
+  std::uint64_t h = 0xcbf29ce484222325ull;
+  const auto put = [&](const void* p, std::size_t n) {
+    for (std::size_t k = 0; k < n; ++k) h = (h ^ static_cast<const unsigned char*>(p)[k]) * 0x100000001b3ull;
+  };
+  std::uint64_t feet = 0, refused = 0;
+  struct Cam {
+    bool view;
+    double zoom;
+  };
+  for (const Cam cam : {Cam{false, 1}, Cam{true, 1}, Cam{true, 2}, Cam{true, 1e-3}, Cam{true, -3}, Cam{true, 7.25}})
+    for (const std::vector<double>& chain :
+         {std::vector<double>{}, {2}, {0.5, 3}, {1e-3, 7}, {-2, 0.25, 1.5}})
+      for (const double width : {0.04, 1e-3, 2.5, 0.0})
+        for (const bool filled : {false, true}) {
+          Package s;
+          s.t().root = s.frames(10);
+          const std::uint32_t g = s.group();
+          if (cam.view) {
+            s.pkg->composition->view_group = g;
+            s.base(g, P::Scale, constant({cam.zoom, cam.zoom, 1}));
+            s.base(g, P::StrokeScale, constant({std::abs(cam.zoom)}));
+          }
+          std::uint32_t parent = g;
+          for (const double k : chain) {
+            parent = s.group(parent);
+            s.base(parent, P::StrokeScale, constant({k}));
+          }
+          const std::uint32_t shape = s.path(parent, unit_square());
+          s.base(shape, P::Scale, constant({0.5, 0.75, 1}));
+          s.base(shape, P::Translation, constant({0.3, -0.2, 0}));
+          s.base(shape, P::StrokeWidth, constant({width}));
+          if (filled) s.base(shape, P::FillOpacity, constant({1}));
+          auto b = build_unbaked(s, {}, true);
+          ASSERT_TRUE(b);
+          auto r = ranges(*b);
+          ASSERT_TRUE(r);
+          ir::Diagnostics d;
+          const auto f = r->footprint(shape, 0, s.frame, d);
+          if (!f) {
+            ++refused;
+            for (const ir::Diagnostic& x : d.items()) put(x.code->code.data(), x.code->code.size());
+            continue;
+          }
+          for (const FootprintBox& x : *f) {
+            ++feet;
+            put(&x.node, sizeof x.node);
+            put(x.min.data(), sizeof x.min);
+            put(x.max.data(), sizeof x.max);
+            put(&x.may_jump, sizeof x.may_jump);
+          }
+        }
+  std::printf("FIGURE stroke footprint bytes: %016llx over %llu boxes, %llu refused\n", (unsigned long long)h,
+              (unsigned long long)feet, (unsigned long long)refused);
+}
+
+// The differential test (contain) over view_group_scene.h's content under cameras: every answer for
+// a node below the group, in the group's coordinates, holds what the scene evaluator gives there
+// (its box read framed on the group; each drawn point with its stroke's half width on screen
+// divided by the group's magnification). A morph is left out (a runtime-input camera refuses it).
+TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
+  using Camera = std::function<void(Package&, std::uint32_t)>;
+  const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
+  const std::vector<std::pair<const char*, Camera>> cameras = {
+      {"the identity", [](Package&, std::uint32_t) {}},
+      {"a constant zoom of 1e-3 far off, turned",
+       [=](Package& s, std::uint32_t g) {
+         s.base(g, P::Scale, constant({1e-3, 1e-3, 1}));
+         s.base(g, P::Angle, constant({0.4}));
+         s.base(g, P::Translation, constant({500, -300, 0}));
+         sdk(s, g);
+       }},
+      {"an animated mirrored zoom",
+       [=](Package& s, std::uint32_t g) {
+         s.tween(g, P::Scale, 1, constant({-1, -1, 1}), constant({-30, -30, 1}));
+         sdk(s, g);
+       }},
+      {"a slider's zoom",
+       [=](Package& s, std::uint32_t g) {
+         const E z = s.slider("zoom") * 4.0 + 0.5;
+         s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
+         sdk(s, g);
+       }},
+  };
+  Tally tally;
+  for (const auto& [name, camera] : cameras) {
+    SCOPED_TRACE(name);
+    Package s;
+    const std::uint32_t g = s.group();
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    const ViewContent c = view_content(s, g, g, false);
+    camera(s, g);
+    auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    auto r = ranges(*built);
+    ASSERT_TRUE(e && r);
+    contain(*built, *e, *r, name, tally, {c.path, c.follower});  // a curve has a footprint, no box
+  }
+  EXPECT_GT(tally.answers, 0u);
+  EXPECT_GT(tally.checks, 0u);
+  std::printf("FIGURE view group differential: %llu answers, %llu checks, %llu refused\n",
+              static_cast<unsigned long long>(tally.answers), static_cast<unsigned long long>(tally.checks),
+              static_cast<unsigned long long>(tally.refused));
+}
+
+// ------------------------------------------------------------------ framed reads under avoidance
+
+// The ledger's range row, for framed reads (Read.frame; scene.cpp relative()): containment against
+// the scene evaluator with no tolerance at the row's instants (2), and an enclosure exact up to
+// rounding where the reads are constant, tightening as the range shrinks (3). Each channel (World,
+// AnchorBox, PointsBox), with no view group (frames F and A, ancestors other than the root) and
+// under one (frames G and F, F an ancestor below G). Between each frame and the read target sits
+// L, placed as avoidance places a node (layout poses, a step and a travel), and every level moves:
+// A and F translate, turn and scale, L turns, X slides.
+struct FramedScene {
+  std::uint32_t a = 0, f = 0, l = 0, x = 0;
+  std::uint32_t view = kWorldFrame;
+  std::int64_t frame = 0;
+  struct Reader {
+    std::uint32_t node;
+    std::string name;  // the channel and the frame
+  };
+  std::vector<Reader> readers;
+  Later later;
+};
+
+FramedScene framed_scene(Package& s, bool view) {
+  FramedScene out;
+  const std::uint32_t one = s.frames(12), two = s.frames(12), hold = s.frames(6);
+  s.t().root = s.seq({one, two, hold});
+  out.frame = s.frame;
+  std::uint32_t top = 0;
+  if (view) {
+    top = out.view = s.group();
+    s.pkg->composition->nodes[top]->key = "view";
+    s.pkg->composition->view_group = top;
+    s.base(top, P::Translation, constant({0.5, -1, 0}));
+    s.tween(top, P::Scale, one, constant({1, 1, 1}), constant({3, 3, 1}));
+    s.base(top, P::StrokeScale, expr({abs(self_scale_x(s, top)).id}));
+  }
+  out.a = s.group(top);
+  s.tween(out.a, P::Translation, one, constant({0, 0, 0}), constant({1.5, -0.5, 0}));
+  s.tween(out.a, P::Angle, two, constant({0}), constant({0.5}));
+  s.base(out.a, P::Scale, constant({1.2, 0.9, 1}));
+  out.f = s.group(out.a);
+  s.tween(out.f, P::Translation, two, constant({0.3, 0.2, 0}), constant({-0.4, 0.6, 0}));
+  s.base(out.f, P::Angle, constant({0.3}));
+  s.tween(out.f, P::Scale, one, constant({1, 1, 1}), constant({1.4, 0.7, 1}));
+  out.l = s.group(out.f);
+  s.tween(out.l, P::Angle, one, constant({0}), constant({0.6}));
+  out.x = s.path(out.l, every_verb());
+  s.base(out.x, P::Scale, constant({0.5, 0.5, 1}));
+  s.tween(out.x, P::Translation, two, constant({0, 0, 0}), constant({0.8, -0.3, 0}));
+  // L's place as the layout stage writes it: a pose at 0, a step at 6, a travel over [14, 20).
+  out.later = travels({{out.l, 14, 20, 20, -1, 0.5, 0.25, 1}}, poses({{out.l, 0, 0.5, -0.25}, {out.l, 6, -1, 0.5}}));
+  const std::uint32_t outer = view ? top : out.a;
+  struct Channel {
+    C channel;
+    std::uint32_t c0, c1;
+    const char* name;
+  };
+  const Channel channels[] = {{C::World, 12, 1, "World"}, {C::AnchorBox, 0, 4, "AnchorBox"},
+                              {C::PointsBox, 3, 1, "PointsBox"}};
+  for (const std::uint32_t frame : {out.f, outer})
+    for (const Channel& ch : channels) {
+      auto in_frame = [&](std::uint32_t component) {
+        const E leaf = read(s, out.x, ch.channel, component);
+        s.pkg->composition->reads.back()->frame = frame;
+        return leaf;
+      };
+      const std::uint32_t r = s.path(top, unit_square());
+      s.base(r, P::Scale, constant({0.1, 0.1, 1}));
+      s.base(r, P::Translation, expr({in_frame(ch.c0).id, in_frame(ch.c1).id, s.b.constant(0).id}));
+      out.readers.push_back({r, std::string(ch.name) + " framed on " +
+                                    (frame == out.f ? "F" : view ? "G" : "A")});
+    }
+  return out;
+}
+
+void framed_contained(bool view) {
+  Package s;
+  FramedScene sc = framed_scene(s, view);
+  Subject t(s, sc.later);
+  ASSERT_TRUE(t.ok());
+  // The precondition of the differential: the package as played, its bakes in (Subject builds
+  // through the build's own stages, bake_stage included). An evaluator that defers a missing bake
+  // finds none: no Spring or Morph of any node waits for one.
+  {
+    ir::Diagnostics d;
+    auto deferred = SceneEvaluator::create(*t.built->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+    ASSERT_TRUE(deferred) << messages(d);
+    std::vector<std::uint32_t> all(t.built->container->package()->composition()->nodes()->size());
+    for (std::uint32_t k = 0; k < all.size(); ++k) all[k] = k;
+    EXPECT_TRUE(deferred->bakes_available(all, d)) << messages(d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+  }
+  std::set<std::uint32_t> must;
+  for (const auto& r : sc.readers) must.insert(r.node);
+  Tally tally;
+  t.check(view ? "framed reads under a view group" : "framed reads with no view group", tally, must);
+  EXPECT_GT(tally.instants, 0u);
+  EXPECT_GT(tally.checks, 0u);
+  std::printf("FIGURE framed reads %s: %zu ranges, %zu instants, %zu checks, %zu answers, %zu refused\n",
+              view ? "under G" : "no G", tally.ranges, tally.instants, tally.checks, tally.answers, tally.refused);
+}
+
+// (2) with no view group: frames F (X's grandparent) and A, World, AnchorBox and PointsBox.
+TEST(RangeFramedReads, ContainedWithoutAViewGroup) { framed_contained(false); }
+
+// (2) under the view group: frames G and F (an ancestor below G), the same three channels.
+TEST(RangeFramedReads, ContainedUnderAViewGroup) { framed_contained(true); }
+
+// (3) Over the hold (frames 24 to 30, nothing moves) each reader's enclosure holds the evaluator's
+// value and is at most 8 ulps wide. From an instant where the camera, A, F and L move (frame 3 and
+// 12345 Flicks; no step or boundary within two frames of it), over [t0, t0 + L) for L halving from
+// two frames to one Flick: the excess of the enclosure's width over the read's span (its values at
+// 65 instants spread over [t0, t0 + L], a lower bound of the true span, so the excess measured is
+// an upper bound of the true one) never grows; shrinks with L, excess(L/2) <= 0.55 excess(L) + 8
+// ulps of the value; and at one Flick is at most twice the first excess scaled by the lengths'
+// ratio, plus 16 ulps. Interval arithmetic with a dependency term promises no exact halving: the
+// excess is c L - d L^2, so its ratio per halving exceeds 1/2 at long ranges and tends to 1/2 (under
+// G, AnchorBox framed on G, component 1: 0.5075 at two frames, 0.50000016 by 179 Flicks, 5.8e-9 at
+// one Flick). A plateau above rounding still fails: 25 halvings at 0.55 force a shrink of 3e-7.
+TEST(RangeFramedReads, ExactWhereConstantAndTighteningWithTheRange) {
+  for (const bool view : {false, true}) {
+    SCOPED_TRACE(view ? "under G" : "no G");
+    Package s;
+    FramedScene sc = framed_scene(s, view);
+    Subject t(s, sc.later);
+    ASSERT_TRUE(t.ok());
+    const std::int64_t f = sc.frame;
+    ir::Diagnostics d;
+    for (const auto& reader : sc.readers)
+      for (std::uint32_t j = 0; j < 2; ++j)
+        for (auto [t0, t1] :
+             {std::pair{24 * f, 30 * f}, std::pair{26 * f + 7, 27 * f}, std::pair{28 * f + 100, 28 * f + 101}}) {
+          SCOPED_TRACE(reader.name + " component " + std::to_string(j));
+          const auto v = t.r->property(reader.node, P::Translation, j, t0, t1, d);
+          ASSERT_TRUE(v) << messages(d);
+          const double at = t.e->evaluate(t0).nodes[reader.node][P::Translation][j];
+          EXPECT_TRUE(v->contains(at)) << at << " " << show(*v);
+          EXPECT_LE(width(*v), 8 * ulp(at)) << "[" << t0 << ", " << t1 << ") " << show(*v);
+        }
+    const std::int64_t t0 = 3 * f + 12345;
+    std::vector<std::int64_t> lengths;
+    for (std::int64_t length = 2 * f; length >= 1; length /= 2) lengths.push_back(length);
+    // excess[reader * 2 + j][k], value[reader * 2 + j]
+    std::vector<std::vector<double>> excess(sc.readers.size() * 2);
+    std::vector<double> value(sc.readers.size() * 2);
+    const EvaluatedScene first = t.e->evaluate(t0);
+    for (std::size_t i = 0; i < sc.readers.size(); ++i)
+      for (std::uint32_t j = 0; j < 2; ++j) value[i * 2 + j] = first.nodes[sc.readers[i].node][P::Translation][j];
+    for (const std::int64_t length : lengths) {
+      std::set<std::int64_t> at;
+      for (std::int64_t k = 0; k <= 64; ++k) at.insert(t0 + length * k / 64);
+      std::vector<EvaluatedScene> scenes;
+      for (std::int64_t x : at) scenes.push_back(t.e->evaluate(x));
+      for (std::size_t i = 0; i < sc.readers.size(); ++i)
+        for (std::uint32_t j = 0; j < 2; ++j) {
+          const std::uint32_t n = sc.readers[i].node;
+          const auto v = t.r->property(n, P::Translation, j, t0, t0 + length, d);
+          ASSERT_TRUE(v) << sc.readers[i].name << " " << messages(d);
+          double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+          for (const EvaluatedScene& e : scenes) {
+            const double x = e.nodes[n][P::Translation][j];
+            EXPECT_TRUE(v->contains(x)) << sc.readers[i].name << "[" << j << "] L = " << length << ": " << x << " "
+                                        << show(*v);
+            lo = std::min(lo, x), hi = std::max(hi, x);
+          }
+          excess[i * 2 + j].push_back(width(*v) - (hi - lo));
+        }
+    }
+    for (std::size_t i = 0; i < sc.readers.size(); ++i)
+      for (std::uint32_t j = 0; j < 2; ++j) {
+        const std::vector<double>& e = excess[i * 2 + j];
+        const double u = ulp(value[i * 2 + j]);
+        std::string trail;
+        for (std::size_t k = 0; k < e.size(); ++k) {
+          std::ostringstream o;
+          o.precision(3);
+          o << " " << lengths[k] << ":" << e[k];
+          trail += o.str();
+        }
+        SCOPED_TRACE(sc.readers[i].name + "[" + std::to_string(j) + "] excess by L:" + trail);
+        for (std::size_t k = 0; k + 1 < e.size(); ++k) {
+          EXPECT_LE(e[k + 1], e[k] + 4 * u) << "grew at L = " << lengths[k + 1];
+          EXPECT_LE(e[k + 1], 0.55 * e[k] + 8 * u) << "did not shrink with L at L = " << lengths[k + 1];
+        }
+        EXPECT_LE(e.back(), 2 * e.front() * double(lengths.back()) / double(lengths.front()) + 16 * u);
+        std::printf("FIGURE framed excess %s %s[%u]:%s\n", view ? "under G" : "no G", sc.readers[i].name.c_str(), j,
+                    trail.c_str());
+      }
+  }
+}
+
+// ------------------------------------------------------------------ framed reads before the bakes
+
+// At layout the bake stage has not run (build_unbaked): a Spring has no bake. The deferred
+// evaluator (EvaluatorOptions::defer_missing_bakes) holds NaN for every node that reaches one
+// (NodeReach: the node, its ancestors, what its values read), so a framed read of a node below
+// the frame whose ancestor above the frame springs is NaN there and finite in range: the accepted
+// difference, never asserted as a failure here.
+
+/// Wherever the deferred evaluator gives a value (every property component of every node, finite
+/// where the node does not reach a missing bake, NaN where it does; every node's box where
+/// bakes_available passes for it and its subtree, as a caller of evaluate asks before it trusts a
+/// box), range's answer, where it gives one, holds it at the row's instants. Returns the count of
+/// values compared.
+std::size_t deferred_contained(const Built& b, const std::string& label) {
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  EXPECT_TRUE(e) << messages(d);
+  auto r = ranges(b);
+  if (!e || !r) return 0;
+  Oracle o(b, *e);
+  const std::vector<std::int64_t> bounds = boundaries(b, *e);
+  std::size_t checks = 0;
+  for (const auto& [t0, t1] : ranges_of(b, *e, bounds)) {
+    const std::vector<std::int64_t> ts = instants(*e, t0, t1, bounds);
+    for (std::uint32_t n = 0; n < o.children.size(); ++n) {
+      for (const PropertyInfo& info : properties())
+        for (std::uint32_t j = 0; j < info.components; ++j) {
+          ir::Diagnostics dq;
+          const auto v = r->property(n, info.id, j, t0, t1, dq);
+          if (!v) break;
+          for (const std::int64_t t : ts) {
+            const double x = o.at(t).nodes[n][info.id][j];
+            if (!std::isfinite(x)) continue;
+            ++checks;
+            if (!v->contains(x))
+              ADD_FAILURE() << label << ": node " << n << " " << info.name << "[" << j << "] over [" << t0 << ", "
+                            << t1 << ") at " << t << " = " << x << " outside " << show(*v);
+          }
+        }
+      ir::Diagnostics masked;
+      if (const std::uint32_t one[1] = {n}; !e->bakes_available(one, masked)) continue;
+      ir::Diagnostics dq;
+      const auto bx = r->box(n, t0, t1, dq);
+      if (!bx) continue;
+      for (const std::int64_t t : ts) {
+        const std::array<double, 6> want = o.box(o.at(t), n);
+        for (std::size_t k = 0; k < 6; ++k) {
+          if (!std::isfinite(want[k])) continue;
+          ++checks;
+          if (!bx->components[k].contains(want[k]))
+            ADD_FAILURE() << label << ": node " << n << " box[" << k << "] over [" << t0 << ", " << t1 << ") at " << t
+                          << " = " << want[k] << " outside " << show(bx->components[k]);
+        }
+      }
+    }
+  }
+  return checks;
+}
+
+// (b) An unbaked Spring inside a framed read's own product (below its frame) is never answered
+// finite: refused by name (BAKE_INPUT_UNAVAILABLE naming the Spring) or marked may_be_nan, over
+// every range where it is an input. X sits under M under F, the frame; a reader takes X's World x
+// or PointsBox right edge in F's frame. The Spring is on M (between X and F); on K, whose x M's
+// translation reads; on K, captured by a progress clip of M's translation; and on M before a tween
+// of M's translation from its current value (the tween's start). With and without a view group.
+// And wherever deferred playback is finite, range holds it.
+TEST(RangeFramedReads, AnUnbakedSpringInTheReadsProductIsNeverFinite) {
+  enum class Place { Between, Read, Capture, Start };
+  for (const bool view : {false, true})
+    for (const Place place : {Place::Between, Place::Read, Place::Capture, Place::Start})
+      for (const auto& [channel, component] : {std::pair{C::World, 12u}, std::pair{C::PointsBox, 3u}}) {
+        const std::string label = std::string(view ? "under G, " : "no G, ") +
+                                  (place == Place::Between   ? "on M"
+                                   : place == Place::Read    ? "read by M's translation"
+                                   : place == Place::Capture ? "captured by M's clip"
+                                                             : "under the start of M's tween") +
+                                  (channel == C::World ? ", World" : ", PointsBox");
+        SCOPED_TRACE(label);
+        Package s;
+        const std::uint32_t one = s.frames(10), two = s.frames(10);
+        s.t().root = s.seq({one, two, s.frames(4)});
+        std::uint32_t top = 0;
+        if (view) {
+          top = s.group();
+          s.pkg->composition->view_group = top;
+          s.base(top, P::Scale, constant({2, 2, 1}));
+        }
+        const auto f = s.group(top);
+        s.base(f, P::Translation, constant({1, -1, 0}));
+        const auto m = s.group(f);
+        const auto x = s.path(m, unit_square());
+        s.base(x, P::Translation, constant({0.5, 0, 0}));
+        const auto k = s.path(top, unit_square());
+        switch (place) {
+          case Place::Between:
+            s.spring(m, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            break;
+          case Place::Read:
+            s.spring(k, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            s.base(m, P::Translation, expr({(read(s, k, C::Property, 0) * 0.5).id, s.b.constant(0).id,
+                                            s.b.constant(0).id}));
+            break;
+          case Place::Capture:
+            s.spring(k, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            progress(s, m, P::Translation, two, {captured(s, k, C::Property, 0) + s.b.param(0), s.b.param(2),
+                                                 s.b.param(3)});
+            break;
+          case Place::Start:
+            s.spring(m, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            s.tween(m, P::Translation, two, from_current(), constant({2, 0, 0}));
+            break;
+        }
+        const auto reader = s.path(top, unit_square());
+        const E leaf = read(s, x, channel, component);
+        s.pkg->composition->reads.back()->frame = f;
+        s.base(reader, P::Translation, expr({leaf.id, s.b.constant(0).id, s.b.constant(0).id}));
+        auto built = build_unbaked(s);
+        ASSERT_TRUE(built);
+        auto r = ranges(*built);
+        ASSERT_TRUE(r);
+        const std::int64_t fr = s.frame;
+        // Where the Spring is an input: throughout for the first two places; over the second
+        // interval, where the capture or the tween's start is taken, for the last two.
+        std::vector<std::pair<std::int64_t, std::int64_t>> spans = {{10 * fr, 20 * fr}, {12 * fr, 13 * fr},
+                                                                    {15 * fr + 7, 15 * fr + 8}, {10 * fr, 24 * fr}};
+        if (place == Place::Between || place == Place::Read)
+          for (auto span : {std::pair{std::int64_t(0), 24 * fr}, std::pair{std::int64_t(0), fr},
+                            std::pair{3 * fr, 4 * fr}})
+            spans.push_back(span);
+        for (const auto& [t0, t1] : spans) {
+          ir::Diagnostics d;
+          const auto v = r->property(reader, P::Translation, 0, t0, t1, d);
+          if (v) {
+            EXPECT_TRUE(v->may_be_nan) << "[" << t0 << ", " << t1 << ") answered finite: " << show(*v);
+          } else {
+            EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring"})) << "[" << t0 << ", " << t1 << ") " << messages(d);
+          }
+        }
+        EXPECT_GT(deferred_contained(*built, label), 0u);
+      }
+}
+
+// (c) Where the deferred evaluator masks a node whose framed read does not reach the Spring, range's
+// answer on the unbaked package holds playback's on the same package baked by the build's own
+// stages (build(): ir::build_package, its bake_stage): the value range gives is the baked package's.
+// V1's case: a Spring on the parent P, and the child's World x and PointsBox right edge read in P's
+// frame. The other value: a Spring on a node's own Opacity, and its World x read (in the header's
+// frame with no group, in the group's under one; and in its parent's frame). No tolerance; with and
+// without a view group.
+TEST(RangeFramedReads, WhatTheDeferredEvaluatorMasksRangeAnswersAsBaked) {
+  for (const bool view : {false, true})
+    for (const bool opacity : {false, true}) {
+      const std::string label =
+          std::string(view ? "under G, " : "no G, ") + (opacity ? "a Spring on its Opacity" : "a Spring on the parent");
+      SCOPED_TRACE(label);
+      Package s;
+      const std::uint32_t one = s.frames(10), two = s.frames(10);
+      s.t().root = s.seq({one, two, s.frames(4)});
+      std::uint32_t top = 0;
+      if (view) {
+        top = s.group();
+        s.pkg->composition->view_group = top;
+        s.tween(top, P::Scale, one, constant({1, 1, 1}), constant({0.5, 0.5, 1}));
+      }
+      const auto p = s.group(top);
+      s.base(p, P::Translation, constant({1, -1, 0}));
+      const auto c = s.path(p, unit_square());
+      s.tween(c, P::Translation, two, constant({0.5, 0, 0}), constant({1.5, 0.25, 0}));
+      if (opacity)
+        s.spring(c, P::Opacity, one, constant({0.3}), 40, 6);
+      else
+        s.spring(p, P::Translation, one, constant({2, 0, 0}), 40, 6);
+      std::vector<std::uint32_t> readers;
+      auto reader_of = [&](C channel, std::uint32_t component, std::uint32_t frame) {
+        const auto r = s.path(top, unit_square());
+        const E leaf = read(s, c, channel, component);
+        s.pkg->composition->reads.back()->frame = frame;
+        s.base(r, P::Translation, expr({leaf.id, s.b.constant(0).id, s.b.constant(0).id}));
+        readers.push_back(r);
+      };
+      reader_of(C::World, 12, p);
+      reader_of(C::PointsBox, 3, p);
+      if (opacity) reader_of(C::World, 12, view ? top : kWorldFrame);
+      auto unbaked = build_unbaked(s);
+      ASSERT_TRUE(unbaked);
+      auto r = ranges(*unbaked);
+      ASSERT_TRUE(r);
+      auto baked = build(s);
+      ASSERT_TRUE(baked);
+      auto e = evaluator(*baked);
+      ASSERT_TRUE(e);
+      {  // the deferred evaluator masks every reader
+        ir::Diagnostics d;
+        auto deferred =
+            SceneEvaluator::create(*unbaked->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+        ASSERT_TRUE(deferred) << messages(d);
+        EXPECT_FALSE(deferred->bakes_available(readers, d));
+        for (const std::uint32_t n : readers) EXPECT_TRUE(std::isnan(deferred->evaluate(0).nodes[n][P::Translation][0]));
+      }
+      Oracle o(*baked, *e);
+      const std::vector<std::int64_t> bounds = boundaries(*baked, *e);
+      std::size_t checks = 0;
+      for (const auto& [t0, t1] : ranges_of(*baked, *e, bounds))
+        for (const std::uint32_t n : readers) {
+          ir::Diagnostics d;
+          const auto v = r->property(n, P::Translation, 0, t0, t1, d);
+          ASSERT_TRUE(v) << "reader " << n << " over [" << t0 << ", " << t1 << ") " << messages(d);
+          for (const std::int64_t t : instants(*e, t0, t1, bounds)) {
+            const double want = o.at(t).nodes[n][P::Translation][0];
+            ++checks;
+            EXPECT_TRUE(v->contains(want)) << "reader " << n << " over [" << t0 << ", " << t1 << ") at " << t
+                                           << ": baked " << want << " outside " << show(*v);
+          }
+        }
+      EXPECT_GT(checks, 0u);
+      EXPECT_GT(deferred_contained(*unbaked, label), 0u);
+    }
+}
+
+// ------------------------------------------------------------------ a curve under a zoom-out
+
+// range.h's named limit for a function curve below the view group: its footprint is the curve's
+// as authored (the chords and slack the camera at the identity draws); playback samples it to its
+// frame tolerance on screen (2^-16 of the frame's height), so what it draws under a camera that
+// zooms out (magnification z < 1) may leave that footprint by up to 1.5 tolerances on screen,
+// 1.5 * 2^-16 * height / z in the group's units. A stroked wave under G at constant zooms of 0.25
+// and 1e-3 and a zoom tweened from 2 to 0.1: the curve in `must` (its footprint answered, every
+// realized vertex inside it, contain()); and at the row's instants each point of playback's
+// realized polyline (64 points along each chord, the chord's ends included) with half its drawn
+// stroke lies within the footprint over that range grown by that bound. The largest departure,
+// in units of the bound, is printed.
+TEST(RangeViewGroup, ACurveUnderAZoomOutDepartsWithinTheNamedBound) {
+  using Camera = std::function<void(Package&, std::uint32_t, std::uint32_t)>;
+  const std::vector<std::pair<const char*, Camera>> cameras = {
+      {"a constant zoom of 0.25", [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({0.25, 0.25, 1})); }},
+      {"a constant zoom of 1e-3", [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({1e-3, 1e-3, 1})); }},
+      {"a zoom from 2 to 0.1",
+       [](Package& s, std::uint32_t g, std::uint32_t iv) {
+         s.tween(g, P::Scale, iv, constant({2, 2, 1}), constant({0.1, 0.1, 1}));
+       }},
+  };
+  for (const auto& [name, camera] : cameras) {
+    SCOPED_TRACE(name);
+    Package s;
+    const std::uint32_t iv = s.frames(12);
+    s.t().root = s.seq({iv, s.frames(3)});
+    const std::uint32_t g = s.group();
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    camera(s, g, iv);
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    const E u = s.b.param(0);
+    const std::uint32_t curve = s.curve(g, u, 0.6 * sin(u * 3.0) + 0.1 * u * u, -2.5, 2.5);
+    s.base(curve, P::StrokeOpacity, constant({1}));
+    s.base(curve, P::StrokeWidth, constant({0.02}));
+    Subject t(s);
+    ASSERT_TRUE(t.ok());
+    Tally tally;
+    t.check(name, tally);  // a curve has a footprint and no box: the footprint is required below
+    const double height = [&] {
+      const S::Vec2* fs = t.built->container->package()->composition()->frame_size();
+      const double h = fs ? fs->y() : 0.0;
+      return h > 0 && std::isfinite(h) ? h : 8.0;
+    }();
+    const double tolerance = height * 0x1p-16;
+    Oracle o(*t.built, *t.e);
+    const std::vector<std::int64_t> bounds = boundaries(*t.built, *t.e);
+    double worst = 0, least_zoom = std::numeric_limits<double>::infinity();
+    std::size_t chords = 0;
+    for (const auto& [t0, t1] : ranges_of(*t.built, *t.e, bounds)) {
+      ir::Diagnostics d;
+      const auto fp = t.r->footprint(curve, t0, t1, d);
+      ASSERT_TRUE(fp) << "[" << t0 << ", " << t1 << ") " << messages(d);
+      for (const std::int64_t x : instants(*t.e, t0, t1, bounds)) {
+        const EvaluatedScene& sc = o.at(x);
+        const EvaluatedNode& en = sc.nodes[curve];
+        ASSERT_TRUE(en.geometry.path && en.geometry.path->complete) << x;
+        const double zoom = o.units(sc, curve);
+        least_zoom = std::min(least_zoom, zoom);
+        const double bound = 1.5 * tolerance / zoom;
+        const double half = std::abs(double(float(stroke_width(en)))) / 2 / zoom;
+        const Mat4 w = o.placed(sc, curve);
+        const EvaluatedPath& path = *en.geometry.path;
+        auto at = [&](std::size_t k) {
+          const double px = path.points[2 * k], py = path.points[2 * k + 1];
+          return std::array<double, 2>{w[0] * px + w[4] * py + w[12], w[1] * px + w[5] * py + w[13]};
+        };
+        // How far a point with its half stroke reaches past the nearest box, per axis (box growth).
+        auto departure = [&](const std::array<double, 2>& p) {
+          double best = std::numeric_limits<double>::infinity();
+          for (const FootprintBox& f : *fp) {
+            if (f.node != curve) continue;
+            const double out = std::max({0.0, f.min[0] - (p[0] - half), (p[0] + half) - f.max[0],
+                                         f.min[1] - (p[1] - half), (p[1] + half) - f.max[1]});
+            best = std::min(best, out);
+          }
+          return best;
+        };
+        std::size_t point = 0;
+        std::optional<std::array<double, 2>> from;
+        for (const std::uint8_t verb : path.verbs) {
+          if (verb == std::uint8_t(S::PathVerb::MoveTo)) {
+            from = at(point++);
+            continue;
+          }
+          ASSERT_EQ(verb, std::uint8_t(S::PathVerb::LineTo)) << "a realized curve is chords";
+          const std::array<double, 2> to = at(point++);
+          ++chords;
+          for (int k = 0; k <= 64; ++k) {
+            const double f = k / 64.0;
+            const std::array<double, 2> p = {(*from)[0] + ((to[0] - (*from)[0]) * f),
+                                             (*from)[1] + ((to[1] - (*from)[1]) * f)};
+            const double gone = departure(p) / bound;
+            worst = std::max(worst, gone);
+            EXPECT_LE(gone, 1.0) << "at " << x << " (zoom " << zoom << "): (" << p[0] << ", " << p[1] << ") leaves the "
+                                 << "footprint over [" << t0 << ", " << t1 << ") by " << gone << " bounds";
+          }
+          from = to;
+        }
+      }
+    }
+    EXPECT_LT(least_zoom, 1.0);
+    EXPECT_GT(chords, 0u);
+    std::printf("FIGURE curve under %s: least zoom %.3g, %zu chords, largest departure %.4g of the named bound "
+                "(1.5 * 2^-16 * %g / zoom)\n",
+                name, least_zoom, chords, worst, height);
+  }
+}
 
 // ------------------------------------------------------------------ a plane's lattice (C3 V7)
 
