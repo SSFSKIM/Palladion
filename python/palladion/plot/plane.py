@@ -37,8 +37,9 @@ Seen when the scene is compiled:
 - a line of the grid whose style differs from line 0's, the first of
   `background_lines` (the rule below);
 - a line of the grid or an axis line moved, turned, scaled or faded by an animation
-  that does not animate the whole plane (a clip of its transform, its opacity or its
-  stroke scale that its lattice node has not: the plane's own animations reach both);
+  that does not animate the whole plane: per property (each of the transform's parts,
+  the opacity, the stroke scale), the line's clips have not the spans of its lattice
+  node's clips (the plane's own animations reach both, over the same span);
 - a line of the grid whose opacity or stroke scale, stated, differs from line 0's;
 - a line of the grid or an axis line revealed (`Create` and its kin) apart from the other
   lines of its set: a reveal of some of `background_lines`, not all;

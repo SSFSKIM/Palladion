@@ -458,3 +458,39 @@ def test_a_morph_from_a_lattice_plane_draws_as_from_the_fixed_one(pld_ir_build) 
     (lattice_cause, lattice), (fixed_cause, fixed) = mid("lattice"), mid("manim")
     assert lattice_cause is None and fixed_cause is not None
     assert lattice and lattice == fixed
+
+
+
+# The plane moves (or fades) and, in the same play, one line alone on another property. The
+# same property in one play is not a scene: two absolute clips on one node overlap
+# (PROPERTY_CONFLICT). A turn writes the line's translation as well as its angle (its pivot),
+# so the cause it meets names translation.
+SPAN_CASES = {
+    "the line fades as the plane moves": (lambda p: p.animate(run_time=1).shift(C.RIGHT),
+                                          lambda line: PAL.FadeOut(line, run_time=1), "opacity"),
+    "the line turns as the plane fades": (lambda p: PAL.FadeOut(p, run_time=1),
+                                          lambda line: line.animate(run_time=1).rotate(0.3, about_point=C.ORIGIN),
+                                          "translation"),
+}
+
+
+@pytest.mark.parametrize("name", list(SPAN_CASES))
+def test_a_line_animated_beside_the_plane_in_one_play_is_the_fixed_form(name, pld_ir_build) -> None:
+    """The match is per property, over the same span: a line's clips on each of its transform,
+    opacity and stroke scale have the spans of its lattice node's clips on that property,
+    which only the plane's own animations write. Built, a frame inside the play draws what
+    the same scene draws with plane_lines="manim"."""
+    whole, one, prop = SPAN_CASES[name]
+
+    def built(lines: str):
+        p = _grid()
+        s = TL.Scene(fps=10, plane_lines=lines)
+        s.add(p)
+        s.timeline = TL.Sequential(TL.Parallel(whole(p), one(p.background_lines[3])), TL.Wait(0.2))
+        r = pld_ir_build(s)
+        assert r.returncode == 0, r.stderr
+        return p._lowered, _draws(pld_ir_build.snapshot_json(5))
+
+    (cause, drawn), (_, fixed) = built("lattice"), built("manim")
+    assert cause == f"a line's {prop} is animated apart from the plane", cause
+    assert drawn == fixed
