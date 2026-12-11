@@ -3172,6 +3172,7 @@ struct Probe {
   std::vector<double> pts;
   std::array<double, 2> t{0, 0};      // the node's declared translation
   std::array<double, 4> line{};       // declared local points the feature passes through (a line's two; an edge's corner)
+  double scale = 1;                   // the node's declared scale (the label's control: authored large)
 };
 
 Probe named(std::string name, Shape shape) {
@@ -3185,14 +3186,18 @@ struct Rigged {
   std::unique_ptr<Built> built;
   std::optional<SceneEvaluator> e;
   std::uint32_t view = 0, grid = 0, ent_grid = 0;
+  bool grid_on = true;
   std::array<double, 2> F{}, c0{};
   double z = 1;
   std::vector<Probe> probes;
 };
 
-Rigged rig(double z, double mag) {
+/// The package of one (zoom, decade). `label_only`: the label alone (no grid, no other probe), its node
+/// scaled by `label_scale` (1: as the SDK writes it; above 1: the label's control, authored that large).
+Rigged rig(double z, double mag, bool label_only = false, double label_scale = 1) {
   Rigged r;
   r.z = z;
+  r.grid_on = !label_only;
   Package s;
   r.view = s.group();
   s.pkg->composition->view_group = r.view;
@@ -3201,7 +3206,7 @@ Rigged rig(double z, double mag) {
   r.c0 = {F0 + 0.4 / z, F1 - 0.3 / z};
   camera(s, r.view, Camera{Kind::P1, z, r.c0});
   s.t().root = s.frames(frames_of(Kind::P1));
-  r.grid = lattice_node(s, r.view, *plane("A").spec, S::LatticePart::Grid, kBlueD, 1);
+  if (!label_only) r.grid = lattice_node(s, r.view, *plane("A").spec, S::LatticePart::Grid, kBlueD, 1);
   auto stroke = [&](std::uint32_t n) {
     s.base(n, P::StrokeWidth, constant({kWidth}));
     s.base(n, P::StrokeOpacity, constant({1}));
@@ -3211,8 +3216,10 @@ Rigged rig(double z, double mag) {
   const double ux = 1 / std::sqrt(5.0), uy = 2 / std::sqrt(5.0);
   Builder& b = s.b;
   const E t = b.param(0);
-  auto add = [&](Probe p) { r.probes.push_back(std::move(p)); };
-  {  // the plots
+  auto add = [&](Probe p) {
+    if (!label_only || p.shape == Shape::Left || p.shape == Shape::Bottom) r.probes.push_back(std::move(p));
+  };
+  if (!label_only) {  // the plots
     Probe h = named("plot h", Shape::H);
     h.node = s.curve(r.view, b.constant(F0) + t * L, b.constant(F1) + t * 0.0, -1, 1);
     h.scene_path = true;
@@ -3275,8 +3282,10 @@ Rigged rig(double z, double mag) {
     s.base(label.node, P::FillColor, constant({1, 1, 0}));
     s.base(label.node, P::FillOpacity, constant({1}));
     s.base(label.node, P::StrokeWidth, constant({0}));
-    const std::array<double, 2> tr{F0 - 0.1, F1 - 0.05};
+    const double Sc = label_scale;
+    const std::array<double, 2> tr{F0 - Sc * 0.1, F1 - Sc * 0.05};
     s.base(label.node, P::Translation, constant({tr[0], tr[1], 0}));
+    if (Sc != 1) s.base(label.node, P::Scale, constant({Sc, Sc, 1}));
     const std::vector<double> box{0.1, 0.05, 0.35, 0.05, 0.35, 0.3, 0.1, 0.3};
     label.outlines = {path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, box)};
     label.placements = {{1, 0, 0, 1, 0, 0}};
@@ -3288,6 +3297,7 @@ Rigged rig(double z, double mag) {
       p.pts = box;
       p.t = tr;
       p.line = {0.1, 0.05, 0, 0};
+      p.scale = Sc;
       add(p);
     }
   }
@@ -3313,7 +3323,7 @@ struct Tally {
   double zc_lo = 1e300, zc_hi = 0;
 };
 struct Job {
-  double z = 1;
+  double z = 1, scale = 1;  // scale: the label's own (its control rows)
   int d = 0;
   std::vector<std::string> names;
   std::vector<Tally> t;  // per probe, then the grid's two lines last
@@ -3350,15 +3360,18 @@ std::vector<Seg> drawn(const std::vector<std::uint8_t>& bytes, std::uint32_t ent
   return out;
 }
 
-Job run_job(double z, int d, std::int64_t every) {
+Job run_job(double z, int d, std::int64_t every, bool label_only = false, double label_scale = 1) {
   Job j;
   j.z = z;
   j.d = d;
+  j.scale = label_scale;
   const double mag = std::pow(10.0, d) / z;
-  Rigged r = rig(z, mag);
+  Rigged r = rig(z, mag, label_only, label_scale);
   for (const Probe& p : r.probes) j.names.push_back(p.name);
-  j.names.push_back("grid h (anchor)");
-  j.names.push_back("grid v (anchor)");
+  if (r.grid_on) {
+    j.names.push_back("grid h (anchor)");
+    j.names.push_back("grid v (anchor)");
+  }
   j.t.resize(j.names.size());
   if (!r.e) {
     j.why = "the package did not build";
@@ -3392,9 +3405,9 @@ Job run_job(double z, int d, std::int64_t every) {
       bool row;
       LD at;  // frame units
     };
-    auto line_for = [&](Shape sh) {
+    auto line_for = [&](Shape sh, double own = 1) {  // own: the probe's node scale
       constexpr LD s = 135;
-      const LD inward = std::min(LD(0.125) * LD(z) * s, LD(30)) / s;  // into the label's box
+      const LD inward = std::min(LD(0.125) * LD(z) * LD(own) * s, LD(30)) / s;  // into the label's box
       auto row_at = [&](LD y) {
         const int rr = std::clamp(int(std::floor(LD(kH) / 2 - s * y)), 60, kH - 61);
         return Line{true, (LD(kH) / 2 - (rr + LD(0.5))) / s};
@@ -3416,7 +3429,7 @@ Job run_job(double z, int d, std::int64_t every) {
       tl.zc_lo = std::min(tl.zc_lo, zc);
       tl.zc_hi = std::max(tl.zc_hi, zc);
       const Aff w = of_world(sc.nodes[p.node].world);
-      const Line ln = line_for(p.shape);
+      const Line ln = line_for(p.shape, p.scale);
       const bool edge = p.shape == Shape::Left || p.shape == Shape::Bottom;
       const LD factor = p.shape == Shape::Slope ? kSin : 1;
       // The twin: float64's placement.
@@ -3461,7 +3474,10 @@ Job run_job(double z, int d, std::int64_t every) {
       // The real position of the declared feature.
       LD pr;
       if (edge) {
-        pr = p.shape == Shape::Left ? real(p.t[0], p.line[0], 0) : real(p.t[1], p.line[1], 1);
+        auto edge_at = [&](double t, double x, int axis) {  // z (t + scale x) + the camera's
+          return exact::approx(exact::add(exact::prod(z, t), exact::scale(exact::prod(z, x), p.scale))) + (axis == 0 ? tx : ty);
+        };
+        pr = p.shape == Shape::Left ? edge_at(p.t[0], p.line[0], 0) : edge_at(p.t[1], p.line[1], 1);
       } else {
         const LD ax = real(p.t[0], p.line[0], 0), ay = real(p.t[1], p.line[1], 1), bx = real(p.t[0], p.line[2], 0),
                  by = real(p.t[1], p.line[3], 1);
@@ -3506,7 +3522,7 @@ Job run_job(double z, int d, std::int64_t every) {
         const double at = double(ln.row ? LD(W) / 2 + s * *p64 : LD(H) / 2 - s * *p64);
         double e;
         if (edge) {
-          const double box = 0.25 * z * double(s), half = std::min(40.0 * W / 1920, 0.45 * box);
+          const double box = 0.25 * z * p.scale * double(s), half = std::min(40.0 * W / 1920, 0.45 * box);
           const int lo = int(std::floor(at - half)), hi = int(std::floor(at + half));
           e = std::fabs(coverage(a, W, H, ln.row, fixed, lo, hi) - coverage(t2, W, H, ln.row, fixed, lo, hi));
           if (coverage(a, W, H, ln.row, fixed, lo, hi) <= 0) e = NAN;
@@ -3523,8 +3539,8 @@ Job run_job(double z, int d, std::int64_t every) {
       }
     }
     // The grid's lines nearest F: the anchor step against the exact lattice line under the real camera.
-    const std::vector<Seg> grid = drawn(bytes, r.ent_grid, *r.e);
-    for (int f = 0; f < 2; ++f) {  // 0: the horizontal line nearest F, read on F's column; 1: the vertical, on F's row
+    const std::vector<Seg> grid = r.grid_on ? drawn(bytes, r.ent_grid, *r.e) : std::vector<Seg>{};
+    for (int f = 0; f < (r.grid_on ? 2 : 0); ++f) {  // 0: the horizontal line nearest F, read on F's column; 1: the vertical, on F's row
       Tally& tl = j.t[r.probes.size() + std::size_t(f)];
       tl.zc_lo = std::min(tl.zc_lo, zc);
       tl.zc_hi = std::max(tl.zc_hi, zc);
@@ -3617,6 +3633,55 @@ TEST(K5dPhaseA, DriftOfEveryOverlayRouteAgainstFloat64) {
   }
 }
 
+
+/// The label by magnification M (C3's ruling on phase A, 2026-12-10): rows under the camera at z = M
+/// (M in 1, 1e3, 1e4, 1e5, 1e6; the label as the SDK writes it), and the control rows at z = 1 with the
+/// label authored M times larger (its node's scale M, M >= 1e3), the same size on screen. Decades and
+/// instants as the probe above (z|c| = 10^d within the pan); the label alone in its package.
+TEST(K5dPhaseA, LabelByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  struct Row {
+    const char* name;
+    double z, scale;
+  };
+  const std::vector<Row> rows{{"camera z 1", 1, 1},          {"camera z 1e3", 1e3, 1},      {"camera z 1e4", 1e4, 1},
+                              {"camera z 1e5", 1e5, 1},      {"camera z 1e6", 1e6, 1},      {"control M 1e3, z 1", 1, 1e3},
+                              {"control M 1e4, z 1", 1, 1e4}, {"control M 1e5, z 1", 1, 1e5}, {"control M 1e6, z 1", 1, 1e6}};
+  std::vector<std::pair<std::size_t, int>> jobs;
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(r, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    const Row& r = rows[jobs[k].first];
+    return run_job(r.z, jobs[k].second, every, true, r.scale);
+  });
+  std::printf("K5d label population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < 2; ++p) {
+    std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t r = 0; r < rows.size(); ++r) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[r * kDecades + std::size_t(d)];
+          if (!j.why.empty()) std::printf("K5d %s d %d: %zu refused: %s\n", rows[r].name, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
+      }
+    }
+  }
+}
 
 }  // namespace k5d
 
