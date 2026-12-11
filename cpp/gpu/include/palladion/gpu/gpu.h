@@ -1,0 +1,661 @@
+// Palladion's GPU layer (C12 N2): the interface a pass author codes against, beside the pass graph it records
+// (pass_graph.h). This header is the layer's interface document, as palladion/rhi/rhi.h is the RHI's: its rules bind
+// (the plan docs/doperpowers/plans/2026-12-11-p1-c12-n2-gpu-layer.md, NX3, NX4 and NX8), each with the test that
+// guards it; spellings may change in review, rules go to the design's writer first. Nothing under cpp/gpu includes or
+// links cpp/rhi.
+//
+// The three carried rules (B4), as this interface keeps them:
+//  1. A pass declares what it touches, and all synchronisation is derived. The declaration is the pass graph. No call
+//     here names a barrier, a fence, an event, a layout or a hazard. A GPU address or a table handle reaches a pass
+//     only through the use that declares it (PassEncoder::address, ::handle) or a pin (Pin::address, ::handle).
+//  2. Submission never blocks, and completion is per serial. `submit` returns a serial. Completion is an event with an
+//     outcome; a submission that did not complete cleanly is never taken for one that did.
+//  3. The hand-off states who holds a surface when (Surface, below).
+//
+// Threads. Everything may be called from any thread unless said otherwise. One List is used by one thread at a time;
+// different lists of a recording by different threads at once. Completion events run on the device's completion
+// thread, in serial order; they must not block, and may call into the device.
+//
+// Synchronisation (what the layer derives from a graph; tests/derive_test.cpp, tests/symcheck_test.cpp):
+//  - Execution order is segment order, then list order, then pass order. Pass b depends on an earlier pass a exactly
+//    when they share a slot and one of the two writes it. Dependencies come from shared slots only: two chains of
+//    passes with no slot in common are unordered in effect and overlap as far as the driver allows. Several passes
+//    that write disjoint parts of one slot are ordered Write uses of it, which costs an ordering and nothing else.
+//  - Inside a graph, by the obligation model cpp/rhi reached at K2.d: a declared write adds to a slot's obligations
+//    and never replaces them; a read needs the writes not yet made visible to its stages; a write needs every earlier
+//    write and read; completion never makes a write visible to a later reader. The result is a function of the graph's
+//    shape (shapeOf) and the device's class, memoised by them: a graph of a shape seen before costs one lookup.
+//  - Across graphs, each by one rule:
+//    - a frame-local slot that is not carried: nothing (its memory is its own, and what used it before has completed);
+//    - a shared-derived slot read here: a dependency at its first use (on Metal, at its first use in each encoder),
+//      naming the stages that wrote the product (the product keeps them). Readers need no order among themselves;
+//    - a carried slot: the frame keeps, per kept key, the slot's obligations as the earlier graph left them (its
+//      writes, and the reads since); the graph's uses of the slot meet them as they meet the graph's own, so a first
+//      use that reads names the writes, and a write names them all, the earlier graph's readers included. Neither is
+//      a full barrier;
+//    - a segment that reads a product, or a carried slot, whose last writing segment has not been submitted is
+//      refused at submit (submission order puts the producer first; arranging it is N4's);
+//    - resident memory: nothing after a mapped write; after a staged copy, one dependency at the head of the submission
+//      that carries the upload batch, or one wait on the transfer queue;
+//    - an encoder surface: the hand-off (below).
+//  - Any cut is the same bytes: how a unit's work is cut into lists, segments and successive graphs with carried slots,
+//    how many threads record it, what else is in the same submission, and whose segments are submitted between a
+//    graph's own, never change what its passes compute. A lowering may choose cuts for speed alone.
+//  - The layer orders passes, and nothing inside one. The draws or dispatches of one pass have no order among
+//    themselves for memory reached by address: two of them that touch the same bytes, one writing, race (attachments
+//    keep the API's primitive order). Work that must be ordered is two passes.
+//  - What a Write means: at a compute or copy stage it may be partial, and the bytes it does not write stay as they
+//    were; at a target stage it clears or discards the whole level and layer it is given, whatever area is drawn, so a
+//    later pass that draws into part of a target and must keep the rest declares ReadWrite, which loads.
+#pragma once
+
+#include "palladion/gpu/device_class.h"
+#include "palladion/gpu/pass_graph.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace palladion::gpu {
+
+using Serial = uint64_t;  // 0 is never a submission's
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Options, modes that exist for proof
+// ---------------------------------------------------------------------------------------------------------------------
+
+// Derived is the only mode for rendering. Oracle runs the same graph with a full dependency before every pass and
+// between every two lists, one submission in flight, and its submit waits.
+enum class SyncMode : uint8_t { Derived, Oracle };
+
+// Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
+// script). Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
+// a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark and a pass with a
+// use at kStageIndirect of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
+// on an Apple GPU only if no loop bound, index, address or table index of a reachable kernel depends on data another
+// pass writes).
+enum class Mutation : uint8_t {
+    None,
+    InList,                  // the dependencies between passes of one list
+    EarlierList,             // those a pass has on a pass of an earlier list of its graph
+    Product,                 // the product dependency
+    Carried,                 // the carried-slot dependency
+    Upload,                  // the upload dependency
+    TransferWait,            // the transfer queue's wait
+    CompletionAsVisibility,  // a writer whose completion was seen is taken as visible
+};
+const char* mutationName(Mutation);
+
+struct BudgetLimits {
+    // Zero: a fraction of what the device reports (DeviceLimits::memoryBudget); a machine may cap it in machine.env.
+    // The fractions are tuning, N4's to set for production.
+    uint64_t resident = 0, derived = 0, frame = 0, surface = 0;
+};
+
+struct DeviceOptions {
+    SyncMode sync = SyncMode::Derived;
+    Mutation mutation = Mutation::None;
+    // Poison: every slot that is neither carried nor Stream, and every surface plane, is filled with `poisonPattern` at
+    // binding, and on every class a target Write that discards clears to the pattern instead. A test that runs twice
+    // with two patterns and gets the same bytes has shown that nothing read what it did not write (rule 3's claim), and
+    // that no pass leaned on a discarded target keeping its contents.
+    bool poison = false;
+    uint32_t poisonPattern = 0xDEADBEEFu;
+    // Guard: on a CPU Vulkan driver every slot and range is host memory with an unreadable page on each side (M4).
+    bool guard = false;
+    bool transferQueue = false;  // staged copies above the route's threshold go to the transfer queue, where one exists
+    BudgetLimits budgets;
+    std::string pipelineCache;  // a directory for the pipeline cache by content hash; empty: none
+    std::string adapter;        // pick a device by name (the CPU driver is asked for by name, never fallen to)
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Completion and errors
+// ---------------------------------------------------------------------------------------------------------------------
+
+enum class Outcome : uint8_t {
+    Completed,
+    Failed,       // the device refused or faulted this submission (or a segment's owner rejected it: SegmentEvent)
+    Invalidated,  // it read a product, an upload or a carried slot whose last writer failed, was rejected or was
+                  // invalidated; or an earlier segment of its own recording failed or was rejected
+};
+const char* outcomeName(Outcome);
+
+struct Completion {
+    Serial serial = 0;
+    Outcome outcome = Outcome::Completed;
+    // The backend and interface errors counted against this submission. Every error is counted against a submission
+    // and delivered with its completion, and also in Device::errorCount(), which the zero-error rule reads:
+    //  - a rule of this interface broken while recording, or a validation message raised on a thread that is recording
+    //    a list: that recording's, delivered with the first submission of any of its segments, or by onDone if none is
+    //    ever submitted;
+    //  - raised inside submit: that submission;
+    //  - the device's verdict: that submission (Metal: the commit's feedback, MTL4CommitFeedback.error, per
+    //    commit:count:), or every outstanding one (Vulkan: a lost device, core Vulkan having no narrower report);
+    //  - raised with no recording or submission in scope (a validation message on a driver thread, a late callback):
+    //    every submission outstanding when it is seen, and the next one if none is.
+    uint32_t errors = 0;
+    std::string what;  // the first error or the fault, as text that names no machine
+    uint64_t gpuStartNs = 0, gpuEndNs = 0;  // Completed, on a device with timestamps; else zero
+};
+
+// Thrown by Device::wait for a serial that did not complete.
+struct SubmissionFailed : std::runtime_error {
+    Serial serial;
+    Outcome outcome;
+    SubmissionFailed(Serial s, Outcome o, const std::string& what) : std::runtime_error(what), serial(s), outcome(o) {}
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memory: four classes (B5, B6)
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// | What a pass author holds                      | Class          | Made by                  | Lives until            |
+// | a resident range, or a table entry            | resident       | Device::allocate under a | retired by its owner   |
+// |                                               |                | budget its owner names   | and its last pin gone  |
+// | a frame's slots                               | frame-local    | Device::admit, then each | the frame is released  |
+// |                                               |                | recording's bindings     | and its last recording |
+// |                                               |                |                          | is done                |
+// | a product, with its components                | shared derived | Device::product          | dropped by its owner   |
+// |                                               |                |                          | and its last pin gone  |
+// | a surface                                     | encoder surface| Device::surface          | the owning session ends|
+//
+// Resident means written once from the CPU and then immutable, whoever owns it: a package's resources, a generator's
+// remembered output, a shared product the CPU wrote. None is in a graph. A table index (TableIndex) is the only name
+// long-lived data may hold; an address appears only in per-frame data. Every allocation answers location(): the
+// backend's buffer object and the offset in it, with address == gpuAddress(buffer) + offset (Phase 2's acceleration
+// structure builds on Apple7 and Apple8 need it).
+
+using TableIndex = uint32_t;
+constexpr TableIndex kNoTableIndex = ~0u;
+
+struct Location {
+    uint64_t buffer = 0;  // the backend's buffer object (an id<MTLBuffer> or VkBuffer, as an integer)
+    uint64_t offset = 0;
+};
+
+// A budget for one class of memory. A device has one per class (resident, derived, frame, surface); a budget may be
+// divided into child budgets, which is how N4 gives a job or a priority class its share (NX7). Staging memory counts
+// against the resident budget until its copy has completed.
+class Budget {
+public:
+    virtual ~Budget() = default;
+    virtual const std::string& name() const = 0;
+    virtual uint64_t limit() const = 0;
+    virtual uint64_t used() const = 0;
+    // A child whose use also counts against this budget, of at most `limit` bytes.
+    virtual Budget* child(std::string name, uint64_t limit) = 0;
+    // `fn` is called once, on the completion thread, when memory has come back to this budget.
+    virtual void whenRoom(std::function<void()> fn) = 0;
+};
+
+enum class RangeState : uint8_t {
+    Refused,    // its budget refused it: it has no pointer, no address and no index
+    Allocated,  // allocated, not yet written
+    Uploading,  // its staged copy is queued or submitted
+    Published,  // a mapped write its owner declared complete, or a staged copy whose submission completed
+    Failed,     // its staged copy's submission failed; its readers are Invalidated
+    Retired,    // its owner retired it; its memory goes when its last pin is released
+};
+
+// Resident memory: a byte range, or a table entry (a texture or a sampler). A refused range stays absent, never present
+// with old bytes, so the next frame that needs it asks again. An owner that marks a range uploaded before it is
+// published is the defect this state machine removes.
+class ResidentRange {
+public:
+    virtual ~ResidentRange() = default;
+    virtual RangeState state() const = 0;
+    virtual const std::string& label() const = 0;
+    virtual uint64_t bytes() const = 0;
+    virtual std::string refusal() const = 0;  // Refused: the budget that refused it, by name
+    // Mapped resident memory: the CPU's pointer, for a write in place (null when the range is not mapped or has none).
+    virtual std::byte* cpu() = 0;
+    virtual Location location() const = 0;
+    virtual TableIndex index() const = 0;  // a table entry's index once published (kNoTableIndex before, or for bytes)
+    // A mapped write is complete: Allocated -> Published.
+    virtual bool publish() = 0;
+    // The owner is done with it: no new pin; its memory goes when the last pin is released.
+    virtual void retire() = 0;
+};
+
+// Mapped staging memory for one resident range's copy. Empty bytes(): the resident budget refused the staging memory,
+// and the range stays Allocated (its readers' pins are refused).
+class Staged {
+public:
+    virtual ~Staged() = default;
+    virtual std::span<std::byte> bytes() = 0;
+    // Queues the copy; the range is Uploading from then. Queued copies are recorded ahead of every segment of the next
+    // submit, or go at once to the transfer queue where the device has one and the option is on, so a reader that
+    // pinned an Uploading range is always behind its copy. False when there is nothing to commit.
+    virtual bool commit() = 0;
+};
+
+enum class ProductState : uint8_t {
+    Empty,      // nothing has produced it
+    Producing,  // a recording binds it `produced`; complete when the segment holding its last write settles
+    Complete,   // readable: immutable from then on
+    Failed,     // its producing segment failed, was rejected or invalidated; a later recording may produce it again
+    Refused,    // its budget refused its memory
+};
+
+// A shared-derived product: components produced by one recording, readable together once the segment holding the
+// product's last write has settled (its completion, after that segment's onSegment hook returned).
+struct ComponentDesc {
+    SlotKind kind = SlotKind::Bytes;
+    uint64_t bytes = 0;
+    TextureDesc texture;
+    std::string label;
+};
+class Product {
+public:
+    virtual ~Product() = default;
+    virtual ProductState state() const = 0;
+    virtual const std::string& label() const = 0;
+    virtual size_t components() const = 0;
+    virtual const ComponentDesc& component(size_t) const = 0;
+    virtual Location location(size_t component) const = 0;
+    // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry).
+    virtual bool resize(size_t component, uint64_t bytes) = 0;
+};
+
+// An encoder surface (NX5): memory an encoder also reads, with planes in the encoder's own format (NV12 as an R8 and an
+// RG8 plane, or one linear buffer with a pitch). Who holds it when (C1 FD12's rule, kept):
+//   Free (the session's pool, or our ring)
+//   -> Bound (a recording has it as a slot and writes it; the frame that names it in its reservation holds it)
+//   -> Finished(serial) (a segment with its HandOff pass is submitted: the graph's use of it is over)
+//   -> ConsumerHeld, when the frame loop gives it (give()), allowed only after that serial Completed and its segment
+//      was not rejected
+//   -> Free, when the consumer says it has released its input (released()).
+// A HandOff pass does not give a surface to the encoder: the frame loop does, at completion, once it has judged the
+// frame. A Finished surface that was not given may be bound again by a later graph of the same frame, written first,
+// or returned unused, either only after its serial has completed. The renderer writes a surface only while Bound. The
+// ring bounds frames in flight: a frame that ends in a surface cannot be admitted without one.
+enum class SurfaceState : uint8_t { Free, Held, Bound, Finished, ConsumerHeld };
+struct PlaneDesc {
+    SlotKind kind = SlotKind::Texture;
+    uint64_t bytes = 0;  // a linear plane's size
+    TextureDesc texture;
+};
+class Surface {
+public:
+    virtual ~Surface() = default;
+    virtual SurfaceState state() const = 0;
+    virtual size_t planes() const = 0;
+    virtual const PlaneDesc& plane(size_t) const = 0;
+    virtual Serial finishedBy() const = 0;  // Finished: the serial of the segment with its hand-off
+    // Gives it to the consumer: refused (false) unless Finished, that serial Completed and its segment not rejected.
+    virtual bool give() = 0;
+    // The consumer released its input: ConsumerHeld -> Free.
+    virtual bool released() = 0;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Budget, admission and growth (B17)
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// Admission is a reservation, and it precedes the graph: Device::admit returns a Frame holding the memory the
+// reservation names, or says "wait"; it never blocks. A reservation is sizes by kind and, for a frame that ends in an
+// encoder's surface, the surface. It may cover a frame's later graphs, so that a frame holding carried memory does not
+// wait behind frames that wait on it. An admitted frame's memory is allocated (and on Metal in a committed residency
+// set) before admit returns, so that what can fail for memory fails there. A frame's memory returns to the frame pool
+// when the frame is released and its last recording is done.
+//
+// Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
+// in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
+// stay with the frame, and the rest return to it. A graph that needs more than the frame holds is a growth.
+//
+// Growths cannot wait on each other for ever. A growth larger than its budget could ever hold fails by name at once. A
+// growth that waits is served before any new admission on its budget, the oldest frame's first. When every frame that
+// holds memory on a budget is waiting to grow, none can release, so the youngest waiter's growth is refused for good
+// and its owner drops or retries that frame; the rule repeats until one frame can proceed.
+//
+// What Metal cannot promise: commit:count: returns nothing, and a refusal for memory arrives in the commit's feedback
+// (MTL4CommandQueueErrorOutOfMemory, MTL4CommandQueue.h), so "no admitted frame fails at submission" is held by the
+// budget's margin and shown by test at the default budget (M3). A submission the device still refuses for memory is
+// Failed, counted, and never taken for completed.
+
+struct Reservation {
+    uint64_t scratch = 0, stream = 0, readback = 0, textures = 0;
+    std::vector<std::shared_ptr<Surface>> surfaces;  // the surfaces the frame ends in
+    uint64_t total() const { return scratch + stream + readback + textures; }
+};
+
+enum class Grow : uint8_t { Granted, Waiting, Refused };
+
+class Frame {
+public:
+    virtual ~Frame() = default;
+    virtual uint64_t reserved() const = 0;
+    virtual uint64_t used() const = 0;
+    // The CPU pointer of the frame's stream region under `key`, of at least `bytes`, before or after a graph names it.
+    // A Stream slot binds to the region of its key in every graph of the frame, with no kept and no carried, and a
+    // recording that names it holds it until its last submitted segment completes. A region no recording holds may move
+    // when it grows; one a recording holds stays where it is for that recording, and a larger request gives a new
+    // region. Empty when the frame's reservation cannot hold it: grow first.
+    virtual std::span<std::byte> stream(uint32_t key, uint64_t bytes) = 0;
+    // Asks for `bytes` more of the frame's reservation, for the slot or stream region under `key` (CPU-built stream
+    // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting (then `done(granted,
+    // why)` is called on the completion thread when served or refused), or Refused at once (larger than the budget
+    // could ever hold). A refusal leaves the frame with what it had, and makes every live recording of the frame whose
+    // Stream slot of `key` is not yet bound Refused at once.
+    virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
+    // The frame's owner is done with it: its memory returns when its last recording is done.
+    virtual void release() = 0;
+};
+
+struct Admission {
+    std::shared_ptr<Frame> frame;  // null: wait (Budget::whenRoom), or never (`never`, with `what`)
+    bool never = false;
+    std::string what;
+};
+
+// The reservation one graph needs where it is the whole frame (transient textures count nothing on apple_tile).
+Reservation needOf(const PassGraph&, DeviceClass);
+uint64_t textureBytes(const TextureDesc&);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pipelines
+// ---------------------------------------------------------------------------------------------------------------------
+
+// A draw or dispatch takes one pushed block of at most kPushBytes on every class (Vulkan's guaranteed
+// maxPushConstantsSize), whose first field is by convention the pass's root pointer. A kPassNoAddress pass has all 128
+// bytes for its parameter values and its textures' handles; the layer reserves none. Draws pull vertices through
+// pointers: there are no vertex buffers, bind groups or layouts.
+constexpr uint32_t kPushBytes = 128;
+
+// A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
+// the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
+// whatever its origin). A module from any builder other than the layer's shader tool has neither mark.
+enum class EntryStage : uint8_t { Compute, Vertex, Fragment };
+struct ShaderEntry {
+    std::string name;
+    EntryStage stage = EntryStage::Compute;
+    uint32_t threads[3] = {1, 1, 1};  // compute: its threads per group
+    uint32_t pushIndex = 0;           // Metal: the buffer index of its pushed block
+};
+struct ShaderModule {
+    std::string id;  // the builder's name for it (a test names a module with no code by its own id)
+    std::vector<uint8_t> spirv;  // Vulkan
+    std::string msl;             // Metal: Metal Shading Language
+    std::vector<ShaderEntry> entries;
+    // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): NoContraction on
+    // every floating-point result in SPIR-V, `#pragma METAL fp contract(off)` in the Metal text.
+    bool noContract = false;
+    // The module carries `//! mutation-safe`: its author's declaration that no loop bound, index, address or table
+    // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
+    bool mutationSafe = false;
+};
+
+struct ComputePipelineDesc {
+    std::shared_ptr<const ShaderModule> module;
+    std::string entry;
+    std::string label;
+};
+enum class BlendFactor : uint8_t { Zero, One, SrcAlpha, OneMinusSrcAlpha };
+struct ColorTargetDesc {
+    Format format = Format::Undefined;
+    bool blend = false;
+    BlendFactor src = BlendFactor::One, dst = BlendFactor::Zero;
+    uint32_t writeMask = 0xF;
+};
+enum class CompareOp : uint8_t { Always, Less, LessEqual, Greater, GreaterEqual, Equal };
+struct RenderPipelineDesc {
+    std::shared_ptr<const ShaderModule> module;
+    std::string vertex, fragment;  // entry points; fragment empty: depth only
+    std::vector<ColorTargetDesc> colors;
+    Format depth = Format::Undefined;
+    CompareOp depthCompare = CompareOp::Always;
+    bool depthWrite = false;
+    uint32_t samples = 1;
+    std::string label;
+};
+// Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
+// content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
+class Pipeline {
+public:
+    virtual ~Pipeline() = default;
+    virtual const std::string& label() const = 0;
+    virtual const ShaderModule& module() const = 0;
+    bool noContract() const { return module().noContract; }
+    bool mutationSafe() const { return module().mutationSafe; }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------------------------------------------------
+
+// What is bound when a graph is recorded, beside the graph and never inside it: for each shared-derived slot a product
+// and one of its components; for each encoder-surface slot a surface and its plane. Frame-local slots take the frame's
+// memory (Device::record's frame). Checked at record, because the shape cannot show them:
+//  - bindings are injective: no two slots of a graph are bound to the same product component or the same plane;
+//  - a carried slot's key is one the frame's previous recording left kept (a failure or a rejection may have dropped
+//    it), at the same size;
+//  - a read-only product slot's size or description equals its component's; a produced slot's product is one nothing
+//    has produced or one whose producer failed;
+//  - every plane of a surface is named by the same HandOff pass.
+struct SlotBinding {
+    std::shared_ptr<Product> product;
+    uint32_t component = 0;
+    std::shared_ptr<Surface> surface;
+    uint32_t plane = 0;
+};
+struct Bindings {
+    std::vector<SlotBinding> slots;  // indexed like the graph's slots; frame-local slots' entries are unused
+};
+
+enum class RecordingState : uint8_t {
+    Recording,  // lists open, segments being submitted
+    Submitted,  // every segment submitted
+    Done,       // its last submitted segment completed (or it submitted none and was refused or dropped)
+    Refused,    // a rule broken or memory refused: nothing more of it is submitted (refusal() says why)
+    Dropped,    // abandoned by its owner before its last segment was submitted
+};
+
+struct Attachment {
+    uint32_t use = 0;  // the pass's use (index into its run of uses) this attachment records
+    uint32_t level = 0, layer = 0;  // the mip level and array layer it draws into
+    // A Write clears to `clear` or discards (`discard`); a ReadWrite loads. Contradicting the use is refused.
+    bool load = false, discard = false;
+    float clear[4] = {0, 0, 0, 0};
+    float clearDepth = 0;
+    bool store = true;
+};
+struct RenderArea {
+    uint32_t x = 0, y = 0, width = 0, height = 0;  // width 0: the whole target
+};
+
+// One open pass. Opening a pass records the dependency derived for it.
+class PassEncoder {
+public:
+    virtual ~PassEncoder() = default;
+    // The GPU address of the slot a declared use names (its first byte): the only way to an address for a slot. Zero
+    // for a texture slot, a refused slot, or a kPassNoAddress pass.
+    virtual uint64_t address(uint32_t use) const = 0;
+    // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
+    // for a write).
+    virtual uint64_t handle(uint32_t use) const = 0;
+    virtual Location location(uint32_t use) const = 0;
+    // Compute passes. A dispatch of zero groups records nothing.
+    virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
+    // Three uint32 group counts at `offset` in the slot `use` names (a Read at kStageIndirect).
+    virtual void dispatchIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // Render passes.
+    virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
+    // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
+    virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
+    // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device.
+    virtual void* native() = 0;
+    virtual void end() = 0;
+};
+
+// One command list of a recording, recorded by one thread. Passes are opened in graph order; opening a pass out of
+// order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
+// recording Refused). Level, layer and area are arguments of recording and no part of the graph, whose use names the
+// whole slot, so they change no dependency. Every pointer it hands out is valid until the pass's end().
+class List {
+public:
+    virtual ~List() = default;
+    virtual PassEncoder* compute(uint32_t pass) = 0;
+    virtual PassEncoder* render(uint32_t pass, std::span<const Attachment>, RenderArea = {}) = 0;
+    virtual PassEncoder* native(uint32_t pass) = 0;
+    // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
+    // level `level`, rows of `bytesPerRow`).
+    virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
+                      uint32_t bytesPerRow = 0) = 0;
+    // A Fill pass: `size` bytes (a multiple of 4) at `offset` (a multiple of 4) of its use, with a 32-bit value.
+    virtual bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) = 0;
+    virtual bool handOff(uint32_t pass) = 0;
+    virtual bool timestamp(uint32_t pass) = 0;
+    // Closes the list; every pass of it must have been recorded.
+    virtual bool end() = 0;
+};
+
+// A pin on resident memory a recording reads: taken at lookup, released when the recording's last submitted segment
+// completes (at once only when it had submitted nothing). Only an Uploading or Published range can be pinned.
+struct Pin {
+    uint64_t address = 0;
+    uint64_t handle = 0;  // a table entry's DescriptorHandle value
+    TableIndex index = kNoTableIndex;
+    Location location;
+    bool ok() const { return address != 0 || index != kNoTableIndex; }
+};
+
+// The event of one completed segment, inside Recording::onSegment. What a segment wrote is settled when its hook
+// returns, and not before: a product is complete at the completion of the segment that holds its last write, after
+// that segment's hook, so a reader in another graph never waits for the rest of the producer's recording.
+class SegmentEvent {
+public:
+    virtual ~SegmentEvent() = default;
+    virtual uint32_t segment() const = 0;
+    virtual const Completion& completion() const = 0;
+    // The owner's verdict, for a reason the layer cannot see: an overflow its own kernels reported in a Readback slot,
+    // a count that did not fit. A rejected segment is as a Failed one, and both act slot by slot:
+    //  - a product whose last write lies in that segment or a later one of the recording is Failed, and a kept slot
+    //    whose last write lies there is no longer kept;
+    //  - the recording's later segments are Invalidated and no more are submitted;
+    //  - a surface finished in that segment or a later one is not given.
+    // A rejection does not reach back: a product, and a kept slot, whose last write lies in a segment that settled
+    // earlier stays as it was. Not rejecting is a verdict too: for an overflow private to its frame the owner rejects
+    // nothing, does not give the surface, and the frame's next graph carries what was kept and writes the surface again.
+    // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
+    // hook of every earlier segment has returned.
+    virtual void reject(std::string why) = 0;
+};
+
+class Recording {
+public:
+    virtual ~Recording() = default;
+    virtual RecordingState state() const = 0;
+    // Refused: the rule broken, or the slot's or range's label and the budget that refused it.
+    virtual std::string refusal() const = 0;
+    virtual uint32_t lists() const = 0;
+    virtual uint32_t segments() const = 0;
+    virtual List* list(uint32_t i) = 0;
+    // Pins a resident range this recording's passes read, and returns its address and handle. A pin of a range that
+    // is not Uploading or Published is refused: the recording becomes Refused at once, naming the range.
+    virtual Pin pin(const std::shared_ptr<ResidentRange>&) = 0;
+    // Called at the completion of each submitted segment, in segment order, on the completion thread.
+    virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
+    // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
+    // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
+    // errors counted against the recording that no submission delivered.
+    virtual void onDone(std::function<void(const Completion&)> fn) = 0;
+    // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
+    // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
+    // reads it to give its verdict. Empty otherwise.
+    virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
+    // A Timestamp pass's value, once the segment that wrote it has Completed (none on a device whose facts say so).
+    virtual std::optional<uint64_t> timestamp(uint32_t pass) const = 0;
+    // Abandons the recording before its last segment is submitted: nothing more of it is submitted, and what it had not
+    // submitted never had a serial. Its pins, slots and surfaces, and its hold on the frame's stream regions, are
+    // released when its last submitted segment completes, since that segment still reads and writes them, and at once
+    // only when it had submitted none.
+    virtual void drop() = 0;
+};
+
+struct SegmentRef {
+    std::shared_ptr<Recording> recording;
+    uint32_t segment = 0;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The device
+// ---------------------------------------------------------------------------------------------------------------------
+
+class Device {
+public:
+    virtual ~Device() = default;
+    // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
+    static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
+
+    virtual DeviceClass deviceClass() const = 0;
+    virtual const DeviceFacts& facts() const = 0;
+    virtual const DeviceOptions& options() const = 0;
+
+    // The four budgets.
+    virtual Budget& residentBudget() = 0;
+    virtual Budget& derivedBudget() = 0;
+    virtual Budget& frameBudget() = 0;
+    virtual Budget& surfaceBudget() = 0;
+
+    // Admission (above). Never blocks.
+    virtual Admission admit(Budget&, const Reservation&) = 0;
+
+    // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
+    // or a Recording already Refused with the rule broken (a counted error, delivered by its onDone).
+    virtual std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings& = {},
+                                              const GraphLabels& = {}) = 0;
+
+    // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
+    // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
+    // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero, with the
+    // offending recording Refused and an error counted against it, when a segment cannot be submitted (out of order,
+    // already submitted, of a recording no longer recording, or reading a product or carried slot whose last writing
+    // segment has not been submitted).
+    virtual Serial submit(std::span<const SegmentRef>) = 0;
+
+    // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
+    // finished (at once, on the calling thread, for one already finished).
+    virtual void onComplete(Serial, std::function<void(const Completion&)> fn) = 0;
+    // A serial whose completion means every submission made before the call, from any thread, has finished. It costs no
+    // GPU work. What a readback and a close need.
+    virtual Serial mark() = 0;
+    // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
+    // produces frames calls it.
+    virtual Completion wait(Serial) = 0;
+    // The last serial known finished (every one up to it has).
+    virtual Serial finished() const = 0;
+
+    // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
+    // the budget refused it.
+    virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) = 0;
+    virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) = 0;
+    // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
+    virtual std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) = 0;
+    // Submits the queued copies alone and returns the serial that covers them (a mark() when none is queued): an owner
+    // with no frame to ride, and a close, call it.
+    virtual Serial flushUploads() = 0;
+
+    // A product of these components under `budget` (normally the derived budget or a child of it).
+    virtual std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) = 0;
+    // Encoder surfaces are made by the encoder's session (Metal: imported from its pool; Vulkan: an exportable
+    // allocation) and, for tests, by testing::surfaces (M5) and the trace device (trace.h).
+
+    // Null, with an error counted, when the module lacks the entry or code for the device's target, or when a mutated
+    // device on an Apple GPU is given a module without the mutation-safe mark.
+    virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
+    virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+
+    // Every error counted against any submission or recording since the device opened.
+    virtual uint64_t errorCount() const = 0;
+};
+
+}  // namespace palladion::gpu

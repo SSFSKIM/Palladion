@@ -1,0 +1,79 @@
+// The trace device (pld_gpu_trace, linked by tests only): a Device of a class, facts and budgets the test gives, with
+// every state machine of gpu.h behind it (the same core the Metal and Vulkan devices run) and nothing run. It is
+// this layer's CPU tests' device and other children's (the plan's "What this child gives other children's tests").
+//
+// The test plays the GPU: it completes submissions itself, in submission order, with an outcome it chooses; it writes
+// the bytes a slot holds (a Readback slot's, before the completion that makes them readable); and it makes pipelines
+// from modules with no code, named by its own ids. Its memory is host memory, so a test can read and write every slot.
+// It cannot see what a kernel does: a wrong load action or a read of unwritten bytes shows only on a GPU under the
+// poison mode.
+#pragma once
+
+#include "palladion/gpu/gpu.h"
+
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace palladion::gpu::detail {
+struct SubmissionRec;
+}
+
+namespace palladion::gpu::trace {
+
+// Facts a device of the class would report: an Apple8 Metal device, or a Vulkan 1.3 device with the required features,
+// each with timestamps, 8 GiB of memory budget and no transfer queue.
+DeviceFacts factsFor(DeviceClass);
+
+// A module with no code, named by the test's own id, with one compute, vertex and fragment entry each ("main", "vs",
+// "fs").
+std::shared_ptr<const ShaderModule> module(std::string id, bool noContract = false, bool mutationSafe = false);
+
+class TraceDevice {
+public:
+    ~TraceDevice();
+    // A device of `cls`, reporting `facts` (factsFor(cls) when not given), under `options` (its budgets included).
+    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
+    static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
+
+    Device& device() { return *device_; }
+    Device* operator->() { return device_.get(); }
+
+    // Submissions made and not yet completed by the test, oldest first (marks complete on their own).
+    std::vector<Serial> pending() const;
+    // Completes the oldest pending submission, which must be `serial` when one is named (false otherwise, and nothing
+    // happens): cleanly, or failed with the device's verdict `what` (counted as one error against it). Completion
+    // events run on this thread, inside the call.
+    bool complete(Serial serial = 0, bool failed = false, const std::string& what = {});
+    // Completes every pending submission cleanly, in order.
+    void completeAll();
+    // The device is lost: every outstanding submission fails.
+    void lose(const std::string& what);
+    // A validation message raised on this thread: counted against the recording whose list this thread is recording,
+    // else every outstanding submission, and the next one if none is.
+    void raise(const std::string& what);
+
+    // The bytes of slot `slot` of a recording (a frame-local slot, a product's component or a surface's plane): where
+    // the test writes what the GPU would have.
+    std::span<std::byte> bytes(Recording&, uint32_t slot);
+
+    // Test surfaces: `count` surfaces of one plane each, of `format` and extent, with the test as their consumer.
+    std::vector<std::shared_ptr<Surface>> surfaces(Format format, uint32_t width, uint32_t height, uint32_t count);
+    // A surface of these planes.
+    std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label);
+
+    // What submission `serial` carried, as the backend was given it (for tests that include the layer's internals).
+    std::shared_ptr<const detail::SubmissionRec> submission(Serial serial) const;
+    // Backend allocations alive now, and made since the device opened.
+    uint64_t liveAllocations() const;
+    uint64_t allocationsMade() const;
+
+private:
+    struct Backend;
+    TraceDevice() = default;
+    Backend* backend_ = nullptr;  // owned by device_
+    std::unique_ptr<Device> device_;
+};
+
+}  // namespace palladion::gpu::trace

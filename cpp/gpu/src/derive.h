@@ -1,0 +1,203 @@
+// The derivation of synchronisation from a pass graph (gpu.h, "Synchronisation"), and its lowering to what a backend
+// records. Shared by every backend; the trace device records the lowered commands and runs nothing.
+//
+// The model is the one cpp/rhi reached at K2.d (src/common.h there), restated over a whole graph:
+//  - Per slot, the obligations its earlier uses leave: the stages and accesses of every write, and the stages of every
+//    read. A declared write adds to them and never replaces them (a declared write need not run: an empty dispatch, a
+//    draw with no fragments; a barrier orders only through operations that ran). Nothing inside a graph discharges
+//    them: completion is no visibility operation.
+//  - A write needs a dependency from every write and read. A read needs one from the writes, unless a dependency since
+//    the last write already covered its stages and accesses in the same scope.
+//  - A scope is where a recorded dependency's second half reaches: on Vulkan every later command of the queue (a
+//    pipeline barrier, VkPipelineStageFlags2 scopes in submission order); on Metal 4 only the encoder it is encoded in
+//    (barrierAfterQueueStages:beforeStages: and barrierAfterEncoderStages:beforeEncoderStages:, MTL4CommandEncoder.h,
+//    read narrowly as cpp/rhi reads it). So coverage resets at every Metal encoder.
+//  - Obligations are kept by origin, so the backend can record each with the barrier its source needs and a mutation
+//    can remove one: the same encoder (Metal: an encoder barrier; Vulkan: the same list), an earlier encoder of the same
+//    list (Metal: a consumer barrier), an earlier list of the graph, and the seed (what an earlier graph left: a
+//    product's writes, a carried slot's obligations), which is symbolic in the derivation and resolved when a graph is
+//    recorded, so that the derivation is a function of the shape alone.
+#pragma once
+
+#include "palladion/gpu/gpu.h"
+
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace palladion::gpu::detail {
+
+enum class Api : uint8_t { Vulkan, Metal };
+inline Api apiOf(DeviceClass c) { return c == DeviceClass::AppleTile ? Api::Metal : Api::Vulkan; }
+
+// Stages beyond pass_graph.h's, for dependencies only: the host (a Readback slot's reader on Vulkan).
+constexpr uint32_t kStageHost = 1u << 15;
+constexpr uint32_t kStagesAll = kStagesPhase1;
+
+// Access types, per stage family.
+enum AccessBits : uint32_t {
+    kAccShaderRead = 1u << 0,
+    kAccShaderWrite = 1u << 1,
+    kAccColorRead = 1u << 2,
+    kAccColorWrite = 1u << 3,
+    kAccDepthRead = 1u << 4,
+    kAccDepthWrite = 1u << 5,
+    kAccCopyRead = 1u << 6,
+    kAccCopyWrite = 1u << 7,
+    kAccIndirectRead = 1u << 8,
+    kAccHostRead = 1u << 9,
+};
+constexpr uint32_t kAccWrites = kAccShaderWrite | kAccColorWrite | kAccDepthWrite | kAccCopyWrite;
+constexpr uint32_t kAccDevice = (kAccIndirectRead << 1) - 1;  // every device access
+
+// The access types of a use made at `stages` that reads, writes, or both.
+uint32_t accessOf(uint32_t stages, bool read, bool write);
+
+// A dependency: the work at srcStages, whose srcAccess writes are made visible, before the work at dstStages for its
+// dstAccess. srcStages 0: none.
+struct Dep {
+    uint32_t srcStages = 0, srcAccess = 0, dstStages = 0, dstAccess = 0;
+    bool any() const { return srcStages != 0; }
+    void merge(const Dep& d) {
+        if (!d.any()) return;
+        srcStages |= d.srcStages, srcAccess |= d.srcAccess, dstStages |= d.dstStages, dstAccess |= d.dstAccess;
+    }
+    friend bool operator==(const Dep&, const Dep&) = default;
+};
+constexpr Dep kFullDep{kStagesAll, kAccDevice, kStagesAll, kAccDevice};
+
+// Where an obligation came from, relative to the use that meets it.
+enum Origin : uint8_t {
+    kSameEncoder = 0,    // Vulkan: the same list
+    kEarlierEncoder = 1, // Metal only: an earlier encoder of the same list
+    kEarlierList = 2,
+    kOrigins = 3,
+};
+
+// A use's need of what an earlier graph left on its slot, resolved when the graph is recorded.
+struct SeedRef {
+    uint32_t slot = 0;
+    bool writes = false, reads = false;  // the seed's writes; its reads (a writing use)
+    uint32_t dstStages = 0, dstAccess = 0;
+    friend bool operator==(const SeedRef&, const SeedRef&) = default;
+};
+
+enum class Encoder : uint8_t { None, Compute, Render };
+
+struct PassSync {
+    Dep dep[kOrigins];
+    uint32_t firstSeed = 0, seedCount = 0;  // into Derivation::seeds
+    bool beginsEncoder = false;             // Metal: the pass opens an encoder of kind `encoder`
+    Encoder encoder = Encoder::None;
+    friend bool operator==(const PassSync&, const PassSync&) = default;
+};
+
+// A slot's obligations, concrete and symbolic.
+struct Obligations {
+    uint32_t writeStages = 0, writeAccess = 0, readStages = 0;
+    bool seedWrites = false, seedReads = false;
+    friend bool operator==(const Obligations&, const Obligations&) = default;
+};
+
+// What the core needs of each slot, from the shape.
+struct SlotFacts {
+    int32_t firstPass = -1, lastWritePass = -1;
+    int32_t lastWriteSegment = -1;  // -1: the graph does not write it
+    int32_t firstSegment = -1;
+    std::vector<uint32_t> segments;  // the segments that use it, ascending
+    Obligations final;               // what the graph leaves (kept slots; a product's writes)
+    friend bool operator==(const SlotFacts&, const SlotFacts&) = default;
+};
+
+struct Derivation {
+    Api api = Api::Vulkan;
+    std::string invalid;  // validate()'s verdict; the rest is empty when it is not
+    std::vector<PassSync> passes;
+    std::vector<SeedRef> seeds;
+    // Vulkan: after a segment's last list, the dependency that makes the writes of the Readback slots whose last write
+    // lies in it visible to the host (dstStages kStageHost). Metal: none (shared memory is visible to the CPU once a
+    // command buffer has completed; tests/sync_model.h, assumption M5).
+    std::vector<Dep> segmentHost;
+    std::vector<SlotFacts> slots;
+    std::vector<uint32_t> listOfPass, segmentOfList;
+    friend bool operator==(const Derivation&, const Derivation&) = default;
+};
+
+// The derivation of one graph for one API, without the memo.
+std::shared_ptr<const Derivation> derive(const PassGraph&, Api);
+
+// The memo, by (shape, API). Thread-safe; one per process.
+class Memo {
+public:
+    std::shared_ptr<const Derivation> get(const PassGraph&, Api, Hash128* shape = nullptr);
+    uint64_t hits() const { return hits_.load(); }
+    uint64_t misses() const { return misses_.load(); }
+    size_t size() const;
+    void clear();
+    static Memo& process();
+
+private:
+    struct Key {
+        Hash128 shape;
+        Api api;
+        friend bool operator==(const Key&, const Key&) = default;
+    };
+    struct KeyHash {
+        size_t operator()(const Key& k) const noexcept { return Hash128Hasher{}(k.shape) ^ size_t(k.api); }
+    };
+    mutable std::mutex m_;
+    std::unordered_map<Key, std::shared_ptr<const Derivation>, KeyHash> map_;
+    std::atomic<uint64_t> hits_{0}, misses_{0};
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Lowering: what a backend records
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct Barrier {
+    enum Kind : uint8_t {
+        Pipeline,  // Vulkan: vkCmdPipelineBarrier2 with one VkMemoryBarrier2, outside any render pass instance
+        Consumer,  // Metal 4: barrierAfterQueueStages:beforeStages: (prior encoders -> this encoder), device visibility
+        Encoder,   // Metal 4: barrierAfterEncoderStages:beforeEncoderStages: (inside this encoder), device visibility
+        Producer,  // Metal 4: barrierAfterStages:beforeQueueStages: (this encoder -> later encoders), device visibility
+    };
+    Kind kind = Pipeline;
+    Dep dep;
+    friend bool operator==(const Barrier&, const Barrier&) = default;
+};
+
+struct Command {
+    // Upload: a staged copy of the submission's head (`pass` indexes SubmissionRec::uploads).
+    enum Kind : uint8_t { BeginEncoder, Barrier, Pass, Upload } kind = Pass;
+    Encoder encoder = Encoder::None;  // BeginEncoder
+    detail::Barrier barrier;
+    uint32_t pass = 0;
+    friend bool operator==(const Command&, const Command&) = default;
+};
+
+// A seed resolved at record time: what an earlier graph left on the slot.
+struct Seed {
+    Obligations obligations;  // concrete: writeStages, writeAccess, readStages
+    bool product = false;     // a product's writes (else a carried slot's obligations)
+    bool writerSeen = false;  // the last writer's completion has been seen (for Mutation::CompletionAsVisibility)
+};
+
+// The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass. Under
+// Oracle, a full dependency before every pass. A mutation removes its part. `seeds` is indexed by slot (only seeded
+// slots are read).
+void lowerPass(std::vector<Command>& out, const Derivation&, uint32_t pass, SyncMode, Mutation,
+               const std::vector<Seed>& seeds);
+// Every pass of list `list`, in order.
+void lowerList(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
+               const std::vector<Seed>& seeds);
+// The commands after a segment's last list (Vulkan: the host dependency for its Readback slots).
+void lowerSegmentEnd(std::vector<Command>& out, const Derivation&, uint32_t segment, SyncMode);
+// What follows a main-queue upload batch: one dependency from its copies to every later reader (Vulkan: a pipeline
+// barrier; Metal: a producer barrier, which orders every later encoder of the queue). None under Mutation::Upload.
+void lowerUploadBatch(std::vector<Command>& out, Api, SyncMode, Mutation);
+
+}  // namespace palladion::gpu::detail

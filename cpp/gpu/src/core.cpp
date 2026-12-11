@@ -1,0 +1,2226 @@
+// The device core (core.h): the state machines of gpu.h over a backend.
+//
+// One lock (DeviceImpl::m_) guards every state machine. No callback runs under it: a call collects what it must call
+// (completion events, hooks, budget room) into a Deferred list and runs it after unlocking. Completions are delivered
+// by one thread at a time (whichever finds the next serial deliverable), in serial order; within a submission segment
+// by segment, each hook returning before the next segment's outcome is settled.
+//
+// Objects (frames, ranges, products, surfaces, recordings) refer to their device by pointer: they must be released
+// before it.
+#include "core.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <set>
+#include <unordered_map>
+
+namespace palladion::gpu::detail {
+
+const char* memKindName(MemKind k) {
+    switch (k) {
+        case MemKind::Scratch: return "scratch";
+        case MemKind::Stream: return "stream";
+        case MemKind::Readback: return "readback";
+        case MemKind::Textures: return "textures";
+        case MemKind::Resident: return "resident";
+        case MemKind::Staging: return "staging";
+        case MemKind::Product: return "product";
+        case MemKind::Surface: return "surface";
+    }
+    return "unknown";
+}
+
+namespace {
+
+constexpr uint64_t kAlign = 256;
+uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
+
+class DeviceImpl;
+class RecordingImpl;
+class FrameImpl;
+class ProductImpl;
+class SurfaceImpl;
+class RangeImpl;
+
+using Deferred = std::vector<std::function<void()>>;
+void runAll(Deferred& d) {
+    for (auto& f : d) f();
+    d.clear();
+}
+
+enum class Verdict : uint8_t { Pending, Good, Bad };
+
+// A segment of a recording, as other objects refer to it (a product's or a kept slot's last writer).
+struct SegRef {
+    std::shared_ptr<RecordingImpl> rec;
+    int32_t seg = -1;
+    explicit operator bool() const { return rec && seg >= 0; }
+    bool operator==(const SegRef& o) const { return rec == o.rec && seg == o.seg; }
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------------------------------------------------
+
+class BudgetImpl final : public Budget {
+public:
+    BudgetImpl(DeviceImpl* d, std::string name, uint64_t limit, BudgetImpl* parent)
+        : dev_(d), name_(std::move(name)), limit_(limit), parent_(parent) {}
+    const std::string& name() const override { return name_; }
+    uint64_t limit() const override { return limit_; }
+    uint64_t used() const override;
+    Budget* child(std::string name, uint64_t limit) override;
+    void whenRoom(std::function<void()> fn) override;
+
+    // Under the device's lock.
+    bool fits(uint64_t bytes) const {
+        for (const BudgetImpl* b = this; b; b = b->parent_)
+            if (b->used_ + bytes > b->limit_) return false;
+        return true;
+    }
+    bool everFits(uint64_t bytes) const {
+        for (const BudgetImpl* b = this; b; b = b->parent_)
+            if (bytes > b->limit_) return false;
+        return true;
+    }
+    uint64_t room() const {
+        uint64_t r = ~0ull;
+        for (const BudgetImpl* b = this; b; b = b->parent_) r = std::min(r, b->limit_ - std::min(b->limit_, b->used_));
+        return r;
+    }
+    void charge(uint64_t bytes) {
+        for (BudgetImpl* b = this; b; b = b->parent_) b->used_ += bytes;
+    }
+    void credit(uint64_t bytes, Deferred& d) {
+        if (!bytes) return;
+        for (BudgetImpl* b = this; b; b = b->parent_) {
+            b->used_ -= std::min(bytes, b->used_);
+            for (auto& f : b->room_) d.push_back(std::move(f));
+            b->room_.clear();
+        }
+    }
+    // Whether this budget lies on `o`'s chain to the root or `o` on this one's.
+    bool related(const BudgetImpl* o) const {
+        for (const BudgetImpl* b = this; b; b = b->parent_)
+            if (b == o) return true;
+        for (const BudgetImpl* b = o; b; b = b->parent_)
+            if (b == this) return true;
+        return false;
+    }
+    bool sharesChain(const BudgetImpl* o) const {
+        for (const BudgetImpl* b = this; b; b = b->parent_)
+            for (const BudgetImpl* c = o; c; c = c->parent_)
+                if (b == c) return true;
+        return false;
+    }
+    BudgetImpl* parent() const { return parent_; }
+    uint64_t usedLocked() const { return used_; }
+
+private:
+    DeviceImpl* dev_;
+    std::string name_;
+    uint64_t limit_;
+    BudgetImpl* parent_;
+    uint64_t used_ = 0;
+    std::vector<std::unique_ptr<BudgetImpl>> children_;
+    std::vector<std::function<void()>> room_;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memory held by frames
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct Arena {
+    Allocation alloc;
+    std::map<uint64_t, uint64_t> free;  // offset -> size
+};
+
+// A piece of a frame's memory that a slot or a stream region takes. Held by the recordings that bind it and, while it
+// is kept or the current region of its key, by the frame; it returns to the frame when no one holds it.
+struct Block {
+    MemKind kind = MemKind::Scratch;
+    int arena = -1;  // -1: no memory (a transient texture on apple_tile, an empty slot)
+    uint64_t offset = 0, bytes = 0, charged = 0;
+    uint64_t memId = 0;
+    uint64_t buffer = 0, address = 0;
+    std::byte* cpu = nullptr;
+    int holders = 0;
+    uint32_t key = 0;     // a stream region's key
+};
+
+struct Kept {
+    Block* block = nullptr;
+    uint64_t bytes = 0;
+    Obligations obligations;  // concrete: what a carrying graph's dependency names
+    SegRef lastWriter;        // the segment holding its last write (empty: none known)
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Resident ranges, products, surfaces
+// ---------------------------------------------------------------------------------------------------------------------
+
+class RangeImpl final : public ResidentRange {
+public:
+    RangeImpl(DeviceImpl* d, BudgetImpl* b, uint64_t bytes, std::string label, bool texture)
+        : dev_(d), budget_(b), bytes_(bytes), label_(std::move(label)), texture_(texture) {}
+    ~RangeImpl() override;
+    RangeState state() const override;
+    const std::string& label() const override { return label_; }
+    uint64_t bytes() const override { return bytes_; }
+    std::string refusal() const override;
+    std::byte* cpu() override { return alloc.cpu; }
+    Location location() const override { return {alloc.buffer, 0}; }
+    TableIndex index() const override;
+    bool publish() override;
+    void retire() override;
+
+    DeviceImpl* dev_;
+    BudgetImpl* budget_;
+    uint64_t bytes_;
+    std::string label_;
+    bool texture_;
+    RangeState state_ = RangeState::Allocated;
+    std::string refusal_;
+    Allocation alloc;
+    uint64_t charged = 0;
+    TableIndex index_ = kNoTableIndex;
+    bool retired = false;
+};
+
+class StagedImpl final : public Staged {
+public:
+    StagedImpl(DeviceImpl* d, std::shared_ptr<RangeImpl> r) : dev_(d), range_(std::move(r)) {}
+    ~StagedImpl() override;
+    std::span<std::byte> bytes() override { return alloc.cpu ? std::span<std::byte>{alloc.cpu, range_->bytes_} : std::span<std::byte>{}; }
+    bool commit() override;
+
+    DeviceImpl* dev_;
+    std::shared_ptr<RangeImpl> range_;
+    Allocation alloc;
+    uint64_t charged = 0;
+};
+
+class ProductImpl final : public Product {
+public:
+    ProductImpl(DeviceImpl* d, BudgetImpl* b, std::vector<ComponentDesc> c, std::string label)
+        : dev_(d), budget_(b), comps_(std::move(c)), label_(std::move(label)) {}
+    ~ProductImpl() override;
+    ProductState state() const override;
+    const std::string& label() const override { return label_; }
+    size_t components() const override { return comps_.size(); }
+    const ComponentDesc& component(size_t i) const override { return comps_[i]; }
+    Location location(size_t i) const override;
+    bool resize(size_t component, uint64_t bytes) override;
+
+    DeviceImpl* dev_;
+    BudgetImpl* budget_;
+    std::vector<ComponentDesc> comps_;
+    std::string label_;
+    ProductState state_ = ProductState::Empty;
+    std::string refusal_;
+    std::vector<Allocation> allocs;
+    std::vector<uint64_t> memIds;
+    // Per component: the stages that wrote it (its latest producer's), and every stage a reader read it at.
+    std::vector<Obligations> writes;
+    std::vector<uint32_t> readerStages;
+    bool writesKnown = false;  // a producer has been recorded since the product's memory was made
+    SegRef producer;           // Producing: the segment holding the product's last write
+    uint64_t generation = 0;   // counts productions begun
+    uint64_t charged = 0;
+};
+
+class SurfaceImpl final : public Surface {
+public:
+    SurfaceImpl(DeviceImpl* d, std::vector<PlaneDesc> p, std::string label)
+        : dev_(d), planes_(std::move(p)), label_(std::move(label)) {}
+    ~SurfaceImpl() override;
+    SurfaceState state() const override;
+    size_t planes() const override { return planes_.size(); }
+    const PlaneDesc& plane(size_t i) const override { return planes_[i]; }
+    Serial finishedBy() const override;
+    bool give() override;
+    bool released() override;
+
+    DeviceImpl* dev_;
+    std::vector<PlaneDesc> planes_;
+    std::string label_;
+    SurfaceState state_ = SurfaceState::Free;
+    std::vector<Allocation> allocs;
+    std::vector<uint64_t> memIds;
+    uint64_t charged = 0;
+    FrameImpl* frame = nullptr;  // the frame holding it (Held, Bound, Finished)
+    SegRef finisher;             // Bound or Finished: the segment with its hand-off
+    Serial finishSerial = 0;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Frames
+// ---------------------------------------------------------------------------------------------------------------------
+
+class FrameImpl final : public Frame, public std::enable_shared_from_this<FrameImpl> {
+public:
+    FrameImpl(DeviceImpl* d, BudgetImpl* b, uint64_t seq) : dev_(d), budget_(b), seq_(seq) {}
+    uint64_t reserved() const override;
+    uint64_t used() const override;
+    std::span<std::byte> stream(uint32_t key, uint64_t bytes) override;
+    Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) override;
+    void release() override;
+
+    // Under the lock.
+    Block* allocBlock(MemKind kind, uint64_t bytes, std::string& why);
+    void hold(Block* b) { ++b->holders; }
+    void unhold(Block* b);
+    void maybeFinish(Deferred& d);  // released and no recording live: everything returns to the budget
+
+    DeviceImpl* dev_;
+    BudgetImpl* budget_;
+    uint64_t seq_;  // admission order: a frame's age
+    uint64_t reserved_ = 0, used_ = 0;
+    std::vector<Arena> arenas;
+    std::vector<std::unique_ptr<Block>> blocks;
+    std::unordered_map<uint32_t, Block*> streams;  // the current region per key
+    std::map<uint32_t, Kept> kept;                 // what the latest recording left kept
+    std::vector<std::shared_ptr<SurfaceImpl>> surfaces;
+    int liveRecordings = 0;
+    bool released_ = false, finished_ = false;
+    bool waiting = false;  // a growth waits
+    uint64_t waitBytes = 0;
+    uint32_t waitKey = 0;
+    std::function<void(bool, const std::string&)> waitDone;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recordings
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct SlotBind {
+    Block* block = nullptr;  // frame-local
+    bool pending = false;    // a Stream slot not yet bound to a region
+    std::shared_ptr<ProductImpl> product;
+    uint32_t component = 0;
+    std::shared_ptr<SurfaceImpl> surface;
+    uint32_t plane = 0;
+    uint64_t memId = 0, buffer = 0, address = 0, offset = 0;
+    std::byte* cpu = nullptr;
+    SegRef carriedFrom;  // a carried slot: its last writer when it was bound
+    SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
+    uint64_t productGeneration = 0;
+};
+
+struct SegState {
+    Serial serial = 0;
+    Verdict verdict = Verdict::Pending;
+    Outcome outcome = Outcome::Completed;
+    bool inHook = false;
+    std::vector<SegRef> reads;                        // the last writers of the products and carried slots it reads
+    std::vector<std::shared_ptr<RangeImpl>> uploads;  // ranges its recording pinned while they were Uploading
+    uint32_t listsEnded = 0;
+};
+
+class ListImpl;
+
+class PassImpl final : public PassEncoder {
+public:
+    uint64_t address(uint32_t use) const override;
+    uint64_t handle(uint32_t use) const override;
+    Location location(uint32_t use) const override;
+    void dispatch(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) override;
+    void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
+    void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void* native() override { return nullptr; }
+    void end() override;
+
+    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
+
+    ListImpl* list = nullptr;
+    uint32_t pass = 0;
+    bool open = false;
+};
+
+class ListImpl final : public List {
+public:
+    PassEncoder* compute(uint32_t pass) override;
+    PassEncoder* render(uint32_t pass, std::span<const Attachment>, RenderArea) override;
+    PassEncoder* native(uint32_t pass) override;
+    bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level,
+              uint32_t bytesPerRow) override;
+    bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) override;
+    bool handOff(uint32_t pass) override;
+    bool timestamp(uint32_t pass) override;
+    bool end() override;
+
+    // Opens `pass` if it is the list's next and of `kind` and `check` (under the lock) passes; else refuses (a counted
+    // error, the recording Refused).
+    bool open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check = {});
+
+    RecordingImpl* rec = nullptr;
+    uint32_t index = 0;
+    uint32_t next = 0;  // the next pass to open, relative to the list's first
+    bool ended = false;
+    std::vector<Command> commands;
+    PassImpl enc;
+};
+
+class SegmentEventImpl final : public SegmentEvent {
+public:
+    uint32_t segment() const override { return seg; }
+    const Completion& completion() const override { return c; }
+    void reject(std::string why) override {
+        if (!rejected) rejected = true, reason = std::move(why);
+    }
+    uint32_t seg = 0;
+    Completion c;
+    bool rejected = false;
+    std::string reason;
+};
+
+class RecordingImpl final : public Recording, public std::enable_shared_from_this<RecordingImpl> {
+public:
+    RecordingState state() const override;
+    std::string refusal() const override;
+    uint32_t lists() const override { return uint32_t(lists_.size()); }
+    uint32_t segments() const override { return uint32_t(segs.size()); }
+    List* list(uint32_t i) override { return i < lists_.size() ? lists_[i].get() : nullptr; }
+    Pin pin(const std::shared_ptr<ResidentRange>&) override;
+    void onSegment(std::function<void(SegmentEvent&)> fn) override;
+    void onDone(std::function<void(const Completion&)> fn) override;
+    std::span<const std::byte> readback(uint32_t slot) const override;
+    std::optional<uint64_t> timestamp(uint32_t pass) const override;
+    void drop() override;
+
+    // Under the lock.
+    bool live() const { return state_ == RecordingState::Recording; }
+    void countError(const std::string& what);
+    void refuse(std::string why, Deferred& d);        // an interface rule broken: Refused at once, and an error
+    void refuseMemory(std::string why, Deferred& d);  // memory refused: Refused at once
+    void stop(RecordingState st, std::string why, Deferred& d);
+    void maybeDone(Deferred& d);
+    int32_t lastSubmitted() const;
+    std::string slotName(uint32_t s) const {
+        return s < labels.slots.size() && !labels.slots[s].empty() ? "'" + labels.slots[s] + "'" : std::to_string(s);
+    }
+    std::string passName(uint32_t p) const {
+        return p < labels.passes.size() && !labels.passes[p].empty() ? "'" + labels.passes[p] + "'" : std::to_string(p);
+    }
+
+    DeviceImpl* dev = nullptr;
+    uint64_t id = 0;
+    std::shared_ptr<FrameImpl> frame;
+    bool counted = false;  // counted among the frame's live recordings
+    std::shared_ptr<const PassGraph> graph;
+    GraphLabels labels;
+    std::shared_ptr<const Derivation> derived;
+    RecordingState state_ = RecordingState::Recording;
+    std::string refusal_;
+    std::vector<SlotBind> slots;
+    std::vector<Seed> seeds;
+    std::vector<std::unique_ptr<ListImpl>> lists_;
+    std::vector<SegState> segs;
+    std::vector<std::shared_ptr<RangeImpl>> pins;
+    std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
+    std::function<void(SegmentEvent&)> segmentHook;
+    std::function<void(const Completion&)> doneHook;
+    Completion doneCompletion;
+    bool doneFired = false;
+    bool poisoned = false;  // a segment went bad: the later ones are Invalidated
+    uint32_t pendingErrors = 0;
+    std::string pendingWhat;
+    uint32_t submittedCount = 0, settledCount = 0;
+    std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none)
+    Serial lastSerial = 0;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The device
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct SubmissionState {
+    std::shared_ptr<SubmissionRec> rec;
+    bool finished = false, failed = false;
+    uint32_t errors = 0;
+    std::string what;
+    struct Seg {
+        std::shared_ptr<RecordingImpl> rec;
+        uint32_t seg = 0;
+    };
+    std::vector<Seg> segs;
+    std::vector<std::shared_ptr<RangeImpl>> uploads;
+    std::vector<std::function<void(const Completion&)>> waiters;
+};
+
+thread_local uint64_t tlRecording = 0;  // the recording whose list this thread is recording
+thread_local struct SubmissionState* tlSubmitting = nullptr;
+
+class DeviceImpl final : public Device, public Core {
+public:
+    DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c);
+    ~DeviceImpl() override;
+
+    DeviceClass deviceClass() const override { return class_; }
+    const DeviceFacts& facts() const override { return facts_; }
+    const DeviceOptions& options() const override { return opts_; }
+    Budget& residentBudget() override { return *resident_; }
+    Budget& derivedBudget() override { return *derived_; }
+    Budget& frameBudget() override { return *frame_; }
+    Budget& surfaceBudget() override { return *surface_; }
+    Admission admit(Budget&, const Reservation&) override;
+    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
+                                      const GraphLabels&) override;
+    Serial submit(std::span<const SegmentRef>) override;
+    void onComplete(Serial, std::function<void(const Completion&)> fn) override;
+    Serial mark() override;
+    Completion wait(Serial) override;
+    Serial finished() const override;
+    std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) override;
+    std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) override;
+    std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) override;
+    Serial flushUploads() override;
+    std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) override;
+    std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
+    std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
+    uint64_t errorCount() const override { return errors_.load(); }
+
+    void backendFinished(Serial, bool failed, const std::string& what) override;
+    void backendLost(const std::string& what) override;
+    void raise(const std::string& what) override;
+    std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label) override;
+    std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
+
+    // Under the lock.
+    SubmissionState& newSubmission(std::shared_ptr<SubmissionRec> rec);
+    void serveGrowths(Deferred& d);
+    void checkGrowthCircle(BudgetImpl* b, Deferred& d);
+    void settleBad(RecordingImpl& r, uint32_t fromSeg);
+    void settleGood(RecordingImpl& r, uint32_t seg);
+    void headUploads(SubmissionRec& rec, SubmissionState& s, Serial serial);
+    void freeAlloc(const Allocation& a) {
+        if (a.id) backend_->free(a);
+    }
+    bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
+        if (!backend_->allocate(k, bytes, out)) return false;
+        out.kind = k;
+        return true;
+    }
+    uint64_t nextMemId() { return ++memIds_; }
+    void countAgainst(SubmissionState& s, const std::string& what, bool count = true) {
+        if (count) ++errors_;
+        if (s.errors++ == 0) s.what = what;
+    }
+    BudgetImpl* ours(Budget& b) { return static_cast<BudgetImpl*>(&b); }
+    void pump();
+
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::unique_ptr<BackendImpl> backend_;
+    DeviceOptions opts_;
+    DeviceFacts facts_;
+    DeviceClass class_;
+    Api api_;
+    std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
+    std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
+    std::map<Serial, Completion> completions_;                 // delivered
+    Serial nextSerial_ = 1;
+    Serial delivered_ = 0;  // every serial up to it has been delivered
+    bool delivering_ = false;
+    std::atomic<uint64_t> errors_{0};
+    uint64_t memIds_ = 0;
+    uint64_t recordingIds_ = 0;
+    uint64_t frameSeq_ = 0;
+    std::vector<std::weak_ptr<FrameImpl>> frames_;
+    struct Upload {
+        std::shared_ptr<RangeImpl> range;
+        Allocation staging;
+        uint64_t charged = 0;  // what the resident budget is credited when the copy completes
+    };
+    std::vector<Upload> queuedUploads_;
+    std::map<Serial, std::vector<Upload>> uploadsInFlight_;
+    Serial lastTransfer_ = 0, waitedTransfer_ = 0;
+    uint32_t unplacedForNext_ = 0;
+    std::string unplacedWhat_;
+    std::unordered_map<uint64_t, std::weak_ptr<RecordingImpl>> live_;  // live recordings by id
+    TableIndex tableNext_ = 0;
+};
+
+// ---- Budget ---------------------------------------------------------------------------------------------------------
+
+uint64_t BudgetImpl::used() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return used_;
+}
+
+Budget* BudgetImpl::child(std::string name, uint64_t limit) {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    children_.push_back(std::make_unique<BudgetImpl>(dev_, std::move(name), limit, this));
+    return children_.back().get();
+}
+
+void BudgetImpl::whenRoom(std::function<void()> fn) {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    room_.push_back(std::move(fn));
+}
+
+// ---- Frames ---------------------------------------------------------------------------------------------------------
+
+uint64_t FrameImpl::reserved() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return reserved_;
+}
+
+uint64_t FrameImpl::used() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return used_;
+}
+
+Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why) {
+    const uint64_t size = alignUp(bytes);
+    if (used_ + size > reserved_) {
+        why = "the frame has " + std::to_string(reserved_ - used_) + " bytes free and needs " + std::to_string(size) +
+              " (grow it: Frame::grow)";
+        return nullptr;
+    }
+    auto b = std::make_unique<Block>();
+    b->kind = kind, b->bytes = bytes, b->charged = size, b->memId = dev_->nextMemId();
+    if (size > 0) {
+        // First fit in an arena of the kind; else a new arena of the kind, inside the reservation.
+        for (size_t a = 0; a < arenas.size() && b->arena < 0; ++a) {
+            if (arenas[a].alloc.kind != kind) continue;
+            for (auto it = arenas[a].free.begin(); it != arenas[a].free.end(); ++it) {
+                if (it->second < size) continue;
+                b->arena = int(a), b->offset = it->first;
+                const uint64_t rest = it->second - size, at = it->first + size;
+                arenas[a].free.erase(it);
+                if (rest) arenas[a].free[at] = rest;
+                break;
+            }
+        }
+        if (b->arena < 0) {
+            Arena ar;
+            if (!dev_->alloc(kind, size, ar.alloc)) {
+                why = "the device refused " + std::to_string(size) + " bytes of " + memKindName(kind);
+                return nullptr;
+            }
+            arenas.push_back(std::move(ar));
+            b->arena = int(arenas.size() - 1), b->offset = 0;
+        }
+        const Allocation& al = arenas[size_t(b->arena)].alloc;
+        b->buffer = al.buffer, b->address = al.address + b->offset, b->cpu = al.cpu ? al.cpu + b->offset : nullptr;
+    }
+    used_ += size;
+    blocks.push_back(std::move(b));
+    return blocks.back().get();
+}
+
+void FrameImpl::unhold(Block* b) {
+    if (--b->holders > 0) return;
+    if (b->arena >= 0) {
+        Arena& a = arenas[size_t(b->arena)];
+        auto it = a.free.emplace(b->offset, b->charged).first;
+        if (it != a.free.begin()) {
+            auto prev = std::prev(it);
+            if (prev->first + prev->second == it->first) {
+                prev->second += it->second;
+                a.free.erase(it);
+                it = prev;
+            }
+        }
+        auto nx = std::next(it);
+        if (nx != a.free.end() && it->first + it->second == nx->first) {
+            it->second += nx->second;
+            a.free.erase(nx);
+        }
+    }
+    used_ -= b->charged;
+    if (b->kind == MemKind::Stream) {
+        auto it = streams.find(b->key);
+        if (it != streams.end() && it->second == b) streams.erase(it);
+    }
+    blocks.erase(std::find_if(blocks.begin(), blocks.end(), [&](const auto& x) { return x.get() == b; }));
+}
+
+void FrameImpl::maybeFinish(Deferred& d) {
+    if (!released_ || finished_ || liveRecordings > 0) return;
+    finished_ = true;
+    for (auto& [key, k] : kept) unhold(k.block);
+    kept.clear();
+    std::vector<Block*> current;
+    for (auto& [key, b] : streams) current.push_back(b);
+    for (Block* b : current) unhold(b);
+    for (Arena& a : arenas) dev_->freeAlloc(a.alloc);
+    arenas.clear();
+    for (auto& s : surfaces)
+        if (s->state_ == SurfaceState::Held || s->state_ == SurfaceState::Finished) {
+            s->state_ = SurfaceState::Free;
+            s->frame = nullptr;
+            s->finisher = {};
+        }
+    surfaces.clear();
+    if (waiting) {
+        waiting = false;
+        auto done = std::move(waitDone);
+        if (done) d.push_back([done] { done(false, "the frame was released"); });
+    }
+    budget_->credit(reserved_, d);
+    reserved_ = 0;
+    dev_->serveGrowths(d);
+}
+
+std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    if (released_) return {};
+    auto it = streams.find(key);
+    Block* cur = it == streams.end() ? nullptr : it->second;
+    // The current region when it is large enough; else a new one. A region no recording holds moves (it is
+    // returned); one a recording holds stays where it is for that recording.
+    if (cur && cur->bytes >= bytes) return {cur->cpu, cur->bytes};
+    std::string why;
+    Block* b = allocBlock(MemKind::Stream, bytes, why);
+    if (!b) return {};
+    b->key = key;
+    hold(b);  // the frame's hold on its current region
+    if (cur) {
+        streams.erase(key);
+        unhold(cur);
+    }
+    streams[key] = b;
+    // Live recordings whose Stream slot of this key waits for a region bind to this one.
+    for (auto& [id, w] : dev_->live_) {
+        auto r = w.lock();
+        if (!r || r->frame.get() != this || !r->live()) continue;
+        for (uint32_t s = 0; s < r->slots.size(); ++s) {
+            SlotBind& sb = r->slots[s];
+            const SlotDecl& sd = r->graph->slots[s];
+            if (!sb.pending || sd.key != key || sd.bytes > b->bytes) continue;
+            sb.pending = false, sb.block = b;
+            hold(b);
+            sb.memId = b->memId, sb.buffer = b->buffer, sb.address = b->address, sb.cpu = b->cpu, sb.offset = b->offset;
+        }
+    }
+    return {b->cpu, b->bytes};
+}
+
+Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, const std::string&)> done) {
+    Deferred d;
+    Grow result = Grow::Granted;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        const uint64_t size = alignUp(bytes);
+        if (released_ || waiting) {
+            result = Grow::Refused;
+        } else if (!budget_->everFits(reserved_ + size)) {
+            result = Grow::Refused;
+            // Every live recording whose Stream slot of this key waits for a region is Refused at once.
+            for (auto& [id, w] : dev_->live_) {
+                auto r = w.lock();
+                if (!r || r->frame.get() != this || !r->live()) continue;
+                for (uint32_t s = 0; s < r->slots.size(); ++s)
+                    if (r->slots[s].pending && r->graph->slots[s].key == key) {
+                        r->refuseMemory("stream slot " + r->slotName(s) + ": a growth of " + std::to_string(size) +
+                                            " bytes is larger than budget '" + budget_->name() + "' could ever hold",
+                                        d);
+                        break;
+                    }
+            }
+        } else {
+            bool olderWaits = false;
+            for (auto& w : dev_->frames_)
+                if (auto f = w.lock(); f && f.get() != this && f->waiting && f->budget_->sharesChain(budget_))
+                    olderWaits = true;
+            if (!olderWaits && budget_->fits(size)) {
+                budget_->charge(size);
+                reserved_ += size;
+            } else {
+                result = Grow::Waiting;
+                waiting = true, waitBytes = size, waitKey = key;
+                // A refusal by the circle rule also refuses the stream slots that wait for it.
+                auto self = shared_from_this();
+                waitDone = [self, key, done](bool granted, const std::string& why) {
+                    if (!granted) {
+                        Deferred dd;
+                        {
+                            std::lock_guard<std::mutex> ll(self->dev_->m_);
+                            for (auto& [id, w] : self->dev_->live_) {
+                                auto r = w.lock();
+                                if (!r || r->frame.get() != self.get() || !r->live()) continue;
+                                for (uint32_t s = 0; s < r->slots.size(); ++s)
+                                    if (r->slots[s].pending && r->graph->slots[s].key == key) {
+                                        r->refuseMemory("stream slot " + r->slotName(s) + ": growth refused: " + why, dd);
+                                        break;
+                                    }
+                            }
+                        }
+                        runAll(dd);
+                    }
+                    if (done) done(granted, why);
+                };
+                dev_->serveGrowths(d);
+                if (waiting) dev_->checkGrowthCircle(budget_, d);
+            }
+        }
+    }
+    runAll(d);
+    return result;
+}
+
+void FrameImpl::release() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        if (released_) return;
+        released_ = true;
+        maybeFinish(d);
+        dev_->checkGrowthCircle(budget_, d);
+    }
+    runAll(d);
+}
+
+void DeviceImpl::serveGrowths(Deferred& d) {
+    // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on its
+    // chain, which may not overtake it.
+    std::vector<std::shared_ptr<FrameImpl>> waiters;
+    for (auto& w : frames_)
+        if (auto f = w.lock(); f && f->waiting) waiters.push_back(f);
+    std::sort(waiters.begin(), waiters.end(), [](const auto& a, const auto& b) { return a->seq_ < b->seq_; });
+    std::vector<BudgetImpl*> blocked;
+    for (auto& f : waiters) {
+        bool behind = false;
+        for (BudgetImpl* b : blocked) behind |= b->sharesChain(f->budget_);
+        if (behind || !f->budget_->fits(f->waitBytes)) {
+            blocked.push_back(f->budget_);
+            continue;
+        }
+        f->budget_->charge(f->waitBytes);
+        f->reserved_ += f->waitBytes;
+        f->waiting = false;
+        auto done = std::move(f->waitDone);
+        if (done) d.push_back([done] { done(true, ""); });
+    }
+    frames_.erase(std::remove_if(frames_.begin(), frames_.end(), [](const auto& w) { return w.expired(); }),
+                  frames_.end());
+}
+
+void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
+    // For each budget on the chain: when every frame holding memory under it waits to grow, none can release, and the
+    // youngest waiter's growth is refused for good.
+    for (BudgetImpl* b = budget; b; b = b->parent()) {
+        std::shared_ptr<FrameImpl> youngest;
+        bool all = true, any = false;
+        for (auto& w : frames_) {
+            auto f = w.lock();
+            if (!f || f->finished_ || f->reserved_ == 0 || !b->related(f->budget_)) continue;
+            any = true;
+            if (!f->waiting || f->released_) {
+                all = false;
+                break;
+            }
+            if (!youngest || f->seq_ > youngest->seq_) youngest = f;
+        }
+        if (any && all && youngest) {
+            youngest->waiting = false;
+            auto done = std::move(youngest->waitDone);
+            const std::string why = "every frame holding memory on budget '" + b->name() +
+                                    "' waits to grow: the youngest's growth is refused";
+            if (done) d.push_back([done, why] { done(false, why); });
+            return;
+        }
+    }
+}
+
+// ---- Resident ranges ------------------------------------------------------------------------------------------------
+
+RangeImpl::~RangeImpl() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        dev_->freeAlloc(alloc);
+        budget_->credit(charged, d);
+    }
+    runAll(d);
+}
+
+RangeState RangeImpl::state() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return state_;
+}
+
+std::string RangeImpl::refusal() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return refusal_;
+}
+
+TableIndex RangeImpl::index() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
+}
+
+bool RangeImpl::publish() {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    if (state_ != RangeState::Allocated) return false;
+    state_ = RangeState::Published;
+    return true;
+}
+
+void RangeImpl::retire() {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    retired = true;
+    if (state_ != RangeState::Refused) state_ = RangeState::Retired;
+}
+
+StagedImpl::~StagedImpl() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        if (alloc.id) {
+            dev_->freeAlloc(alloc);
+            dev_->resident_->credit(charged, d);
+        }
+    }
+    runAll(d);
+}
+
+bool StagedImpl::commit() {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    if (!alloc.id || range_->state_ != RangeState::Allocated) return false;
+    range_->state_ = RangeState::Uploading;
+    const Allocation staging = alloc;
+    alloc = {};
+    if (dev_->opts_.transferQueue && dev_->facts_.transferQueue && dev_->api_ == Api::Vulkan) {
+        // At once, on the transfer queue.
+        auto rec = std::make_shared<SubmissionRec>();
+        rec->queue = 1;
+        SubmissionState& s = dev_->newSubmission(rec);
+        dev_->queuedUploads_.push_back({range_, staging, charged});
+        dev_->headUploads(*rec, s, rec->serial);
+        dev_->lastTransfer_ = rec->serial;
+        dev_->backend_->submit(rec);
+    } else {
+        dev_->queuedUploads_.push_back({range_, staging, charged});
+    }
+    charged = 0;
+    return true;
+}
+
+// ---- Products -------------------------------------------------------------------------------------------------------
+
+ProductImpl::~ProductImpl() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        for (const Allocation& a : allocs) dev_->freeAlloc(a);
+        budget_->credit(charged, d);
+    }
+    runAll(d);
+}
+
+ProductState ProductImpl::state() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return state_;
+}
+
+Location ProductImpl::location(size_t i) const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return i < allocs.size() ? Location{allocs[i].buffer, 0} : Location{};
+}
+
+bool ProductImpl::resize(size_t i, uint64_t bytes) {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes) return false;
+        if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
+        const uint64_t old = alignUp(comps_[i].bytes), now = alignUp(bytes);
+        if (now > old && !budget_->fits(now - old)) return false;
+        Allocation a;
+        if (!dev_->alloc(MemKind::Product, bytes, a)) return false;
+        dev_->freeAlloc(allocs[i]);
+        if (now > old) budget_->charge(now - old), charged += now - old;
+        if (old > now) budget_->credit(old - now, d), charged -= old - now;
+        allocs[i] = a;
+        memIds[i] = dev_->nextMemId();
+        comps_[i].bytes = bytes;
+        // New memory: nothing wrote it and nothing reads it.
+        writes[i] = {};
+        readerStages[i] = 0;
+    }
+    runAll(d);
+    return true;
+}
+
+// ---- Surfaces -------------------------------------------------------------------------------------------------------
+
+SurfaceImpl::~SurfaceImpl() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev_->m_);
+        for (const Allocation& a : allocs) dev_->freeAlloc(a);
+        dev_->surface_->credit(charged, d);
+    }
+    runAll(d);
+}
+
+SurfaceState SurfaceImpl::state() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return state_;
+}
+
+Serial SurfaceImpl::finishedBy() const {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    return state_ == SurfaceState::Finished ? finishSerial : 0;
+}
+
+bool SurfaceImpl::give() {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    if (state_ != SurfaceState::Finished || !finisher || finishSerial > dev_->delivered_) return false;
+    if (finisher.rec->segs[size_t(finisher.seg)].verdict != Verdict::Good) return false;
+    state_ = SurfaceState::ConsumerHeld;
+    if (frame) {
+        auto& v = frame->surfaces;
+        v.erase(std::remove_if(v.begin(), v.end(), [&](const auto& p) { return p.get() == this; }), v.end());
+    }
+    frame = nullptr;
+    finisher = {};
+    return true;
+}
+
+bool SurfaceImpl::released() {
+    std::lock_guard<std::mutex> l(dev_->m_);
+    if (state_ != SurfaceState::ConsumerHeld) return false;
+    state_ = SurfaceState::Free;
+    return true;
+}
+
+// ---- Recordings -----------------------------------------------------------------------------------------------------
+
+RecordingState RecordingImpl::state() const {
+    std::lock_guard<std::mutex> l(dev->m_);
+    return state_;
+}
+
+std::string RecordingImpl::refusal() const {
+    std::lock_guard<std::mutex> l(dev->m_);
+    return refusal_;
+}
+
+void RecordingImpl::countError(const std::string& what) {
+    ++dev->errors_;
+    if (pendingErrors++ == 0) pendingWhat = what;
+}
+
+void RecordingImpl::refuse(std::string why, Deferred& d) {
+    if (!live()) return;
+    countError(why);
+    stop(RecordingState::Refused, std::move(why), d);
+}
+
+void RecordingImpl::refuseMemory(std::string why, Deferred& d) {
+    if (!live()) return;
+    stop(RecordingState::Refused, std::move(why), d);
+}
+
+int32_t RecordingImpl::lastSubmitted() const { return int32_t(submittedCount) - 1; }
+
+void RecordingImpl::stop(RecordingState st, std::string why, Deferred& d) {
+    state_ = st;
+    if (refusal_.empty()) refusal_ = std::move(why);
+    // What it had not submitted never runs: its products fail, its kept slots go, its surfaces are not given.
+    if (submittedCount < segs.size()) dev->settleBad(*this, submittedCount);
+    maybeDone(d);
+}
+
+void RecordingImpl::maybeDone(Deferred& d) {
+    if (doneFired) return;
+    const bool over = state_ == RecordingState::Refused || state_ == RecordingState::Dropped ||
+                      state_ == RecordingState::Submitted;
+    if (!over || settledCount < submittedCount) return;
+    doneFired = true;
+    if (state_ == RecordingState::Submitted) state_ = RecordingState::Done;
+    // Release what it held: its slots' memory (kept slots stay with the frame, which holds them too), its surfaces,
+    // its pins, its hold on stream regions.
+    for (SlotBind& sb : slots) {
+        if (sb.block) frame->unhold(sb.block);
+        sb.block = nullptr;
+        if (sb.surface && sb.surface->state_ == SurfaceState::Bound && sb.surface->finisher.rec.get() == this)
+            sb.surface->state_ = SurfaceState::Held, sb.surface->finisher = {};
+    }
+    pins.clear();
+    uploadingPins.clear();
+    Completion c;
+    c.serial = lastSerial;
+    c.outcome = Outcome::Completed;
+    for (const SegState& s : segs)
+        if (s.serial && s.verdict == Verdict::Bad) c.outcome = s.outcome == Outcome::Completed ? Outcome::Failed : s.outcome;
+    if (state_ == RecordingState::Refused || state_ == RecordingState::Dropped) c.outcome = Outcome::Failed;
+    c.errors = pendingErrors;
+    c.what = !refusal_.empty() ? refusal_ : pendingWhat;
+    pendingErrors = 0;
+    doneCompletion = c;
+    if (counted) {
+        counted = false;
+        --frame->liveRecordings;
+        frame->maybeFinish(d);
+    }
+    dev->live_.erase(id);
+    if (doneHook) {
+        auto fn = std::move(doneHook);
+        d.push_back([fn, c] { fn(c); });
+    }
+    dev->cv_.notify_all();
+}
+
+Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
+    Deferred d;
+    Pin p;
+    {
+        std::lock_guard<std::mutex> l(dev->m_);
+        auto r = std::static_pointer_cast<RangeImpl>(range);
+        if (!live()) return p;
+        if (!r || r->retired || (r->state_ != RangeState::Uploading && r->state_ != RangeState::Published)) {
+            std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
+            if (r && r->state_ == RangeState::Refused) why += r->refusal_;
+            else if (r && r->state_ == RangeState::Failed) why += "its upload failed";
+            else if (r && r->retired) why += "it is retired";
+            else why += "it is neither uploading nor published";
+            refuseMemory(why, d);
+        } else {
+            pins.push_back(r);
+            if (r->state_ == RangeState::Uploading) uploadingPins.push_back(r);
+            p.address = r->alloc.address;
+            p.location = {r->alloc.buffer, 0};
+            if (r->texture_) {
+                p.index = r->index_;
+                p.handle = dev->backend_->textureHandle(r->alloc, 0, false);
+            }
+        }
+    }
+    runAll(d);
+    return p;
+}
+
+void RecordingImpl::onSegment(std::function<void(SegmentEvent&)> fn) {
+    std::lock_guard<std::mutex> l(dev->m_);
+    segmentHook = std::move(fn);
+}
+
+void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
+    std::unique_lock<std::mutex> l(dev->m_);
+    if (!doneFired) {
+        doneHook = std::move(fn);
+        return;
+    }
+    const Completion c = doneCompletion;
+    l.unlock();
+    fn(c);
+}
+
+std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
+    std::lock_guard<std::mutex> l(dev->m_);
+    if (slot >= slots.size() || !derived || !derived->invalid.empty()) return {};
+    const SlotDecl& sd = graph->slots[slot];
+    if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
+    const SlotBind& sb = slots[slot];
+    if (!sb.cpu) return {};
+    // Every segment that wrote it has completed and none failed or was invalidated. The segment that holds its last
+    // write is readable inside its own hook, where it has completed and is not yet judged.
+    const SlotFacts& f = derived->slots[slot];
+    if (f.lastWriteSegment < 0) return {};
+    for (uint32_t s : f.segments) {
+        if (int32_t(s) > f.lastWriteSegment) break;
+        const SegState& st = segs[s];
+        const bool judging = int32_t(s) == f.lastWriteSegment && st.inHook && st.outcome == Outcome::Completed;
+        if (!judging && st.verdict != Verdict::Good) return {};
+    }
+    if (sb.carriedFrom && sb.carriedFrom.rec->segs[size_t(sb.carriedFrom.seg)].verdict != Verdict::Good) return {};
+    return {sb.cpu, sd.bytes};
+}
+
+std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
+    std::lock_guard<std::mutex> l(dev->m_);
+    if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
+    return timestamps[pass];
+}
+
+void RecordingImpl::drop() {
+    Deferred d;
+    {
+        std::lock_guard<std::mutex> l(dev->m_);
+        if (!live()) return;
+        stop(RecordingState::Dropped, "dropped by its owner", d);
+    }
+    runAll(d);
+}
+
+// ---- Passes ---------------------------------------------------------------------------------------------------------
+
+uint64_t PassImpl::address(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    std::lock_guard<std::mutex> l(r.dev->m_);
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
+    if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
+    return r.slots[slot].address;
+}
+
+uint64_t PassImpl::handle(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    std::lock_guard<std::mutex> l(r.dev->m_);
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || use >= pd.useCount) return 0;
+    const UseDecl& u = r.graph->uses[pd.firstUse + use];
+    if (r.graph->slots[u.slot].kind != SlotKind::Texture) return 0;
+    const SlotBind& sb = r.slots[u.slot];
+    Allocation a;
+    a.id = sb.memId, a.buffer = sb.buffer, a.address = sb.address;
+    return r.dev->backend_->textureHandle(a, sb.offset, u.access != Access::Read);
+}
+
+Location PassImpl::location(uint32_t use) const {
+    RecordingImpl& r = *list->rec;
+    std::lock_guard<std::mutex> l(r.dev->m_);
+    const PassDecl& pd = r.graph->passes[pass];
+    if (!open || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
+    const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
+    return {sb.buffer, sb.offset};
+}
+
+bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call) {
+    RecordingImpl& r = *list->rec;
+    Deferred d;
+    bool ok = true;
+    {
+        std::lock_guard<std::mutex> l(r.dev->m_);
+        std::string why;
+        const PassDecl& pd = r.graph->passes[pass];
+        if (!open) why = "the pass is not open";
+        else if (!p) why = "no pipeline";
+        else if (pushBytes > kPushBytes) why = "a pushed block of " + std::to_string(pushBytes) + " bytes (at most 128)";
+        else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
+                                      !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
+            why = "its arguments' use is not declared at kStageIndirect";
+        if (!why.empty()) {
+            r.refuse(std::string(call) + ": pass " + r.passName(pass) + ": " + why, d);
+            ok = false;
+        }
+    }
+    runAll(d);
+    return ok;
+}
+
+void PassImpl::dispatch(Pipeline* p, const void*, uint32_t pushBytes, uint32_t, uint32_t, uint32_t) {
+    check(p, pushBytes, -1, "dispatch");
+}
+void PassImpl::dispatchIndirect(Pipeline* p, const void*, uint32_t pushBytes, uint32_t use, uint64_t) {
+    check(p, pushBytes, int(use), "dispatchIndirect");
+}
+void PassImpl::draw(Pipeline* p, const void*, uint32_t pushBytes, uint32_t, uint32_t) { check(p, pushBytes, -1, "draw"); }
+void PassImpl::drawIndirect(Pipeline* p, const void*, uint32_t pushBytes, uint32_t use, uint64_t) {
+    check(p, pushBytes, int(use), "drawIndirect");
+}
+
+void PassImpl::end() {
+    std::lock_guard<std::mutex> l(list->rec->dev->m_);
+    open = false;
+}
+
+// ---- Lists ----------------------------------------------------------------------------------------------------------
+
+bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check) {
+    RecordingImpl& r = *rec;
+    Deferred d;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> l(r.dev->m_);
+        const PassGraph& g = *r.graph;
+        if (!r.live()) {
+            // A refused or dropped recording opens nothing (its refusal was counted once).
+        } else if (ended || enc.open) {
+            r.refuse(std::string(call) + ": list " + std::to_string(index) + (ended ? " has ended" : " has a pass open"), d);
+        } else if (next >= g.lists[index].passCount || pass != g.lists[index].firstPass + next) {
+            r.refuse(std::string(call) + ": pass " + r.passName(pass) + " is not list " + std::to_string(index) +
+                         "'s next in graph order",
+                     d);
+        } else if (g.passes[pass].kind != kind) {
+            r.refuse(std::string(call) + ": pass " + r.passName(pass) + " is not of this kind", d);
+        } else if (std::string why = check ? check() : std::string(); !why.empty()) {
+            r.refuse(std::string(call) + ": pass " + r.passName(pass) + ": " + why, d);
+        } else {
+            // A pass that declares a use of a slot without memory cannot be opened.
+            const PassDecl& pd = g.passes[pass];
+            for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount && r.live(); ++i)
+                if (r.slots[g.uses[i].slot].pending)
+                    r.refuseMemory("pass " + r.passName(pass) + " reads stream slot " + r.slotName(g.uses[i].slot) +
+                                       ", whose region was never handed out",
+                                   d);
+            if (r.live()) {
+                lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
+                ++next;
+                ok = true;
+                enc.list = this, enc.pass = pass;
+                enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
+                tlRecording = r.id;
+            }
+        }
+    }
+    runAll(d);
+    return ok;
+}
+
+PassEncoder* ListImpl::compute(uint32_t pass) { return open(pass, PassKind::Compute, "compute") ? &enc : nullptr; }
+
+PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, RenderArea) {
+    std::vector<Attachment> a(atts.begin(), atts.end());
+    const bool ok = open(pass, PassKind::Render, "render", [&]() -> std::string {
+        const PassGraph& g = *rec->graph;
+        const PassDecl& pd = g.passes[pass];
+        std::vector<int> seen(pd.useCount, 0);
+        for (const Attachment& x : a) {
+            if (x.use >= pd.useCount) return "an attachment names use " + std::to_string(x.use) + ", which it has not";
+            const UseDecl& u = g.uses[pd.firstUse + x.use];
+            if (!(u.stages & (kStageColorTarget | kStageDepthTarget)))
+                return "an attachment names use " + std::to_string(x.use) + ", which is at no target stage";
+            if (seen[x.use]++) return "two attachments name use " + std::to_string(x.use);
+            if (u.access == Access::Write && x.load) return "an attachment loads where its use is a Write";
+            if (u.access != Access::Write && !x.load) return "an attachment clears or discards where its use reads";
+            if (u.access == Access::Read && x.store) return "an attachment stores where its use is a Read";
+        }
+        for (uint32_t i = 0; i < pd.useCount; ++i)
+            if ((g.uses[pd.firstUse + i].stages & (kStageColorTarget | kStageDepthTarget)) && !seen[i])
+                return "use " + std::to_string(i) + " is at a target stage and has no attachment";
+        return {};
+    });
+    return ok ? &enc : nullptr;
+}
+
+PassEncoder* ListImpl::native(uint32_t pass) { return open(pass, PassKind::Native, "native") ? &enc : nullptr; }
+
+bool ListImpl::copy(uint32_t pass, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t) {
+    return open(pass, PassKind::Copy, "copy");
+}
+
+bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t) {
+    return open(pass, PassKind::Fill, "fill", [&]() -> std::string {
+        return offset % 4 || size % 4 ? "a fill's offset and size are multiples of 4" : std::string();
+    });
+}
+
+bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
+bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
+
+bool ListImpl::end() {
+    RecordingImpl& r = *rec;
+    Deferred d;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> l(r.dev->m_);
+        if (!r.live() || ended) {
+        } else if (enc.open) {
+            r.refuse("end: list " + std::to_string(index) + " has a pass open", d);
+        } else if (next != r.graph->lists[index].passCount) {
+            r.refuse("end: list " + std::to_string(index) + " has passes not recorded", d);
+        } else {
+            ended = true;
+            ok = true;
+            ++r.segs[r.derived->segmentOfList[index]].listsEnded;
+        }
+        tlRecording = 0;
+    }
+    runAll(d);
+    return ok;
+}
+
+// ---- The device -----------------------------------------------------------------------------------------------------
+
+DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, DeviceFacts f, DeviceClass c)
+    : backend_(std::move(b)), opts_(o), facts_(std::move(f)), class_(c), api_(apiOf(c)) {
+    backend_->core = this;
+    // The default total is a fraction of what the device reports: a half for frames, an eighth each for the rest.
+    const uint64_t total = facts_.limits.memoryBudget ? facts_.limits.memoryBudget : (uint64_t(4) << 30);
+    auto pick = [](uint64_t set, uint64_t dflt) { return set ? set : dflt; };
+    resident_ = std::make_unique<BudgetImpl>(this, "resident", pick(o.budgets.resident, total / 8), nullptr);
+    derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / 8), nullptr);
+    frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / 2), nullptr);
+    surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / 8), nullptr);
+}
+
+DeviceImpl::~DeviceImpl() {
+    for (auto& [serial, a] : uploadsInFlight_)
+        for (Upload& u : a) freeAlloc(u.staging);
+    for (Upload& u : queuedUploads_) freeAlloc(u.staging);
+}
+
+Serial DeviceImpl::finished() const {
+    std::lock_guard<std::mutex> l(m_);
+    return delivered_;
+}
+
+Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
+    std::lock_guard<std::mutex> l(m_);
+    BudgetImpl* b = ours(budget);
+    Admission out;
+    const uint64_t parts[4] = {alignUp(r.scratch), alignUp(r.stream), alignUp(r.readback), alignUp(r.textures)};
+    const uint64_t total = parts[0] + parts[1] + parts[2] + parts[3];
+    if (!b->everFits(total)) {
+        out.never = true;
+        out.what = "a reservation of " + std::to_string(total) + " bytes is larger than budget '" + b->name() +
+                   "' could ever hold";
+        return out;
+    }
+    for (auto& s : r.surfaces)
+        if (!s || std::static_pointer_cast<SurfaceImpl>(s)->state_ != SurfaceState::Free) return out;  // wait
+    for (auto& w : frames_)
+        if (auto f = w.lock(); f && f->waiting && f->budget_->sharesChain(b)) return out;  // growths first
+    if (!b->fits(total)) return out;
+    auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
+    const MemKind kinds[4] = {MemKind::Scratch, MemKind::Stream, MemKind::Readback, MemKind::Textures};
+    for (int k = 0; k < 4; ++k) {
+        if (!parts[k]) continue;
+        Arena a;
+        if (!alloc(kinds[k], parts[k], a.alloc)) {
+            for (Arena& x : f->arenas) freeAlloc(x.alloc);
+            out.never = true;
+            out.what = std::string("the device refused ") + std::to_string(parts[k]) + " bytes of " + memKindName(kinds[k]);
+            return out;
+        }
+        a.free[0] = parts[k];
+        f->arenas.push_back(std::move(a));
+    }
+    b->charge(total);
+    f->reserved_ = total;
+    for (auto& s : r.surfaces) {
+        auto si = std::static_pointer_cast<SurfaceImpl>(s);
+        si->state_ = SurfaceState::Held;
+        si->frame = f.get();
+        f->surfaces.push_back(si);
+    }
+    frames_.push_back(f);
+    out.frame = f;
+    return out;
+}
+
+std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& frameIn, const PassGraph& graph,
+                                              const Bindings& bindings, const GraphLabels& labels) {
+    Deferred d;
+    auto r = std::make_shared<RecordingImpl>();
+    {
+        std::lock_guard<std::mutex> l(m_);
+        r->dev = this;
+        r->id = ++recordingIds_;
+        r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
+        r->graph = std::make_shared<const PassGraph>(graph);
+        r->labels = labels;
+        r->derived = Memo::process().get(graph, api_);
+        const PassGraph& g = *r->graph;
+        const Derivation& dv = *r->derived;
+        live_[r->id] = r;
+        auto refuse = [&](std::string why) {
+            r->countError(why);
+            r->state_ = RecordingState::Refused;
+            r->refusal_ = std::move(why);
+            r->maybeDone(d);
+        };
+        if (!dv.invalid.empty()) {
+            refuse(validate(g, labels));
+        } else if (!r->frame || r->frame->released_) {
+            refuse("the frame is released");
+        } else {
+            r->segs.resize(g.segments.size());
+            r->timestamps.assign(g.passes.size(), 0);
+            for (uint32_t i = 0; i < g.lists.size(); ++i) {
+                auto li = std::make_unique<ListImpl>();
+                li->rec = r.get(), li->index = i, li->enc.list = li.get();
+                r->lists_.push_back(std::move(li));
+            }
+            r->slots.resize(g.slots.size());
+            r->seeds.resize(g.slots.size());
+            FrameImpl& fr = *r->frame;
+            std::string why;
+            // The hang rule, kept by the device: under a mutation on an Apple GPU, indirect arguments only from a
+            // Stream slot, which the CPU wrote.
+            if (opts_.mutation != Mutation::None && facts_.appleGpu)
+                for (const UseDecl& u : g.uses)
+                    if ((u.stages & kStageIndirect) && g.slots[u.slot].memory != Memory::Stream)
+                        why = "under a mutation on an Apple GPU, indirect arguments come only from a Stream slot (slot " +
+                              r->slotName(u.slot) + ")";
+            // The bindings: injective; products and surfaces as the shape needs them.
+            std::set<std::pair<const void*, uint32_t>> bound;
+            std::map<const SurfaceImpl*, int64_t> handOffOf;
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
+                const SlotDecl& sd = g.slots[s];
+                if (sd.own == Ownership::FrameLocal) continue;
+                if (s >= bindings.slots.size()) {
+                    why = "slot " + r->slotName(s) + " has no binding";
+                    break;
+                }
+                const SlotBinding& b = bindings.slots[s];
+                if (sd.own == Ownership::SharedDerived) {
+                    auto p = std::static_pointer_cast<ProductImpl>(b.product);
+                    if (!p || b.component >= p->comps_.size()) {
+                        why = "slot " + r->slotName(s) + " is bound to no product component";
+                    } else if (!bound.insert({p.get(), b.component}).second) {
+                        why = "two slots are bound to component " + std::to_string(b.component) + " of product '" +
+                              p->label_ + "'";
+                    } else if (p->state_ == ProductState::Refused) {
+                        why = "product '" + p->label_ + "' was refused: " + p->refusal_;
+                    } else {
+                        const ComponentDesc& c = p->comps_[b.component];
+                        const bool same = c.kind == sd.kind && (sd.kind == SlotKind::Bytes ? c.bytes == sd.bytes
+                                                                                           : c.texture == sd.texture);
+                        if (!same) why = "slot " + r->slotName(s) + " does not match component " +
+                                         std::to_string(b.component) + " of product '" + p->label_ + "'";
+                        else if (sd.produced && p->state_ != ProductState::Empty && p->state_ != ProductState::Failed)
+                            why = "product '" + p->label_ + "' already has a producer or is complete";
+                    }
+                } else {
+                    auto sf = std::static_pointer_cast<SurfaceImpl>(b.surface);
+                    if (!sf || b.plane >= sf->planes_.size()) {
+                        why = "slot " + r->slotName(s) + " is bound to no surface plane";
+                        continue;
+                    }
+                    if (!bound.insert({sf.get(), b.plane}).second) {
+                        why = "two slots are bound to plane " + std::to_string(b.plane) + " of surface '" + sf->label_ + "'";
+                        continue;
+                    }
+                    const PlaneDesc& pl = sf->planes_[b.plane];
+                    if (pl.kind != sd.kind || (sd.kind == SlotKind::Bytes ? pl.bytes != sd.bytes : !(pl.texture == sd.texture))) {
+                        why = "slot " + r->slotName(s) + " does not match plane " + std::to_string(b.plane) + " of surface '" +
+                              sf->label_ + "'";
+                        continue;
+                    }
+                    const bool held = sf->frame == &fr && (sf->state_ == SurfaceState::Held ||
+                                                           (sf->state_ == SurfaceState::Finished && sf->finishSerial <= delivered_));
+                    if (!held) {
+                        why = "surface '" + sf->label_ + "' is not held by this frame, free to write";
+                        continue;
+                    }
+                    int64_t h = -1;
+                    for (uint32_t p = 0; p < g.passes.size(); ++p)
+                        if (g.passes[p].kind == PassKind::HandOff)
+                            for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
+                                if (g.uses[i].slot == s) h = p;
+                    auto [it, fresh] = handOffOf.emplace(sf.get(), h);
+                    if (!fresh && it->second != h)
+                        why = "the planes of surface '" + sf->label_ + "' are named by different hand-offs";
+                }
+            }
+            for (auto& [sf, h] : handOffOf)
+                for (uint32_t p = 0; p < sf->planes_.size() && why.empty(); ++p)
+                    if (!bound.count({sf, p}))
+                        why = "plane " + std::to_string(p) + " of surface '" + sf->label_ + "' is not bound";
+            // Keys of frame-local slots are unique in a graph (validate reads no key: it is not in the shape).
+            std::set<uint32_t> keys;
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
+                if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
+                    why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
+            // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
+                const SlotDecl& sd = g.slots[s];
+                if (sd.own != Ownership::FrameLocal || !sd.carried) continue;
+                auto it = fr.kept.find(sd.key);
+                const uint64_t size = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+                if (it == fr.kept.end() || it->second.bytes != size)
+                    why = "carried slot " + r->slotName(s) + ": key " + std::to_string(sd.key) +
+                          (it == fr.kept.end() ? " is not kept by the frame's previous recording" : " was kept at another size");
+                else if (it->second.lastWriter &&
+                         it->second.lastWriter.rec->segs[size_t(it->second.lastWriter.seg)].verdict == Verdict::Bad)
+                    why = "carried slot " + r->slotName(s) + ": its last writer failed or was rejected";
+            }
+            if (!why.empty()) {
+                refuse(why);
+            } else {
+                // Frame-local memory: the binding that can still fail for memory.
+                std::vector<Block*> taken;
+                for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
+                    const SlotDecl& sd = g.slots[s];
+                    if (sd.own != Ownership::FrameLocal) continue;
+                    SlotBind& sb = r->slots[s];
+                    if (sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream) {
+                        auto it = fr.streams.find(sd.key);
+                        if (it != fr.streams.end() && it->second->bytes >= sd.bytes) sb.block = it->second;
+                        else sb.pending = true;
+                    } else if (sd.carried) {
+                        sb.block = fr.kept[sd.key].block;
+                    } else {
+                        const uint64_t bytes = sd.kind == SlotKind::Bytes
+                                                   ? sd.bytes
+                                                   : ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile
+                                                          ? 0
+                                                          : textureBytes(sd.texture));
+                        const MemKind kind = sd.kind == SlotKind::Texture  ? MemKind::Textures
+                                             : sd.memory == Memory::Readback ? MemKind::Readback
+                                                                             : MemKind::Scratch;
+                        std::string w;
+                        sb.block = fr.allocBlock(kind, bytes, w);
+                        if (!sb.block) {
+                            why = "slot " + r->slotName(s) + ": " + w + " (budget '" + fr.budget_->name() + "')";
+                            break;
+                        }
+                        taken.push_back(sb.block);
+                    }
+                    if (sb.block) {
+                        fr.hold(sb.block);
+                        sb.memId = sb.block->memId, sb.buffer = sb.block->buffer, sb.address = sb.block->address;
+                        sb.cpu = sb.block->cpu, sb.offset = sb.block->offset;
+                    }
+                }
+                if (!why.empty()) {
+                    for (SlotBind& sb : r->slots)
+                        if (sb.block) fr.unhold(sb.block), sb.block = nullptr;
+                    r->state_ = RecordingState::Refused;
+                    r->refusal_ = why;
+                    r->maybeDone(d);
+                } else {
+                    // Committed: products, surfaces, seeds, the frame's kept slots.
+                    auto conservative = Obligations{kStageCompute | kStageVertex | kStageFragment | kStageColorTarget |
+                                                        kStageDepthTarget | kStageCopy | kStageTile,
+                                                    kAccWrites, 0, false, false};
+                    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+                        const SlotDecl& sd = g.slots[s];
+                        SlotBind& sb = r->slots[s];
+                        if (sd.own == Ownership::SharedDerived) {
+                            const SlotBinding& b = bindings.slots[s];
+                            auto p = std::static_pointer_cast<ProductImpl>(b.product);
+                            sb.product = p, sb.component = b.component;
+                            sb.memId = p->memIds[b.component], sb.buffer = p->allocs[b.component].buffer;
+                            sb.address = p->allocs[b.component].address, sb.cpu = p->allocs[b.component].cpu;
+                            Seed& seed = r->seeds[s];
+                            seed.product = true;
+                            if (sd.produced) {
+                                // What an earlier, failed production wrote, and what readers read meanwhile.
+                                seed.obligations = p->writes[b.component];
+                                seed.obligations.readStages = p->readerStages[b.component];
+                                p->state_ = ProductState::Producing;
+                                p->producer = {r, dv.slots[s].lastWriteSegment};
+                                ++p->generation;
+                                // Readers recorded from now on name exactly these writes.
+                                for (size_t c = 0; c < p->comps_.size(); ++c)
+                                    if (c == b.component) {
+                                        p->writes[c].writeStages = dv.slots[s].final.writeStages;
+                                        p->writes[c].writeAccess = dv.slots[s].final.writeAccess;
+                                    }
+                                p->writesKnown = true;
+                            } else {
+                                seed.obligations = p->writesKnown ? p->writes[b.component] : conservative;
+                                seed.obligations.readStages = 0;
+                                if (p->state_ == ProductState::Producing) {
+                                    sb.producedBy = p->producer;
+                                    const Verdict v = p->producer.rec->segs[size_t(p->producer.seg)].verdict;
+                                    seed.writerSeen = v != Verdict::Pending;
+                                } else {
+                                    seed.writerSeen = true;
+                                }
+                                sb.productGeneration = p->generation;
+                            }
+                        } else if (sd.own == Ownership::EncoderSurface) {
+                            const SlotBinding& b = bindings.slots[s];
+                            auto sf = std::static_pointer_cast<SurfaceImpl>(b.surface);
+                            sb.surface = sf, sb.plane = b.plane;
+                            sb.memId = sf->memIds[b.plane], sb.buffer = sf->allocs[b.plane].buffer;
+                            sb.address = sf->allocs[b.plane].address, sb.cpu = sf->allocs[b.plane].cpu;
+                            sf->state_ = SurfaceState::Bound;
+                            sf->finisher = {r, -1};
+                            sf->finishSerial = 0;
+                            if (opts_.poison && sb.cpu) {
+                                const uint32_t pat = opts_.poisonPattern;
+                                for (uint64_t i = 0; i + 4 <= sf->allocs[b.plane].bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
+                            }
+                        } else if (sd.carried) {
+                            const Kept& k = fr.kept[sd.key];
+                            sb.carriedFrom = k.lastWriter;
+                            Seed& seed = r->seeds[s];
+                            seed.obligations = k.obligations;
+                            seed.writerSeen = !k.lastWriter ||
+                                              k.lastWriter.rec->segs[size_t(k.lastWriter.seg)].verdict != Verdict::Pending;
+                        } else if (opts_.poison && sb.cpu && !(sd.kind == SlotKind::Bytes && sd.memory == Memory::Stream)) {
+                            const uint32_t pat = opts_.poisonPattern;
+                            for (uint64_t i = 0; i + 4 <= sb.block->bytes; i += 4) std::memcpy(sb.cpu + i, &pat, 4);
+                        }
+                    }
+                    // The frame's kept slots are now this graph's.
+                    std::map<uint32_t, Kept> kept;
+                    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+                        const SlotDecl& sd = g.slots[s];
+                        if (sd.own != Ownership::FrameLocal || !sd.kept) continue;
+                        Kept k;
+                        k.block = r->slots[s].block;
+                        fr.hold(k.block);
+                        k.bytes = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+                        const Obligations& f = dv.slots[s].final;
+                        k.obligations = {f.writeStages, f.writeAccess, f.readStages, false, false};
+                        if (sd.carried) {
+                            const Obligations& prior = r->seeds[s].obligations;
+                            if (f.seedWrites) k.obligations.writeStages |= prior.writeStages,
+                                              k.obligations.writeAccess |= prior.writeAccess;
+                            if (f.seedReads) k.obligations.readStages |= prior.readStages;
+                        }
+                        k.lastWriter = dv.slots[s].lastWriteSegment >= 0 ? SegRef{r, dv.slots[s].lastWriteSegment}
+                                                                         : r->slots[s].carriedFrom;
+                        kept[sd.key] = k;
+                    }
+                    for (auto& [key, k] : fr.kept) fr.unhold(k.block);
+                    fr.kept = std::move(kept);
+                    ++fr.liveRecordings;
+                    r->counted = true;
+                    // An error is not refused here: a graph with no segment is done at once.
+                    if (g.segments.empty()) {
+                        r->state_ = RecordingState::Submitted;
+                        r->maybeDone(d);
+                    }
+                }
+            }
+        }
+        if (!r->live() && r->state_ != RecordingState::Done) live_.erase(r->id);
+    }
+    runAll(d);
+    return r;
+}
+
+SubmissionState& DeviceImpl::newSubmission(std::shared_ptr<SubmissionRec> rec) {
+    rec->serial = nextSerial_++;
+    auto s = std::make_unique<SubmissionState>();
+    s->rec = rec;
+    if (unplacedForNext_) {
+        s->errors += unplacedForNext_;
+        s->what = unplacedWhat_;
+        unplacedForNext_ = 0;
+    }
+    SubmissionState& out = *s;
+    subs_[rec->serial] = std::move(s);
+    return out;
+}
+
+void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial serial) {
+    if (queuedUploads_.empty()) return;
+    if (api_ == Api::Metal) {
+        Command c;
+        c.kind = Command::BeginEncoder;
+        c.encoder = Encoder::Compute;
+        rec.head.push_back(c);
+    }
+    auto& inFlight = uploadsInFlight_[serial];
+    for (Upload& u : queuedUploads_) {
+        Command c;
+        c.kind = Command::Upload;
+        c.pass = uint32_t(rec.uploads.size());
+        rec.head.push_back(c);
+        rec.uploads.push_back({u.range->alloc.id, 0, u.range->bytes_, u.range->label_});
+        s.uploads.push_back(u.range);
+        inFlight.push_back(u);
+    }
+    queuedUploads_.clear();
+    if (rec.queue == 0) lowerUploadBatch(rec.head, api_, opts_.sync, opts_.mutation);
+}
+
+Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
+    Deferred d;
+    Serial serial = 0;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        bool refused = false;
+        // Every segment first: in order, ready, and behind what it reads.
+        std::map<RecordingImpl*, uint32_t> nextOf;
+        std::set<std::pair<RecordingImpl*, int32_t>> earlier;
+        auto submitted = [&](const SegRef& w) {
+            return !w || w.rec->segs[size_t(w.seg)].serial != 0 || earlier.count({w.rec.get(), w.seg});
+        };
+        for (const SegmentRef& ref : refs) {
+            auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
+            if (!r) {
+                refused = true;
+                break;
+            }
+            auto [it, fresh] = nextOf.emplace(r.get(), r->submittedCount);
+            std::string why;
+            const PassGraph& g = *r->graph;
+            if (!r->live()) why = "the recording is no longer recording";
+            else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
+            else if (r->segs[ref.segment].listsEnded != g.segments[ref.segment].listCount)
+                why = "segment " + std::to_string(ref.segment) + " has lists not ended";
+            for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
+                const SlotFacts& f = r->derived->slots[s];
+                if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;
+                const SlotDecl& sd = g.slots[s];
+                const SlotBind& sb = r->slots[s];
+                if (sd.own == Ownership::SharedDerived && !sd.produced) {
+                    ProductImpl& p = *sb.product;
+                    if (p.generation != sb.productGeneration)
+                        why = "product '" + p.label_ + "' was produced again after this recording bound it";
+                    else if (sb.producedBy ? !submitted(sb.producedBy) : p.state_ != ProductState::Complete)
+                        why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
+                              "' before its producer is submitted";
+                }
+                if (sd.own == Ownership::FrameLocal && sd.carried && !submitted(sb.carriedFrom))
+                    why = "segment " + std::to_string(ref.segment) + " reads carried slot " + r->slotName(s) +
+                          " before its last writer is submitted";
+            }
+            if (!why.empty()) {
+                r->refuse("submit: " + why, d);
+                refused = true;
+                break;
+            }
+            ++it->second;
+            earlier.insert({r.get(), int32_t(ref.segment)});
+        }
+        if (!refused) {
+            auto rec = std::make_shared<SubmissionRec>();
+            SubmissionState& s = newSubmission(rec);
+            serial = rec->serial;
+            headUploads(*rec, s, serial);
+            if (api_ == Api::Vulkan && lastTransfer_ > waitedTransfer_) {
+                if (opts_.mutation != Mutation::TransferWait || opts_.sync == SyncMode::Oracle)
+                    rec->waits.push_back(lastTransfer_);
+                waitedTransfer_ = lastTransfer_;
+            }
+            for (const SegmentRef& ref : refs) {
+                auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
+                const PassGraph& g = *r->graph;
+                const uint32_t seg = ref.segment;
+                SegState& st = r->segs[seg];
+                st.serial = serial;
+                st.uploads = r->uploadingPins;
+                SegmentRec sr;
+                sr.recording = r->id, sr.frame = r->frame ? r->frame->seq_ : 0, sr.segment = seg, sr.graph = r->graph;
+                for (const SlotBind& sb : r->slots) sr.slotMemory.push_back(sb.memId);
+                for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
+                for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
+                    sr.lists.push_back(r->lists_[li]->commands);
+                lowerSegmentEnd(sr.end, *r->derived, seg, opts_.sync);
+                for (uint32_t sl = 0; sl < g.slots.size(); ++sl) {
+                    const SlotFacts& f = r->derived->slots[sl];
+                    if (!std::binary_search(f.segments.begin(), f.segments.end(), seg)) continue;
+                    const SlotDecl& sd = g.slots[sl];
+                    SlotBind& sb = r->slots[sl];
+                    if (sd.own == Ownership::SharedDerived && !sd.produced) {
+                        if (sb.producedBy) st.reads.push_back(sb.producedBy);
+                        uint32_t stages = 0;
+                        for (uint32_t p = 0; p < g.passes.size(); ++p)
+                            if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
+                                for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
+                                    if (g.uses[i].slot == sl) stages |= g.uses[i].stages;
+                        sb.product->readerStages[sb.component] |= stages;
+                    }
+                    if (sd.own == Ownership::FrameLocal && sd.carried && sb.carriedFrom) st.reads.push_back(sb.carriedFrom);
+                    if (sd.own == Ownership::EncoderSurface && sb.surface) {
+                        for (uint32_t p = 0; p < g.passes.size(); ++p)
+                            if (g.passes[p].kind == PassKind::HandOff &&
+                                r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
+                                for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
+                                    if (g.uses[i].slot == sl) {
+                                        sb.surface->state_ = SurfaceState::Finished;
+                                        sb.surface->finisher = {r, int32_t(seg)};
+                                        sb.surface->finishSerial = serial;
+                                    }
+                    }
+                }
+                if (r->pendingErrors) {
+                    s.errors += r->pendingErrors;
+                    if (s.what.empty()) s.what = r->pendingWhat;
+                    r->pendingErrors = 0;
+                }
+                rec->segments.push_back(std::move(sr));
+                s.segs.push_back({r, seg});
+                ++r->submittedCount;
+                r->lastSerial = serial;
+                if (r->submittedCount == r->segs.size()) r->state_ = RecordingState::Submitted;
+            }
+            tlSubmitting = &s;
+            backend_->submit(rec);
+            tlSubmitting = nullptr;
+        }
+    }
+    runAll(d);
+    if (serial && opts_.sync == SyncMode::Oracle) {
+        backend_->drain(serial);
+        pump();
+    }
+    return serial;
+}
+
+void DeviceImpl::settleBad(RecordingImpl& r, uint32_t from) {
+    // Slot by slot, from segment `from` of the recording on: its products fail, its kept slots go, its surfaces are not
+    // given; what an earlier segment settled stays as it was.
+    r.poisoned = true;
+    const PassGraph& g = *r.graph;
+    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+        const SlotDecl& sd = g.slots[s];
+        const SlotFacts& f = r.derived->slots[s];
+        SlotBind& sb = r.slots[s];
+        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.rec.get() == &r &&
+            f.lastWriteSegment >= int32_t(from)) {
+            sb.product->state_ = ProductState::Failed;
+        }
+        if (sd.own == Ownership::FrameLocal && sd.kept && r.frame) {
+            auto it = r.frame->kept.find(sd.key);
+            if (it != r.frame->kept.end() && it->second.lastWriter.rec.get() == &r && it->second.lastWriter.seg >= int32_t(from)) {
+                r.frame->unhold(it->second.block);
+                r.frame->kept.erase(it);
+            }
+        }
+    }
+    // A kept slot this recording carried and passed on unwritten names an earlier writer; nothing of it lies here.
+}
+
+void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
+    const PassGraph& g = *r.graph;
+    for (uint32_t s = 0; s < g.slots.size(); ++s) {
+        const SlotDecl& sd = g.slots[s];
+        SlotBind& sb = r.slots[s];
+        if (sd.own == Ownership::SharedDerived && sd.produced && sb.product && sb.product->producer.rec.get() == &r &&
+            r.derived->slots[s].lastWriteSegment == int32_t(seg) && sb.product->state_ == ProductState::Producing) {
+            sb.product->state_ = ProductState::Complete;
+            sb.product->producer = {};
+        }
+    }
+}
+
+void DeviceImpl::pump() {
+    std::unique_lock<std::mutex> l(m_);
+    if (delivering_) return;
+    delivering_ = true;
+    for (;;) {
+        auto it = subs_.find(delivered_ + 1);
+        if (it == subs_.end() || !it->second->finished) break;
+        SubmissionState& s = *it->second;
+        const Serial serial = it->first;
+        Outcome worst = s.failed || s.errors ? Outcome::Failed : Outcome::Completed;
+        // Uploads first: they precede every segment of their submission.
+        for (auto& r : s.uploads)
+            if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
+        if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
+            Deferred d;
+            for (Upload& up : u->second) {
+                resident_->credit(up.charged, d);
+                freeAlloc(up.staging);
+            }
+            uploadsInFlight_.erase(u);
+            l.unlock();
+            runAll(d);
+            l.lock();
+        }
+        for (size_t i = 0; i < s.segs.size(); ++i) {
+            auto rec = s.segs[i].rec;
+            const uint32_t seg = s.segs[i].seg;
+            SegState& st = rec->segs[seg];
+            // A submission with an error counted against it did not complete cleanly: every segment of it failed.
+            Outcome o = Outcome::Completed;
+            if (s.failed || s.errors) o = Outcome::Failed;
+            else if (rec->poisoned) o = Outcome::Invalidated;
+            else {
+                for (const SegRef& w : st.reads)
+                    if (w && w.rec->segs[size_t(w.seg)].verdict != Verdict::Good) o = Outcome::Invalidated;
+                for (auto& r : st.uploads)
+                    if (r->state_ == RangeState::Failed) o = Outcome::Invalidated;
+            }
+            st.outcome = o;
+            if (o != Outcome::Completed && worst == Outcome::Completed) worst = o;
+            SegmentEventImpl ev;
+            ev.seg = seg;
+            ev.c.serial = serial, ev.c.outcome = o, ev.c.errors = s.errors, ev.c.what = s.what;
+            auto hook = rec->segmentHook;
+            st.inHook = true;
+            if (hook) {
+                l.unlock();
+                hook(ev);
+                l.lock();
+            }
+            st.inHook = false;
+            Deferred d;
+            if (o != Outcome::Completed || ev.rejected) {
+                st.verdict = Verdict::Bad;
+                if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
+                settleBad(*rec, seg);
+                if (rec->live()) rec->stop(RecordingState::Refused,
+                                           ev.rejected ? "segment " + std::to_string(seg) + " rejected: " + ev.reason
+                                                       : "segment " + std::to_string(seg) + " " + outcomeName(o),
+                                           d);
+            } else {
+                st.verdict = Verdict::Good;
+                settleGood(*rec, seg);
+                if (facts_.timestamps) {
+                    const PassGraph& g = *rec->graph;
+                    for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
+                        for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
+                            if (g.passes[p].kind == PassKind::Timestamp) rec->timestamps[p] = backend_->timestamp(serial, p);
+                }
+            }
+            ++rec->settledCount;
+            rec->maybeDone(d);
+            if (!d.empty()) {
+                l.unlock();
+                runAll(d);
+                l.lock();
+            }
+        }
+        Completion c;
+        c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
+        auto waiters = std::move(s.waiters);
+        completions_[serial] = c;
+        subs_.erase(it);
+        delivered_ = serial;
+        cv_.notify_all();
+        l.unlock();
+        for (auto& fn : waiters) fn(c);
+        l.lock();
+    }
+    delivering_ = false;
+}
+
+void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
+    std::unique_lock<std::mutex> l(m_);
+    if (serial <= delivered_) {
+        const Completion c = completions_[serial];
+        l.unlock();
+        fn(c);
+        return;
+    }
+    auto it = subs_.find(serial);
+    if (it == subs_.end()) {
+        Completion c;
+        c.serial = serial, c.outcome = Outcome::Failed, c.what = "no such submission";
+        l.unlock();
+        fn(c);
+        return;
+    }
+    it->second->waiters.push_back(std::move(fn));
+}
+
+Serial DeviceImpl::mark() {
+    Serial serial;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        auto rec = std::make_shared<SubmissionRec>();
+        rec->mark = true;
+        SubmissionState& s = newSubmission(rec);
+        s.finished = true;
+        serial = rec->serial;
+    }
+    pump();
+    return serial;
+}
+
+Completion DeviceImpl::wait(Serial serial) {
+    std::unique_lock<std::mutex> l(m_);
+    if (serial >= nextSerial_) throw SubmissionFailed(serial, Outcome::Failed, "no such submission");
+    cv_.wait(l, [&] { return delivered_ >= serial; });
+    const Completion c = completions_[serial];
+    if (c.outcome != Outcome::Completed)
+        throw SubmissionFailed(serial, c.outcome, "submission " + std::to_string(serial) + " " + outcomeName(c.outcome) +
+                                                      (c.what.empty() ? "" : ": " + c.what));
+    return c;
+}
+
+std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
+    std::lock_guard<std::mutex> l(m_);
+    BudgetImpl* b = ours(budget);
+    auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), false);
+    const uint64_t size = alignUp(bytes);
+    if (!b->fits(size)) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
+                      std::to_string(size) + " asked)";
+    } else if (!alloc(MemKind::Resident, bytes, r->alloc)) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by the device";
+    } else {
+        b->charge(size);
+        r->charged = size;
+    }
+    return r;
+}
+
+std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
+    auto r = std::static_pointer_cast<RangeImpl>(allocate(budget, textureBytes(t), std::move(label)));
+    std::lock_guard<std::mutex> l(m_);
+    r->texture_ = true;
+    if (r->state_ != RangeState::Refused) r->index_ = tableNext_++;
+    return r;
+}
+
+std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range) {
+    std::lock_guard<std::mutex> l(m_);
+    auto r = std::static_pointer_cast<RangeImpl>(range);
+    auto s = std::make_unique<StagedImpl>(this, r);
+    if (!r || r->state_ != RangeState::Allocated) return s;
+    const uint64_t size = alignUp(r->bytes_);
+    if (!resident_->fits(size)) return s;  // refused: no bytes, and the range stays Allocated
+    if (!alloc(MemKind::Staging, r->bytes_, s->alloc)) return s;
+    resident_->charge(size);
+    s->charged = size;
+    return s;
+}
+
+Serial DeviceImpl::flushUploads() {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        if (!queuedUploads_.empty()) {
+            auto rec = std::make_shared<SubmissionRec>();
+            SubmissionState& s = newSubmission(rec);
+            headUploads(*rec, s, rec->serial);
+            backend_->submit(rec);
+            return rec->serial;
+        }
+    }
+    return mark();
+}
+
+std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
+    std::lock_guard<std::mutex> l(m_);
+    BudgetImpl* b = ours(budget);
+    auto p = std::make_shared<ProductImpl>(this, b, std::move(comps), std::move(label));
+    uint64_t total = 0;
+    for (const ComponentDesc& c : p->comps_) total += alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
+    p->writes.resize(p->comps_.size());
+    p->readerStages.resize(p->comps_.size());
+    p->memIds.resize(p->comps_.size());
+    if (!b->fits(total)) {
+        p->state_ = ProductState::Refused;
+        p->refusal_ = "refused by budget '" + b->name() + "'";
+        return p;
+    }
+    for (size_t i = 0; i < p->comps_.size(); ++i) {
+        const ComponentDesc& c = p->comps_[i];
+        Allocation a;
+        if (!alloc(MemKind::Product, c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture), a)) {
+            for (const Allocation& x : p->allocs) freeAlloc(x);
+            p->allocs.clear();
+            p->state_ = ProductState::Refused;
+            p->refusal_ = "refused by the device";
+            return p;
+        }
+        p->allocs.push_back(a);
+        p->memIds[i] = nextMemId();
+    }
+    b->charge(total);
+    p->charged = total;
+    return p;
+}
+
+std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
+    std::lock_guard<std::mutex> l(m_);
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
+    uint64_t total = 0;
+    for (const PlaneDesc& p : sf->planes_) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    if (!surface_->fits(total)) return nullptr;
+    for (const PlaneDesc& p : sf->planes_) {
+        Allocation a;
+        if (!alloc(MemKind::Surface, p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture), a)) {
+            for (const Allocation& x : sf->allocs) freeAlloc(x);
+            return nullptr;
+        }
+        sf->allocs.push_back(a);
+        sf->memIds.push_back(nextMemId());
+    }
+    surface_->charge(total);
+    sf->charged = total;
+    return sf;
+}
+
+std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc& desc) {
+    std::string error;
+    std::shared_ptr<Pipeline> p;
+    if (!desc.module) {
+        error = "compute pipeline '" + desc.label + "': no module";
+    } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
+        // The hang rule, kept by the device: under a mutation on an Apple GPU, a module without the mark is refused.
+        error = "compute pipeline '" + desc.label + "': module '" + desc.module->id +
+                "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
+    } else {
+        p = backend_->computePipeline(desc, error);
+    }
+    if (!p) raise(error);
+    return p;
+}
+
+std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& desc) {
+    std::string error;
+    std::shared_ptr<Pipeline> p;
+    if (!desc.module) {
+        error = "render pipeline '" + desc.label + "': no module";
+    } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
+        error = "render pipeline '" + desc.label + "': module '" + desc.module->id +
+                "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
+    } else {
+        p = backend_->renderPipeline(desc, error);
+    }
+    if (!p) raise(error);
+    return p;
+}
+
+std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
+    std::lock_guard<std::mutex> l(m_);
+    auto& r = static_cast<RecordingImpl&>(rec);
+    if (slot >= r.slots.size() || !r.slots[slot].cpu) return {};
+    const SlotDecl& sd = r.graph->slots[slot];
+    const SlotBind& sb = r.slots[slot];
+    uint64_t bytes = sd.kind == SlotKind::Bytes ? sd.bytes : textureBytes(sd.texture);
+    if (sb.surface) bytes = sb.surface->allocs[sb.plane].bytes;
+    return {sb.cpu, bytes};
+}
+
+void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        auto it = subs_.find(serial);
+        if (it == subs_.end() || it->second->finished) return;
+        it->second->finished = true;
+        if (failed) {
+            it->second->failed = true;
+            countAgainst(*it->second, what);
+        }
+    }
+    pump();
+}
+
+void DeviceImpl::backendLost(const std::string& what) {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        ++errors_;
+        for (auto& [serial, s] : subs_) {
+            if (s->rec->mark) continue;
+            s->finished = true;
+            s->failed = true;
+            countAgainst(*s, what, false);
+        }
+    }
+    pump();
+}
+
+void DeviceImpl::raise(const std::string& what) {
+    if (tlSubmitting) {  // inside submit, on this thread, which holds the lock
+        countAgainst(*tlSubmitting, what);
+        return;
+    }
+    std::lock_guard<std::mutex> l(m_);
+    if (tlRecording) {
+        auto it = live_.find(tlRecording);
+        if (auto r = it == live_.end() ? nullptr : it->second.lock()) {
+            r->countError(what);
+            return;
+        }
+    }
+    // With nothing in scope: every outstanding submission, and the next one if none is.
+    ++errors_;
+    bool any = false;
+    for (auto& [serial, s] : subs_)
+        if (!s->rec->mark) countAgainst(*s, what, false), any = true;
+    if (!any) {
+        if (unplacedForNext_++ == 0) unplacedWhat_ = what;
+    }
+}
+
+}  // namespace
+
+std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const DeviceOptions& options, std::string* error,
+                                   std::optional<DeviceClass> forced) {
+    DeviceFacts facts = backend->facts();
+    const std::optional<DeviceClass> c = forced ? forced : classOf(facts);
+    if (!c) {
+        if (error) *error = "the device meets no class (" + facts.fingerprint() + ")";
+        return nullptr;
+    }
+    return std::make_unique<DeviceImpl>(std::move(backend), options, std::move(facts), *c);
+}
+
+Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
+
+}  // namespace palladion::gpu::detail
