@@ -8,7 +8,8 @@ set, holds each start while the host's one-minute load is above it.
     <venv>/bin/python -I drive.py REPO OUT.jsonl MODE WIDTH [LIMIT] [PICK.json]
 
 MODE: census or full (instrument.py), track (track.py), lists or listsfull (lists.py, skipping or every frame),
-waits (waits.py). Budgets: 300 s of processor and 900 s by the clock a unit for census, lists and waits; 1,800 s
+waits (waits.py), leaves (leaves.py), removes (removes.py). Budgets: 300 s of processor and 900 s by the clock a unit for census,
+lists, waits and leaves; 1,800 s
 and 3,600 s otherwise. PICK.json, if given, is a list of [video, file, [scene, ...]]: only those, one unit per
 entry. Writes the instrument's lines with video and unit added, one `unit` line per unit, and a progress log on
 stdout."""
@@ -94,8 +95,10 @@ def run(u):
                   else [str(HERE / "lists.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "lists"
                   else [str(HERE / "lists.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "listsfull"
                   else [str(HERE / "waits.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "waits"
+                  else [str(HERE / "leaves.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "leaves"
+                  else [str(HERE / "removes.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "removes"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
-        budget = ({"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits")
+        budget = ({"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})
         t0 = time.monotonic()
         late, code = O.attend(cmd, env, box, box / "last.log", budget)
