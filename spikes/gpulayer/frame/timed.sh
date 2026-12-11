@@ -81,6 +81,7 @@ for s in ${scales//,/ }; do
   fi
 done
 if has P; then
-  "$bin" --pipeline-times >> "$log" || echo '{"label": "pipeline-times", "failed": 1}' >> "$log"
+  # NVIDIA's own shader disk cache would serve "first" from an earlier run: off for this row (Linux).
+  __GL_SHADER_DISK_CACHE=0 "$bin" --pipeline-times >> "$log" || echo '{"label": "pipeline-times", "failed": 1}' >> "$log"
 fi
 echo "timed.sh: $(grep -c . "$log") lines in $log"
