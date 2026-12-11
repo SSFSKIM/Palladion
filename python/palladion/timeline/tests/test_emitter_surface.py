@@ -190,6 +190,8 @@ def test_a_property_declared_live_for_an_item_is_not_written_by_it_nor_held_for_
     assert live == 0 and held == []  # the updater's value shows; nothing frozen for that item
     other, _ = opacity_clips(lambda c, a, fade: c.live(a.node, "fill_opacity", fade))
     assert other == 1  # a declaration for a property the item does not write changes nothing
+    carrier, held = opacity_clips(lambda c, a, fade: c.live(a.node, None, fade))
+    assert carrier == 1 and held == [True]  # the carrier's declaration: neither `released` nor the freeze reads it
 
 
 def test_live_after_the_leaves_clips_began_is_an_internal_error() -> None:
@@ -251,3 +253,25 @@ def test_live_declared_on_an_item_that_holds_the_writer_neither_writes_nor_freez
     for scope in ("leaf", "play"):  # on the leaf, or on the Parallel that holds it: live, no suspension
         clips, spans, _ = trim_end(scope)
         assert (clips, spans) == ([], []), scope
+
+
+def test_suspension_spans_come_in_timeline_order_with_a_remapped_succession_member() -> None:
+    from palladion.rate import smooth
+
+    def ordered(timeline):
+        a, b = square(), square(at=(2.0, 0.0))
+        s = TL.Scene(fps=30)
+        s.add(a, b)
+        probe = _Asks(b, "_check", lambda c: [i for i, _ in c.suspension_spans(a.node, "opacity")])
+        items = timeline(a)
+        s.timeline = TL.Sequential(*items[0], probe)
+        s.to_wire()
+        return items[1], probe.got
+
+    # a Succession under a rate function other than linear: its member is remapped, listed last
+    (m1, b1), got = ordered(lambda a: (lambda m1, b1: ([TL.Succession(m1, rate_func=smooth), b1], (m1, b1)))(
+        Fade(a), Fade(a)))
+    assert got == [(m1,), (b1,)]
+    (a1, m1, b1), got = ordered(lambda a: (lambda a1, m1, b1: (
+        [TL.Parallel(a1, TL.Succession(m1, rate_func=smooth)), b1], (a1, m1, b1)))(Fade(a), Fade(a), Fade(a)))
+    assert got == [(a1, m1), (b1,)]

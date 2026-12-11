@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cmp_to_key
 
 from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
@@ -921,7 +922,8 @@ class Compiler(PresenceMixin):
 
     def suspension_spans(self, node: Node, prop: str | None = None) -> list[tuple[tuple[Item, ...], T.Interval]]:
         """Where Manim's suspension holds `node`'s updaters still (AD7), clustered: each
-        span with the suspending items it stands for, in the order of `suspending`. What
+        span with the suspending items it stands for, in timeline order (each cluster by
+        its first item; leaves of two clusters are ordered by the tree, `_before`). What
         the emitter splits a step clip of `node.prop` around (`stepped`), and, with `prop`
         None, the step of an updater `node` carries that writes something else (another
         object, or a value kept in Python).
@@ -946,7 +948,10 @@ class Compiler(PresenceMixin):
         ids = self._suspender_ids(node)
         holds = [(a, iv) for a, iv in self.suspending if id(a) in ids and self._suspends(a, iv, node)
                  and not self._is_live(node, prop, a)]
-        return list(self._clustered(("suspension", id(node), prop), holds))
+        spans = list(self._clustered(("suspension", id(node), prop), holds))
+        # `_clustered` gives the clusters as they close and `suspending` lists a remapped
+        # Succession's members last: neither is the timeline's order, which a split needs.
+        return sorted(spans, key=cmp_to_key(lambda x, y: -1 if self._before(x[0][0], y[0][0]) else 1))
 
     def _suspends(self, item: Item, iv, node: Node) -> bool:
         """Whether `item`, a suspending leaf over `iv` that holds `node` (`suspended`), takes
