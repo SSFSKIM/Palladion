@@ -821,11 +821,7 @@ struct Executor::Impl {
     const bool any_mask = (T & cxrow) != 0 || true;  // a simple pixel can need a mask too (not a chain)
     bool have_acc = false;
     auto make_acc = [&] {
-      int32_t d[65] = {};
-      d[0] = int32_t(ee.K);
-      for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)]] += s.cv[v].sign;
-      int32_t a = 0;
-      for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
+      init_acc(acc, ee, Yp0, s);
       // the events of the columns already passed
       for (uint32_t k = 0; k < start[done_col]; ++k)
         { const RE* q = static_cast<const RE*>(ev[k]); lk->add_range(acc, q->ka, q->kb, int32_t(s.edges[q->e].dir)); }
@@ -949,6 +945,16 @@ struct Executor::Impl {
     }
   }
 
+  // The 64 lanes' windings before the row's edges: K, and each corner vertex's sign on the lanes from its first sample
+  // row on (the vertex's lane_ge; 64: none). The same integers as the prefix sum of per-lane deltas, without it.
+  void init_acc(int32_t* acc, const EE& ee, int64_t Yp0, const Scratch& s) const {
+    std::fill(acc, acc + 64, int32_t(ee.K));
+    for (uint32_t v = ee.v0; v < ee.v1; ++v) {
+      const int k = lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)];
+      if (k < 64) lk->add_range(acc, k, 63, s.cv[v].sign);
+    }
+  }
+
   // A short row: per pixel, every edge of the row once (wholly left: its integer area and its lanes; meeting the
   // pixel: tested; right of it: nothing).
   void row_direct(const EE& ee, const DrawRule& w, uint16_t T, uint16_t cxrow, int64_t L, int64_t Yp0, int64_t Yp1,
@@ -956,6 +962,10 @@ struct Executor::Impl {
                   int64_t Abase) const {
     alignas(64) int32_t acc[64];
     bool have_acc = false;
+    // per column, the row edges meeting it (bit i: rb[i]), so a pixel gathers them in row order without a scan
+    uint16_t cm[16] = {};
+    for (int i = 0; i < int(rend - rb); ++i)
+      for (int c = std::max<int>(rb[i].clo, 0), ce = std::min<int>(rb[i].chi, 15); c <= ce; ++c) cm[c] |= uint16_t(1u << i);
     uint16_t t = T;
     while (t) {
       const int c = std::countr_zero(t);
@@ -963,8 +973,7 @@ struct Executor::Impl {
       const int64_t Xp0 = L + int64_t(c) * kGrid, Xp1 = Xp0 + kGrid;
       const RE* touching[12];
       int nt = 0;
-      for (const RE* p = rb; p < rend; ++p)
-        if (c >= p->clo && c <= p->chi) touching[nt++] = p;
+      for (uint32_t m = cm[c]; m; m &= m - 1) touching[nt++] = rb + std::countr_zero(m);
       const bool cx = (cxrow >> c) & 1;
       bool an = false;
       if (!cx && nt <= kMaxShortcut) {
@@ -998,11 +1007,7 @@ struct Executor::Impl {
         continue;
       }
       if (!have_acc) {
-        int32_t d[65] = {};
-        d[0] = int32_t(ee.K);
-        for (uint32_t v = ee.v0; v < ee.v1; ++v) d[lane_ge[std::clamp<int64_t>(s.cv[v].y - Yp0, 0, kGrid + 1)]] += s.cv[v].sign;
-        int32_t a = 0;
-        for (int k = 0; k < 64; ++k) acc[k] = (a += d[k]);
+        init_acc(acc, ee, Yp0, s);
         have_acc = true;
       }
       LaneEdge le[12];
