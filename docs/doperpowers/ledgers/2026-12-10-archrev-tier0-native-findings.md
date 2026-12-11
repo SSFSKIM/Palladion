@@ -27,8 +27,9 @@ What the numbers say, in order of weight:
   trade, and the deciding measurement is a whole frame of the renderer, not this spike's (section 6).
 - **Reuse is the larger lever than the mechanism, and its grain decides it.** Unchanged and paint-only frames cost
   0.01-0.6 ms of CPU with no rebuild [timed]. On geometry frames where about 10% of draws move, keeping strip rows
-  saves only 6-23% over rebuilding them [timed], because a moving shape crosses every 4-px row; 72-85% of the row-pass words on W-math and
-  W-illus-flat sit in wide tiles that did not change [counted] (11% on S-60k). An exact wide-tile cache is designed (section 6), not built.
+  saves only 6-23% over rebuilding them [timed], because a moving shape crosses every 4-px row; 72-85% of the
+  row-pass words on W-math and W-illus-flat sit in wide tiles that did not change [counted] (11% on S-60k). An exact
+  wide-tile cache is designed (section 6), not built.
 - **Once coverage is reused, the resolve is the frame.** A paint-only frame of W-illus-flat costs 0.2 ms of CPU and
   2.3-3.7 ms of resolve on the L4, 4.5 ms on the mini. S1's prototype resolves the same frame on the L4 in 0.94 ms and
   H1's compute pass on the mini in 3.7 ms: the resolve is now worth the engineering the builder got.
