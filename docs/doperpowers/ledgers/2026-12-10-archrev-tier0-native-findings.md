@@ -74,9 +74,10 @@ What the numbers say, in order of weight:
 - **On the L4 the GPU path now wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's
   throughput on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x
   at 4K. Under the CPU path the GPU sits 80-89% idle on heavy frames, so running both executors at once could approach
-  the sum of their rates. The first mixed rows (section 18; untimed) beat G2 alone by 2-33%: 266 fps on W-illus-flat
-  1080p, 1.8x spike B's CPU path, every frame byte-checked. They reach 70-79% of the summed rates, because a CPU frame
-  still costs the GPU its upload and composite.
+  the sum of their rates. The first mixed rows (section 18; untimed; every frame byte-checked) reach 262 fps on
+  W-illus-flat 1080p, 1.7x spike B's CPU path. That is only 7% above G2 alone run at full rate (244 fps), and at 4K
+  the mixed rows fall below G2 alone (112 against 124). A CPU frame still costs the GPU its upload and composite, and
+  the device thread's host work is a bottleneck on S-60k. A retake with calibrated ceilings is under way.
 - **Reuse is the larger lever on the owner's kind of change.**
   - A frame where nothing changed never reaches G2: the frame key repeats the picture upstream.
   - A paint-only frame costs about 0.5 ms of GPU and no CPU.
@@ -123,7 +124,7 @@ Production defects found, all of performance:
 **Provisional, and why:**
 - G2's figures after the 32-bit product rework, every reuse and composite-only figure, and all of round two's Metal
   figures are untimed, taken on shared hosts.
-- The mixed row's first rows are untimed, from a harness that runs G2 alone 20% below its timed rate.
+- The mixed row's first rows are untimed, and their G2 side ran with too few frames in flight; a retake is under way.
 - The CPU executor's palladion-cpu rows ran under foreign load. Its timed mini retake after the overhead fix waits for
   a slot.
 - The float boundary is ruled into the function, and its tests pass on the model, the L4 and the CPU executor. The
@@ -1217,19 +1218,24 @@ second:
 | S-60k 4K | 1 x 28 | 50.3 | 29.6 | 56.3 (43 / 21) | +12% |
 | S-60k 4K | 4 x 7 | 50.2 | 31.1 | 56.8 (35 / 29) | +13% |
 
-Both executors on one render beat G2 alone by 2-33%. On W-illus-flat 1080p that is 266 fps, 1.8x spike B's CPU path
-(150) on the same machine. It reaches 70-79% of the sum of the two rates, for three reasons:
-- a CPU frame still costs the GPU its upload and composite;
-- the device thread competes with the workers for cores;
-- the rate passes are short (0.5-2.5 s).
+**These rows compare against a handicapped G2.** With two slots in flight the harness left the GPU idle 18-31% of the
+time; per-submission GPU spans could not show it, because overlapping submissions sum to the wall time either way. The
+same G2 instance at three slots runs W-illus-flat at 243.9 / 124.1 fps, which is 4.10 / 8.06 ms a frame and matches
+G2's timed 4.14 ms. Against that rate the mixed rows above are:
+- +7% at 1080p (262 against 244);
+- -10% at 4K (112 against 124).
 
-This harness's G2 alone runs at 5.0 ms a frame against G2's timed 4.14 ms of GPU, so part of the gap is the harness.
-Being measured next:
-- the GPU time of a composited CPU frame, which sets the ceiling;
-- a core reserved for the device thread;
-- longer passes.
+The rows are being retaken with G2 at three slots in mixed mode too. An estimated ceiling, rate_cpu + (1 - rate_cpu x
+t_cpu_frame) / t_g2, is provisional (the per-frame composite-plus-upload time comes from spans that may overlap):
+- W-illus-flat 1080p, 4 x 7 workers: 321 fps;
+- W-illus-flat 4K: 141 fps.
 
-An entry that lets the executor emit straight into mapped staging would remove the upload's copy.
+The driver now measures each kind of submission alone, before the passes, and writes the ceiling beside each row.
+
+Host costs on the device thread limit mixed mode on S-60k. Uploading a CPU frame's records takes 3.3-3.6 / 7.1-7.5 ms
+of its time, and packing G2's frame (`set_frame`) 3.1-5.9 ms. On W-illus-flat these are 1.2-2.9 ms and 0.35 ms. An
+entry that lets the executor emit straight into mapped staging, at offsets relative to a base G2 gives, would remove
+the copy and the relocation.
 
 On the mini this is the likely answer for Metal: the CPU path's cores plus a GPU composite, once the composite is
 near `cs8b`'s cost (section 15.4).
