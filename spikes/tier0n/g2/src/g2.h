@@ -35,6 +35,7 @@ struct GpuOptions {
   uint32_t compose = 0;  // the composite-only entry's form: 0 plain, 1 lanes, 2 threadgroup, 3 split (simple pixels,
                          // then complex ones compacted onto lanes); the same bytes
   bool denorm_rules = true;  // the two denormal rules (denorm.h): part of the function; off only in a test
+  bool tile_list = false;    // probe: P6 over the tiles with entries (indirect), a light kernel for the empty ones
 };
 
 struct GpuCounts {

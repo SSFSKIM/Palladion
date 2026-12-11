@@ -666,7 +666,12 @@ void g2_fine(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
   PROF(const uint pc0 = pclk(); uint pAcc[8] = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};)
   if (overflowed()) return;  // the frame runs again
   const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
-  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  const bool listed = (cU(C_FLAGS) & F_TLIST) != 0u && TX * cU(C_TY) <= regCap(R_TLIST);
+  const uint t = listed ? gWork[at(R_TLIST, 1u, gid.x, 0u)] : gid.x, tx = t % TX, ty = t / TX;
+  if (t >= TX * cU(C_TY)) {
+    if (lid == 0u) error(E_BOUNDS);
+    return;
+  }
   const uint base = gWork[at(R_TOFF, 1u, t, 0u)];
   const uint n = gWork[at(R_TOFF, 1u, t + 1u, 0u)] - base;
   const uint px = tx * 16u + (lid & 15u), py = ty * 16u + (lid >> 4);
@@ -1610,5 +1615,44 @@ void g2_compose_c32(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
     }
     const uint px = tx * 16u + (pl & 15u), py = ty * 16u + (pl >> 4);
     if (drawn && px < W && py < H) write_pixel(py * W + px, k.fr.mean(), k.tr);
+  }
+}
+
+// ---------------------------------------------------------------- P6e (probe, F_TLIST): the tiles without entries
+// g2_fine's n == 0 branch alone, with no threadgroup memory: every tile is launched, those with entries leave at once
+// (P6 runs them from P4's list). The same writes: the background, the tile's key (reuse), its kept-coverage index,
+// and tile 0 the bank's header.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void g2_fine_e(uint3 gid : SV_GroupID, uint lid : SV_GroupIndex) {
+  if (overflowed()) return;
+  const uint TX = cU(C_TX), W = cU(C_W), H = cU(C_H);
+  const uint t = gid.x, tx = t % TX, ty = t / TX;
+  const uint n = gWork[at(R_TOFF, 1u, t + 1u, 0u)] - gWork[at(R_TOFF, 1u, t, 0u)];
+  if (lid == 0u && t == 0u && (cU(C_FLAGS) & F_KEEP) != 0u) {  // the header (P6 writes the same when tile 0 has entries)
+    const uint h0 = kc_bank0(kbank());
+    [ForceUnroll] for (uint k = 0u; k < 4u; ++k) gWork[kcw(h0 + k)] = cU(C_GKEY + k);
+    gWork[kcw(h0 + 4u)] = cU(C_NDL);
+    gWork[kcw(h0 + 5u)] = G2_KC_MAGIC;
+  }
+  if (n != 0u) return;
+  if (lid == 0u) {
+    if ((cU(C_FLAGS) & F_KEEP) != 0u) gWork[kci_at(kbank(), t, 0u)] = 0u;
+    if ((cU(C_FLAGS) & F_KEYS) != 0u) {
+      uint kb = at(R_KEYS, 4u, t, 0u);
+      gWork[kb] = cU(C_HDR);
+      gWork[kb + 1u] = cU(C_HDR + 1u);
+      gWork[kb + 2u] = cU(C_HDR + 2u);
+      gWork[kb + 3u] = cU(C_HDR + 3u) | 1u;
+    }
+  }
+  const uint px = tx * 16u + (lid & 15u), py = ty * 16u + (lid >> 4);
+  if (px < W && py < H) {
+    const uint p = py * W + px;
+    gOut[p] = cU(C_BGPIX);
+    if ((cU(C_FLAGS) & F_BS) != 0u) {
+      gBs[2u * p] = 0u;
+      gBs[2u * p + 1u] = 0u;
+    }
   }
 }

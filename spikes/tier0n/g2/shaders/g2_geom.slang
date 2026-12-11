@@ -588,28 +588,41 @@ void g2_rows(uint3 tid : SV_DispatchThreadID) {
 void g2_scan(uint lid : SV_GroupIndex) {
   if (overflowed()) return;  // uniform: nothing in this pass writes the flag before its barriers
   const uint n = cU(C_TX) * cU(C_TY);
-  uint carry = 0u;
+  const bool list = (cU(C_FLAGS) & F_TLIST) != 0u && n <= regCap(R_TLIST);
+  uint carry = 0u, carry2 = 0u;
   for (uint c0 = 0u; c0 < n; c0 += 4096u) {  // 4096 tiles a step, each thread 4 consecutive ones
     const uint i0 = c0 + 4u * lid;
     uint v[4];
-    uint s = 0u;
+    uint s = 0u, s2 = 0u;
     for (uint k = 0u; k < 4u; ++k) {
       v[k] = i0 + k < n ? gWork[at(R_TCNT, 1u, i0 + k, 0u)] : 0u;
       s += v[k];
+      s2 += v[k] != 0u ? 1u : 0u;
     }
     uint3 total;
-    uint o = carry + group_exclusive3(uint3(s, 0u, 0u), lid, total).x;
+    const uint3 ex = group_exclusive3(uint3(s, s2, 0u), lid, total);
+    uint o = carry + ex.x, o2 = carry2 + ex.y;
     for (uint k = 0u; k < 4u; ++k) {
       if (i0 + k < n) {
         gWork[at(R_TOFF, 1u, i0 + k, 0u)] = o;
         gWork[at(R_TCNT, 1u, i0 + k, 0u)] = 0u;
+        if (list && v[k] != 0u) {
+          gWork[at(R_TLIST, 1u, o2, 0u)] = i0 + k;
+          o2 += 1u;
+        }
       }
       o += v[k];
     }
     carry += total.x;
+    carry2 += total.y;
     GroupMemoryBarrierWithGroupSync();
   }
   if (lid == 0u) {
+    if ((cU(C_FLAGS) & F_TLIST) != 0u) {  // P6's grid: a group per listed tile (every tile when the list is short)
+      gCtr[K_ARGS + 4u * A_P6] = list ? carry2 : n;
+      gCtr[K_ARGS + 4u * A_P6 + 1u] = 1u;
+      gCtr[K_ARGS + 4u * A_P6 + 2u] = 1u;
+    }
     gWork[at(R_TOFF, 1u, n, 0u)] = carry;
     gCtr[K_NENT] = carry;
     if (carry > regCap(R_ENT)) overflow(R_ENT, carry);

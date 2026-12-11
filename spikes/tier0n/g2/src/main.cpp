@@ -101,6 +101,7 @@ struct Args {
   uint32_t keep_mb = 128;
   int ref = 0;                // compose: the frame whose kept coverage the others are composited from
   bool ref_set = false;       // mixed: --ref given
+  bool tile_list = false;     // check, time: --tile-list (the empty-tile probe: P6 over P4's list, P6e for the rest)
   bool denorm_rules = true;   // check: --no-denorm-rules turns the two denormal rules off (model and GPU alike)
   int swap_a = -1, swap_b = -1, drop = -1;  // compose: odd list positions with two draws swapped, or one dropped
   int back = 1;               // ref: the reference is the frame this many list positions back
@@ -204,6 +205,7 @@ int cmd_check(const Args& a) {
   go.debug_y = a.dbg_y;
   go.reuse = a.reuse;
   go.lite = a.lite;
+  go.tile_list = a.tile_list;
   go.keep = a.keep;
   go.keep_mb = a.keep_mb;
   go.denorm_rules = a.denorm_rules;
@@ -376,6 +378,7 @@ int cmd_profile(const Args& a) {
     go.reuse = false;
     go.knob = a.knob;
     go.lite = a.lite;
+    go.tile_list = a.tile_list;
     g2::Gpu gpu(*dev, file.paths, go);
     for (uint32_t fr : frames_of(a.frames, file.frame_count)) {
       const t0::DisplayList dl = pdl::frame(file, fr, std::stof(ss));
@@ -439,6 +442,7 @@ int cmd_time(const Args& a) {
     go.reuse = a.seq;
     go.knob = a.knob;
     go.lite = a.lite;
+    go.tile_list = a.tile_list;
     go.keep = a.keep;
     go.keep_mb = a.keep_mb;
     g2::Gpu gpu(*dev, file.paths, go);
@@ -638,9 +642,10 @@ int cmd_time(const Args& a) {
     };
     double load[3] = {0, 0, 0};
     getloadavg(load, 3);
-    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
+    std::printf("{\"ws\":\"G2\",\"variant\":\"g2%s%s%s%s\",\"workload\":\"%s\",\"width\":%d,\"height\":%d,\"frames\":%zu,"
                 "\"batch\":%d,\"cpu_ms\":{",
-                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
+                a.bs ? "-bs" : "", a.seq ? "-seq" : "", a.keep ? "-keep" : "", a.tile_list ? "-tlist" : "",
+                jesc(workload).c_str(), dls[0].width, dls[0].height, dls.size(), B);
     bool firstk = true;
     for (auto& [k, v] : cpu_f) {
       std::printf("%s\"%s\":%.4f", firstk ? "" : ",", k.c_str(), median(v));
@@ -1124,6 +1129,7 @@ int main(int argc, char** argv) {
       else if (s == "--fine") a.lite = next() == "lite";
       else if (s == "--keep") a.keep = true;
       else if (s == "--no-denorm-rules") a.denorm_rules = false;
+      else if (s == "--tile-list") a.tile_list = true;
       else if (s == "--back") a.back = std::stoi(next());
       else if (s == "--oracle") a.oracle = true;
       else if (s == "--compose") {

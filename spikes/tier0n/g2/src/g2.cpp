@@ -68,6 +68,7 @@ struct Gpu::Impl {
   GpuOptions opt;
   const std::vector<curve::Path>* path_list = nullptr;
   gpu::Kernel *k_draws, *k_prep, *k_count, *k_rows, *k_scan, *k_place, *k_fine, *k_compose;
+  gpu::Kernel* k_fine_e = nullptr;     // tile_list: the empty tiles' kernel
   gpu::Kernel* k_compose_c = nullptr;  // compose 3 (split): the complex pixels' kernel, after k_compose's simple ones
   gpu::Buffer *paths = nullptr, *verbs = nullptr, *points = nullptr, *work = nullptr, *out = nullptr, *bs = nullptr,
               *ctr = nullptr;
@@ -93,6 +94,7 @@ struct Gpu::Impl {
     k_scan = dev.kernel(geom, "g2_scan");
     k_place = dev.kernel(geom, "g2_place");
     k_fine = dev.kernel(fine, "g2_fine");
+    if (o.tile_list) k_fine_e = dev.kernel(fine, "g2_fine_e");
     k_compose = dev.kernel(fine, o.compose == 1   ? "g2_compose_lanes"
                                  : o.compose == 2 ? "g2_compose_tg"
                                  : o.compose == 3 ? "g2_compose_s"
@@ -204,6 +206,7 @@ struct Gpu::Impl {
     need(R_TOFF, uint64_t(tiles) + 1);
     need(R_KEYS, tiles);
     need(R_KCI, 2 * uint64_t(tiles));
+    if (opt.tile_list) need(R_TLIST, tiles);
     if (!work || grow) relayout();
   }
   void relayout() {
@@ -303,7 +306,7 @@ struct Gpu::Impl {
     for (uint32_t l = 0; l < 4; ++l) cw[C_GKEY + l] = hash_final(gk[l]);
     cw[C_TOL] = fbits(t0::kFlattenTolerance);
     cw[C_FLAGS] = (opt.bs ? F_BS : 0u) | (opt.reuse ? F_KEYS : 0u) | (opt.keep ? F_KEEP : 0u) |
-                  (opt.denorm_rules ? 0u : F_NODENORM);
+                  (opt.denorm_rules ? 0u : F_NODENORM) | (opt.tile_list ? F_TLIST : 0u);
     s.wbank = ref_bank < 2 ? 1u - ref_bank : 0u;
     cw[C_KBANK] = s.wbank | ((ref_uploaded ? 3u : ref_bank) << 1) | (opt.oracle ? 8u : 0u);
     cw[C_FZERO] = fbits(0.f);
@@ -424,7 +427,12 @@ struct Gpu::Impl {
     e->dispatch_indirect(k_place, ctr, (K_ARGS + 4 * A_P5) * 4);
     e->barrier();
     stamp("place");
-    e->dispatch(k_fine, s.tiles);
+    if (k_fine_e) {  // the empty tiles, and the listed ones (disjoint tiles: no barrier between)
+      e->dispatch(k_fine_e, s.tiles);
+      e->dispatch_indirect(k_fine, ctr, (K_ARGS + 4 * A_P6) * 4);
+    } else {
+      e->dispatch(k_fine, s.tiles);
+    }
     e->barrier();
     stamp("fine");
     e->copy(ctr, 0, s.ctr_rb, 0, CTR_WORDS * 4);
