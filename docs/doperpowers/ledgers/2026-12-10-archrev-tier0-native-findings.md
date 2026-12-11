@@ -74,9 +74,10 @@ What the numbers say, in order of weight:
 
 - **On the L4 the GPU path wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's throughput
   on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x at 4K.
-  Running both executors at once does not reach the sum of their rates (section 18; untimed; every frame
-  byte-checked). Against G2 at its full rate, mixing is +0-5% at 1080p and 10-16% slower at 4K, because a CPU frame
-  still costs the GPU its upload and composite. A rerun whose rate passes copy nothing out is pending.
+  Running both executors at once adds more (section 18; untimed, indicative; every frame byte-checked). Mixing
+  gives 15-35% over G2 alone on W-illus-flat and 3-42% on S-60k. W-illus-flat 1080p reaches 296 fps, about 2x spike
+  B's CPU path. A CPU frame still costs the GPU 1.0-3.1 ms of upload and composite, and on S-60k the device thread's
+  packing limits it.
 - **On the Mac the answer is the CPU executor plus G2's split composite.** G2's full GPU builder runs every phase
   10-20x slower on the M2 Pro than on the L4, so the GPU there should only composite. Two things made that possible:
   - The split composite, which runs simple pixels and complex pixels in separate kernels (complex pixels compacted
@@ -1376,8 +1377,27 @@ The driver now measures each kind of submission alone, before the passes, and wr
 2^-10 kernels' first run in this harness. The device thread is busy 16-27% of the time on W-illus-flat and 43-64% on
 S-60k, so it is not the limit. G2 alone still costs 5.0 / 11.7 ms a frame in the harness against its standalone 4.10 /
 8.06, because every frame was copied out to host memory, rate passes included, about 25 / 100 MB a frame over PCIe.
-Against G2's standalone rate the mixed rows are +0-5% at 1080p and -10-16% at 4K. A rerun with rate passes that copy
-nothing out is pending.
+Against G2's standalone rate the mixed rows were +0-5% at 1080p and -10-16% at 4K.
+
+**The rerun without copy-outs** [untimed, rates indicative: beside a premerge's hold, foreign CPU 0-0.1 cores; L4,
+20:45-20:50Z, 9e6c6a800 at 2^-10, three slots; `results/tier0n-cpux-mixed-l4-g10-2045Z.jsonl` on
+`spike/tier0-native-cpux`]. Every checked frame equals the model: 552 frames from both sides, in every mode, split and
+tg. With nothing copied out, G2 alone in the harness runs W-illus-flat at 3.96 / 7.86 ms, matching its standalone
+4.10 / 8.06, so capture was the whole handicap. A CPU frame's upload and composite then costs the GPU 1.0 / 2.0 ms on
+W-illus-flat and 1.6 / 3.1 ms on S-60k. Frames per second, with 4 x 7 workers and the split composite uploading in
+place:
+
+| workload | G2 alone | CPU path alone | mixed | ceiling | mixed against G2 alone (copy, tg, 1 x 27) |
+|---|---|---|---|---|---|
+| W-illus-flat 1080p | 252 | 147 | 296 | 362 | +18% (+15%, +21%, +22%) |
+| W-illus-flat 4K | 128 | 88 | 165 | 193 | +29% (+30%, +31%, +35%) |
+| S-60k 1080p | 121 | 61 | 126 | 171 | +4% (+3%, +14%, +15%) |
+| S-60k 4K | 56 | 41 | 78 | 95 | +39% (+28%, +42%, +14%) |
+
+**On the L4, mixing pays.** It adds 15-35% over G2 alone on W-illus-flat, reaching 80-88% of the ceiling, and 3-42%
+on S-60k. W-illus-flat 1080p reaches 296 fps, about 2x spike B's CPU path (150). On S-60k at 1080p the device thread
+is the limit: it is busy 65-67% of the time, and packing G2's frame (`set_frame`) takes 3.2 ms of each. Split and tg
+differ by less than the noise here.
 
 Host costs on the device thread limit mixed mode on S-60k. Uploading a CPU frame's records takes 3.3-3.6 / 7.1-7.5 ms
 of its time, and packing G2's frame (`set_frame`) 3.1-5.9 ms. On W-illus-flat these are 1.2-2.9 ms and 0.35 ms. An
