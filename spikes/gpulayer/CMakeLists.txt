@@ -36,7 +36,7 @@ function(pgl_shader target src)
 endfunction()
 
 # The layer: the shared derivation and helpers, and both backends (Vulkan everywhere, Metal on macOS).
-set(_pgl_sources src/common/common.cpp src/common/sync.cpp src/common/stream_ring.cpp src/vulkan/device_vk.cpp)
+set(_pgl_sources src/common/common.cpp src/common/sync.cpp src/common/stream_ring.cpp src/common/template.cpp src/vulkan/device_vk.cpp)
 if(APPLE)
   list(APPEND _pgl_sources src/metal/device_mtl.mm)
 endif()

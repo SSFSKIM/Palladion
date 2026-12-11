@@ -29,3 +29,14 @@ Binder& binder(Device& d) { return static_cast<detail::DeviceBase&>(d).binder();
 }  // namespace legacy
 
 }  // namespace palladion::gpu
+
+namespace palladion::gpu::detail {
+void fillAddresses(const PassDesc& d, std::vector<uint64_t>& out) {
+    out.clear();
+    for (const Use& u : d.uses) {
+        if (u.region) out.push_back(u.region->arena->gpu + u.region->offset);
+        else if (u.texture) out.push_back(u.access == Access::Read ? u.texture->sampled : u.texture->storage);
+        else out.push_back(0);
+    }
+}
+}  // namespace palladion::gpu::detail

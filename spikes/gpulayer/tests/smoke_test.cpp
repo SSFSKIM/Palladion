@@ -97,14 +97,14 @@ TEST_P(Layer, PushedPointersAndIntraListOrder) {
     {
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "a = in + 1"});
-        AddPush pu{stream->gpu, a->gpu(), n, 1};
+        AddPush pu{stream->gpu, p->address(0), n, 1};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
     }
     {
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Read}, {b, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "b = a + 2"});
-        AddPush pu{a->gpu(), b->gpu(), n, 2};
+        AddPush pu{p->address(0), p->address(1), n, 2};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
     }
@@ -129,7 +129,7 @@ TEST_P(Layer, ListsJoinInSubmissionOrder) {
         gpu::CommandList* l = rec->begin("first");
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "a = in + 5"});
-        AddPush pu{stream->gpu, a->gpu(), n, 5};
+        AddPush pu{stream->gpu, p->address(0), n, 5};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
         l->end();
@@ -142,7 +142,7 @@ TEST_P(Layer, ListsJoinInSubmissionOrder) {
         gpu::CommandList* l = rec->begin("second");
         const gpu::Use u[] = {{a, nullptr, gpu::Access::ReadWrite}};
         gpu::ComputePass* p = l->beginCompute({u, "a += 7"});
-        AddPush pu{a->gpu(), a->gpu(), n, 7};
+        AddPush pu{p->address(0), p->address(0), n, 7};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
         l->copy(a, 0, r, 0, n * 4);
@@ -168,7 +168,7 @@ TEST_P(Layer, ReadAfterCompletedWrite) {
         gpu::CommandList* l = rec->begin("write");
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "a = in + round"});
-        AddPush pu{stream->gpu, a->gpu(), n, uint32_t(round)};
+        AddPush pu{stream->gpu, p->address(0), n, uint32_t(round)};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
         l->end();
@@ -225,7 +225,7 @@ TEST_P(Layer, TextureHandles) {
             uint64_t target;
             uint32_t size[2];
             uint32_t seed, pad;
-        } pu{t->storage, {W, H}, 17, 0};
+        } pu{p->address(0), {W, H}, 17, 0};
         p->dispatch(fill, &pu, sizeof pu, (W + 7) / 8, (H + 7) / 8);
         p->end();
     }
@@ -235,7 +235,7 @@ TEST_P(Layer, TextureHandles) {
         struct {
             uint64_t src, dst;
             uint32_t size[2];
-        } pu{t->sampled, tmp->gpu(), {W, H}};
+        } pu{p->address(0), p->address(1), {W, H}};
         p->dispatch(read, &pu, sizeof pu, (W + 7) / 8, (H + 7) / 8);
         p->end();
     }
@@ -277,14 +277,14 @@ TEST_P(Layer, GpuSizedWork) {
         struct {
             uint64_t args;
             uint32_t groups, pad;
-        } pu{argr->gpu(), n / 64, 0};
+        } pu{p->address(0), n / 64, 0};
         p->dispatch(args, &pu, sizeof pu, 1);
         p->end();
     }
     {
         const gpu::Use u[] = {{argr, nullptr, gpu::Access::Read, gpu::kStageIndirect}, {out, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "indirect add"});
-        AddPush pu{stream->gpu, out->gpu(), n, 9};
+        AddPush pu{stream->gpu, p->address(1), n, 9};
         p->dispatchIndirect(add, &pu, sizeof pu, argr, 0);
         p->end();
     }
@@ -306,7 +306,7 @@ TEST_P(Layer, GpuSizedWork) {
         struct {
             uint64_t state, data;
             uint32_t perThread, threads;
-        } pu{state->gpu(), data->gpu(), 3, 1000};
+        } pu{p->address(0), p->address(1), 3, 1000};
         p->dispatch(bump, &pu, sizeof pu, (1000 + 63) / 64);
         p->end();
         lb->end();
@@ -338,7 +338,7 @@ TEST_P(Layer, ManyRecordersManyLists) {
             gpu::CommandList* l = recs[k]->begin("worker");
             const gpu::Use u[] = {{outs[k], nullptr, gpu::Access::Overwrite}};
             gpu::ComputePass* p = l->beginCompute({u, "add k"});
-            AddPush pu{stream->gpu, outs[k]->gpu(), n, k};
+            AddPush pu{stream->gpu, p->address(0), n, k};
             p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
             p->end();
             l->copy(outs[k], 0, rbs[k], 0, n * 4);
@@ -364,7 +364,7 @@ TEST_P(Layer, CompletionAndGpuTime) {
         gpu::CommandList* l = rec->begin("timed");
         const gpu::Use u[] = {{a, nullptr, gpu::Access::Overwrite}};
         gpu::ComputePass* p = l->beginCompute({u, "work"});
-        AddPush pu{stream->gpu, a->gpu(), n, uint32_t(k)};
+        AddPush pu{stream->gpu, p->address(0), n, uint32_t(k)};
         p->dispatch(add, &pu, sizeof pu, (n + 63) / 64);
         p->end();
         l->end();

@@ -133,3 +133,47 @@ TEST(Sync, OracleAndDropModes) {
 }
 
 }  // namespace
+
+namespace {
+
+// A 2D frame's template: the resolve writes the intermediate, the composite reads it and writes the target, a copy
+// reads the target into a readback local. Barriers: none, compute->compute, compute->copy; a host read at the end.
+TEST(Template, TwoDimensionalFrame) {
+    gpu::FrameTemplate t("2d");
+    const uint32_t y5 = t.local(1920 * 1080 * 16, gpu::Memory::Scratch, "y5");
+    const uint32_t target = t.localTexture({gpu::Format::RGBA8Unorm, 1920, 1080, 1, gpu::kTexStorage | gpu::kTexCopySrc, "target"});
+    const uint32_t rb = t.local(2048 * 1080, gpu::Memory::Readback, "readback");
+    const gpu::TemplateUse r[] = {{y5, gpu::Access::Overwrite}};
+    t.compute(r, "resolve");
+    const gpu::TemplateUse c[] = {{y5, gpu::Access::Read}, {target, gpu::Access::Overwrite}};
+    t.compute(c, "composite");
+    t.copyTexture(target, rb, 2048 * 4 / 4 * 4, "readback");
+    t.finish();
+    ASSERT_EQ(t.barriers().size(), 3u);
+    EXPECT_EQ(t.barriers()[0].srcStages, 0u);
+    EXPECT_EQ(t.barriers()[1].srcStages, uint32_t(gpu::kStageCompute));
+    EXPECT_EQ(t.barriers()[1].dstStages, uint32_t(gpu::kStageCompute));
+    EXPECT_EQ(t.barriers()[2].srcStages, uint32_t(gpu::kStageCompute));
+    EXPECT_EQ(t.barriers()[2].dstStages, uint32_t(gpu::kStageCopy));
+    EXPECT_TRUE(t.hostRead());
+    gpu::FrameTemplate o("oracle");
+    o.local(16, gpu::Memory::Scratch);
+    const gpu::TemplateUse u[] = {{0, gpu::Access::Overwrite}};
+    o.compute(u);
+    o.compute(u);
+    o.finish(gpu::SyncMode::Oracle);
+    EXPECT_EQ(o.barriers()[0].srcStages, 0u);
+    EXPECT_NE(o.barriers()[1].srcStages, 0u);
+}
+
+TEST(Template, ResidentWritesAreRefused) {
+    gpu::Region r;
+    r.label = "resident";
+    gpu::FrameTemplate t("bad");
+    const uint32_t s = t.resident(&r);
+    const gpu::TemplateUse u[] = {{s, gpu::Access::Write}};
+    t.compute(u, "writes resident");
+    EXPECT_THROW(t.finish(), std::invalid_argument);
+}
+
+}  // namespace

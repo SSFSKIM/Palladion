@@ -3,10 +3,24 @@
 // it. It replaces the nouns of cpp/rhi (palladion/rhi/rhi.h) and keeps that header's three binding rules, which do not
 // depend on the interface's shape:
 //
-//  1. A pass declares what it touches when it begins, and the backend derives all synchronisation from the
-//     declarations: nothing here names a barrier, fence, event, layout or hazard. What a pass declares is every
-//     Region and Texture the GPU writes or reads through it (PassDesc::uses); memory the CPU writes (Stream arenas)
-//     is ordered by submission and needs no declaration (Memory, below).
+//  1. A pass declares what it touches, and synchronisation is derived from the declarations: nothing here names a
+//     barrier, fence, event, layout or hazard. With a root pointer and a global texture table, what a shader touches is
+//     no longer visible in what is bound (cpp/rhi checked declarations against bind groups), so three rules of
+//     ownership replace that check (the design's 4.6):
+//     - Ownership decides cross-frame hazards. Resident memory is written once (by the CPU into a mapped Resident arena,
+//       or by GPU work that is then published, Device::publish) and read-only after; it is freed only after its last
+//       reader's serial. Frame-local memory (FrameSlot) belongs to one frame and is recycled only after that frame's
+//       submission completed. So no hazard between frames exists, by construction, and no frame needs a barrier
+//       against another.
+//     - In-frame barriers are derived per frame template (FrameTemplate: the pass graph of one shape of frame), once,
+//       and stamped onto every frame of that shape; a pack of frames of one template is recorded phase by phase, with
+//       each stamped barrier once per phase. The tests prove a template's barriers against SyncMode::Oracle and the
+//       mutations, so a template's proof covers every frame recorded from it.
+//     - A GPU address is handed out only by the declaration that names its use (FramePack::address); Region keeps its
+//       (arena, offset) and gives the CPU its bytes, never the GPU its address.
+//     Lists recorded outside a template (CommandList::beginCompute with a PassDesc: setup, uploads, tests) are derived
+//     per list and joined to earlier work at submit (src/common/sync.h); that path is the general fallback, not the
+//     frame path.
 //  2. Device::submit returns a serial and never blocks (except under SyncMode::Oracle, a test mode). Completion is
 //     per serial (completed, wait, settle, notifyCompleted); a submission that failed on the GPU is never taken for one
 //     that completed: wait throws SubmissionFailed, the notification carries the outcome.
@@ -27,12 +41,19 @@
 //    descriptor indexing where the heap is absent) and resource ids on Metal. There are no bind groups, layouts or
 //    per-pipeline layout matching: every pipeline of a device shares one binding interface. Today a bind group is made
 //    and destroyed per frame to pick a uniform offset (g3 7.2).
-//  * Any thread records (Recorder: one per thread, holding Metal 4's command allocator and argument table, or a
-//    Vulkan command pool), and Device::submit takes several command lists in a stated order as one queue submission.
-//    Today one thread records one encoder at a time, and one frame is one submission.
+//  * Many threads record (Recorder: one per thread, holding Metal 4's command allocator and argument table, or a
+//    Vulkan command pool); one thread submits, and Device::submit takes several command lists in a stated order as one
+//    queue submission. Today one thread records one encoder at a time, and one frame is one submission. One queue: a
+//    second (a copy queue) enters only behind a multi-queue, multi-thread stress test, after a third-party report of
+//    device loss when several threads submit to separate queues.
 //  * The GPU can size its own work: indirect dispatch and draw read their arguments from a Region; a GpuBump is a
 //    counter and a capacity in memory that kernels allocate from, whose overflow the CPU reads once the submission
-//    completed.
+//    completed. GPU-side allocation must keep same-host bit identity: by count and prefix sum (exact size, fixed order),
+//    or with order-insensitive consumers (integer or fixed point), or sorted by a total key.
+//  * One binding path on every executor: buffer device addresses and descriptor indexing (core Vulkan: the L4, the
+//    Vulkan-on-Metal pre-flight driver and a CPU Vulkan driver run them); VK_EXT_descriptor_heap only if it measures a
+//    gain and every executor has it. Metal's needs stop at Apple7 (argument tables, GPU addresses, resource ids,
+//    residency sets); nothing here needs Apple9.
 //  * A pass implemented per backend is the normal case where the algorithms differ: the layer fixes memory, the
 //    binding interface, recording, synchronisation and completion, never a pass's shape. A pass that needs the
 //    backend's own API (tile memory, imageblocks, interlock) records through CommandList::beginNative, declaring its
@@ -43,9 +64,9 @@
 // submission that did not fail, the pipeline cache, and the identity proof of synchronisation (SyncMode::Oracle and
 // the mutations, against which derived synchronisation is tested for bit-identical frames).
 //
-// Threads: every Device call may be made from any thread, concurrently (creation, destruction, submission, waits).
-// A Recorder and the lists and passes it hands out are used by one thread at a time; a finished list (end()) may be
-// submitted from any thread.
+// Threads: creation, destruction and waits may be made from any thread, concurrently. A Recorder and the lists and
+// passes it hands out are used by one thread at a time. Submission is from one thread (the submitter); a finished list
+// (end()) is handed to it from the thread that recorded it.
 #pragma once
 
 #include <cstdint>
@@ -111,8 +132,17 @@ public:
     Arena* arena = nullptr;
     uint64_t offset = 0, size = 0;
     const char* label = "";
-    uint64_t gpu() const { return arena->gpu + offset; }
+    // The CPU's view of the bytes (mapped arenas). The GPU address comes only from a declaration (FramePack::address,
+    // or a PassDesc's use: ComputePass::address), so no address reaches a shader without its use being declared.
     uint8_t* cpu() const { return arena->cpu ? arena->cpu + offset : nullptr; }
+};
+
+// A CPU-written, GPU-read allocation in a Stream arena.
+struct StreamAlloc {
+    uint8_t* cpu = nullptr;
+    uint64_t gpu = 0;
+    Arena* arena = nullptr;
+    uint64_t offset = 0;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -257,6 +287,10 @@ struct PassDesc {
 class ComputePass {
 public:
     virtual ~ComputePass() = default;
+    // The GPU address the pass's declared use `use` names (PassDesc::uses order): a Region's first byte, or a texture's
+    // storage handle (a use that writes) or sampled handle (a read). The only way to an address for a Region.
+    uint64_t address(uint32_t use) const { return use < addresses.size() ? addresses[use] : 0; }
+    std::vector<uint64_t> addresses;  // filled by the backend when the pass begins (detail::fillAddresses)
     // A dispatch of zero groups records nothing. Dispatches of one pass may run concurrently: what one writes, another
     // of the same pass neither reads nor writes (or only through atomics).
     virtual void dispatch(ComputePipeline*, const void* push, uint32_t pushBytes, uint32_t groupsX,
@@ -292,6 +326,8 @@ struct RenderPassDesc {
 class RenderPass {
 public:
     virtual ~RenderPass() = default;
+    uint64_t address(uint32_t use) const { return use < addresses.size() ? addresses[use] : 0; }  // as ComputePass's
+    std::vector<uint64_t> addresses;
     virtual void draw(RenderPipeline*, const void* push, uint32_t pushBytes, uint32_t vertexCount,
                       uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0) = 0;
     // uint32 indices at index + offset (a Region the pass declares, or a Stream arena's bytes).
@@ -412,8 +448,9 @@ struct DeviceOptions {
     const char* adapter = "";
     std::function<void(const char*)> onError;  // every error message, on any thread
     SyncMode sync = SyncMode::Derived;
-    // Vulkan: carry the global table with VK_EXT_descriptor_heap where the device has it (false: descriptor indexing).
-    bool descriptorHeap = true;
+    // Vulkan: carry the global table with VK_EXT_descriptor_heap where the device has it. Off: descriptor indexing, the
+    // one path every executor runs; the heap is a measured alternative only.
+    bool descriptorHeap = false;
     const char* pipelineCache = "";  // a directory, or "" for none
 };
 
@@ -443,6 +480,9 @@ public:
     // each list to the work submitted before it (rule 1), so what a list's passes declare is ordered after every
     // earlier pass in submission order that it depends on. Returns the serial (increasing) and never blocks.
     virtual SubmitSerial submit(std::span<CommandList* const> lists) = 0;
+    // Resident memory written by the GPU (at open) becomes readable by every later submission: the next submission
+    // starts with a full barrier. Resident memory the CPU wrote needs nothing.
+    virtual void publish() = 0;
     // That submission and every earlier one finished, each completed or failed.
     virtual bool completed(SubmitSerial) = 0;
     // The gate before using what the submission wrote: blocks until completed, then throws SubmissionFailed if it
@@ -465,16 +505,128 @@ public:
 std::unique_ptr<Device> createDevice(Backend, const DeviceOptions& = {});
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Helpers every renderer needs (header-only policy over the interface above)
+// Frame templates: the frame path (rule 1 by ownership)
 // ---------------------------------------------------------------------------------------------------------------------
 
-// A CPU-written, GPU-read allocation in a Stream arena.
-struct StreamAlloc {
-    uint8_t* cpu = nullptr;
-    uint64_t gpu = 0;
-    Arena* arena = nullptr;
-    uint64_t offset = 0;
+// A template's use of one of its symbols.
+struct TemplateUse {
+    uint32_t symbol = 0;
+    Access access = Access::Read;
+    uint32_t stages = kStageCompute;
 };
+
+// The pass graph of one shape of frame (2D only; 2D fused to the output; 3D with overlay; ...), over symbols: memory
+// each frame owns (local, localTexture: allocated per FrameSlot) and resident memory every frame only reads
+// (resident). CPU-written per-frame data (strips, parameters) lives in Stream memory (StreamRing) and is not a symbol.
+// finish() derives the barrier before each pass once (src/common/sync.h on the symbols); every frame recorded from the
+// template gets exactly those barriers. Declaring a write of a resident symbol is refused (finish throws).
+class FrameTemplate {
+public:
+    explicit FrameTemplate(const char* label = "") : label_(label) {}
+    uint32_t local(uint64_t bytes, Memory memory, const char* label = "");  // Scratch, or Readback (read by the CPU)
+    uint32_t localTexture(const TextureDesc&);
+    uint32_t resident(Region*);
+    uint32_t compute(std::span<const TemplateUse> uses, const char* label = "");
+    uint32_t copyTexture(uint32_t texture, uint32_t buffer, uint32_t bytesPerRow, const char* label = "");  // rows
+    uint32_t copyBuffer(uint32_t src, uint32_t dst, uint64_t bytes, const char* label = "");
+    uint32_t upload(uint32_t buffer, const char* label = "");  // a copy from Stream bytes given per frame (staged form)
+    void finish(SyncMode mode = SyncMode::Derived);
+
+    enum class SymbolKind : uint8_t { Local, LocalTexture, Resident };
+    struct Symbol {
+        SymbolKind kind = SymbolKind::Local;
+        uint64_t bytes = 0;
+        Memory memory = Memory::Scratch;
+        TextureDesc texture;
+        Region* region = nullptr;
+        const char* label = "";
+        uint64_t offset = 0;  // a local's offset in its FrameSlot arena of its memory class
+    };
+    enum class PassKind : uint8_t { Compute, CopyTexture, CopyBuffer, Upload };
+    struct Pass {
+        PassKind kind = PassKind::Compute;
+        std::vector<TemplateUse> uses;
+        uint32_t bytesPerRow = 0;
+        uint64_t bytes = 0;
+        const char* label = "";
+    };
+    // Filled by finish(): the barrier before each pass (as src/common/sync.h's Dep, stage and access bits), and whether
+    // the frame ends with a GPU write the CPU reads (a Readback local), which needs a host barrier on Vulkan.
+    struct Barrier {
+        uint32_t srcStages = 0, srcAccess = 0, dstStages = 0, dstAccess = 0;
+    };
+    const std::vector<Symbol>& symbols() const { return symbols_; }
+    const std::vector<Pass>& passes() const { return passes_; }
+    const std::vector<Barrier>& barriers() const { return barriers_; }
+    bool hostRead() const { return hostRead_; }
+    bool finished() const { return finished_; }
+    uint64_t localBytes(Memory m) const;
+    const char* label() const { return label_; }
+
+private:
+    const char* label_;
+    std::vector<Symbol> symbols_;
+    std::vector<Pass> passes_;
+    std::vector<Barrier> barriers_;
+    bool hostRead_ = false, finished_ = false;
+};
+
+// The memory one frame of a template owns (its locals and local textures), made once and reused frame after frame:
+// acquire() settles the submission that last used it, so a frame never meets another's use of its memory.
+class FrameSlot {
+public:
+    FrameSlot(Device&, const FrameTemplate&);
+    ~FrameSlot();
+    FrameSlot(const FrameSlot&) = delete;
+    FrameSlot& operator=(const FrameSlot&) = delete;
+    void acquire();
+    SubmitSerial last() const { return last_; }
+    // A Readback local's bytes, valid once the submission that last used the slot completed (wait on last()).
+    const uint8_t* readback(uint32_t symbol) const;
+    const FrameTemplate& tmpl() const { return t_; }
+    // Implementation (FramePack).
+    Device& device() const { return dev_; }
+    Arena* arena(Memory m) const;
+    Texture* texture(uint32_t symbol) const;
+    void used(SubmitSerial s) { last_ = s; }
+
+private:
+    Device& dev_;
+    const FrameTemplate& t_;
+    Arena *scratch_ = nullptr, *readback_ = nullptr;
+    std::vector<Texture*> textures_;
+    SubmitSerial last_ = 0;
+};
+
+// Frames of one template recorded into one list, phase by phase: every frame's pass p, then every frame's pass p + 1.
+// The stamped barrier before pass p is recorded once for the whole pack, so a pack of B frames pays each barrier once
+// and its frames' passes run side by side on the GPU. The pack size changes no frame's bits.
+class FramePack {
+public:
+    FramePack(CommandList&, const FrameTemplate&, std::span<FrameSlot* const> frames);
+    ComputePass* compute(uint32_t pass, uint32_t frame);
+    void copy(uint32_t pass, uint32_t frame);                                  // CopyTexture, CopyBuffer
+    void upload(uint32_t pass, uint32_t frame, const StreamAlloc& src, uint64_t bytes);  // Upload
+    // The address (or texture handle) of use `use` of pass `pass` for frame `frame`: the only way to frame memory.
+    uint64_t address(uint32_t pass, uint32_t frame, uint32_t use) const;
+    // After the last pass. Then, once the list is submitted: submitted(serial).
+    void end();
+    void submitted(SubmitSerial serial);
+    // Test-only: a full barrier before every pack (as if frames shared memory: no overlap between packs).
+    bool serialize = false;
+
+private:
+    void phase(uint32_t pass);
+    CommandList& list_;
+    const FrameTemplate& t_;
+    std::vector<FrameSlot*> frames_;
+    uint32_t phase_ = ~0u;
+    bool started_ = false;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Helpers every renderer needs (header-only policy over the interface above)
+// ---------------------------------------------------------------------------------------------------------------------
 
 // A ring over a Stream arena, for one producer thread: alloc() hands out bytes; close(serial) marks everything handed
 // out since the last close as read by that submission; bytes are handed out again only once their submission
