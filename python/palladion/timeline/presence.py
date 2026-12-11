@@ -29,7 +29,12 @@ introductions weigh them as any other; a Succession whose member replaces what a
 member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
 its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
 `Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
-timeline, still moves what it adds again to the top). The tree decides "on screen": where it
+timeline, still moves what it adds again to the top). Named differences, until presence
+reads the scene-list model's lists: a play of a group new to the scene whose members are
+on (an `AnimationGroup`'s, `LaggedStart`'s or `Succession`'s group, `VGroup(...).animate`,
+a fade of a new `VGroup`) places nothing here, where Manim adds the group and its members
+move to the end of the list, painted there; and a lone `Add` of no length between plays of
+what is already on places nothing here, where Manim's `self.add` moves it to the end. The tree decides "on screen": where it
 does not prove the node on screen there (an introduction or a removal of it that the tree
 does not order against this one), the introduction places it, as one of a node off screen. The scene's foreground mobjects paint above the rest of their `z_index`.
 Ranks never depend on a pin's value or on solved times. The root's children
