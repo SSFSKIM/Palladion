@@ -17,21 +17,22 @@ row() {  # row <name> <command...>
   local name=$1; shift
   echo "$name before $(cat /proc/loadavg)" >> "$OUT/load.txt"
   "$@" > "$OUT/$name.json" 2> "$OUT/$name.err"
-  echo "$name after $(cat /proc/loadavg) rc=$?" >> "$OUT/load.txt"
+  local rc=$?
+  echo "$name after $(cat /proc/loadavg) rc=$rc" >> "$OUT/load.txt"
 }
 SCENES="circle_area vertex_form expr_surface foundation_seams morph_algebra camera_grid w_math static_paths glyph_tiling_715_glyph glyph_tiling_7143_glyph"
 for s in $SCENES; do
   x=""
-  case $s in w_math) x="--frames 0:600";; glyph_tiling_715_glyph) x="--frames 0:120";; glyph_tiling_7143_glyph) x="--frames 0:24";; esac
+  case $s in w_math) x="--frames 0:600";; static_paths) x="--frames 0:200";; glyph_tiling_715_glyph) x="--frames 0:120";; glyph_tiling_7143_glyph) x="--frames 0:24";; esac
   for st in 1 8; do
     row "cost.$s.s$st" $B cost $P/$s.pldn --steps $st --threads $THREADS --reps 3 $x
-    row "cost-random.$s.s$st" $B cost $P/$s.pldn --steps $st --threads 1 --reps 3 --random $x
+    row "cost-random.$s.s$st" $B cost $P/$s.pldn --steps $st --threads 1 --reps 3 --random --no-prod $x
   done
-  # One step, one thread: the paged key, no static-frame shortcut, and the floor (every step and
-  # record made every frame, no memo, random access).
-  row "cost-paged.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --paged-key $x
-  row "cost-noshortcut.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --no-shortcut $x
-  row "cost-floor.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --all-dynamic --random --no-memo --no-shortcut $x
+  # One step, one thread, the prototype only: the paged key, no static-frame shortcut, and the floor
+  # (every step and record made every frame, no memo, random access).
+  row "cost-paged.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --paged-key --no-prod $x
+  row "cost-noshortcut.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --no-shortcut --no-prod $x
+  row "cost-floor.$s.s1" $B cost $P/$s.pldn --steps 1 --threads 1 --reps 3 --all-dynamic --random --no-memo --no-shortcut --no-prod $x
   row "sheet.$s" $B sheet $P/$s.pldn --reps 5
 done
 printf '{"end": "%s", "loadavg": "%s"}\n' "$(date -u +%FT%TZ)" "$(cat /proc/loadavg)" > "$OUT/end.json"

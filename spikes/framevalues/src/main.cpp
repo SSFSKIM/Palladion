@@ -430,12 +430,15 @@ int cost(const Args& a) {
   const std::int64_t nf = hi - lo;
   // Production, one thread, by stage: evaluation (evaluate_steps), the rest of snapshot()
   // (realize, serialize, check), and the frame key (verify, section hashes, key).
+  // --no-prod: the prototype only (production's figures are the same in every variant row).
+  const bool prod = !a.has("--no-prod");
   ir::Diagnostics d;
   auto ev = SceneEvaluator::create(*L->c, d);
   const Impl& pe = impl_of(*ev);
   std::uint64_t p_eval = ~0ull, p_snap = ~0ull, p_key = ~0ull;
   std::size_t snap_bytes = 0;
-  for (int r = 0; r < reps; ++r) {
+  if (!prod) p_eval = p_snap = p_key = 0;
+  for (int r = 0; r < (prod ? reps : 0); ++r) {
     std::uint64_t te = 0, ts = 0, tk = 0;
     std::vector<EvaluatedScene> scenes;
     for (std::int64_t f = lo; f < hi; ++f) {
@@ -518,7 +521,7 @@ int cost(const Args& a) {
       }
       return double(nf) / (double(bestw) / 1e9);
     };
-    const double fp = run(false), fq = run(true);
+    const double fp = prod ? run(false) : 0.0, fq = run(true);
     std::printf("    {\"threads\": %d, \"production_fps\": %.1f, \"prototype_fps\": %.1f}%s\n", T, fp, fq,
                 li + 1 < list.size() ? "," : "");
   }
