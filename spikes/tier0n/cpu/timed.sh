@@ -49,24 +49,35 @@ for l in sys.stdin:
 ' "$1" "$commit" "$token" | tee -a "$out"
 }
 
-# Thread counts: all threads everywhere; 1 and 8 only in the per-stage rows (section 2), where they show how much
-# of each builder's time parallelism removes. Workloads: W-math, W-illus-flat at 1080p and 4K, S-60k at 1080p.
-ws=("W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2" "S-60k 1")
+# Thread counts: all threads everywhere; 1 and 8 as well in the per-stage rows (section 2) at 1080p, where they show
+# how much of each builder's time parallelism removes. Workloads: W-math and W-illus-flat at 1080p and 4K, S-60k at
+# 1080p (the mini: W-math and W-illus-flat only).
+if [[ "$(uname -s)" == Darwin ]]; then
+  ws=("W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2")
+else
+  ws=("W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2" "S-60k 1")
+fi
+t0=$(date +%s)
+mark() { echo "timed.sh: $1 at +$(( $(date +%s) - t0 )) s" >&2; }
 
 # 1 production as built, end to end through its RHI: strip build, writeBuffer upload, resolve, pipelined rate
-for w in "W-math 1,2" "W-illus-flat 1,2" "S-60k 1"; do
+for w in "${ws[@]}"; do
   set -- $w
   "$bin/pld-tier0-gpu" replay "$data/$1.pdl" --scales "$2" --modes hybrid64 --widths 64 --threads "$full" \
     --slots 3 --sustain 20 --samples 12 2>&1 | tag "production-as-built $1"
 done
+mark "1 production as built"
 
 # 2 per-stage CPU, production's builder (stage timers) and C0+'s, equality checked on every frame timed
-"$bin/tier0n-cpu-bench" "$data/W-math.pdl" --name W-math --scales 1,2 --threads "1,8,$full" --every 4 --repeat 3 \
-  --builders prof,fast --check 2>&1 | tag stages
-"$bin/tier0n-cpu-bench" "$data/W-illus-flat.pdl" --name W-illus-flat --scales 1,2 --threads "1,8,$full" --every 8 \
-  --repeat 3 --builders prof,fast --check 2>&1 | tag stages
-"$bin/tier0n-cpu-bench" "$data/S-60k.pdl" --name S-60k --scales 1 --threads "1,8,$full" --every 2 --repeat 3 \
-  --builders prof,fast --check 2>&1 | tag stages
+for w in "${ws[@]}"; do
+  set -- $w
+  case "$1" in W-math) every=4 ;; S-60k) every=2 ;; *) every=8 ;; esac
+  threads="$full"
+  [[ "$2" == 1 ]] && threads="1,8,$full"
+  "$bin/tier0n-cpu-bench" "$data/$1.pdl" --name "$1" --scales "$2" --threads "$threads" --every "$every" --repeat 3 \
+    --builders prof,fast --check 2>&1 | tag stages
+done
+mark "2 stages"
 
 # 3 upload variants with production's resolve shader (Vulkan; once, all threads): staging is production's packing
 # and copy (with production's builder and with C0+'s); host, rebar and transfer need C0+'s builder (its sink)
@@ -78,6 +89,7 @@ if [[ -x "$bin/tier0n-cpu-upload" ]]; then
     "$bin/tier0n-cpu-upload" "$data/$1.pdl" --name "$1" --scale "$2" --threads "$full" \
       --variants staging,host,rebar,transfer --builder fast --commit "$commit" --token "$token" 2>&1 | tag upload
   done
+  mark "3 upload"
 fi
 
 # 4 the three frame classes behind the coverage cache (nothing: one frame repeated; paint: the *-paint companion;
@@ -90,4 +102,5 @@ for w in "${ws[@]}"; do
       --repeat 12 2>&1 | tag classes
   done
 done
+mark "4 classes"
 uptime >&2
