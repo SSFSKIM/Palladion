@@ -2,15 +2,43 @@
 
 Dispatched 2026-12-10 by the below-the-package design session (`design.md`, section 4.7 and section 7).
 Branch `spike/tier0-native` (local only, never pushed); prototype code under `spikes/tier0n/`, workstream
-notes under `spikes/tier0n/notes/`. Claims are marked **[timed]** (taken under `tools/measure` in a granted
-window, with machine, resolution, workload, commit and uptime token), **[untimed]** (a development run on a
-shared host: an order of magnitude, never a margin), or **[code]** (read from source).
-
-> DRAFT: sections marked "pending the window" are filled from the timed batch.
+notes under `spikes/tier0n/notes/`, the timed runs' JSON lines under `spikes/tier0n/results/`. Claims are marked
+**[timed]** (taken under `tools/measure` in a granted window, with machine, resolution, workload, commit and
+uptime token; section 5 lists them), **[untimed]** (a development run on a shared host: an order of magnitude,
+never a margin), or **[code]** (read from source).
 
 ## Verdict
 
-(pending the window)
+| backend | fastest exact Tier 0 found | margin over production as built | what limits it | status |
+|---|---|---|---|---|
+| Vulkan (L4) | **C0+**: production's strip function on the CPU, restructured; coverage kept across frames under the geometry key (the whole section on paint-only and unchanged frames, strip rows on geometry frames); strips delivered through mapped staging plus a transfer-queue copy (ReBAR in place for small frames); production's resolve unchanged. Strips byte-identical to production's. | end to end with every frame rebuilt: W-math 2.9x at 1080p (0.39 vs 1.11 ms a frame), 2.1x at 4K (0.59 vs 1.22); W-illus-flat 4.3x (8.9 vs 38.6 ms), 3.8x (13.6 vs 51.1). Paint-only and unchanged frames: 0.01-0.6 ms of CPU and nothing rebuilt (production as built rebuilds every frame). | the CPU row pass (6.2 and 10.7 ms of W-illus-flat's 9.8 and 17.4 ms build at 1080p and 4K, 28 threads); then the resolve (2.3-3.7 ms on W-illus-flat), which is all that is left on most frames once coverage is reused | timed |
+| Vulkan (L4), GPU strips | **G1** round two: production's function in Vulkan compute, byte-identical, deterministic. Not the winner. | against C0+'s CPU strips: 9-14x slower on W-math (3.2 / 6.9 ms of GPU), 1.2-1.5x slower on W-illus-flat (11.6 / 20.0 ms), level on S-60k (12.3 ms); 2.2x faster than production's builder on S-60k, 4.7x slower on W-math | serial per-block loops (removable: round three is written, not yet run); what the mechanism costs: a chain of 60-98 dependent dispatches (0.28 ms a frame) and about 1-1.5 GB of traffic a frame on W-illus-flat at 4K (halvable with compact records) | round two timed; round three an estimate |
+| Metal (mini, M2 Pro) | **C0+'s CPU strips, then one compute pass from strips straight to the final colour** (`cs8b`: every pixel written every frame, no 16-byte intermediate). Strips identical to production's; colour within one code of production's CPU mirror (99.988% of pixels exact), `b_s` identical. | the resolve: 1.2-1.3x faster than production's Metal resolve on W-math, 2.8-4.2x on W-illus-flat and S-60k at production's wide-tile width 64 (1.2-1.8x against production's own resolve at width 8), while also doing the composite production leaves to a second pass; the frame, composed from the measured parts, about 1.3-1.7x (CPU-bound) | the CPU strip build: 16 ms (1080p) and 26 ms (4K) of W-illus-flat on the mini against 4-10 ms of resolve. GPU strips on Metal (G1 with the fixed-point edge rule) are the open lever, not built | **provisional**: only the mini measures Metal, and it was loaded (5.5-10) |
+| lost | H1-vk (hardware raster, ordered interlock): 2-2.5x production's resolve on W-math, 15x on W-illus-flat. H1-mtl's tile-memory and fragment resolves: 1.2-2.1x slower than the compute pass above. | | | timed |
+
+What the numbers say, in order of weight:
+
+- **Neither backend's winner moves strip building to the GPU yet.** The gain over production comes from finishing the
+  CPU path (1.1-2.4x in the builder at 28 threads), from delivering strips without production's per-frame loss (below),
+  and on Metal from a resolve that writes the final colour in one pass. G1 shows that an exact GPU strip builder exists
+  and is deterministic; at round two it is not faster than the finished CPU path on any workload, and its remaining
+  gap is mostly engineering (section 6).
+- **Reuse is the larger lever than the mechanism, and its grain decides it.** Unchanged and paint-only frames cost
+  0.01-0.6 ms of CPU with no rebuild [timed]. On geometry frames where about 10% of draws move, keeping strip rows
+  saves only 6-23% over rebuilding them [timed], because a moving shape crosses every 4-px row; 72-85% of the row-pass words on W-math and
+  W-illus-flat sit in wide tiles that did not change [counted] (11% on S-60k). An exact wide-tile cache is designed (section 6), not built.
+- **Once coverage is reused, the resolve is the frame.** A paint-only frame of W-illus-flat costs 0.2 ms of CPU and
+  2.3-3.7 ms of resolve on the L4, 4.5 ms on the mini. S1's prototype resolves the same frame on the L4 in 0.94 ms and
+  H1's compute pass on the mini in 3.7 ms: the resolve is now worth the engineering the builder got.
+- **Production defects found (performance, none of correctness):** (1) production's pipelined frame on the L4 loses
+  about 20 ms on W-illus-flat (38.6 ms a frame against a 16.7 ms strip build and a 3.5 ms resolve; C0+'s builder through
+  production's own packing and a copy runs the same frame in 11.6 ms); cause not traced, the 34 MB a frame through
+  `writeBuffer` is the suspect. (2) Production's Metal resolve at wide-tile width 64, its default, is 2.6-2.8x slower
+  than at width 8 on W-illus-flat and S-60k; H1's port of the same function is not.
+
+Provisional, and why: every Metal figure (one machine, loaded); G1 round three and its estimate; the Metal frame
+composed from separately measured parts; the wide-tile cache (designed, not built); S1's compositor figures (S1's
+prototype, not exactness-checked here).
 
 ## 1. The question and what "exact" means here
 
@@ -33,13 +61,11 @@ those frames, `FD15` included, without re-judging fixtures.
 | id | mechanism | where | status |
 |---|---|---|---|
 | C0 | production Tier 0 as built: CPU strips (28 threads), `writeBuffer` upload, GPU compute resolve to `Y5` | `cpp/render/tier0/` | baseline |
-| C0+ | the same function, restructured CPU builder (spin pool, fused flatten+bucket, heaviest rows first, stable counting sorts, one write into the final layout), a coverage cache keyed on the geometry part, and four upload paths (staging + copy, host memory, ReBAR in place, transfer queue) | `spikes/tier0n/cpu/` | built, identical to C0 |
-| G1 | production's builder as Vulkan compute kernels: prepare, flatten, bucket, pieces (tile-owner CAS), sweep (a subgroup per (draw, strip row), lanes = samples), assemble; resident and per-frame regimes; batches of frames per submission; coverage reuse; the anchor-form transform | `spikes/tier0n/g1/`, `spikes/tier0n/gpu/` | built, byte-identical to C0 on the L4 |
+| C0+ | the same function, restructured CPU builder (spin pool, fused flatten+bucket, heaviest rows first, stable counting sorts, one write into the final layout), a coverage cache keyed on the geometry part (whole section, and per strip row with per-item flatten reuse), and four upload paths (staging + copy, host memory, ReBAR in place, transfer queue) | `spikes/tier0n/cpu/` | built, identical to C0, timed |
+| G1 | production's builder as Vulkan compute kernels: prepare, flatten, bucket, pieces (tile-owner CAS), sweep (a subgroup per (draw, strip row), lanes = samples), assemble; resident and per-frame regimes; batches of frames per submission; coverage reuse; the anchor-form transform. Round two parallelises every stage; round three removes the serial loops left | `spikes/tier0n/g1/`, `spikes/tier0n/gpu/` | round two byte-identical to C0 on the L4 and timed; round three written |
 | H1-vk | hardware rasterisation into per-pixel coverage state: one instanced quad per (draw, pixel row), 64-sample winding in registers, production's composite under ordered pixel interlock | `spikes/tier0n/h1/` | built, bit-identical to C0's mask64; stopped |
-| H1-mtl | Apple: production's strips resolved in tile memory (tile shader into an imageblock) straight to the final colour, every pixel written each frame; beside it compute to RGBA8, compute to `Y5`, and production's two-pass shape | `spikes/tier0n/h1/metal/` | built, correct on the mini |
+| H1-mtl | Apple: production's strips resolved in tile memory (tile shader into an imageblock) straight to the final colour, every pixel written each frame; beside it a fragment pass, compute to RGBA8 (`cs8b`), compute to `Y5`, and production's two-pass shape | `spikes/tier0n/h1/metal/` | built, correct on the mini, timed; `cs8b` wins |
 | FXP | the canonical-edge rule re-derived in fixed point (1/256 px snap, exact int64 orientation, no binary64), on the CPU | `spikes/tier0n/fxp/` | built, judged |
-
-(Per-candidate correctness and cost sections follow; pending the window for the timed parts.)
 
 ## 3. Correctness evidence
 
@@ -66,6 +92,11 @@ those frames, `FD15` included, without re-judging fixtures.
 - Identity over thread counts, shuffled order and repeats; whole-sequence hashes equal between NEON and AVX2 hosts.
 - The cache: every frame of the three classes and the zero-opacity fixtures equal to a fresh build; rebuilds exactly
   where the visible set changes.
+- The per-row cache (a row's key: the frame header and, for every item with segments bucketed in the row, its
+  geometry key and paint index; an item with an unchanged geometry key at the same draw index keeps its flattened,
+  bucketed segments): every frame equal to a fresh build on the three `*-move` workloads, both zero-opacity fixtures
+  and W-math as captured, and in the timed batch's second pass; identity over 1, 8, 28 threads, shuffled and
+  repeated (144 runs on W-illus-flat-move).
 
 ### H1-vk and H1-mtl [untimed runs; correctness only]
 - H1-vk: overlays bit-identical to production's mask64 mirror and `Y5` halves equal, on the four fixtures (all
@@ -91,6 +122,11 @@ production's rule kept on Vulkan so the bit-identity proof stands. Details: `spi
 
 (see `spikes/tier0n/notes/lead.md`; summarised here)
 
+- Where CPU-generated polylines (class b) enter: in C0 and C0+ they are segments handed to the builder after
+  flattening, through the same transform, and cost only their share of the row pass. In G1 they enter as Line-verb
+  paths in the frame's per-frame geometry, through the same transform and flatten kernel (one segment a line), so
+  they cost their upload (the per-frame regime's cost for those paths only: 3.6-9.2 MB a frame when a whole
+  workload is sent that way) and nothing else. H1 takes them as it takes any path.
 - Shared straight edges between a resident path and a CPU-generated polyline partition their samples exactly when
   both draws' local points are bit-identical, their device transforms are bit-identical values, one implementation
   applies them, and both sides are straight segments. On a 10,368-triangle two-class mesh (1.47 M interior pixels):
@@ -104,26 +140,233 @@ production's rule kept on Vulkan so the bit-identity proof stands. Details: `spi
   is production's arithmetic) and is identical to an anchored CPU oracle. FXP's snap applies to anchored device
   coordinates; the 11 px error arises before any snap.
 
-## 5. Costs (pending the window)
+## 5. Costs [timed]
 
-## 6. What limits each (pending the window)
+### Provenance
 
-## 7. How the rest of 2D rides on the winner (pending the window)
+| machine | what ran | commit | uptime token | load (1 min) |
+|---|---|---|---|---|
+| L4 (NVIDIA L4, driver 615.71.10; strips at 28 threads) | production as built, C0+ (stages, delivery, classes, move) | d6e2fb9ae | boot id `cae81ee8…` | 1.5-9.6 (our own 28-thread rows raise it) |
+| L4 | G1 round two | b03b52266 | `cae81ee8…` | 0.4-3.1 |
+| L4 | H1-vk trim set | a46f36694 | `cae81ee8…` | 0.8-2.5 |
+| L4 | S1's prototype (`spike/s1` at 5197ba0, built outside the repository), script at d87c6175a | d87c6175a | `cae81ee8…` | 2.3 |
+| mini (Apple M2 Pro, 10 threads) | H1-mtl variants and production's Metal resolve | 9c178d53f | boot session `29CB8E2C…` | 5.5-10.1 |
+| mini | production as built, C0+ (stages, classes) | e022514c5 | boot time `1793222846` | 7.5-8.3 |
+
+All taken 2026-12-11 between 13:40 and 14:03Z, each section under one `tools/measure` call; on the L4 the GPU held no
+other process before or after each section (a first G1 attempt that overlapped another spike's process was stopped and
+discarded). GPU times are at a sustained clock (each sampled frame submitted 10-20 times back to back, median of the
+second half) or the pipelined rate. On Metal, render-pass command buffers submitted back to back overlap, so their
+per-buffer GPU spans overstate the cost about 7x; the Metal rows below are the back-to-back throughput
+(`gpu_rate_ms`), which equals the span for compute passes. Raw lines: `spikes/tier0n/results/`.
+
+### L4: production as built, end to end (pld-tier0-gpu replay, hybrid64, wide 64, 28 threads)
+
+| workload | CPU strips | GPU resolve | pipelined, a frame |
+|---|---|---|---|
+| W-math 1080p / 4K | 0.91 / 1.02 ms | 0.13 / 0.54 ms | 1.11 / 1.22 ms |
+| W-illus-flat 1080p / 4K | 16.7 / 28.4 | 3.54 / 6.00 | 38.6 / 51.1 |
+| S-60k 1080p | 40.6 | 1.15 | 45.5 |
+
+### L4: the strip builders, CPU ms a frame (same function; every frame checked equal)
+
+| workload | production 1 / 8 / 28 threads | C0+ 1 / 8 / 28 threads | of which C0+'s row pass at 28 |
+|---|---|---|---|
+| W-math 1080p | 2.37 / 0.76 / 0.68 | 1.94 / 0.56 / 0.35 | 0.11 |
+| W-math 4K (28) | 0.97 | 0.54 | 0.23 |
+| W-illus-flat 1080p | 209 / 33.2 / 13.2 | 179 / 25.2 / 9.8 | 6.2 |
+| W-illus-flat 4K (28) | 19.8 | 17.4 | 10.7 |
+| S-60k 1080p | 257 / 55.2 / 27.4 | 214 / 33.0 / 11.7 | 7.2 |
+
+On one thread the restructuring gains 1.2x: the row pass (pieces, sorts, mask coverage) is the algorithm's floor on a
+CPU core. At 28 threads it gains 1.1-2.4x by removing serial work, allocation, false sharing and the second copy.
+
+### L4: G1 round two, GPU ms a frame (resident regime, batch 1; production's resolve not included)
+
+| workload | total | prepare | flatten | bucket | pieces | sweep | assemble | dispatches |
+|---|---|---|---|---|---|---|---|---|
+| empty frame 1080p / 4K (the floor) | 0.28 / 0.30 | 0.02 | 0.05 | 0.05 | 0.02 | 0.03 | 0.11 | 76 / 80 |
+| W-math 1080p | 3.22 | 0.03 | 0.12 | 0.29 | 1.48 | 0.48 | 0.80 | 60 |
+| W-math 4K | 6.89 | 0.04 | 0.13 | 0.51 | 2.94 | 0.91 | 2.35 | 64 |
+| W-illus-flat 1080p | 11.57 | 0.07 | 0.52 | 0.78 | 3.52 | 5.78 | 0.93 | 87 |
+| W-illus-flat 4K | 20.00 | 0.07 | 0.59 | 1.28 | 7.02 | 9.20 | 1.80 | 91 |
+| S-60k 1080p | 12.29 | 0.28 | 1.09 | 0.59 | 2.01 | 6.43 | 1.89 | 98 |
+
+CPU a frame, resident: 0.12-0.22 ms (W-math), 0.28-0.39 (W-illus-flat), 1.6-1.7 (S-60k: keying 60 k records). The
+per-frame regime (paths uploaded every frame) leaves the GPU time unchanged and adds 0.5-3.8 ms of CPU and 3.6-9.2 MB
+of upload a frame. Batches of 8 frames in one submission give the same per-frame GPU time (frames serialise on the
+passes' barriers): batching saves submission cost only.
+
+### L4: delivering C0+'s strips to production's resolve, end to end (per-frame, every frame rebuilt)
+
+| workload | staging (production's packing + copy) | host memory | ReBAR in place | transfer queue |
+|---|---|---|---|---|
+| W-math 1080p | 1.86 ms a frame | 0.49 | **0.39** | 0.42 |
+| W-math 4K | 0.72 | 0.60 | **0.59** | 0.59 |
+| W-illus-flat 1080p | 11.6 | 9.5 | 9.6 | **8.9** |
+| W-illus-flat 4K | 18.1 | 13.5 | 15.2 | **13.6** |
+
+Resolve GPU time by delivery, W-illus-flat 1080p / 4K: from device memory 2.3 / 3.7 ms (transfer queue; 6.0 at 4K after
+the staging copy); from host memory over PCIe 3.5 / 8.5; from ReBAR 3.7 / 17.5 (the resolve reading memory the CPU is writing; not traced). Every
+delivery's first frame equals the CPU mirror within FD15. The transfer queue wins on large frames because the copy
+overlaps; ReBAR on small ones.
+
+### L4: the three frame classes and the move class, CPU ms a frame (28 threads; every frame equal to a fresh build)
+
+| workload | nothing changed: production+cache / C0+ | paint only: production+cache / C0+ (upload) | geometry: production / C0+ |
+|---|---|---|---|
+| W-math 1080p | 0.34 / 0.012 | 0.34 / 0.012 (3 KB) | 0.69 / 0.30 |
+| W-math 4K | 0.23 / 0.012 | 0.23 / 0.013 (3 KB) | 0.96 / 0.48 |
+| W-illus-flat 1080p | 0.39 / 0.28 | 0.34 / 0.21 (483 KB) | 12.0 / 8.2 |
+| W-illus-flat 4K | 0.42 / 0.28 | 0.35 / 0.21 (483 KB) | 17.1 / 13.1 |
+| S-60k 1080p | 0.71 / 0.63 | 0.51 / 0.57 (2.9 MB) | 28.1 / 12.8 |
+
+Path hashes resident; rehashing every path from its bytes each frame adds 0.01-0.6 ms to the key. G1's GPU for the same classes:
+paint only 0.013 ms (W-math) and 0.046 ms (W-illus-flat), nothing changed 0.
+
+Move class (`*-move`: about 10% of draws move each frame, the rest stand still):
+
+| workload | production | C0+, whole-section cache | C0+, per-row cache | rows rebuilt | items re-flattened |
+|---|---|---|---|---|---|
+| W-math-move 1080p | 0.71 | 0.29 | 0.27 | 122 of 270 | 6 of 2,337 |
+| W-illus-flat-move 1080p | 13.8 | 8.3 | 6.4 | 270 of 270 | 413 of 10,055 |
+| W-illus-flat-move 4K | 17.5 | 13.2 | 10.9 | 540 of 540 | 413 |
+| S-60k-move 1080p | 26.2 | 11.4 | 9.6 | 270 of 270 | 5,000 of 60,000 |
+
+The per-row cache is exact and gains 6-23%, nearly all of it from not re-flattening the shapes that stood still: a
+moving shape has edges in every 4-px row. The bound by counting (C0+, untimed: the share of units whose output equals the
+previous frame's / the share of row-pass words they hold): rows 55-57% / 25-40%; wide tiles (64 x 4 px) 89-98% / 72-78%
+on W-math-move and W-illus-flat-move, 13% / 11% on S-60k-move; 4 x 4 tiles 96-99.5% / 76-90%, 72% / 62% on S-60k-move.
+
+### mini: Metal [timed, provisional]
+
+Production as built (pld-tier0-gpu, hybrid64, wide 64, 10 threads):
+
+| workload | CPU strips | GPU resolve (to Y5) | pipelined, a frame |
+|---|---|---|---|
+| W-math 1080p / 4K | 0.52 / 0.76 ms | 0.25 / 0.78 | 0.57 / 0.87 |
+| W-illus-flat 1080p / 4K | 19.7 / 32.2 | 12.0 / 28.9 | 21.7 / 45.4 |
+
+Resolves of production's strips, GPU ms a frame (throughput), wide-tile width 64 (8 in brackets where it differs):
+
+| workload | production's (Y5 only) | `cs8b` compute to final colour | `y5b` compute to Y5 | `y5c` Y5 then composite | `tile` tile memory | `frag` fragment |
+|---|---|---|---|---|---|---|
+| W-math 1080p | 0.24 (0.20) | **0.19** | 0.20 | 0.47 | 0.23 | 0.21 |
+| W-math 4K | 0.79 (0.81) | **0.64** | 0.71 | 1.76 | 0.77 | 0.67 |
+| W-illus-flat 1080p | 12.0 (4.48) | **4.14 (3.68)** | 4.70 | 4.91 | 8.61 | 8.78 |
+| W-illus-flat 4K | 28.9 (11.1) | **10.5 (9.52)** | 12.0 | 12.9 | 17.3 | 21.2 |
+| S-60k 1080p | 10.0 (3.64) | **2.39 (1.98)** | 2.70 | 2.91 | 4.87 | 4.80 |
+
+A second tile-shader form (`tile2`, SIMD groups on 8 x 4 blocks) is slower than `tile` everywhere (0.58-35 ms). With
+coverage reused (paint only), `cs8b` costs the same GPU time; the CPU side is C0+'s paint-only cost below.
+
+C0+ on the mini, CPU ms a frame (10 threads): geometry W-math 0.35 / 0.66 (production 0.54 / 0.78), W-illus-flat 16.0 /
+26.1 (19.7 / 36.4); paint only 0.010 / 0.055; nothing changed 0.010 / 0.09.
+
+## 6. What limits each
+
+**C0+ (both backends).** The row pass is the floor: on one core the restructuring gains only 1.2x, and at 28 threads
+the row pass is about 62% of the build on the heavy workloads (a third on W-math). What remains above the row pass is the delivery (solved: transfer queue or
+ReBAR), and on reuse frames the resolve. The next exact lever is the wide-tile cache (C0+'s design note in
+`notes/cpu.md`): a filled shape changes only the wide tiles between its leftmost and rightmost piece in each row, so a
+changed draw dirties the union of its old and new spans and every other wide tile keeps its words; its key costs in
+proportion to the changed draws; it needs per-tile slabs with headroom (production's packing shifts every later index
+when one tile grows), leaving the resolve unchanged. The bound is 72-78% of the row pass on the move workloads; the
+4 x 4 grain (76-90%) would need a format change.
+
+**G1 round two: the GPU time it needs and what the gap to C0+ is made of.** At 1080p / 4K: W-math 3.2 / 6.9 ms,
+W-illus-flat 11.6 / 20.0, S-60k 12.3 (1080p); production's resolve comes on top (0.13-6.0 ms). Against C0+'s CPU build
+(0.35 / 0.54, 9.8 / 17.4, 11.7) the gap splits:
+- *The mechanism costs*: a floor of 0.28 ms a frame, 60-98 dependent dispatches at about 3.7 us each; and memory
+  traffic on large frames: W-illus-flat 4K writes 688 MB a frame (sweep 408, assemble 132, pieces 119), about 1-1.5 GB
+  with reads, 4-5 ms at the L4's bandwidth. Compact piece records (64 bytes now, about 24 possible) and in-register
+  tile data would roughly halve the traffic; fusing passes or recording several frames in the same dispatches would
+  shorten the chain (the latter is an offline-throughput option, not latency).
+- *More engineering removes*: serial loops left in round two. `pieces` (1.5 / 2.9 ms on W-math) walks every row of a
+  long segment in one subgroup (an axis line spans 250 rows at 1080p, 500 at 4K, so the pass doubles with resolution
+  though pieces grow 1.7x); `assemble` loops over wide tiles per block of pairs; the sweep's preparation and span
+  walk run per pair. Round three (3d9dfd691) replaces each with one subgroup per record. G1 estimates W-math at
+  0.45-0.6 ms after it, level with C0+, and W-illus-flat bounded by the traffic above.
+- So on small frames G1 can at best match the CPU path (the floor is most of the frame); on large frames it can beat it
+  only after the traffic is cut, by a margin not yet measured. Its standing advantage is the CPU it frees: 0.1-1.6 ms
+  a frame resident, against the 28 threads C0+ occupies.
+
+**G1 and untouched tiles.** G1 can keep untouched strip rows (designed, `notes/g1.md`): a per-row 64-bit key summed
+over hash(paint index, path, transform, rule, anchor) of the items reaching the row, computed on the CPU from binary64
+bounds; clean rows keep their commands and data. Holding rows in place needs per-row slabs, so the strip buffer gets
+gaps: decoded content and the resolve's output stay identical to production, its bytes do not (a compaction copy
+restores them at about 0.25 ms on W-illus-flat 4K). The same holds at wide-tile grain. An overflow or fault
+invalidates every row key. Measured on the CPU above, row grain keeps little on the move workloads; tile grain is the
+one worth building on either path.
+
+**Metal.** The frame is CPU-bound: on W-illus-flat the strip build is 16-26 ms on the mini against 4-10 ms of
+`cs8b`. Moving strips to the GPU on Metal requires the fixed-point edge rule (FXP) instead of binary64, which changes
+output on 2e-4 to 2.5e-2 of pixels within FD15 (section 3); not built. Within the resolve, the 16-byte intermediate
+costs 0.3-1.1 ms on W-math and 0.8-2.4 ms on W-illus-flat (`y5c` against `cs8b`); tile memory does not pay: the
+tile-shader and fragment resolves keep the colour on chip and are still 1.2-2.1x slower than the compute pass (the
+cause was not isolated).
+
+**H1-vk.** Measured 0.33 / 1.08 ms on W-math (production's resolve 0.13 / 0.54) and 53.6 ms on W-illus-flat 1080p
+(3.54): the row pass (49 ms) keeps per-pixel composite state in device memory, re-derives coverage per fragment and
+serialises on the interlock. Structural; stopped.
+
+## 7. How the rest of 2D rides on the winner
+
+Measured with S1's prototype on the L4 (hybrid64, wide 64, 28 threads, GPU at a sustained clock), W-illus with 51
+layer targets, clips, filters and gradients, against the same scene flattened:
+
+| | strips (CPU) | upload (ReBAR) | GPU | dispatches |
+|---|---|---|---|---|
+| W-illus 1080p / 4K | 12.8 / 22.8 ms | 4.3 / 11.8 | 4.93 / 9.70 | 297 |
+| W-illus without filters | 13.8 / 23.7 | 5.8 / 11.4 | 1.86 / 5.66 | 97 |
+| W-illus-flat (one target) | 12.9 / 22.1 | 5.2 / 12.9 | 0.94 / 2.48 | 2 |
+
+- Layered content costs the strip builder what flat content does: layers, clips and mattes are more draws in more
+  targets, all in the strip format. Whatever builds strips (C0+'s CPU builder, or G1, whose buffers are byte-identical)
+  carries the compositor unchanged; G1 would take a layer as another step of the same passes.
+- The compositor's cost is on the GPU after the strips: layers add 0.9 / 3.2 ms (1080p / 4K), filters 3.1 / 4.0 ms.
+  Gradients and image layers are paints (the paints table and the resolve's paint fetch), so an animated gradient
+  is a paint-only frame and keeps its coverage; per-sample clips are coverage and follow the geometry key.
+- Blend modes and layer composites run in the resolve's colour space per the rendering contract (sRGB-encoded
+  blending among overlays), unchanged by any candidate here.
+- On Metal, the one-pass resolve straight to the final colour applies to the root target; a nested layer still
+  resolves into its own target, which is the intermediate it needs anyway. Unchanged layers are recognised by section
+  hash (design 4.6) and keep their target, the compositor's form of coverage reuse.
+- S1's flat resolve (0.94 / 2.48 ms) is 2.4-3.8x faster than production's on the same frame (3.54 / 6.00). S1's
+  resolve was not exactness-checked here, so this is a lead for the resolve work, not a margin.
 
 ## 8. Memory and overflow
 
-- C0 and C0+: every size is known on the CPU before upload; nothing can overflow on the GPU.
+- C0 and C0+: every size is known on the CPU before upload; nothing can overflow on the GPU. Strip buffers: 0.36 /
+  1.07 MB a frame (W-math 1080p / 4K), 34 / 68 MB (W-illus-flat), 32 MB (S-60k); paints 48 bytes a draw. The L4
+  exposes device-local host-visible memory over the whole 23 GB heap (ReBAR); the transfer-queue delivery needs a
+  mapped staging region of one frame's size per frame in flight.
 - G1: every variable region has a capacity; a kernel that would pass it records the size it needed and sets a flag;
   the host grows every region to the reported sizes and reruns the frame (and, under coverage reuse, every consumer
-  recorded after it). Warm frames never overflowed; warm-up took 0 retries on W-math, 5 on W-illus-flat 4K, 3 on
-  S-60k [untimed]. Device memory reached: about 48 MB of work buffer on W-math, 732 MB work plus 112 MB output on
-  W-illus-flat 4K, 560 MB on S-60k [untimed]. A retry costs one frame's GPU time plus reallocation; output bits do
-  not depend on capacity (the checks run at every size the warm-up passed through).
+  recorded after it). After an overflow every downstream kernel exits early and every loop is hard-bounded (round two
+  lost the device once without this). Timed warm-up took 0 retries on W-math, 15 / 20 on W-illus-flat 1080p / 4K and
+  10 on S-60k (round two has more regions than round one); warm frames never overflowed. Work memory 51 / 53 MB
+  (W-math), 426 / 716 MB (W-illus-flat), 551 MB (S-60k); outputs 7 (W-math), 42 / 85 (W-illus-flat), 33 MB (S-60k). A retry costs one frame's GPU time
+  plus reallocation; output bits do not depend on capacity.
 - H1: per-pixel state is fixed by the frame size; fragment overflow merges by production's rule, deterministically.
 
 ## 9. Limits named
 
 - The 16-bit paint index (65,536 visible draws) is production's command format; G1 and C0+ inherit it and refuse
   S-100k as production does. Widening it is a command-format change for the resolve; not built.
+- G1's exactness on the L4 rests on two things outside the Vulkan contract's promises: NoContraction honoured on every
+  float op, and DenormPreserve honoured though `shaderDenormPreserveFloat32` is not advertised (a per-device selftest
+  checks both).
+- Metal has no binary64: a GPU strip builder there computes the FXP rule, so Metal and Vulkan output would differ
+  (both within FD15 of the exact reference) unless Vulkan adopts FXP too.
 
-## 10. Housekeeping and provisional items (pending)
+## 10. Housekeeping and what remains provisional
+
+- Code (local branch `spike/tier0-native`, never pushed): `spikes/tier0n/{common,tools,cpu,g1,gpu,h1,fxp}`; the
+  workstream branches `spike/tier0-native-{cpu,g1,h1,fxp}` are merged into it. Nothing touches production code on
+  `main`; the top-level `CMakeLists.txt` lists `spikes/tier0n` on this branch only.
+- Provisional: every Metal figure (one machine, loaded 5.5-10); G1 round three (written, untimed unless section 5 says
+  otherwise); the Metal frame composed from separately measured strips and resolve; the wide-tile cache (designed);
+  S1's compositor figures (S1's prototype); ReBAR's slow resolve on the L4 (not traced).
+- Not built: GPU strips on Metal; the wide-tile cache; a resolve that splits wide tiles on the GPU (C0+'s option e,
+  which S1's resolve suggests is worth having); paint-index widening.
