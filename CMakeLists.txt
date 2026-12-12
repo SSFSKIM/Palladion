@@ -13,7 +13,9 @@ include(cmake/Palladion.cmake)
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
   cpp/ir cpp/eval                                   # K1
+  cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
+  cpp/gpu                                           # N2
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/expr                                   # K8
@@ -23,6 +25,7 @@ set(PALLADION_DIRECTORIES
   cpp/daemon/jobs cpp/daemon/lint cpp/daemon/cli    # K9
   rust/palladion_typeset                            # K3
   shaders/common                                    # K2
+  shaders/gpu                                       # N2
   shaders/tier0                                     # K5
   shaders/tier1 shaders/frame                       # K6
   shaders/media                                     # K7

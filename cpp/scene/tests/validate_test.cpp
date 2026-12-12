@@ -1,0 +1,190 @@
+// validate_description: the snapshot's one encoding, as validate_snapshot states it, and hashes
+// that are their records'.
+#include <gtest/gtest.h>
+
+#include <limits>
+
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
+#include "palladion/scene/testing/key_contract.h"
+
+namespace palladion::scene {
+namespace {
+
+namespace S = palladion::schema;
+
+std::shared_ptr<const FrameDescription> rich() {
+  ir::Diagnostics r;
+  return describe_snapshot(testing::rich_snapshot(), r);
+}
+
+bool names(const ir::Diagnostics& d, const std::string& prefix) {
+  for (const auto& item : d.items())
+    if (item.code->code == "SNAPSHOT_INVALID" && item.message.starts_with(prefix)) return true;
+  return false;
+}
+
+std::string messages(const ir::Diagnostics& d) {
+  std::string out;
+  for (const auto& item : d.items()) out += item.message + "\n";
+  return out;
+}
+
+View sentinel_view() {
+  View v;
+  v.frame_size = {16, 9};
+  CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  v.steps.push_back(c);
+  return v;
+}
+
+Draw2 square(float tx) {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32({0, 1, 1, 1, 4}, {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}}));
+  d.transform = {1, 0, 0, 1, tx, 0};
+  d.color = {1, 1, 1, 1};
+  d.opacity = 1;
+  return d;
+}
+
+/// A copy of `d` whose overlay step `k` holds `draws` as given (their leaves as they are).
+std::shared_ptr<FrameDescription> with_step(const FrameDescription& d, std::size_t k, std::vector<Draw2> draws) {
+  auto out = std::make_shared<FrameDescription>(d);
+  auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
+  std::vector<const Draw2*> order;
+  for (const Draw2& x : *block) order.push_back(&x);
+  out->overlay[k] = make_overlay_step(std::move(order), {block});
+  std::vector<Hash> steps;
+  for (const auto& s : out->overlay) steps.push_back(s->hash);
+  out->digest = sections_digest(out->view->hash, out->scene3->hash, steps);
+  return out;
+}
+
+TEST(SceneValidate, TheRichDescriptionIsValidAtItsStepCountOnly) {
+  const auto d = rich();
+  ASSERT_TRUE(d);
+  const ir::Diagnostics two = validate_description(*d, 2);
+  EXPECT_TRUE(two.items().empty()) << messages(two);
+  const ir::Diagnostics three = validate_description(*d, 3);
+  EXPECT_TRUE(names(three, "view.steps: 2 entries")) << messages(three);
+  EXPECT_TRUE(names(three, "overlay.steps: 2 entries")) << messages(three);
+}
+
+TEST(SceneValidate, EqualStepsAreStoredOnce) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  b.overlay_step({square(0)});
+  b.overlay_step({square(0)});
+  const ir::Diagnostics v = validate_description(*b.finish(), 2);
+  EXPECT_TRUE(names(v, "overlay.steps: 2 bit-identical entries")) << messages(v);
+
+  b.view(sentinel_view());
+  b.overlay_step({square(0)});
+  b.overlay_step({square(1)});
+  const ir::Diagnostics ok = validate_description(*b.finish(), 2);
+  EXPECT_TRUE(ok.items().empty()) << messages(ok);
+}
+
+TEST(SceneValidate, ATransformIsFinite) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  Draw2 d = square(0);
+  d.transform[4] = std::numeric_limits<float>::infinity();
+  b.overlay_step({d});
+  const ir::Diagnostics v = validate_description(*b.finish(), 1);
+  EXPECT_TRUE(names(v, "overlay.steps[0].draws[0].transform: holds a non-finite entry")) << messages(v);
+}
+
+TEST(SceneValidate, EveryHashIsItsRecords) {
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  b.overlay_step({square(0), square(2)});
+  const auto d = b.finish();
+  ASSERT_TRUE(validate_description(*d, 1).items().empty());
+
+  // A record changed after it was sealed: its leaf is stale.
+  std::vector<Draw2> stale = {*d->overlay[0]->draws[0], *d->overlay[0]->draws[1]};
+  stale[1].opacity = 0.5f;
+  const ir::Diagnostics v = validate_description(*with_step(*d, 0, stale), 1);
+  EXPECT_TRUE(names(v, "overlay.steps[0].draws[1]: its stored leaf")) << messages(v);
+
+  // Generated geometry named by a hash that is not its Path32's.
+  std::vector<Draw2> misnamed = {*d->overlay[0]->draws[0]};
+  misnamed[0].geometry.hash.bytes[0] ^= 1;
+  seal(misnamed[0]);
+  const ir::Diagnostics w = validate_description(*with_step(*d, 0, misnamed), 1);
+  EXPECT_TRUE(names(w, "overlay.steps[0].draws[0].geometry: names a hash other than its Path32's")) << messages(w);
+
+  // A stale section hash and a stale digest.
+  auto e = std::make_shared<FrameDescription>(*d);
+  auto view = std::make_shared<View>(*d->view);
+  view->exposure_ev100 = 1;
+  e->view = view;
+  const ir::Diagnostics x = validate_description(*e, 1);
+  EXPECT_TRUE(names(x, "view: its stored hash")) << messages(x);
+  e = std::make_shared<FrameDescription>(*d);
+  e->digest.bytes[31] ^= 1;
+  const ir::Diagnostics y = validate_description(*e, 1);
+  EXPECT_TRUE(names(y, "digest: its stored sections digest")) << messages(y);
+}
+
+TEST(SceneSteps, TheDistinct3DStepsAreOneUnlessAPerStepVectorHoldsMore) {
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Mat4 moved = identity;
+  moved[12] = 1;
+  {
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    EXPECT_EQ(scene3_steps(*b.finish()), 1u);
+  }
+  {  // a camera that moves over the frame's 4 steps
+    DescriptionBuilder b;
+    View v = sentinel_view();
+    for (int k = 0; k < 3; ++k) v.steps.push_back(v.steps[0]);
+    v.steps[3].view_from_world = moved;
+    b.view(v);
+    EXPECT_EQ(scene3_steps(*b.finish()), 4u);
+  }
+  {  // a still camera, one Draw3 that moves
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.model = {identity, moved};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 2u);
+  }
+  {  // a still camera and a kernel surface whose model holds and whose params differ per step
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.kind = Draw3::Kind::Kernel;
+    d.kernel.leaf_count = 2;
+    d.kernel.params = {0, 1, 0.5f, 1};  // two slices of two leaves
+    d.model = {identity};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 2u);
+  }
+  {  // one slice: the params held
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    Draw3 d;
+    d.kind = Draw3::Kind::Kernel;
+    d.kernel.leaf_count = 2;
+    d.kernel.params = {0, 1};
+    d.model = {identity};
+    b.draw3(d);
+    EXPECT_EQ(scene3_steps(*b.finish()), 1u);
+  }
+  {  // a card that moves
+    DescriptionBuilder b;
+    b.view(sentinel_view());
+    b.card({identity, moved, identity}, S::RadiometricDomain::DisplayReferred, {});
+    EXPECT_EQ(scene3_steps(*b.finish()), 3u);
+  }
+  // The rich snapshot holds two steps everywhere.
+  EXPECT_EQ(scene3_steps(*rich()), 2u);
+}
+
+}  // namespace
+}  // namespace palladion::scene

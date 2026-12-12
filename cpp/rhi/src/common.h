@@ -314,6 +314,7 @@ struct Dependency {
 struct Transition {
     Texture* texture = nullptr;
     bool fromUndefined = true;  // the old contents are not kept
+    bool initialized = false;   // the texture had a state before (else its image is still in its initial layout)
     TextureState from = TextureState::Sampled, to = TextureState::Sampled;
     Dependency dep;  // srcStages 0: nothing to wait for
 };

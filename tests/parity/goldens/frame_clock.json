@@ -2579,7 +2579,7 @@
    "members": [
     1
    ],
-   "name": "succession_one_object (absolute; part 1's acceptance case): a Succession of two members on one dot, move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each built where it is written, in a 0.25 s play. Each target is a place, not a step from a snapshot, so the values do not depend on the builder: the dot goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are under test",
+   "name": "succession_one_object (absolute; part 1's acceptance case): a Succession of two members on one dot, move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each a one-member AnimationGroup made where it is written, in a 0.25 s play. Each target is a place, not a step from a snapshot, so the values do not depend on the builder: the dot goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are under test. The steps use no Manim-only call, so they replay through `programs.run` on Palladion's side",
    "plays": [
     [
      "s"
@@ -2602,13 +2602,13 @@
      "live": [
       [
        "_MethodAnimation",
-       "Succession",
+       "AnimationGroup",
        false,
        false
       ],
       [
        "_MethodAnimation",
-       "Succession",
+       "AnimationGroup",
        false,
        false
       ]
@@ -2699,7 +2699,7 @@
     ],
     [
      "let",
-     "m1_m",
+     "m1",
      "m1_b",
      "move_to",
      {
@@ -2715,11 +2715,10 @@
      }
     ],
     [
-     "let",
-     "m1",
-     "m1_m",
-     "build",
-     []
+     "new",
+     "g_m1",
+     "AnimationGroup",
+     "$m1"
     ],
     [
      "let",
@@ -2734,7 +2733,7 @@
     ],
     [
      "let",
-     "m2_m",
+     "m2",
      "m2_b",
      "move_to",
      {
@@ -2750,18 +2749,17 @@
      }
     ],
     [
-     "let",
-     "m2",
-     "m2_m",
-     "build",
-     []
+     "new",
+     "g_m2",
+     "AnimationGroup",
+     "$m2"
     ],
     [
      "new",
      "s",
      "Succession",
-     "$m1",
-     "$m2"
+     "$g_m1",
+     "$g_m2"
     ]
    ],
    "watch": [

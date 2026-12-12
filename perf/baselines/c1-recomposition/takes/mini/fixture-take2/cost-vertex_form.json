@@ -1,0 +1,7 @@
+{"device": "metal Apple M2 Pro", "validation": false, "size": [1920, 1080], "preset": "master-1080p", "frames": 240, "level": 3,
+ "ms_per_frame": {"gpu_only": 0.663, "no_cache": 1.955, "cold_writing": 2.647, "warm_hits": 1.281},
+ "cold": {"rendered": 240, "stored": 240}, "warm": {"rendered": 0, "cached": 240},
+ "hit_ms": {"read": 0.103, "decode": 1.235, "hash": 4.228, "deliver_raw_file": 3.406},
+ "entry_encode_ms": 6.075, "entry_encode_split_ms": {"blake3": 4.215, "zstd": 1.858}, "entry_bytes": 30097, "raw_bytes": 8294400,
+ "hardware_threads": 10, "cold_rows": [
+  {"level": 3, "writers": 4, "ms_per_frame": 2.647, "stored": 240, "recording_thread_ms_per_frame": {"push_wait": 0.000, "publish": 0.091, "finish_wait": 0.028}, "writer_ms_per_entry": {"blake3": 4.420, "zstd": 2.031, "file": 0.234}}]}

@@ -50,20 +50,47 @@ def test_a_rate_short_of_one_finishes_after_the_loop():
     assert last["finish"] == alone["fps"]["30"]["frames"] and last["done"] == last["finish"]
 
 
+def paths(node, prefix=""):
+    """Every member's index path under a group spec, groups included, depth first."""
+    for i, m in enumerate(node["members"]):
+        p = f"{prefix}.{i}" if prefix else str(i)
+        yield p
+        if isinstance(m, dict):
+            yield from paths(m, p)
+
+
+def check_group(node, rows, begin, prefix=""):
+    """A group's members against the release's rules, recursively: a Succession begins its first member with
+    itself and hands off in one frame (a finish and the next begin on one frame); any other group begins every
+    member with itself; no member begins after its own finish."""
+    kids = [(f"{prefix}.{i}" if prefix else str(i), m) for i, m in enumerate(node["members"])]
+    for p, _ in kids:
+        b, f = rows[p]["begin"], rows[p]["finish"]
+        assert b is not None and f is not None and b <= f, (p, b, f)
+    if node["kind"] == "Succession":
+        assert rows[kids[0][0]]["begin"] == begin, (kids[0][0], begin)
+        for (p, _), (q, _) in zip(kids, kids[1:]):
+            assert rows[p]["finish"] == rows[q]["begin"], (p, q)
+    else:
+        for p, _ in kids:
+            assert rows[p]["begin"] == begin, (p, begin)
+    for p, m in kids:
+        if isinstance(m, dict):
+            check_group(m, rows, rows[p]["begin"], p)
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c["name"][:40])
 def test_frames_and_hand_offs_keep_the_loops_rules(case):
     beside = case["spec"].get("beside") or 0.0
     top = case["spec"]["group"]
+    assert sorted(case["fps"], key=int) == ["15", "30", "60"]
+    want = set(paths(top))
     for fps, run in case["fps"].items():
         n = run["frames"]
         assert n == len(np.arange(0, max(case["run_time"], beside), 1 / int(fps)))
-        rows = {p: dict(zip(FIELDS, v)) for p, v in run["members"].items()}
+        assert set(run["members"]) == want
+        assert all(len(v) == len(FIELDS) for v in run["members"].values())
+        rows = {p: dict(zip(FIELDS, v, strict=True)) for p, v in run["members"].items()}
         for m in rows.values():
             assert all(v is None or -1 <= v <= n for v in m.values())
-        if top["kind"] == "Succession":
-            tops = [rows[str(i)] for i in range(len(top["members"]))]
-            for a, b in zip(tops, tops[1:]):
-                assert a["finish"] == b["begin"]  # a hand-off is one frame: the finish and the next begin
-        else:
-            for i in range(len(top["members"])):
-                assert rows[str(i)]["begin"] == -1  # begun with the group
+        check_group(top, rows, -1)
