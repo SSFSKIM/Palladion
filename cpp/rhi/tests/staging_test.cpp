@@ -1,14 +1,19 @@
 // The upload staging pool's policy (C1 K2.h, src/staging.h), without a GPU: frame sequences replayed through the pool
 // as both backends drive it, with the renderer's frame slots (1 to 3 in flight) and a GPU that completes 0 to 3
-// submissions behind, counting the chunks allocated and freed and the bytes held. The battery shows the same on the
-// devices' counters.
+// submissions behind, counting the chunks allocated and freed and the bytes held. With a fixed lag the exact claims
+// hold (nothing allocated or freed once warm); with a lag that varies from frame to frame, the bounds the battery
+// asserts on the devices hold (battery/staging_test.cpp), whatever the GPU's pace does.
 #include "../src/staging.h"
+#include "staging_bound.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
+#include <map>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -16,6 +21,7 @@ namespace palladion::rhi::detail {
 namespace {
 
 using staging::chunkSize;
+using staging::kFitLimit;
 using staging::kFloorChunks;
 using staging::kIdleSubmissions;
 using staging::kMinChunk;
@@ -24,6 +30,7 @@ constexpr uint64_t MiB = 1ull << 20;
 struct Sim {
     StagingPool<int> pool;
     uint64_t allocated = 0, freed = 0, held = 0, heldPeak = 0;
+    std::map<uint64_t, int64_t> liveBySize;  // chunks held, by chunk size
     uint32_t failNext = 0;  // allocations that fail
     int nextId = 0;
     SubmitSerial last = 0, done = 0;
@@ -33,6 +40,7 @@ struct Sim {
         c.native = ++nextId;
         c.bytes = c.size;
         ++allocated;
+        ++liveBySize[c.size];
         held += c.bytes;
         heldPeak = std::max(heldPeak, held);
         return true;
@@ -41,6 +49,7 @@ struct Sim {
         EXPECT_LE(c.serial, done) << "chunk " << c.native << " released while submission " << c.serial
                                   << " may still read it";
         ++freed;
+        --liveBySize[c.size];
         held -= c.bytes;
     };
     // As the backends' stage: collect only when the open chunk lacks room.
@@ -247,6 +256,85 @@ TEST(StagingPool, AFailedAllocationIsRetriedOnceThenRefused) {
     s.completeThrough(s.last);
     s.pool.releaseAll(s.release);
     EXPECT_EQ(s.held, 0u);
+}
+
+// The bound the battery asserts on the devices (its derivation is in staging_bound.h).
+using staging_bound::Bound;
+using staging_bound::liveBound;
+
+// Lags that change from frame to frame, deterministic: the adverse patterns (a stretch long enough for the surplus to
+// idle out at lag 0, then the largest lag, and back; the shortest such cycle, for the most churn), and seeded random
+// sequences, per frame and in runs. A lag of n - 1 or more is the slots' own limit.
+std::vector<std::pair<std::string, std::vector<uint32_t>>> lagPatterns(uint32_t n, uint32_t frames) {
+    std::vector<std::pair<std::string, std::vector<uint32_t>>> out;
+    auto cycle = [&](const char* name, uint32_t first, uint32_t firstLag, uint32_t second, uint32_t secondLag) {
+        std::vector<uint32_t> l;
+        while (l.size() < frames) {
+            for (uint32_t i = 0; i < first && l.size() < frames; ++i) l.push_back(firstLag);
+            for (uint32_t i = 0; i < second && l.size() < frames; ++i) l.push_back(secondLag);
+        }
+        out.emplace_back(name, std::move(l));
+    };
+    cycle("0 for 100, then the largest for 100", 100, 0, 100, n);
+    cycle("the largest for 100, then 0 for 100", 100, n, 100, 0);
+    cycle("0 for 66, then the largest for n", uint32_t(kIdleSubmissions) + 2, 0, n, n);
+    cycle("alternating 0 and the largest", 1, 0, 1, n);
+    for (uint32_t seed = 1; seed <= 4; ++seed) {
+        std::mt19937 g(seed);
+        std::vector<uint32_t> l;
+        while (l.size() < frames) l.push_back(uint32_t(g() % (n + 1)));
+        out.emplace_back("random per frame, seed " + std::to_string(seed), std::move(l));
+        std::vector<uint32_t> runs;
+        while (runs.size() < frames) {
+            const uint32_t lag = uint32_t(g() % (n + 1)), len = 1 + uint32_t(g() % 90);
+            for (uint32_t i = 0; i < len && runs.size() < frames; ++i) runs.push_back(lag);
+        }
+        out.emplace_back("random runs, seed " + std::to_string(seed), std::move(runs));
+    }
+    return out;
+}
+
+// The battery's frames (one upload a frame: equal 5 MiB frames; 5 MiB and 8 MiB in turn, nested by the fit limit;
+// 5 MiB and 12 MiB in turn, past it) on a GPU whose lag changes from frame to frame: at every frame the chunks held, per
+// size and in all, stay within liveBound, the bytes held within its chunks' sizes, and the chunks freed within what the
+// 64-submission window allows over the frames so far (each chunk freed was held for more than 64 frames). Allocated is
+// held plus freed, so that bounds the churn too.
+TEST(StagingPool, ABoundHoldsWhateverTheGpusPace) {
+    constexpr uint32_t kFrames = 600;
+    for (const auto& [small, big] : std::vector<std::pair<uint64_t, uint64_t>>{{5 * MiB, 5 * MiB}, {5 * MiB, 8 * MiB},
+                                                                                {5 * MiB, 12 * MiB}})
+        for (uint32_t n = 1; n <= 3; ++n) {
+            const Bound b = liveBound(n, small, big);
+            uint64_t maxHeld = 0, maxFreed = 0;
+            for (const auto& [name, lags] : lagPatterns(n, kFrames)) {
+                Sim s;
+                const std::string what = std::to_string(n) + " in flight, " + std::to_string(small / MiB) + " and " +
+                                         std::to_string(big / MiB) + " MiB, lag " + name;
+                for (uint32_t f = 0; f < kFrames; ++f) {
+                    const SubmitSerial serial = s.last + 1;
+                    if (serial > n) s.completeThrough(serial - n);
+                    if (s.last > lags[f]) s.completeThrough(s.last - lags[f]);
+                    ASSERT_TRUE(s.upload(f % 2 ? big : small).chunk) << what;
+                    s.beginCommands();
+                    s.submit();
+                    const uint64_t live = s.allocated - s.freed;
+                    ASSERT_LE(live, b.total()) << what << ", frame " << f;
+                    ASSERT_LE(s.liveBySize[chunkSize(small)], int64_t(small == big ? b.total() : b.small))
+                        << what << ", frame " << f;
+                    if (small != big) ASSERT_LE(s.liveBySize[chunkSize(big)], int64_t(b.big)) << what << ", frame " << f;
+                    ASSERT_LE(s.held, b.small * chunkSize(small) + b.big * chunkSize(big)) << what << ", frame " << f;
+                    ASSERT_LE(s.freed, b.total() * (f + 1) / kIdleSubmissions) << what << ", frame " << f;
+                    maxHeld = std::max(maxHeld, live);
+                }
+                maxFreed = std::max(maxFreed, s.freed);
+            }
+            // How close the patterns come to the bound (for the record; the bound is what is proved).
+            std::printf("[staging] %u in flight, %llu and %llu MiB: at most %llu chunks held (bound %llu), %llu freed "
+                        "over %u frames (bound %llu)\n",
+                        n, (unsigned long long)(small / MiB), (unsigned long long)(big / MiB),
+                        (unsigned long long)maxHeld, (unsigned long long)b.total(), (unsigned long long)maxFreed,
+                        kFrames, (unsigned long long)(b.total() * kFrames / kIdleSubmissions));
+        }
 }
 
 }  // namespace
