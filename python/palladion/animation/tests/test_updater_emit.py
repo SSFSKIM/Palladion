@@ -330,6 +330,9 @@ def test_a_quiet_site_that_calls_what_it_was_passed_stays_watched(emitting):
     rng = np.random.default_rng(2)
     _builds(lambda m, dt: m.set_x(X.summation(3, X.sin)))
     _refused_draw(lambda m, dt: m.set_x(X.summation(3, rng.normal)))
+    plus_one = X.const(1.0).__add__  # a bound method of palladion's own object: the local the CALL reports
+    _builds(lambda m, dt: m.set_x(X.summation(3, plus_one)))
+    _refused_draw(lambda m, dt: m.set_x(X.summation(3, rng.normal)))
 
 
 def test_an_updater_without_dt_is_told_to_take_one_and_the_remedy_builds(emitting):

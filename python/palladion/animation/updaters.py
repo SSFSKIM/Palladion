@@ -135,7 +135,9 @@ held for every frame (`_refusing_draws`); the values drawn before the timeline i
 `SampledTable`, read at the seconds the updater counts, step as Manim's draws do. A
 generator made and seeded inside the call is refused too, though Manim then draws the same
 value each frame. Not seen: a draw outside those generators (`os.urandom`, `uuid.uuid4()`)
-and one made from C or Cython code, which calls no Python method.
+and one made from C or Cython code, which calls no Python method; nor a generator's
+method stored on an object and called later through an attribute by palladion's own code,
+at a site that once called a safe function there.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
