@@ -99,6 +99,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
 - **C0, base.**
   - Merge the trunk that carries part 1. Take V10's df5c3081 (suspension 34–38, `is_sq`) and the frame-clock goldens, if they are not already on trunk.
   - Drop the strict xfails for seams that are now on trunk.
+  - The merge with part 1 brings `Compiler.child_bound` (de0dc4efe) and the flattened `Edge.child` together. C1's mapping reads both, so neither lands in head 2 without the other.
   - Remove P4's refusal and its test (appendix). Head 2's cuts replace it.
   - **`Edge.child` now names the flattened root child.** Before part 1 it named the root `Sequential`'s direct child. What in head 1 (d87d13dc) leans on the old meaning, and what the merge carries:
     1. **`python/palladion/animation/updaters.py:2034-2035`, `_refuse_return`.** The remedy reads "Put `AddUpdater(h, fn)` after `{_play(last.on.child)}` at `{_where(last.on.child.site)}`, the child of the scene's root Sequential that brings h back on". With a flattened child, this can name an item inside a nested `Sequential`. An `AddUpdater` placed there is refused by `_placed` (`:1868-1883`), which admits updater items only as direct children of the root `Sequential`, and `_timed` (`:1897`) reads only those.
@@ -111,8 +112,15 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
     Nothing else in head 1 reads `Edge.child`. `_edge_pt` (`:2000-2011`) and `_edge_text` (`:2013-2015`) read `Edge.item` and `Edge.at`, and no code maps a child to its interval through `Edge.child`.
 - **C1, declarations** [part 1's pass; P1 and P2, settled].
   - `_declare_steps` on the handle declares each attachment of an updater with a parameter named `dt`. It declares by signature, not body.
-  - The window runs from the scene's start or an `AddUpdater` item to a removal item or the scene's end. `_declare_steps` cuts it against `on_lists`, which answers from the declaration pass on (P1).
-  - An endpoint at a zero-length child moves to the neighbouring child of positive length (Q4).
+  - The window runs from the scene's start or an `AddUpdater` item to a removal item or the scene's end. `_declare_steps` cuts it against `on_lists`, which answers from the declaration pass on (P1). It declares `declare_steps(node, (start, end))`, each end a root child as B2 flattens the root, both covered, and `end=None` for the scene's end.
+  - **The mapping from an `on_lists` edge** (V3's rule; frame-clock plan B3 at de0dc4efe, "The span's form"). C1 reads `Compiler.child_bound(edge)` and nothing else. It does not read the edge's `at`, which belongs to an item that is often nested.
+    - An edge maps to its `Edge.child`, covered.
+    - Two exceptions: an `on` whose `child_bound` is `"end"` starts at the next child, and an `off` whose `child_bound` is `"begin"` ends at the previous child.
+    - An `off` of `STOPPED` maps to `end=None`.
+    - The root's own begin maps to the first child. Where the root is not a `Sequential`, the child is the root.
+    - `None` (an edge inside its child, or one that cannot be decided before the solve) covers the whole child. That costs at most one extra child.
+  - C1 passes zero-length children as `on_lists` gives them and moves nothing. Q4's move, and the empty span it can leave, belong to `declare_steps`.
+  - `child_bound`'s own rules (which edges are `"begin"` or `"end"` under each clock) are V3's and part 1's, and part 2 changes them. V5's side does not restate or test them; it tests only the mapping above.
   - A window that meets no interval declares nothing. One that meets two is head 1's return refusal, which stands in head 2.
   - **Where the model did not reach the holder** (frame-clock plan §10, "Membership past a stop"):
     - a span open at the stop runs to its removal item or the scene's end;
@@ -136,6 +144,64 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - So `RemoveUpdater` and `ClearUpdaters` between two children keep the ending child's end calls and lose the next child's first-frame call. `AddUpdater` gets the next child's first-frame call, and on a non-static wait its entry call too.
   - **Render-time form (approved by C3):** the clip over a static wait covers only the wait's last frame interval. Its v[0] is the held value and its one step lands on the next item's first frame, so the node stays on the static path for the rest of the wait. The picture and the samples are the row's.
   - Proves A4.
+- **C3b, the item's start at a boundary's zero step** [C3; C4's form (2) for the base read; `Compiler.root_child`, `Compiler.child_bound`; C3's ruling, binding].
+  - **The difference it closes.** At a boundary's zero step, `fn` at `dt` = 0 reads the value in force before a clip that starts at that boundary becomes active. So does form (2)'s base at t = 0. Manim instead reads the animation at progress 0.
+    - The two differ only where an item that begins at that boundary writes a property from an authored start of its own, and `fn` reads that property. Examples: `FadeIn`'s opacity, `Create`'s trim, a grow's scale, a shifted fade's position. A tween from the value in force is not a case.
+    - V1's part-1 fixture shows it: a tracker at 0.25 under a tween from 1.5 reads 0.25, where Manim reads 1.5. It is the step clip's standing left-limit difference.
+  - **What must be true** (under the option; C3's ruling):
+    1. **Detection, every case.** At each zero-step call (C3's k calls at a boundary, C4's form (2) base), the emitter finds each leaf read of `fn` whose node and property an item beginning at that boundary writes from a start that is not the value in force.
+    2. **A stateful step** (the read folds into state: the write reads its old value or `dt`, or advances state kept in Python). Trace `fn` at `dt` = 0. Wherever the folded expression still reads such a property and the item's start can be written, write that start in place of the read with `replace_leaves`, as head 1 does (`updaters.py:1114`, `:1142` at d87d13dc). That is exact. Where the start cannot be written, refuse by name with one remedy, tested as worded.
+    3. **A stateless step.** Write the start where it can be written. Where it cannot, record a named one-frame difference in Limits (the emitter's module docstring, `updaters.py:125` at d87d13dc). It is not a refusal.
+    4. **The substitution is built** if the owner's reference set holds the case at all; one scene is enough, and V10 is counting. Detection, the refusal and the named difference are built in every case.
+    5. **The control does not change.** A tween from the value in force builds to the bytes it built to under C3.
+    6. Form (1)'s zero sample is read at f0, inside the item's clip at progress 0, so it already reads the start. A test asserts this rather than building anything.
+  - **What it reads from the compile.**
+    - The plays that begin at the boundary: those inside the next root child (`Compiler.root_child`) whose begin edge `Compiler.child_bound` answers `"begin"`. A `Succession`'s later member answers `None`, and Manim begins it later, so it is not a case. Every member of a lagged `AnimationGroup` counts, because Manim's `begin` puts every member at its start at progress 0.
+    - Each such play's `Change`s as the compile writes them, a group's composed (`timeline/animation.py:228`). The start of a change is `value(0, current)`, with `current` the property's value in force, which is the read leaf itself. This is uniform for every class whose motion is `Change`s. The `tween` marker is not; only some classes set it.
+    - **Advisory, the identity test.** A start is the value in force when `value(0, cur)` folds to `cur`. Where folding cannot show it, the change counts as a case (C3's amendment at landing: an equality sampled at a value or two could pass a start that differs elsewhere, and this test must not fail open; a class it over-counts is named and given a start that folds).
+    - The traced `fn`'s leaf reads, from head 1's trace.
+  - **The classes, by how their start is exposed** (each `changes()` cited):
+    1. **The start can be written** (`value(0, cur)` is the authored start):
+       - `FadeIn`, its opacity from `base · alpha` and, with `shift`, `scale` or `target_position`, its backwards chain (`fading.py:85`, `:104`; chain `backwards=fade_in` `:51`).
+       - `Create`, `Uncreate` (trim; `ShowPartial._set_up` `creation.py:104` through `_Prepared.changes` `:52`; a path's trim `mobject/vmobject.py:554`, a glyph's `glyphs/parts.py:163`, a traced plot's range tracker `plot/functions.py:377`).
+       - `DrawBorderThenFill`, `Write`, `Unwrite` (outline paint and trim; `creation.py:344`, `_paint` `:362`, through `:52`).
+       - `SpiralIn` (offset and opacity; `creation.py:542`, through `:52`).
+       - `ShowIncreasingSubsets`, `ShowSubmobjectsOneByOne` (opacity by count; `creation.py:653`).
+       - `GrowFromPoint`, `GrowFromCenter`, `GrowFromEdge`, `GrowArrow` (backwards chain from scale 0 at the point; `growing.py:93`, `Recorded.changes` `recorded.py:62`; arrow parts `_arrow.py:275`).
+       - `SpinInFromNothing` (`growing.py:208`).
+       - `MoveAlongPath` (the path's point at `rate(0)`; `movement.py:169`).
+       - `ShowPassingFlash` (trim from 0; `indication.py:215` through `creation.py:52`).
+       - `Blink` (its `_SetOpacity` members set opacity outright from the first frame; `indication.py:500`, `_shape` 1).
+       - On nodes the animation makes itself, which no author's updater reaches, so nothing is built for them: `Flash` (`indication.py:290`), `ShowPassingFlashWithThinningStrokeWidth` (`:229`), `Circumscribe` (`:410`), `Broadcast` (`specialized.py:56`).
+    2. **A start exists but cannot be written in place of the read.** Refused for a stateful step; a named difference for a stateless one, until the class exposes it.
+       - `Homotopy`, `SmoothedVectorizedHomotopy`, `ComplexHomotopy`: a warp of geometry, not a property value (`movement_warp.py:108`, `homotopies.py:35`, `:52`). Their start is the homotopy at t = 0, which need not be the identity.
+       - `FadeTransform`, `FadeTransformPieces` (`morph/fade.py:228`, `:342`). Manim ghosts the target itself to the source at the start, where it is moved there at opacity 0. Here a build-time copy (`_copy`) carries that start, and the target's own node stays as authored. So the start is on another node than the one `fn` reads. The source side is the value in force.
+       - `TransformMatchingShapes` (`morph/matching.py:531`, `_write_clips` `:526`): morph pairs and `FadeTransformPieces` copies, chosen by matching at build.
+    3. **A tween from the value in force, so not a case:**
+       - `FadeOut`, its opacity `cur · (1 − alpha)` and its forward chain (`fading.py:85`).
+       - `.animate` (`mobject/animate.py:498`, `_toward_changes` `:1546`). A layout container's pose (`:491`) also starts from the pose in force, and a read there is the base layout's whatever the timeline poses (`layout/containers.py`, `Flex`'s docstring), which is a standing difference and not C3b's.
+       - `Rotate`, `Rotating` (`rotation.py:70`).
+       - `Indicate` (`indication.py:188`, forward chain, `there_and_back`).
+       - `Wiggle` (`indication.py:335`).
+       - `FocusOn` (`indication.py:116`, from its own dot as built).
+       - `FadeToColor`, `ScaleInPlace`, `ShrinkToCenter`, `ApplyPointwiseFunctionToCenter` (forward chains, `recorded.py:62`).
+       - `CyclicReplace`, `Swap` (`transform.py:85`).
+       - `ApplyPointwiseFunction`, `ApplyComplexFunction`, `ApplyMatrix`, `MatrixTransform` (warps that are the identity at progress 0; `pointwise.py:223`).
+       - `PhaseFlow` (`phaseflow.py:223`).
+       - `ApplyWave`: Manim's wave stands outside the subject at t = 0 (`homotopies.py:98`).
+       - `ReplacementTransform`, `TransformFromCopy`, `ClockwiseTransform`, `CounterclockwiseTransform`. Their morph starts at the source's points and `morph_progress` from 0 (`morph/morphing.py:434`, `:454`); the target is untouched until the end, as in Manim.
+       - `SpringTo`, baked from the value in force (`spring.py:143`).
+       - `Add` writes no property (`add.py:17`).
+       - `ChangeSpeed` (`speedmodifier.py:127`) takes its held animation's group.
+       - `AnimationGroup`, `LaggedStart`, `LaggedStartMap` (`timeline/composition.py:185`) take their members' groups. `Succession` takes member 0's.
+  - **Goldens, from V10's runner** (V10 registers each before C3b is reviewed):
+    - `FadeIn`'s opacity read by a follower (stateless);
+    - the same read folded into a counter (stateful);
+    - `Create`'s trim read at the boundary;
+    - a grow (`GrowFromCenter`'s scale);
+    - the control: a tween from the value in force (`.animate`), which must not change.
+  - **Cost.** About 150–250 lines with the substitution, about 60 without (detection, the refusal and the named difference alone).
+  - Proves A4 and A5 at the boundary for an item with an authored start.
 - **C4, first-child forms** [C2; `Compiler.stepped`; `Compiler.first_frame` for f0; V1's first-child engine fixtures].
   - **Form (2), at t = 0:** the base is `fn` traced once at `dt` = 0, with live reads kept.
   - **Form (1), mid-scene:** the first clip starts at f0 − 1, and sample 1 is `fn` at `dt` = 0.
