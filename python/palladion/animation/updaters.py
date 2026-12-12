@@ -175,13 +175,14 @@ stays a named difference:
   follows a fade's shift, a grow and a `Create`.
 
 A member of the drawn handle without points (an empty `VGroup()`) leaves no read when
-read, where Manim's morph fills it with moving parts: an updater that reaches one, by its
-argument or by what it captures, is refused as a read of it. A member the pair share is
-refused during the play as any member of the source is, in whatever slot. After the play a
-read of it, the target's remedy among them, is not refused: it reads where the member is
-drawn here, where Manim's, shared in another slot, stays at the place of the member the
-release pairs it with (`VGroup(c, a)` into `VGroup(b, c)`: `c` moves from x = 0 to `b`'s
-x = 2 and stays there, `shared_swapped.out` in head 1's runs).
+read, where Manim's morph fills it with moving parts (`grown_member.out` and
+`grown_member_copy.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`): an updater
+that reaches one, by its argument or by what it captures, is refused as a read of it. A
+member the pair share is refused during the play as any member of the source is, in
+whatever slot. After the play a read of it, the target's remedy among them, is not refused:
+it reads where the member is drawn here, where Manim's, shared in another slot, stays at the
+place of the member the release pairs it with (`VGroup(c, a)` into `VGroup(b, c)`: `c` moves
+from x = 0 to `b`'s x = 2 and stays there, `shared_swapped.out` in the same directory).
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over

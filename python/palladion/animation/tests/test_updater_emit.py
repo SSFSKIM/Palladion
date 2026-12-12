@@ -1615,8 +1615,8 @@ def _empty_member(src, tgt, empty, upd, after):
 @pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
 def test_a_read_of_a_morphed_sources_empty_member_is_refused_and_the_remedy_builds(after, suspending):
     """`part = src[1]`, an empty `VGroup()` the morph fills (Manim's centre of it moves from
-    the origin to the target's square, `grown_member.out` in head 1's runs), reads as
-    nothing and leaves no `Read`: a stateful chaser of it during the play, and a stateless
+    the origin to the target's square, `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/grown_member.out`),
+    reads as nothing and leaves no `Read`: a stateful chaser of it during the play, and a stateless
     follower of it after, are refused by its being reached."""
     src, tgt, e, _, _ = _grown_member()
     part = src[1]
@@ -1647,8 +1647,8 @@ def test_a_member_the_pair_share_is_refused_during_the_play_and_reading_the_targ
     """A read of the source is refused, and the remedy that reads the target builds, though
     the target's box reads the shared member. A stateful read of the shared member during
     the play is refused in either slot, comparing nothing (Manim's stays at x = 0 in its
-    own slot and moves to 2 in another, `shared_swapped.out` in head 1's runs), and its
-    remedy builds; after the play a read of it is admitted."""
+    own slot and moves to 2 in another, `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/shared_swapped.out`),
+    and its remedy builds; after the play a read of it is admitted."""
     src, tgt, common = _sharing(swapped)
     e = dot("e")
     f = _follower(src) if after else _chaser(src)
