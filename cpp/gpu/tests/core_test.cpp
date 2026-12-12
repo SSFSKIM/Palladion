@@ -2538,20 +2538,27 @@ TEST(Watchdog, AnObserversStampIsRightOrNoneNeverAWrongTime) {
     st.put(13, 1300);  // 8 later: the same slot
     EXPECT_EQ(st.get(5), 0u) << "overwritten";
     EXPECT_EQ(st.get(13), 1300u);
-    // A writer that stamps every serial with ten times itself, and readers that must never see another value.
+    // A writer that stamps every serial with ten times itself, and readers that must never see another value. A fresh
+    // ring: the one above still holds 13's stamp of 1300, which a reader reaching 13 before the writer would read.
+    detail::EndStamps<8> race;
     std::atomic<bool> stop{false};
-    std::atomic<uint64_t> wrong{0}, right{0};
+    std::atomic<uint64_t> wrong{0}, right{0}, at{0};
+    std::atomic<int> started{0};
+    // It starts once every reader has, and writes until the readers have read many stamps (bounded).
     std::thread writer([&] {
-        for (uint64_t s = 1; s < 200000; ++s) st.put(s, s * 10);
+        while (started.load() < 3) std::this_thread::yield();
+        for (uint64_t s = 1; s < 200000 || (right.load() < 1000 && s < 100000000); ++s) race.put(s, s * 10), at.store(s);
         stop = true;
     });
+    // Each reader reads the serials just behind the writer (the slots it is overwriting), and some ahead of it.
     std::vector<std::thread> readers;
     for (int r = 0; r < 3; ++r)
-        readers.emplace_back([&] {
-            uint64_t s = 1;
-            while (!stop.load()) {
-                if (const uint64_t ns = st.get(s); ns) (ns == s * 10 ? right : wrong)++;
-                s = s % 200000 + 1;
+        readers.emplace_back([&, r] {
+            started++;
+            for (uint64_t k = uint64_t(r); !stop.load(); ++k) {
+                const uint64_t s = at.load() + 2 - k % 10;
+                if (s == 0) continue;
+                if (const uint64_t ns = race.get(s); ns) (ns == s * 10 ? right : wrong)++;
             }
         });
     writer.join();

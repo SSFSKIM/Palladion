@@ -111,7 +111,8 @@ void watchdogWrite(const char* text, size_t n);
 // stamps are kept. A stamp is read only if its slot names the serial on both sides of the read (the writer clears the
 // slot's serial first), so a stamp overwritten by a serial N later, never written (the observer started late, or lost
 // the race to the reader), or being written reads as none (0), never as a wrong time. More than N serials outstanding
-// at once lose the oldest ones' stamps that way.
+// at once lose the oldest ones' stamps that way. Its premise: each serial is put at most once in a ring's lifetime (a
+// device never reuses a serial), which is what makes a read right or none.
 template <size_t N>
 class EndStamps {
 public:
