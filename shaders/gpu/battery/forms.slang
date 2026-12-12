@@ -47,13 +47,9 @@ struct BumpPush {
 
 // The take-back form's three atomic steps on the use counter, so a test can also run them in an order it chooses. It
 // counts no demand.
-uint takeBackAdd(BumpCounter* c, uint words) {
-    uint old;
-    InterlockedAdd(c->used, words, old);
-    return old;
-}
+uint takeBackAdd(BumpCounter* c, uint words) { return c->used.add(words, MemoryOrder.Relaxed); }
 bool takeBackFits(BumpCounter* c, uint old, uint words) { return old <= c->capacity && words <= c->capacity - old; }
-void takeBackReturn(BumpCounter* c, uint words) { InterlockedAdd(c->used, 0u - words); }
+void takeBackReturn(BumpCounter* c, uint words) { c->used.sub(words, MemoryOrder.Relaxed); }
 
 uint takeBackForm(BumpCounter* c, uint words) {
     const uint old = takeBackAdd(c, words);
@@ -82,8 +78,9 @@ void csBump(uint3 t : SV_DispatchThreadID) {
 // run: with 2 of 10 words handed out, A (10 words) adds and does not fit; B (5) adds and does not fit; A takes its 10
 // back; C (3) adds and fits, taking [7, 10); B takes its 5 back; D (4) adds and fits, taking [5, 9), which overlaps C's.
 // The same four requests in the same order through the unguarded add: A's add passes the capacity, so all four are
-// refused and the use counter ends at 24; and through the guarded add: A adds and is refused (counted), and B, C and D
-// find the counter past the capacity, make no add and are counted: the demand counter ends at 22, the use counter 12.
+// refused and the use counter ends at 24; and through the guarded add: A adds and is refused, counting the 2 of its
+// words past the capacity, and B, C and D find the counter past the capacity, make no add and are counted whole: the
+// demand counter ends at 14, the use counter at 12.
 struct ScriptPush {
     BumpCounter* takeBack;  // each counter starts at used 2, capacity 10, demand 0
     BumpCounter* unguarded;
@@ -111,6 +108,26 @@ void csBumpScript(uint3 t : SV_DispatchThreadID) {
         gScript.out[4 + i] = bumpTake(gScript.unguarded, sizes[i]);
         gScript.out[8 + i] = bumpTakeGuarded(gScript.guarded, sizes[i]);
     }
+}
+
+// The guarded add's refusals (gpu.h, the bump helper), on two threads of one group, against counters of capacity 10:
+// `gap` at 8, thread 0 asks 3 (refused after its add: 1 word past the capacity is counted); `cross` at 8, both threads
+// ask 3 (in lockstep both read 8 and add; one after the other, the second finds 11 and makes no add: either way 4 words
+// are counted); `full` at 10, thread 0 asks 2 (refused at the read: counted whole, the use counter unchanged).
+struct GuardedPush {
+    BumpCounter* gap;
+    BumpCounter* cross;
+    BumpCounter* full;
+    uint* out;  // what each request got: gap's, cross's two, full's
+};
+[[vk::push_constant]] ConstantBuffer<GuardedPush> gGuarded;
+
+[shader("compute")]
+[numthreads(2, 1, 1)]
+void csBumpGuardedRefusals(uint3 t : SV_DispatchThreadID) {
+    if (t.x == 0) gGuarded.out[0] = bumpTakeGuarded(gGuarded.gap, 3u);
+    gGuarded.out[1 + t.x] = bumpTakeGuarded(gGuarded.cross, 3u);
+    if (t.x == 0) gGuarded.out[3] = bumpTakeGuarded(gGuarded.full, 2u);
 }
 
 // An indirect dispatch's guard (gpu.h, BumpPool::maxThreads): thread i, below the maximum pushed to it, asks for

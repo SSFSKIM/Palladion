@@ -99,6 +99,9 @@ std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
 // The submissions the device has recorded timing work of their own for (Vulkan: a submission's two timestamp writes,
 // their query set and command buffers; DeviceOptions::submissionTiming). Zero elsewhere.
 uint64_t submissionTimingWork(Device&);
+// The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
+// was never committed runs its next commit zero-length.
+uint64_t commandBuffersRecycledUncommitted(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

@@ -387,6 +387,7 @@ public:
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
+    bool writtenBefore(const RecordingImpl&, uint32_t slot) const;
     SlotView view(uint32_t use) const;  // under the lock
 
     ListImpl* list = nullptr;
@@ -495,11 +496,11 @@ public:
     std::vector<Serial> timestampSerial;  // per pass, the submission that wrote it
     Serial lastSerial = 0;
     // The bump helper's pools (PassEncoder::bump), by slot and header offset: what was declared, and the load (threads
-    // x largest request) every dispatch declaring it has added.
+    // x largest request) every dispatch declaring it has added. Kernels sharing a pool may differ in BumpDemand (the
+    // pool's is LowerBound when any is: gpu.h), which no check here needs.
     struct BumpState {
         uint32_t capacity = 0;
         BumpForm form = BumpForm::Unguarded;
-        BumpDemand demand = BumpDemand::Exact;
         uint64_t load = 0;  // unguarded: threads x largest request, saturating
     };
     std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
@@ -1366,6 +1367,20 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     return ok;
 }
 
+// Whether a pass of the graph before this one has a Write use of `slot`: the slot's contents, an unguarded pool's
+// header among them, are this graph's own from there (a frame-local slot's first use is a Write, so only a carried
+// slot can fail this).
+bool PassImpl::writtenBefore(const RecordingImpl& r, uint32_t slot) const {
+    for (uint32_t p = 0; p < pass; ++p) {
+        const PassDecl& pd = r.graph->passes[p];
+        for (uint32_t i = 0; i < pd.useCount; ++i) {
+            const UseDecl& u = r.graph->uses[pd.firstUse + i];
+            if (u.slot == slot && u.access == Access::Write) return true;
+        }
+    }
+    return false;
+}
+
 // The bump helper's declarations (gpu.h, the bump helper). Checked here what a declaration alone shows, a guarded
 // pool's whole check among it; an unguarded pool's load at each dispatch (bumpLoad).
 void PassImpl::bump(const BumpPool& b) {
@@ -1381,7 +1396,8 @@ void PassImpl::bump(const BumpPool& b) {
         else if (!u) why = "use " + std::to_string(b.use) + " is not one of the pass's";
         else if (r.graph->slots[u->slot].kind != SlotKind::Bytes) why = "the pool's header is not in a Bytes slot";
         else if (u->access != Access::ReadWrite) why = "the pool's use is not ReadWrite (a kernel bumps its header)";
-        else if (b.offset % 4 || b.offset + sizeof(BumpCounterWords) > r.graph->slots[u->slot].bytes)
+        else if (const uint64_t bytes = r.graph->slots[u->slot].bytes;
+                 b.offset % 4 || b.offset > bytes || bytes - b.offset < sizeof(BumpCounterWords))
             why = "the header (16 bytes at offset " + std::to_string(b.offset) + ") does not lie in its slot, aligned";
         else if (b.maxRequest == 0) why = "a largest request of 0 words";
         else if (!guarded && pd.kind == PassKind::Native)
@@ -1389,6 +1405,9 @@ void PassImpl::bump(const BumpPool& b) {
         else if (!guarded && u->stages != kStageCompute)
             why = "an unguarded pool whose use is not at kStageCompute alone: a rasterised stage's invocations are the "
                   "rasteriser's and no recording call knows them, so it bumps by the guarded form";
+        else if (!guarded && !writtenBefore(r, u->slot))
+            why = "an unguarded pool whose header no earlier pass of the graph writes (a Write use): its use counter "
+                  "comes from an earlier graph, whose load this recording cannot count";
         else if (guarded && (uint64_t(1) << 32) - b.capacity <= kBumpInFlight * b.maxRequest)
             why = "a guarded pool of capacity " + std::to_string(b.capacity) + " whose largest request (" +
                   std::to_string(b.maxRequest) + ") x the invocations in flight (kBumpInFlight, 2^24) reaches 2^32 "
@@ -1396,9 +1415,9 @@ void PassImpl::bump(const BumpPool& b) {
         if (why.empty()) {
             auto [it, fresh] = r.bumpPools.try_emplace({u->slot, b.offset});
             RecordingImpl::BumpState& st = it->second;
-            if (fresh) st.capacity = b.capacity, st.form = b.form, st.demand = b.demand;
-            else if (st.capacity != b.capacity || st.form != b.form || st.demand != b.demand)
-                why = "the pool was declared with another capacity, form or demand earlier in the recording";
+            if (fresh) st.capacity = b.capacity, st.form = b.form;
+            else if (st.capacity != b.capacity || st.form != b.form)
+                why = "the pool was declared with another capacity or form earlier in the recording";
         }
         if (!why.empty()) {
             r.refuse("bump: pass " + r.passName(pass) + ": " + why, d);

@@ -9,11 +9,12 @@
 // the layer checks at record: capacity + threads x largest request < 2^32.
 //
 // bumpTakeGuarded, the guarded add (any stage; required at a rasterised one, whose invocations no recording call
-// knows). It reads the use counter first and, when that is at or beyond the capacity, makes no add; otherwise it makes
-// the one add, granted when the counter before it is at most capacity - n. Every refused request, either way, adds its
-// size to the demand counter. The pool overflowed when the demand counter is non-zero, and a retry is sized by the
-// capacity plus the demand counter, so correctness does not rest on the use counter not wrapping (gpu.h); the record-
-// time check takes a stated bound on invocations in flight (kBumpInFlight).
+// knows). It reads the use counter first, by an atomic load, and, when that is at or beyond the capacity, makes no add;
+// otherwise it makes the one add, granted when the counter before it is at most capacity - n. A request refused at the
+// read adds its size to the demand counter; one refused after its add adds only its part beyond the capacity, the use
+// counter holding the rest. The pool overflowed when the demand counter is non-zero, and capacity + demand counter is
+// the demand, so correctness does not rest on the use counter not wrapping (gpu.h); the record-time check takes a
+// stated bound on invocations in flight (kBumpInFlight).
 //
 // Either way, a refused thread makes no further request of that pool in that pass, writes nothing through the refused
 // request, and calls bumpRest once with what it would still have asked (an Exact kernel) or not at all (LowerBound).
@@ -21,7 +22,7 @@
 module bump;
 
 public struct BumpCounter {
-    public uint used;      // the use counter
+    public Atomic<uint> used;  // the use counter: every access atomic (device scope, relaxed)
     public uint capacity;  // words the pool holds (the CPU sets it)
     public uint restLo;    // the demand counter, low word
     public uint restHi;    // and high word
@@ -38,23 +39,24 @@ void countDemand(BumpCounter* c, uint words) {
 
 // The unguarded add: the first word of `words` granted to this request, or kRefused.
 public uint bumpTake(BumpCounter* c, uint words) {
-    uint old;
-    InterlockedAdd(c->used, words, old);
+    const uint old = c->used.add(words, MemoryOrder.Relaxed);
     const uint capacity = c->capacity;
     return old <= capacity && words <= capacity - old ? old : kRefused;
 }
 
-// The guarded add: the first word of `words` granted to this request, or kRefused (its size then counted as demand).
-// The first read is a plain one: whatever it returns, the add's own return decides, and a value at or past the capacity
-// refuses and counts the request, which only condemns the pass.
+// The guarded add: the first word of `words` granted to this request, or kRefused (what it adds to the demand counter
+// then counted). The read is an atomic load, as the other threads' adds to the word are atomic: whatever it returns, a
+// value below the capacity leads to the add, whose own return decides.
 public uint bumpTakeGuarded(BumpCounter* c, uint words) {
     const uint capacity = c->capacity;
-    if (c->used < capacity) {
-        uint old;
-        InterlockedAdd(c->used, words, old);
-        if (words <= capacity && old <= capacity - words) return old;
+    if (c->used.load(MemoryOrder.Relaxed) >= capacity) {
+        countDemand(c, words);  // no add: the whole request
+        return kRefused;
     }
-    countDemand(c, words);
+    const uint before = c->used.add(words, MemoryOrder.Relaxed);
+    if (words <= capacity && before <= capacity - words) return before;
+    // Refused after its add: the use counter took the part within the capacity, the demand counter takes the rest.
+    countDemand(c, before >= capacity ? words : before + words - capacity);
     return kRefused;
 }
 

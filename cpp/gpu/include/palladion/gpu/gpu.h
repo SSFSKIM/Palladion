@@ -519,10 +519,13 @@ struct RenderArea {
 //    demand counter. Sound while the use counter cannot wrap: capacity + threads x largest request < 2^32, the threads
 //    being every thread that can request from the pool in the recording, checked as each dispatch is recorded.
 //  - Guarded (any stage; a rasterised one's invocations are the rasteriser's, and no recording call knows them): the
-//    kernel reads the use counter first and, when it is at or beyond the capacity, makes no add; otherwise it makes the
-//    one add, granted when the counter before it is at most capacity - n. Every refused request adds its size to the
-//    demand counter. The pool overflowed when the demand counter is non-zero, never by the use counter against the
-//    capacity, and a retry is sized by the capacity plus the demand counter (over by less than one largest request).
+//    kernel reads the use counter first, by an atomic load (device scope, relaxed), and, when it is at or beyond the
+//    capacity, makes no add; otherwise it makes the one add, granted when the counter before it is at most
+//    capacity - n. A request refused at the read adds its size n to the demand counter; one refused after its add adds
+//    only its part beyond the capacity (n when the counter before it was at or past the capacity, before + n - capacity
+//    when it was below), the counter itself holding the rest. So the demand counter is non-zero exactly when a request
+//    was refused, which is the overflow test (never the use counter against the capacity), and capacity + demand
+//    counter is the demand: exact for an Exact kernel, at most the true demand for a LowerBound one.
 //    So correctness does not rest on the use counter not wrapping: to wrap it must pass the capacity, the request that
 //    took it past was counted, and the pass is condemned. The record-time check is capacity + kBumpInFlight x largest
 //    request < 2^32, kBumpInFlight being the classes' stated bound on invocations in flight between a kernel's read
@@ -539,7 +542,7 @@ enum class BumpDemand : uint8_t {
     Exact,       // a refused thread adds the rest of its demand: the demand read back is a sufficient capacity
     LowerBound,  // the kernel cannot compute the rest: a refused thread adds nothing beyond its refused request, so the
                  // demand read back is at most the true one, and a retry may overflow again
-};
+};  // A pool bumped by kernels that differ is LowerBound when any of them is.
 struct BumpPool {
     uint32_t use = 0;         // the pass's use (index into its run of uses) holding the pool's header
     uint64_t offset = 0;      // the header's byte offset in that use's slot; the pool is the slot and this offset
@@ -560,10 +563,11 @@ struct BumpCounterWords {
     uint32_t restLo = 0, restHi = 0;  // the demand counter
     uint64_t rest() const { return uint64_t(restHi) << 32 | restLo; }
     bool overflowed(BumpForm f) const { return f == BumpForm::Guarded ? rest() != 0 : used > capacity; }
-    // The words a retry needs (exact for an Exact kernel, a lower bound for a LowerBound one; a guarded pool's over by
-    // less than one largest request).
+    // The words a retry needs: exact for an Exact kernel, never above the true demand for a LowerBound one. A guarded
+    // pool that did not overflow granted every request, so its use counter is the demand.
     uint64_t demand(BumpForm f) const {
-        return (f == BumpForm::Guarded ? uint64_t(capacity) : uint64_t(used)) + rest();
+        if (f == BumpForm::Guarded) return overflowed(f) ? uint64_t(capacity) + rest() : used;
+        return uint64_t(used) + rest();
     }
 };
 static_assert(sizeof(BumpCounterWords) == 16);
@@ -590,9 +594,11 @@ public:
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
     // Declares a pool the pass's work bumps (the bump helper, above); a refusal refuses the recording, naming the pass
     // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
-    // request, a pool declared again with another capacity, form or demand; for a guarded pool, capacity +
-    // kBumpInFlight x largest request reaching 2^32; for an unguarded one, a use at any stage but kStageCompute alone,
-    // or a Native pass (whose dispatches the layer cannot count). An unguarded pool's every dispatch that follows adds
+    // request, a pool declared again with another capacity or form (kernels sharing a pool may differ in BumpDemand);
+    // for a guarded pool, capacity + kBumpInFlight x largest request reaching 2^32; for an unguarded one, a use at any
+    // stage but kStageCompute alone, a Native pass (whose dispatches the layer cannot count), or a header no earlier
+    // pass of the graph writes with a Write use (a carried slot's: its use counter is what an earlier graph left, and
+    // the load is counted per recording, not carried across them). An unguarded pool's every dispatch that follows adds
     // its threads (a direct one's groups x its entry's threads per group; an indirect one's maxThreads) times the
     // largest request to the pool's load, summed over every dispatch and pass of the recording that declares it, and is
     // refused unless capacity + load < 2^32. A pool reset and filled again inside one recording counts as one fill; its

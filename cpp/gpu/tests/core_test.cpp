@@ -539,14 +539,31 @@ TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
         << why;
     why = run(2, [&](PassEncoder& e) { e.bump({.use = 1, .capacity = 1000, .maxRequest = 5}); });
     EXPECT_NE(why.find("not ReadWrite"), std::string::npos) << why;
-    why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = 56, .capacity = 1000, .maxRequest = 5}); });
-    EXPECT_NE(why.find("does not lie in its slot"), std::string::npos) << why;
+    for (uint64_t at : {uint64_t(52), uint64_t(56), uint64_t(64), uint64_t(68), UINT64_MAX - 3}) {
+        why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = at, .capacity = 1000, .maxRequest = 5}); });
+        EXPECT_NE(why.find("does not lie in its slot"), std::string::npos) << "offset " << at << ": " << why;
+    }
+    EXPECT_EQ(run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = 48, .capacity = 1000, .maxRequest = 5}); }),
+              "")
+        << "the slot's last 16 bytes";
     why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 0}); });
     EXPECT_NE(why.find("a largest request of 0 words"), std::string::npos) << why;
     why = run(
         3, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 2000, .maxRequest = 5}); },
         [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
     EXPECT_NE(why.find("declared with another capacity"), std::string::npos) << why;
+    why = run(
+        3, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = BumpForm::Guarded}); },
+        [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("declared with another capacity or form"), std::string::npos) << why;
+    // Kernels sharing a pool may differ in what their demand is (the pool's LowerBound when any is).
+    EXPECT_EQ(run(
+                  3,
+                  [&](PassEncoder& e) {
+                      e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .demand = BumpDemand::LowerBound});
+                  },
+                  [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); }),
+              "");
     // A guarded pool, at a fragment stage too: capacity + 2^24 x largest request < 2^32, whatever the threads.
     EXPECT_EQ(run(4, [&](PassEncoder& e) {
                   e.bump({.use = 0, .capacity = 1000, .maxRequest = 255, .form = BumpForm::Guarded});
@@ -562,6 +579,44 @@ TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
                   e.dispatchIndirect(pipe.get(), push, 16, 1, 0);  // no maximum: a guarded pool counts no threads
               }),
               "");
+}
+
+// An unguarded pool's load is counted per recording, from a header the graph writes: a carried slot's header, which
+// an earlier graph left, is refused unless an earlier pass of this graph writes the slot. A guarded pool's check does
+// not rest on a load, so it may live in a carried slot as it is.
+TEST(Recording, AnUnguardedBumpPoolInACarriedSlotNeedsAWriteFirst) {
+    Builder first;
+    const uint32_t k = first.scratch(64, 9);
+    first.slot(k).kept = true;
+    first.compute({{k, W, kStageCompute}});
+    for (bool write : {false, true})
+        for (BumpForm form : {BumpForm::Unguarded, BumpForm::Guarded}) {
+            Fixture f;
+            auto frame = f.admit();
+            auto r1 = f.record(frame, first.build());
+            ASSERT_EQ(r1->refusal(), "");
+            Builder b;
+            const uint32_t c = b.scratch(64, 9);
+            b.slot(c).carried = true;
+            if (write) b.fill(c);
+            const uint32_t pass = b.compute({{c, RW, kStageCompute}});
+            const PassGraph g = b.build();
+            auto r = f.d().record(frame, g);
+            ASSERT_EQ(r->refusal(), "");
+            if (write) ASSERT_TRUE(r->list(0)->fill(0, 0, 64, 0));
+            PassEncoder* e = r->list(0)->compute(pass);
+            ASSERT_TRUE(e);
+            e->bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = form});
+            e->end();
+            if (form == BumpForm::Unguarded && !write)
+                EXPECT_NE(r->refusal().find("bump: pass 0: an unguarded pool whose header no earlier pass of the graph "
+                                            "writes"),
+                          std::string::npos)
+                    << r->refusal();
+            else
+                EXPECT_EQ(r->refusal(), "") << (write ? "written first" : "guarded");
+            r->drop();
+        }
 }
 
 TEST(Recording, AnUnguardedBumpPoolIsRefusedInANativePass) {

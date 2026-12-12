@@ -430,22 +430,18 @@ std::string bumpProblems(const BumpRound& r, uint32_t requests, uint32_t capacit
     if (form == kTakeBack) return {};
     for (uint64_t i = 0; i < held; ++i)
         if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
-    const BumpCounterWords& h = r.header;
+    // The public readback (BumpCounterWords, judged by the form), the demand counter's start taken off.
+    BumpCounterWords h = r.header;
     const uint64_t rest = h.rest() - r.restStart;
-    if (form == kUnguarded) {
-        if (h.used + rest != demand)
-            return "the use counter plus the demand counter is " + std::to_string(h.used + rest) + ", not the demand " +
-                   std::to_string(demand);
-        if ((h.used > capacity) != (held < demand)) return "the use counter against the capacity misjudges the round";
-        if (h.used <= capacity && h.used != held)
-            return "nothing refused, yet the use counter (" + std::to_string(h.used) + ") is not the length used";
-    } else {
-        if (held + rest != demand)
-            return "the words held plus the demand counter are " + std::to_string(held + rest) + ", not the demand " +
-                   std::to_string(demand);
-        if ((rest != 0) != (held < demand)) return "a non-zero demand counter misjudges the round";
-        if (h.used < held) return "the use counter is below the words held";
-    }
+    h.restLo = uint32_t(rest), h.restHi = uint32_t(rest >> 32);
+    const BumpForm f = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded;
+    if (h.demand(f) != demand)
+        return "BumpCounterWords::demand is " + std::to_string(h.demand(f)) + ", not the demand " +
+               std::to_string(demand);
+    if (h.overflowed(f) != (held < demand)) return "BumpCounterWords::overflowed misjudges the round";
+    if (!h.overflowed(f) && h.used != held)
+        return "nothing refused, yet the use counter (" + std::to_string(h.used) + ") is not the length used";
+    if (h.used < held) return "the use counter is below the words held";
     if (held < demand && held + largest - 1 < capacity)
         return std::to_string(held) + " words held stop short of the capacity (" + std::to_string(capacity) +
                ") by more than a request less one";
@@ -543,7 +539,63 @@ TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheShippedForms) {
     EXPECT_EQ(c[4], 24u) << "the unguarded add's use counter: every request added";
     EXPECT_EQ(c[6], 0u) << "the unguarded add's demand counter: no thread had a rest";
     EXPECT_EQ(c[8], 12u) << "the guarded add's use counter: only A added";
-    EXPECT_EQ(c[10], 22u) << "the guarded add's demand counter: every refused request";
+    EXPECT_EQ(c[10], 14u) << "the guarded add's demand counter: A's 2 words past the capacity, and B, C and D whole";
+    BumpCounterWords guarded;
+    std::memcpy(&guarded, c.data() + 8, 16);
+    EXPECT_EQ(guarded.demand(BumpForm::Guarded), 24u) << "the 2 words in use before, and the four requests";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The guarded add's demand counter takes, from a request refused after its add, only its words past the capacity, and
+// from one refused at the read the whole request (forms.slang, csBumpGuardedRefusals): read back, the demand is exact
+// and the overflow is the demand counter's alone. A counter at its capacity with nothing refused has not overflowed;
+// one refused there has, though its use counter never passed the capacity.
+TEST(Bump, AGuardedRefusalCountsOnlyItsWordsPastTheCapacity) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto refusals = k.compute(shaders::forms(), "csBumpGuardedRefusals");
+    ASSERT_TRUE(refusals);
+    const BumpCounterWords start[3] = {{8, 10, 0, 0}, {8, 10, 0, 0}, {10, 10, 0, 0}};  // gap, cross, full
+    EXPECT_FALSE(start[2].overflowed(BumpForm::Guarded)) << "at the capacity, nothing refused";
+    EXPECT_EQ(start[2].demand(BumpForm::Guarded), 10u);
+    Builder b;
+    const uint32_t init = b.stream(48), counters = b.scratch(48), rb = b.readback(16), rc = b.readback(48);
+    b.copy(init, counters);                                              // 0
+    b.compute({{counters, RW, kStageCompute}, {rb, W, kStageCompute}});  // 1
+    b.copy(counters, rc);                                                // 2
+    const PassGraph g = b.build();
+    auto out = runGraph(
+        *d, g,
+        [&](List& l, uint32_t p, Frame&) {
+            if (p != 1) return l.copy(p, 0, 0, 48);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            for (uint64_t at : {0, 16, 32})
+                e->bump({.use = 0, .offset = at, .capacity = 10, .maxRequest = 3, .form = BumpForm::Guarded});
+            const uint64_t gp[4] = {e->address(0), e->address(0) + 16, e->address(0) + 32, e->address(1)};
+            e->dispatch(refusals.get(), gp, sizeof gp, 1);
+            e->end();
+            return true;
+        },
+        {rb, rc}, {},
+        [&](Frame& f) { std::memcpy(f.stream(g.slots[init].key, 48).data(), start, 48); });
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(words(out[0]), std::vector<uint32_t>(4, ~0u)) << "every request refused";
+    BumpCounterWords gap, cross, full;
+    std::memcpy(&gap, out[1].data(), 16), std::memcpy(&cross, out[1].data() + 16, 16);
+    std::memcpy(&full, out[1].data() + 32, 16);
+    EXPECT_EQ(gap.rest(), 1u) << "8 in use, a 3-word request refused after its add: 1 word past the capacity";
+    EXPECT_TRUE(gap.overflowed(BumpForm::Guarded));
+    EXPECT_EQ(gap.demand(BumpForm::Guarded), 11u);
+    EXPECT_EQ(cross.rest(), 4u) << "8 in use, two 3-word requests: 1 word past the capacity, then 3";
+    EXPECT_EQ(cross.demand(BumpForm::Guarded), 14u) << "use counter " << cross.used;
+    EXPECT_EQ(full.used, 10u) << "refused at the read: no add";
+    EXPECT_EQ(full.rest(), 2u);
+    EXPECT_TRUE(full.overflowed(BumpForm::Guarded)) << "overflowed, the use counter never past the capacity";
+    EXPECT_FALSE(full.overflowed(BumpForm::Unguarded)) << "the unguarded judgement would miss it";
+    EXPECT_EQ(full.demand(BumpForm::Guarded), 12u);
+    std::printf("[gpu-battery] %s: two guarded requests at once ended the use counter at %u (14: both added)\n",
+                testkit::executor().c_str(), cross.used);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -704,9 +756,9 @@ TEST(Bump, ARefusedThreadsRestMakesTheDemandExact) {
             const BumpRound r = costRound(*d, *p, threads, capacity, form, 2, loops, false, restStart);
             ASSERT_EQ(bumpProblems(r, requests, capacity, form), "") << kCostForm[form] << ", round " << round;
             EXPECT_EQ(r.header.restHi, 1u) << kCostForm[form] << ": the demand counter did not carry";
-            EXPECT_TRUE(r.header.overflowed(form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded));
-            if (form == kUnguarded)
-                EXPECT_EQ(r.header.demand(BumpForm::Unguarded) - restStart, demand) << "BumpCounterWords::demand";
+            const BumpForm f = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded;
+            EXPECT_TRUE(r.header.overflowed(f));
+            EXPECT_EQ(r.header.demand(f) - restStart, demand) << kCostForm[form] << ": BumpCounterWords::demand";
         }
     }
     EXPECT_TRUE(testkit::noErrors(*d));

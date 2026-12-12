@@ -227,6 +227,7 @@ struct Piece {
     id<MTL4CommandBuffer> cmd;
     bool timestamp = false;  // a Timestamp pass ended it: later work waits for it (the file's header comment)
     bool empty = false;      // nothing encoded in it: not committed (a commit's GPU times are of work it holds)
+    bool committed = false;  // submit committed it: only then is it reused (an empty one never is)
 };
 
 class MtlList final : public NativeList {
@@ -261,7 +262,6 @@ public:
     uint64_t chunkUsed = kPushChunk;
     bool nativeOpen = false, ended = false;
     bool encoded = false;    // an encoder was opened in `cmd`
-    bool committed = false;  // its pieces were committed (submit): only then are its command buffers reused
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
 };
 
@@ -331,6 +331,10 @@ public:
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
     bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
+    uint64_t commandBuffersRecycledUncommitted() const override {
+        std::lock_guard<std::mutex> l(m);
+        return recycledUncommitted;
+    }
     ValidationState validationRead;
     double nsPerTick = 1.0;
 
@@ -376,6 +380,7 @@ private:
     TableIndex nextEntry = 0;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
     std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    uint64_t recycledUncommitted = 0;  // under m
     std::vector<id<MTL4ArgumentTable>> freeTables[2];
     std::vector<id<MTLBuffer>> freeChunks;
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
@@ -925,7 +930,10 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
                           std::vector<id<MTLBuffer>>& chunks) {
     std::lock_guard<std::mutex> l(m);
     if (a) freeAllocators.push_back(a);
-    for (Piece& p : pieces) freeCommandBuffers.push_back(p.cmd);
+    for (Piece& p : pieces) {
+        recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
+        freeCommandBuffers.push_back(p.cmd);
+    }
     if (t && !apiValidation) freeTables[0].push_back(t);  // a list's table serves either kind of encoder
     for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
 }
@@ -975,12 +983,12 @@ MtlList::~MtlList() {
         [cmd endCommandBuffer];
         pieces.push_back({cmd, false});
     }
-    // A list never submitted (refused or dropped) gives back no command buffer: they are released here, before their
-    // allocator goes back, as cpp/rhi reuses a command buffer only once committed. When this backend reused dropped
-    // lists' ended, never committed command buffers, the next list's first commit ran zero-length and its timestamp
-    // read unwritten (the mini, gate run 20261212-043330): the suspected cause, which Timestamps.AListNeverSubmitted
-    // GivesItsEntriesBack confirms or refutes.
-    if (!committed) pieces.clear();
+    // A command buffer never committed (a list refused or dropped, or a submitted list's empty piece, which submit
+    // skips) is not given back: it is released here, before its allocator goes back, as cpp/rhi reuses a command buffer
+    // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
+    // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
+    // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
+    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
     // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
@@ -1307,15 +1315,14 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     std::vector<std::vector<id<MTL4CommandBuffer>>> commits(1);
     std::vector<bool> afterTimestamp(1, false);
     Tracked t;  // the bracket check's record: which commit each timestamp ends
-    for (const Piece& p : f.head) commits.back().push_back(p.cmd);
+    for (Piece& p : f.head) commits.back().push_back(p.cmd), p.committed = true;
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
             if (!n) continue;
             MtlList& list = static_cast<MtlList&>(*n);
-            list.committed = true;
             size_t stamp = 0;
-            for (const Piece& p : list.pieces) {
-                if (!p.empty) commits.back().push_back(p.cmd);
+            for (Piece& p : list.pieces) {
+                if (!p.empty) commits.back().push_back(p.cmd), p.committed = true;
                 if (p.timestamp) {
                     t.passes.push_back(list.timestamps[stamp++].first);
                     t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
@@ -1346,6 +1353,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.times.assign(commits.size(), {0.0, 0.0});
     }
     const Serial serial = rec->serial;
+    const bool timing = submissionTiming;
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
@@ -1356,9 +1364,11 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
               if (it == fb->pending.end() || it->second.dropped) return;
               if (NSError* e = r.error; e && it->second.error.empty()) it->second.error = e.localizedDescription.UTF8String;
               if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
-              if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
-                  it->second.start = r.GPUStartTime;
-              it->second.end = std::max(it->second.end, r.GPUEndTime);
+              if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
+                  if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
+                      it->second.start = r.GPUStartTime;
+                  it->second.end = std::max(it->second.end, r.GPUEndTime);
+              }
               if (it->second.left) --it->second.left;
               ++fb->commitsIn;
               fb->cv.notify_all();

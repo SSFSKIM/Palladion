@@ -376,6 +376,30 @@ TEST(Timestamps, AListNeverSubmittedGivesItsEntriesBack) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A command buffer goes back for reuse only once committed: a submitted list that ends in a timestamp leaves an empty
+// last piece, which submit does not commit, and a dropped list commits nothing (Metal; 0 elsewhere). The second pair's
+// completion follows the first's release, so the first list's pieces have gone back when it is read.
+TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    EXPECT_TRUE(submittedPair(*d, g, "ending in a timestamp").second);
+    {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1) && r->list(0)->end()) << r->refusal();
+        r->drop();
+        f->release();
+    }
+    EXPECT_TRUE(submittedPair(*d, g, "after a dropped list").second);
+    EXPECT_EQ(testkit::commandBuffersRecycledUncommitted(*d), 0u);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
 // hits and misses; the second child finds them all. On Metal only under API validation (shader validation
 // instruments pipelines, and an archive of instrumented ones does not load again: the script runs this case so).
