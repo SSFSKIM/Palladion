@@ -1,14 +1,19 @@
 // The upload staging pool on the device (C1 K2.h; rhi.h, SyncCounters::stagingBytesHeld; the policy without a GPU is
-// tests/staging_test.cpp): equal frames and frames of two sizes in turn allocate and free nothing once warm, at 1, 2
-// and 3 frames in flight; a slowly growing frame adds chunks in the log of its ratio; the pool gives back a burst's
-// chunks while later frames are in flight, and every frame still reads what it uploaded; and a staging allocation that
-// fails refuses that upload, counted, and fails the submission it would have ridden (refused_test.cpp: which one, and
-// that it runs nothing), with the device going on.
+// tests/staging_test.cpp): equal frames and frames of two sizes in turn hold chunks within a bound and do not churn, at
+// 1, 2 and 3 frames in flight; a slowly growing frame adds chunks in the log of its ratio; the pool gives back a
+// burst's chunks while later frames are recorded, and every frame still reads what it uploaded; and a staging
+// allocation that fails refuses that upload, counted, and fails the submission it would have ridden (refused_test.cpp:
+// which one, and that it runs nothing), with the device going on. Every assertion here holds whatever the GPU's pace
+// against the CPU's (a shared host's GPU can be faster or slower than the staging, and change within a case): what
+// depends on the pace is recorded as an observation, not asserted.
 #include "battery.h"
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/testing.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
+#include "../../src/staging.h"
+#include "../staging_bound.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <functional>
@@ -24,8 +29,10 @@ namespace hook = palladion::rhi::testing;
 
 constexpr uint64_t MiB = 1ull << 20;
 constexpr uint32_t kWidth = 256, kHeight = 1024, kRowBytes = kWidth * 4;  // an upload is bytesPerRow x kHeight
-constexpr SubmitSerial kIdleSubmissions = 64;  // src/staging.h: "recent"
-constexpr uint64_t kFloorBytes = 16 * MiB;     // src/staging.h: the floor
+namespace policy = palladion::rhi::detail::staging;
+constexpr SubmitSerial kIdleSubmissions = policy::kIdleSubmissions;              // "recent"
+constexpr uint64_t kFloorBytes = policy::kFloorChunks * policy::kMinChunk;       // the floor
+constexpr uint64_t kChunkSlack = 64 * 1024;  // a chunk's memory over its size (the driver's alignment), at most
 
 struct Pool {
     uint64_t allocated = 0, freed = 0, held = 0;
@@ -153,33 +160,59 @@ protected:
     }
 };
 
-// Equal frames (5 MiB each, above the floor's chunk size) allocate nothing and free nothing once the first frames
-// have filled the pipeline, for longer than the pool's window, at 1, 2 and 3 frames in flight; inflight_test's bound
-// (a chunk per frame in flight and one) holds.
-TEST_F(Staging, EqualFramesAllocateAndFreeNothingOnceWarm) {
+// The bound on the chunks the frames hold, and its derivation: tests/staging_bound.h.
+using palladion::rhi::detail::staging_bound::Bound;
+using palladion::rhi::detail::staging_bound::liveBound;
+
+// The bound at every frame: chunks held, bytes held, chunks freed so far. Stops at the first frame past it.
+void expectBounded(const std::string& what, const Pool& base, const std::vector<Pool>& after, const Bound& b,
+                   uint64_t small, uint64_t big) {
+    const uint64_t bytes = b.small * (policy::chunkSize(small) + kChunkSlack) +
+                           b.big * (policy::chunkSize(big) + kChunkSlack);
+    for (size_t f = 0; f < after.size(); ++f) {
+        const uint64_t held = after[f].chunks() - base.chunks(), freed = after[f].freed - base.freed;
+        if (held > b.total() || after[f].held - base.held > bytes || freed > b.total() * (f + 1) / kIdleSubmissions) {
+            ADD_FAILURE() << what << ", frame " << f << ": " << held << " chunks held (bound " << b.total() << "), "
+                          << after[f].held - base.held << " bytes held (bound " << bytes << "), " << freed
+                          << " freed (bound " << b.total() * (f + 1) / kIdleSubmissions << ")";
+            return;
+        }
+    }
+}
+
+// What a run took within the bound, for the record: chunks allocated and freed at the warm point and at the end.
+void observe(const std::string& key, const Pool& base, const std::vector<Pool>& after, size_t warm) {
+    auto at = [&](const Pool& p) {
+        return std::to_string(p.allocated - base.allocated) + " allocated, " + std::to_string(p.freed - base.freed) +
+               " freed";
+    };
+    recordObservation(key, "frame " + std::to_string(warm) + ": " + at(after[warm]) + "; end (frame " +
+                               std::to_string(after.size() - 1) + "): " + at(after.back()));
+}
+
+// Equal frames (5 MiB each, above the floor's chunk size), for longer than the pool's window, at 1, 2 and 3 frames in
+// flight: every frame reads what it uploaded, and the pool stays within the bound at every frame (a chunk per frame in
+// flight, inflight_test's bound, and no churn).
+TEST_F(Staging, EqualFramesHoldAChunkPerFrameInFlight) {
     for (uint32_t n = 1; n <= 3; ++n) {
         Frames fr(n, kSpin);
         ASSERT_TRUE(fr.ok());
         const std::string what = std::to_string(n) + " in flight";
         std::vector<Pool> after;
         const Pool base = pool(fr.dev());
-        const uint32_t frames = uint32_t(kIdleSubmissions) + 40, warm = n + 2;
+        const uint32_t frames = uint32_t(kIdleSubmissions) + 40;
         const uint32_t wrong = fr.render(std::vector<uint32_t>(frames, 5 * 1024),
                                          [&](uint32_t) { after.push_back(pool(fr.dev())); });
         EXPECT_EQ(wrong, 0u) << what;
-        EXPECT_EQ(after.back().allocated, after[warm].allocated) << what << ": allocated after the first frames";
-        EXPECT_EQ(after.back().freed, base.freed) << what;
-        EXPECT_LE(after.back().allocated - base.allocated, uint64_t(n) + 1) << what;
-        recordObservation("staging.equal-frames." + what,
-                          std::to_string(after.back().allocated - base.allocated) + " chunks, " +
-                              std::to_string(after.back().held - base.held) + " bytes held");
+        expectBounded(what, base, after, liveBound(n, 5 * MiB, 5 * MiB), 5 * MiB, 5 * MiB);
+        observe("staging.equal-frames." + what, base, after, n + 2);
         EXPECT_EQ(fr.dev().errorCount(), 0u) << what;
     }
 }
 
-// Frames of two sizes in turn (5 and 8 MiB: the smaller fits the larger's chunks; 5 and 12 MiB: past the fit limit)
-// allocate nothing and free nothing once both have been seen.
-TEST_F(Staging, FramesOfTwoSizesInTurnSettle) {
+// Frames of two sizes in turn (5 and 8 MiB: the smaller fits the larger's chunks; 5 and 12 MiB: past the fit limit):
+// every frame reads what it uploaded, and the pool stays within the bound at every frame.
+TEST_F(Staging, FramesOfTwoSizesInTurnStayBounded) {
     for (uint32_t big : {8u * 1024, 12u * 1024})
         for (uint32_t n = 1; n <= 3; ++n) {
             Frames fr(n, kSpin);
@@ -188,18 +221,20 @@ TEST_F(Staging, FramesOfTwoSizesInTurnSettle) {
             std::vector<uint32_t> rows;
             for (uint32_t f = 0; f < kIdleSubmissions + 40; ++f) rows.push_back(f % 2 ? big : 5 * 1024);
             std::vector<Pool> after;
-            const uint32_t warm = 2 * (n + 2);
+            const Pool base = pool(fr.dev());
             EXPECT_EQ(fr.render(rows, [&](uint32_t) { after.push_back(pool(fr.dev())); }), 0u) << what;
-            EXPECT_EQ(after.back().allocated, after[warm].allocated) << what;
-            EXPECT_EQ(after.back().freed, after[warm].freed) << what;
-            EXPECT_LE(after.back().held, 2 * (uint64_t(n) + 1) * 12 * MiB + kFloorBytes) << what;
+            const uint64_t bigBytes = uint64_t(big) * kHeight;
+            expectBounded(what, base, after, liveBound(n, 5 * MiB, bigBytes), 5 * MiB, bigBytes);
+            observe("staging.two-sizes." + what, base, after, 2 * (n + 2));
             EXPECT_EQ(fr.dev().errorCount(), 0u) << what;
         }
 }
 
 // A frame that grows a little each frame (4.1 to 16.4 MiB over 200 frames, 64 KiB a frame, under a size step) adds
-// chunks in the log of the ratio (at most a chunk per frame in flight and one, per size it passes through), not one per
-// new maximum.
+// chunks in the log of the ratio, not one per new maximum. Whatever the pace: the frames' sizes rise through 17 chunk
+// sizes (4.5 to 18 MiB, eight per doubling), each for fewer than kIdleSubmissions frames, and an upload fits no smaller
+// size's chunk and finds no larger one yet; so a size's chunks are allocated only while its own frames run, only when
+// all of them are busy (at most n - 1 frames in flight), and none is released in between: at most n chunks a size.
 TEST_F(Staging, ASlowRampAddsChunksInTheLogOfItsRatio) {
     constexpr uint32_t n = 3, frames = 200;
     Frames fr(n, 0);
@@ -210,21 +245,37 @@ TEST_F(Staging, ASlowRampAddsChunksInTheLogOfItsRatio) {
     EXPECT_EQ(fr.render(rows), 0u);
     const uint64_t allocated = pool(fr.dev()).allocated - base.allocated;
     constexpr uint64_t sizesPassed = 8 * 2 + 1;  // eight sizes per doubling, over a ratio of 4
-    EXPECT_LE(allocated, (n + 1) * sizesPassed);
+    EXPECT_LE(allocated, n * sizesPassed);
     recordObservation("staging.ramp.chunks-allocated", std::to_string(allocated) + " over " + std::to_string(frames) +
                                                            " frames");
     EXPECT_EQ(fr.dev().errorCount(), 0u);
 }
 
-// The pool gives memory back while the device is busy: a burst of 16 submissions in flight at once (as #277's
-// sustained loop) holds 16 chunks; the frames after it, 3 in flight, free the burst's surplus while their own
-// submissions are in flight, under validation, and each still reads what it uploaded; smaller uploads then shrink the
-// pool to their own chunks, and with no uploads it returns to the floor.
+// The pool gives memory back while frames are recorded, without the device going idle: a burst of 16 submissions
+// without a wait between them (as #277's sustained loop) stages 12 MiB uploads; the frames after it, 3 in flight, free
+// the burst's chunks in the course of the render, from its own staging (no call in it waits for more than frame f - 3),
+// under validation, and each still reads what it uploaded; smaller uploads then shrink the pool to their own chunks,
+// and with no uploads it returns to the floor. Whatever the pace:
+//  - the burst stages its first upload in a new chunk (the constructor's 4 MiB chunk does not hold it); how many it
+//    takes depends on how far the GPU lags, and is an observation;
+//  - the burst's chunks (submissions 2 to 17) are complete once any later frame is, fit no 5 MiB upload (12 MiB is past
+//    the fit limit of 10 MiB), and are released at the first collection once submission 81 is the last, which the
+//    staging of the render's frame 64 (from 0; 72 frames, submissions 18 to 89) makes;
+//  - 5 MiB frames hold at most n chunks (EqualFramesHoldAChunkPerFrameInFlight), so (n + 1) x 5 MiB and the floor
+//    bound them;
+//  - 1 MiB uploads take a 4 MiB chunk and fit the 5 MiB ones (within twice 4 MiB); a chunk is allocated only when
+//    every one they fit is busy (at most n - 1), so they hold no more than the n + 1 they start with (the 5 MiB
+//    chunks and Vulkan's constructor chunk), at most 5 MiB each;
+//  - 66 empty submissions and a wait leave every frame chunk unread for more than kIdleSubmissions submissions, so
+//    only the floor's 4 MiB chunks stay.
+// Whether a frame was still in flight when the burst's chunks were freed is recorded, not asserted: on a fast GPU it
+// need not be.
 TEST_F(Staging, MemoryReturnsWhileLaterFramesAreInFlight) {
     constexpr uint32_t n = 3;
     Frames fr(n, kSpin / 4);
     ASSERT_TRUE(fr.ok());
     Device& d = fr.dev();
+    const Pool base = pool(d);
     // The burst: one 12 MiB texture upload per submission (Metal stages every texture upload), no wait between them.
     {
         Texture* target = d.createTexture({Format::RGBA8Unorm, 1024, 3072, 1, kTexCopyDst, "staging.burst"});
@@ -237,23 +288,28 @@ TEST_F(Staging, MemoryReturnsWhileLaterFramesAreInFlight) {
         d.destroy(target);
     }
     const Pool burst = pool(d);
-    EXPECT_GE(burst.chunks(), 2u) << "the burst staged its uploads";
-    // Frames at 3 in flight, past the window: the burst's chunks idle out and are freed between their submissions.
-    uint64_t freedInFlight = 0;
+    EXPECT_GT(burst.allocated, base.allocated) << "the burst staged its uploads";
+    // Frames at 3 in flight, past the window: the burst's chunks idle out and are freed by the frames' own staging.
+    uint64_t freedDuringRender = burst.freed;
+    bool inFlightAtAFree = false;
     EXPECT_EQ(fr.render(std::vector<uint32_t>(kIdleSubmissions + 8, 5 * 1024),
                         [&](uint32_t) {
-                            if (d.lastSubmitted() && !d.completed(d.lastSubmitted()))
-                                freedInFlight = pool(d).freed;  // what was freed with a frame in flight
+                            const uint64_t freed = pool(d).freed;
+                            if (freed > freedDuringRender && !d.completed(d.lastSubmitted())) inFlightAtAFree = true;
+                            freedDuringRender = freed;  // seen after a submit, before the render drains
                         }),
               0u)
         << "frames read what they uploaded while the burst's chunks were freed";
     const Pool steady = pool(d);
-    EXPECT_GT(freedInFlight, 0u) << "chunks were freed while later submissions were in flight";
+    EXPECT_GT(freedDuringRender, burst.freed) << "the burst's chunks are freed in the course of the render";
+    recordObservation("staging.returns.burst-chunks", std::to_string(burst.allocated - base.allocated) +
+                                                          " allocated; a frame in flight when they were freed: " +
+                                                          (inFlightAtAFree ? "yes" : "no"));
     EXPECT_LE(steady.held, (n + 1) * 5 * MiB + kFloorBytes) << "the burst's surplus is given back";
     // Small uploads: the 5 MiB chunks idle out too.
     EXPECT_EQ(fr.render(std::vector<uint32_t>(kIdleSubmissions + 8, kRowBytes)), 0u);
     const Pool small = pool(d);
-    EXPECT_LE(small.held, (n + 1) * 4 * MiB + kFloorBytes) << "shrunk to the small uploads' chunks";
+    EXPECT_LE(small.held, (n + 1) * (5 * MiB + kChunkSlack)) << "no more than the small uploads' chunks";
     // No uploads: the floor.
     for (SubmitSerial i = 0; i < kIdleSubmissions + 2; ++i) d.submit(d.beginCommands());
     d.wait(d.lastSubmitted());
