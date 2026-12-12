@@ -76,17 +76,19 @@ uint32_t generatorShows(Mutation m, uint32_t seeds) {
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
+    // The unmutated Derived baseline runs under the mutated run's options (validation off: a mutated device's hazards
+    // are what it is for), so the two differ only in the mutation; Oracle under the battery's own.
     auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
         DeviceOptions o = testkit::options();
         o.sync = sync, o.mutation = mm;
-        if (mm != Mutation::None) o.validation = false;  // its hazards are what it is for
+        if (sync == SyncMode::Derived) o.validation = false;
         auto d = testkit::open(o);
         if (!d) {
             ADD_FAILURE() << "no device";
             return {};
         }
         auto out = runPacks(*d, graphs, po);
-        if (mm == Mutation::None) EXPECT_TRUE(testkit::noErrors(*d));
+        if (sync == SyncMode::Oracle) EXPECT_TRUE(testkit::noErrors(*d));
         return out;
     };
     const auto want = run(SyncMode::Oracle, Mutation::None);
@@ -123,14 +125,16 @@ uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint3
 
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
 // the generator's fixed seeds against Oracle. The plan: each mutation that can show on a GPU changes at least one
-// fixed-seed graph on the mini's Metal and on the L4; so one of InList and EarlierList must change one there. On
-// KosmicKrisp the counts are recorded and not required. A mutation that changes nothing on an executor is reported
+// fixed-seed graph on the mini's Metal and on the L4; so one of InList and EarlierList must change one there. On an
+// executor that is not hardware (a CPU driver, or a translated one such as KosmicKrisp: the plan's residue 17) the
+// counts are recorded and not required. A mutation that changes nothing on an executor is reported
 // here, and the checker's witness (tests/symcheck_test.cpp) stands for it.
 TEST(Mutations, InListAndEarlierListShow) {
     if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
     const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
     uint32_t generatorDiffer = 0;
+    Executor kind = Executor::Hardware;
     for (const auto& [m, twoLists] : {std::pair{Mutation::InList, false}, std::pair{Mutation::EarlierList, true}}) {
         Captures baseline;
         {
@@ -142,6 +146,7 @@ TEST(Mutations, InListAndEarlierListShow) {
             }
             ASSERT_EQ(right, runs) << "the unmutated pair (" << mutationName(m) << "'s form) was not right every run";
             EXPECT_TRUE(testkit::noErrors(*d));
+            kind = d->facts().executor;
         }
         uint32_t pair = 0;
         {
@@ -159,7 +164,7 @@ TEST(Mutations, InListAndEarlierListShow) {
         RecordProperty(std::string(mutationName(m)) + "_pair_differs", int(pair));
         RecordProperty(std::string(mutationName(m)) + "_seeds_differ", int(differ));
     }
-    if (testkit::executor() == "kosmickrisp") return;  // recorded, not required (the pre-flight)
+    if (kind != Executor::Hardware) return;  // recorded, not required (residue 17)
     EXPECT_GT(generatorDiffer, 0u) << "neither InList nor EarlierList changed a fixed-seed graph on "
                                    << testkit::executor();
 }
