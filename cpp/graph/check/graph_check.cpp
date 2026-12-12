@@ -1,7 +1,8 @@
 // graph-check (C12 N3, M3 part 1): the arms on a GPU, one process per executor through cpp/gpu/testkit/run_battery.sh
 // (ci/jobs.d/n3.toml), each device under its backend's validation and failing on a non-zero error count. Not a ctest:
 // it needs a GPU, and the MacBook runs no GPU program. Its device is unmutated, under derived synchronisation (and once
-// under the oracle and twice under the poison mode, as cross-checks).
+// under the oracle and twice under the poison mode, as cross-checks), and every GraphCheck case first asserts from the
+// device that it validates.
 //
 // GraphCost.* (PALLADION_GRAPH_COST=1, without validation) times what the owner's rule asks figures for: indicative and
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
@@ -22,6 +23,22 @@ namespace {
 
 namespace testkit = palladion::gpu::testkit;
 
+/// The validation every GraphCheck case runs under, read from the device itself (gpu.h's ValidationState) before
+/// anything runs on it: what testkit::options() asks for on every executor in check mode (Vulkan's Khronos layer; on
+/// Metal its debug layer and shader validation, both, or no device opens), so that a case cannot pass on a device that
+/// validates nothing.
+::testing::AssertionResult validated(const gpu::Device& d) {
+  if (!testkit::options().validation)
+    return ::testing::AssertionFailure() << "graph-check's cases run under validation, and this process asks for none "
+                                            "(PALLADION_GPU_NO_VALIDATION or PALLADION_GPU_API_VALIDATION_ONLY is set)";
+  const gpu::ValidationState v = d.validationState();
+  if (!v.api) return ::testing::AssertionFailure() << "the " << testkit::executor() << " device reports no API validation ("
+                                                   << v.detail << ")";
+  if (testkit::executor() == "metal" && !v.shader)
+    return ::testing::AssertionFailure() << "the Metal device reports no shader validation (" << v.detail << ")";
+  return ::testing::AssertionSuccess();
+}
+
 Exec exec(gpu::Device& d) {
   std::string e;
   std::optional<Exec> x = make_exec(d, true, {}, &e);
@@ -33,6 +50,7 @@ Exec exec(gpu::Device& d) {
 #define PLD_ARM(name, fn)                                  \
   TEST(GraphCheck, name) {                                 \
     PLD_GPU_OPEN(d, testkit::options());                   \
+    ASSERT_TRUE(validated(*d));                            \
     testkit::writeManifest(*d);                            \
     {                                                      \
       const Exec ex = exec(*d);                            \
@@ -52,6 +70,7 @@ PLD_ARM(Tuning, tuning_arm)
 // chain's bytes, per form, printed and written to the artifacts (<executor>/hardware-rounding.txt).
 TEST(GraphCheck, HardwareRoundingRecorded) {
   PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
   {
     const Exec ex = exec(*d);
     if (ex.device) {
@@ -70,6 +89,7 @@ TEST(GraphCheck, HardwareRoundingRecorded) {
 // <executor>/pin-evidence.txt, beside N2's manifest (which this case does not touch).
 TEST(GraphCheck, PinEvidenceRecorded) {
   PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
   {
     std::string pinned_error, free_error, store_error, fragment_error;
     const std::vector<std::uint32_t> pinned = run_probe(*d, palladion::graph::probe::probe(), {}, &pinned_error);
@@ -98,6 +118,7 @@ TEST(GraphCheck, PinEvidenceRecorded) {
 
 testkit::Case whole_job() {
   return [](gpu::Device& d) {
+    EXPECT_TRUE(validated(d));
     const Exec ex = exec(d);
     return ex.device ? job_captures(ex) : testkit::Captures{};
   };
