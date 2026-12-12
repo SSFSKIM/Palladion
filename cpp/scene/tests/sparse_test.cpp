@@ -267,6 +267,8 @@ TEST(SceneSparse, ManyMoversCostTheirOwnCount) {
       EXPECT_LE(per_step, 3u * 715 + 8) << "frame " << f << " at " << steps << " steps";
       // A search of 13 siblings is at most 4 comparisons; a sort of 715 at most about 715 * 10 * 2.
       EXPECT_LE(r.comparisons[f] / r.overlay[f], 715u * 4 + 715u * 20) << "frame " << f;
+      // From frame 2 the order holds, and a rank's step rewrites no record: one group a step.
+      if (f >= 2) EXPECT_EQ(r.hashed[f], r.overlay[f]) << "frame " << f << " at " << steps << " steps";
       std::printf(" | %llu %llu %llu %llu", static_cast<unsigned long long>(r.visits[f]),
                   static_cast<unsigned long long>(r.comparisons[f]), static_cast<unsigned long long>(r.placed[f]),
                   static_cast<unsigned long long>(r.hashed[f]));

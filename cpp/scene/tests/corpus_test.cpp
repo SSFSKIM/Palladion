@@ -727,6 +727,40 @@ TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }
 
+/// Only ranks move (two siblings' ZIndex and PaintRank tweened across each other, over a span that
+/// holds inside some frames' shutter intervals and crosses others): a rank's step writes no record
+/// again, so every record of a frame is kept or resident, and every description equals the oracle
+/// at 1 and 8 shutter steps under the self-check. Fails if a record ever comes to read a rank.
+TEST(SceneCorpus, AFrameWhereOnlyARankMovesKeepsItsRecords) {
+  Package s;
+  Spans span{s, {}};
+  std::vector<std::uint32_t> n;
+  for (int k = 0; k < 3; ++k) {
+    n.push_back(s.path(0, unit_square()));
+    styled(s, n.back());
+    s.base(n.back(), P::Translation, constant({0.3 * k, 0.1 * k, 0}));
+  }
+  s.tween(n[0], P::ZIndex, span(2, 10), constant({0}), constant({2}));
+  s.tween(n[2], P::PaintRank, span(4, 8), constant({0}), constant({-3}));
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("only-ranks", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    ir::Diagnostics x;
+    // By frame 4 every shutter-step scene exists and has written its records once.
+    for (std::int64_t f = 0; f <= 4; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    const std::uint64_t made = w.counts().records_made, placed = w.counts().movers_placed;
+    for (std::int64_t f = 5; f < 16; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    EXPECT_EQ(w.counts().records_made, made) << steps << " steps: a rank's step wrote a record again";
+    EXPECT_GT(w.counts().movers_placed, placed) << steps << " steps";
+  }
+}
+
 /// A mover inside an in-world card's content. A card's content is not ordered by the overlay's
 /// paint walk: Writer::card sorts its content with the sort-everything walk (paint()) and writes it
 /// whole in every frame (D3: a kind of record without a list), so it keeps no paint-order state and

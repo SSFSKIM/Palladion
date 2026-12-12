@@ -224,13 +224,17 @@ struct Worker::State {
     } else {
       o.e->run_step(sc, s, t, {});
     }
-    if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
-    if (step.kind == eval::EvalStep::Kind::Property) {
-      ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
-      // A mover's rank ran: it is placed again from the scene (D6); otherwise its place holds.
-      if (step.property == P::ZIndex || step.property == P::PaintRank)
-        if (const std::int32_t m = o.mover_at[i]; m >= 0) ss.kept.movers[std::size_t(m)].dirty = true;
+    // A rank's step moves its node in the paint order and nothing a record or a local holds (D6):
+    // no field of a Draw2 reads ZIndex or PaintRank, which only the paint order reads
+    // (frame_snapshot.cpp's paint(), and range.cpp's analysis), so its records and scene maps hold
+    // and its mover is placed again from the scene. The self-check's from-scratch comparison of
+    // every description holds this to the oracle (AFrameWhereOnlyARankMovesKeepsItsRecords).
+    if (step.kind == eval::EvalStep::Kind::Property && (step.property == P::ZIndex || step.property == P::PaintRank)) {
+      if (const std::int32_t m = o.mover_at[i]; m >= 0) ss.kept.movers[std::size_t(m)].dirty = true;
+      return;
     }
+    if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
+    if (step.kind == eval::EvalStep::Kind::Property) ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
     if (std::int32_t(s) == o.view_transform)
       for (std::uint32_t slot : o.lattice_slots) ss.kept.dirty[slot] = 1;
   }
