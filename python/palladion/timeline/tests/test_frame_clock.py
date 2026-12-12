@@ -1956,6 +1956,33 @@ def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> 
         f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
+@pytest.mark.xfail(strict=True, reason="the remover restored at a Succession hand-off, on the default clock (issue #2, "
+                   "comment 7649985243; AD18's to fix): a remover member's end restore is placed at its own end, its "
+                   "removal at the Succession's clean-up, so the build draws it restored in between where the release "
+                   "keeps its end state. AD18's fix makes this pass: then take the mark off")
+def test_a_remover_at_a_succession_hand_off_keeps_its_end_state_on_the_default_clock(pld_ir) -> None:
+    """handoff_restore.out: Succession(FadeOut(a, 0.5 s), Wait(0.5)) at 10 fps, a a red square of side 1 at (0, 0)
+    on the scene, then a 0.1 s marker play. The release holds a at opacity 0 on frames 5-9 and takes it off at
+    frame 10; on the default clock this build draws it at 1 on frames 5-9 (section 10's known differences)."""
+    want = [(m.group(1) == "on", float(m.group(2))) for m in re.finditer(
+        r"^  frame \d+: a (on|off) opacity (\S+)$", (RUNS / "handoff_restore.out").read_text(), re.M)]
+    assert len(want) == 11
+    s = TL.Scene(fps=10)
+    z, a = _sq_at(G, 0, 3), P.Square(side_length=1, color=R, **SOLID)
+    s.add(z, a)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(a, run_time=0.5), TL.Wait(0.5)),
+                               z.animate(run_time=0.1).shift(P.UP))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == (10, 11)
+    evaluated, _, _, _ = _parity()
+    got = []
+    for k in range(11):
+        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red"]
+        got.append(max((d["opacity"] for d in ds), default=0.0))
+    assert got == pytest.approx([op if on else 0.0 for on, op in want], abs=2e-5)
+
+
 @pytest.mark.parametrize("case", ["zero-length member", "ease_in_sine"])
 def test_moves_of_one_dot_in_turn_in_a_succession_are_refused(case) -> None:
     """Two members of one Succession on one dot (V10's two small populations, nonown_members.out,
