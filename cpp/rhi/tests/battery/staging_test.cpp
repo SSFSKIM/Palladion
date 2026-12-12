@@ -295,7 +295,10 @@ TEST_F(Staging, MemoryReturnsWhileLaterFramesAreInFlight) {
     EXPECT_EQ(fr.render(std::vector<uint32_t>(kIdleSubmissions + 8, 5 * 1024),
                         [&](uint32_t) {
                             const uint64_t freed = pool(d).freed;
-                            if (freed > freedDuringRender && !d.completed(d.lastSubmitted())) inFlightAtAFree = true;
+                            // Seen after frame g's submit: its staging freed the chunks, so the frame that may have
+                            // been in flight then is g - 1 (g itself was not yet submitted). Read now, a little late:
+                            // it can only say "no" where "yes" was true.
+                            if (freed > freedDuringRender && !d.completed(d.lastSubmitted() - 1)) inFlightAtAFree = true;
                             freedDuringRender = freed;  // seen after a submit, before the render drains
                         }),
               0u)
