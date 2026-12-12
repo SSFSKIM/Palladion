@@ -522,6 +522,12 @@ def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monke
     s.timeline = TL.Sequential(first, TL.Sequential(nested, TL.Wait(1)))
     asks = [(s.timeline, "begin"), (first, "begin"), (nested, "begin")]
     assert _reached(monkeypatch, s, lambda c: [c.model_reached(i, at) for i, at in asks]) == [False] * 3
+    for root in (lambda: TL.AnimationGroup(), lambda: TL.Parallel(P.FadeIn(P.Circle()), TL.AnimationGroup(run_time=1))):
+        s = TL.Scene(fps=30)  # a root that is its own play: its begin is the stop's own instant
+        s.add(P.Square())
+        s.timeline = root()
+        assert _reached(monkeypatch, s, lambda c: (c.model_reached(c.root_item), c.on_lists(c.root_item).stop is not None)) \
+            == (False, True)
     with pytest.raises(ValueError, match="'begin', 'setup' or 'end'"):
         _reached(monkeypatch, scene()[0], lambda c: c.model_reached(c.root_item, "start"))
 

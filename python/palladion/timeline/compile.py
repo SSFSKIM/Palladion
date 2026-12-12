@@ -834,12 +834,16 @@ class Compiler(PresenceMixin):
         stand-in), in the model's own order: True where the model played the whole timeline
         (no stop), or where its run applied that instant before it stopped, an event that
         changed no list included (a `Remove` of what the lists do not hold). False at the
-        stop's own instant and past it, and where it stopped before the timeline. While it
+        stop's own instant and past it, and where it stopped before the timeline (an unported
+        class, an owner edit, a `Remove`'s place, the frame limit, two edits with no proven
+        order: nothing is applied). While it
         stopped, False also means "the model keys no event to this item": the instants it
         keys are a play's "begin" and "end" at the play's own item, the items of the play's
         direct animations and the item `on_lists`' edges sit on (every `(item, at)` an
-        `on_lists` `Edge` can name), a `Succession` member's "setup" at the member, and the
-        timeline's root at "begin"; not a member nested deeper in a group (an
+        `on_lists` `Edge` can name), a `Succession` member set up mid-play (at a frame) at
+        "setup", and the timeline's root at "begin" (where the root is a play itself, that
+        play's begin); not a `Succession`'s first member's or a finish-only member's
+        "setup", not a member nested deeper in a group (an
         `AnimationGroup`'s members' own begins), a call between plays or a narration. V5's
         `Remove` is always keyed where the model plays it (its own play, a child of the
         root `Sequential`); anywhere else the model stops before the timeline. A read of

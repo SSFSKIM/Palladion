@@ -295,7 +295,8 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
     plans: dict = {}
-    out.reached.add((id(played(root)), "begin"))  # the lists before the timeline
+    if not isinstance(plays, SL.Play):  # the lists before the timeline; a root that is its own play is
+        out.reached.add((id(played(root)), "begin"))  # keyed by that play's begin event alone
     for ev in order.events:
         sl._event = ev.index
         try:
@@ -429,8 +430,8 @@ def _edge(ev, compiler) -> tuple | None:
 def _reached(ev, compiler) -> set:
     """The instants `(id(item), at)` an applied event stands for (`Compiler.model_reached`):
     a play's begin ("begin") and clean-up ("end") at the play's own item, the items of its
-    direct animations and the item its edges sit on (`_edge`); a `Succession` member's
-    set-up ("setup") at the member."""
+    direct animations and the item its edges sit on (`_edge`); a `Succession` member set up
+    mid-play (at a frame: "setup") at the member."""
     if ev.kind == "frame":
         edge = _edge(ev, compiler)
         return set() if edge is None else {(id(edge[0]), "setup")}
