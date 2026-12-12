@@ -158,6 +158,7 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    uint64_t frameVisits = 0;  // frames the device's lists of frames were walked over (admission, growth, a finish)
     uint64_t recordLockWaits = 0, recordLockWaitNs = 0;  // the device's lock inside record (not in lockWaits[Recording])
     uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock
     uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock, timed arm only

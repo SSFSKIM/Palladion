@@ -76,6 +76,11 @@ DeviceOptions budgetOptions() {
     return o;
 }
 
+// A CPU executor's device memory is the host's: half of it (the default frame budget) held some 30,000 of these frames
+// on lavapipe, each written whole on the CPU. There the case fills a child of the frame budget of this size, which
+// still holds many frames in flight; a GPU executor fills the device's default budget, unchanged.
+constexpr uint64_t kCpuFrameBudget = 512ull << 20;
+
 TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
     PLD_GPU_OPEN(d, budgetOptions());
     Kernels k(*d);
@@ -83,13 +88,15 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     ASSERT_TRUE(write);
     const Frame4K F;
     const Reservation need = d->need(F.g);
+    Budget& budget = d->facts().executor == Executor::Cpu ? *d->frameBudget().child("cpu executor", kCpuFrameBudget)
+                                                          : d->frameBudget();
     // Admit and submit until the budget says wait; none is waited for meanwhile.
     std::vector<Submitted> inFlight;
     std::vector<Outcome> outcomes;
     std::mutex m;
     uint64_t refusedAt = 0;  // the refusal's epoch, for whenRoom
     for (uint32_t i = 0;; ++i) {
-        Admission a = d->admit(d->frameBudget(), need);
+        Admission a = d->admit(budget, need);
         if (!a.frame) {
             ASSERT_FALSE(a.never) << a.what;
             ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
@@ -105,13 +112,13 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
         ASSERT_LT(i, 100000u);
     }
     const uint64_t admitted = inFlight.size();
-    const uint64_t used = d->frameBudget().used(), limit = d->frameBudget().limit();
+    const uint64_t used = budget.used(), limit = budget.limit();
     // One more waits, and is admitted when memory returns.
     std::atomic<bool> room{false};
-    d->frameBudget().whenRoom(refusedAt, [&] { room = true; });
+    budget.whenRoom(refusedAt, [&] { room = true; });
     for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
     EXPECT_TRUE(room.load());
-    Admission late = d->admit(d->frameBudget(), need);
+    Admission late = d->admit(budget, need);
     ASSERT_TRUE(late.frame) << late.what;
     const Submitted last = submit4K(*d, *write, F, late.frame, 999);
     EXPECT_EQ(outcomeOf(*d, last.serial), Outcome::Completed);

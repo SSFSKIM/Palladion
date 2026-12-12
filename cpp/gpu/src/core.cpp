@@ -42,7 +42,7 @@ struct InstrumentCounters {
     std::atomic<uint64_t> delivered{0}, finishToDeliveryNs{0}, finishToDeliveryMaxNs{0}, delayedBehindEarlier{0};
     std::atomic<uint64_t> heldBehindEarlierNs{0}, heldBehindEarlierMaxNs{0};
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
-    std::atomic<uint64_t> admissions{0}, admissionsWaited{0};
+    std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, frameVisits{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
     std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
@@ -146,7 +146,7 @@ Instruments instruments() {
     o.finishToDeliveryMaxNs = inst.finishToDeliveryMaxNs, o.delayedBehindEarlier = inst.delayedBehindEarlier;
     o.heldBehindEarlierNs = inst.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = inst.heldBehindEarlierMaxNs;
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
-    o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited;
+    o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.frameVisits = inst.frameVisits;
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
@@ -159,7 +159,7 @@ void resetInstruments() {
     for (auto* a : {&inst.submits, &inst.submitNs, &inst.submitMaxNs, &inst.backendSubmitNs, &inst.delivered,
                     &inst.finishToDeliveryNs, &inst.finishToDeliveryMaxNs, &inst.delayedBehindEarlier,
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
-                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.recordLockWaits,
+                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.frameVisits, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
         a->store(0);
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -529,6 +529,18 @@ public:
     }
     BudgetImpl* parent() const { return parent_; }
     uint64_t usedLocked() const { return used_; }
+    // Unfinished frames that hold memory under this budget (the growth circle counts them by budget, never by walking
+    // the frames): `holding_` of this budget's own, `subtreeHolding_` of it and every budget under it. Under the lock.
+    void holdingChanged(int64_t delta) {
+        holding_ += uint64_t(delta);
+        for (BudgetImpl* b = this; b; b = b->parent_) b->subtreeHolding_ += uint64_t(delta);
+    }
+    // The unfinished frames holding memory under a budget related to this one (an ancestor, itself, or one under it).
+    uint64_t relatedHolding() const {
+        uint64_t n = subtreeHolding_;
+        for (const BudgetImpl* a = parent_; a; a = a->parent_) n += a->holding_;
+        return n;
+    }
     FramePool pool;  // a root's: the memory of the frames admitted under it
 
 private:
@@ -537,6 +549,7 @@ private:
     uint64_t limit_;
     BudgetImpl* parent_;
     uint64_t used_ = 0;
+    uint64_t holding_ = 0, subtreeHolding_ = 0;
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     std::vector<std::function<void()>> room_;
     uint64_t epoch_ = 0;  // a root's: Budget::roomEpoch
@@ -714,6 +727,10 @@ public:
     void hold(Block* b) { ++b->holders; }
     void unhold(Block* b);
     void maybeFinish(Deferred& d);  // released and no recording live: everything returns to the budget
+    // Under the lock: its reservation grows (the budget's holding tally counts it from its first byte), and whether a
+    // growth waits (the device's list of waiting frames, in admission order).
+    void reserve(uint64_t bytes);
+    void setWaiting(bool on);
 
     DeviceImpl* dev_;
     BudgetImpl* budget_;
@@ -1220,7 +1237,16 @@ public:
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
     uint64_t frameSeq_ = 0;
-    std::vector<std::weak_ptr<FrameImpl>> frames_;
+    // The frames whose growth waits, by admission order (oldest first). The one list of frames the device keeps: no
+    // walk on the frame's path or in an admission depends on how many frames a caller still references (the threading
+    // model, "How much work a hold does"); with none waiting, a finish and an admission visit none.
+    std::map<uint64_t, FrameImpl*> waiting_;
+    // A walk of the waiting frames, counted (Instruments::frameVisits).
+    template <class F>
+    void forWaiting(F&& f) {
+        inst.frameVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
+        for (auto& [seq, w] : waiting_) f(w);
+    }
     struct Upload {
         std::shared_ptr<RangeImpl> range;
         Allocation staging;
@@ -1295,8 +1321,22 @@ FrameImpl::~FrameImpl() {
         DeviceLock l(dev_->m_);
         released_ = true;
         maybeFinish(d);
+        assert(finished_ && !waiting && "a frame destroyed unfinished, or on the device's waiting list");
     }
     dev_->m_.settle(d);
+}
+
+void FrameImpl::reserve(uint64_t bytes) {
+    if (!bytes) return;
+    if (reserved_ == 0 && !finished_) budget_->holdingChanged(+1);
+    reserved_ += bytes;
+}
+
+void FrameImpl::setWaiting(bool on) {
+    if (on == waiting) return;
+    waiting = on;
+    if (on) dev_->waiting_.emplace(seq_, this);
+    else dev_->waiting_.erase(seq_);
 }
 
 uint64_t FrameImpl::reserved() const {
@@ -1348,8 +1388,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
             if (extra) {
                 bool waits = false;
-                for (auto& w : dev_->frames_)
-                    if (auto f = w.lock(); f && f->waiting && f->budget_->sharesChain(budget_)) waits = true;
+                dev_->forWaiting([&](FrameImpl* w) { waits |= w->budget_->sharesChain(budget_); });
                 if (waits || !budget_->fits(extra)) {
                     why = "the frame's arenas hold its whole reservation and a new " + std::string(memKindName(kind)) +
                           " arena of " + std::to_string(size) + " bytes does not fit budget '" + budget_->name() +
@@ -1363,7 +1402,7 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
                 why = "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind);
                 return nullptr;
             }
-            if (extra) budget_->charge(extra), reserved_ += extra;
+            if (extra) budget_->charge(extra), reserve(extra);
             if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
             physical_ += chunk;
             arenas.push_back(std::move(ar));
@@ -1430,14 +1469,15 @@ void FrameImpl::maybeFinish(Deferred& d) {
         }
     surfaces.clear();
     if (waiting) {
-        waiting = false;
+        setWaiting(false);
         // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
         if (waitDone) d.push_back([done = std::move(waitDone)] { done(false, "the frame was released"); });
         waitDone = nullptr;
     }
+    if (reserved_) budget_->holdingChanged(-1);  // it leaves the device's tallies at its finish
     budget_->credit(reserved_);
     reserved_ = 0;
-    dev_->serveGrowths(d);
+    dev_->serveGrowths(d);  // its memory may be what a waiting growth needs
 }
 
 std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
@@ -1499,15 +1539,13 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
                           d);
         } else {
             bool olderWaits = false;
-            for (auto& w : dev_->frames_)
-                if (auto f = w.lock(); f && f.get() != this && f->waiting && f->budget_->sharesChain(budget_))
-                    olderWaits = true;
+            dev_->forWaiting([&](FrameImpl* w) { olderWaits |= w->budget_->sharesChain(budget_); });
             if (!olderWaits && budget_->fits(size)) {
                 budget_->charge(size);
-                reserved_ += size;
+                reserve(size);
             } else {
                 result = Grow::Waiting;
-                waiting = true, waitBytes = size, waitKey = key;
+                setWaiting(true), waitBytes = size, waitKey = key;
                 // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held
                 // weakly: a frame whose handles all go is released, which refuses the growth (and a frame gone has no
                 // recordings left to refuse streams of).
@@ -1564,12 +1602,11 @@ void FrameImpl::release() {
 void DeviceImpl::serveGrowths(Deferred& d) {
     // Oldest frame first: a waiting growth that fits is granted; one that does not blocks the younger ones on its
     // chain, which may not overtake it.
-    std::vector<std::shared_ptr<FrameImpl>> waiters;
-    for (auto& w : frames_)
-        if (auto f = w.lock(); f && f->waiting) waiters.push_back(f);
-    std::sort(waiters.begin(), waiters.end(), [](const auto& a, const auto& b) { return a->seq_ < b->seq_; });
+    if (waiting_.empty()) return;
+    std::vector<FrameImpl*> waiters;  // in admission order; a grant takes one off the list below
+    forWaiting([&](FrameImpl* w) { waiters.push_back(w); });
     std::vector<BudgetImpl*> blocked;
-    for (auto& f : waiters) {
+    for (FrameImpl* f : waiters) {
         bool behind = false;
         for (BudgetImpl* b : blocked) behind |= b->sharesChain(f->budget_);
         if (behind || !f->budget_->fits(f->waitBytes)) {
@@ -1577,33 +1614,29 @@ void DeviceImpl::serveGrowths(Deferred& d) {
             continue;
         }
         f->budget_->charge(f->waitBytes);
-        f->reserved_ += f->waitBytes;
-        f->waiting = false;
+        f->reserve(f->waitBytes);
+        f->setWaiting(false);
         if (f->waitDone) d.push_back([done = std::move(f->waitDone)] { done(true, ""); });
         f->waitDone = nullptr;
     }
-    frames_.erase(std::remove_if(frames_.begin(), frames_.end(), [](const auto& w) { return w.expired(); }),
-                  frames_.end());
 }
 
 void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
     // For each budget on the chain: when every frame holding memory under it waits to grow, none can release, and the
-    // youngest waiter's growth is refused for good.
+    // youngest waiter's growth is refused for good. The frames holding memory are counted by budget (the tallies); the
+    // waiting ones are the waiting list's, so the check walks only waiters.
     for (BudgetImpl* b = budget; b; b = b->parent()) {
-        std::shared_ptr<FrameImpl> youngest;
-        bool all = true, any = false;
-        for (auto& w : frames_) {
-            auto f = w.lock();
-            if (!f || f->finished_ || f->reserved_ == 0 || !b->related(f->budget_)) continue;
-            any = true;
-            if (!f->waiting || f->released_) {
-                all = false;
-                break;
-            }
-            if (!youngest || f->seq_ > youngest->seq_) youngest = f;
-        }
-        if (any && all && youngest) {
-            youngest->waiting = false;
+        const uint64_t holding = b->relatedHolding();
+        if (!holding) continue;
+        FrameImpl* youngest = nullptr;
+        uint64_t stuck = 0;  // waiting, holding memory under a related budget, and not released (so it cannot release)
+        forWaiting([&](FrameImpl* f) {
+            if (f->reserved_ == 0 || f->released_ || !b->related(f->budget_)) return;
+            ++stuck;
+            youngest = f;  // the list is in admission order: the last is the youngest
+        });
+        if (stuck == holding && youngest) {
+            youngest->setWaiting(false);
             std::string why = "every frame holding memory on budget '" + b->name() +
                               "' waits to grow: the youngest's growth is refused";
             if (youngest->waitDone)
@@ -3048,8 +3081,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             }
         if (std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->state_ != SurfaceState::Free) return out;  // wait
     }
-    for (auto& w : frames_)
-        if (auto f = w.lock(); f && f->waiting && f->budget_->sharesChain(b)) return out;  // growths first
+    bool growthWaits = false;  // growths first
+    forWaiting([&](FrameImpl* w) { growthWaits |= w->budget_->sharesChain(b); });
+    if (growthWaits) return out;
     if (!b->fits(total)) return out;
     auto f = std::make_shared<FrameImpl>(this, b, ++frameSeq_);
     const MemKind kinds[4] = {MemKind::Scratch, MemKind::Stream, MemKind::Readback, MemKind::Textures};
@@ -3078,7 +3112,7 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
         f->arenas.push_back(std::move(a));
     }
     b->charge(total);
-    f->reserved_ = total;
+    f->reserve(total);
     f->physical_ = total;
     for (auto& s : r.surfaces) {
         auto si = std::static_pointer_cast<SurfaceImpl>(s);
@@ -3086,7 +3120,6 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
         si->frame = f.get();
         f->surfaces.push_back(si);
     }
-    frames_.push_back(f);
     f->inFlight = true;
     ++framesInFlight_;
     out.frame = f;

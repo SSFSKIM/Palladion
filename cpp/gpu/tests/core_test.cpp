@@ -1720,6 +1720,39 @@ TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
     EXPECT_EQ(f.t->freesUnderLock(), 0u) << "a free made under a layer lock";
 }
 
+// With no growth waiting, neither an admission nor a frame's finish walks the device's frames: what one admit and one
+// finish visit does not depend on how many frames are held (a caller that keeps thousands of frames referenced paid a
+// walk of them all on every admission and every finish, under the device's lock, on the admitting and delivering
+// roles). The figures are printed for the report, untimed.
+TEST(Budget, NoGrowthWaitingAnAdmissionAndAFinishVisitNoFrameHowEverManyAreHeld) {
+    uint64_t admitVisits[3] = {}, finishVisits[3] = {};
+    const uint32_t held[3] = {8, 1000, 30000};
+    for (int k = 0; k < 3; ++k) {
+        DeviceOptions o;
+        o.budgets.frame = uint64_t(held[k] + 2) * KiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        std::vector<std::shared_ptr<Frame>> frames;
+        for (uint32_t i = 0; i < held[k]; ++i) {
+            frames.push_back(f.admit(KiB));
+            ASSERT_TRUE(frames.back());
+            if (i % 2) frames.back()->release();  // half finished and still referenced, half live
+        }
+        detail::resetInstruments();
+        auto one = f.admit(KiB);
+        ASSERT_TRUE(one);
+        admitVisits[k] = detail::instruments().frameVisits;
+        detail::resetInstruments();
+        one->release();
+        finishVisits[k] = detail::instruments().frameVisits;
+        std::printf("[core] %u frames held, no growth waiting: one admission visits %llu frames, one finish %llu\n",
+                    held[k], (unsigned long long)admitVisits[k], (unsigned long long)finishVisits[k]);
+    }
+    for (int k = 1; k < 3; ++k) {
+        EXPECT_EQ(admitVisits[k], admitVisits[0]) << held[k] << " frames held";
+        EXPECT_EQ(finishVisits[k], finishVisits[0]) << held[k] << " frames held";
+    }
+}
+
 // A growth's callback is handed to its deferred call by move: no copy of what it captured is destroyed under a lock of
 // the layer's, whether the growth is refused by its frame's release, granted, or refused by the circle rule.
 TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
