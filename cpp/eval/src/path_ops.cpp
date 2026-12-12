@@ -1,6 +1,5 @@
 #include "palladion/eval/path_ops.h"
 
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -68,30 +67,19 @@ bool check_path_ops(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-namespace {
-
-/// A source's spline, and its arc lengths where the mode or the dash reads them: made once per
-/// source object and kept with it (C3 V7's lift 1), so a constant source (a path resource's
-/// points, held by the evaluator across frames: Create and Write on outlines, a dash over a
-/// resource) pays Spline::of once, not at every frame its trim changes.
-struct SourceSpline {
+/// A source's spline, and its arc lengths where the mode or the dash reads them (C3 V7's lift 1):
+/// a constant source (a path resource's points, held by the evaluator across frames: Create and
+/// Write on outlines, a dash over a resource) pays Spline::of at prepare, not at every frame its
+/// trim changes.
+struct PathOpsPrep::SourceSpline {
   curve::Spline spline;
   std::optional<curve::ArcLengths> lengths;
 };
-
-std::atomic<bool> g_spline_reuse{true};
-
-}  // namespace
-
-void set_source_spline_reuse(bool on) { g_spline_reuse.store(on, std::memory_order_relaxed); }
 
 struct PathOpsPrep::Cache {
   std::mutex mutex;
   std::shared_ptr<const EvaluatedPath> source, result;
   double a = 0, b = 0, offset = 0;
-  // The last source's spline, held with the source (so its address names it while kept).
-  std::shared_ptr<const EvaluatedPath> spline_source;
-  std::shared_ptr<const SourceSpline> spline;
 };
 
 bool prepare_path_ops(const S::Path2D& path, const S::Node& node, bool tracked, PathOpsPrep& out,
@@ -136,6 +124,8 @@ namespace {
 bool needs_lengths(const PathOpsPrep& ops) {
   return ops.mode == curve::TrimMode::ArcLength || (ops.dash && (!ops.manim || ops.manim_dash.equal_lengths));
 }
+
+using SourceSpline = PathOpsPrep::SourceSpline;
 
 std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
   auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(curve::PathD{source.verbs, source.points}), {}});
@@ -235,27 +225,27 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                 c.source->complete == source.complete)))
       return c.result;
   }
-  // The source's spline, made once per source object (lift 1): taken under the lock, made outside it.
+  // A prepared source's spline (lift 1): made at prepare, read here unlocked.
   std::shared_ptr<const SourceSpline> spline;
-  const bool reuse = ops.cache && g_spline_reuse.load(std::memory_order_relaxed);
-  if (reuse) {
-    std::lock_guard lock(ops.cache->mutex);
-    if (ops.cache->spline_source == shared) spline = ops.cache->spline;
-  }
-  const bool made = reuse && !spline && !(std::isnan(a) || std::isnan(b) || b < a);
-  if (made) spline = spline_of(ops, source);
-  auto result = compute(ops, source, spline, a, b, offset);
+  for (const PathOpsPrep::PreparedSource& p : ops.sources)
+    if (p.source == shared) {
+      spline = p.spline;
+      break;
+    }
+  auto result = compute(ops, source, std::move(spline), a, b, offset);
   if (ops.cache) {
     std::lock_guard lock(ops.cache->mutex);
     ops.cache->source = shared;  // immutable: kept, not copied
     ops.cache->result = result;
     ops.cache->a = a, ops.cache->b = b, ops.cache->offset = offset;
-    if (made) {
-      ops.cache->spline_source = shared;
-      ops.cache->spline = std::move(spline);
-    }
   }
   return result;
+}
+
+void prepare_ops_source(PathOpsPrep& ops, std::shared_ptr<const EvaluatedPath> source) {
+  if (!ops.any || !source) return;
+  auto spline = spline_of(ops, *source);
+  ops.sources.push_back({std::move(source), std::move(spline)});
 }
 
 EvaluatedPath evaluated_path(const S::PathData& data) {

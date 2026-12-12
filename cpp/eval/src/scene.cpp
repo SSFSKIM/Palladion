@@ -354,6 +354,7 @@ class Preparer {
   void ops_on_resource(std::uint32_t i) {
     NodePrep& p = e_.nodes[i];
     p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
+    prepare_ops_source(p.ops, p.ops_source);  // its spline, made here and not per frame (C3 V7's lift 1)
     const bool varies = path_ops_tracked_.count(i) || p.base[std::size_t(S::PropertyId::TrimStart)].program ||
                         p.base[std::size_t(S::PropertyId::TrimEnd)].program;
     if (!p.ops.dash && varies) e_.ops_on_resources.push_back(i);  // nodes are prepared in order
@@ -795,7 +796,8 @@ bool Preparer::geometry(std::uint32_t i) {
         }
         if (chooses) {
           NodePrep::GlyphItem item{hash, k == 0 ? p.local_bounds : path_data_bounds(*data), data, nullptr};
-          if (p.ops.any) item.ops_source = k == 0 ? p.ops_source : std::make_shared<EvaluatedPath>(evaluated_path(*data));
+          if (p.ops.any && k == 0) item.ops_source = p.ops_source;
+          if (p.ops.any && k) prepare_ops_source(p.ops, item.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*data)));
           p.choice_items.push_back(std::move(item));
         }
       }

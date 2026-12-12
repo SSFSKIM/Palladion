@@ -298,15 +298,16 @@ TEST(StepTrail, WholeTrailIsDrawnByItsHashAndAPartialOneInline) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const TrailPrep& prep = *impl_of(*e).nodes[trail].trail;
+  // The snapshot's bytes, and its draws per step, which point into them (so the bytes are held).
   auto draws = [&](std::int64_t frame, std::uint32_t steps) {
-    const auto bytes = snapshot_of(*e, frame, steps);
+    auto bytes = std::make_shared<const std::vector<std::uint8_t>>(snapshot_of(*e, frame, steps));
     std::vector<std::vector<const S::Draw2D*>> out;
-    for (const S::OverlayStep* st : *root(bytes).overlay()->steps()) {
+    for (const S::OverlayStep* st : *root(*bytes).overlay()->steps()) {
       out.emplace_back();
       if (st->draws())
         for (const S::Draw2D* d : *st->draws()) out.back().push_back(d);
     }
-    return std::pair(bytes, out);
+    return std::pair(std::move(bytes), std::move(out));
   };
   {  // before the first sample: nothing
     const auto [bytes, steps] = draws(1, 1);
@@ -378,6 +379,39 @@ TEST(StepTrail, StaticPathRerunsTheTrailOnlyWhileAClipRuns) {
       set_static_path(true);
       EXPECT_EQ(fast, reference) << frame << " at " << steps;
     }
+}
+
+TEST(StepTrail, StaticPathMatchesAFullEvaluationForAStationaryHead) {
+  // A constant step: the holder stands still, so the trail only adds repeated points, and the
+  // static path must rerun it all the same (K1.e: the same bytes as a full evaluation). Two clips
+  // with a gap between them, and frames past the end.
+  Trails f;
+  const std::uint32_t a = f.span(1, 5), b = f.span(9, 4);
+  f.step(a, f.c(0.5), f.c(-0.25));
+  f.step(b, f.c(0.5), f.c(-0.25));
+  const std::uint32_t trail = f.trail();
+  f.finish(18);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  // What static_path.cpp's line rests on: no clip of a trail's track holds its value.
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const TrailPrep& prep = *impl.nodes[trail].trail;
+  ASSERT_EQ(impl.tracks[prep.track].clips.size(), 2u);
+  for (const ClipEval& c : impl.tracks[prep.track].clips) EXPECT_FALSE(c.holds);
+  for (std::uint32_t steps : {1u, 3u, 8u})
+    for (std::int64_t frame = 0; frame < 18; ++frame) {
+      const auto fast = snapshot_of(*e, frame, steps);
+      set_static_path(false);
+      const auto reference = snapshot_of(*e, frame, steps);
+      set_static_path(true);
+      EXPECT_EQ(fast, reference) << frame << " at " << steps;
+    }
+  // And it grows while the clips run: frame 13 draws more segments than frame 3.
+  std::vector<EvaluatedScene> keep;
+  EXPECT_LT(geometry_at(*e, trail, e->grid().frame_start(3), keep).last,
+            geometry_at(*e, trail, e->grid().frame_start(13), keep).last);
 }
 
 // -- bounds -------------------------------------------------------------------------------------
@@ -763,85 +797,144 @@ namespace {
 using P = S::PropertyId;
 using V = S::PathVerb;
 
-/// A path resource of `n` cubics (a wavy line), trimmed by a moving TrimEnd: Manim's Create on an
-/// outline. With `mode` an arc-length trim, with `dash` Manim's dashes over it.
-struct TrimmedResource {
-  Package s;
-  std::uint32_t node = 0;
-  TrimmedResource(std::uint32_t n, S::TrimMode mode, bool dash, std::int64_t frames) {
-    std::vector<V> verbs{V::MoveTo};
-    std::vector<double> points{0, 0};
-    for (std::uint32_t k = 0; k < n; ++k) {
-      const double x = 0.01 * k, w = (k % 2 ? 0.02 : -0.02);
-      verbs.push_back(V::CubicTo);
-      points.insert(points.end(), {x + 0.003, w, x + 0.007, -w, x + 0.01, 0.001 * (k % 7)});
-    }
-    S::PathResourceT r;
-    r.data = std::make_unique<S::ResourceRef>(s.ref(path_data(verbs, points)));
-    S::Path2DT p;
-    p.source.Set(std::move(r));
-    p.trim_mode = mode;
-    if (dash) {
-      p.dash = std::make_unique<S::DashT>();
-      p.dash->count = 40;
-      p.dash->ratio = 0.5;
-    }
-    S::NodeKindUnion k;
-    k.Set(std::move(p));
-    node = s.add(std::move(k), 0, "VMobject");
-    s.base(node, P::StrokeOpacity, constant({1}));
-    s.base(node, P::StrokeWidth, constant({0.02}));
-    const std::uint32_t iv = s.frames(frames);
-    s.t().root = s.seq({iv, s.frames(2)});
-    s.tween(node, P::TrimEnd, iv, constant({0}), constant({1}));
+/// A wavy line of `n` cubics, as verbs and points.
+std::pair<std::vector<V>, std::vector<double>> wavy(std::uint32_t n) {
+  std::vector<V> verbs{V::MoveTo};
+  std::vector<double> points{0, 0};
+  for (std::uint32_t k = 0; k < n; ++k) {
+    const double x = 0.01 * k, w = (k % 2 ? 0.02 : -0.02);
+    verbs.push_back(V::CubicTo);
+    points.insert(points.end(), {x + 0.003, w, x + 0.007, -w, x + 0.01, 0.001 * (k % 7)});
   }
-};
+  return {verbs, points};
+}
 
-TEST(PathOpsLift, ASourcesSplineMadeOnceWritesTheSameBytes) {
-  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
-    for (const bool dash : {false, true}) {
-      TrimmedResource f(300, mode, dash, 12);
-      auto built = build(f.s);
-      ASSERT_TRUE(built);
-      auto on = evaluator(*built), off = evaluator(*built);
-      ASSERT_TRUE(on && off);
-      for (std::int64_t frame = 0; frame < 14; ++frame)
-        for (std::uint32_t steps : {1u, 3u}) {
-          set_source_spline_reuse(true);
-          const auto a = snapshot_of(*on, frame, steps);
-          set_source_spline_reuse(false);
-          const auto b = snapshot_of(*off, frame, steps);
-          set_source_spline_reuse(true);
-          EXPECT_EQ(a, b) << int(mode) << " " << dash << " frame " << frame;
-        }
+std::shared_ptr<const EvaluatedPath> wavy_path(std::uint32_t n) {
+  const auto [verbs, points] = wavy(n);
+  auto out = std::make_shared<EvaluatedPath>();
+  for (V v : verbs) out->verbs.push_back(std::uint8_t(v));
+  out->points = points;
+  return out;
+}
+
+/// The path operations under test, without the last-path cache (so each call computes).
+PathOpsPrep ops_of(curve::TrimMode mode, int dash) {
+  PathOpsPrep ops;
+  ops.any = true;
+  ops.mode = mode;
+  ops.dash = dash != 0;
+  if (dash == 1) ops.manim_dash = {40, 0.5, 0, true};                 // Manim's, of equal lengths
+  if (dash == 2) ops.manim_dash = {40, 0.5, 0, false};                // Manim's, by proportion
+  if (dash == 3) ops.manim = false, ops.pattern = {0.03, 0.02, 0.01, 0.02};  // a pattern
+  if (dash == 4) ops.manim_dash = {0, 0.5, 0, true}, ops.dash_length = 0.05;  // DashedLine's recount
+  return ops;
+}
+
+EvaluatedNode trimmed(double a, double b, double offset) {
+  EvaluatedNode node;
+  node.properties[std::size_t(P::TrimStart)][0] = a;
+  node.properties[std::size_t(P::TrimEnd)][0] = b;
+  node.properties[std::size_t(P::DashOffset)][0] = offset;
+  return node;
+}
+
+void expect_same_path(const EvaluatedPath& x, const EvaluatedPath& y, const std::string& what) {
+  EXPECT_EQ(x.verbs, y.verbs) << what;
+  EXPECT_EQ(x.complete, y.complete) << what;
+  ASSERT_EQ(x.points.size(), y.points.size()) << what;
+  for (std::size_t j = 0; j < x.points.size(); ++j) ASSERT_TRUE(same_bits(x.points[j], y.points[j])) << what << " " << j;
+}
+
+TEST(PathOpsLift, APreparedSourceCutsToTheBytesOfOneMadeAtTheCall) {
+  // The two forms called directly: the source prepared (its spline made once, prepare_ops_source)
+  // and the same object unprepared (its spline made at the call, as before lift 1).
+  const auto source = wavy_path(300);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::array<double, 3>> cuts{{0, 0.37, 0},   {0.2, 0.9, 0.3}, {0.5, 0.5, 0}, {0, 1, 0.75},
+                                                {-1, 2, 0.1},   {0.8, 0.3, 0},   {nan, 1, 0},   {0, nan, 0},
+                                                {0.999, 1, 0},  {0, 1e-9, 0},    {0.25, 0.75, -0.4}};
+  for (const auto mode : {curve::TrimMode::Proportion, curve::TrimMode::ArcLength})
+    for (int dash = 0; dash <= 4; ++dash) {
+      const PathOpsPrep fresh = ops_of(mode, dash);
+      PathOpsPrep prepared = fresh;
+      prepare_ops_source(prepared, source);
+      ASSERT_EQ(prepared.sources.size(), 1u);
+      for (const auto& [a, b, offset] : cuts) {
+        const EvaluatedNode node = trimmed(a, b, offset);
+        const auto want = apply_path_ops(fresh, source, node), got = apply_path_ops(prepared, source, node);
+        expect_same_path(*got, *want, std::to_string(int(mode)) + " dash " + std::to_string(dash) + " [" +
+                                          std::to_string(a) + ", " + std::to_string(b) + "]");
+      }
+      // Another object of the same points is not the prepared one: made at the call, the same bytes.
+      const auto copy = std::make_shared<EvaluatedPath>(*source);
+      expect_same_path(*apply_path_ops(prepared, copy, trimmed(0.1, 0.6, 0.2)),
+                       *apply_path_ops(fresh, source, trimmed(0.1, 0.6, 0.2)), "a copy");
     }
 }
 
-/// The cost row (lift 1's before and after): a resource of 3,600 cubics revealed over 600 frames,
-/// each frame's geometry evaluated, with the spline made once and made at every frame. Printed,
-/// not asserted: a timing.
+TEST(PathOpsLift, TheEvaluatorCutsAResourceOnItsPreparedSpline) {
+  // A path resource revealed by a moving TrimEnd (Create on an outline), dashed or not, in both
+  // modes: each frame's path is what the unprepared form makes of the resource's points.
+  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+    for (const bool dash : {false, true}) {
+      Package s;
+      const auto [verbs, points] = wavy(300);
+      S::PathResourceT r;
+      r.data = std::make_unique<S::ResourceRef>(s.ref(path_data(verbs, points)));
+      S::Path2DT p;
+      p.source.Set(std::move(r));
+      p.trim_mode = mode;
+      if (dash) {
+        p.dash = std::make_unique<S::DashT>();
+        p.dash->count = 40;
+        p.dash->ratio = 0.5;
+      }
+      S::NodeKindUnion k;
+      k.Set(std::move(p));
+      const std::uint32_t node = s.add(std::move(k), 0, "VMobject");
+      s.base(node, P::StrokeOpacity, constant({1}));
+      const std::uint32_t iv = s.frames(12);
+      s.t().root = s.seq({iv, s.frames(2)});
+      s.tween(node, P::TrimEnd, iv, constant({0}), constant({1}));
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      const NodePrep& prep = impl_of(*e).nodes[node];
+      ASSERT_EQ(prep.ops.sources.size(), 1u);  // made at prepare
+      EXPECT_EQ(prep.ops.sources[0].source, prep.ops_source);
+      PathOpsPrep fresh = prep.ops;
+      fresh.sources.clear();
+      fresh.cache.reset();
+      for (std::int64_t frame = 1; frame < 12; ++frame) {  // TrimEnd inside (0, 1): cut at every one
+        const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+        ASSERT_TRUE(sc.nodes[node].geometry.path) << frame;
+        expect_same_path(*sc.nodes[node].geometry.path, *apply_path_ops(fresh, prep.ops_source, sc.nodes[node]),
+                         "frame " + std::to_string(frame));
+      }
+    }
+}
+
+/// The cost row (lift 1's before and after, a hand measurement): a resource of 3,600 cubics cut at
+/// 600 trims, by the prepared form and by the one that makes the spline at each call. Printed, not
+/// asserted: a timing.
 TEST(PathOpsLift, CostOfATrimmedResourcePerFrame) {
-  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength}) {
-    TrimmedResource f(3600, mode, false, 600);
-    auto built = build(f.s);
-    ASSERT_TRUE(built);
-    auto e = evaluator(*built);
-    ASSERT_TRUE(e);
+  const auto source = wavy_path(3600);
+  for (const auto mode : {curve::TrimMode::Proportion, curve::TrimMode::ArcLength}) {
+    const PathOpsPrep fresh = ops_of(mode, 0);
+    PathOpsPrep prepared = fresh;
+    prepare_ops_source(prepared, source);
     double ns[2] = {};
-    for (int reuse = 1; reuse >= 0; --reuse) {
-      set_source_spline_reuse(reuse != 0);
+    for (int form = 0; form < 2; ++form) {
+      const PathOpsPrep& ops = form ? prepared : fresh;
       const auto t0 = std::chrono::steady_clock::now();
       std::size_t sink = 0;
-      for (std::int64_t frame = 1; frame < 600; ++frame) {
-        const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
-        sink += sc.nodes[f.node].geometry.path ? sc.nodes[f.node].geometry.path->verbs.size() : 0;
-      }
-      ns[reuse] = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) / 599;
+      for (int k = 1; k < 600; ++k) sink += apply_path_ops(ops, source, trimmed(0, k / 600.0, 0))->verbs.size();
+      ns[form] = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) / 599;
       EXPECT_GT(sink, 0u);
     }
-    set_source_spline_reuse(true);
-    std::printf("lift 1, %s trim of 3600 cubics: %.0f ns a frame made once, %.0f ns made every frame (%.2fx)\n",
-                mode == S::TrimMode::Proportion ? "proportion" : "arc-length", ns[1], ns[0], ns[0] / ns[1]);
+    std::printf("lift 1, %s trim of 3600 cubics: %.0f ns a cut prepared, %.0f ns made at each cut (%.2fx)\n",
+                mode == curve::TrimMode::Proportion ? "proportion" : "arc-length", ns[1], ns[0], ns[0] / ns[1]);
   }
 }
 

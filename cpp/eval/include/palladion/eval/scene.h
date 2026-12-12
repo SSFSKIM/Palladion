@@ -140,7 +140,7 @@ struct NodeGeometry {
   std::uint64_t first = 0, last = 0;
   bool head = false;
   std::array<double, 2> head_point{};
-  Bounds window_bounds;
+  Bounds window_bounds{};
 };
 
 struct EvaluatedNode {
