@@ -82,6 +82,12 @@ struct CacheStats {
     uint64_t hits = 0, misses = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
+// The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it
+// asked the device for, gave back, and lent again; its bound (the frame budget's limit).
+struct FramePool {
+    uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+};
+FramePool framePool(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

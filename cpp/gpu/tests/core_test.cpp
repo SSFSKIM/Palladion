@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -921,10 +922,11 @@ TEST(Budget, AFramesMemoryReturnsWhenItIsReleasedAndItsLastRecordingIsDone) {
     f.submitAll(r);
     frame->release();
     EXPECT_EQ(b.used(), 8 * KiB) << "the recording is not done";
-    const uint64_t live = f.t->liveAllocations();
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
     f.t->completeAll();
     EXPECT_EQ(b.used(), 0u);
-    EXPECT_LT(f.t->liveAllocations(), live);
+    EXPECT_EQ(f.t->framePool().idleChunks, f.t->framePool().chunks) << "its chunks went back to the frame pool";
+    EXPECT_GT(f.t->framePool().idleChunks, 0u);
 }
 
 TEST(Budget, AGraphThatNeedsMoreThanItsFrameHoldsIsRefusedUntilTheFrameGrows) {
@@ -978,6 +980,190 @@ TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
     EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {}}).frame) << "the growth goes first";
     b->release();
     EXPECT_TRUE(granted);
+}
+
+// ---- The frame pool (gpu.h, "Release") -------------------------------------------------------------------------------
+
+constexpr uint64_t MiB = 1024 * KiB;
+
+// One frame of `scratch` and `readback` bytes: admitted, a graph writing both recorded and submitted. Its frame is
+// released at once; its memory returns when the test completes its submission.
+Serial frameOf(Fixture& f, uint64_t scratch, uint64_t readback = 0) {
+    Reservation r;
+    r.scratch = scratch, r.readback = readback;
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (!a.frame) return 0;
+    Builder b;
+    const uint32_t s = b.scratch(scratch);
+    if (readback) b.compute({{s, W, kStageCompute}, {b.readback(readback), W, kStageCompute}});
+    else b.compute({{s, W, kStageCompute}});
+    auto rec = f.record(a.frame, b.build());
+    const Serial serial = f.submitAll(rec);
+    a.frame->release();
+    return serial;
+}
+
+TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
+    using detail::framepool::chunkSize;
+    EXPECT_EQ(chunkSize(1), 256u);
+    EXPECT_EQ(chunkSize(1 * MiB), 1 * MiB);
+    EXPECT_EQ(chunkSize(1 * MiB + 1), 1 * MiB + 128 * KiB);
+    EXPECT_EQ(chunkSize(3 * MiB), 3 * MiB);
+    EXPECT_EQ(chunkSize(3 * MiB + 1), 3 * MiB + 256 * KiB);
+    for (uint64_t b = 1 * MiB + 1; b < 64 * MiB; b = b * 9 / 7 + 4097) {
+        EXPECT_GE(chunkSize(b), b);
+        EXPECT_LE(chunkSize(b), b + b / 8 + detail::kAlign) << b;
+    }
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto a = f.admit(1 * MiB + 1);
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->reserved(), 1 * MiB + 128 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 1 * MiB + 128 * KiB);
+    a->release();
+    // A frame whose estimate differs a little takes the same chunk.
+    auto b = f.admit(1 * MiB + 100 * KiB);
+    ASSERT_TRUE(b);
+    EXPECT_EQ(f.t->framePool().made, 1u);
+    EXPECT_EQ(f.t->framePool().reused, 1u);
+}
+
+TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::AppleTile, o);
+    std::deque<Serial> inFlight;
+    uint64_t made = 0, freed = 0;
+    for (uint32_t i = 0; i < 400; ++i) {
+        // Three in flight, and a fourth admitted; the scratch estimate varies inside one size class.
+        inFlight.push_back(frameOf(f, 4 * MiB + (1 + i % 7) * 4 * KiB, 64 * KiB));
+        if (inFlight.size() > 3) {
+            ASSERT_TRUE(f.t->complete(inFlight.front()));
+            inFlight.pop_front();
+        }
+        if (i == 20) made = f.t->framePool().made, freed = f.t->framePool().freed;
+    }
+    EXPECT_EQ(f.t->framePool().made, made) << "the loop made chunks after its warm-up";
+    EXPECT_EQ(f.t->framePool().freed, freed) << "the loop freed chunks after its warm-up";
+    EXPECT_LE(made, 8u) << "four frames' worth, of two kinds";
+    f.t->completeAll();
+}
+
+TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
+    DeviceOptions o;
+    o.budgets.frame = 12 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    uint32_t x = 12345;
+    auto next = [&] { return x = x * 1664525u + 1013904223u; };
+    std::deque<Serial> inFlight;
+    uint64_t admitted = 0;
+    for (uint32_t i = 0; i < 600; ++i) {
+        // Sizes over three doublings, so most frames find no idle chunk of their size.
+        const uint64_t scratch = 1 * MiB + (next() >> 8) % (7 * MiB);
+        Reservation r;
+        r.scratch = scratch;
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        if (!a.frame) {
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_FALSE(inFlight.empty()) << "nothing in flight, and a frame that fits the budget waits";
+            ASSERT_TRUE(f.t->complete(inFlight.front()));
+            inFlight.pop_front();
+        } else {
+            ++admitted;
+            Builder b;
+            b.compute({{b.scratch(scratch), W, kStageCompute}});
+            auto rec = f.record(a.frame, b.build());
+            inFlight.push_back(f.submitAll(rec));
+            a.frame->release();
+        }
+        const auto p = f.t->framePool();
+        ASSERT_LE(p.bytes, p.limit) << "step " << i;
+        ASSERT_EQ(f.t->liveBytes(), p.bytes) << "the pool's account of what it holds, step " << i;
+        if (inFlight.size() > 4 || (next() & 3) == 0) {
+            if (!inFlight.empty()) {
+                ASSERT_TRUE(f.t->complete(inFlight.front()));
+                inFlight.pop_front();
+            }
+        }
+    }
+    EXPECT_GT(admitted, 300u);
+    EXPECT_GT(f.t->framePool().freed, 0u) << "the bound never had to free a chunk: the case says nothing";
+    f.t->completeAll();
+}
+
+TEST(FramePool, AnIdleChunkIsFreedAfter64CompletedSubmissionsDownToTheFloor) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    // Eight frames of 4 MiB at once, then none: 32 MiB idle.
+    std::vector<Serial> serials;
+    for (int i = 0; i < 8; ++i) serials.push_back(frameOf(f, 4 * MiB));
+    f.t->completeAll();
+    EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+    // Marks are not submissions: nothing ages.
+    for (int i = 0; i < 100; ++i) f.d().wait(f.d().mark());
+    EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+    // Small frames, one completed submission each. The large chunks went idle at the completions of submissions 1 to
+    // 8 (counted from 0 to 7 before them): chunk j ages at the 64th completed submission after its own, the 56th + j
+    // small frame. The floor keeps the four most recently used aged ones (16 MiB), so the fifth to age frees the first.
+    for (uint32_t k = 1; k <= 66; ++k) {
+        frameOf(f, 1 * KiB);
+        f.t->completeAll();
+        const uint64_t freed = k < 60 ? 0 : std::min<uint64_t>(4, k - 59);
+        ASSERT_EQ(f.t->framePool().freed, freed) << "after " << k << " small frames";
+    }
+    const auto p = f.t->framePool();
+    EXPECT_EQ(p.idleBytes, 16 * MiB + 1 * KiB) << "the floor (16 MiB of aged chunks) and the recent small one";
+    EXPECT_EQ(f.t->liveBytes(), p.bytes);
+}
+
+TEST(FramePool, ADeviceRefusalFreesTheIdleChunksAndTriesOnceMore) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    frameOf(f, 6 * MiB);
+    f.t->completeAll();
+    EXPECT_EQ(f.t->framePool().idleBytes, 6 * MiB);
+    // Memory shared with others: room for 8 MiB of the device's in all.
+    f.t->capMemory(8 * MiB);
+    frameOf(f, 1 * MiB, 4 * MiB);  // neither kind's chunk is idle; the 6 MiB one goes so that these fit
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+    EXPECT_EQ(f.t->framePool().freed, 1u);
+    f.t->completeAll();
+    // A frame the device cannot hold whatever is idle: what it took goes back to the device, and it waits.
+    Reservation r;
+    r.scratch = 1 * MiB, r.readback = 8 * MiB;
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+    EXPECT_EQ(f.t->liveBytes(), f.t->framePool().bytes);
+}
+
+// A frame's room is in its scratch arena and a graph binds a readback slot: the new arena is charged to the budget, so
+// that a frame's arenas are never more than its reservation; with no room for it, the slot is refused by name.
+TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
+    Fixture f;  // a frame budget of 64 KiB
+    auto frame = f.admit(8 * KiB);
+    Builder b;
+    b.compute({{b.scratch(1 * KiB), W, kStageCompute}, {b.readback(2 * KiB), W, kStageCompute}});
+    auto r = f.record(frame, b.build());
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 10 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 10 * KiB);
+    auto other = f.admit(54 * KiB);
+    Builder c;
+    c.compute({{c.scratch(1 * KiB), W, kStageCompute}, {c.texture(kTexStorage), W, kStageCompute}});
+    auto r2 = f.d().record(frame, c.build());
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("grow it"), std::string::npos) << r2->refusal();
+    f.submitAll(r);
+    f.t->completeAll();
+    frame->release();
+    other->release();
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
 }
 
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
@@ -1400,7 +1586,9 @@ TEST(Release, NothingOutlivesTheHandlesToIt) {
         auto r3 = f.record(f.admit(), m.build(), Bindings{{{q, 0, nullptr, 0}}});
     }
     f.t->completeAll();
-    EXPECT_EQ(f.t->liveAllocations(), before);
+    // Every allocation is gone but the frame pool's idle chunks, which no frame holds.
+    EXPECT_EQ(f.t->framePool().chunks, f.t->framePool().idleChunks);
+    EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
     EXPECT_EQ(f.d().derivedBudget().used(), 0u);
 }

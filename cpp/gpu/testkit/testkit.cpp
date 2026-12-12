@@ -160,6 +160,11 @@ CacheStats pipelineCacheStats(Device& d) {
     return {s.hits, s.misses};
 }
 
+FramePool framePool(Device& d) {
+    const detail::FramePoolStats s = detail::coreOf(d).framePool();
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+}
+
 const VulkanObjects* vulkanObjects(Device& d) {
     static thread_local VulkanObjects v;
     const auto* h = static_cast<const detail::VulkanHandles*>(detail::backendOf(d).nativeHandles());

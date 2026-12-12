@@ -83,6 +83,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t nextId = 0, made = 0;
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
+    uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
+    uint64_t liveBytes = 0;
     uint64_t clock = 1000;
 
     DeviceFacts facts() const override { return facts_; }
@@ -90,8 +92,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     bool allocate(detail::MemKind, uint64_t bytes, detail::Allocation& out) override {
         std::lock_guard<std::mutex> l(m);
         if (allowed == 0) return false;
-        if (allowed != ~uint64_t(0)) --allowed;
         const uint64_t size = bytes ? bytes : 1;
+        if (liveBytes + size > cap) return false;
+        if (allowed != ~uint64_t(0)) --allowed;
+        liveBytes += size;
         Mem mem;
         uint64_t id;
         auto it = freed.find(size);
@@ -121,6 +125,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             ++badFrees;
             return;
         }
+        liveBytes -= it->second.size;
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
     }
@@ -258,6 +263,21 @@ uint64_t TraceDevice::badFrees() const {
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->allowed = count;
+}
+
+void TraceDevice::capMemory(uint64_t bytes) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->cap = bytes;
+}
+
+uint64_t TraceDevice::liveBytes() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->liveBytes;
+}
+
+TraceDevice::FramePool TraceDevice::framePool() const {
+    const detail::FramePoolStats s = backend_->core->framePool();
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
 }
 
 uint64_t TraceDevice::allocationsMade() const {

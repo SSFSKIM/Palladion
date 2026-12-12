@@ -22,6 +22,40 @@ namespace palladion::gpu::detail {
 constexpr uint64_t kAlign = 256;
 inline uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
 
+// The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
+// per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
+// device. C1 K2.h's rule as built for the present path's staging pool, carried to frame memory.
+namespace framepool {
+// A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
+// kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
+// same chunks and a steady loop makes none.
+inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
+inline constexpr uint64_t kSizesPerDoubling = 8;
+// A chunk no frame has taken for this many completed submissions is freed (marks are not submissions), but for the
+// floor: the most recently used idle chunks up to this many bytes stay.
+inline constexpr uint64_t kIdleSubmissions = 64;
+inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
+// The size of the chunk a part of `bytes` takes.
+inline uint64_t chunkSize(uint64_t bytes) {
+    const uint64_t b = alignUp(bytes);
+    if (b <= kExactUpTo) return b;
+    uint64_t top = uint64_t(1) << 63;
+    while (!(b & top)) top >>= 1;
+    const uint64_t step = top / kSizesPerDoubling;
+    return (b + step - 1) / step * step;
+}
+}  // namespace framepool
+
+// What the frame pool holds, for tests (trace.h, testkit.h): every chunk it made and has not freed, lent to frames or
+// idle. The pool never holds more than its budget's root limit.
+struct FramePoolStats {
+    uint64_t chunks = 0, bytes = 0;          // held: lent to frames, and idle
+    uint64_t idleChunks = 0, idleBytes = 0;  // held by no frame
+    uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
+    uint64_t reused = 0;                     // chunks a frame took from the idle ones
+    uint64_t limit = 0;                      // the root budget's limit
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What a backend provides
 // ---------------------------------------------------------------------------------------------------------------------
@@ -243,6 +277,8 @@ public:
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
+    // The frame pool of the frame budget's root.
+    virtual FramePoolStats framePool() const = 0;
 };
 
 // The device's core, for its backend and for tests.

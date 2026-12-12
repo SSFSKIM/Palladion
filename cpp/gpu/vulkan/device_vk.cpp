@@ -9,8 +9,8 @@
 //    Memory type by kind: frame scratch, resident ranges and products prefer device-local memory the host can map (the
 //    L4's resizable BAR covers its whole device memory; unified drivers map all of it), stream memory the same, readback
 //    memory host-visible, host-coherent and preferably cached (HOST_COHERENT: no flush or invalidate; the checker's V7
-//    takes it as given), staging host-visible and coherent. Freed allocations are kept by kind and size and given to the
-//    next request of the same (a frame's memory recycled, which the battery's recycled-memory case needs to meet).
+//    takes it as given), staging host-visible and coherent. Freed allocations other than frame memory are kept by kind
+//    and size and given to the next request of the same; frame memory is recycled by the core's frame pool.
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
 //    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
@@ -1040,9 +1040,12 @@ void VkBackend::free(const Allocation& a) {
     if (it == buffers.end()) return;
     VkBuf b = it->second;
     buffers.erase(it);
-    // Kept for the next request of its kind and size, up to a bound (the frame pool's own bound is M3's).
+    // Kept for the next request of its kind and size, up to a bound. Frame memory is not: the core's frame pool keeps
+    // it under its own bound (core.h, framepool), and what it frees goes back to the device.
     constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    if (spareBytes + b.size <= kSpareBound) {
+    const bool frameMemory = b.kind == MemKind::Scratch || b.kind == MemKind::Stream || b.kind == MemKind::Readback ||
+                             b.kind == MemKind::Textures;
+    if (!frameMemory && spareBytes + b.size <= kSpareBound) {
         spareBytes += b.size;
         spare.emplace(std::make_pair(int(b.kind), b.size), b);
     } else {

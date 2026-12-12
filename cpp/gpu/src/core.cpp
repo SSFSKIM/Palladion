@@ -93,6 +93,19 @@ struct SegRef {
 // Budgets
 // ---------------------------------------------------------------------------------------------------------------------
 
+// The frame pool of a root budget (core.h, framepool): the chunks frames under it took, lent or idle. `held` is never
+// more than the root's limit: a frame's chunks are never more than its reservation, which the budget charged, and idle
+// chunks are freed before a new chunk would pass the limit.
+struct FramePool {
+    struct Chunk {
+        Allocation alloc;
+        uint64_t idleSince = 0;  // the completed submissions counted when it went idle
+    };
+    std::vector<Chunk> idle;  // oldest first
+    uint64_t held = 0, chunks = 0;
+    uint64_t made = 0, freed = 0, reused = 0;
+};
+
 class BudgetImpl final : public Budget {
 public:
     BudgetImpl(DeviceImpl* d, std::string name, uint64_t limit, BudgetImpl* parent)
@@ -156,6 +169,7 @@ public:
     }
     BudgetImpl* parent() const { return parent_; }
     uint64_t usedLocked() const { return used_; }
+    FramePool pool;  // a root's: the memory of the frames admitted under it
 
 private:
     DeviceImpl* dev_;
@@ -325,6 +339,7 @@ public:
     BudgetImpl* budget_;
     uint64_t seq_;  // admission order: a frame's age
     uint64_t reserved_ = 0, used_ = 0;
+    uint64_t physical_ = 0;  // the bytes of its arenas: never more than reserved_ (the pool's bound rests on it)
     std::vector<Arena> arenas;
     std::vector<std::unique_ptr<Block>> blocks;
     std::unordered_map<uint32_t, Block*> streams;  // the current region per key
@@ -571,6 +586,16 @@ public:
         return true;
     }
     void unplace(uint64_t texture) { backend_->unplaceTexture(texture); }
+    // The frame pool (under the lock). takeChunk: an idle chunk of the kind and size, else a new one, after freeing
+    // idle chunks the bound needs and, when the device refuses, every idle chunk and once more. giveChunk: a finished
+    // frame's chunk goes idle. dropChunk: freed at once (an admission that failed part-way). collectPools: idle chunks
+    // no frame took for kIdleSubmissions completed submissions are freed, down to the floor.
+    bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out);
+    void giveChunk(BudgetImpl* root, const Allocation& a);
+    void dropChunk(BudgetImpl* root, const Allocation& a);
+    void freeIdle(FramePool& p, size_t i);
+    void collectPools();
+    FramePoolStats framePool() const override;
     uint64_t nextMemId() { return ++memIds_; }
     void countAgainst(SubmissionState& s, const std::string& what, bool count = true) {
         if (count) ++errors_;
@@ -598,6 +623,7 @@ public:
     uint64_t memIds_ = 0;
     uint64_t recordingIds_ = 0;
     uint64_t frameSeq_ = 0;
+    uint64_t completedSubmissions_ = 0;  // delivered submissions that were not marks: the frame pool's clock
     std::vector<std::weak_ptr<FrameImpl>> frames_;
     struct Upload {
         std::shared_ptr<RangeImpl> range;
@@ -682,11 +708,33 @@ Block* FrameImpl::allocBlock(MemKind kind, uint64_t bytes, std::string& why, uin
             }
         }
         if (b->arena < 0) {
+            // A new chunk: of its size class where the reservation still holds that much not yet made, else of the
+            // block's size. Where the frame's arenas already hold the whole reservation (its room is in an arena of
+            // another kind), the budget is charged what the new chunk adds, so that a frame's arenas are never more
+            // than its reservation (the pool's bound rests on it); with no room for that, or a growth waiting on the
+            // budget, the slot is refused and its owner grows the frame.
+            uint64_t chunk = framepool::chunkSize(size);
+            if (physical_ + chunk > reserved_) chunk = size;
+            const uint64_t extra = physical_ + chunk > reserved_ ? physical_ + chunk - reserved_ : 0;
+            if (extra) {
+                bool waits = false;
+                for (auto& w : dev_->frames_)
+                    if (auto f = w.lock(); f && f->waiting && f->budget_->sharesChain(budget_)) waits = true;
+                if (waits || !budget_->fits(extra)) {
+                    why = "the frame's arenas hold its whole reservation and a new " + std::string(memKindName(kind)) +
+                          " arena of " + std::to_string(size) + " bytes does not fit budget '" + budget_->name() +
+                          "' (grow it: Frame::grow)";
+                    return nullptr;
+                }
+            }
             Arena ar;
-            if (!dev_->alloc(kind, size, ar.alloc)) {
-                why = "the device refused " + std::to_string(size) + " bytes of " + memKindName(kind);
+            if (!dev_->takeChunk(budget_->root(), kind, chunk, ar.alloc)) {
+                why = "the device refused " + std::to_string(chunk) + " bytes of " + memKindName(kind);
                 return nullptr;
             }
+            if (extra) budget_->charge(extra), reserved_ += extra;
+            if (chunk > size) ar.free[size] = chunk - size;  // the block takes the chunk's head
+            physical_ += chunk;
             arenas.push_back(std::move(ar));
             b->arena = int(arenas.size() - 1), b->offset = 0;
         }
@@ -734,8 +782,9 @@ void FrameImpl::maybeFinish(Deferred& d) {
     std::vector<Block*> current;
     for (auto& [key, b] : streams) current.push_back(b);
     for (Block* b : current) unhold(b);
-    for (Arena& a : arenas) dev_->freeAlloc(a.alloc);
+    for (Arena& a : arenas) dev_->giveChunk(budget_->root(), a.alloc);
     arenas.clear();
+    physical_ = 0;
     for (auto& s : surfaces)
         if (s->state_ == SurfaceState::Held || s->state_ == SurfaceState::Finished) {
             s->state_ = SurfaceState::Free;
@@ -1621,6 +1670,79 @@ DeviceImpl::~DeviceImpl() {
     for (auto& [serial, a] : uploadsInFlight_)
         for (Upload& u : a) freeAlloc(u.staging);
     for (Upload& u : queuedUploads_) freeAlloc(u.staging);
+    for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+        while (!b->pool.idle.empty()) freeIdle(b->pool, b->pool.idle.size() - 1);
+}
+
+// ---- The frame pool -------------------------------------------------------------------------------------------------
+
+bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out) {
+    FramePool& p = root->pool;
+    // An idle chunk of the kind and size, the one used most recently (the older ones then age out).
+    for (size_t i = p.idle.size(); i-- > 0;) {
+        const Allocation& a = p.idle[i].alloc;
+        if (a.kind != kind || a.bytes != size) continue;
+        out = a;
+        p.idle.erase(p.idle.begin() + std::ptrdiff_t(i));
+        ++p.reused;
+        return true;
+    }
+    // A new one: the idle chunks the bound needs go first, oldest first.
+    while (p.held + size > root->limit() && !p.idle.empty()) freeIdle(p, 0);
+    bool ok = alloc(kind, size, out);
+    if (!ok && !p.idle.empty()) {
+        while (!p.idle.empty()) freeIdle(p, 0);
+        ok = alloc(kind, size, out);
+    }
+    if (!ok) return false;
+    p.held += size, ++p.chunks, ++p.made;
+    return true;
+}
+
+void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a) {
+    if (!a.id) return;
+    root->pool.idle.push_back({a, completedSubmissions_});
+}
+
+void DeviceImpl::dropChunk(BudgetImpl* root, const Allocation& a) {
+    if (!a.id) return;
+    FramePool& p = root->pool;
+    freeAlloc(a);
+    p.held -= a.bytes, --p.chunks, ++p.freed;
+}
+
+void DeviceImpl::freeIdle(FramePool& p, size_t i) {
+    const Allocation a = p.idle[i].alloc;
+    p.idle.erase(p.idle.begin() + std::ptrdiff_t(i));
+    freeAlloc(a);
+    p.held -= a.bytes, --p.chunks, ++p.freed;
+}
+
+void DeviceImpl::collectPools() {
+    for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
+        FramePool& p = b->pool;
+        // Newest first: a recent chunk stays; an aged one stays while the aged ones kept fit the floor.
+        uint64_t floor = 0;
+        for (size_t i = p.idle.size(); i-- > 0;) {
+            const FramePool::Chunk& c = p.idle[i];
+            if (c.idleSince + framepool::kIdleSubmissions > completedSubmissions_) continue;
+            if (floor + c.alloc.bytes <= framepool::kFloorBytes) {
+                floor += c.alloc.bytes;
+                continue;
+            }
+            freeIdle(p, i);
+        }
+    }
+}
+
+FramePoolStats DeviceImpl::framePool() const {
+    std::lock_guard<std::recursive_mutex> l(m_);
+    const FramePool& p = frame_->pool;
+    FramePoolStats st;
+    st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
+    st.limit = frame_->limit();
+    for (const auto& c : p.idle) ++st.idleChunks, st.idleBytes += c.alloc.bytes;
+    return st;
 }
 
 Serial DeviceImpl::finished() const {
@@ -1645,7 +1767,10 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     std::lock_guard<std::recursive_mutex> l(m_);
     BudgetImpl* b = ours(budget);
     Admission out;
-    const uint64_t parts[4] = {alignUp(r.scratch), alignUp(r.stream), alignUp(r.readback), alignUp(r.textures)};
+    // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
+    const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
+                               r.readback ? framepool::chunkSize(r.readback) : 0,
+                               r.textures ? framepool::chunkSize(r.textures) : 0};
     const uint64_t total = parts[0] + parts[1] + parts[2] + parts[3];
     if (!b->everFits(total)) {
         out.never = true;
@@ -1671,9 +1796,10 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     for (int k = 0; k < 4; ++k) {
         if (!parts[k]) continue;
         Arena a;
-        if (!alloc(kinds[k], parts[k], a.alloc)) {
-            // Freed here, and only here: the frame never became one, and its destructor finds no arena.
-            for (Arena& x : f->arenas) freeAlloc(x.alloc);
+        if (!takeChunk(b->root(), kinds[k], parts[k], a.alloc)) {
+            // Freed here, and only here: the frame never became one, and its destructor finds no arena. The device
+            // just refused memory, so what this admission took is given back to it, not kept idle.
+            for (Arena& x : f->arenas) dropChunk(b->root(), x.alloc);
             f->arenas.clear();
             // A wait when memory under this budget's root may come back (whenRoom is called as it does, on any budget
             // under the root); never when the root holds none, since nothing of the layer's could then wake the waiter.
@@ -1686,6 +1812,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     }
     b->charge(total);
     f->reserved_ = total;
+    f->physical_ = total;
     for (auto& s : r.surfaces) {
         auto si = std::static_pointer_cast<SurfaceImpl>(s);
         si->state_ = SurfaceState::Held;
@@ -2321,6 +2448,10 @@ void DeviceImpl::pump() {
             if (c.what.empty()) c.what = st.what;
         }
         auto waiters = std::move(s.waiters);
+        if (!s.rec->mark) {
+            ++completedSubmissions_;
+            collectPools();
+        }
         completions_[serial] = c;
         subs_.erase(it);
         delivered_ = serial;

@@ -74,6 +74,16 @@ public:
     uint64_t badFrees() const;
     // The device grants `count` more allocations and refuses every one after (~0: all; the default).
     void refuseAllocationsAfter(uint64_t count);
+    // The device refuses an allocation that would take the bytes of its live allocations past `bytes` (~0: none; the
+    // default): a device whose memory is shared with others. And those bytes now.
+    void capMemory(uint64_t bytes);
+    uint64_t liveBytes() const;
+    // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle, and the
+    // chunks it asked the device for and gave back.
+    struct FramePool {
+        uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+    };
+    FramePool framePool() const;
 
 private:
     struct Backend;

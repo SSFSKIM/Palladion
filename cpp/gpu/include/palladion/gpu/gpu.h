@@ -317,6 +317,16 @@ public:
 // set) before admit returns, so that what can fail for memory fails there. A frame's memory returns to the frame pool
 // when the frame is released and its last recording is done.
 //
+// Release (the frame pool; C1 K2.h's rule, carried; tests/core_test.cpp FramePool.*, the battery's Budget.*). A frame
+// holds its memory in chunks: one per kind its reservation names, and one per growth that needs a new arena, never more
+// than its reservation. A chunk is made at the part's size, rounded above 1 MiB to one of eight sizes per doubling (at
+// most 12.5% over: frames whose estimates differ slightly take the same chunks), and the budget charges the chunk, so
+// a frame's reserved() may exceed what it asked for and the frame may use the rest. The pool keeps a finished frame's
+// chunks for the next frame of the same kind and size; it never holds more than its root budget's limit (idle chunks
+// are freed before a new chunk would pass it); a steady loop of frames makes and frees nothing; and a chunk no frame
+// has taken for 64 completed submissions is freed, down to a floor of 16 MiB of idle chunks. This is what bounds depth
+// in flight on a slow GPU: a frame that does not fit waits.
+//
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
 // in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
 // stay with the frame, and the rest return to it. A graph that needs more than the frame holds is a growth.

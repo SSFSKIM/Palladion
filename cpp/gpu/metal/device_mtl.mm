@@ -598,8 +598,12 @@ void MtlBackend::free(const Allocation& a) {
     if (it == mems.end()) return;
     MtlMem mem = it->second;
     mems.erase(it);
+    // Kept for the next request of its kind and size, up to a bound. Frame memory is not: the core's frame pool keeps
+    // it under its own bound (core.h, framepool), and what it frees goes back to the device.
     constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    if (spareBytes + mem.size <= kSpareBound) {
+    const bool frameMemory = mem.kind == MemKind::Scratch || mem.kind == MemKind::Stream ||
+                             mem.kind == MemKind::Readback || mem.kind == MemKind::Textures;
+    if (!frameMemory && spareBytes + mem.size <= kSpareBound) {
         spareBytes += mem.size;
         spare.emplace(std::make_pair(int(mem.kind), mem.size), mem);
     } else {
