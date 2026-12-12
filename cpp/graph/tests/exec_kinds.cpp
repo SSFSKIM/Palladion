@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cstring>
 #include <map>
 #include <random>
@@ -84,7 +83,10 @@ Fragment generic(std::span<const NodeShape> s, const PlanContext&) {
 namespace {
 
 /// A record callback: copies and fills as declared, every other pass opened, and a dispatch of the implementation's one
-/// pipeline (made when it was warmed) with the node's first parameters and the repetition pushed.
+/// pipeline (made when it was warmed). It pushes nothing: the trace modules' entries describe no pushed block, and the
+/// layer refuses a draw or dispatch whose pushed bytes differ from its entry's block (N2's rule), so a block of zero
+/// bytes is the only one these entries take. Pushing none also keeps the trace device's lifetime check exact: it reads
+/// every 8-byte word of a pushed block as a possible allocation, and a parameter's bits could name a live one.
 std::function<void(RecordContext&)> recorder() {
   return [](RecordContext& c) {
     if (c.tmpl.kind == gpu::PassKind::Copy) {
@@ -97,15 +99,7 @@ std::function<void(RecordContext&)> recorder() {
     }
     gpu::PassEncoder* e = c.open();
     if (!e) return;
-    if (c.tmpl.kind == gpu::PassKind::Compute && !c.pipelines.empty()) {
-      std::array<std::uint32_t, 16> push{};
-      push[0] = c.repetition;
-      std::size_t k = 1;
-      for (const Node* n : c.nodes)
-        for (const Value& v : n->params)
-          if (k < push.size()) push[k++] = v.type == ParamType::F32 ? std::bit_cast<std::uint32_t>(v.f[0]) : v.u;
-      e->dispatch(c.pipelines[0], push.data(), sizeof push, 1);
-    }
+    if (c.tmpl.kind == gpu::PassKind::Compute && !c.pipelines.empty()) e->dispatch(c.pipelines[0], nullptr, 0, 1);
     e->end();
   };
 }
@@ -905,7 +899,9 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     std::shared_ptr<gpu::Frame> frame;
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
-      // A retry's graph binds while the frame still holds what the previous recording kept: grow first.
+      // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
+      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
+      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
       if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
         return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
     } else {

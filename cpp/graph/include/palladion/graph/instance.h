@@ -218,9 +218,10 @@ struct InstanceContext {
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
-  /// The warmed pipelines the instance is recorded with, which it holds while it lives (Pipelines). A work whose
-  /// implementation has a record callback and is not in the set fails to instantiate, by name. Null: an instance to
-  /// inspect only (a plan's tool), whose recording is refused.
+  /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
+  /// until every recording made from it is done, an Owner's `wait` on its last serial returned or its onDone run). A
+  /// work whose implementation has a record callback and is not in the set fails to instantiate, by name. Null: an
+  /// instance to inspect only (a plan's tool), whose recording is refused.
   std::shared_ptr<const Pipelines> pipelines;
   /// The device the instance is admitted and recorded on: each unit's reservation is its Device::need (a texture as the
   /// backend places it, padding and alignment included), and so is what `growth` asks for. Required with `pipelines`,
@@ -263,8 +264,18 @@ struct PassSite {
 ///   bits 31..16  the canonical node + 1
 ///   bits 15..0   a product piece: port << 14 | shadow << 13 | component << 10 | part;
 ///                an own slot: 0x8000 | shadow work << 14 | its template
-/// So a frame holds at most 65,535 nodes, a form at most 8 components, a component at most 1,024 parts, and a fragment
-/// at most 16,384 slot templates. A frame past any of them fails to instantiate, by name; nothing wraps.
+/// So a frame holds at most 65,534 nodes, a form at most 8 components, a component at most 1,024 parts, and a fragment
+/// at most 16,384 slot templates. A frame past any of them fails to instantiate, by name; nothing wraps. No key is 0
+/// (the node field is at least 1) or all ones, which the layer reserves as its whole-frame growth key (kWholeFrame,
+/// N2's M3): node + 1 = 0xFFFF is left out, the one node field whose own slots could reach it.
+inline constexpr std::uint32_t kMaxSlotKeyNodes = 0xFFFE;
+
+/// A product piece's slot key, as above; none when past a limit.
+std::optional<std::uint32_t> product_slot_key(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
+                                              bool shadow);
+/// An own slot's key, as above; none when past a limit.
+std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl, bool shadow);
+
 struct SlotSite {
   enum class Role : std::uint8_t { Product, Own };
   Role role = Role::Own;
@@ -325,8 +336,11 @@ struct Instance {
   std::vector<CapacityId> capacities;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
-  /// The registry snapshot it was made against, which its works' executables live in: held while it lives, and what
-  /// its retry is made against.
+  /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live
+  /// in, and what its retry is made against. Whoever holds the instance keeps it, and so this and `pipelines`, until
+  /// every recording made from it is done: an Owner's `wait` on the last serial of each has returned, or its onDone has
+  /// run.
+  /// Letting go of a Recording handle ends nothing (the layer keeps no pipeline alive).
   std::shared_ptr<const RegistrySnapshot> registry;
   std::string print() const;
 };
@@ -379,12 +393,14 @@ struct Verdict {
 };
 
 /// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
-/// (recording.readback, inside its onSegment hook). It runs on the layer's delivering thread, inside onSegment, where
+/// (recording.readback, inside its onSegment hook). It runs in the layer's Delivering role, inside onSegment, where
 /// every later segment of every frame waits behind it: pure, non-blocking, no lock of its own, no throw, no allocation
 /// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
 /// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
 /// demand is never dropped. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
-/// reject, it does not give the frame's surface and retries (`retry`, from its own thread, after the hook returned).
+/// reject, it does not give the frame's surface and retries (`retry`, whose Frame::grow is the Admitting role's, once
+/// the hook has returned: when an Owner's `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
+/// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
 Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording) noexcept;
 
 struct SegmentOutcome {

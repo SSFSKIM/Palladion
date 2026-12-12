@@ -1,6 +1,7 @@
 // N3's test implementations (the executable half of its `t.*` kinds) and its stand-ins for today's kinds, for its own
 // tests and the tool `pld-graph` only (the plan's D19): no engine pass. Every record callback names a pipeline from a
-// module with no code, by id, and pushes bytes, which is all the trace backend takes.
+// module with no code, by id, and pushes nothing (those entries describe no pushed block), which is all the trace
+// backend takes.
 #pragma once
 #include <cstdint>
 #include <functional>

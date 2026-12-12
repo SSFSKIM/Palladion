@@ -116,8 +116,8 @@ class RegistryContent {
 /// A registry as frames read it: an immutable value, its content hash computed once (Registry::freeze). Everything a
 /// frame does takes one: preset resolution (resolve_preset), lowering (lower, PlanMemo), warming (Pipelines::warm) and
 /// instantiation (InstanceContext::registry), so nothing on a frame's path can be handed the builder, which a package
-/// that opens changes. An instance holds the snapshot it was made against (Instance::registry) while any of its
-/// recordings live, and its retry uses that one, not the newest. Shared by const pointer across threads.
+/// that opens changes. An instance holds the snapshot it was made against (Instance::registry), kept as long as the
+/// instance is (until every recording made from it is done: instance.h), and its retry uses that one, not the newest. Shared by const pointer across threads.
 class RegistrySnapshot final : public RegistryContent {
  private:
   friend class Registry;

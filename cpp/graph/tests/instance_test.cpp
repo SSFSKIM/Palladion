@@ -1246,7 +1246,14 @@ TEST(Threading, ARunThatStopsEarlyCompletesWhatItSubmittedFirst) {
   std::string e;
   EXPECT_TRUE(run.run(*in.instance, ctx, &e).empty());
   EXPECT_NE(e.find("L5.read"), std::string::npos) << e;
-  EXPECT_TRUE(w.td->pending().empty());  // the producer's segments were completed before the run returned
+  // The producer's segments were completed, and their hooks have returned, before the run returned: the caller may then
+  // let the instance and its warmed set go (whoever holds an instance keeps it until every recording made from it is
+  // done), and the device may close.
+  EXPECT_TRUE(w.td->pending().empty());
+  ASSERT_FALSE(w.td->submitted().empty());
+  for (gpu::Serial s : w.td->submitted()) EXPECT_LE(s, w.td->device().finished());
+  ASSERT_TRUE(run.recordings[0]);
+  for (std::uint32_t seg = 0; seg < run.recordings[0]->segments(); ++seg) EXPECT_TRUE(run.recordings[0]->settled(seg)) << seg;
   run.release();
 }
 
@@ -1556,9 +1563,14 @@ TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice
     lower_bound.stream = ub.reservation.stream;
     gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), lower_bound);
     ASSERT_TRUE(adm.frame) << adm.what;
+    // A frame may be charged more than it asked (the layer charges in chunks, rounded up), so what it has free is read
+    // from it, never taken to be what was asked: the growth is the padding less whatever slack the charge left.
     const std::uint64_t free = adm.frame->reserved() - adm.frame->used();
-    EXPECT_EQ(growth(ub, *adm.frame), ub.reservation.total() > free ? ub.reservation.total() - free : 0);
-    if (na.textures) EXPECT_GT(growth(ub, *adm.frame), 0u);
+    ASSERT_GE(free, lower_bound.total());
+    const std::uint64_t padding = ub.reservation.total() - lower_bound.total();
+    const std::uint64_t slack = free - lower_bound.total();
+    EXPECT_EQ(growth(ub, *adm.frame), padding > slack ? padding - slack : 0);
+    if (na.textures && slack < padding) EXPECT_GT(growth(ub, *adm.frame), 0u);
     adm.frame->release();
   }
   EXPECT_GT(textured, 0u);
@@ -1659,6 +1671,42 @@ TEST(Judge, EveryGraphTheRepositoryBuildsIsWellInsideTheJudgesLimits) {
   EXPECT_LT(most.readbacks + 2, kMaxReadbacksPerPoint);
   EXPECT_LT(most.fragment_caps + 2, kMaxCapacitiesPerFragment);
   EXPECT_LT(most.segment_caps + 2, kMaxCapacitiesPerSegment);
+}
+
+// The slot keys' room (instance.h, above SlotSite): no key is 0 or all ones (the layer's reserved whole-frame growth
+// key), own keys and product keys never meet, and each limit refuses at its own bound.
+TEST(SlotKeys, NoKeyIsZeroOrAllOnesAndEachLimitRefusesAtItsBound) {
+  constexpr std::uint32_t kAllOnes = ~0u, top = kMaxSlotKeyNodes - 1;
+  // The one key that would be all ones: the last node field, a shadow work, the last template. Its node is refused.
+  EXPECT_FALSE(own_slot_key(kMaxSlotKeyNodes, 0x3FFF, true));
+  EXPECT_FALSE(own_slot_key(kMaxSlotKeyNodes, 0, false));
+  EXPECT_FALSE(product_slot_key(kMaxSlotKeyNodes, Port::Main, 0, 0, false));
+  EXPECT_EQ(own_slot_key(top, 0x3FFF, true), 0xFFFEFFFFu);
+  EXPECT_EQ(product_slot_key(top, Port::Ids, 7, 1023, true), 0xFFFE7FFFu);
+  EXPECT_EQ(own_slot_key(0, 0, false), 0x18000u);
+  EXPECT_EQ(product_slot_key(0, Port::Main, 0, 0, false), 0x10000u);
+  EXPECT_FALSE(own_slot_key(0, 0x4000, false));
+  EXPECT_FALSE(product_slot_key(0, Port::Main, 8, 0, false));
+  EXPECT_FALSE(product_slot_key(0, Port::Main, 0, 1024, false));
+  for (std::uint32_t node : {0u, top})
+    for (bool shadow : {false, true}) {
+      for (std::uint32_t t = 0; t < 0x4000; ++t) {
+        const auto k = own_slot_key(node, t, shadow);
+        ASSERT_TRUE(k);
+        ASSERT_NE(*k, 0u);
+        ASSERT_NE(*k, kAllOnes);
+        ASSERT_TRUE(*k & 0x8000);  // an own key
+      }
+      for (Port port : {Port::Main, Port::Ids})
+        for (std::uint32_t c = 0; c < 8; ++c)
+          for (std::uint32_t p = 0; p < 1024; ++p) {
+            const auto k = product_slot_key(node, port, c, p, shadow);
+            ASSERT_TRUE(k);
+            ASSERT_NE(*k, 0u);
+            ASSERT_NE(*k, kAllOnes);
+            ASSERT_FALSE(*k & 0x8000);  // a product key
+          }
+    }
 }
 
 }  // namespace
