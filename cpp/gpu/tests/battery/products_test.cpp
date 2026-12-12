@@ -243,8 +243,19 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     ASSERT_NE(s2, 0u) << r2->refusal();
     EXPECT_EQ(outcomeOf(*d, s2), Outcome::Completed);
     if (testkit::runsKernels(*d)) EXPECT_EQ(words(cap->get()[0]), written(kN, 6));
-    EXPECT_EQ(d->errorCount(), 1u) << "the late reader's refusal; a rejection is a verdict, not an error";
-    for (auto& f : {fp, fa, fl, fq, f2}) f->release();
+    // A Refused product stays so (no resize or producer revives it): a reader of one is refused when it is recorded,
+    // with the product's own refusal; its owner makes another product.
+    auto Q = d->product(d->derivedBudget(), {{SlotKind::Bytes, 0, {}, "none"}}, "q");
+    ASSERT_EQ(Q->state(), ProductState::Refused);
+    auto fr = testkit::admit(*d, rd.g);
+    auto ofRefused = d->record(fr, rd.g, bindProduct(rd.g, rd.P, Q));
+    EXPECT_EQ(ofRefused->state(), RecordingState::Refused);
+    EXPECT_NE(ofRefused->refusal().find("product 'q' was refused: component 'none' has no bytes"), std::string::npos)
+        << ofRefused->refusal();
+    EXPECT_EQ(ofRefused->refusal().find("before its producer is submitted"), std::string::npos) << ofRefused->refusal();
+    EXPECT_EQ(d->errorCount(), 2u) << "the late reader's refusal and the refused product's reader; a rejection is a "
+                                      "verdict, not an error";
+    for (auto& f : {fp, fa, fl, fq, f2, fr}) f->release();
 }
 
 // The producer's recording: segment 0 writes the product; segment 1, a long one, writes a word its owner judges. Once
