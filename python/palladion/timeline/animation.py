@@ -566,9 +566,10 @@ class Wait(Animation):
     `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
     `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
     updater in the scene's family), True and False override it. It takes effect under
-    `Scene(frame_clock="manim")` alone, where a static wait takes `int(d / (1/fps))`
-    frames and steps no updater (`Compiler.static`); under the default clock the compile
-    refuses it, naming the option."""
+    `Scene(frame_clock="manim")` alone, and there on a wait played alone (a root child),
+    where a static wait takes `int(d / (1/fps))` frames and steps no updater
+    (`Compiler.static`); beside other animations it has none, as in Manim. Under the
+    default clock the compile refuses it, naming the option."""
 
     def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None):
         if frozen_frame is not None and not isinstance(frozen_frame, bool):

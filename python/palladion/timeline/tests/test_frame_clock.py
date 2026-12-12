@@ -44,6 +44,18 @@ def test_wait_takes_manims_frozen_frame() -> None:
 
 
 @pytest.mark.parametrize("frozen", [True, False])
+def test_frozen_frame_beside_other_animations_has_no_effect_under_the_option(frozen) -> None:
+    """Manim ignores it on a Wait that is not played alone (frozen_in_group.out): the play
+    builds to the bytes it builds to without the argument."""
+    def wire(**kw):
+        s = TL.Scene(fps=30, frame_clock="manim")
+        s.timeline = TL.Sequential(TL.Parallel(TL.Wait(0.5, **kw), P.FadeIn(P.Square(key="sq"), run_time=0.25)))
+        return s.to_wire()
+
+    assert wire(frozen_frame=frozen) == wire()
+
+
+@pytest.mark.parametrize("frozen", [True, False])
 def test_frozen_frame_under_the_default_clock_is_refused_and_the_remedy_builds(frozen) -> None:
     """B8: never accepted and ignored. The remedy as worded: the option set, the same timeline."""
     def scene(**kw):
