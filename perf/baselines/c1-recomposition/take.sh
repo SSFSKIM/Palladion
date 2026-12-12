@@ -6,18 +6,18 @@
 # (a hold syncs the worktree as it is and records no commit there, so the caller names the commit its clean worktree
 # is at).
 # Sets: w3d (FD16 S3 F2, F3/F4, F9), media (FD16 S3 F5a; the mini only), expr (FD16 S5), fixture (the fixture's cost
-# per frame and G4's edit loop), sweep (the cache's levels by writers, K9.c's table).
+# per frame), edit (G4's edit loop), sweep (the cache's levels by writers, K9.c's table).
 # Every timed command takes the machine's measurement lock itself (tools/measure, or a script that execs it), so this
 # script is not run under tools/measure. Output goes to $PALLADION_ARTIFACTS (the hold's artifact directory), raw, one
 # file per tool run, and each file's sha256 is printed so the log proves the bytes.
 set -euo pipefail
-set="${1:?usage: take.sh w3d|media|expr|fixture|sweep}"
+set="${1:?usage: take.sh w3d|media|expr|fixture|edit|sweep}"
 # A hold syncs the worktree as it is and records no commit on the host, so the caller names the commit.
 commit="${C1R_COMMIT:?name the commit the clean worktree is at}"
 # C1R_TRIAL=1: the same commands at their smallest size, to prove the script on a host before a timed hold is spent
 # on it (untimed; its figures are not rows and its output directory is named so).
 trial="${C1R_TRIAL:-}"
-if [ -n "$trial" ]; then frames=24 runs=1; else frames=240 runs=7; fi  # the fixture set's
+if [ -n "$trial" ]; then frames=24 runs=1; else frames=240 runs=7; fi  # the fixture, edit and sweep sets'
 out="${PALLADION_ARTIFACTS:?run through tools/gate hold}/$set${trial:+-trial}"
 mkdir -p "$out"
 sum() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -c1-64; else shasum -a 256 "$1" | cut -c1-64; fi; }
@@ -94,6 +94,15 @@ case "$set" in
       # carry the layers' cost): for comparison with those rows only. On Metal the flag alone turns nothing on.
       if [ "$(uname -s)" = Linux ]; then cost "$scene" "$scene-validation" --validation; fi
     done
+    fi
+    ;;
+  edit)
+    # G4's edit loop, as an agent meets it: with the SDK's bytecode on disk. A gate job's Python runs with
+    # PYTHONDONTWRITEBYTECODE set (tools/lib/py sets it for the gate's own scripts and a job inherits it), and a host
+    # checkout holds no __pycache__ until something outside a job writes one (the sync leaves ignored files out), so
+    # without this step every process of a row would compile the SDK from source, or not, by what ran there before.
+    env -u PYTHONDONTWRITEBYTECODE python3 -m compileall -q python/palladion > /dev/null
+    echo "=== bytecode $(find python/palladion -name '*.pyc' | wc -l | tr -d ' ') files for $(find python/palladion -name '*.py' | wc -l | tr -d ' ') sources"
     edit() {  # <name> <scene> [edit]
       local name="$1" scene="$2"; shift 2
       step "edit $name" tools/measure python3 perf/tools/editloop/editloop.py --scene "$scene" --runs "$runs" \
@@ -105,7 +114,6 @@ case "$set" in
     edit foundation_seams foundation_seams
     edit vertex_form vertex_form
     edit expr_surface expr_surface
-    fi
     ;;
   *) echo "take.sh: unknown set $set" >&2; exit 2 ;;
 esac

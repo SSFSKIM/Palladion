@@ -12,7 +12,8 @@ log of the hold that took it; the table in the plan is computed from these files
 | 1 | `W-3d` and `f12` through the frame pipeline: 1 and 3 in flight, derived against oracle, `tile` against the A-buffer, Tier 1's memory | mini, palladion-l4 | `w3d` (the `w3d-replay` job's script) |
 | 2 | The hardware sink against readback at the encoder's present setting | mini | `media` |
 | 3 | Both expression evaluators: frame cost and edit latency | mini, palladion-l4 | `expr` |
-| 4 | The fixture's cost per frame through the daemon's path, and the edit loop | mini, palladion-l4 | `fixture` |
+| 4 | The fixture's cost per frame through the daemon's path | mini, palladion-l4 | `fixture` |
+| 4e | The edit loop, with the SDK's bytecode on disk | mini, palladion-l4 | `edit` |
 | 4s | The frame cache's zstd levels by writer counts (the table its defaults were chosen from) | palladion-l4 | `sweep` |
 | 7 | `W-math` through production Tier 0 | mini, palladion-l4 | the gate's timed job `tier0-replay` |
 
@@ -26,6 +27,14 @@ Validation is off in every baseline row, and each tool says so in its output whe
 `fixture` and `sweep` sets also take the cost tool's rows with validation on (the files named `-validation`): the tool
 ran that way on Vulkan until this recomposition, so those rows compare with FD16's earlier figures and are not the
 baseline.
+
+The edit loop is taken with the SDK's bytecode on disk, which the `edit` set writes first (`compileall`), because
+that is what an agent's loop meets and because the other state is not a state the script controls: a gate job's
+Python runs with `PYTHONDONTWRITEBYTECODE` set (`tools/lib/py` sets it for the gate's own scripts, and a job inherits
+it), and a host checkout holds no `__pycache__` until something outside a job writes one. Without bytecode every
+process of a row compiles the SDK from source (`import palladion`: 0.51 s on palladion-l4 against 0.13 s with it).
+The `fixture` set held the edit rows until the commit that split them out; its takes before that (named in the
+Record) hold edit rows taken without bytecode, kept as what a gate job's Python pays and not as the baseline.
 
 ## What is recorded beside a row
 
@@ -61,10 +70,14 @@ deleted and none is averaged away.
    marks the row for its second take. If both takes show it and their medians agree within 10%, the spread is the
    row's own (a first edit that compiles, frames queued three deep) and the row stands, reported with its range.
 
+6. **Three takes at most.** A set is taken at most three times under one condition. A row void in every take is
+   reported from its least disturbed take, with the disturbance stated beside the figure.
+
 Rule 1 and the second sentence of rule 5 were written on 2026-12-12 at about 01:25Z, after an independent read of
 this file and the script and with the first takes of runs 1, 3, 4 and 4s on palladion-l4 already in; rule 3 was
 tightened then from 1% of all CPUs' ticks. They are applied to the first takes as well, and each first take's
-standing under them is stated below.
+standing under them is stated below. Rule 6 was written at about 01:45Z the same day, with three takes of `fixture`
+and `sweep` on palladion-l4 in: it adds no take and voids none, it says what is reported when the takes run out.
 
 ## Record
 
