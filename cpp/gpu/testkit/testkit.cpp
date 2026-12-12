@@ -1,6 +1,8 @@
 // The GPU battery's harness (palladion/gpu/testkit.h).
 #include "palladion/gpu/testkit.h"
 
+#include "palladion/gpu/trace.h"
+
 #include "../src/backends.h"
 #include "../src/core.h"
 
@@ -30,8 +32,10 @@ std::string executor() {
 
 bool appleGpu() {
     const std::string e = executor();
-    return e == "metal" || e == "kosmickrisp";
+    return e == "metal" || e == "kosmickrisp" || e == "trace-apple";
 }
+
+bool runsKernels(const Device& d) { return d.facts().driver != "trace"; }
 
 bool required() { return envOn("PALLADION_REQUIRE_GPU"); }
 
@@ -45,6 +49,14 @@ DeviceOptions options() {
 }
 
 std::unique_ptr<Device> open(DeviceOptions o, std::string* why) {
+    const std::string e = executor();
+    if (e == "trace-apple" || e == "trace-vulkan") {
+        if (std::string m = detail::mutationRefusal(o); !m.empty()) {
+            if (why) *why = m;
+            return nullptr;
+        }
+        return trace::TraceDevice::running(e == "trace-apple" ? DeviceClass::AppleTile : DeviceClass::VulkanCore, o);
+    }
     const DeviceOptions base = options();
     if (!o.backend) o.backend = base.backend;
     if (o.adapter.empty()) o.adapter = base.adapter;
@@ -123,6 +135,8 @@ std::string difference(const Captures& a, const Captures& b) {
             return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
                                                  << " full dependencies";
     }
+    // A trace device runs no kernel: its bytes say nothing (the flow, the errors and the barriers above do).
+    if (executor().rfind("trace-", 0) == 0) return ::testing::AssertionSuccess();
     if (const std::string diff = difference(out[0], out[1]); !diff.empty())
         return ::testing::AssertionFailure() << "Derived and Oracle differ: " << diff;
     return ::testing::AssertionSuccess();
@@ -163,6 +177,22 @@ CacheStats pipelineCacheStats(Device& d) {
 FramePool framePool(Device& d) {
     const detail::FramePoolStats s = detail::coreOf(d).framePool();
     return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+}
+
+std::span<std::byte> slotBytes(Device& d, Recording& r, uint32_t slot) { return detail::coreOf(d).slotBytes(r, slot); }
+
+void raise(Device& d, const std::string& what) { detail::coreOf(d).raise(what); }
+
+std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_t width, uint32_t height, uint32_t count) {
+    std::vector<std::shared_ptr<Surface>> out;
+    for (uint32_t i = 0; i < count; ++i) {
+        PlaneDesc p;
+        p.kind = SlotKind::Texture;
+        p.texture.format = format, p.texture.width = width, p.texture.height = height;
+        p.texture.usage = kTexSampled | kTexStorage | kTexColorTarget | kTexCopySrc | kTexCopyDst;
+        out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
+    }
+    return out;
 }
 
 const VulkanObjects* vulkanObjects(Device& d) {

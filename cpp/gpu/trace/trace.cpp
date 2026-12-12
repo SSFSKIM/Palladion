@@ -3,11 +3,15 @@
 
 #include "../src/core.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
 #include <mutex>
+#include <set>
+#include <thread>
 
 namespace palladion::gpu::trace {
 
@@ -86,8 +90,57 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t liveBytes = 0;
     uint64_t clock = 1000;
+    // Armed failures (armNext): serials the device reports failed when they complete.
+    bool failNext = false;
+    std::set<Serial> failSerials;
+    // A running device (TraceDevice::running): a thread completes each submission, in order, `latencyUs` after it was
+    // made at the earliest.
+    std::thread runner;
+    std::condition_variable runCv;
+    bool stopping = false;
+    uint32_t latencyUs = 0;
 
     DeviceFacts facts() const override { return facts_; }
+
+    bool armNext(Hook h) override {
+        if (h != Hook::FailSubmission) return false;
+        std::lock_guard<std::mutex> l(m);
+        failNext = true;
+        return true;
+    }
+    // Under the lock: whether `serial` was armed to fail (and no longer is).
+    bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
+    void finish(Serial serial, bool failed, const std::string& what) {
+        core->backendFinished(serial, failed, failed && what.empty() ? "the trace device failed it (armed)" : what);
+    }
+
+    void run() {
+        std::unique_lock<std::mutex> l(m);
+        for (;;) {
+            runCv.wait(l, [&] { return stopping || !pending.empty(); });
+            if (pending.empty()) return;  // stopping, nothing left
+            if (!stopping && latencyUs) {
+                l.unlock();
+                std::this_thread::sleep_for(std::chrono::microseconds(latencyUs));
+                l.lock();
+                if (pending.empty()) continue;
+            }
+            const Serial next = pending.front()->serial;
+            pending.pop_front();
+            const bool failed = takeFailure(next);
+            l.unlock();
+            finish(next, failed, {});
+            l.lock();
+        }
+    }
+    void shutdown() override {
+        {
+            std::lock_guard<std::mutex> l(m);
+            stopping = true;
+        }
+        runCv.notify_all();
+        if (runner.joinable()) runner.join();
+    }
 
     bool allocate(detail::MemKind, uint64_t bytes, detail::Allocation& out) override {
         std::lock_guard<std::mutex> l(m);
@@ -131,21 +184,27 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     void submit(const std::shared_ptr<const detail::SubmissionRec>& rec) override {
-        std::lock_guard<std::mutex> l(m);
-        pending.push_back(rec);
-        recs[rec->serial] = rec;
+        {
+            std::lock_guard<std::mutex> l(m);
+            pending.push_back(rec);
+            recs[rec->serial] = rec;
+            if (failNext) failSerials.insert(rec->serial), failNext = false;
+        }
+        runCv.notify_all();
     }
 
     void drain(Serial serial) override {
         for (;;) {
             Serial next = 0;
+            bool failed = false;
             {
                 std::lock_guard<std::mutex> l(m);
                 if (pending.empty() || pending.front()->serial > serial) return;
                 next = pending.front()->serial;
                 pending.pop_front();
+                failed = takeFailure(next);
             }
-            core->backendFinished(next, false, {});
+            finish(next, failed, {});
         }
     }
 
@@ -183,6 +242,17 @@ std::unique_ptr<TraceDevice> TraceDevice::create(DeviceClass cls, const DeviceFa
     return t;
 }
 
+std::unique_ptr<Device> TraceDevice::running(DeviceClass cls, const DeviceOptions& options, uint32_t latencyUs) {
+    auto b = std::make_unique<Backend>();
+    b->facts_ = factsFor(cls);
+    b->latencyUs = latencyUs;
+    Backend* raw = b.get();
+    std::string error;
+    std::unique_ptr<Device> d = detail::makeDevice(std::move(b), options, &error, cls);
+    if (d) raw->runner = std::thread([raw] { raw->run(); });
+    return d;
+}
+
 std::vector<Serial> TraceDevice::pending() const {
     std::lock_guard<std::mutex> l(backend_->m);
     std::vector<Serial> out;
@@ -198,8 +268,9 @@ bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) 
         next = backend_->pending.front()->serial;
         if (serial && serial != next) return false;
         backend_->pending.pop_front();
+        failed |= backend_->takeFailure(next);
     }
-    backend_->core->backendFinished(next, failed, what);
+    backend_->finish(next, failed, what);
     return true;
 }
 

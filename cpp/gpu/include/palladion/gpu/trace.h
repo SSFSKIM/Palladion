@@ -37,6 +37,12 @@ public:
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceOptions& options = {});
     static std::unique_ptr<TraceDevice> create(DeviceClass cls, const DeviceFacts& facts, const DeviceOptions& options);
 
+    // A device of `cls` whose submissions complete on their own, cleanly and in order, on a thread of the device's,
+    // each at the earliest `latencyUs` after it was made (so that a submission made soon after another finds it in
+    // flight): for running a GPU test's flow on the CPU, where nothing it computes is checked (testkit::open under
+    // PALLADION_GPU_EXECUTOR=trace-apple or trace-vulkan). armNext(FailSubmission) is the one test hook it has.
+    static std::unique_ptr<Device> running(DeviceClass cls, const DeviceOptions& options = {}, uint32_t latencyUs = 200);
+
     Device& device() { return *device_; }
     Device* operator->() { return device_.get(); }
 

@@ -40,5 +40,5 @@ target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_sh
 # The battery's graphs on the CPU: every graph the differential generator makes is valid and records whole on the
 # trace device of each class (no GPU; a ctest in unit and unit-sanitize).
 pld_test(pld_gpu_battery_graphs_test SOURCES battery/graphs_test.cpp battery/differential.cpp
-  DEPS pld_gpu_trace pld_gpu_testkit pld_gpu_battery_shaders)
+  DEPS pld_gpu_testkit pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map})

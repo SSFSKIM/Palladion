@@ -57,5 +57,86 @@ TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {
     }
 }
 
+// The plan's M3 extensions on the CPU: every successive graph a cut makes, and every graph of a product scenario (the
+// readers in both forms and the producer), is valid; a cut keeps what a later graph carries and passes through the
+// graphs between; and a product scenario's runs, in each of the three states, and the cut graphs' packs run whole on a
+// trace device whose submissions complete on their own, under Derived and Oracle, with no error and every capture
+// read in a hook.
+TEST(BatteryGraphs, SuccessiveGraphsAndProductScenariosAreValidAndRunWhole) {
+    uint32_t cut = 0, parts = 0, carried = 0, passThrough = 0;
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        GenOptions o;
+        o.vertexWrites = true;
+        GenGraph G = generate(seed, o);
+        cutIntoGraphs(G, seed);
+        if (G.parts.empty()) continue;
+        ++cut, parts += uint32_t(G.parts.size());
+        uint32_t passes = 0;
+        for (const GenPart& p : G.parts) {
+            ASSERT_EQ(validate(p.g), "") << "seed " << seed;
+            passes += uint32_t(p.g.passes.size());
+            for (uint32_t s = 0; s < p.g.slots.size(); ++s) {
+                carried += p.g.slots[s].carried;
+                bool used = false;
+                for (const UseDecl& u : p.g.uses) used |= u.slot == s;
+                passThrough += !used;
+            }
+        }
+        ASSERT_EQ(passes, G.g.passes.size()) << "seed " << seed;
+    }
+    EXPECT_GT(cut, 50u);
+    EXPECT_GT(carried, 50u);
+    EXPECT_GT(passThrough, 0u) << "no slot passed through a graph that does not use it";
+    std::printf("[graphs] %u of 200 graphs cut, into %u graphs; %u carried slots, %u passed through\n", cut, parts,
+                carried, passThrough);
+    for (uint32_t seed = 1; seed <= 40; ++seed) {
+        const ProductScenario sc = productScenario(seed, GenOptions{});
+        ASSERT_EQ(validate(sc.producer.g), "") << "seed " << seed;
+        for (const auto* forms : {&sc.miss, &sc.hit})
+            for (const GenGraph& G : *forms) {
+                ASSERT_EQ(validate(G.g), "") << "seed " << seed;
+                for (const GenPart& p : G.parts) ASSERT_EQ(validate(p.g), "") << "seed " << seed;
+            }
+    }
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+        for (SyncMode sync : {SyncMode::Derived, SyncMode::Oracle})
+            for (uint32_t seed = 1; seed <= 12; ++seed) {
+                DeviceOptions opts;
+                opts.sync = sync;
+                auto d = trace::TraceDevice::running(c, opts, 50);
+                ASSERT_TRUE(d);
+                const ProductScenario sc = productScenario(seed, GenOptions{});
+                PackOptions po;
+                po.packSeed = seed;
+                size_t captures = ~size_t(0);
+                for (Produced when : {Produced::Here, Produced::InFlight, Produced::Complete}) {
+                    const auto out = runProductScenario(*d, sc, when, po);
+                    ASSERT_EQ(out.size(), sc.hit.size()) << producedName(when);
+                    size_t n = 0;
+                    for (const auto& g : out)
+                        for (const auto& cap : g) {
+                            ASSERT_EQ(cap.size(), 16u * 16u * 4u) << "a capture not read in its hook";
+                            ++n;
+                        }
+                    if (captures == ~size_t(0)) captures = n;
+                    ASSERT_EQ(n, captures) << producedName(when);
+                }
+                std::vector<GenGraph> graphs;
+                for (uint32_t k = 0; k < 6; ++k) {
+                    graphs.push_back(generate(seed * 8 + k, GenOptions{}));
+                    cutIntoGraphs(graphs.back(), seed * 8 + k);
+                }
+                for (bool threads : {false, true}) {
+                    po.threads = threads;
+                    const auto out = runPacks(*d, graphs, po);
+                    ASSERT_EQ(out.size(), graphs.size());
+                    for (size_t i = 0; i < out.size(); ++i) ASSERT_EQ(out[i].size(), graphs[i].captures.size());
+                }
+                d->wait(d->mark());
+                ASSERT_EQ(d->errorCount(), 0u) << "seed " << seed;
+                ASSERT_EQ(d->frameBudget().used(), 0u) << "seed " << seed;
+            }
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

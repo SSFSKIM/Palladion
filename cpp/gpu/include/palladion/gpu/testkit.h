@@ -23,8 +23,12 @@ namespace palladion::gpu::testkit {
 
 // The executor this process runs on, as run_battery.sh names it in PALLADION_GPU_EXECUTOR: "metal", "kosmickrisp"
 // (Vulkan on macOS), "vulkan" (a Linux GPU) or "lavapipe" (the CPU driver, M4). Unset: the host's default ("metal" on
-// macOS, "vulkan" elsewhere).
+// macOS, "vulkan" elsewhere). "trace-apple" and "trace-vulkan" are no GPU: a trace device of that class whose
+// submissions complete on their own (trace::TraceDevice::running), on which a GPU test's flow runs on the CPU (its
+// recordings, submissions, refusals, outcomes and memory) and nothing it computes is checked (runsKernels).
 std::string executor();
+// Whether the device runs kernels (false on a trace device): a case checks the bytes it reads back only where it does.
+bool runsKernels(const Device&);
 // Whether the executor runs on an Apple GPU (Metal, or KosmicKrisp): where the hang rule binds.
 bool appleGpu();
 
@@ -88,6 +92,16 @@ struct FramePool {
     uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
 };
 FramePool framePool(Device&);
+// The CPU's view of a frame-local, product or surface slot of a recording while it binds it (mapped memory; empty
+// otherwise): where a case looks at memory no submission of its own reads back (the poison a refused pass never
+// replaced).
+std::span<std::byte> slotBytes(Device&, Recording&, uint32_t slot);
+// An error raised with no recording or submission in scope, as a validation message on a driver thread is (gpu.h,
+// Completion::errors): counted against every outstanding submission, or the next one if none is.
+void raise(Device&, const std::string& what);
+// Surfaces of one plane each, of `format` and extent, in memory the device allocates (no encoder session; M5's
+// testing::surfaces adds the encoder's own memory): the class's state machine, with the case as the consumer.
+std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, uint32_t height, uint32_t count);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {
