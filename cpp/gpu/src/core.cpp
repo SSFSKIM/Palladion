@@ -4439,8 +4439,13 @@ void DeviceImpl::raise(const std::string& what) {
 
 }  // namespace
 
+namespace {
+thread_local bool tlHazardProof = false;  // inside runHazardProof's open, on this thread only
+}
+
 std::string mutationRefusal(const DeviceOptions& options) {
     if (options.mutation == Mutation::None) return {};
+    if (tlHazardProof && options.mutation == Mutation::InList) return {};
     const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
     if (v && std::string(v) == "1") return {};
     return std::string("a device with the mutation '") + mutationName(options.mutation) +
@@ -4479,6 +4484,61 @@ uint64_t budgetUnderruns(Device& d) {
 }
 
 uint64_t creditsOnThisThread() { return tlCredits; }
+
+HazardRun runHazardProof(const DeviceOptions& options,
+                         const std::function<std::unique_ptr<Device>(const DeviceOptions&, std::string*)>& open) {
+    HazardRun out;
+    DeviceOptions o = options;
+    o.mutation = Mutation::InList;
+    std::unique_ptr<Device> d;
+    {
+        struct Permit {
+            Permit() { tlHazardProof = true; }
+            ~Permit() { tlHazardProof = false; }
+        } permit;
+        d = open(o, &out.openError);
+    }
+    if (!d) return out;
+    out.opened = true;
+    out.backend = d->facts().backend;
+    out.validation = d->validationState();
+    constexpr uint64_t kBytes = 4096;
+    PassGraph g;
+    SlotDecl f, rb;
+    f.memory = Memory::Scratch, f.bytes = kBytes, f.key = 1;
+    rb.memory = Memory::Readback, rb.bytes = kBytes, rb.key = 2;
+    g.slots = {f, rb};
+    g.uses = {{0, Access::Write, kStageCopy}, {0, Access::Read, kStageCopy}, {1, Access::Write, kStageCopy}};
+    PassDecl fill, copy;
+    fill.kind = PassKind::Fill, fill.firstUse = 0, fill.useCount = 1;
+    copy.kind = PassKind::Copy, copy.firstUse = 1, copy.useCount = 2;
+    g.passes = {fill, copy};
+    g.lists = {{0, 2}};
+    g.segments = {{0, 1}};
+    Admission a = d->admit(d->frameBudget(), d->need(g));
+    if (!a.frame) {
+        out.first = "the proof's frame was not admitted: " + a.what;
+    } else {
+        auto r = d->record(a.frame, g);
+        List* l = r->list(0);
+        const bool recorded = l && l->fill(0, 0, kBytes, 1) && l->copy(1, 0, 0, kBytes) && l->end();
+        const SegmentRef ref{r, 0};
+        const Serial s = recorded ? d->submit({&ref, 1}) : 0;
+        if (!s) {
+            out.first = "the proof's graph was refused: " + r->refusal();
+        } else {
+            try {
+                d->wait(s);
+            } catch (const SubmissionFailed& e) {
+                out.first = e.what();
+            }
+        }
+        a.frame->release();
+    }
+    d->wait(d->mark());
+    out.errors = d->errorCount();
+    return out;
+}
 
 void waiveIndirectHangRule(Device& d) {
     auto& di = static_cast<DeviceImpl&>(d);

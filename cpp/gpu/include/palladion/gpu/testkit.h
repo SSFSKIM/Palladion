@@ -102,6 +102,22 @@ std::string difference(const Captures& a, const Captures& b);
 std::string validationTag(const Device&);
 ::testing::AssertionResult unvalidated(const Device&);
 
+// Whether validation opened with `options` in this process reports a hazard: it opens one device of its own with
+// `options` and the in-list mutation (permitted for this call alone; no PALLADION_GPU_MUTATIONS needed), records and
+// submits a fill of 4 KiB then a copy of it with their dependency dropped, and closes the device. Vulkan: Proven only
+// when an error counted there is a synchronisation hazard by its message id (SYNC-HAZARD-...), quoted in `what`;
+// NotProven otherwise, `what` saying why (the device did not open, no API validation, no error counted, or an error of
+// another kind, quoted). Metal: NoHazardTracking (Metal 4's debug layer tracks no hazards), `what` the device's
+// validation; that is not a proof. Its limit: it vouches for a device opened with these options in this process; the
+// caller's own device is vouched for by its validationState(), which the caller prints beside this.
+struct HazardProof {
+    enum State { Proven, NoHazardTracking, NotProven } state = NotProven;
+    uint64_t errors = 0;  // counted on the proof's device
+    std::string what;
+};
+HazardProof hazardProof(const DeviceOptions& options);
+const char* hazardProofStateName(HazardProof::State);
+
 // The backend's test hooks, for the battery (not for rendering).
 // LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
 // loss (Vulkan and the trace device; the device stays lost: a test opens its own).

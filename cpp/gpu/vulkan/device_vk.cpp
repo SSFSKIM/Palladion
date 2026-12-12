@@ -596,6 +596,8 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
                                          const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     if (!(sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) || !data || !data->pMessage) return VK_FALSE;
     std::string text = "vulkan validation: ";
+    // The message id leads (e.g. [SYNC-HAZARD-READ-AFTER-WRITE]), so a reader can tell a hazard from other errors.
+    if (data->pMessageIdName) text += std::string("[") + data->pMessageIdName + "] ";
     text += data->pMessage;
     static_cast<VkBackend*>(user)->message(text.c_str());
     return VK_FALSE;
