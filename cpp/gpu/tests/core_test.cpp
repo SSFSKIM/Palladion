@@ -2091,6 +2091,26 @@ TEST(Errors, AMessageRaisedAsTheDeviceClosesReachesNoCore) {
     EXPECT_EQ(seen->routedAway, 1u);
 }
 
+// A submission that reaches the backend after it learned of the loss is failed, never run: the backend records the loss
+// under its own lock as it learns of it, and fails what arrives after. Its waiters are told, and wait(mark()) returns.
+TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.submitAll(f.record(f.admit(), g));
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    const Serial after = f.submitAll(f.record(f.admit(), g));
+    ASSERT_NE(after, 0u);
+    Outcome seen = Outcome::Completed;
+    std::string what;
+    f.d().onComplete(after, [&](const Completion& c) { seen = c.outcome, what = c.what; });
+    f.t->completeAll();
+    EXPECT_EQ(seen, Outcome::Failed) << "a submission made after the loss ran on a lost device";
+    EXPECT_NE(what.find("VK_ERROR_DEVICE_LOST"), std::string::npos) << what;
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.

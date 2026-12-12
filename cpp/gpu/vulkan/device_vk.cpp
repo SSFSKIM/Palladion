@@ -64,6 +64,7 @@ namespace palladion::gpu::detail {
 namespace {
 
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
+constexpr const char* kLostWhat = "the Vulkan device was lost (VK_ERROR_DEVICE_LOST)";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The vulkan_core feature list (NX8, residue 13). `core`: in the class, so required to open and enabled on every device
@@ -498,6 +499,9 @@ private:
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     bool armFail = false, armLose = false;
+    // The device was lost: set by the completion thread under `m` as it learns of it. A submission made after is not
+    // given to the queue; the completion thread fails it.
+    bool lost = false;
     Serial lastSubmitted = 0;
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
@@ -1719,14 +1723,27 @@ void VkList::end() {
 
 void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     std::vector<std::string> before;
+    bool isLost;
     {
         std::lock_guard<std::mutex> l(m);
         before.swap(early);
+        isLost = lost;
     }
     for (const std::string& e : before) core->raise(e);
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
+    if (isLost) {  // nothing reaches a lost device's queue: the completion thread fails it
+        f.fail = true;
+        f.what = kLostWhat;
+        {
+            std::lock_guard<std::mutex> l(m);
+            lastSubmitted = rec->serial;
+            flights.push_back(std::move(f));
+        }
+        cv.notify_all();
+        return;
+    }
     std::vector<VkCommandBufferSubmitInfo> cbs;
     auto add = [&](VkCommandBuffer cb) {
         VkCommandBufferSubmitInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
@@ -1839,6 +1856,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     {
         std::lock_guard<std::mutex> l(m);
         lastSubmitted = rec->serial;
+        if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
     }
     cv.notify_all();
@@ -1856,15 +1874,38 @@ uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
 }
 
 void VkBackend::complete() {
+    // Delivered as it leaves: its record, and the native lists and copies in it, go with no lock of the backend's held
+    // (a list's and a copy's destructor give their command buffers back through it).
+    const auto popFront = [this](Serial serial) {
+        std::vector<CmdSet> glue;
+        std::shared_ptr<const SubmissionRec> keep;
+        {
+            std::lock_guard<std::mutex> l(m);
+            glue = std::move(flights.front().glue);
+            keep = std::move(flights.front().rec);
+            flights.pop_front();
+            doneSerial = serial;
+        }
+        for (CmdSet& g : glue) giveSet(g);
+        keep.reset();
+        cv.notify_all();
+    };
     for (;;) {
         Flight* f = nullptr;
+        bool isLost;
         {
             std::unique_lock<std::mutex> l(m);
             cv.wait(l, [&] { return stopping || !flights.empty(); });
             if (flights.empty()) return;
             f = &flights.front();
+            isLost = lost;
         }
         const Serial serial = f->serial;
+        if (isLost) {  // made after the loss, or given to the queue as it was lost: failed, never waited for
+            core->backendFinished(serial, true, kLostWhat);
+            popFront(serial);
+            continue;
+        }
         VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline;
@@ -1874,21 +1915,24 @@ void VkBackend::complete() {
             r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
         } while (r == VK_TIMEOUT);
         if (r == VK_ERROR_DEVICE_LOST) {
-            core->backendLost("the Vulkan device was lost (VK_ERROR_DEVICE_LOST)");
             std::vector<CmdSet> sets;
-            std::deque<Flight> lost;
+            std::deque<Flight> gone;
             {
                 std::unique_lock<std::mutex> l(m);
-                // Every outstanding submission failed; the core has them all. Nothing more completes.
+                // Recorded as it is learned: what is submitted from here is failed by this thread, never queued. The
+                // flights outstanding now leave together; each was made in the core before it reached the backend, so
+                // the core fails every one of them below.
+                lost = true;
                 doneSerial = lastSubmitted;
                 for (Flight& x : flights)
                     for (CmdSet& g : x.glue) sets.push_back(g);
-                lost.swap(flights);
+                gone.swap(flights);
             }
+            core->backendLost(kLostWhat);
             // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's
             // and a copy's destructor give their command buffers back through it (giveSet).
-            for (Flight& x : lost) x.glue.clear();
-            lost.clear();
+            for (Flight& x : gone) x.glue.clear();
+            gone.clear();
             for (CmdSet& g : sets) giveSet(g);
             cv.notify_all();
             continue;
@@ -1920,18 +1964,7 @@ void VkBackend::complete() {
                 start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
         core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end);
-        std::vector<CmdSet> glue;
-        std::shared_ptr<const SubmissionRec> keep;
-        {
-            std::lock_guard<std::mutex> l(m);
-            glue = std::move(flights.front().glue);
-            keep = std::move(flights.front().rec);
-            flights.pop_front();
-            doneSerial = serial;
-        }
-        for (CmdSet& g : glue) giveSet(g);
-        keep.reset();
-        cv.notify_all();
+        popFront(serial);
     }
 }
 

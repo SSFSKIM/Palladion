@@ -116,6 +116,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<Serial, std::vector<TraceList*>> inFlight;
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
+    // The device was lost (TraceDevice::lose), with its verdict: a submission made after is failed with it, never run.
+    bool lost = false;
+    std::string lostWhat;
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -141,7 +144,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // Under the lock: whether `serial` was armed to fail (and no longer is).
     bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
     void finish(Serial serial, bool failed, const std::string& what) {
-        core->backendFinished(serial, failed, failed && what.empty() ? "the trace device failed it (armed)" : what);
+        std::string verdict = what;
+        if (failed && verdict.empty()) {
+            std::lock_guard<std::mutex> l(m);
+            verdict = lost ? lostWhat : "the trace device failed it (armed)";
+        }
+        core->backendFinished(serial, failed, verdict);
     }
 
     void run() {
@@ -395,6 +403,7 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
                                                std::chrono::steady_clock::now().time_since_epoch())
                                                .count());
         if (failNext) failSerials.insert(rec->serial), failNext = false;
+        if (lost) failSerials.insert(rec->serial);  // made after the loss: it fails, and runs nothing
     }
     runCv.notify_all();
 }
@@ -465,6 +474,7 @@ void TraceDevice::lose(const std::string& what) {
     std::deque<std::shared_ptr<const detail::SubmissionRec>> lost;
     {
         std::lock_guard<std::mutex> l(backend_->m);
+        backend_->lost = true, backend_->lostWhat = what;  // as it learns of it: what arrives after fails
         lost.swap(backend_->pending);
         for (auto& rec : lost) backend_->recs.erase(rec->serial);
         while (!backend_->inFlight.empty()) backend_->landed(backend_->inFlight.begin()->first);
