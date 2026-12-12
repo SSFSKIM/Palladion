@@ -1397,10 +1397,48 @@ def test_a_gap_before_the_writer_listed_after_under_a_rate_past_1_is_refused() -
 
     _refused(scene(lambda t: t), re.escape("AnimationBuilder at ") + r".*" + re.escape(
         " ends at frame 15 and AnimationBuilder at ") + r".*" + re.escape(
-        f", listed after it in the play, writes Square's translation from frame 21 under {CLOCK}: between them Manim "
-        "draws AnimationBuilder's rate function past 1, so its translation moves on, and this build holds its end "
-        "value there. Give `AnimationBuilder` a rate function that holds at 1 past its end, as smooth does."))
-    scene(None).to_wire()
+        f", listed after it in the play, writes Square's translation from frame 21 under {CLOCK}, and "
+        "AnimationBuilder's rate function moves past 1: Manim draws AnimationBuilder past its end until "
+        "AnimationBuilder starts, and this build would hold AnimationBuilder's end there. Give `AnimationBuilder` a "
+        "rate function that holds at 1 past its end, as smooth does; the remedy changes Manim's frames in the gap."))
+    scene(P.smooth).to_wire()
+
+
+_GAP_FRAMES = [15, 16, 17, 18, 19, 20, 29, 30]
+_GAP = {  # later_writer.out, "gap, ..., smooth [leaf, succ]": the gap 15-17, the hand-off 18, then 19, 20
+    "position": [(1.0, 0.0)] * 4 + [(0.991309367, 0.008690633), (0.971871131, 0.028128869),
+                                    (0.008690633, 0.991309367), (0.0, 1.0)],
+    "opacity": [0.8] * 4 + [0.795220152, 0.784529122, 0.254779848, 0.25],
+}
+
+
+@pytest.mark.parametrize("kind", ["position", "opacity"])
+def test_a_gap_before_the_writer_listed_after_under_a_clamped_rate_builds_the_releases_frames(pld_ir, kind) -> None:
+    """The clamped twin (smooth holds at 1): the short leaf's end held through the gap, the
+    writer starting from it at the hand-off, frames as later_writer.out's."""
+    evaluated, _, _, _ = _parity()
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
+    s.add(a)
+    if kind == "position":
+        leaf, later = a.animate(run_time=0.5, rate_func=P.smooth).move_to([1.0, 0.0, 0.0]), \
+            a.animate(run_time=0.4).move_to([0.0, 1.0, 0.0])
+    else:
+        leaf, later = a.animate(run_time=0.5, rate_func=P.smooth).set_fill(opacity=0.8), \
+            a.animate(run_time=0.4).set_fill(opacity=0.25)
+    s.timeline = TL.Sequential(TL.Parallel(leaf, P.Succession(TL.Wait(0.6), later)))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = []
+    for k in [0] + _GAP_FRAMES:
+        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
+        x0, y0, x1, y1 = d["box"]
+        got.append(((x0 + x1) / 2, (y0 + y1) / 2) if kind == "position" else d["opacity"])
+    if kind == "position":
+        moved = np.array(got[1:]) - np.array(got[0])
+        np.testing.assert_allclose(moved / moved[0][0], np.array(_GAP[kind]), atol=2e-6)
+    else:
+        np.testing.assert_allclose(got[1:], _GAP[kind], atol=2e-6)
 
 
 # -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------
@@ -1454,3 +1492,30 @@ def test_a_lagged_group_around_a_succession_takes_a_wait_for_its_plain_members()
         "Square, rebuilt by always_redraw or written through a captured name, frozen until the play ends. Append "
         "`Wait(1.0)` to the AnimationGroup, so that it ends with its play."))
     _resume_scene(make(True)).to_wire()
+
+
+def test_a_follower_under_a_short_succession_follows_from_its_end_as_the_release_draws(pld_ir) -> None:
+    """resume.out's moving case: `a` follows a moving `b` (next_to) under Succession(Indicate(a,
+    0.2), Indicate(a, 0.2)) beside b's 1 s move. From the Succession's end (frame 12) the built
+    follower is the release's. Inside it, a named difference (section 10): the release draws
+    `a` one frame behind `b` (the Indicates' copies carry its updater: 0.018478929 at frame 5,
+    0.028128869 at 6, 0.154240876 at 11), where this build holds it (0.0 to frame 5, then
+    0.04128566, b's frame-6 value, from 6 to 11), as the default clock does."""
+    evaluated, _, _, _ = _parity()
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square(side_length=3.0, color=R, **SOLID)
+    b = P.Circle(radius=1.0, color=G, **SOLID)
+    a.always.next_to(b, P.UP)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.Parallel(P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2)),
+                                           b.animate(run_time=1).shift(P.RIGHT)))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    frames, release = [0, 12, 13, 20, 29, 30], [0.0, 0.265806578, 0.3370626, 0.845759124, 0.997341303, 1.0]
+    xs = []
+    for k in frames:
+        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["box"] is not None]
+        big = max(ds, key=lambda d: d["box"][2] - d["box"][0])
+        xs.append((big["box"][0] + big["box"][2]) / 2)
+    xs = np.array(xs)
+    np.testing.assert_allclose((xs - xs[0]) / (xs[-1] - xs[0]), release, atol=2e-6)

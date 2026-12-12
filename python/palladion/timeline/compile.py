@@ -645,13 +645,14 @@ class Compiler(PresenceMixin):
                             if moves:
                                 w = next(u for u, _, ou in after if ou == S)
                                 node_name = _name(nodes[key[0]])
+                                A, W = type(a).__name__, type(w).__name__
                                 raise NotImplementedError(
-                                    f"{type(a).__name__} at {_line(a)} ends at frame {own} and {type(w).__name__} at "
-                                    f"{_line(w)}, listed after it in the play, writes {node_name}'s {key[1]} from "
-                                    f"frame {S} under Manim's frame clock (Scene(frame_clock=\"manim\")): between them "
-                                    f"Manim draws {type(a).__name__}'s rate function past 1, so its {key[1]} moves on, "
-                                    "and this build holds its end value there. Give "
-                                    f"`{type(a).__name__}` a rate function that holds at 1 past its end, as smooth does.")
+                                    f"{A} at {_line(a)} ends at frame {own} and {W} at {_line(w)}, listed after it in "
+                                    f"the play, writes {node_name}'s {key[1]} from frame {S} under Manim's frame clock "
+                                    f"(Scene(frame_clock=\"manim\")), and {A}'s rate function moves past 1: Manim "
+                                    f"draws {A} past its end until {W} starts, and this build would hold {A}'s end "
+                                    f"there. Give `{A}` a rate function that holds at 1 past its end, as smooth does; "
+                                    "the remedy changes Manim's frames in the gap.")
                         own_keys.add((id(a), key))
                         if id(a) not in own_clock:
                             scale = (own * T_) / R if R else float("inf")

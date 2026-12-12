@@ -49,3 +49,31 @@ for name, make in CASES.items():
     for who in ("a", "d"):
         frames = sorted({k for k in seen[who] if k is not None and k <= 30})
         print(f"{name}: {who}'s updater ran on {who} at frames {frames}")
+
+# What it draws: `b` moves right over the 1 s play, and `a` follows it from above (next_to(b, UP)); the
+# Succession on `a` beside it. Printed: a's and b's centre x at frames 0, 5, 6, 7, 11, 12, 13, 20, 29 and 30.
+xs = []
+
+
+class Moving(Scene):
+    def construct(self):
+        a, b = Square(), Circle()
+        a.add_updater(lambda m: m.next_to(b, UP))
+        self.add(a, b)
+        self.a, self.b = a, b
+        self.play(Succession(Indicate(a, run_time=0.2), Indicate(a, run_time=0.2)), b.animate(run_time=1).shift(RIGHT))
+        self.play(Square().animate.shift(UP), run_time=0.1)
+
+
+with tempfile.TemporaryDirectory() as media, tempconfig({"frame_rate": 30, "pixel_width": 160,
+        "pixel_height": 90, "dry_run": True, "disable_caching": True, "media_dir": media,
+        "verbosity": "ERROR", "progress_bar": "none"}):
+    sc = Moving(); r = sc.renderer; orig = r.add_frame
+
+    def add_frame(frame, num_frames=1):
+        xs.append((round(float(sc.a.get_center()[0]), 9), round(float(sc.b.get_center()[0]), 9)))
+        return orig(frame, num_frames=num_frames)
+    r.add_frame = add_frame
+    sc.render()
+print("a following a moving b, under Succession(Indicate(a, 0.2), Indicate(a, 0.2)): (a's x, b's x) at frames",
+      {k: xs[k] for k in (0, 5, 6, 7, 11, 12, 13, 20, 29, 30)})
