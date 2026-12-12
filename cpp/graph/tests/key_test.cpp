@@ -362,11 +362,20 @@ TEST(Identity, AnimatingTheBlurLateInARunChangesNoEarlierFramesKey) {
 
 // ---- Other frames ---------------------------------------------------------------------------------------------------
 
-/// The temporal test kind at frame `f` of `scene`, reading the product `product(g)` of place "src" at -1 and +1.
-ir::Hash temporal_hash(const SceneFrames& scene, std::int64_t f, const std::function<ir::Hash(std::int64_t)>& product) {
+/// The node of place "src" at absolute frame `g`: a blur of radius `product(g)` (so its hash follows it) over a fill,
+/// added at `g - f` frames from the host frame `f`.
+NodeRef source_at(GraphBuilder& b, std::int64_t f, std::int64_t g, const std::function<float(std::int64_t)>& product) {
+  const std::int32_t at = std::int32_t(g - f);
+  return b.add("t.blur", {Value::f32(product(g))}, {{Input::of(b.add("t.fill", {Value::u32(1)}, {}, {}, at))}}, "src", at);
+}
+
+/// The temporal test kind at frame `f` of `scene`, reading the product of place "src" at -1 and +1, each through that
+/// frame's node, which the graph holds.
+ir::Hash temporal_hash(const SceneFrames& scene, std::int64_t f, const std::function<float(std::int64_t)>& product,
+                       std::vector<std::uint8_t>* preimage = nullptr) {
   GraphBuilder b(registry());
-  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "src");
-  const auto of = [&](std::int64_t at) { return OtherProduct{product(at), display()}; };
+  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "base");
+  const auto of = [&](std::int64_t at) { return source_at(b, f, at, product); };
   const NodeRef t = b.add("t.temporal", {Value::f32(0.5f)},
                           {{Input::of(in)}, {Input::frame(scene, f, -1, "src", of)}, {Input::frame(scene, f, +1, "src", of)}},
                           "temporal");
@@ -376,15 +385,11 @@ ir::Hash temporal_hash(const SceneFrames& scene, std::int64_t f, const std::func
     ADD_FAILURE() << all(r);
     return {};
   }
+  if (preimage) *preimage = r.graph->preimage(r.graph->picture_index());
   return r.graph->picture().hash;
 }
 
-ir::Hash product_at(std::int64_t f, std::int64_t changed = -100) {
-  ir::Hash h;
-  h.bytes.fill(std::uint8_t(f + 1));
-  if (f == changed) h.bytes[0] ^= 0x80;
-  return h;
-}
+float product_at(std::int64_t f, std::int64_t changed = -100) { return float(f + 1) + (f == changed ? 0.5f : 0.0f); }
 
 TEST(OtherFrames, ATemporalNodesHashChangesWithItsNeighboursProductsAndNothingElse) {
   const SceneFrames scene{0, 10};
@@ -398,6 +403,29 @@ TEST(OtherFrames, ATemporalNodesHashChangesWithItsNeighboursProductsAndNothingEl
   }
 }
 
+TEST(OtherFrames, AnElementOfAnotherFrameIsItsOffsetThenItsNodesHash) {
+  // The encoding did not move when another frame's product came to be read through its node: per element, i32 offset,
+  // then opt(hash) of that frame's node.
+  const SceneFrames scene{0, 10};
+  const auto product = [](std::int64_t g) { return product_at(g); };
+  std::vector<std::uint8_t> pre;
+  temporal_hash(scene, 4, product, &pre);
+  const auto source_hash = [&](std::int64_t g) {
+    GraphBuilder b(registry());
+    b.picture(source_at(b, g, g, product));
+    return b.build().graph->picture().hash;
+  };
+  const auto contains = [&](std::int32_t offset, const ir::Hash& h) {
+    std::vector<std::uint8_t> want;
+    for (int i = 0; i < 4; ++i) want.push_back(std::uint8_t(std::uint32_t(offset) >> (8 * i)));
+    want.push_back(1);
+    want.insert(want.end(), h.bytes.begin(), h.bytes.end());
+    return std::search(pre.begin(), pre.end(), want.begin(), want.end()) != pre.end();
+  };
+  EXPECT_TRUE(contains(-1, source_hash(3)));
+  EXPECT_TRUE(contains(+1, source_hash(5)));
+}
+
 TEST(OtherFrames, AReadOutsideTheScenesFramesIsAbsentWithOneEncodingWhateverAJobAsks) {
   const SceneFrames scene{0, 10};
   const auto product = [](std::int64_t g) { return product_at(g); };
@@ -405,17 +433,32 @@ TEST(OtherFrames, AReadOutsideTheScenesFramesIsAbsentWithOneEncodingWhateverAJob
   // the offset with no hash.
   const ir::Hash first = temporal_hash(scene, 0, product);
   GraphBuilder b(registry());
-  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "src");
+  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "base");
   b.picture(b.add("t.temporal", {Value::f32(0.5f)},
-                  {{Input::of(in)},
-                   {Input::frame(-1, "src", std::nullopt)},
-                   {Input::frame(+1, "src", OtherProduct{product_at(1), display()})}},
+                  {{Input::of(in)}, {Input::frame(-1, "src", std::nullopt)}, {Input::frame(+1, "src", source_at(b, 0, 1, product))}},
                   "temporal"));
   BuildResult r = b.build();
   ASSERT_TRUE(r.graph) << all(r);
   EXPECT_EQ(r.graph->picture().hash, first);
   // The last frame's +1 likewise; and an absent read differs from a present one.
   EXPECT_NE(temporal_hash(scene, 9, product), temporal_hash(SceneFrames{0, 11}, 9, product));
+}
+
+TEST(OtherFrames, AStillSceneCollapsesItsWindowIntoTheHostsNode) {
+  // Nodes of equal hash are one node, a neighbour's and the host's alike: the node holds the host's frame.
+  const SceneFrames scene{0, 10};
+  const auto still = [](std::int64_t) { return 7.0f; };
+  GraphBuilder b(registry());
+  const auto of = [&](std::int64_t at) { return source_at(b, 4, at, still); };
+  const NodeRef prev = of(3);  // the neighbour first: the merged node still holds frame 0
+  const NodeRef in = source_at(b, 4, 4, still);
+  b.picture(b.add("t.temporal", {Value::f32(0.5f)},
+                  {{Input::of(in)}, {Input::frame(-1, "src", prev)}, {Input::frame(scene, 4, +1, "src", of)}}, "temporal"));
+  BuildResult r = b.build();
+  ASSERT_TRUE(r.graph) << all(r);
+  EXPECT_EQ(r.graph->nodes().size(), 3u);  // the fill, the blur, the temporal node
+  EXPECT_EQ(r.graph->nodes()[r.graph->resolved(in)].frame, 0);
+  EXPECT_EQ(r.graph->resolved(prev), r.graph->resolved(in));
 }
 
 // ---- Keys -----------------------------------------------------------------------------------------------------------

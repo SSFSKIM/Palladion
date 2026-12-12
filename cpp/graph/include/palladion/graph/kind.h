@@ -67,6 +67,9 @@ using Params = std::vector<Value>;
 
 // ---- Ports ------------------------------------------------------------------------------------------------------
 
+/// A node's output ports: `Main`, and `Ids` (the entity buffer) on a kind that has one.
+enum class Port : std::uint8_t { Main = 0, Ids = 1 };
+
 /// An input port: one product or an ordered list of them, of a declared type. Its domain, structure and coverage are
 /// declared; its raster is declared or is the node's (T6).
 struct PortDecl {
