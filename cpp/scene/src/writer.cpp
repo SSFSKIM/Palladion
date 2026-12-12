@@ -551,8 +551,12 @@ bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
       if (!cut) return false;
       if (cut.get() != n.geometry.path.get()) bounds = finite_point_bounds(*cut);
     }
-  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource && n.geometry.kind != NodeGeometry::Kind::Trail) {
-    return false;  // a trail as a resource, with its local bounds: the whole polyline's (keeps_plain)
+  } else if (n.geometry.kind == NodeGeometry::Kind::Trail) {
+    // As a resource, with its local bounds (the whole polyline's: keeps_plain); with no range it
+    // draws nothing, as rebased_draws omits it, so no frame is refused for it.
+    if (!eval::held_range(*prep(i).trail, n.geometry)) return false;
+  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource) {
+    return false;
   }
   const std::array<double, 6> world = eval::affine2(transform);
   return form == eval::RebaseForm::Rebased || !eval::overlay_keeps_plain(world, bounds);

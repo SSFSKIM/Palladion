@@ -5,6 +5,7 @@
 // static path, K5.d's switch, and every refusal by its code.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -478,6 +479,58 @@ TEST(StepTrail, LocalBoundsAreTheWholePolylineAndABoxReadTakesTheWindow) {
     }
 }
 
+TEST(StepTrail, ABoxReadOfATurnedTrailTakesItsPointsCarriedThrough) {
+  // Under a turn the window's box carried through is not the box of its points carried through:
+  // the read takes the points (the range's, then the head), as a path's box read does.
+  Trails f;
+  const std::uint32_t a = f.span(1, 8);
+  f.step(a);
+  const std::uint32_t t = f.trail(2);
+  f.s.base(t, P::Angle, constant({0.7}));
+  std::vector<std::uint32_t> readers;
+  for (std::uint32_t comp : {0u, 1u, 3u, 4u}) {
+    const std::uint32_t r = f.read(t, S::ReadChannel::AnchorBox, comp);
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const std::uint32_t n = f.s.add(std::move(k), 0, "Tracker");
+    f.s.base(n, P::Value, expr({f.s.b.read(r).id, f.c(0).id}));
+    readers.push_back(n);
+  }
+  f.finish(12);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const TrailPrep& prep = *impl_of(*e).nodes[t].trail;
+  const FrameGrid& g = e->grid();
+  std::size_t drawn = 0;
+  for (std::int64_t frame = 0; frame < 12; ++frame)
+    for (std::int64_t part : {std::int64_t(0), g.frame_start(1) / 3}) {
+      const std::int64_t at = g.frame_start(frame) + part;
+      const EvaluatedScene sc = e->evaluate(at);
+      const Mat4& w = sc.nodes[t].world;
+      ASSERT_NE(w[1], 0.0);  // turned: x and y mix
+      double lo[2] = {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+      double hi[2] = {-lo[0], -lo[1]};
+      if (const auto range = trail_range(prep, at)) {
+        const auto path = materialise_trail(*range);
+        for (std::size_t j = 0; j + 1 < path->points.size(); j += 2) {
+          const double x = path->points[j], y = path->points[j + 1];
+          const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
+          lo[0] = std::min(lo[0], wx), lo[1] = std::min(lo[1], wy), hi[0] = std::max(hi[0], wx), hi[1] = std::max(hi[1], wy);
+        }
+        ++drawn;
+      }
+      const bool none = !(lo[0] <= hi[0]);
+      const double want[4] = {none ? 0 : lo[0], none ? 0 : lo[1], none ? 0 : hi[0], none ? 0 : hi[1]};
+      for (int c = 0; c < 4; ++c)
+        EXPECT_TRUE(same_bits(sc.nodes[readers[std::size_t(c)]][P::Value][0], want[c]))
+            << "frame " << frame << " part " << part << " c " << c << ": " << sc.nodes[readers[std::size_t(c)]][P::Value][0]
+            << " vs " << want[c];
+    }
+  EXPECT_GT(drawn, 10u);
+}
+
 // -- K5.d ---------------------------------------------------------------------------------------
 
 TEST(StepTrail, PastTheSwitchATrailIsCutAndRebased) {
@@ -549,6 +602,16 @@ TEST(StepTrail, StructuralRefusalsArePackageInvalid) {
     f.finish(5);
     const auto d = build_fails(f);
     EXPECT_NE(messages(d).find("fewer than 2 components"), std::string::npos) << messages(d);
+  }
+  {  // a rotation: its playback between samples is an arc, so a head would leave the polyline
+    Trails f;
+    f.s.base(f.holder, P::Rotation, constant({0, 0, 0, 1}));
+    f.s.step(f.holder, P::Rotation, f.span(0, 4), {f.p(1).id, f.p(2).id, f.p(3).id, f.p(4).id});
+    f.trail(0, 0, 0);
+    f.finish(5);
+    const auto d = build_fails(f);
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+    EXPECT_NE(messages(d).find("steps rotation"), std::string::npos) << messages(d);
   }
   {  // an empty track: nothing to double, refused at load (the SDK never writes one)
     Trails f;
@@ -684,6 +747,29 @@ TEST(StepTrail, AStepOrSpringThatReadsATrailsGeometryIsRefused) {
     const auto d = build_fails(f);
     EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
   }
+  for (const bool through_tween : {false, true}) {
+    // A step that reads only its previous value, starting from a value that reads the trail's box:
+    // its base's, or a tween's end before it (sample 0 is taken before the trail stage).
+    Trails f;
+    const std::uint32_t a = f.span(0, 6);
+    f.step(a);
+    const std::uint32_t t = f.trail();
+    const std::uint32_t r = f.read(t, S::ReadChannel::AnchorBox, 3);
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const std::uint32_t reader = f.s.add(std::move(k), 0, "Tracker");
+    if (through_tween) {
+      f.s.base(reader, P::Value, constant({0, 0}));
+      f.s.tween(reader, P::Value, f.span(0, 2), constant({0, 0}), expr({f.s.b.read(r).id, f.c(0).id}));
+    } else {
+      f.s.base(reader, P::Value, expr({f.s.b.read(r).id, f.c(0).id}));
+    }
+    f.s.step(reader, P::Value, f.span(3, 3), {f.p(1).id, f.p(2).id});
+    f.finish(8);
+    const auto d = build_fails(f);
+    EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << through_tween << messages(d);
+    EXPECT_NE(messages(d).find("starts from a value that reads"), std::string::npos) << messages(d);
+  }
 }
 
 TEST(StepTrail, ASampleFloat32CannotHoldIsRefusedByTheTrailStage) {
@@ -696,6 +782,47 @@ TEST(StepTrail, ASampleFloat32CannotHoldIsRefusedByTheTrailStage) {
   const auto d = build_fails(f);
   EXPECT_TRUE(d.contains("TRAIL_SAMPLE_UNREPRESENTABLE")) << messages(d);
   EXPECT_NE(messages(d).find("sample 3 of 6"), std::string::npos) << messages(d);
+}
+
+TEST(StepTrail, ALaterClipsStartFloat32CannotHoldIsRefusedAsAHeadMixesFromIt) {
+  // The holder's base beyond float32; the first clip, released, writes 0; the second starts again
+  // from the base, so a head in its first frame mixes from 1e39 toward 0.
+  Trails f;
+  f.s.pkg->composition->nodes[f.holder]->properties.clear();
+  f.s.base(f.holder, P::Value, constant({1e39, 0}));
+  f.step(f.span(1, 3), f.c(0), f.c(0));
+  f.s.track(f.holder, P::Value).clips[0]->release = true;
+  f.step(f.span(6, 3), f.c(0), f.c(0));
+  f.trail();
+  f.finish(10);
+  const auto d = build_fails(f);
+  EXPECT_TRUE(d.contains("TRAIL_SAMPLE_UNREPRESENTABLE")) << messages(d);
+  EXPECT_NE(messages(d).find("clip 1 of its track (Composition.tracks[0]), its start (sample 0"), std::string::npos)
+      << messages(d);
+}
+
+TEST(StepTrail, ItsBoundsHoldALaterClipsStartAfterARelease) {
+  // A head in the second clip's first frame mixes from the base (10, 0), off the polyline: the
+  // whole polyline's bounds (K5.d's switch, the cull) take that start too.
+  Trails f;
+  f.s.pkg->composition->nodes[f.holder]->properties.clear();
+  f.s.base(f.holder, P::Value, constant({10, 0}));
+  f.step(f.span(1, 3), f.c(0), f.c(0));
+  f.s.track(f.holder, P::Value).clips[0]->release = true;
+  f.step(f.span(6, 3), f.c(0), f.c(1));
+  const std::uint32_t t = f.trail();
+  f.finish(10);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const TrailPrep& prep = *impl_of(*e).nodes[t].trail;
+  EXPECT_EQ(prep.whole.max[0], 10.0);
+  const std::int64_t half = e->grid().frame_start(6) + e->grid().frame_start(1) / 2;
+  const auto range = trail_range(prep, half);
+  ASSERT_TRUE(range && range->head);
+  EXPECT_EQ((*range->head)[0], 5.0);  // halfway from the base's 10 to the clip's 0
+  EXPECT_LE((*range->head)[0], prep.whole.max[0]);
 }
 
 /// A built package's Baked.trails rewritten by `edit` before it is closed, then loaded.

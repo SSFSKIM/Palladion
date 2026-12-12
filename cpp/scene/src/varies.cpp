@@ -113,6 +113,11 @@ Varies::Varies(const EvalImpl& e, bool every_step)
   // (static_path.cpp plan_static_path), by N1's classes.
   const auto* ptracks = comp ? comp->tracks() : nullptr;
   tracks_.assign(e.tracks.size(), {});
+  // A StepTrail's track (C3 V7): every clip moving, whatever its property, since the trail's range
+  // grows each frame a clip runs (own_varies).
+  std::vector<char> trail_track(e.tracks.size(), 0);
+  for (const eval::NodePrep& p : e.nodes)
+    if (p.trail && p.trail->track < trail_track.size()) trail_track[p.trail->track] = 1;
   for (std::size_t t = 0; t < e.tracks.size(); ++t) {
     const eval::TrackEval& tr = e.tracks[t];
     const S::Track* pt = ptracks && t < ptracks->size() ? ptracks->Get(std::uint32_t(t)) : nullptr;
@@ -133,7 +138,7 @@ Varies::Varies(const EvalImpl& e, bool every_step)
         }
       }
       const eval::PropertyInfo* info = eval::property_info(tr.property);
-      const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete;
+      const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete && !trail_track[t];
       if (stepped && ce.start < ce.end) {
         // A clip shorter than a frame period never changes value.
         if (const std::int64_t k = (ce.end - ce.start) / frame_period_; k >= 1)
@@ -338,8 +343,8 @@ bool Varies::own_varies(const EvalStep& step, Span span) const {
     case Kind::Geometry: {
       if (geometry_time_[step.node]) return true;
       // A StepTrail's range (eval/trail.h) grows every frame a clip of its track runs, whatever the
-      // values (static_path.cpp's line): its track holds only StepClips of 2 or more components
-      // (check_trails), none of a discrete property, so each is moving here and clips_vary answers.
+      // values (static_path.cpp's line): its track's clips are all moving (the constructor), so
+      // clips_vary answers.
       if (p.trail) return clips_vary(tracks_[p.trail->track], span);
       const std::int32_t w = p.track[std::size_t(P::Geometry)];
       return w >= 0 && clips_vary(tracks_[std::size_t(w)], span);

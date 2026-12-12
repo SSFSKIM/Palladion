@@ -262,6 +262,18 @@ std::optional<TrailPrep> prepare_trail(
   p.baked = true;
   p.resource = package.resources[index].hash;
   for (std::size_t j = 0; j + 1 < p.points.size(); j += 2) extend(p.whole, p.points[j], p.points[j + 1]);
+  // A later clip's start (its sample 0, not in the polyline) is where a head in its first frame mixes
+  // from: after a released clip, the base value, which may lie off the polyline. Held, and in the
+  // bounds, so the whole polyline's box still holds every head.
+  for (const TrailClip& c : p.clips) {
+    if (c.before == 0 || !c.data || !c.data->values() || c.data->values()->size() < 2) continue;
+    const double x = c.data->values()->Get(0), y = c.data->values()->Get(1);
+    if (!held(x) || !held(y))
+      return refuse("clip " + std::to_string(c.clip) + " of its track starts at (" + number(x) + ", " + number(y) +
+                        "), which float32 does not hold: a head in its first frame mixes from it",
+                    &ir::code("TRAIL_SAMPLE_UNREPRESENTABLE"));
+    extend(p.whole, x, y);
+  }
   // Whether a box read names it: a read of its own box or of an ancestor's.
   if (const auto* reads = comp.reads())
     for (const S::Read* r : *reads) {
@@ -323,6 +335,9 @@ bool check_trails(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     if (!info || info->components < 2)
       bad(which + " steps " + (info ? std::string(info->name) : std::string("an unknown property")) +
           ", which has fewer than 2 components: a trail draws components 0 and 1");
+    else if (tr.property() == S::PropertyId::Rotation)
+      bad(which + " steps rotation, whose playback between samples is an arc: a trail's head is a point on the "
+                  "line between two samples");
     // Trim, dash and warp: not built on a trail yet.
     const S::Path2D& path = *nodes->Get(i)->kind_as_Path2D();
     auto unimplemented = [&](const std::string& what) {
@@ -439,6 +454,16 @@ std::optional<std::vector<TrailBaked>> bake_trails(const S::ScenePackage& pkg, c
         held_all = false;
         break;
       }
+      // A later clip's start (sample 0) is not drawn, but a head in its first frame mixes from it
+      // once a sample is reached (prepare_trail's bounds take it too).
+      for (std::uint32_t k = 0; !points.empty() && k < 2 && held_all; ++k)
+        if (const double v = data->values()->Get(k); !held(v)) {
+          refuse(ir::code("TRAIL_SAMPLE_UNREPRESENTABLE"),
+                 clip + ", its start (sample 0, frame " + std::to_string(s.start()) + "), component " +
+                     std::to_string(k) + ": " + number(v) +
+                     ", which float32 does not hold, and a head in its first frame mixes from it");
+          held_all = false;
+        }
       for (std::uint64_t j = 1; j <= frames && held_all; ++j)
         for (std::uint32_t k = 0; k < 2; ++k) {
           const double v = data->values()->Get(std::uint32_t(j * dims + k));

@@ -71,7 +71,8 @@ inline void styled(Package& s, std::uint32_t n, double width = 0.05, double fill
 /// (frames [1, 6) and [9, 12) of 16), every sample moving on. One trail keeps every segment and one
 /// keeps `keep`; a square is placed at their boxes (box reads, so each trail's window is kept).
 /// `clips`, when given, takes the clips' frames. With `far`, the trails are under a view group, in
-/// a group carried 2,000 units out over the scene, so their later frames are past K5.d's switch.
+/// a group 2,000 units out, so every frame they draw in is past K5.d's switch. The first trail sets
+/// its TrimEnd at its default, which is no trim (and no path operation).
 inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
                                       std::vector<std::pair<std::int64_t, std::int64_t>>* clips = nullptr,
                                       bool far = false) {
@@ -83,7 +84,7 @@ inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
     s.pkg->composition->view_group = view;
     frame = view;
     parent = s.group(view);
-    s.tween(parent, P::Translation, span(0, 16), constant({0, 0, 0}), constant({2000, 0, 0}));
+    s.base(parent, P::Translation, constant({2000, 0, 0}));
   }
   auto trail = [&](std::uint32_t k) {
     S::StepTrailT st;
@@ -97,6 +98,7 @@ inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
     return n;
   };
   const std::uint32_t all = trail(0), last = trail(keep);
+  s.base(all, P::TrimEnd, constant({1}));
   const std::uint32_t holder = tracker(s, all);
   s.base(holder, P::Value, constant({0.25, -0.5}));
   const E progress = s.b.param(0), x = s.b.param(1), y = s.b.param(2), dt = s.b.param(4);

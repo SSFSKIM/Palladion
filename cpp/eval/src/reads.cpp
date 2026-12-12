@@ -912,12 +912,27 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
   subtree(node, children, sub);
   for (std::uint32_t m : sub) {
     const EvaluatedNode& n = at(m);
-    if (n.geometry.kind == NodeGeometry::Kind::Trail) {  // C3 V7: its drawn window's box (trail.h), corners
+    if (n.geometry.kind == NodeGeometry::Kind::Trail) {  // C3 V7: its drawn window's points (trail.h)
       const Bounds& b = n.geometry.window_bounds;
       if (std::isnan(b.min[0])) return {nan, nan, nan, nan, nan, nan};  // not baked yet: nothing stands in
-      if (const Bounds w = world_bounds(b, in_frame ? in_frame(m) : n.world); !w.empty()) {
-        add(w.min[0], w.min[1], w.min[2]);
-        add(w.max[0], w.max[1], w.max[2]);
+      const Mat4& w = in_frame ? in_frame(m) : n.world;
+      // Where each output coordinate takes one input coordinate, the window's box carried through is
+      // the box of its points carried through (O(1) at keep 0). Else its points, one by one: the
+      // range's, then its head (`path` gives the whole polyline's points).
+      const bool aligned = (w[0] == 0 || w[4] == 0) && (w[1] == 0 || w[5] == 0) && (w[2] == 0 || w[6] == 0);
+      const auto p = aligned ? std::nullopt : path(m);
+      auto put = [&](double x, double y) {
+        add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
+      };
+      if (p && n.geometry.last > 0) {
+        for (std::uint64_t j = n.geometry.first - 1; j <= n.geometry.last && 2 * j + 1 < p->points.size(); ++j)
+          put(p->points[2 * j], p->points[2 * j + 1]);
+        if (n.geometry.head) put(n.geometry.head_point[0], n.geometry.head_point[1]);
+      } else if (!p) {
+        if (const Bounds wb = world_bounds(b, w); !wb.empty()) {
+          add(wb.min[0], wb.min[1], wb.min[2]);
+          add(wb.max[0], wb.max[1], wb.max[2]);
+        }
       }
       continue;
     }

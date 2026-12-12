@@ -766,7 +766,8 @@ bool Preparer::geometry(std::uint32_t i) {
                 e && e->source_type() == S::PathSource::LatticeLines)
               return invalid(name + ": a Morph names a LatticeLines path, whose drawn lines are not its points",
                              std::int32_t(i));
-      if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      // A trail takes none (check_trails refuses any off its default): its range is its geometry.
+      if (declared && !p.trail && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
       return true;
     }
@@ -1630,6 +1631,9 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
             [&](std::uint32_t m) -> std::optional<LocalPath> {
               const NodeGeometry& g = scene.node(m).geometry;
               if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
+              if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
+                return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
+
               if (const S::PathData* data = nodes[m].path_data_at(scene.node(m));
                   g.kind == NodeGeometry::Kind::PathResource && data) {
                 const S::PathData& d = *data;

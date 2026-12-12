@@ -450,6 +450,15 @@ TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchIsRefusedByName) {
   auto built = trailed(3, nullptr, true);
   ASSERT_TRUE(built);
   past_switch_frames("step-trail-past-switch", *built);
+  // Before its first sample a trail draws nothing, so its frame is not refused: production writes it.
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  EXPECT_TRUE(w.describe(0, 1, d)) << messages(d);
+  ir::Diagnostics beyond;
+  EXPECT_FALSE(w.describe(3, 1, beyond));
+  EXPECT_NE(messages(beyond).find("past K5.d's switch"), std::string::npos) << messages(beyond);
 }
 
 /// A trail's geometry varies over a span exactly when the span overlaps a clip of its track: a

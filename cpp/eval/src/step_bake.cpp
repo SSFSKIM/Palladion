@@ -432,17 +432,37 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
   }
   // Refusal 8 (C3 V7): a step whose read can take a StepTrail's geometry, which the trail stage
   // writes from the step clips' samples after this stage (trail.h TrailReach), asked per read.
+  // Its start (sample 0) included: the base value's reads, or its predecessor's end's, back along
+  // the clips that start from the current value (make_start, make_end). A step or spring
+  // predecessor ends at its bake, whose reads are refused as its own.
   if (const TrailReach trails(*e.pkg); trails.any())
     for (const StepClipPlan& p : plan) {
-      const ClipGraph::Clip& gc = e.clip_graph->clip(p.track, p.clip);
-      for (const auto* list : {&gc.step_live, &gc.captured})
+      const ClipGraph::Track& gt = e.clip_graph->tracks()[p.track];
+      const ClipGraph::Clip& gc = gt.clips[p.clip];
+      std::vector<const std::vector<std::uint32_t>*> lists{&gc.step_live, &gc.captured};
+      for (std::int32_t k = gc.pred, hops = 0; hops <= std::int32_t(gt.clips.size()); ++hops) {
+        if (k < 0) {
+          lists.push_back(&gt.base_live);
+          break;
+        }
+        const ClipGraph::Clip& pc = gt.clips[std::size_t(k)];
+        if (pc.kind == S::ClipContent::StepClip || pc.kind == S::ClipContent::Spring) break;
+        lists.push_back(&pc.live);
+        lists.push_back(&pc.captured);
+        if (!pc.from_current) break;
+        k = pc.pred;
+      }
+      bool refused = false;
+      for (const auto* list : lists)
         for (std::uint32_t r : *list)
-          if (const auto trail = trails.of(r)) {
+          if (const auto trail = trails.of(r); trail && !refused) {
             ok = false;
+            refused = true;  // one message a clip
             at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, p,
                     "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) + ": the StepClip on " +
-                        node_name(comp, p.node) + "." + property_name(p.property) + " reads Composition.reads[" +
-                        std::to_string(r) + "], which can take the geometry of the StepTrail " +
+                        node_name(comp, p.node) + "." + property_name(p.property) +
+                        (list == &gc.step_live || list == &gc.captured ? " reads" : " starts from a value that reads") +
+                        " Composition.reads[" + std::to_string(r) + "], which can take the geometry of the StepTrail " +
                         node_name(comp, *trail) + ": trails are drawn from step clips' samples, baked after them, "
                         "so a step cannot read one");
           }
