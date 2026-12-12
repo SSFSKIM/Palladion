@@ -70,9 +70,9 @@ def test_a_shared_graph_is_rebuilt_once() -> None:
         calls.append(e)
         return E.time() if e is p(0) else None
 
-    start = clock.perf_counter()
+    start = clock.process_time()
     (g,) = E.replace_leaves([build(p(0))], leaf)
-    assert clock.perf_counter() - start < 2.0
+    assert clock.process_time() - start < 2.0
     assert g is build(E.time())
     assert len(calls) == len({id(e) for e in calls}) == 1  # once per distinct leaf
 
@@ -228,9 +228,9 @@ def test_sibling_loops_sharing_a_body_are_rebuilt_once() -> None:
         return x
 
     f = E.summation(2, lambda i: build(p(0) * i))
-    start = clock.perf_counter()
+    start = clock.process_time()
     (g,) = E.substitute([f], {0: E.time()})
-    assert clock.perf_counter() - start < 0.05
+    assert clock.process_time() - start < 0.05
     assert g is E.summation(2, lambda i: build(E.time() * i))
 
 
@@ -267,9 +267,9 @@ def test_replacements_sharing_a_prefix_are_checked_once() -> None:
         root = p(0)
         for j in range(1, n):
             root = root + p(j)
-        start = clock.perf_counter()
+        start = clock.process_time()
         (got,) = E.substitute([root], dict(enumerate(prefixes)))
-        took.append(clock.perf_counter() - start)
+        took.append(clock.process_time() - start)
         want = prefixes[0]
         for j in range(1, n):
             want = want + prefixes[j]
@@ -278,4 +278,6 @@ def test_replacements_sharing_a_prefix_are_checked_once() -> None:
 
     took: list[float] = []
     E.loop(1, 0.0, body)
-    assert took[0] < 0.25  # one walk: some 25 ms; a walk per replacement: some 2 s
+    # The checks keep no count to read, so they are timed in this process's CPU time, which
+    # a loaded host does not stretch as it does wall time.
+    assert took[0] < 0.25  # one walk: some 25 ms of CPU; a walk per replacement: some 2 s
