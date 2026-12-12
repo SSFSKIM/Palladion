@@ -127,6 +127,26 @@ void csTag(uint3 t : SV_DispatchThreadID) {
     gTag.output[t.xy] = float4(c.xyz, w);
 }
 
+// g.tagf: the picture replaced by a float Data field, when present (the data texel into a binary16 product's reader:
+// its texels, loaded exactly, are the picture's).
+struct TagFPush {
+    uint2 extent;
+    uint hasField;
+    uint pad;
+    DescriptorHandle<Texture2D<float4>> input;
+    DescriptorHandle<Texture2D<float4>> field;
+    DescriptorHandle<RWTexture2D<float4>> output;
+};
+[[vk::push_constant]] ConstantBuffer<TagFPush> gTagF;
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csTagF(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= gTagF.extent)) return;
+    const int3 at = int3(int2(t.xy), 0);
+    gTagF.output[t.xy] = gTagF.hasField != 0u ? gTagF.field.Load(at) : gTagF.input.Load(at);
+}
+
 // g.field's GPU member (identity group g.field; its CPU member computes fieldValue on the CPU).
 struct FieldPush {
     uint2 extent;

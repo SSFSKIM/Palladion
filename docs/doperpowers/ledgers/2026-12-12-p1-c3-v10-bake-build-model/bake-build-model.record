@@ -1,0 +1,3 @@
+inputs (not in the repository): decisive-part1.jsonl 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d, decisive2.jsonl c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1 (decisive.record); decisive-scenes.json is in the decisive-runs ledger
+bake_build_model.py  3bfc02273284cff7eefe9321d62a7e4197a0b16cafbe2f1a1432d2fdcf529f3d
+bake-build-model.out  1fa8d7bc6f73e4a918d07519fd8f4c722dbaf1e9465b8a78be2b9f99c057d3c0

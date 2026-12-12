@@ -4,10 +4,12 @@
 // checked against the CPU's values.
 //
 //   fusion     fused equals unfused bit for bit, per chain and seed, with the elided products in binary16 and 8-bit;
-//              the control (the fused form with the last multiply operand one ulp off: exact.h) differs from the
-//              unfused chain on every executor, by construction
-//   insertion  a package-style data texel (stage 1), frame effect and frame filter (stage 6), each a kPassNoAddress
-//              pass inserted into a graph that rendered without it; the effect separate and specialised, equal bits
+//              the control (the fused form with link 0's multiply operand one ulp off, over inputs chosen to straddle
+//              link 0's binary16 or 8-bit rounding: exact.h) differs from the unfused chain on every executor, by
+//              construction
+//   insertion  package-style data texels (stage 1: R32Uint, and binary16 through the wrapper's roundHalf), frame
+//              effects and a frame filter (stage 6), each a kPassNoAddress pass inserted into a graph that rendered
+//              without it, each pushed its node's seed; the effects (one stochastic) separate and specialised, equal bits
 //   identity   g.field's GPU and CPU members: equal bytes under every pick of the chooser, and the CPU's values
 //   roots      the picture's bytes with and without the ids root and the cache root
 //   entity     ids through a keep blur equal the input's; through a remap warp, the CPU's nearest fetch
@@ -16,6 +18,7 @@
 //              binary16's hardware path is the device's own cast, which roundHalf (integer-built) no longer is
 //   tuning     every registered tuning field's sweep, with the splits (a product, a band, a dispatch) and the cuts (1 to
 //              4 lists on as many threads): equal bytes
+// Every arm requires one picture of the picture's size from each of its runs before it compares anything.
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
 #pragma once
 #include <cstdint>
@@ -35,9 +38,11 @@ void tuning_arm(const Exec& ex);
 /// The recorded hardware-rounding comparison: per form, a line (also printed). Fails only on a run that does not run.
 std::string hardware_rounding_record(const Exec& ex);
 
-/// Every run of every arm (the tuning sweep at its extremes only), for the oracle and poison passes over the whole job.
-std::vector<Run> job_runs();
-/// The captures of every run of the job in order, each run's in its root order; a failed run adds a test failure.
+/// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
+/// The hardware-rounding record's runs are not among them (recorded, failing nothing).
+std::vector<Run> acceptance_runs();
+/// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
+/// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);
 
 }  // namespace palladion::graph::check

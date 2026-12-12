@@ -4,31 +4,10 @@
 // g.encode.
 import palladion.graph.package;
 import pkgtypes;
+import encodeover;
 
-struct EffectEncodePush {
-    uint* bytes;
-    uint width;
-    uint first;
-    uint count;
-    uint pad0;
-    uint pad1;
-    uint pad2;
-    TintParams params;
-    DescriptorHandle<Texture2D<float4>> input;
-};
-[[vk::push_constant]] ConstantBuffer<EffectEncodePush> gEffect;
+[[vk::push_constant]] ConstantBuffer<EffectEncodePush<TintParams>> gEffect;
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
-void csEffectEncode(uint3 t : SV_DispatchThreadID) {
-    if (t.x >= gEffect.count) return;
-    const uint r = gEffect.first + t.x;
-    const uint2 xy = uint2(r % gEffect.width, r / gEffect.width);
-    const float4 c = gEffect.input.Load(int3(int2(xy), 0));
-    const uint4 v = asuint(roundForm<kRoundHalf>(Tint.eval(gEffect.params, float2(xy) + 0.5, c)));
-    const uint o = t.x * 4u;
-    gEffect.bytes[o] = v.x;
-    gEffect.bytes[o + 1u] = v.y;
-    gEffect.bytes[o + 2u] = v.z;
-    gEffect.bytes[o + 3u] = v.w;
-}
+void csEffectEncode(uint3 t : SV_DispatchThreadID) { effectEncode<Tint, kRoundHalf>(t.x, gEffect); }

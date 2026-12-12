@@ -280,7 +280,9 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
-    if (std::string e = warmed(d.w, pn.shape.kind, impl->id); !e.empty()) return who(i) + ": " + e;
+    if (std::string e = warmed(d.w, pn.shape.kind, impl->id, ctx_.pipelines ? ctx_.pipelines->of(*impl) : nullptr);
+        !e.empty())
+      return who(i) + ": " + e;
     return size(d, pn.shape.kind);
   }
 
@@ -299,25 +301,30 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = ch.nodes;
     d.w.implementation = ch.id;
-    if (std::string e = warmed(d.w, "", ch.id); !e.empty()) return e;
+    if (std::string e = warmed(d.w, "", ch.id, ctx_.pipelines ? ctx_.pipelines->of(*F) : nullptr); !e.empty()) return e;
     std::string kind_name;
     for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
     return size(d, kind_name);
   }
 
-  /// The work's pipelines from the instance's set: an implementation that records and is not in it is refused here,
-  /// since a record callback creates nothing.
-  std::string warmed(Work& w, const std::string& kind, const std::string& id) {
+  /// The work's pipelines from the instance's set (`p`: what the set made for this very registered item): an
+  /// implementation that records and is not in it is refused here, since a record callback creates nothing; so is one
+  /// the set holds under the same name from another registration (a set warmed from another snapshot), whose pipelines
+  /// may differ in modules, entries, render state or order.
+  std::string warmed(Work& w, const std::string& kind, const std::string& id, const std::vector<gpu::Pipeline*>* p) {
     if (!ctx_.pipelines) return {};
-    if (const std::vector<gpu::Pipeline*>* p = ctx_.pipelines->of(kind, id)) {
+    if (p) {
       w.pipelines = *p;
       w.warmed = true;
       return {};
     }
     if (!w.exec->record) return {};
-    return (kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'") +
-           " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
-           "creates nothing";
+    const std::string what = kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'";
+    if (ctx_.pipelines->of(kind, id))
+      return what + " is in the instance's warmed pipelines from another registration of it (a set warmed from another "
+                    "registry snapshot), and its pipelines are not this one's";
+    return what + " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
+                  "creates nothing";
   }
 
   std::uint32_t commit(const Draft& d) {
@@ -1197,13 +1204,23 @@ class Build {
     if (u.product)
       for (std::uint32_t s = 0; s < a.slots.size(); ++s)
         if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    // Every readback a judged point names is written in the unit (L5.readback): a judge handed fewer words than it
+    // declared, or a point with no segment, would let an overflow pass unjudged.
+    for (std::uint32_t w : u.works) {
+      const Work& work = I_.works[w];
+      const Fragment& f = *work.fragment;
+      for (const JudgedPoint& j : f.judged)
+        for (std::uint32_t r : j.readbacks)
+          if (auto it = a.own.find({w, r}); it == a.own.end() || last_write[it->second] < 0)
+            return "L5.readback: " + who(work.node) + ", implementation '" + work.implementation + "': judged point '" +
+                   j.name + "' names readback slot " + std::to_string(r) + " ('" + f.slots[r].role +
+                   "'), which no pass writes, so its judge would not be handed the words it declared";
+    }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
-        for (std::uint32_t r : j.readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) at = std::max(at, last_write[it->second]);
-        if (at < 0) continue;
+        for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
         seg_starts.insert(std::size_t(at + 1));
       }
@@ -1271,12 +1288,11 @@ class Build {
         js.work = w;
         js.point = j;
         std::int64_t at = -1;
-        for (std::uint32_t r : f.judged[j].readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) {
-            js.readbacks.push_back(it->second);
-            at = std::max(at, last_write[it->second]);
-          }
-        if (at < 0) continue;
+        for (std::uint32_t r : f.judged[j].readbacks) {  // each written: checked above
+          const std::uint32_t slot = a.own.at({w, r});
+          js.readbacks.push_back(slot);
+          at = std::max(at, last_write[slot]);
+        }
         js.segment = seg_of[std::size_t(at)];
         u.judged.push_back(std::move(js));
       }

@@ -1,0 +1,36 @@
+starts ['0.0', '0.1', '0.30000000000000004', '0.6000000000000001']
+ends ['0.1', '0.30000000000000004', '0.6000000000000001', '1.0']
+max_end_time 1.0, run_time 1.0
+frame 0: group time 0.0, members begun [0], fill opacity 0.5
+frame 1: group time 0.03333333333333333, members begun [0], fill opacity 0.5
+frame 2: group time 0.06666666666666667, members begun [0], fill opacity 0.5
+frame 3: group time 0.1, members begun [0, 1], fill opacity 0.5
+frame 4: group time 0.13333333333333333, members begun [0, 1], fill opacity 0.5
+frame 5: group time 0.16666666666666666, members begun [0, 1], fill opacity 0.5
+frame 6: group time 0.2, members begun [0, 1], fill opacity 0.5
+frame 7: group time 0.23333333333333334, members begun [0, 1], fill opacity 0.5
+frame 8: group time 0.26666666666666666, members begun [0, 1], fill opacity 0.5
+frame 9: group time 0.3, members begun [0, 1], fill opacity 0.5
+frame 10: group time 0.3333333333333333, members begun [0, 1, 2], fill opacity 0.506773004
+frame 11: group time 0.36666666666666664, members begun [0, 1, 2], fill opacity 0.526273718
+frame 12: group time 0.4, members begun [0, 1, 2], fill opacity 0.577120438
+frame 13: group time 0.43333333333333335, members begun [0, 1, 2], fill opacity 0.681369554
+frame 14: group time 0.4666666666666667, members begun [0, 1, 2], fill opacity 0.818630446
+frame 15: group time 0.5, members begun [0, 1, 2], fill opacity 0.922879562
+frame 16: group time 0.5333333333333333, members begun [0, 1, 2], fill opacity 0.973726282
+frame 17: group time 0.5666666666666667, members begun [0, 1, 2], fill opacity 0.993226996
+frame 18: group time 0.6, members begun [0, 1, 2], fill opacity 1.0
+frame 19: group time 0.6333333333333333, members begun [0, 1, 2, 3], fill opacity 0.496523747
+frame 20: group time 0.6666666666666666, members begun [0, 1, 2, 3], fill opacity 0.488748452
+frame 21: group time 0.7, members begun [0, 1, 2, 3], fill opacity 0.471958513
+frame 22: group time 0.7333333333333333, members begun [0, 1, 2, 3], fill opacity 0.438303649
+frame 23: group time 0.7666666666666666, members begun [0, 1, 2, 3], fill opacity 0.379893139
+frame 24: group time 0.8, members begun [0, 1, 2, 3], fill opacity 0.3
+frame 25: group time 0.8333333333333334, members begun [0, 1, 2, 3], fill opacity 0.220106861
+frame 26: group time 0.8666666666666667, members begun [0, 1, 2, 3], fill opacity 0.161696351
+frame 27: group time 0.9, members begun [0, 1, 2, 3], fill opacity 0.128041487
+frame 28: group time 0.9333333333333333, members begun [0, 1, 2, 3], fill opacity 0.111251548
+frame 29: group time 0.9666666666666667, members begun [0, 1, 2, 3], fill opacity 0.103476253
+frame 30: group time 0.9666666666666667, members begun [0, 1, 2, 3], fill opacity 0.1
+frame 31: group time 0.9666666666666667, members begun [0, 1, 2, 3], fill opacity 0.1
+frame 32: group time 0.9666666666666667, members begun [0, 1, 2, 3], fill opacity 0.1

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <atomic>
+#include <exception>
 #include <functional>
 #include <map>
 #include <set>
@@ -108,15 +109,12 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
-/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced.
-std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
-                      std::function<Sizes(const SizeContext&)> sizes = {}) {
+/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
+std::string with_tint(const Implementation& replacement) {
   ExecOptions o;
   o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
-    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, plan);
-    i.exec.sizes = sizes;
-    return i;
+    return replacement;
   };
   World w(false, DeviceClass::VulkanCore, o);
   const ResolvedPreset pr = w.preset();
@@ -126,6 +124,14 @@ std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const P
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
   return in.instance ? std::string() : in.error;
+}
+
+/// The same, t.tint's implementation planned by `plan` and sized by `sizes`.
+std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
+                      std::function<Sizes(const SizeContext&)> sizes = {}) {
+  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, std::move(plan));
+  i.exec.sizes = std::move(sizes);
+  return with_tint(i);
 }
 
 TEST(L5, AGoodImplementationPasses) { EXPECT_EQ(with_tint(generic), ""); }
@@ -1272,9 +1278,10 @@ TEST(Judge, AJudgementReportsEachCapacityOnceAtItsLargestDemandAndDropsNone) {
 }
 
 /// A tint whose one judged point reports `caps` capacities, each overflowed with demand 100 + its index, over
-/// `readbacks` readback slots.
-Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks) {
-  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [caps, readbacks](std::span<const NodeShape>, const PlanContext&) {
+/// `readbacks` readback slots; of them, those in `unwritten` have no reporting pass (one that `read` reads instead).
+Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks, std::set<std::uint32_t> unwritten = {},
+                               bool read = false) {
+  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [=](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.slots = {bytes("counter")};
     std::vector<UseTemplate> report{use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy)};
@@ -1288,9 +1295,14 @@ Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks) {
                      {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
                       use(SlotRef::output(), gpu::Access::Write, kC)})};
     for (std::uint32_t r = 0; r < readbacks; ++r)
-      f.passes.push_back(pass("report" + std::to_string(r), gpu::PassKind::Copy,
-                              {use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy),
-                               use(SlotRef::own(r + 1), gpu::Access::Write, gpu::kStageCopy)}));
+      if (!unwritten.count(r))
+        f.passes.push_back(pass("report" + std::to_string(r), gpu::PassKind::Copy,
+                                {use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy),
+                                 use(SlotRef::own(r + 1), gpu::Access::Write, gpu::kStageCopy)}));
+      else if (read)
+        f.passes.push_back(pass("peek" + std::to_string(r), gpu::PassKind::Copy,
+                                {use(SlotRef::own(r + 1), gpu::Access::Read, gpu::kStageCopy),
+                                 use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}));
     f.judged = {{"point", rbs}};
     for (std::uint32_t c = 0; c < caps; ++c) f.capacities.push_back("c" + std::to_string(c));
     return f;
@@ -1333,6 +1345,21 @@ TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
   EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 103, 104}));
   run.release();
+}
+
+TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
+  // The fragment lowers (its readbacks are Readback slots), and the instance refuses it: with the slot dropped the judge
+  // would be handed fewer words than it declared, and with its only readback dropped the point would never be judged.
+  for (const auto& [readbacks, unwritten, read, role] :
+       {std::tuple{1u, 0u, false, "'rb0'"}, std::tuple{3u, 1u, false, "'rb1'"}, std::tuple{3u, 2u, true, "'rb2'"}}) {
+    const std::string e = with_tint(many_capacities(1, readbacks, {unwritten}, read));
+    EXPECT_NE(e.find("L5.readback"), std::string::npos) << e;
+    EXPECT_NE(e.find("judged point 'point'"), std::string::npos) << e;
+    EXPECT_NE(e.find(role), std::string::npos) << e;
+    EXPECT_NE(e.find("which no pass writes"), std::string::npos) << e;
+  }
+  // Every readback written, it instantiates.
+  EXPECT_EQ(with_tint(many_capacities(1, 3)), "");
 }
 
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {
@@ -1385,36 +1412,63 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   };
   std::vector<Lane> lanes(kThreads);
   std::atomic<bool> go{false};
-  std::vector<std::thread> threads;
+  std::vector<std::jthread> threads;
+  // Joins the threads, then completes what they submitted, then releases their frames: on every exit, a failed
+  // assertion's or an exception's included, so the failure is reported rather than a joinable thread terminating the
+  // test, and the device closes with every submission delivered. Each step is idempotent.
+  const auto join = [&] {
+    go = true;
+    for (std::jthread& t : threads)
+      if (t.joinable()) t.join();
+  };
+  const auto settle = [&] {
+    join();
+    w.td->completeAll();
+    for (Lane& lane : lanes) {
+      for (const auto& f : lane.frames) f->release();
+      lane.frames.clear();
+    }
+  };
+  struct Settled {
+    const decltype(settle)& run;
+    ~Settled() { run(); }
+  } settled{settle};
+  threads.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t)
     threads.emplace_back([&, t]() {
       while (!go) std::this_thread::yield();
       Lane& lane = lanes[std::size_t(t)];
-      FixedResolver res(w.td->device(), Answer::Keep);
-      for (int k = 0; k < kFrames && lane.error.empty(); ++k) {
-        const Canonical c = canonical(g);
-        const Lowered l = lower(c.shape, pa, *A);
-        if (!l.plan) {
-          lane.error = l.error;
-          break;
+      try {
+        FixedResolver res(w.td->device(), Answer::Keep);
+        for (int k = 0; k < kFrames && lane.error.empty(); ++k) {
+          const Canonical c = canonical(g);
+          const Lowered l = lower(c.shape, pa, *A);
+          if (!l.plan) {
+            lane.error = l.error;
+            break;
+          }
+          lane.plans.push_back(l.plan);
+          InstanceContext ctx;
+          ctx.graph = &g;
+          ctx.canonical = &c;
+          ctx.plan = l.plan.get();
+          ctx.registry = A;
+          ctx.preset = &pa;
+          ctx.resolver = &res;
+          ctx.pipelines = PA;
+          ctx.device = &w.td->device();
+          Instantiated in = instantiate(ctx);
+          if (!in.instance) {
+            lane.error = in.error;
+            break;
+          }
+          lane.instances.push_back(std::move(*in.instance));
+          lane.error = submit_all(*w.td, w.td->device(), lane.instances.back(), ctx, lane.frames, lane.recordings);
         }
-        lane.plans.push_back(l.plan);
-        InstanceContext ctx;
-        ctx.graph = &g;
-        ctx.canonical = &c;
-        ctx.plan = l.plan.get();
-        ctx.registry = A;
-        ctx.preset = &pa;
-        ctx.resolver = &res;
-        ctx.pipelines = PA;
-        ctx.device = &w.td->device();
-        Instantiated in = instantiate(ctx);
-        if (!in.instance) {
-          lane.error = in.error;
-          break;
-        }
-        lane.instances.push_back(std::move(*in.instance));
-        lane.error = submit_all(*w.td, w.td->device(), lane.instances.back(), ctx, lane.frames, lane.recordings);
+      } catch (const std::exception& x) {  // for the test's thread to report
+        lane.error = std::string("threw: ") + x.what();
+      } catch (...) {
+        lane.error = "threw";
       }
     });
   // ...while B, A with one kind and one fused form more, is built from A and warmed from A's set.
@@ -1434,7 +1488,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   std::string e;
   const std::shared_ptr<const Pipelines> PB = Pipelines::warm(*B, w.td->device(), PA.get(), &e);
   ASSERT_TRUE(PB) << e;
-  for (std::thread& t : threads) t.join();
+  join();
   for (const Lane& lane : lanes) EXPECT_EQ(lane.error, "");
 
   // What extending A cost: B shares every item of A by pointer and holds three more; only the preset lines are copied.
@@ -1458,7 +1512,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   EXPECT_NE(A->content_hash(), B->content_hash());
 
   // A's frames complete as they were recorded, holding A and its set; their plans are what A gave before B existed.
-  w.td->completeAll();
+  settle();
   for (const Lane& lane : lanes) {
     EXPECT_EQ(lane.instances.size(), std::size_t(kFrames));
     for (const Instance& i : lane.instances) {
@@ -1470,7 +1524,6 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
                   }));
     }
     for (const auto& pl : lane.plans) EXPECT_EQ(*pl, *before.plan);
-    for (const auto& f : lane.frames) f->release();
   }
   const Lowered after = lower(canonical(g).shape, pa, *A);
   ASSERT_TRUE(after.plan);
@@ -1510,6 +1563,90 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
     const Instantiated stale = instantiate(ctx);
     EXPECT_FALSE(stale.instance);
     EXPECT_NE(stale.error.find("not in the instance's warmed pipelines"), std::string::npos) << stale.error;
+  }
+}
+
+
+TEST(Snapshots, AnImplementationRegisteredAgainUnderItsNameIsNeverGivenAnotherRegistrationsPipelines) {
+  // Two registries, each registering t.offset with one module, its entries "main", "vs" and "fs" and its pipelines in
+  // one order: in A, a render pipeline into RGBA16Float, in B the same entries into RGBA8Unorm with blending. Names,
+  // modules and entries are all the same; the render state is not. A set warmed for B from A's must make B's own, and
+  // neither set serves the other's instance.
+  const std::shared_ptr<const gpu::ShaderModule> m = module("t.offset.shared");
+  const auto offset = [m](gpu::ColorTargetDesc target) {
+    return [m, target](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.offset") return std::nullopt;
+      Implementation i = impl("t.offset", "t.offset", "", {"t.rgba16", "", {}}, generic);
+      i.exec.modules = {m};
+      gpu::RenderPipelineDesc draw;
+      draw.module = m;
+      draw.vertex = "vs";
+      draw.fragment = "fs";
+      draw.colors = {target};
+      draw.label = "t.offset.draw";
+      i.exec.pipelines = {gpu::ComputePipelineDesc{m, "main", "t.offset.main"}, draw};
+      return i;
+    };
+  };
+  ExecOptions oa, ob;
+  oa.replace = offset({gpu::Format::RGBA16Float});
+  ob.replace = offset({gpu::Format::RGBA8Unorm, true, gpu::BlendFactor::SrcAlpha, gpu::BlendFactor::OneMinusSrcAlpha});
+  World w(false, DeviceClass::VulkanCore, oa);
+  const std::shared_ptr<const RegistrySnapshot> A = w.snapshot();
+  const std::shared_ptr<const Pipelines> PA = w.pipelines();
+  Registry rb;
+  register_exec(rb, ob);
+  const std::shared_ptr<const RegistrySnapshot> B = rb.freeze();
+  std::string e;
+  const std::shared_ptr<const Pipelines> PB = Pipelines::warm(*B, w.td->device(), PA.get(), &e);
+  ASSERT_TRUE(PB) << e;
+  // No item of B is one of A's, so nothing is shared, t.offset's pipelines included.
+  EXPECT_EQ(PB->created(), PB->size());
+  const std::vector<gpu::Pipeline*>* a = PA->of("t.offset", "t.offset");
+  const std::vector<gpu::Pipeline*>* b = PB->of("t.offset", "t.offset");
+  ASSERT_TRUE(a && b);
+  ASSERT_EQ(a->size(), 2u);
+  ASSERT_EQ(b->size(), 2u);
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_NE((*a)[k], (*b)[k]) << k;
+  // Each set answers for its own registration of t.offset, and for no other.
+  EXPECT_EQ(PA->of(*A->implementation("t.offset", "t.offset")), a);
+  EXPECT_EQ(PB->of(*B->implementation("t.offset", "t.offset")), b);
+  EXPECT_FALSE(PA->of(*B->implementation("t.offset", "t.offset")));
+  EXPECT_FALSE(PB->of(*A->implementation("t.offset", "t.offset")));
+
+  // A graph of each registry instantiated against the other's set is refused, naming the implementation; with its own,
+  // it instantiates.
+  std::string pe;
+  const std::optional<ResolvedPreset> pb = preset_for(rb, w.cls, {}, 1, w.width, w.height, &pe);
+  ASSERT_TRUE(pb) << pe;
+  const ResolvedPreset pa = w.preset();
+  for (const auto& [reg, preset, own, other] : {std::tuple{A, &pa, PA, PB}, std::tuple{B, &*pb, PB, PA}}) {
+    const Graph g = chain(*reg, {{"t.offset", amount(0.5f)}});
+    const Canonical c = canonical(g);
+    const Lowered l = lower(c.shape, *preset, *reg);
+    ASSERT_TRUE(l.plan) << l.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx;
+    ctx.graph = &g;
+    ctx.canonical = &c;
+    ctx.plan = l.plan.get();
+    ctx.registry = reg;
+    ctx.preset = preset;
+    ctx.resolver = &res;
+    ctx.device = &w.td->device();
+    ctx.pipelines = other;
+    const Instantiated stale = instantiate(ctx);
+    EXPECT_FALSE(stale.instance);
+    EXPECT_NE(stale.error.find("from another registration of it"), std::string::npos) << stale.error;
+    EXPECT_NE(stale.error.find("t.offset"), std::string::npos) << stale.error;
+    ctx.pipelines = own;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run(*w.td);
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &pe);
+    ASSERT_FALSE(out.empty()) << pe;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
   }
 }
 

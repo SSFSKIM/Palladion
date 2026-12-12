@@ -2,8 +2,10 @@
 // extension point"), in Slang, for N6's builder, C2, C4 and C5. Imported as palladion.graph.package.
 //
 // 1. The author writes a type; the entry point is the engine's. The author's type implements the extension point's
-//    interface below. The engine's wrapper (dataTexelMain, frameEffectMain, frameFilterMain) is generic over it, stores
-//    the result with the output form's rounding, and is what a pipeline is made from; the author never names an output.
+//    interface below. The engine's wrapper (dataTexelMain, frameEffectMain, frameFilterMain) is generic over it and
+//    over the output form's rounding (`Round`, one of kRound*, fixed by the product's form when the kernel is built),
+//    stores the result with that rounding, and is what a pipeline is made from; the author never names an output and
+//    never rounds to the form (a data texel's Texel conforms to IFormTexel, through which the wrapper rounds it).
 //    A package kernel's module declares its pushed block (PackagePush over its Params) and one entry calling the
 //    wrapper; N6's builder generates those two declarations. One kernel per module (on Metal Slang gives every
 //    entry point all of its module's pushed blocks).
@@ -21,8 +23,11 @@
 // 5. A pointwise point (the frame effect) has two forms with equal bits: separate, a Compute pass flagged
 //    kPassNoAddress that writes a texture (frameEffectMain); and specialised, the engine's own pass compiled over the
 //    author's type, calling E.eval where it would have loaded the kernel's product, with the product's rounding applied
-//    (a fused form, whose unfused oracle is the separate form).
-// 6. A stochastic kernel takes the wrapper's seed and has no other source of variation.
+//    (a fused form, whose unfused oracle is the separate form). Both pass E.eval the same seed.
+// 6. A stochastic kernel takes the wrapper's seed (every eval receives it: PackagePush.seed, the node's seed) and has no
+//    other source of variation. The node's seed is the first four bytes of the node's hash, little-endian: the same in
+//    the separate and the fused form, independent of the preset, mixing in nothing else (the design's B19, stated for
+//    package kernels). A repeated kernel varies by its pass index, which the repeat block carries.
 // A package kernel may be `keep` only: the engine passes ids through it.
 module package;
 
@@ -37,21 +42,60 @@ public static const uint kParamsBytes = 80;
 public typealias Tex2D = DescriptorHandle<Texture2D<float4>>;
 public typealias Tex2DUint = DescriptorHandle<Texture2D<uint>>;
 
+// ---- The output form's rounding -----------------------------------------------------------------------------------
+
+// The output form's rounding, chosen when the kernel is built (the product's form is fixed by the preset): the forms'
+// functions (forms.slang), so a wrapper's store holds a value already exact in the form and the device's own
+// conversion has nothing left to choose (a binary16 store rounds toward zero on every device graph-check has seen).
+public static const int kRoundExact = 0;   // R32Float, RGBA32Float, and every integer format
+public static const int kRoundHalf = 1;    // R16Float, RG16Float, RGBA16Float: roundHalf
+public static const int kRoundUnorm8 = 2;  // R8Unorm, RG8Unorm, RGBA8Unorm: roundUnorm8 (the code, then its value)
+
+// A texel type a wrapper can round to its output form. The float types round by `form`; an integer type is exact in
+// every integer format and ignores it (an integer texel stored to a float form is a package's error, which N6's
+// builder refuses with the rest of the declared format).
+public interface IFormTexel {
+    This rounded(int form);
+}
+public extension float : IFormTexel {
+    public float rounded(int form) {
+        return form == kRoundHalf ? roundHalf(this) : form == kRoundUnorm8 ? roundUnorm8(this) : roundExact(this);
+    }
+}
+public extension float2 : IFormTexel {
+    public float2 rounded(int form) { return float2(this.x.rounded(form), this.y.rounded(form)); }
+}
+public extension float4 : IFormTexel {
+    public float4 rounded(int form) {
+        return form == kRoundHalf ? roundHalf4(this) : form == kRoundUnorm8 ? roundUnorm84(this) : roundExact4(this);
+    }
+}
+public extension uint : IFormTexel {
+    public uint rounded(int form) { return this; }
+}
+public extension uint2 : IFormTexel {
+    public uint2 rounded(int form) { return this; }
+}
+public extension uint4 : IFormTexel {
+    public uint4 rounded(int form) { return this; }
+}
+public float4 roundForm<let Round : int>(float4 v) { return v.rounded(Round); }
+
 // ---- Extension points -----------------------------------------------------------------------------------------
 
-// Stage 1, a data texel: one texel of a Data product in its declared format (`Texel`: float, float2, float4, uint, ...).
-// Instance data is a data texel product read as a table: `count` records of `k` texels each, `count` a function of the
-// parameters and never decided on the GPU.
+// Stage 1, a data texel: one texel of a Data product in its declared format (`Texel`: float, float2, float4, uint,
+// uint2, uint4), unrounded: the wrapper rounds it to the product's form. Instance data is a data texel product read as
+// a table: `count` records of `k` texels each, `count` a function of the parameters and never decided on the GPU.
 public interface IDataTexel {
     associatedtype Params;
-    associatedtype Texel : ITexelElement;
+    associatedtype Texel : ITexelElement & IFormTexel;
     static Texel eval(Params p, uint2 xy, uint2 extent, uint seed);
 }
 
 // Stage 6, a frame effect (pointwise): the pixel centre and its display-linear colour.
 public interface IFrameEffect {
     associatedtype Params;
-    static float4 eval(Params p, float2 pos, float4 colour);
+    static float4 eval(Params p, float2 pos, float4 colour, uint seed);
 }
 
 // Stage 6, a frame filter: loads the frame within its declared reach.
@@ -69,7 +113,7 @@ public struct FrameIn {
 }
 public interface IFrameFilter {
     associatedtype Params;
-    static float4 eval(Params p, float2 pos, FrameIn frame);
+    static float4 eval(Params p, float2 pos, FrameIn frame, uint seed);
 }
 
 // ---- The wrapper's pushed block ---------------------------------------------------------------------------------
@@ -80,7 +124,7 @@ public struct PackagePush<P, Out : ITexelElement> {
     public uint2 origin;  // the region this dispatch covers, in the product's texels
     public uint2 extent;  // its extent
     public uint2 size;    // the product's whole extent
-    public uint seed;     // the node's seed (stochastic kernels)
+    public uint seed;     // the node's seed, from its hash (every eval receives it; a stochastic kernel's only variation)
     public uint reach;    // the declared reach (a frame filter), in pixels
     public P params;      // the author's, at most kParamsBytes
     public DescriptorHandle<RWTexture2D<Out>> output;
@@ -89,19 +133,19 @@ public struct PackagePush<P, Out : ITexelElement> {
 
 // ---- The wrappers -----------------------------------------------------------------------------------------------
 
-// A data texel's result is stored as it is: an integer format holds it exactly; a float one is rounded by the author's
-// type to the product's form (forms.slang) when its form is not exact.
-public void dataTexelMain<K : IDataTexel>(uint2 t, PackagePush<K.Params, K.Texel> p) {
+// Each stores its author's result rounded to the output form (`Round`, kRound*), and passes every eval the node's seed.
+
+public void dataTexelMain<K : IDataTexel, let Round : int>(uint2 t, PackagePush<K.Params, K.Texel> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
-    p.output[xy] = K.eval(p.params, xy, p.size, p.seed);
+    p.output[xy] = K.eval(p.params, xy, p.size, p.seed).rounded(Round);
 }
 
 public void frameEffectMain<E : IFrameEffect, let Round : int>(uint2 t, PackagePush<E.Params, float4> p) {
     if (any(t >= p.extent)) return;
     const uint2 xy = p.origin + t;
     const float4 c = p.input.Load(int3(int2(xy), 0));
-    p.output[xy] = roundForm<Round>(E.eval(p.params, float2(xy) + 0.5, c));
+    p.output[xy] = E.eval(p.params, float2(xy) + 0.5, c, p.seed).rounded(Round);
 }
 
 public void frameFilterMain<F : IFrameFilter, let Round : int>(uint2 t, PackagePush<F.Params, float4> p) {
@@ -112,15 +156,5 @@ public void frameFilterMain<F : IFrameFilter, let Round : int>(uint2 t, PackageP
     f.centre = int2(xy);
     f.last = int2(p.size) - 1;
     f.reach = int(p.reach);
-    p.output[xy] = roundForm<Round>(F.eval(p.params, float2(xy) + 0.5, f));
-}
-
-// The output form's rounding, chosen when the kernel is built (the product's form is fixed by the preset).
-public static const int kRoundExact = 0;
-public static const int kRoundHalf = 1;
-public static const int kRoundUnorm8 = 2;
-public float4 roundForm<let Round : int>(float4 v) {
-    if (Round == kRoundHalf) return roundHalf4(v);
-    if (Round == kRoundUnorm8) return roundUnorm84(v);
-    return roundExact4(v);
+    p.output[xy] = F.eval(p.params, float2(xy) + 0.5, f, p.seed).rounded(Round);
 }

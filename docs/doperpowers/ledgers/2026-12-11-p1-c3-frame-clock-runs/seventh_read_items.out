@@ -1,0 +1,165 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+Wait(23/30) alone: marker start 23, root end 26
+  frames 0-22: 
+empty AnimationGroup: raised ValueError: Trying to play AnimationGroup(Group) without animations, this is not supported. Please add at least one subanimation.
+empty LaggedStart: raised ValueError: Trying to play LaggedStart(Group) without animations, this is not supported. Please add at least one subanimation.
+empty Succession: raised ValueError: Trying to play Succession(Group) without animations, this is not supported. Please add at least one subanimation.
+empty LaggedStartMap: raised ValueError: Trying to play LaggedStartMap(Group) without animations, this is not supported. Please add at least one subanimation.
+sibling reader: marker start 30, root end 33
+  values frame 0: a at -1.0,0.0
+  values frame 1: a at -0.8666666667,0.0
+  values frame 2: a at -0.7333333333,0.0666666667
+  values frame 3: a at -0.6,0.1333333333
+  values frame 4: a at -0.4666666667,0.2
+  values frame 5: a at -0.3333333333,0.2666666667
+  values frame 6: a at -0.2,0.3333333333
+  values frame 7: a at -0.0666666667,0.4
+  values frame 8: a at 0.0666666667,0.4666666667
+  values frame 9: a at 0.2,0.5333333333
+  values frame 10: a at 0.3333333333,0.6
+  values frame 11: a at 0.4666666667,0.6666666667
+  values frame 12: a at 0.6,0.7333333333
+  values frame 13: a at 0.7333333333,0.8
+  values frame 14: a at 0.8666666667,0.8666666667
+  values frame 15: a at 1.0,0.9333333333
+  values frame 16: a at 1.0,1.0
+  values frame 17: a at 1.0,1.0
+  values frame 18: a at 1.0,1.0
+  values frame 19: a at 1.0,1.0
+  values frame 20: a at 1.0,1.0
+  values frame 21: a at 1.0,1.0
+  values frame 22: a at 1.0,1.0
+  values frame 23: a at 1.0,1.0
+  values frame 24: a at 1.0,1.0
+  values frame 25: a at 1.0,1.0
+  values frame 26: a at 1.0,1.0
+  values frame 27: a at 1.0,1.0
+  values frame 28: a at 1.0,1.0
+  values frame 29: a at 1.0,1.0
+  frame 0: -1,0,1 0,0,1
+  frame 1: -0.866667,0,1 0,0.066667,1
+  frame 2: -0.733333,0.066667,1 0,0.133333,1
+  frame 3: -0.6,0.133333,1 0,0.2,1
+  frame 4: -0.466667,0.2,1 0,0.266667,1
+  frame 5: -0.333333,0.266667,1 0,0.333333,1
+  frame 6: -0.2,0.333333,1 0,0.4,1
+  frame 7: -0.066667,0.4,1 0,0.466667,1
+  frame 8: 0,0.533333,1 0.066667,0.466667,1
+  frame 9: 0,0.6,1 0.2,0.533333,1
+  frame 10: 0,0.666667,1 0.333333,0.6,1
+  frame 11: 0,0.733333,1 0.466667,0.666667,1
+  frame 12: 0,0.8,1 0.6,0.733333,1
+  frame 13: 0,0.866667,1 0.733333,0.8,1
+  frame 14: 0,0.933333,1 0.866667,0.866667,1
+  frame 15: 0,1,1 1,0.933333,1
+  frames 16-29: 0,1,1 1,1,1
+group at 0.5 t: marker start 30, root end 33
+  values frame 0: a on opacity 1.0
+  values frame 1: a on opacity 0.9666666667
+  values frame 2: a on opacity 0.9333333333
+  values frame 3: a on opacity 0.9
+  values frame 4: a on opacity 0.8666666667
+  values frame 5: a on opacity 0.8333333333
+  values frame 6: a on opacity 0.8
+  values frame 7: a on opacity 0.7666666667
+  values frame 8: a on opacity 0.7333333333
+  values frame 9: a on opacity 0.7
+  values frame 10: a on opacity 0.6666666667
+  values frame 11: a on opacity 0.6333333333
+  values frame 12: a on opacity 0.6
+  values frame 13: a on opacity 0.5666666667
+  values frame 14: a on opacity 0.5333333333
+  values frame 15: a on opacity 0.5
+  values frame 16: a on opacity 0.4666666667
+  values frame 17: a on opacity 0.4333333333
+  values frame 18: a on opacity 0.4
+  values frame 19: a on opacity 0.3666666667
+  values frame 20: a on opacity 0.3333333333
+  values frame 21: a on opacity 0.3
+  values frame 22: a on opacity 0.2666666667
+  values frame 23: a on opacity 0.2333333333
+  values frame 24: a on opacity 0.2
+  values frame 25: a on opacity 0.1666666667
+  values frame 26: a on opacity 0.1333333333
+  values frame 27: a on opacity 0.1
+  values frame 28: a on opacity 0.0666666667
+  values frame 29: a on opacity 0.0333333333
+  frame 0: 0,0,1
+  frame 1: 0,0,0.966667
+  frame 2: 0,0,0.933333
+  frame 3: 0,0,0.9
+  frame 4: 0,0,0.866667
+  frame 5: 0,0,0.833333
+  frame 6: 0,0,0.8
+  frame 7: 0,0,0.766667
+  frame 8: 0,0,0.733333
+  frame 9: 0,0,0.7
+  frame 10: 0,0,0.666667
+  frame 11: 0,0,0.633333
+  frame 12: 0,0,0.6
+  frame 13: 0,0,0.566667
+  frame 14: 0,0,0.533333
+  frame 15: 0,0,0.5
+  frame 16: 0,0,0.466667
+  frame 17: 0,0,0.433333
+  frame 18: 0,0,0.4
+  frame 19: 0,0,0.366667
+  frame 20: 0,0,0.333333
+  frame 21: 0,0,0.3
+  frame 22: 0,0,0.266667
+  frame 23: 0,0,0.233333
+  frame 24: 0,0,0.2
+  frame 25: 0,0,0.166667
+  frame 26: 0,0,0.133333
+  frame 27: 0,0,0.1
+  frame 28: 0,0,0.066667
+  frame 29: 0,0,0.033333
+lagged FadeOut under ease_out_expo: marker start 30, root end 33
+  values frame 0: p on opacity 1.0, q on opacity 1.0
+  values frame 1: p on opacity 0.5236470614, q on opacity 1.0
+  values frame 2: p on opacity 0.2742062449, q on opacity 1.0
+  values frame 3: p on opacity 0.1435872944, q on opacity 1.0
+  values frame 4: p on opacity 0.0751890648, q on opacity 1.0
+  values frame 5: p on opacity 0.0393725328, q on opacity 0.6299605249
+  values frame 6: p on opacity 0.0206173111, q on opacity 0.3298769777
+  values frame 7: p on opacity 0.0107961944, q on opacity 0.17273911
+  values frame 8: p on opacity 0.0056533955, q on opacity 0.0904543273
+  values frame 9: p on opacity 0.0029603839, q on opacity 0.0473661427
+  values frame 10: p on opacity 0.0015501963, q on opacity 0.0248031414
+  values frame 11: p on opacity 0.0, q on opacity 0.0129880921
+  values frame 12: p on opacity 0.0, q on opacity 0.0068011763
+  values frame 13: p on opacity 0.0, q on opacity 0.003561416
+  values frame 14: p on opacity 0.0, q on opacity 0.001864925
+  values frame 15: p on opacity 0.0, q on opacity 0.0009765625
+  values frame 16: p on opacity 0.0, q on opacity 0.0
+  values frame 17: p on opacity 0.0, q on opacity 0.0
+  values frame 18: p on opacity 0.0, q on opacity 0.0
+  values frame 19: p on opacity 0.0, q on opacity 0.0
+  values frame 20: p on opacity 0.0, q on opacity 0.0
+  values frame 21: p on opacity 0.0, q on opacity 0.0
+  values frame 22: p on opacity 0.0, q on opacity 0.0
+  values frame 23: p on opacity 0.0, q on opacity 0.0
+  values frame 24: p on opacity 0.0, q on opacity 0.0
+  values frame 25: p on opacity 0.0, q on opacity 0.0
+  values frame 26: p on opacity 0.0, q on opacity 0.0
+  values frame 27: p on opacity 0.0, q on opacity 0.0
+  values frame 28: p on opacity 0.0, q on opacity 0.0
+  values frame 29: p on opacity 0.0, q on opacity 0.0
+  frame 0: 0,0,1 0,0.6,1
+  frame 1: 0,0,0.523647 0,0.6,1
+  frame 2: 0,0,0.274206 0,0.6,1
+  frame 3: 0,0,0.143587 0,0.6,1
+  frame 4: 0,0,0.075189 0,0.6,1
+  frame 5: 0,0,0.039373 0,0.6,0.629961
+  frame 6: 0,0,0.020617 0,0.6,0.329877
+  frame 7: 0,0,0.010796 0,0.6,0.172739
+  frame 8: 0,0,0.005653 0,0.6,0.090454
+  frame 9: 0,0,0.00296 0,0.6,0.047366
+  frame 10: 0,0,0.00155 0,0.6,0.024803
+  frame 11: 0,0.6,0.012988
+  frame 12: 0,0.6,0.006801
+  frame 13: 0,0.6,0.003561
+  frame 14: 0,0.6,0.001865
+  frame 15: 0,0.6,0.000977
+  frames 16-29: 
+empty play: raised ValueError: Called Scene.play with no animations

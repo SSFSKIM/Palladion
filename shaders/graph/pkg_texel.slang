@@ -6,4 +6,4 @@ import pkgtypes;
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void csDataTexel(uint3 t : SV_DispatchThreadID) { dataTexelMain<HashTexel>(t.xy, gPackage); }
+void csDataTexel(uint3 t : SV_DispatchThreadID) { dataTexelMain<HashTexel, kRoundExact>(t.xy, gPackage); }

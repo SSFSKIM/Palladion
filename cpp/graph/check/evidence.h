@@ -115,4 +115,17 @@ std::vector<std::uint32_t> run_store_probe(gpu::Device& d, const std::shared_ptr
 std::vector<std::uint32_t> run_fragment_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
                                               const std::function<void()>& settle, std::string* error);
 
+
+// ---- The 8-bit encode against the model (graph-check's Unorm8EncodeEqualsTheModel, required) --------------------------
+
+/// Runs unorm8_check.slang's csUnorm8 over `inputs` (whole float4s) and gives two words per input: the device's
+/// unorm8Code and the bits of its roundUnorm8, as the shipped kernels call them; empty, with `error`, when it could not.
+/// Let go as run_probe is.
+std::vector<std::uint32_t> run_unorm8_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
+                                            std::span<const float> inputs, const std::function<void()>& settle,
+                                            std::string* error);
+/// Empty when every input's two words equal the model's (exact.h's unorm8_code and round_unorm8); else how many inputs
+/// differ, and the first with both sides' words.
+std::string unorm8_mismatches(std::span<const float> inputs, std::span<const std::uint32_t> words);
+
 }  // namespace palladion::graph::check

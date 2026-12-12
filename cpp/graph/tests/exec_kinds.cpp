@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <random>
 #include <set>
@@ -887,9 +888,23 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     if (f && o.outcome == gpu::Outcome::Completed) o.outcome = gpu::Outcome::Failed;
   };
   // A run that stops early completes what it submitted first: each hook writes into `out`, which is gone once this
-  // returns, and a device closes only with every submission delivered (gpu.h, Device).
+  // returns, and a device closes only with every submission delivered (gpu.h, Device). An exception leaving the run
+  // does the same, through `settled` (any recording threads were joined first: they live in an inner scope).
+  std::size_t completed = 0;
+  const auto drain = [&] {
+    while (completed < pending.size()) complete(pending[completed++]);
+  };
+  struct Settled {
+    const decltype(drain)& run;
+    ~Settled() {
+      try {
+        run();
+      } catch (...) {  // already unwinding, or done: the first failure is the one reported
+      }
+    }
+  } settled{drain};
   const auto failed = [&](std::string m) {
-    for (const Sub& x : pending) complete(x);
+    drain();
     if (error) *error = std::move(m);
     return std::vector<UnitOutcome>{};
   };
@@ -934,13 +949,23 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
       std::vector<std::string> errors(lists);
       std::vector<char> ok(lists, 0);
       std::atomic<std::uint32_t> next{0};
-      std::vector<std::thread> workers;
-      for (std::uint32_t t = 0; t < std::min(threads, lists); ++t)
-        workers.emplace_back([&]() {
-          for (std::uint32_t l = next++; l < lists; l = next++)
-            ok[l] = record_list(inst, ui, l, *rec, dev, ctx, &errors[l]);
-        });
-      for (std::thread& t : workers) t.join();
+      const std::uint32_t n = std::min(threads, lists);
+      std::vector<std::exception_ptr> thrown(n);  // each worker's exception, for this thread to raise once all joined
+      {
+        std::vector<std::jthread> workers;  // joined on every exit, a failure to start the next one's included
+        workers.reserve(n);
+        for (std::uint32_t t = 0; t < n; ++t)
+          workers.emplace_back([&, t]() {
+            try {
+              for (std::uint32_t l = next++; l < lists; l = next++)
+                ok[l] = record_list(inst, ui, l, *rec, dev, ctx, &errors[l]);
+            } catch (...) {
+              thrown[t] = std::current_exception();
+            }
+          });
+      }
+      for (const std::exception_ptr& x : thrown)
+        if (x) std::rethrow_exception(x);
       for (std::uint32_t l = 0; l < lists; ++l)
         if (!ok[l]) return failed("unit " + std::to_string(ui) + ": " + errors[l]);
       if (rec->state() == gpu::RecordingState::Refused)
@@ -963,7 +988,7 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
       }
     }
   }
-  for (const Sub& x : pending) complete(x);
+  drain();
   for (const std::shared_ptr<gpu::Frame>& f : prev)
     if (f && std::find(frames.begin(), frames.end(), f) == frames.end()) f->release();
   return out;

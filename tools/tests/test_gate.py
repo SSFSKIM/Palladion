@@ -3,7 +3,9 @@
 import json
 import os
 import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from conftest import REPO, run_group, sh, write
@@ -107,6 +109,29 @@ def test_consumes_artifacts_of_one_job_from_two_hosts(repo, tmp_path):
     r, status, _ = run(repo, tmp_path, "xbackend")
     assert r.returncode == 0, r.stdout + r.stderr
     assert status == {("compare", "c"): "pass", ("produce", "a"): "pass", ("produce", "b"): "pass"}
+
+
+def test_a_jobs_python_writes_bytecode_to_the_runs_runtime_directory_not_the_checkout(repo, tmp_path):
+    """The gate's own scripts run under PYTHONDONTWRITEBYTECODE (tools/lib/py); a job does not
+    inherit it (issue #293): its bytecode goes under the run's runtime directory, which stays
+    mode 700 for the daemons' sockets, and the checkout gets none."""
+    write(repo, "probe_mod.py", "X = 1\n")
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = '''python3 -c "import probe_mod" && test -z "${PYTHONDONTWRITEBYTECODE:-}" &&
+          test "$PYTHONPYCACHEPREFIX" = "$PALLADION_RUNTIME_DIR/pycache" &&
+          ls "$PYTHONPYCACHEPREFIX$(pwd -P)"/probe_mod.*.pyc && test ! -e __pycache__ &&
+          python3 -c "import os; print(oct(os.stat(os.environ[\'PALLADION_RUNTIME_DIR\']).st_mode & 0o777))" > "$PALLADION_ARTIFACTS/mode.txt"'''
+    """)
+    r, status, rd = run(repo, tmp_path, "unit", "--host", "a")
+    assert status == {("unit", "a"): "pass"}, r.stdout + r.stderr + (rd / "a/unit/log.txt").read_text()
+    assert (rd / "a/unit/artifacts/mode.txt").read_text().strip() == "0o700"
+    run_id = json.loads((rd / "summary.json").read_text())["run_id"]
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_mod
+    assert not Path(f"/tmp/pld-run-{on_mod.run_tag(run_id)}").exists()  # gone with the run
 
 
 def test_consumer_is_skipped_when_a_consumed_host_is_not_run(repo, tmp_path):
@@ -520,17 +545,21 @@ def test_an_unfetched_job_counts_as_passed_on_its_hosts_status(monkeypatch):
                    "premerge (cross)": ("failure", "failed: compare")}
 
 
-def test_a_stopped_run_kills_its_transfers_in_flight():
+def test_a_stopped_run_kills_its_transfers_in_flight(tmp_path):
     import sys
     import threading
     import time
     sys.path.insert(0, str(REPO / "tools/lib"))
     import gate as gate_mod
     out = {}
-    t = threading.Thread(target=lambda: out.setdefault("r", gate_mod.bounded(["sh", "-c", "sleep 60 & wait"], 120)))
+    # The stop comes once the transfer's child is running: a group signalled while its shell is
+    # still forking can miss the new child (seen on macOS under load), which then holds the pipes.
+    started = tmp_path / "started"
+    t = threading.Thread(target=lambda: out.setdefault("r", gate_mod.bounded(
+        ["sh", "-c", 'sleep 60 & : > "$1"; wait', "-", str(started)], 120)))
     t0 = time.time()
     t.start()
-    while not gate_mod.IN_FLIGHT and time.time() - t0 < 10:
+    while not (gate_mod.IN_FLIGHT and started.exists()) and time.time() - t0 < 10:
         time.sleep(0.01)
     gate_mod.stop_in_flight()
     t.join(10)

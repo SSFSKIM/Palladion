@@ -8,12 +8,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 #include "arms.h"
 #include "evidence.h"
 #include "exact.h"
 #include "palladion/gpu/trace.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
+#include "palladion/shaders/pld_graph_shaders.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -83,17 +85,51 @@ TEST_P(Trace, FragmentProbeRuns) {
   EXPECT_EQ(w.size(), 16u);
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
+// The 8-bit probe the same way: its dispatches plan, record, complete, its words come back two per input, and its frame
+// is let go.
+TEST_P(Trace, Unorm8ProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<float> in = unorm8_boundary_inputs();
+  const std::vector<std::uint32_t> w =
+      run_unorm8_probe(td_->device(), palladion::graph::shaders::unorm8_check(), in, [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), in.size() * 2);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
 
 // A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third
 // condition).
 TEST_P(Trace, EachRunLetsItsFrameGo) {
   const std::uint64_t before = td_->device().frameBudget().used();
-  for (const check::Run& r : job_runs()) {
+  for (const check::Run& r : acceptance_runs()) {
     const Outcome o = execute(ex_, r);
     EXPECT_EQ(o.error, "");
     EXPECT_EQ(td_->device().frameBudget().used(), before) << r.name;
   }
+}
+
+// A record callback that throws on a list's worker thread: the worker is joined, its exception reaches the run as its
+// list's error, and the run's frame is let go after its submissions completed (without the join guard the exception
+// ends the process).
+TEST_P(Trace, AWorkerThatThrowsIsJoinedAndReported) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  check::Run r;
+  r.name = "throws";
+  r.build = [](const RegistrySnapshot& s) {
+    GraphBuilder b(s);
+    const NodeRef src = b.add("g.source", {Value::u32(1)});
+    const NodeRef t = b.add("g.throws", {}, {{Input::of(src)}});
+    b.picture(t);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(t)}}));
+    return b.build();
+  };
+  r.tuning = {{"lists_per_frame", 2}};
+  const Outcome o = execute(ex_, r);
+  EXPECT_NE(o.error.find("threw: g.throws' record callback"), std::string::npos) << o.error;
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
 
 // ---- The forms' rounding on the CPU: the oracle (exact.h) -------------------------------------------------------------
@@ -152,6 +188,88 @@ TEST(Forms, RoundUnorm8GivesEachCodeExactly) {
   }
   EXPECT_EQ(round_unorm8(-1.0f), 0.0f);  // clamped
   EXPECT_EQ(round_unorm8(2.0f), 1.0f);
+}
+
+// The 8-bit encode at its decision boundaries: the binary32 neighbours of every half-code point (k + 1/2) / 255, two on
+// each side. The model (unorm8_code: c * 255 rounded, + 0.5 rounded, floor) is forms.slang's unorm8Code as the kernels
+// compute it. Against the code over the reals (round half up, unorm8_code_exact) it differs at a recorded set of values,
+// named and counted here: at each, the sum c * 255 + 0.5 lies within half a binary32 step below the next integer and
+// rounds up to it. The same expression with one rounding (fma, what contraction would give) gives the model's code at
+// every one of them, and at every binary32 value of [0, 1]: the contraction mark does not decide the 8-bit code.
+TEST(Forms, Unorm8EncodeAtEveryHalfCodePoint) {
+  const std::vector<float> in = unorm8_boundary_inputs();
+  ASSERT_EQ(in.size(), 1020u);
+  std::vector<std::string> off;
+  for (std::size_t j = 0; j < in.size(); ++j) {
+    const float x = in[j];
+    const std::uint32_t k = std::uint32_t(j / 4);
+    // The inputs straddle (k + 1/2) / 255: two below, two at or above (k = 127's point is 1/2 itself).
+    ASSERT_EQ(j % 4 < 2, double(x) * 510.0 < double(2 * k + 1)) << j;
+    ASSERT_EQ(unorm8_code_exact(x), j % 4 < 2 ? k : k + 1) << j;
+    EXPECT_EQ(unorm8_code_fused(x), unorm8_code(x)) << std::hex << word(x);
+    // A deviation exactly at the immediate binary32 predecessor of the point (j % 4 == 1) for k = 0 and k = 128 to 254,
+    // and nowhere else.
+    const bool deviates_here = j % 4 == 1 && (k == 0 || k >= 128);
+    EXPECT_EQ(unorm8_code(x) != unorm8_code_exact(x), deviates_here) << "k " << k << ", input " << j % 4 << ", "
+                                                                    << std::hex << word(x);
+    if (unorm8_code(x) != unorm8_code_exact(x)) {
+      EXPECT_EQ(unorm8_code(x), unorm8_code_exact(x) + 1) << std::hex << word(x);
+      char s[48];
+      std::snprintf(s, sizeof s, "%08x (k %u: %u, not %u)", word(x), k, unorm8_code(x), unorm8_code_exact(x));
+      off.push_back(s);
+    }
+  }
+  std::string names;
+  std::vector<std::uint32_t> off_words;
+  for (const std::string& o : off) {
+    names += (names.empty() ? "" : ", ") + o;
+    off_words.push_back(std::uint32_t(std::stoul(o.substr(0, 8), nullptr, 16)));
+  }
+  std::printf("unorm8Code differs from exact round-half-up at %zu of %zu half-code neighbours: %s\n", off.size(), in.size(),
+              names.c_str());
+  ASSERT_EQ(off.size(), 128u);
+  EXPECT_EQ(off.front().substr(0, 8), "3b008080");
+  EXPECT_NE(names.find("3f010101 (k 128: 129, not 128)"), std::string::npos);  // the reviewer's example
+  // A code can differ only where c * 255 + 0.5 is within a binary32 step of an integer, which is near a half-code
+  // point: every value within 4096 steps of each point (the neighbourhoods do not overlap) gives the same 128, and a
+  // strided sweep of all of [0, 1] (every 61st value) finds no other. Contraction changes no code anywhere.
+  std::uint64_t off_near = 0, off_strided = 0, fused_differs = 0, checked = 0;
+  for (std::size_t j = 1; j < in.size(); j += 4)
+    for (std::uint32_t u = word(in[j]) - 4096; u <= word(in[j]) + 4096; ++u) {
+      const float x = std::bit_cast<float>(u);
+      off_near += unorm8_code(x) != unorm8_code_exact(x);
+      fused_differs += unorm8_code_fused(x) != unorm8_code(x);
+      ++checked;
+    }
+  std::uint64_t strided_expected = 0;
+  for (std::uint32_t u : off_words) strided_expected += u % 61 == 0;
+  for (std::uint32_t u = 0; u <= 0x3F800000u; u += 61) {
+    const float x = std::bit_cast<float>(u);
+    off_strided += unorm8_code(x) != unorm8_code_exact(x);
+    fused_differs += unorm8_code_fused(x) != unorm8_code(x);
+    ++checked;
+  }
+  std::printf("over %llu binary32 values of [0, 1]: %llu off exact round-half-up near the half-code points, %llu on the "
+              "stride; %llu where one rounding (fma) gives another code\n",
+              (unsigned long long)checked, (unsigned long long)off_near, (unsigned long long)off_strided,
+              (unsigned long long)fused_differs);
+  EXPECT_EQ(off_near, 128u);
+  EXPECT_EQ(off_strided, strided_expected);
+  EXPECT_EQ(fused_differs, 0u);
+}
+
+// A store whose rounding near a half deviates (NVIDIA's 8-bit store sends a value one binary32 step above a half down)
+// cannot reach the 8-bit form: every code's value, scaled back by 255 in binary32 and in binary16-precision
+// arithmetic, is within a quarter of its code, far from any half.
+TEST(Forms, Unorm8ValuesAreFarFromEveryHalf) {
+  for (std::uint32_t k = 0; k <= 255; ++k) {
+    const float v = unorm8_value(k);
+    const float s32 = v * 255.0f;
+    EXPECT_LE(std::fabs(double(s32) - double(k)), 0.25) << k;
+    const _Float16 h = static_cast<_Float16>(v);
+    const _Float16 s16 = static_cast<_Float16>(h * static_cast<_Float16>(255.0f));
+    EXPECT_LE(std::fabs(double(float(s16)) - double(k)), 0.25) << k;
+  }
 }
 
 // ---- Runs A and B (34e3c543b): the explanation of the Vulkan failures, kept as a test --------------------------------
@@ -231,17 +349,86 @@ TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
 
 // ---- The fusion control's proof: it differs by construction ---------------------------------------------------------
 
-// On every chain and seed the fusion arm runs, the chain with its last multiply operand one ulp off stores at least one
-// word that the chain does not, computed with every binary32 operation rounded on its own (exact.cpp): so the control
-// can never reach a GPU unable to differ. The counts are printed for the record.
-TEST(Control, DiffersByConstructionOnEveryChainAndSeed) {
+// Link 0 of every chain writes a binary16 or 8-bit product: the control's one-ulp difference must pass that rounding.
+TEST(Control, ItsLinkWritesAnElidedRoundedProduct) {
+  for (const Chain& ch : chains()) {
+    const std::string& k = ch.links[kControlLink];
+    EXPECT_TRUE(k.ends_with(".h16") || k.ends_with(".u8")) << ch.fused << ": " << k;
+    EXPECT_GT(ch.links.size(), kControlLink + 1) << ch.fused << ": link 0's product is elided by the fused form";
+  }
+}
+
+// On every chain and seed the fusion arm runs, the control (link 0's multiply operand one ulp off) over its straddling
+// inputs stores a different binary16 or 8-bit word at link 0, and a different last word, than the chain does, computed
+// with every binary32 operation rounded on its own (exact.cpp): so the control can never reach a GPU unable to differ,
+// and the difference it shows has passed an elided rounding. The counts are printed for the record.
+TEST(Control, DiffersByConstructionThroughTheElidedRounding) {
   for (const Chain& ch : chains())
     for (std::uint32_t seed : {1u, 2u, 3u}) {
-      const std::uint64_t n = control_differs(ch, seed, 128, 128);
-      std::printf("control %s seed %u: %llu of %u words differ\n", ch.fused.c_str(), seed, (unsigned long long)n,
-                  128u * 128u * 4u);
-      EXPECT_GT(n, 0u) << ch.fused << " seed " << seed;
+      const ControlProof p = control_proof(ch, seed, 128, 128);
+      std::printf("control %s seed %u: link 0's %s word differs in %llu, the last word in %llu, of %llu words\n",
+                  ch.fused.c_str(), seed, ch.links[kControlLink].ends_with(".h16") ? "binary16" : "8-bit",
+                  (unsigned long long)p.intermediate, (unsigned long long)p.last, (unsigned long long)p.words);
+      EXPECT_GT(p.intermediate, 0u) << ch.fused << " seed " << seed;
+      EXPECT_GT(p.last, 0u) << ch.fused << " seed " << seed;
+      // The control picture is the chain's under the control's parameters, and differs from the chain's where the
+      // proof says.
+      const auto a = control_picture(ch, seed, 128, 128, false), b = control_picture(ch, seed, 128, 128, true);
+      std::uint64_t d = 0;
+      for (std::size_t t = 0; t < a.size(); ++t)
+        for (int i = 0; i < 4; ++i) d += word(a[t][std::size_t(i)]) != word(b[t][std::size_t(i)]);
+      EXPECT_EQ(d, p.last);
     }
+}
+
+// The control's inputs are in [0, 1] and deterministic.
+TEST(Control, InputsAreFixed) {
+  for (const Chain& ch : chains()) {
+    const auto a = control_inputs(ch, 2), b = control_inputs(ch, 2);
+    ASSERT_EQ(a.size(), std::size_t(kControlInputs));
+    EXPECT_EQ(std::memcmp(a.data(), b.data(), a.size() * 16), 0);
+    for (const auto& t : a)
+      for (float v : t) EXPECT_TRUE(v >= 0.0f && v <= 1.0f) << v;
+  }
+}
+
+// ---- The package kernels' CPU models -------------------------------------------------------------------------------
+
+// The 8-bit probe's comparison: the model's own words are equal, one changed word is named.
+TEST(Unorm8Probe, MismatchesAreCountedAndNamed) {
+  const std::vector<float> in = unorm8_boundary_inputs();
+  std::vector<std::uint32_t> w;
+  for (float x : in) w.push_back(unorm8_code(x)), w.push_back(word(round_unorm8(x)));
+  EXPECT_EQ(unorm8_mismatches(in, w), "");
+  w[2 * 513] += 1;
+  const std::string m = unorm8_mismatches(in, w);
+  EXPECT_EQ(m.find("1 of 1020 inputs differ from the model; first: input "), 0u) << m;
+  EXPECT_NE(unorm8_mismatches(in, std::vector<std::uint32_t>(w.begin(), w.end() - 2)), "");
+}
+
+// The wrapper's binary16 rounding is not the store's: on the binary16 data texel's values, roundHalf and rounding
+// toward zero (what a compute store to RGBA16Float was measured to do) disagree, so the insertion arm sees the wrapper.
+TEST(Package, Texel16RoundingIsVisible) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 128; ++y)
+    for (std::uint32_t x = 0; x < 128; ++x)
+      for (std::uint32_t i = 0; i < 4; ++i) {
+        const float raw = unit(mix(x, y, 91 + i, 0x1234u));
+        differ += word(round_half(raw)) != word(round_half_toward_zero(raw));
+        EXPECT_EQ(word(field_texel_h16(x, y, 91, 0x1234u)[i]), word(round_half(raw)));
+      }
+  EXPECT_GT(differ, 10000u);
+}
+
+// The grain draws on the seed alone: another seed, another picture.
+TEST(Package, GrainVariesWithTheSeed) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 32; ++y)
+    for (std::uint32_t x = 0; x < 32; ++x) {
+      const auto a = grain_texel(x, y, 1, {0.25f, 0.125f, 0.5f, 0.0625f}), b = grain_texel(x, y, 2, {0.25f, 0.125f, 0.5f, 0.0625f});
+      for (int i = 0; i < 4; ++i) differ += word(a[std::size_t(i)]) != word(b[std::size_t(i)]);
+    }
+  EXPECT_GT(differ, 1000u);
 }
 
 // ---- The pin's evidence: the probe's triples and the classification on CPU-made words --------------------------------

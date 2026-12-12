@@ -1,0 +1,13 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+Succession(FadeOut(a, 0.5 s), Wait(0.5)):
+  frame 0: a on opacity 1.0
+  frame 1: a on opacity 0.95871434
+  frame 2: a on opacity 0.734193422
+  frame 3: a on opacity 0.265806578
+  frame 4: a on opacity 0.04128566
+  frame 5: a on opacity 0.0
+  frame 6: a on opacity 0.0
+  frame 7: a on opacity 0.0
+  frame 8: a on opacity 0.0
+  frame 9: a on opacity 0.0
+  frame 10: a off opacity 1.0
