@@ -1642,12 +1642,13 @@ def _in_play(fixed: bool = False):
 
 def _unordered_after_a_write(fixed: bool = False):
     """The read's (c) shape: `g`'s first member replaced, then its second replaced beside a
-    use of `g` (of another length: two plays); `fixed`: the use after that replacement."""
+    use of `g` (of another length: two plays), with a `Hold` beside them so that no window
+    orders the two (`.animate` is a window kind); `fixed`: the use after that replacement."""
     a, b, t, u, dot = Square(), Circle(), Triangle(), Star(), Dot()
     g = VGroup(a, b)
     rb = ReplacementTransform(b, u, run_time=2)
     use = dot.animate.next_to(g)
-    later = Sequential(rb, use) if fixed else Parallel(rb, use)
+    later = Sequential(rb, use) if fixed else Parallel(rb, use, Hold())
     return scene(g, dot, timeline=Sequential(ReplacementTransform(a, t), later)), dict(a=a, b=b, t=t, u=u, g=g), \
         (rb, use)
 
@@ -1825,7 +1826,7 @@ def test_the_reads_cases_state_only_what_the_detection_records():
     p, r, t, dot = Square(), Circle(), Triangle(), Dot()
     g = VGroup(p, r)
     rt = ReplacementTransform(p, t)
-    s = scene(g, dot, timeline=Parallel(rt, Sequential(Wait(3), dot.animate.next_to(g))))
+    s = scene(g, dot, timeline=Parallel(rt, Sequential(Wait(3), dot.animate.next_to(g)), Hold()))
     e = refused(s)
     assert e.kind == "unordered" and "the model cannot establish the order of that replacement against this " \
         ".animate from the timeline's structure" in str(e)
@@ -2560,6 +2561,14 @@ class Script:
             call = f"{a['m']}.animate{f'({timing[2:]})' if timing else ''}{chain}"
         elif kind in ("Write", "Unwrite"):
             call = f"{kind}({a['m']}{''.join(f', {k}={a[k]}' for k in ('reverse', 'remover') if k in a)}{timing})"
+        elif kind in SUBJECT_KINDS:  # `generate.SUBJECT_KINDS`: one subject, then Manim's other arguments
+            args = a.get("args", [])
+            if kind == "ApplyMatrix":
+                call = f"ApplyMatrix({args[0]!r}, {a['m']}{timing})"
+            elif kind == "MoveAlongPath":
+                call = f"MoveAlongPath({a['m']}, Line({args[0]!r}, {args[1]!r}){timing})"
+            else:
+                call = f"{kind}({a['m']}{''.join(f', {x!r}' for x in args)}{timing})"
         else:
             options = "".join(f", {k}=True" for k in ("transform_mismatches", "fade_transform_mismatches") if a.get(k))
             if "key_map" in a:  # by handle, which names its part's key
@@ -2569,6 +2578,10 @@ class Script:
         at_line[len(lines)] = label
         return f"i_{label}"
 
+
+# the rows record's kinds of one subject (`scenelist_gen/generate.py`'s `SUBJECT_KINDS`)
+SUBJECT_KINDS = ("Create", "Uncreate", "DrawBorderThenFill", "ShowPassingFlash", "GrowFromCenter", "GrowArrow",
+                 "GrowFromEdge", "GrowFromPoint", "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix")
 
 # what a script imports beyond `palladion`'s names: the guard table's kinds, a rate function
 _PORTED_KINDS = {"ChangeSpeed", "ShowSubmobjectsOneByOne", "Write", "Unwrite", "ClockwiseTransform",
@@ -2969,8 +2982,10 @@ def test_the_ported_kinds_leave_manims_lists_in_the_replay_and_the_compile(tmp_p
 
 
 def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path, remove_class):
-    """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`) and
-    `Add` where their list effects show: on an object not yet on the scene, a group's
+    """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`), `Add`
+    and the one-subject rows (`Create`, plain `Write`, `ShowPassingFlash`, the `Grow...`
+    kinds, `Uncreate`, `DrawBorderThenFill`, `Rotate`, `Wiggle`, `MoveAlongPath`,
+    `ApplyMatrix`: `rows.subject_cases`) where their list effects show: on an object not yet on the scene, a group's
     member listed or not, an object already on, several at once, beside another animation
     in one play, inside an `AnimationGroup`, a `LaggedStart` and a `Succession`, each
     followed by a replacement that reads where the play left its subject; and `Scene.add`
@@ -2999,7 +3014,7 @@ def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_pat
         kinds |= _kinds(case)
         adds += sum(st == "lists" for st, _ in case["steps"])
     assert kinds >= {"animate", "Add", "AnimationGroup", "LaggedStart", "Succession", "FadeOut",
-                     "ReplacementTransform"}, kinds
+                     "ReplacementTransform", "Write", *SUBJECT_KINDS}, kinds
     assert sum(st == "remove" for c in ROWS["cases"] for st, _ in c["steps"]) >= 11
     assert len(ROWS["cases"]) >= 45 and adds >= 18 and compiled == plays + adds >= 137 + 18, (plays, adds, compiled)
 
@@ -3626,7 +3641,7 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
     checked = pairs = conflicts = trees = 0  # conflicts: scenes the build refuses
     kinds: dict[str, int] = {}  # timed trees holding each animation group kind
     reading: set = set()  # scenes with a timed Succession whose later member names what an earlier one wrote
-    for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
+    for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"] + ROWS["cases"]:
         if not _writable(case):
             continue
         for step in (0, 0.1, 0.07):
