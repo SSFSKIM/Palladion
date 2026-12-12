@@ -40,6 +40,7 @@ def test_the_real_lock_parses_and_agrees():
         deps = [d for d in (bootstrap.resolve(x, plat) for x in lock["deps"]) if d]
         assert {"ffmpeg", "opencolorio", "slang", "vulkan-sdk", "venv"} <= {d["name"] for d in deps}
         bootstrap.recipe_hashes(deps, plat)
+        bootstrap.check_extras(deps, lock["system"], plat)
 
 
 def deps_of(text):

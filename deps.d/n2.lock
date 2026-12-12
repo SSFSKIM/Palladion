@@ -1,0 +1,110 @@
+# N2's lock fragment (C1 FD1; owner N2, the plan docs/doperpowers/plans/2026-12-11-p1-c12-n2-gpu-layer.md,
+# request 3). Format: deps.lock's header, with the keys tools/bootstrap gained for it:
+#   kind = "meson"   meson setup, ninja, meson install, with meson and ninja from the lock's own build tools; no
+#                    subproject is downloaded
+#   patches          [{ path, sha256 }], applied in order with `patch -p1 --fuzz=0`; the hash is the file's as
+#                    committed, so a changed patch is a new recipe, and one whose bytes differ from it is refused
+#   native           a meson native file's [binaries]: the programs a build takes from the machine, each refused by
+#                    name where the machine lacks it
+#   extra = "<name>" built only by `tools/bootstrap --extra <name>`, after that extra's apt packages; such a package
+#                    gives the install view only its `env` (in env.sh), whose paths may name a package not built here.
+#                    `tools/bootstrap --require-extra <name>` checks the apt packages and the built packages
+#
+# The CPU Vulkan driver of the machines without a GPU (the `linux` role): lavapipe from Mesa 25.3.6 with one patch,
+# and the tools that build it. The job gpu-derivation-cpu (ci/jobs.d/n2.toml) runs the GPU layer's battery on it.
+# A bootstrap that does not ask for cpu-vulkan builds none of it and needs none of its apt packages. The driver's
+# version reaches no frame the engine ships.
+
+[system.linux-x86_64]
+# Mesa's llvmpipe compiles kernels with the machine's LLVM 20 (llvm-config-20 at build, libLLVM-20 at run time).
+apt_extras = { cpu-vulkan = ["llvm-20-dev"] }
+
+# ---------------------------------------------------------------- the build-only tools of the driver
+
+[[dep]]
+name = "m4"
+version = "1.4.21"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "configure"
+url = "https://ftp.gnu.org/gnu/m4/m4-1.4.21.tar.xz"
+sha256 = "f25c6ab51548a73a75558742fb031e0625d6485fe5f9155949d6486a2408ab66"
+args = ["--prefix={prefix}", "--disable-nls"]
+prefix_path = false
+
+[[dep]]
+# bison and flex keep the path of the m4 they were built beside.
+name = "bison"
+version = "3.8.2"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "configure"
+url = "https://ftp.gnu.org/gnu/bison/bison-3.8.2.tar.xz"
+sha256 = "9bba0214ccf7f1079c5d59210045227bcf619519840ebfa80cd3849cff5a5bf2"
+args = ["--prefix={prefix}", "--disable-nls"]
+after = ["m4"]
+prefix_path = false
+
+[[dep]]
+name = "flex"
+version = "2.7.20"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "configure"
+url = "https://github.com/westes/flex/releases/download/v2.7.20/flex-2.7.20.tar.gz"
+sha256 = "a01c4a5e5b39c924b0d1de728e846b8fe6c1984c96bd42153caec959490f85c2"
+args = ["--prefix={prefix}", "--disable-nls"]
+after = ["m4"]
+prefix_path = false
+
+[[dep]]
+# meson, and the Python modules Mesa's generators import.
+name = "mesa-build-py"
+version = "1"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "venv"
+python = "python"
+packages = ["meson==1.12.1", "mako==1.4.3", "pyyaml==6.0.4", "markupsafe==3.0.4"]
+prefix_path = false
+
+[[dep]]
+# Mesa needs libdrm's headers on Linux whenever a Vulkan driver is built; static, so the driver links no libdrm.so.
+name = "libdrm"
+version = "2.4.134"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "meson"
+url = "https://dri.freedesktop.org/libdrm/libdrm-2.4.134.tar.xz"
+sha256 = "ac5e74d157830eb8bee44c6a6bf3ad49774ef0dd2a72bdad74a8f20308b52a95"
+strip = 1
+after = ["mesa-build-py"]
+args = ["-Ddefault_library=static", "-Dintel=disabled", "-Dradeon=disabled", "-Damdgpu=disabled",
+        "-Dnouveau=disabled", "-Dvmwgfx=disabled", "-Domap=disabled", "-Dexynos=disabled", "-Dfreedreno=disabled",
+        "-Dtegra=disabled", "-Dvc4=disabled", "-Detnaviv=disabled", "-Dcairo-tests=disabled", "-Dman-pages=disabled",
+        "-Dvalgrind=disabled", "-Dtests=false", "-Dinstall-test-programs=false"]
+
+# ---------------------------------------------------------------- the driver
+
+[[dep]]
+# Lavapipe alone (swrast Vulkan on llvmpipe), against the machine's LLVM 20, with no window system, GL or video.
+# The patch: the uniform path of visit_load_global (src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c) loaded through a
+# null pointer behind a false condition in a fragment kernel (its header says more; Mesa's licence is beside it).
+# glslangValidator, which the swrast driver's BVH shaders need, is the Vulkan SDK's.
+name = "mesa"
+version = "25.3.6"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "meson"
+url = "https://archive.mesa3d.org/mesa-25.3.6.tar.xz"
+sha256 = "59217efeac3b64e7ced958324b9db7494f1e0741aeb22d780276514cc1b8f206"
+strip = 1
+patches = [{ path = "deps.d/n2/mesa/llvmpipe-uniform-global-load-mask.patch", sha256 = "39486bc54bd4642455691ff9b5ce607f358969087d51d50544694b077061f2c9" }]
+after = ["vulkan-sdk", "m4", "bison", "flex", "mesa-build-py", "libdrm"]
+native = { llvm-config = "llvm-config-20", python3 = "{dep:mesa-build-py}/bin/python3" }
+args = ["-Dvulkan-drivers=swrast", "-Dgallium-drivers=llvmpipe", "-Dllvm=enabled", "-Dshared-llvm=enabled",
+        "-Dplatforms=", "-Dglx=disabled", "-Degl=disabled", "-Dgbm=disabled", "-Dopengl=false", "-Dgles1=disabled",
+        "-Dgles2=disabled", "-Dgallium-va=disabled", "-Dgallium-rusticl=false", "-Dvideo-codecs=", "-Dexpat=disabled",
+        "-Dzstd=disabled", "-Dlibunwind=disabled", "-Dlmsensors=disabled", "-Dvalgrind=disabled",
+        "-Dxmlconfig=disabled", "-Dspirv-tools=disabled", "-Dbuild-tests=false"]
+env = { PALLADION_LAVAPIPE_ICD = "{prefix}/share/vulkan/icd.d/lvp_icd.x86_64.json" }
