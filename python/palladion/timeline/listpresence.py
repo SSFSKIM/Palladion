@@ -22,11 +22,15 @@ presence's tree logic, `presence.py`, as before the model ran):
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
   as), or one on it played as another model class. One named exception to the table
-  (C3's ruling, 2026-12-12): a class Manim has no counterpart of (`_native`: a native
-  `SpringTo`, an example's or a test's own `Animation`) has no Manim run to record, and
-  what it does to the lists is what it declares, so it plays as Manim's base `Animation`
-  with the flags its declarations give (`animation.manim_flags`), where they pass the
-  base `Animation`'s checks below, its declarations its own; a declaration (`introduces`, `removes`,
+  (C3's ruling, 2026-12-12): a class Manim has no counterpart of has no Manim run to
+  record, and what it does to the lists is what it declares, so it plays as Manim's base
+  `Animation` with the flags its declarations give (`animation.manim_flags`), where they
+  pass the base `Animation`'s checks below, its declarations its own. The set is closed
+  (`_native_class`): an author's class whose only SDK base is `timeline.Animation` (a
+  test's or an example's own), or one the SDK lists by name with its reason
+  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`); any other SDK class the table lacks is a
+  stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
+  frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
   Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
@@ -661,28 +665,51 @@ def _unported(item) -> str | None:
     return None
 
 
-_MANIM_CLASSES: frozenset | None = None
+def NATIVE_SDK() -> tuple:
+    """The SDK's own classes the model plays as native (`_native`), each with its reason:
+    a class Manim has no counterpart of, whose list effects are its declarations."""
+    from palladion.animation.spring import SpringTo
+    from palladion.generation.generation import GeneratedVideo
+
+    return (
+        # a spring a native scene writes (Manim's scripts simulate theirs with updaters): it
+        # moves its subject and declares nothing, so it plays as the base `Animation` of it
+        SpringTo,
+        # a generated video's cut: no subject and nothing drawn on the scene's lists, and
+        # neither it nor `_Generated` declares anything: the ruled play of an item with no
+        # subject (Manim's base `Animation` of an empty `Mobject`)
+        GeneratedVideo,
+    )
 
 
 def _native(item) -> bool:
-    """Whether `item` (as played) is of a class Manim has no counterpart of: an SDK
-    `Animation`, not a group, with no class in its MRO that a Manim animation's name reaches
-    in the coverage table (`compat.table`: the Manim name, or the counterpart it names)."""
-    global _MANIM_CLASSES
-    import palladion
-
-    from palladion.compat.table import ROWS
-
+    """Whether `item` (as played) is of a class Manim has no counterpart of (`_native_class`)."""
     from .animation import Animation
     from .composition import AnimationGroup
 
-    if not isinstance(item, Animation) or isinstance(item, AnimationGroup):
+    return isinstance(item, Animation) and not isinstance(item, AnimationGroup) and _native_class(type(item))
+
+
+def _native_class(cls) -> bool:
+    """A closed set (C3's ruling): an author's class, which no SDK module defines and none of
+    whose bases but `timeline.Animation` (and what it inherits) an SDK module defines, a
+    test module's class standing as an author's; or a class on `NATIVE_SDK`. Every other
+    SDK class, a counterpart of Manim's or not (`FrameAnimation`, `Hold`), is a table row
+    or a stop."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    if not issubclass(cls, Animation) or issubclass(cls, AnimationGroup) or cls is Animation:
         return False
-    if _MANIM_CLASSES is None:
-        named = {n for r in ROWS if r.section == "animations" for n in (r.name, r.counterpart)}
-        _MANIM_CLASSES = frozenset(c for c in (getattr(palladion, n, None) for n in named)
-                                   if isinstance(c, type) and issubclass(c, Animation) and c is not Animation)
-    return not any(c in _MANIM_CLASSES for c in type(item).__mro__)
+    if cls in NATIVE_SDK():
+        return True
+
+    def sdk(c) -> bool:
+        mod = f"{c.__module__}."
+        return mod.startswith("palladion.") and ".tests." not in mod
+
+    base = set(Animation.__mro__)
+    return not any(sdk(c) for c in cls.__mro__ if c not in base)
 
 
 def _holds_succession(group) -> bool:

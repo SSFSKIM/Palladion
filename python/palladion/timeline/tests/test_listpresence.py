@@ -783,3 +783,41 @@ def test_a_native_class_plays_as_manims_base_animation_by_its_declarations() -> 
     assert LP._unported(_Spill(P.Square(), P.Circle())) == "_Spill introduces what is not its subject"
     homotopy = P.Homotopy(lambda x, y, z, t: (x, y, z), P.Square())
     assert LP._unported(homotopy) == "Homotopy is not a class the model plays (no recorded case plays it)"
+
+
+def test_a_camera_move_and_a_hold_are_no_native_classes() -> None:
+    """The rows read's scene: Manim moves one frame that persists, added to its lists by
+    the first move alone, where a base `Animation` of a fresh empty `Mobject` would add
+    one at every move and, with a foreground, split a listed group holding a foreground
+    member. `FrameAnimation` is the SDK's and on no native list, so it stays a stop; so
+    does `Hold`, with the text it had."""
+    s = TL.Scene(fps=30)
+    frame = s.camera.frame.animate.shift([1.0, 0.0, 0.0])
+    assert type(frame).__name__ == "FrameAnimation" and not LP._native(frame)
+    assert LP._unported(frame) == "FrameAnimation is not a class the model plays (no recorded case plays it)"
+    assert LP._unported(TL.Hold()) == "Hold is not a class the model plays (no recorded case plays it)"
+
+
+def test_the_sdks_native_classes_are_exactly_its_list() -> None:
+    """The native rule leans on where a class is defined: of every `Animation` subclass the
+    SDK's modules (not its tests) define, `_native` holds for exactly `NATIVE_SDK`, so an
+    SDK class the coverage table files elsewhere is never decided on its declarations."""
+    import importlib
+    import pkgutil
+
+    import palladion
+    from palladion.timeline.animation import Animation
+
+    found, failed = set(), []
+    for mod in pkgutil.walk_packages(palladion.__path__, "palladion."):
+        if ".tests" in mod.name or mod.name.endswith(".__main__"):
+            continue
+        try:
+            m = importlib.import_module(mod.name)
+        except Exception as e:  # noqa: BLE001 - named below
+            failed.append(f"{mod.name}: {type(e).__name__}")
+            continue
+        found |= {c for c in vars(m).values() if isinstance(c, type) and issubclass(c, Animation)
+                  and c.__module__ == m.__name__}
+    assert not failed, failed
+    assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK())
