@@ -326,7 +326,6 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
       const std::uint32_t mid = b.g.texture(gpu::Format::RGBA16Float, w, h);
       const std::uint32_t out = b.g.bytes(std::uint64_t(n) * 16);
       b.t0 = b.g.pass(gpu::PassKind::Timestamp, {});
-      std::vector<bool> is_effect;
       for (std::uint32_t i = 0; i < kReps; ++i) {
         if (separate) {
           b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {mid, Access::Write, gpu::kStageCompute}},
@@ -336,7 +335,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {out, Access::Write, gpu::kStageCompute}});
         }
       }
-      if (!separate) b.g.pass(gpu::PassKind::Compute, {{mid, Access::Write, gpu::kStageCompute}});  // rule 3: every slot used
+      if (!separate) b.g.pass(gpu::PassKind::Compute, {{mid, Access::Write, gpu::kStageCompute}});  // every slot has a use
       b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
       const gpu::PassGraph g = b.g.done();
       return time_graph(*d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
@@ -346,11 +345,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           return;
         }
         const gpu::PassDecl& pd = g.passes[p];
-        if (!separate && pd.useCount == 1) {  // the unused texture's write, untimed (after... before t1: one source-sized pass)
-          SourcePush s{{0, 0}, {1, 1}, 1, 0, 0};
-          (void)s;
-          return;
-        }
+        if (!separate && pd.useCount == 1) return;  // the unused texture's pass (rule 3): opened, nothing dispatched
         if (separate && (pd.flags & gpu::kPassNoAddress)) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
           e->dispatch(effect, &q, sizeof q, groups(w, 8), groups(h, 8));

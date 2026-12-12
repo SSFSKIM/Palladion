@@ -31,6 +31,17 @@ o="$(run PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/has")" || fail "linux wit
 [[ "$o" == *"executors=lavapipe filter=GraphCheck.* icd=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"* ]] || fail "linux: $o"
 if o="$(run PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/lacks")"; then fail "linux without the extra passed: $o"; fi
 [[ "$o" == *"cpu-vulkan"* && "$o" != *runner* ]] || fail "linux without the extra: $o"
-o="$(run PALLADION_GATE_HOST=mac PALLADION_GRAPH_COST=1 PLD_BOOTSTRAP="$tmp/lacks")" || fail "cost: $o"
-[[ "$o" == *"filter=GraphCost.*"* ]] || fail "cost: $o"
-echo "run_graph_check.sh: 7 cases pass"
+cat > "$tmp/cost" <<'R'
+#!/usr/bin/env bash
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION args=$* mtl=${MTL_DEBUG_LAYER-unset}"
+R
+chmod +x "$tmp/cost"
+touch "$tmp/bin" && chmod +x "$tmp/bin"
+cost() { env -u MTL_DEBUG_LAYER TMPDIR="$tmp" PLD_COST_RUNNER="$tmp/cost" PALLADION_GRAPH_COST=1 "$@" "$script" "$tmp/bin" "$tmp/out" 2>&1; }
+o="$(cost PALLADION_GATE_HOST=mac)" || fail "cost: $o"
+[[ "$o" == *"novalidation=1 args=--gtest_filter=GraphCost* mtl=unset"* && "$o" != *runner* ]] || fail "cost: $o"
+if o="$(cost PALLADION_GATE_HOST=linux)"; then fail "a cost run on linux passed: $o"; fi
+sleep 30 & echo $! > "$tmp/palladion-gpu-battery-$(id -u).pid"
+if o="$(cost PALLADION_GATE_HOST=l4)"; then fail "a cost run behind a live battery started: $o"; fi
+kill %1 2>/dev/null || true
+echo "run_graph_check.sh: 9 cases pass"

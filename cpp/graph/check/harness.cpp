@@ -118,6 +118,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.plan = &plan;
   ctx.registry = snapshot;
   ctx.pipelines = ex.pipelines;
+  ctx.device = &dev;  // each unit reserves the device's own need for its graph
   ctx.preset = &*pr;
   ctx.resolver = &resolver;
   ctx.chooser = &chooser;
@@ -167,7 +168,7 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
 
-    // The instance's reservation (sized by the instance, by Device::need on a GPU, as ruled).
+    // The instance's reservation: Device::need of its graph (InstanceContext::device).
     gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
     if (!adm.frame) return fail("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
     std::shared_ptr<gpu::Frame> frame = adm.frame;
