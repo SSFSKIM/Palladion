@@ -2164,6 +2164,27 @@ def _anchor_targets(root) -> set:
     return out
 
 
+def _pinned(item) -> bool:
+    """Whether `item`'s tree holds a wait of the solve's first rank or a pin: an item
+    carrying `.at` (the compile writes a wait before it, `Compiler.hold`), a group the
+    compile writes with no children (an empty `Sequential`, `Parallel` or `Succession`,
+    each a wait; an empty `AnimationGroup` is a leaf), or, as a margin, an item carrying `.until`, which fixes an end and leaves
+    which group holds to the solve's ties. The solve measures a wait from the content
+    before it, taken down named children, and buys a hold on that path to shorten it
+    (timing.h), so a group earlier in a Sequential holding such an item can end after its
+    last child: no Parallel there is timed (`from_timeline`)."""
+    from .animation import Parallel, Sequential, played
+    from .composition import Succession
+
+    for x in _subtree(item):
+        if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None:
+            return True
+        x = played(x)
+        if isinstance(x, (Sequential, Parallel)) and not x.items or isinstance(x, Succession) and not x.animations:
+            return True
+    return False
+
+
 def _subtree(item) -> list:
     from .animation import played
 
@@ -2181,8 +2202,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
     timed (`Par.timed`): its tree is allowed (`_allowed`), so is every node on the path
-    from the root down to it, and no anchor anywhere points into it. `classify` is
-    `animation_of`'s."""
+    from the root down to it, no anchor anywhere points into it, and no item after it in
+    an enclosing `Sequential` holds a pin (`_pinned`). `classify` is `animation_of`'s."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2190,7 +2211,13 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         _targets = _anchor_targets(root)
     path = _path and _plain(item)
     if isinstance(item, Sequential):
-        kids = [from_timeline(c, frame, path, _targets, classify) for c in item.items]
+        # a child with a pin after it in this Sequential is off the path (`_pinned`)
+        later, clear = False, []
+        for c in reversed(item.items):
+            clear.append(not later)
+            later = later or _pinned(c)
+        kids = [from_timeline(c, frame, path and ok, _targets, classify)
+                for c, ok in zip(item.items, reversed(clear), strict=True)]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
     if isinstance(item, Parallel):
