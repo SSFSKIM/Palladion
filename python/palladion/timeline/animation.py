@@ -547,6 +547,8 @@ def _stand_in(item, held):
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
+        if hasattr(stand, "_run_time_given"):  # a group's run time is now the wrapper's (`_manim_timings`)
+            stand._run_time_given = True
     stand._at, stand._until = item._at, item._until
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site

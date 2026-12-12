@@ -1550,3 +1550,13 @@ def test_a_succession_whose_time_reaches_its_end_a_frame_before_its_play_lasts_i
     np.testing.assert_allclose(x[:2], 0.0, atol=1e-5)
     assert x[2] > 1e-3
 
+
+
+def test_a_change_speed_around_a_succession_lasts_its_own_run_time(pld_ir) -> None:
+    """play_length.out, R2: ChangeSpeed(Succession(FadeIn(a, 0.5), Wait(0.5)), speedinfo={0: 2})
+    has run time 0.5 s, 15 frames; the next play starts at 15."""
+    a = _dot(R)
+    cs = P.ChangeSpeed(P.Succession(P.FadeIn(a, run_time=0.5), TL.Wait(0.5)), speedinfo={0: 2})
+    x = _next_starts(pld_ir, (cs,), [14, 15, 16], mobjects=(a,))
+    np.testing.assert_allclose(x[:2], 0.0, atol=1e-5)
+    assert x[2] > 1e-3
