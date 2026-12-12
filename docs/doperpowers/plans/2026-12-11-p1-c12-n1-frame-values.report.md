@@ -586,11 +586,17 @@ The packages, the measurement worktree and its builds on both machines are remov
 - Entry 15's tests in the sanitize binaries, 10:32:21Z, load 31.9, 32 vCPUs: 4 of 4.
 - Sanitize `ctest -R "pld_eval|pld_scene"`, 10:32:21–10:56:40Z, load 31.9 to 12.6, 32 vCPUs: 18 of 18 in 1,457.1 s.
 - `--all-modes` under the self-check over the 18 `pk28` packages, 15:06:20–16:18Z, load 0.06 to 119, 64 vCPUs. Every package ran 10 of 10 runs, rc 0. Every summary shows differing 0, refused_one_side 0, split 0, merged 0 and past_switch 0, with no frame beyond the oracle; the 7,143 packages take 962 to 1,291 s.
-- `W-math` both ways (all-modes over every frame with the self-check off; frames 0–239 with it on), 64 vCPUs: running from 16:18Z.
-- Thread deals: {1, 4, 8, 32, 64} threads × blocks, interleaved, claimed × {1, 8} steps, random order, on 15 packages, self-check off, 64 vCPUs: running after `W-math`. This is the deal table the request cites; the earlier ones in this section are 32-vCPU history.
-- Sheets (the examples and `static_paths` at 1 and 8 steps), 64 vCPUs: running after the deals.
-- ThreadSanitizer from the local configure (built at `-- -l 64`, unpinned) over `SceneGenerators.*`, `SceneCorpus.*StepClip*`, `SceneCorpus.*Switch*` and `SceneOpening.*`, which include the cache's cold-key, throwing-opener and forced-interleaving tests, 64 vCPUs: running last.
+- `W-math` both ways, 64 vCPUs. All modes over every frame with the self-check off ran from 16:18:27Z (load 6.0), 250 s. Frames 0–239 with the self-check on followed, to about 16:24:54Z (load 49.6), 137 s. Both runs: 10 of 10, rc 0, bad 0, past_switch 0.
+- Thread deals, 64 vCPUs, about 16:24:54–16:37:20Z, load 5.8 to 68.3. The grid: {1, 4, 8, 32, 64} threads × blocks, interleaved and claimed × {1, 8} steps, random order, on the 14 packages and `W-math`, with the self-check off (the oracle compares every frame). Result: 450 of 450 runs rc 0, every one with differing 0, refused_one_side 0, split 0, merged 0 and past_switch 0. Of those, 90 ran at 64 threads. This is the deal table the request cites. The earlier ones in this section are 32-vCPU history.
+- Sheets, 64 vCPUs, 16:37:20Z, load 68.3: the five examples and `static_paths` at 1 and 8 steps, 12 of 12. Every sheet described its 12 frames, with `ok` true and D8's two counts right.
+- ThreadSanitizer, 64 vCPUs, inside `tools/env`, 16:37:56–16:42:07Z, load 47.7 to 12.7. The build: the local configure, built at `-- -l 64`, unpinned; its only warnings are trunk's two in `cpp/eval/src/bake.cpp`. The run took 231 s, with `halt_on_error=1`: 35 of 35 tests passed and there was no report. The tests are `SceneGenerators.*`, the step-clip and switch tests, and `SceneOpening.*`, which includes the cache's cold-key, throwing-opener and forced-interleaving tests. The chain's first attempt at this step, at 16:37:20Z, ran nothing: the resumed chain had been started over ssh, outside `tools/env`, so `cmake` was not on its path. The `pld-scene` steps above ran in that same shell, from binaries built inside `tools/env`.
 - Before the resize, a restart at 15:02:14Z was cut at 15:04Z inside all-modes. It finished no step, and nothing of it is counted.
+
+**After the twenty-fourth landing** (M3 goes in the twenty-fifth; the branch does not move after the request):
+- The merge of `main` with the twenty-fourth landing: head LANDING24_MERGE_HEAD.
+- Hunks resolved by hand in that merge: LANDING24_HAND_HUNKS.
+- Checks at that head: LANDING24_CHECKS. These cover release and sanitize `ctest -R "pld_eval|pld_scene"`, entry 15's digests against the landed main, and the corpus rebuilt.
+- Long steps rerun, and why: LANDING24_RERUNS. The rule: all-modes again if the merge changes a `cpp/scene/` file, resolves a hunk by hand, or moves any corpus package's keys against the pre-merge build; the deals and TSan again only if `cpp/scene/`'s own code changes.
 
 **Reviews** (`doperpowers:review-code`):
 - **Round 1** (high) read `a6a8d34b9..f0804522c` and returned 12 findings.
@@ -600,7 +606,7 @@ The packages, the measurement worktree and its builds on both machines are remov
   - Fixed: 9 findings, in `41a978a5d..4d216926d`. Finding 2/3's form went through two shapes (`fbeed9eb2`, `7d724716f`) before the ruled guard (`2219ce4a8`).
   - Item 5 was partly fixed, by counting the copied read tables (`a2ce2c0fd`). The sharing it also asked for was dispositioned as option (c): the copy is sized by the package's declared reads and is made once per worker.
 - **Round 3** (medium, the last) read `f36a6715a..4d216926d` and returned 6 findings.
-  - Fixed: 5, test-first, in `02738d635..81f946646`. The coordinator read those fix diffs, as ruled; there was no further review round.
+  - Fixed: 5, test-first, in `02738d635..81f946646`. N1's controller read those fix diffs, standing in for a further round as the dispatcher ruled. They had no independent review.
   - Logged: finding 6, in the residue below.
 
 **For `cpp/eval/`'s owner (C3).** Entry 15 is two commits.
