@@ -37,6 +37,7 @@
 //    shader-access heuristic, without its message limit (cpp/rhi's settings, carried); every error message is raised
 //    against what is in scope (Core::raise).
 #include "../src/backends.h"
+#include "../src/pools.h"
 #include "../src/watchdog.h"
 
 #include <vulkan/vulkan.h>
@@ -57,6 +58,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -514,10 +516,16 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
     // Images created since the last submission, with their aspect: moved to GENERAL at its head.
     std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
-    uint32_t slotCap = 0, nextSlot = 1;
-    std::vector<uint32_t> freeSlots;
+    uint32_t slotCap = 0;
+    IndexPool freeSlots{"vulkan descriptor slots"};  // under tableM; slot 0 is none (src/pools.h)
     uint32_t imageTypeBits = ~0u;
-    std::vector<CmdSet> freeSets;
+    struct SetKey {  // a set by its command pool, which it never changes
+        uint64_t operator()(const CmdSet& s) const {
+            if constexpr (std::is_pointer_v<VkCommandPool>) return uint64_t(reinterpret_cast<uintptr_t>(s.pool));
+            else return uint64_t(s.pool);
+        }
+    };
+    HandlePool<CmdSet, SetKey> freeSets{"vulkan command sets"};  // under setsM (src/pools.h)
     struct Flight {
         Serial serial = 0;
         std::shared_ptr<const SubmissionRec> rec;
@@ -988,6 +996,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &tableLayout;
     if (vkAllocateDescriptorSets(dev, &ai, &tableSet) != VK_SUCCESS) return fail("no table set");
+    freeSlots.limit(1, slotCap);
     const VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, kPushBytes};
     VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pli.setLayoutCount = 1;
@@ -1273,12 +1282,7 @@ void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, 
 
 // Under tableM.
 uint32_t VkBackend::takeSlot() {
-    if (!freeSlots.empty()) {
-        const uint32_t s = freeSlots.back();
-        freeSlots.pop_back();
-        return s;
-    }
-    return nextSlot < slotCap ? nextSlot++ : 0;
+    return freeSlots.take(0);
 }
 
 // Under tableM (the table's set is externally synchronised: vkUpdateDescriptorSets).
@@ -1348,8 +1352,8 @@ void VkBackend::destroyTexture(VkTex& t) {
     if (t.view) vkDestroyImageView(dev, t.view, nullptr);
     {
         std::lock_guard<std::mutex> l(tableM);
-        if (t.sampledSlot) freeSlots.push_back(t.sampledSlot);
-        if (t.storageSlot) freeSlots.push_back(t.storageSlot);
+        if (t.sampledSlot) freeSlots.give(t.sampledSlot);
+        if (t.storageSlot) freeSlots.give(t.storageSlot);
     }
     {
         std::lock_guard<std::mutex> l(m);
@@ -1622,10 +1626,7 @@ CmdSet VkBackend::takeSet() {
     CmdSet s;
     {
         std::lock_guard<std::mutex> l(setsM);
-        if (!freeSets.empty()) {
-            s = freeSets.back();
-            freeSets.pop_back();
-        }
+        s = freeSets.take();
     }
     if (!s.pool) {
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -1650,7 +1651,7 @@ CmdSet VkBackend::takeSet() {
 void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
     std::lock_guard<std::mutex> l(setsM);
-    freeSets.push_back(s);
+    freeSets.give(s);
 }
 
 void VkBackend::recordBarrier(VkCommandBuffer cb, const Dep& d) {

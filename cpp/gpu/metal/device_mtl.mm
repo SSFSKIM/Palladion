@@ -50,6 +50,7 @@
 
 #include "../src/backends.h"
 #include "../src/brackets.h"
+#include "../src/pools.h"
 #include "../src/watchdog.h"
 
 #include <mach/mach_time.h>
@@ -442,13 +443,20 @@ private:
     std::unordered_map<uint64_t, MtlMem> mems;
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
-    std::vector<TableIndex> freeEntries;
-    TableIndex nextEntry = 0;
-    std::vector<id<MTL4CommandAllocator>> freeAllocators;
-    std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    // The free lists (src/pools.h: a second give is a named fatal), all under m.
+    struct ObjKey {
+        uint64_t operator()(id o) const { return uint64_t(uintptr_t((__bridge void*)o)); }
+    };
+    template <class T>
+    using Objects = HandlePool<T, ObjKey>;
+    IndexPool freeEntries{"metal resource table entries"};
+    Objects<id<MTL4CommandAllocator>> freeAllocators{"metal command allocators"};
+    Objects<id<MTL4CommandBuffer>> freeCommandBuffers{"metal command buffers"};
     uint64_t recycledUncommitted = 0;  // under m
-    std::vector<id<MTL4ArgumentTable>> freeTables[2];
-    std::vector<id<MTLBuffer>> freeChunks;
+    std::vector<uintptr_t> commitCheck;  // submit's (one submitter at a time): a commit's command buffers, sorted
+    Objects<id<MTL4ArgumentTable>> freeTables[2] = {Objects<id<MTL4ArgumentTable>>("metal argument tables"),
+                                                    Objects<id<MTL4ArgumentTable>>("metal render argument tables")};
+    Objects<id<MTLBuffer>> freeChunks{"metal push chunks"};
     uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
     uint64_t tsEventValue = 0;
     struct Flight {
@@ -456,6 +464,7 @@ private:
         std::shared_ptr<const SubmissionRec> rec;
         id<MTL4CommandAllocator> headAllocator;
         std::vector<Piece> head;
+        uint32_t borrowed = 0;  // the head's first pieces: staged copies' command buffers, which ~MtlUpload gives back
         bool fail = false;
     };
     std::deque<Flight> flights;
@@ -570,6 +579,7 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     event = [device newSharedEvent];
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
+    freeEntries.limit(0, kResourceTable);
     {
         std::lock_guard<std::mutex> rl(resM);
         addResident(resourceTable);
@@ -870,22 +880,15 @@ TableIndex MtlBackend::tableEntry(const Allocation& a) {
     std::lock_guard<std::mutex> l(m);
     auto t = textures.find(a.texture);
     if (t == textures.end()) return kNoTableIndex;
-    TableIndex i;
-    if (!freeEntries.empty()) {
-        i = freeEntries.back();
-        freeEntries.pop_back();
-    } else if (nextEntry < kResourceTable) {
-        i = nextEntry++;
-    } else {
-        return kNoTableIndex;
-    }
+    const TableIndex i = freeEntries.take(kNoTableIndex);
+    if (i == kNoTableIndex) return kNoTableIndex;
     static_cast<uint64_t*>(resourceTable.contents)[i] = t->second->texture.gpuResourceID._impl;
     return i;
 }
 
 void MtlBackend::releaseTableEntry(TableIndex i) {
     std::lock_guard<std::mutex> l(m);
-    if (i < nextEntry) freeEntries.push_back(i);
+    freeEntries.give(i);
 }
 
 uint64_t MtlBackend::textureHandle(uint64_t texture, bool) {
@@ -1083,28 +1086,20 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
 
 id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     std::lock_guard<std::mutex> l(m);
-    if (freeAllocators.empty()) return countDriver(DriverOp::Made), [device newCommandAllocator];
-    id<MTL4CommandAllocator> a = freeAllocators.back();
-    freeAllocators.pop_back();
+    id<MTL4CommandAllocator> a = freeAllocators.take();
+    if (!a) return countDriver(DriverOp::Made), [device newCommandAllocator];
     [a reset];
     return a;
 }
 id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
     std::lock_guard<std::mutex> l(m);
-    if (freeCommandBuffers.empty()) return countDriver(DriverOp::Made), [device newCommandBuffer];
-    id<MTL4CommandBuffer> c = freeCommandBuffers.back();
-    freeCommandBuffers.pop_back();
-    return c;
+    if (id<MTL4CommandBuffer> c = freeCommandBuffers.take()) return c;
+    return countDriver(DriverOp::Made), [device newCommandBuffer];
 }
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
         std::lock_guard<std::mutex> l(m);
-        auto& f = freeTables[render ? 1 : 0];
-        if (!f.empty()) {
-            id<MTL4ArgumentTable> t = f.back();
-            f.pop_back();
-            return t;
-        }
+        if (id<MTL4ArgumentTable> t = freeTables[render ? 1 : 0].take()) return t;
     }
     MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
     ad.maxBufferBindCount = kTableSlots;
@@ -1118,11 +1113,7 @@ id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
 id<MTLBuffer> MtlBackend::takeChunk() {
     {
         std::lock_guard<std::mutex> l(m);
-        if (!freeChunks.empty()) {
-            id<MTLBuffer> c = freeChunks.back();
-            freeChunks.pop_back();
-            return c;
-        }
+        if (id<MTLBuffer> c = freeChunks.take()) return c;
     }
     countDriver(DriverOp::Made);
     id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
@@ -1136,13 +1127,13 @@ id<MTLBuffer> MtlBackend::takeChunk() {
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
                           std::vector<id<MTLBuffer>>& chunks) {
     std::lock_guard<std::mutex> l(m);
-    if (a) freeAllocators.push_back(a);
+    if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
-        freeCommandBuffers.push_back(p.cmd);
+        freeCommandBuffers.give(p.cmd);
     }
-    if (t && !apiValidation) freeTables[0].push_back(t);  // a list's table serves either kind of encoder
-    for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
+    if (t && !apiValidation) freeTables[0].give(t);  // a list's table serves either kind of encoder
+    for (id<MTLBuffer> c : chunks) freeChunks.give(c);
 }
 
 void MtlBackend::giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries) {
@@ -1469,15 +1460,19 @@ void MtlList::end() {
 class MtlUpload final : public NativeUpload {
 public:
     MtlUpload(MtlBackend& b) : b(b) {}
+    // Its one owner: submit commits its command buffer in the head but keeps it out of what the completion gives back.
+    // One never committed is released, not reused, as a list's is.
     ~MtlUpload() override {
         Pool pool;
-        std::vector<Piece> pieces{{cmd, false}};
+        std::vector<Piece> pieces;
+        if (committed) pieces.push_back({cmd, false, false, true});
         std::vector<id<MTLBuffer>> none;
         b.giveBack(allocator, pieces, nil, none);
     }
     MtlBackend& b;
     id<MTL4CommandAllocator> allocator;
     id<MTL4CommandBuffer> cmd;
+    std::atomic<bool> committed{false};
 };
 
 std::shared_ptr<NativeUpload> MtlBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
@@ -1544,6 +1539,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     bool hasHead = false;
     for (const Command& c : rec->head) hasHead |= c.kind == Command::Upload || c.kind == Command::Barrier;
     for (const auto& n : rec->nativeUploads) f.head.push_back({static_cast<MtlUpload&>(*n).cmd, false});
+    f.borrowed = uint32_t(f.head.size());
     if (hasHead && rec->nativeUploads.empty()) {
         f.headAllocator = takeAllocator();
         id<MTL4CommandBuffer> hc = takeCommandBuffer();
@@ -1559,6 +1555,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     std::vector<bool> afterTimestamp(1, false);
     Tracked t;  // the bracket check's record: which commit each timestamp ends
     for (Piece& p : f.head) commits.back().push_back(p.cmd), p.committed = true;
+    for (const auto& n : rec->nativeUploads) static_cast<MtlUpload&>(*n).committed = true;
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
             if (!n) continue;
@@ -1576,6 +1573,17 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             }
         }
     if (commits.back().empty()) commits.pop_back(), afterTimestamp.pop_back();
+    // One command buffer at two places of one commit is a pool defect (the debug layer stops on it; without it the
+    // object would be begun and committed twice): a named fatal on every run. A sort of the commit's addresses, n log n
+    // in its command buffers (one per list piece and staged copy), into a list kept across submissions (one submitter
+    // at a time), so nothing is allocated once warmed.
+    for (const auto& c : commits) {
+        commitCheck.clear();
+        for (id<MTL4CommandBuffer> x : c) commitCheck.push_back(uintptr_t((__bridge void*)x));
+        std::sort(commitCheck.begin(), commitCheck.end());
+        if (auto at = std::adjacent_find(commitCheck.begin(), commitCheck.end()); at != commitCheck.end())
+            poolFatal("metal commit", "committed at two places of one commit", *at);
+    }
     bool lose, drop;
     {
         std::lock_guard<std::mutex> l(m);
@@ -1776,6 +1784,7 @@ void MtlBackend::complete() {
             doneSerial = serial;
         }
         std::vector<id<MTLBuffer>> none;
+        done.head.erase(done.head.begin(), done.head.begin() + done.borrowed);  // ~MtlUpload gives those back
         giveBack(done.headAllocator, done.head, nil, none);
         done.rec.reset();  // its lists: their allocators, command buffers, tables and chunks go back
         cv.notify_all();
