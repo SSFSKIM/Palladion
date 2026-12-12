@@ -4,6 +4,7 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/watchdog.h"
 #include "builder.h"
 
 #include <gtest/gtest.h>
@@ -2221,6 +2222,32 @@ TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
     EXPECT_EQ(seen, Outcome::Failed);
     EXPECT_EQ(done, Outcome::Failed) << "the recording's own completion";
     EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+}
+
+// The watchdog's line says how much CPU the process used over the stall (from the observation that last saw progress
+// to the one that found the stall), beside the wall seconds: near zero is a deadlock, near the wall time times the
+// working threads is work or starvation.
+TEST(Watchdog, TheStallLineCarriesTheProcessCpuTimeOverTheStall) {
+    using detail::StallClock;
+    StallClock c;
+    const auto t0 = StallClock::Clock::now();
+    const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    constexpr uint64_t s = 1'000'000'000;
+    EXPECT_FALSE(c.observe(1, true, at(0), std::chrono::seconds(1), 10 * s));
+    EXPECT_FALSE(c.observe(1, true, at(500), std::chrono::seconds(1), 12 * s));
+    EXPECT_FALSE(c.observe(2, true, at(1000), std::chrono::seconds(1), 13 * s));  // progress: the stall starts here
+    EXPECT_FALSE(c.observe(2, true, at(1500), std::chrono::seconds(1), 13 * s + s / 10));
+    EXPECT_TRUE(c.observe(2, true, at(2000), std::chrono::seconds(1), 13 * s + s / 4));
+    EXPECT_EQ(c.cpuOverStall(), s / 4);
+    char line[512];
+    ASSERT_GT(detail::stallLine(line, sizeof line, "vulkan", c, 41, 44), 0);
+    const std::string l = line;
+    EXPECT_NE(l.find("[gpu][vulkan] watchdog: submission 42 is outstanding with no progress observed for 1.0 s "
+                     "(completed through 41, last submitted 44; bound 20 s;"),
+              std::string::npos)
+        << l;
+    EXPECT_NE(l.find("the process used 0.2 s of CPU over the stall): aborting (crash-only)"), std::string::npos) << l;
+    EXPECT_GT(detail::processCpuNs(), 0u);
 }
 
 // ---- Admission, growth, release -------------------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 
 namespace palladion::gpu::detail {
@@ -12,6 +13,9 @@ namespace palladion::gpu::detail {
 // commit-feedback bound, which acts first.
 constexpr std::chrono::seconds kStallBound{20};
 
+// The CPU time this process has consumed, all its threads (ns).
+uint64_t processCpuNs();
+
 // The time observed with work outstanding and no progress. A gap between observations longer than kObservedGap (no
 // one was observing, or the process was paused) is discounted: it neither counts toward the stall nor resets it.
 class StallClock {
@@ -20,27 +24,35 @@ public:
     static constexpr Clock::duration kObservedGap = std::chrono::seconds(2);
     // One observation: `progress` changes whenever work moves; `outstanding`, whether any work is. True once the
     // observed stall has reached `bound`.
-    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound) {
+    // `cpuNs` is the process's CPU time now (processCpuNs), sampled with each observation so that a stall's line can say
+    // how much CPU the process used over it: near the wall time times the threads working, work or starvation; near
+    // zero, a deadlock.
+    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound,
+                 uint64_t cpuNs = processCpuNs()) {
         const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
         const bool wasOutstanding = outstanding_;
         seen_ = true;
         last_ = now;
         outstanding_ = outstanding;
+        cpuNow_ = cpuNs;
         // It accrues only while work is outstanding; it restarts at the transition from idle to outstanding, and when
         // the progress value moves.
         if (!outstanding || !wasOutstanding || progress != progress_) {
             progress_ = progress;
             stalled_ = {};
+            cpuAtProgress_ = cpuNs;
             return false;
         }
         if (gap <= kObservedGap) stalled_ += gap;
         return stalled_ >= bound;
     }
     Clock::duration stalled() const { return stalled_; }
+    // The process's CPU time from the observation that last saw progress to the latest one (ns).
+    uint64_t cpuOverStall() const { return cpuNow_ > cpuAtProgress_ ? cpuNow_ - cpuAtProgress_ : 0; }
 
 private:
     bool seen_ = false, outstanding_ = false;
-    uint64_t progress_ = 0;
+    uint64_t progress_ = 0, cpuAtProgress_ = 0, cpuNow_ = 0;
     Clock::time_point last_{};
     Clock::duration stalled_{};
 };
@@ -49,5 +61,8 @@ private:
 // Apple GPU an abort does not free a command buffer that loops: the process can stay in its exiting state, holding the
 // GPU, for many minutes (gpu.h); the battery's script refuses to start behind such a process.
 [[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
+// The stall abort's line (`api`: "vulkan" or "metal"), into `out` (snprintf's return).
+int stallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t done, uint64_t submitted);
 
 }  // namespace palladion::gpu::detail

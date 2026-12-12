@@ -1652,11 +1652,11 @@ void MtlBackend::watch() {
             std::lock_guard<std::mutex> fl(feedback->m);
             commits = feedback->commitsIn;
         }
-        if (stall.observe(done + commits, done < sub, StallClock::Clock::now()))
-            stallAbort("[gpu][metal] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
-                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
-                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
-                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+        if (stall.observe(done + commits, done < sub, StallClock::Clock::now())) {
+            char line[512];
+            stallLine(line, sizeof line, "metal", stall, done, sub);
+            stallAbort("%s", line);
+        }
     }
 }
 

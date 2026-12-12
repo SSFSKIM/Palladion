@@ -10,7 +10,25 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include <ctime>
+
 namespace palladion::gpu::detail {
+
+uint64_t processCpuNs() {
+    timespec ts{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) != 0) return 0;
+    return uint64_t(ts.tv_sec) * 1'000'000'000ull + uint64_t(ts.tv_nsec);
+}
+
+int stallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t done, uint64_t submitted) {
+    return std::snprintf(out, size,
+                         "[gpu][%s] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
+                         "(completed through %llu, last submitted %llu; bound %lld s; the process used %.1f s of CPU over "
+                         "the stall): aborting (crash-only)\n",
+                         api, (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
+                         (unsigned long long)done, (unsigned long long)submitted, (long long)kStallBound.count(),
+                         double(stall.cpuOverStall()) / 1e9);
+}
 
 void stallAbort(const char* format, ...) {
     char text[512];

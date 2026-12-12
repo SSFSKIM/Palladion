@@ -2036,11 +2036,11 @@ void VkBackend::watch() {
     std::unique_lock<std::mutex> l(m);
     while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
         const Serial done = doneSerial.load(), sub = lastSubmitted;
-        if (stall.observe(done, done < sub, StallClock::Clock::now()))
-            stallAbort("[gpu][vulkan] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
-                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
-                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
-                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+        if (stall.observe(done, done < sub, StallClock::Clock::now())) {
+            char line[512];
+            stallLine(line, sizeof line, "vulkan", stall, done, sub);
+            stallAbort("%s", line);
+        }
     }
 }
 
