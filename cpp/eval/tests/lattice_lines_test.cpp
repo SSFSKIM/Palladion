@@ -2182,9 +2182,47 @@ constexpr double kCeilingC = 1.2e-6;              // "C P4" / "1", unit
 /// for the outline's own resolution (1.2e-4 px measured near z |c| = 0).
 double plot_ceiling(double zc) { return 1.1 * 1.9e-5 * zc + 2.5e-4; }
 
+// Under the address sanitizer the two costliest M3 tests (this one and Criterion9APlotOnAGridLine)
+// run a fixed subset of their runs (Criterion9APlotOnAGridLine: each zoom, each centre, the mirror at
+// 1000x with its asserted bound about c0 and its reported one about c1000; not its P2 run, 62 s alone
+// under sanitize, whose camera this test's subset below walks); release runs every run and is the evidence. On palladion-cpu
+// held to 4 cores (the hosted runner's count, 2026-12-12) they took 39 s and 83 s under sanitize
+// against 5.7 s and 8.0 s in release, most of the lattice test's sanitize time once K5.d's suite
+// sample left unit (cpp/eval/tests/lattice_lines_test.cpp, above TheBoundHoldsOnTheUnitSample).
+// Sanitize looks for memory and undefined-behaviour faults, which a path shows on its first walk,
+// so the subset walks each distinct path once: here, of each plane and form, the first case of
+// each camera kind, the first threshold case (the level switched at exactly the threshold's double
+// and its neighbours), the case whose bound is reported rather than asserted (1e6x about c1000),
+// and both of E's readings. A build that is neither release nor sanitize runs everything.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
+#else
+constexpr bool kSanitized = false;
+#endif
+
+/// The cases Criteria1To4AlongEveryCameraRun walks under the sanitizer (above): the first of each path.
+std::vector<Case> sanitized_subset(const std::vector<Case>& all) {
+  std::set<std::string> seen;
+  std::vector<Case> out;
+  for (const Case& c : all) {
+    const bool threshold = c.cams.size() > 1;
+    std::string key = c.plane + "/" + std::to_string(int(c.form)) + "/" + std::to_string(int(c.cams[0].kind)) +
+                      (threshold ? "/threshold" : "") + (c.bind1 ? "" : "/reported") + (c.plane == "E" ? "/" + c.name : "");
+    if (seen.insert(key).second) out.push_back(c);
+  }
+  return out;
+}
+
 TEST(M3Registered, Criteria1To4AlongEveryCameraRun) {
   ASSERT_FALSE(ladder().empty()) << "no LADDER in " << PALLADION_PLANE_PY;
   std::vector<Case> cases = registered_cases();
+  if (kSanitized) cases = sanitized_subset(cases);
   std::stable_sort(cases.begin(), cases.end(), [](const Case& a, const Case& b) { return a.cost() > b.cost(); });
   const auto t0 = std::chrono::steady_clock::now();
   const std::vector<Result> rs = parallel<Result>(cases.size(), [&](std::size_t i) { return run_case(cases[i]); });
@@ -2768,6 +2806,10 @@ TEST(M3Registered, Criterion9APlotOnAGridLine) {
   for (double z : {1.0, 30.0, 1000.0})
     for (const auto& [cn, c] : centres) runs.push_back({fmt("P1 %gx about %s", z, cn), Camera{Kind::P1, z, c}});
   runs.push_back({"P2 about c7", Camera{Kind::P2, 1, kC7}});
+  if (kSanitized) {  // each zoom, each centre, the mirror at 1000x and its reported bound (above Criteria1To4)
+    const std::set<std::string> keep{"P1 1x about c0", "P1 30x about c7", "P1 1000x about c0", "P1 1000x about c1000"};
+    std::erase_if(runs, [&](const auto& r) { return !keep.count(r.first); });
+  }
   const auto outs = parallel<PlotOut>(runs.size(), [&](std::size_t i) { return plot_run(runs[i].first, runs[i].second); });
   for (const PlotOut& o : outs) {
     std::printf("M3 criterion 9, %-18s %5zu instants, z|c| up to %.3g: outlines, z|c| <= 4000: %.4f px (0.05; at instant %lld, "
