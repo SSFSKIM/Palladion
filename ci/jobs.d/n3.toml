@@ -31,10 +31,10 @@ timeout = 30
 # failing by name unless each family the binary lists completed with every test OK. Until N2 has one shared primitive
 # in both runners, a cost run is serialised by C12's writer's word per run: the battery takes no flock and checks its
 # pid file before writing it. Unvalidated is guaranteed by the script, not by the binary: it clears Vulkan's layer
-# switches and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because an implicit layer is one
-# the backend cannot see, so the binary's assertion of an unvalidated device cannot catch it. Indicative, not a timed
-# row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device
-# reports.
+# switches (VK_LOADER_LAYERS_ALLOW among them) and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer
+# off), because an implicit layer is one the backend cannot see, so the binary's assertion of an unvalidated device
+# cannot catch it. Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly shared;
+# each line states the validation the device reports.
 name = "graph-cost"
 hosts = ["mac", "l4"]
 needs = ["build"]

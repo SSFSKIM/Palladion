@@ -32,7 +32,7 @@ lockfile="$TMPDIR/palladion-graph-cost-$(id -u).lock"
 exec 8>>"$lockfile"
 if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else flock -n 8 && held=no || held=yes; fi
 exec 8>&-
-echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
 for t in A/0 A/1 B/0 B/1 C/0 C/1 D/0 D/1; do
@@ -177,10 +177,10 @@ lockfile="$tmp/palladion-graph-cost-$(id -u).lock"
 pidfile="$tmp/palladion-gpu-battery-$(id -u).pid"
 o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADION_GPU_EXECUTOR=lavapipe MTL_DEBUG_LAYER=1 \
      PALLADION_GPU_NO_VALIDATION=0 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation' \
-     VK_LOADER_LAYERS_DISABLE='*MESA*')" \
+     VK_LOADER_LAYERS_DISABLE='*MESA*' VK_LOADER_LAYERS_ALLOW='*validation')" \
   || fail "cost: $o"
 #    (vkdisable: every implicit layer off, whatever was inherited; the check-mode case 4 shows check mode leaves it unset.)
-[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ gtest= lockheld=yes pidfile=self"* ]] \
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset gtest= lockheld=yes pidfile=self"* ]] \
   || fail "cost: $o"
 [ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
 #    A held cost lock refuses the run by name, without waiting and before the binary starts.
@@ -189,11 +189,12 @@ holder() { if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 9; else flock -n 9;
 #    the lock first and leave the holder to exit.
 rm -f "$tmp/held"
 ( exec 9>>"$lockfile"; holder; : > "$tmp/held"; exec sleep 30 ) & h=$!
+trap 'kill "$h" 2>/dev/null || true; rm -rf "$tmp"' EXIT  # a failure below still reaps the holder
 for _ in $(seq 100); do [ -e "$tmp/held" ] && break; sleep 0.05; done
 [ -e "$tmp/held" ] || fail "the test's lock holder did not take the lock"
 o="$(cost 2>&1 || true)"
 [[ "$o" == *"another cost run holds the GPU cost lock"* && "$o" != *"cost executor"* ]] || fail "a held lock: $o"
-kill "$h"; wait "$h" 2>/dev/null || true; pass
+kill "$h"; wait "$h" 2>/dev/null || true; trap 'rm -rf "$tmp"' EXIT; pass
 #    The lock is the GPU process's, inherited: a child it leaves running still holds it after the script has gone.
 o="$(STUB_COST=linger cost)" || fail "linger: $o"
 if o="$(cost)"; then fail "a run behind a lingering child of the GPU process started: $o"; fi
