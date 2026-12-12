@@ -307,14 +307,19 @@ class Compiler(PresenceMixin):
     def _frames(self, need: bool = True):
         """The solve read in this compile (`solve.SolvedFrames`), read now from the table as
         it stands where step 3 asked none (the end check covers it as well). Without a
-        solver: `solve.SolverMissing` where `need`, else None."""
+        solver: `solve.SolverMissing` where `need`, else None. Under Manim's frame clock no
+        solve is read (the solve page's B1): None, as with no solver."""
+        if self._manim_clock():
+            if need:
+                raise RuntimeError("internal: the solve is asked under Manim's frame clock, which reads none")
+            return None
         got = self.__dict__.get("_solved")
         if got is None and not self.__dict__.get("_solver_missing"):
             if self.__dict__.get("_compiled"):
                 raise RuntimeError("internal: the solve is read after the compile rolled its table back (ask "
                                    "solved_frame while compiling)")
             got = self._read_solve(self.core.timing_wire)
-        if got is None and not self._manim_clock():
+        if got is None:
             # a lazy read that finds no solver: the windows route (`order_route`), and a
             # build is refused as at step 3 (a backstop: `_needs_solve` should have asked)
             self.__dict__["_asked_solve"] = True

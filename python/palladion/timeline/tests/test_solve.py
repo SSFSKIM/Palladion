@@ -853,6 +853,41 @@ def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monk
     assert needs_solver[-1].order_route == "refused"
 
 
+def test_no_solve_is_read_under_manims_frame_clock(monkeypatch, needs_solver) -> None:
+    """Under `Scene(frame_clock="manim")` no solve is read (the solve page's B1): scenes
+    that read one on the default clock (`Parallel`s of plays of several lengths) build
+    without asking the solver, with the route "none", and nothing asks it later (`_frames`)."""
+    def scenes(clock):
+        s1 = TL.Scene(fps=30, frame_clock=clock)
+        a, b = P.Square(), P.Circle()
+        s1.timeline = TL.Sequential(TL.Parallel(P.FadeIn(a, run_time=1), P.FadeIn(b, run_time=2)), P.FadeOut(a))
+        s2 = TL.Scene(fps=30, frame_clock=clock)
+        c, d, e = P.Square(), P.Circle(), P.Triangle()
+        s2.add(c)
+        s2.timeline = TL.Sequential(TL.Parallel(c.animate(run_time=0.5).shift(P.RIGHT), P.FadeIn(d, run_time=1),
+                                                P.FadeIn(e, run_time=2)), P.FadeOut(d))
+        return s1, s2
+
+    for s in scenes("exact"):  # each reads a solve on the default clock
+        s.to_wire()
+        assert needs_solver[-1].order_route == "solved"
+    asked: list = []
+    real = C.Compiler._ask_solver
+
+    def ask(self, wire):
+        asked.append(self)
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "_ask_solver", ask)
+    for s in scenes("manim"):
+        s.to_wire()
+        assert needs_solver[-1].order_route == "none" and needs_solver[-1].model_frames() is None
+        with pytest.raises(RuntimeError, match="under Manim's frame clock"):
+            needs_solver[-1]._frames()
+        assert needs_solver[-1]._frames(need=False) is None
+    assert asked == []
+
+
 def _other_schema(tmp_path) -> str:
     """A stand-in `pld-ir` of another schema: it refuses every wire as the tool refuses a
     package of another schema version (PACKAGE_INVALID)."""
