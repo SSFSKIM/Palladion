@@ -129,6 +129,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
+      const std::uint64_t switched_before = worker.counts().refused_past_switch;
       if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
         got = previous;
         ++r.shortcut;
@@ -140,6 +141,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       previous_frame = f;
       const auto want = oracle->snapshot(f, mode.steps, want_d);
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
+      if (!got && want && worker.counts().refused_past_switch > switched_before) {
+        // K5.d's switch guard (D11, until M3b): N1 refused by name a frame trunk writes; counted
+        // apart from refused_one_side, never compared.
+        ++r.refused_past_switch;
+        return;
+      }
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -198,6 +205,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.differing += l.r.differing;
     r.refused_one_side += l.r.refused_one_side;
     r.refused_both += l.r.refused_both;
+    r.refused_past_switch += l.r.refused_past_switch;
     r.shortcut += l.r.shortcut;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);
@@ -235,7 +243,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
-         ", merged " + std::to_string(r.merged) + " (refused by both " + std::to_string(r.refused_both) +
+         ", merged " + std::to_string(r.merged) + ", past_switch " + std::to_string(r.refused_past_switch) +
+         " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
          ", kept " + std::to_string(r.records_kept) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +

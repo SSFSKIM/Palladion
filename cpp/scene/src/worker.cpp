@@ -358,6 +358,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out;
+  bool refused_past_switch = false;
   std::vector<std::int64_t> times;
   std::vector<const Scene*> scenes;
   const Scene resident(const_cast<EvaluatedScene&>(o.resident));  // read only: nothing writes it
@@ -407,6 +408,18 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
                                                ": its curve was not resolved within the sampling limits at t = " +
                                                std::to_string(time) + " Flicks");
+    if (w.unresolved().empty() && !w.past_switch().empty()) {
+      // K5.d's switch guard (D11): trunk's writer takes these draws past the switch, a form N1
+      // carries in M3b; until then the frame is refused by name, never described in the plain form.
+      // M3b's carry removes this refusal.
+      std::string nodes;
+      for (std::uint32_t i : w.past_switch()) nodes += (nodes.empty() ? "" : ", ") + std::to_string(i);
+      own.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+              "frame " + std::to_string(frame) + ": the overlay draw of node " + nodes +
+                  " is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b");
+      refused_past_switch = true;
+      ++s.counts.refused_past_switch;
+    }
     if (d) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
       // check names it, with its message.
@@ -428,7 +441,16 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       if (!own.has_errors()) out = std::move(d);
     }
   }
-  if (ir::self_check()) {
+  if (ir::self_check() && refused_past_switch) {
+    // The guard's refusal: trunk writes the frame, and its writer counts draws past the switch.
+    ir::Diagnostics want_d;
+    const std::uint64_t before = eval::switched_draws(ev);
+    const auto want = ev.snapshot(frame, shutter_steps, want_d);
+    if (!want || eval::switched_draws(ev) == before)
+      defect(frame, shutter_steps,
+             std::string("refused as past K5.d's switch, where the snapshot ") +
+                 (want ? "counts no draw past it" : "refuses the frame too") + "\nsnapshot:\n" + messages(want_d));
+  } else if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
     const auto want = ev.snapshot(frame, shutter_steps, want_d);

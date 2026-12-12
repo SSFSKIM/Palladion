@@ -132,6 +132,23 @@ ir::Hash resource_identity(const ir::Hash& resource) {
 
 }  // namespace
 
+namespace {
+
+/// The finite points' bounds of a drawn path, as trunk's writer takes a clipped plot's cut's for
+/// K5.d's switch (RebaseInput::bounds).
+eval::Bounds finite_point_bounds(const eval::EvaluatedPath& p) {
+  eval::Bounds b;
+  for (std::size_t k = 0; k + 1 < p.points.size(); k += 2) {
+    const double x = p.points[k], y = p.points[k + 1];
+    if (!std::isfinite(x) || !std::isfinite(y)) continue;
+    b.min = {std::min(b.min[0], x), std::min(b.min[1], y), 0};
+    b.max = {std::max(b.max[0], x), std::max(b.max[1], y), 0};
+  }
+  return b;
+}
+
+}  // namespace
+
 bool finite_draws(std::span<const Draw2> draws) {
   for (const Draw2& d : draws)
     if (!finite(d.transform) || (d.scene_map && !finite(*d.scene_map))) return false;
@@ -160,7 +177,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   d->scene3 = tier1();
   d->view = view(d->scene3->draws.empty() && d->scene3->cards.empty());
   d->overlay = overlay();
-  if (!unresolved_.empty()) return nullptr;
+  if (!unresolved_.empty() || !switched_.empty()) return nullptr;
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -314,10 +331,12 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   // From the shared resident scene, read only: its scene map was made at open.
   auto made = std::make_unique<NodeRecords>();
   const Scene rs(const_cast<EvaluatedScene&>(o_.resident));
-  const std::size_t u = unresolved_.size();
+  const std::size_t u = unresolved_.size(), sw = switched_.size();
   draws(node(rs, i), i, rs.time, node(rs, i).world, made->draws, &rs, kResident);
   made->unresolved = unresolved_.size() > u;
   unresolved_.resize(u);
+  made->switched = switched_.size() > sw;
+  switched_.resize(sw);
   made->finite = finite_draws(made->draws);
   std::uint64_t paths = 0;
   for (const Draw2& d : made->draws) paths += d.geometry.path ? 1 : 0;
@@ -336,6 +355,7 @@ const RunRecords& Writer::resident_run(std::uint32_t run) {
     const std::uint32_t i = o_.run_nodes[at];
     const NodeRecords& r = resident_records(i);
     if (r.unresolved) made->unresolved.push_back(i);
+    if (r.switched) made->switched.push_back(i);
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) made->draws.push_back(&d);
   }
@@ -364,6 +384,7 @@ const ResidentOverlay& Writer::resident_overlay() {
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) continue;
     const NodeRecords& r = resident_records(i);
     if (r.unresolved) made->unresolved.push_back(i);
+    if (r.switched) made->switched.push_back(i);
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) draws.push_back(&d);
   }
@@ -460,6 +481,12 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
   // K5.d's re-based form enters here (the header), as `rebased_draws(n, i, transform, out, *scene,
   // fills ? fill : nullopt, strokes ? stroke : nullopt, width, opacity)` under `scene && in_view`.
+  // Until M3b carries it, a draw trunk's writer takes past the switch refuses its frame by name
+  // (past_switch); M3b's carry removes this guard.
+  if (scene && prep(i).in_view && past_switch(n, i, transform)) {
+    switched_.push_back(i);
+    return;
+  }
   const auto geom = geometry(n, i, k);
   if (!geom) return;
   const Affine2 m = affine2f(eval::affine2(transform));
@@ -492,6 +519,29 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
     seal(d);
     out.push_back(std::move(d));
   }
+}
+
+bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) {
+  // Realizer::draws' order: the form (read once a frame there; the tests alone change it), the
+  // kinds keeps_plain draws, the bounds decide_rebase reads, a world that is not finite (the plain
+  // form's to refuse), then trunk's own switch.
+  const eval::RebaseForm form = e_.rebase.form.load(std::memory_order_relaxed);
+  if (form == eval::RebaseForm::Plain) return false;
+  eval::Bounds bounds = n.local_bounds;
+  if (n.geometry.kind == NodeGeometry::Kind::Path) {
+    if (!n.geometry.path) return false;
+    if (prep(i).clipped_curve) {  // its cut's bounds, which drawn_once keeps for the frame
+      const std::shared_ptr<const eval::EvaluatedPath> cut = drawn_once(n, i);
+      if (!cut) return false;
+      if (cut.get() != n.geometry.path.get()) bounds = finite_point_bounds(*cut);
+    }
+  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource) {
+    return false;
+  }
+  const std::array<double, 6> world = eval::affine2(transform);
+  for (double v : world)
+    if (!std::isfinite(v)) return false;
+  return form == eval::RebaseForm::Rebased || !eval::overlay_keeps_plain(world, bounds);
 }
 
 eval::Mat4 Writer::to_view_group(const Scene& sc, std::uint32_t i) {
@@ -555,6 +605,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     if (o_.record_resident[i]) {
       const NodeRecords& r = resident_records(i);
       if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
+      if (r.switched) switched_.push_back(i);
       finite_ = finite_ && r.finite;
       piece(i, r.draws.size());
       for (const Draw2& d : r.draws) list.push_back(&d);
@@ -570,10 +621,12 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       ctx_.counts->records_kept += kn.block ? kn.block->size() : 0;
     } else {
       auto block = std::make_shared<std::vector<Draw2>>();
-      const std::size_t u = unresolved_.size();
+      const std::size_t u = unresolved_.size(), sw = switched_.size();
       draws(node(sc, i), i, times_[k], node(sc, i).world, *block, &sc, k);
       kn.unresolved = unresolved_.size() > u;
       unresolved_.resize(u);
+      kn.switched = switched_.size() > sw;
+      switched_.resize(sw);
       kn.finite = finite_draws(*block);
       kn.inline_ = cut;
       kn.written = true;
@@ -583,6 +636,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
+    if (kn.switched) switched_.push_back(i);
     finite_ = finite_ && kn.finite;
     piece(i, kn.block ? kn.block->size() : 0);
     if (kn.block) {
@@ -600,6 +654,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
         for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
+        switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
         finite_ = finite_ && r.finite;
         piece(std::uint64_t(1) << 31 | item.index, r.draws.size());
         list.insert(list.end(), r.draws.begin(), r.draws.end());
@@ -663,6 +718,7 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
     const ResidentOverlay& r = resident_overlay();
     for (std::size_t k = 0; k < scenes_.size(); ++k)
       for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
+    switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
     finite_ = finite_ && r.finite;
     steps.push_back(std::shared_ptr<const OverlayStep>(ctx_.resident_pin, &r.step));
   } else {

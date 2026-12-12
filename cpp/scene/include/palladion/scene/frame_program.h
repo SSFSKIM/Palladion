@@ -160,6 +160,9 @@ struct WorkerCounts {
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
   std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
+  /// Frames refused because a draw is past K5.d's switch (D11's guard until M3b carries the
+  /// re-based form): trunk's writer writes them, N1 names them, and a comparison counts them apart.
+  std::uint64_t refused_past_switch = 0;
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts lattice;   // a lattice's lines for a view
@@ -175,7 +178,8 @@ class Worker {
   /// The description of `frame` under the preset's `shutter_steps`, or nothing with the
   /// diagnostics SceneEvaluator::snapshot gives for the frame (D15): SNAPSHOT_INVALID for a frame
   /// out of range or zero steps, PLOT_UNRESOLVED, SNAPSHOT_INVALID for a transform that is not
-  /// finite.
+  /// finite. Until M3b, also N1's own refusal of a frame with a draw past K5.d's switch, which
+  /// trunk writes (SCHEMA_MEMBER_UNIMPLEMENTED, naming the nodes; counts().refused_past_switch).
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
                                                    ir::Diagnostics& diagnostics);
 

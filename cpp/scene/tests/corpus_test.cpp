@@ -5,6 +5,7 @@
 #include <numbers>
 
 #include "corpus.h"
+#include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -120,6 +121,66 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
   ASSERT_TRUE(built);
   expect_same("view-group", *built);
+}
+
+/// K5.d's switch guard (D11, until M3b carries the re-based form; M3b's carry replaces these tests
+/// with byte equality past the switch): under a view group, a square that moves out past kRebaseM0
+/// frame units (2,000 at the end) and a constant one that stays near. Frames below the switch are
+/// compared as ever; a frame past it is one trunk writes (its writer counts draws past the switch),
+/// and N1 refuses it by name, counted apart from refused_one_side.
+TEST(SceneCorpus, AFramePastKFiveDsSwitchIsRefusedByName) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto near = s.path(view, unit_square());
+  styled(s, near);
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  std::uint64_t past = 0;
+  for (const VerifyResult& r : expect_same("past-switch", *built)) past += r.refused_past_switch;
+  EXPECT_GT(past, 0u);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics below, beyond;
+  EXPECT_TRUE(w.describe(2, 1, below)) << messages(below);  // 200 frame units out: below the switch
+  EXPECT_EQ(eval::switched_draws(*e), 0u);
+  ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+  EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
+  EXPECT_FALSE(w.describe(22, 1, beyond));
+  EXPECT_NE(messages(beyond).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
+      << messages(beyond);
+  EXPECT_EQ(w.counts().refused_past_switch, 1u);
+}
+
+/// The same guard on a resident record: a constant square 3,000 frame units out under a still view
+/// group refuses every frame by name, from its record realized once.
+TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto near = s.path(view, unit_square());
+  styled(s, near);
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.base(far, P::Translation, constant({0, 3000, 0}));
+  s.t().root = s.frames(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  std::uint64_t past = 0, frames = 0;
+  for (const VerifyResult& r : expect_same("past-switch-resident", *built)) {
+    past += r.refused_past_switch;
+    frames += r.frames - r.refused_both;
+  }
+  EXPECT_EQ(past, frames);
 }
 
 TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {

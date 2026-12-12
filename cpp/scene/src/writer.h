@@ -66,6 +66,7 @@ struct Kept {
     bool unresolved = false;
     bool inline_ = false;
     bool finite = true;
+    bool switched = false;    // a draw past K5.d's switch (Writer::past_switch)
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
@@ -112,6 +113,9 @@ class Writer {
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
+  /// The nodes with an overlay draw trunk's writer takes past K5.d's switch (past_switch), in the
+  /// order met: the frame is refused naming them until M3b carries the re-based form.
+  const std::vector<std::uint32_t>& past_switch() const { return switched_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -173,7 +177,12 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
+  std::vector<std::uint32_t> switched_;  // past_switch's nodes, as unresolved_ is kept
   bool finite_ = true;
+  /// K5.d's switch guard (D11): whether trunk's writer takes node i's draw at `transform` past the
+  /// switch (re-based, or plain past it), by trunk's own test, overlay_keeps_plain, on the bounds
+  /// it reads. M3b's carry of the re-based form removes it.
+  bool past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
