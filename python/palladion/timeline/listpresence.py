@@ -296,7 +296,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     sl._marks = None
     plans: dict = {}
     if not isinstance(plays, SL.Play):  # the lists before the timeline; a root that is its own play is
-        out.reached.add((id(played(root)), "begin"))  # keyed by that play's begin event alone
+        out.reached.add((id(played(root)), "begin"))  # reached at that play's begin event alone, below
     for ev in order.events:
         sl._event = ev.index
         try:
@@ -305,6 +305,8 @@ def _verdicts(compiler, watch=None) -> Verdicts:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
         out.reached |= _reached(ev, compiler)
+        if ev.kind == "begin" and ev.play is plays:
+            out.reached.add((id(played(root)), "begin"))
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)

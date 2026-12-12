@@ -528,6 +528,12 @@ def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monke
         s.timeline = root()
         assert _reached(monkeypatch, s, lambda c: (c.model_reached(c.root_item), c.on_lists(c.root_item).stop is not None)) \
             == (False, True)
+    for between in ((), (_Between(),)):  # a root Parallel of one play, a call between plays left out of it
+        s = TL.Scene(fps=30)
+        q = P.Square()
+        s.add(q)
+        s.timeline = TL.Parallel(P.FadeIn(P.Circle()), P.Indicate(q), *between)
+        assert (id(s.timeline), "begin") in _verdicts_of(s).reached  # its begin applied: the root's reached
     with pytest.raises(ValueError, match="'begin', 'setup' or 'end'"):
         _reached(monkeypatch, scene()[0], lambda c: c.model_reached(c.root_item, "start"))
 
