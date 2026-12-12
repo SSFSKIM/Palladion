@@ -5,12 +5,17 @@
 // SolveReply in schema/jobs.fbs.
 //
 // This job sits in K9's path on leave, under conditions that bind: it touches no device, no
-// renderer and no frame state, starts no thread and takes no lock a frame takes. Its library,
-// pld_daemon_solve_job, links only the IR, eval and the daemon's core; the CMake beside it
-// fails the configure if its link closure reaches a renderer, device or frame library, and
-// solve_job_test links it alone, so a reference to any of them fails the link. Its #includes
-// are held to an allow-list (solve_job_test). It is linked into pld_daemon_jobs as objects, so
-// palladiond's whole-archive link of that library carries its registration.
+// renderer and no frame state, uses none of the render path's worker threads and takes no lock
+// a frame takes. Three things hold that, each for what it shows and no more:
+//   - The link proof: its library, pld_daemon_solve_job, links only the IR build, eval and the
+//     daemon's core, and solve_job_test links it alone, so a reference into the renderer, a
+//     device or the frame path fails that link.
+//   - A tripwire: its #includes are the exact list solve_job_test names, so a new include means
+//     editing that list where a reviewer sees it.
+//   - The contract, held by reading this handler and by no test: it runs eval::solve_timing
+//     after the first-stage verification and no other stage, and starts no thread.
+// It is linked into pld_daemon_jobs as objects, so palladiond's whole-archive link of that
+// library carries its registration.
 #include <cstdint>
 #include <optional>
 #include <string>

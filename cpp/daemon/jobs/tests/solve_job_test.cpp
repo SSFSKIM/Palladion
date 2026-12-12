@@ -5,17 +5,18 @@
 // ok=false with the solve's TIMING_CONFLICT and the first stage's PACKAGE_INVALID; it refuses a
 // request of another jobs schema as every job does.
 //
-// This binary links pld_daemon_solve_job, the daemon's core and the IR's build stages, and no
-// renderer, device or frame library (CMakeLists.txt checks the closure at configure), so a
-// reference to any of them from solve.cpp fails this link. The last test holds solve.cpp's
-// #includes to an allow-list.
+// The link proof: this binary links pld_daemon_solve_job, the daemon's core and the IR's build
+// stages, and no renderer, device or frame library, so a reference to any of them from solve.cpp
+// fails this link. The last test is a tripwire on solve.cpp's #includes, not a proof.
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <regex>
+#include <set>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -247,28 +248,30 @@ TEST(SolveJob, AnotherJobsSchemaOrNoWireIsRefused) {
   expect_refused([&] { solve({wire, wire}); }, "solve takes the wire container as its one resource");
 }
 
-// Conditions 1-2 of the job's leave, at the source: solve.cpp includes only the IR, the timing
-// solve, the daemon's job registration and the jobs schema's generated headers, and standard
-// headers other than the ones that start threads or take locks.
-TEST(SolveJob, IncludesOnlyTheAllowList) {
+// A tripwire, not a proof: solve.cpp's #includes are exactly this list, read with comments
+// stripped, so a new include means editing the list here, where a reviewer sees it. What keeps
+// the job off the renderer, a device and the frame path is the link proof (this test target
+// links pld_daemon_solve_job alone); what keeps it to the timing solve alone is its contract,
+// held by reading the handler.
+TEST(SolveJob, IncludesExactlyTheTripwireList) {
   std::ifstream in(PALLADION_SOLVE_JOB_SOURCE);
   ASSERT_TRUE(in) << PALLADION_SOLVE_JOB_SOURCE;
-  const std::regex include(R"(^\s*#\s*(include|import)\s*(.*)$)");
-  const std::regex allowed(
-      R"re("palladion/ir/[a-z_]+\.h"|"palladion/eval/timing\.h"|"palladion/daemon/core/jobs\.h"|)re"
-      R"re("palladion/daemon/jobs/wire/jobs_generated\.h"|"palladion/daemon/jobs/schema_id\.h"|<[a-z_]+>)re");
-  const std::regex concurrency(
-      R"(<(thread|mutex|shared_mutex|condition_variable|future|atomic|semaphore|latch|barrier|stop_token|execution)>)");
-  int includes = 0;
-  for (std::string line; std::getline(in, line);) {
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  text = std::regex_replace(text, std::regex(R"(/\*[\s\S]*?\*/)"), " ");  // block comments
+  text = std::regex_replace(text, std::regex(R"(//[^\n]*)"), "");             // line comments
+  const std::set<std::string> expected = {
+      "<cstdint>", "<optional>", "<string>", "<string_view>", "<vector>",
+      "\"palladion/daemon/core/jobs.h\"", "\"palladion/daemon/jobs/schema_id.h\"",
+      "\"palladion/daemon/jobs/wire/jobs_generated.h\"", "\"palladion/eval/timing.h\"",
+      "\"palladion/ir/build.h\"", "\"palladion/ir/diagnostics.h\""};
+  std::set<std::string> found;
+  const std::regex include(R"(^[ \t]*#[ \t]*(include|import)[ \t]*(\S+))");
+  std::istringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
     std::smatch m;
-    if (!std::regex_match(line, m, include)) continue;
-    ++includes;
-    const std::string what = std::regex_replace(m[2].str(), std::regex(R"(\s*(//.*)?$)"), "");
-    EXPECT_TRUE(std::regex_match(what, allowed)) << "solve.cpp includes " << what << ", outside the allow-list";
-    EXPECT_FALSE(std::regex_match(what, concurrency)) << "solve.cpp includes " << what;
+    if (std::regex_search(line, m, include)) found.insert(m[2].str());
   }
-  EXPECT_GT(includes, 0) << "no #include read: the file moved?";
+  EXPECT_EQ(found, expected) << "solve.cpp's #includes changed: edit this list where a reviewer sees it";
 }
 
 }  // namespace
