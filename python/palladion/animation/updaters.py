@@ -96,6 +96,15 @@ animation that plays on it, and the animation's copies may run them):
   updaters (which of the two a frame shows is not decided here).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
+- A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
+  or `resume_updating` on any handle while it is traced (its argument, a bound `self`, a
+  captured handle, a member or attribute of one of these, or a handle reached by a path the
+  trace does not rebind) is refused with its facts and no remedy, as the bake's
+  `BAKE_EDITS_UPDATERS` is (`_refuse_in_step`): the schedule is fixed when the scene is
+  built, and Manim honours such a call from the next call. An updater that reaches a
+  function whose closure reaches it again (a nested step that names itself) is refused at
+  the capture, which could not finish the function's copy; at a module's top level, where
+  it names itself as a global, it traces.
 
 **Named differences** (stated where an author meets them):
 
@@ -421,6 +430,32 @@ def _checked(fn, index, what: str):
     return None if index is None else int(index)
 
 
+# `.traces`: the `_Capture` of each trace running on this thread, innermost last: the traces whose
+# `_run` is on this thread's call stack now, whatever context the code it calls runs in (`_run`)
+_STEPPING = threading.local()
+
+
+def _refuse_in_step(handle, method: str) -> None:
+    """A schedule verb reached while a step is traced: on a view of a trace (the argument,
+    a bound `self`, a captured handle, a member or attribute reached from any of these), or
+    on any handle while a trace runs (one the call reaches by a path the trace does not
+    rebind). Its facts are the bake's `BAKE_EDITS_UPDATERS`, with no remedy."""
+    try:
+        d = object.__getattribute__(handle, "__dict__")
+    except AttributeError:
+        d = {}
+    fam = d.get("_vs")
+    view = _Family is not None and isinstance(fam, _Family)
+    stepping = getattr(_STEPPING, "traces", ())
+    if not view and not stepping:
+        return
+    fn = stepping[-1].current if stepping else fam.current  # the step running, else the view's last
+    raise UpdaterRefused(
+        f"{_updater_name(fn) if fn is not None else 'An updater'} at {_where(call_site())} calls {method} on "
+        f"{d.get('_real', handle)!r} while it steps; the updaters' schedule is fixed when the scene is built, and "
+        "Manim honours such a call from the next call.")
+
+
 def add_updater(handle, update_function, index=None, call_updater=False):
     """Manim's `Mobject.add_updater` on the handle: an edit of the object before time runs,
     wherever the script writes it, so `update_function(m)` or `update_function(m, dt)` runs
@@ -428,6 +463,7 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     module's docstring; during the scene, `AddUpdater`). `index` places it among the
     handle's updaters (Manim's list order, the order they run in); `call_updater` runs it
     once now, with a zero step, as a base edit. Returns `handle`."""
+    _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
     _record(handle, _Event("add", update_function, index, call_site()))
     if call_updater:
@@ -439,6 +475,7 @@ def remove_updater(handle, update_function):
     """Manim's `Mobject.remove_updater` on the handle: undoes the attachments of
     `update_function` made on the handle before it in the script (one made during the
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
+    _refuse_in_step(handle, "remove_updater")
     _record(handle, _Event("remove", update_function, None, call_site()))
     return handle
 
@@ -447,6 +484,7 @@ def clear_updaters(handle, recursive=True):
     """Manim's `Mobject.clear_updaters` on the handle: every updater attached on `handle`
     before it in the script, and with `recursive` on its members (as they stand now), is
     taken off. Returns `handle`."""
+    _refuse_in_step(handle, "clear_updaters")
     site = call_site()
     for h in _family(handle, recursive):
         _record(h, _Event("clear", None, None, site))
@@ -457,6 +495,7 @@ def suspend_updating(handle, recursive=True):
     """Manim's `Mobject.suspend_updating` on the handle: `handle`'s updaters (with
     `recursive`, its members' too) do not run from the scene's start, unless a
     `resume_updating` follows it in the script. Returns `handle`."""
+    _refuse_in_step(handle, "suspend_updating")
     site = call_site()
     for h in _family(handle, recursive):
         _record(h, _Event("suspend", None, None, site))
@@ -467,6 +506,7 @@ def resume_updating(handle, recursive=True):
     """Manim's `Mobject.resume_updating` on the handle: `handle`'s updaters (with
     `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
     now, as a base edit. Returns `handle`."""
+    _refuse_in_step(handle, "resume_updating")
     site = call_site()
     family = _family(handle, recursive)
     for h in family:
@@ -888,6 +928,8 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     arg_family.forks = split
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     arg = arg_family.view(handle)
+    outer = getattr(_STEPPING, "traces", ())
+    _STEPPING.traces = (*outer, capture)
     try:
         for fn in fns:
             arg_family.current = cap_family.current = capture.current = fn
@@ -904,6 +946,8 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     except Exception as e:
         _as_written(e, fns, (arg_family, cap_family))
         raise
+    finally:
+        _STEPPING.traces = outer
     return arg_family, cap_family, capture, split
 
 
@@ -1277,6 +1321,11 @@ class _Capture:
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
         self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
+        self.copying: dict = {}  # id of each function whose copy is being made -> `once` at its start (`_function`)
+        # edges taken once on the path being copied: a global name of a namespace (`done` in `_copy`)
+        # or a container's item (`made` set before its items); a cycle through one ends at its
+        # second pass, so `_function` does not count it as a re-entry
+        self.once = 0
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
@@ -1437,9 +1486,13 @@ class _Capture:
             out = copy.copy(v)
             out.clear()
             self.made[id(v)] = (v, out)
-            for k, x in v.items():
-                out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]", site),
-                                   lambda out=out, k=k: out.get(k, _GONE))
+            self.once += 1  # an item is an edge taken once (`_function`); raised here, not in a wrapper of
+            try:  # `value`, so that each level of a deep container costs `value` alone on Python's stack
+                for k, x in v.items():
+                    out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]", site),
+                                       lambda out=out, k=k: out.get(k, _GONE))
+            finally:
+                self.once -= 1
             self.places.append((("keys", id(v)), label, tuple(v), lambda out=out: tuple(out), tuple(v)))
             return out
         if isinstance(v, MutableSet):
@@ -1450,26 +1503,60 @@ class _Capture:
         out = copy.copy(v)
         out.clear()
         self.made[id(v)] = (v, out)
-        for i, x in enumerate(v):
-            out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]", site),
-                                 lambda out=out, i=i: out[i] if i < len(out) else _GONE))
+        self.once += 1  # as for a mapping's items
+        try:
+            for i, x in enumerate(v):
+                out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]", site),
+                                     lambda out=out, i=i: out[i] if i < len(out) else _GONE))
+        finally:
+            self.once -= 1
         self.places.append((("len", id(v)), label, len(v), lambda out=out: len(out), len(v)))
         return out
 
     def _function(self, fn):
+        """The copy of an author's function (`_copy`). Refused where its making reaches the
+        function again through closure cells (and defaults, tuples, bound methods, partials)
+        alone, with no edge taken once between (`once`): each pass then takes the same
+        path, and the copy would hold a copy of itself without end. A function reached
+        again through a global name or a container's item is copied as before: the second
+        pass meets the global or the container already taken and ends."""
+        if self.copying.get(id(fn)) == self.once:
+            code = fn.__code__
+            where = _where((code.co_filename, code.co_firstlineno))
+            name = fn.__name__ if fn.__name__.isidentifier() else f"the lambda at {where}"
+            raise UpdaterRefused(
+                f"{_updater_name(self.current) if self.current is not None else 'An updater'} reaches {name} "
+                f"(defined at {where}), whose closure reaches {name} itself: the trace copies each function it "
+                f"reaches together with what its closure holds, so the copy of {name} would hold a copy of itself "
+                f"without end. Define {name} at the top level of its module, where it names itself as a global.")
+        outer = self.copying.get(id(fn))
+        self.copying[id(fn)] = self.once
+        try:
+            return self._copy(fn)
+        finally:
+            if outer is None:
+                del self.copying[id(fn)]
+            else:
+                self.copying[id(fn)] = outer
+
+    def _copy(self, fn):
         code = fn.__code__
         key = id(fn.__globals__)
         space = self.globals.get(key)
         if space is None:
             space = self.globals[key] = (dict(fn.__globals__), set())
         g, done = space
-        for name in _global_names(code):
-            if name in g and name not in done:
-                done.add(name)
-                orig = fn.__globals__[name]
-                at = functools.partial(_named_at, code, name)  # found only for a refusal
-                g[name] = self._put(("global", key, name), name, orig, self.value(orig, name, at),
-                                    lambda g=g, name=name: g.get(name, _GONE))
+        self.once += 1  # a global name is an edge taken once (`_function`), as a container's item
+        try:
+            for name in _global_names(code):
+                if name in g and name not in done:
+                    done.add(name)
+                    orig = fn.__globals__[name]
+                    at = functools.partial(_named_at, code, name)  # found only for a refusal
+                    g[name] = self._put(("global", key, name), name, orig, self.value(orig, name, at),
+                                        lambda g=g, name=name: g.get(name, _GONE))
+        finally:
+            self.once -= 1
         cells = None
         if fn.__closure__:
             cells = []

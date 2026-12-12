@@ -13,14 +13,18 @@ pictures a built scene is held to within a play are V10's suspension golden's
 
 from __future__ import annotations
 
+import contextvars
 import csv
 import functools
 import inspect
 import itertools
 import os
+import queue
 import random
 import re
 import struct
+import sys
+import threading
 import types
 from collections import defaultdict, deque
 from fractions import Fraction
@@ -2784,3 +2788,337 @@ def test_the_built_scene_is_the_suspension_golden_within_a_play(name, suspending
 def test_the_updater_ids_are_the_cases():
     assert len(set(HEAD_ONE)) == len(HEAD_ONE)
     assert np.isfinite(DT)
+
+
+# -- a schedule edit inside a traced step ------------------------------------------------
+
+_VERBS = ("add_updater", "remove_updater", "clear_updaters", "suspend_updating", "resume_updating")
+
+
+def _edited(m, dt):
+    m.shift(C.UP * dt)
+
+
+def _verb_args(verb) -> tuple:
+    return (_edited,) if verb in ("add_updater", "remove_updater") else ()
+
+
+def _edits(line: int, verb: str, obj: str, upd: str = "the updater step") -> str:
+    return (f"{upd} at test_updater_emit.py:{line} calls {verb} on {obj} while it steps; the updaters' schedule is "
+            "fixed when the scene is built, and Manim honours such a call from the next call.")
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_a_step_that_edits_the_schedule_through_its_argument_is_refused_by_name(emitting, verb):
+    """The bake's `BAKE_EDITS_UPDATERS`, met by the trace: a call of any of the five verbs
+    on the argument while it steps is refused with its facts and no remedy, where it was
+    dropped (`add_updater`, `clear_updaters`, `suspend_updating`), wrong (`remove_updater`:
+    the other kept running, where Manim removes it after the first call) or a
+    `RecursionError` (`resume_updating`, whose zero-step call ran the step again)."""
+    d, args = dot("d"), _verb_args(verb)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        getattr(m, verb)(*args)
+
+    if verb == "remove_updater":
+        d.add_updater(_edited)
+    d.add_updater(step)
+    before = list(d.__dict__["_updaters"])
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(step.__code__.co_firstlineno + 2, verb, "<Dot key='d'>")
+    assert d.__dict__["_updaters"] == before
+
+
+class _Keeper:
+    """An author's object whose method is the updater, holding a handle."""
+
+    def __init__(self, h):
+        self.h = h
+
+    def step(self, m, dt):
+        m.shift(C.RIGHT * dt)
+        self.h.remove_updater(_edited)
+
+
+def _edit_paths():
+    """(case, the handle the updater is on, the updater, the handle its verb reaches, that
+    handle's repr, the verb): each path other than the argument."""
+    out = []
+    d1, captured = dot("d"), dot("e")  # names no later case rebinds: the step closes over them
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        captured.clear_updaters()
+
+    out.append(("a captured handle", d1, step, captured, "<Dot key='e'>", "clear_updaters"))
+    a, b = dot("a"), dot("b")
+    g = VGroup(a, b)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        m[0].suspend_updating()
+
+    out.append(("a member of the argument", g, step, a, "<Dot key='a'>", "suspend_updating"))
+    d3, e3 = dot("d"), dot("e")
+    out.append(("a bound self's handle", d3, _Keeper(e3).step, e3, "<Dot key='e'>", "remove_updater"))
+    d4, e4 = dot("d"), dot("e")
+    held = Indicate(e4)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        held.mobject.add_updater(_edited)
+
+    out.append(("a handle a library's object holds", d4, step, e4, "<Dot key='e'>", "add_updater"))
+    return out
+
+
+@pytest.mark.parametrize("case", range(4), ids=[c[0] for c in _edit_paths()])
+def test_a_step_that_edits_the_schedule_by_another_path_is_refused_by_name(emitting, case):
+    """The refusal holds on every path a step reaches a handle by: a captured handle (its
+    view), a member reached through the argument (a view the family makes), a bound
+    `self`'s attribute (a stand-in's view), and a handle a library's object holds, which the
+    trace does not rebind (the real handle, whose record the call would edit)."""
+    _, on, step, reached, shown, verb = _edit_paths()[case]
+    if verb == "remove_updater":
+        reached.add_updater(_edited)
+    on.add_updater(step)
+    before = list(reached.__dict__.get("_updaters", []))
+    code = getattr(step, "__func__", step).__code__
+    shown_on = (on,) if any(x is reached for x in on.get_family()) else (on, reached)
+    with pytest.raises(UpdaterRefused) as got:
+        scene(*shown_on, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(code.co_firstlineno + 2, verb, shown)
+    assert reached.__dict__.get("_updaters", []) == before
+
+
+def test_the_verbs_outside_a_trace_edit_the_schedule_as_before(emitting):
+    """A call on the handle in the script, and `resume_updating`'s zero-step call there,
+    are no step's: they build as before."""
+    d = dot("d")
+    d.add_updater(_edited)
+    d.add_updater(mover())
+    d.remove_updater(_edited)
+    d.suspend_updating()
+    d.resume_updating()
+    d.clear_updaters()
+    d.add_updater(mover(), call_updater=True)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert [e.kind for e in updaters._events(d)] == ["add", "add", "remove", "suspend", "resume", "clear", "add"]
+
+
+def _spiral(n):
+    return 0.0 if n == 0 else 0.1 + _spiral(n - 1)
+
+
+def test_a_function_whose_closure_reaches_itself_is_refused_at_the_capture_and_the_remedy_builds(emitting):
+    """A nested function that names itself holds itself in its closure, so the trace's copy
+    of it would hold a copy of itself without end (a `RecursionError` before): refused at
+    the capture by name. At the module's top level it names itself as a global and
+    traces."""
+    d = dot("d")
+
+    def spiral(n):
+        return 0.0 if n == 0 else 0.1 + spiral(n - 1)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * spiral(3) * dt)
+
+    d.add_updater(step)
+    line = spiral.__code__.co_firstlineno
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == (
+        f"the updater step reaches spiral (defined at test_updater_emit.py:{line}), whose closure reaches spiral "
+        "itself: the trace copies each function it reaches together with what its closure holds, so the copy of "
+        "spiral would hold a copy of itself without end. Define spiral at the top level of its module, where it "
+        "names itself as a global.")
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * _spiral(3) * dt)
+
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_step_that_removes_itself_by_its_own_name_is_refused_at_the_capture_first(emitting):
+    """A nested step that removes itself names itself: the capture, which runs before the
+    step does, refuses it before the step reaches the verb."""
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        m.remove_updater(step)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match=r"^the updater step reaches step \(defined at test_updater_emit\.py:"
+                                             r"\d+\), whose closure reaches step itself: "):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_trace_view_kept_past_its_trace_refuses_a_verb_and_the_real_handle_takes_it(emitting):
+    """The view check stands without a running trace: a view the step handed out, used
+    after the trace has returned, refuses the verb and keeps its record; the handle
+    itself then takes the same call."""
+    d, box = dot("d"), queue.SimpleQueue()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        box.put(m)
+
+    updaters.trace([step], d, dt=DT)
+    view = box.get_nowait()
+    assert view is not d and view.__dict__["_real"] is d
+    before = list(view.__dict__.get("_updaters", []))
+    line = inspect.currentframe().f_lineno + 2
+    with pytest.raises(UpdaterRefused) as got:
+        view.clear_updaters()
+    assert str(got.value) == _edits(line, "clear_updaters", "<Dot key='d'>")
+    assert view.__dict__.get("_updaters", []) == before
+    d.clear_updaters()
+    assert [e.kind for e in updaters._events(d)] == ["clear"]
+
+
+def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
+    """The running traces are each thread's own: a call on a handle made by another thread
+    while a step is being traced is a call in that thread's script, and is recorded."""
+    d, other = dot("d"), dot("o")
+    started, finished, got = threading.Event(), threading.Event(), []
+
+    def worker():
+        started.wait(30)
+        try:
+            other.add_updater(_edited)
+            got.append(None)
+        except Exception as e:  # noqa: BLE001 (the assertion names it)
+            got.append(e)
+        finished.set()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        started.set()
+        finished.wait(30)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    t.join(30)
+    assert got == [None]
+    assert [e.kind for e in updaters._events(other)] == ["add"]
+
+
+def test_a_verb_in_a_trace_inside_a_step_names_the_inner_updater(emitting):
+    """A trace run inside a step: the verb is the inner step's, which is named, though the
+    view it reaches is the outer trace's."""
+    d, e = dot("d"), dot("e")
+    held = Indicate(e)  # the inner trace's handle, as itself (a library's object is not rebound)
+
+    def outer(m, dt):
+        def inner(n, dt):
+            n.shift(C.UP * dt)
+            m.clear_updaters()
+
+        updaters.trace([inner], held.mobject, dt=dt)
+
+    with pytest.raises(UpdaterRefused) as got:
+        updaters.trace([outer], d, dt=DT)
+    assert str(got.value) == _edits(outer.__code__.co_firstlineno + 3, "clear_updaters", "<Dot key='d'>",
+                                    "the updater inner")
+
+
+def shift(m, dt):
+    m.shift(C.RIGHT * dt)
+
+
+def wander(m, dt, depth=2):
+    if depth:
+        return wander(m, dt, depth - 1)
+    m.shift(C.RIGHT * dt)
+
+
+@pytest.mark.parametrize("fn", [shift, wander], ids=["named as a method it calls", "calling itself by name"])
+def test_a_top_level_updater_that_names_itself_as_a_global_builds(emitting, fn):
+    """A top-level function reached again through a global name (`m.shift` names the
+    global `shift`; `wander` calls itself) is copied once more and the copy ends, as
+    before the guard: the namespace takes each global once."""
+    d = dot("d")
+    d.add_updater(fn)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_step_that_holds_itself_in_a_container_it_closes_over_builds(emitting):
+    """A container is copied once, before its items: a step reached again through a list it
+    closes over ends there, and is copied as before."""
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * len(chain) * dt)
+
+    chain = [step]
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_verb_run_in_a_fresh_context_inside_a_step_is_refused(emitting):
+    """The running traces follow the thread's call stack, not the Python context: a verb on
+    a handle the trace does not rebind (one a library's object holds), run by the step in
+    a fresh `contextvars.Context`, is the step's and is refused, and the handle's record
+    is left as it was."""
+    d, e = dot("d"), dot("e")
+    held = Indicate(e)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        contextvars.Context().run(held.mobject.clear_updaters)
+
+    e.add_updater(_edited)
+    d.add_updater(step)
+    before = list(e.__dict__.get("_updaters", []))
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, e, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(step.__code__.co_firstlineno + 2, "clear_updaters", "<Dot key='e'>")
+    assert e.__dict__.get("_updaters", []) == before
+    assert [x.kind for x in updaters._events(e)] == ["add"]
+
+
+def test_a_context_copied_in_a_step_and_run_after_its_trace_does_not_refuse_a_verb(emitting):
+    """A context the step copied, run once the trace has returned, runs no step: a verb
+    there on a handle is the script's, and is recorded."""
+    d, other, box = dot("d"), dot("o"), queue.SimpleQueue()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        box.put(contextvars.copy_context())
+
+    updaters.trace([step], d, dt=DT)
+    box.get_nowait().run(other.add_updater, _edited)
+    assert [x.kind for x in updaters._events(other)] == ["add"]
+
+
+# Levels of nesting under the default recursion limit: on palladion-cpu up to 474 build at two
+# frames a level (the capture's), and only 316 at three.
+_DEEP = 380
+
+
+def test_a_step_closing_over_a_deeply_nested_list_builds(emitting):
+    """The capture copies a container's items by `value` itself, one Python frame for the
+    item and one for its container per level: a step that closes over a list nested a few
+    hundred levels deep (and only takes its length) builds under the default recursion
+    limit."""
+    d, tree = dot("d"), []
+    for _ in range(_DEEP):
+        tree = [tree]
+
+    def step(m, dt):
+        m.shift(C.RIGHT * len(tree) * dt)
+
+    d.add_updater(step)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)  # the default, whatever the runner set
+    try:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    finally:
+        sys.setrecursionlimit(limit)
