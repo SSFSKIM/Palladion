@@ -207,6 +207,18 @@ def measure(scene, exe: str, arm, read_stop) -> dict:
     """One compile's record: the model's verdict today and with the solve (`read_stop()`, the
     caller's spy on the model's arm, after each compile), and for a compile the solve decides,
     the final package's frames against the frames the model read."""
+    # The measuring hook runs inside the outer compile's `emitting()` block; each compile it
+    # makes is one of its own, so it starts outside one.
+    from palladion.mobject import handle as H
+
+    depth, H._EMITTING[0] = H._EMITTING[0], 0
+    try:
+        return _measure(scene, exe, arm, read_stop)
+    finally:
+        H._EMITTING[0] = depth
+
+
+def _measure(scene, exe: str, arm, read_stop) -> dict:
     import hashlib
     import time
 
