@@ -142,6 +142,18 @@ TEST(Forms, RoundHalfAtItsBoundaries) {
   EXPECT_EQ(round_half(-INFINITY), -65504.0f);
 }
 
+// roundUnorm8 gives each 8-bit code's value exactly: k / 255 correctly rounded to binary32 for all 256 codes, and a
+// value already a code's comes back unchanged (carried from 6f13d4d42).
+TEST(Forms, RoundUnorm8GivesEachCodeExactly) {
+  for (std::uint32_t k = 0; k <= 255; ++k) {
+    const float v = round_unorm8(float(k) / 255.0f);
+    EXPECT_EQ(v, float(k) / 255.0f) << k;  // k / 255 correctly rounded
+    EXPECT_EQ(round_unorm8(v), v) << k;
+  }
+  EXPECT_EQ(round_unorm8(-1.0f), 0.0f);  // clamped
+  EXPECT_EQ(round_unorm8(2.0f), 1.0f);
+}
+
 // ---- Runs A and B (34e3c543b): the explanation of the Vulkan failures, kept as a test --------------------------------
 
 // On both Vulkan executors (NVIDIA on the L4, KosmicKrisp on the mini) the fused kernel's binary16 rounding was the cast
