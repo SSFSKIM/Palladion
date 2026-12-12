@@ -1246,7 +1246,14 @@ TEST(Threading, ARunThatStopsEarlyCompletesWhatItSubmittedFirst) {
   std::string e;
   EXPECT_TRUE(run.run(*in.instance, ctx, &e).empty());
   EXPECT_NE(e.find("L5.read"), std::string::npos) << e;
-  EXPECT_TRUE(w.td->pending().empty());  // the producer's segments were completed before the run returned
+  // The producer's segments were completed, and their hooks have returned, before the run returned: the caller may then
+  // let the instance and its warmed set go (whoever holds an instance keeps it until every recording made from it is
+  // done), and the device may close.
+  EXPECT_TRUE(w.td->pending().empty());
+  ASSERT_FALSE(w.td->submitted().empty());
+  for (gpu::Serial s : w.td->submitted()) EXPECT_LE(s, w.td->device().finished());
+  ASSERT_TRUE(run.recordings[0]);
+  for (std::uint32_t seg = 0; seg < run.recordings[0]->segments(); ++seg) EXPECT_TRUE(run.recordings[0]->settled(seg)) << seg;
   run.release();
 }
 
@@ -1556,9 +1563,14 @@ TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice
     lower_bound.stream = ub.reservation.stream;
     gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), lower_bound);
     ASSERT_TRUE(adm.frame) << adm.what;
+    // A frame may be charged more than it asked (the layer charges in chunks, rounded up), so what it has free is read
+    // from it, never taken to be what was asked: the growth is the padding less whatever slack the charge left.
     const std::uint64_t free = adm.frame->reserved() - adm.frame->used();
-    EXPECT_EQ(growth(ub, *adm.frame), ub.reservation.total() > free ? ub.reservation.total() - free : 0);
-    if (na.textures) EXPECT_GT(growth(ub, *adm.frame), 0u);
+    ASSERT_GE(free, lower_bound.total());
+    const std::uint64_t padding = ub.reservation.total() - lower_bound.total();
+    const std::uint64_t slack = free - lower_bound.total();
+    EXPECT_EQ(growth(ub, *adm.frame), padding > slack ? padding - slack : 0);
+    if (na.textures && slack < padding) EXPECT_GT(growth(ub, *adm.frame), 0u);
     adm.frame->release();
   }
   EXPECT_GT(textured, 0u);

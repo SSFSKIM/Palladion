@@ -1058,16 +1058,23 @@ class Build {
           late[j] |= late[p];
         }
       }
-      const auto encoder = [&](std::size_t i) -> int {
-        const Pending& p = prog[i];
-        if (p.decl.kind == gpu::PassKind::Render) return 1;
-        if (p.decl.kind == gpu::PassKind::Native)
-          for (const gpu::UseDecl& use : p.uses)
-            if (use.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
-                              gpu::kStageTile))
-              return 1;
-        return 0;
-      };
+      // The encoder kind of each pass: a Render pass, or a Native pass the layer counts as a render encoder
+      // (gpu::nativeIsRender, the layer's definition, asked of the passes in program order before they are ordered).
+      std::vector<int> encoder_of(n, 0);
+      {
+        gpu::PassGraph program;
+        for (std::size_t i = 0; i < n; ++i) {
+          gpu::PassDecl d = prog[i].decl;
+          d.firstUse = std::uint32_t(program.uses.size());
+          d.useCount = std::uint32_t(prog[i].uses.size());
+          program.uses.insert(program.uses.end(), prog[i].uses.begin(), prog[i].uses.end());
+          program.passes.push_back(d);
+        }
+        for (std::size_t i = 0; i < n; ++i)
+          encoder_of[i] = prog[i].decl.kind == gpu::PassKind::Render ||
+                          (prog[i].decl.kind == gpu::PassKind::Native && gpu::nativeIsRender(program, std::uint32_t(i)));
+      }
+      const auto encoder = [&](std::size_t i) -> int { return encoder_of[i]; };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
       // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference

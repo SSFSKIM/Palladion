@@ -218,7 +218,8 @@ struct InstanceContext {
   /// description is random-access). Null: this frame's data for every node.
   std::function<const void*(std::int32_t offset)> frame_at;
   std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
-  /// The warmed pipelines the instance is recorded with, which it holds while it lives (Pipelines). A work whose
+  /// The warmed pipelines the instance is recorded with, which it holds (Pipelines: whoever holds the instance keeps it
+  /// until every recording made from it is done, `wait` on its last serial returned or its onDone run). A work whose
   /// implementation has a record callback and is not in the set fails to instantiate, by name. Null: an instance to
   /// inspect only (a plan's tool), whose recording is refused.
   std::shared_ptr<const Pipelines> pipelines;
@@ -325,8 +326,10 @@ struct Instance {
   std::vector<CapacityId> capacities;
   std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
   std::shared_ptr<const Pipelines> pipelines;   // the set it was instantiated against (InstanceContext::pipelines)
-  /// The registry snapshot it was made against, which its works' executables live in: held while it lives, and what
-  /// its retry is made against.
+  /// The registry snapshot it was made against, which its works' executables (their record callbacks and judges) live
+  /// in, and what its retry is made against. Whoever holds the instance keeps it, and so this and `pipelines`, until
+  /// every recording made from it is done: `wait` on the last serial of each has returned, or its onDone has run.
+  /// Letting go of a Recording handle ends nothing (the layer keeps no pipeline alive).
   std::shared_ptr<const RegistrySnapshot> registry;
   std::string print() const;
 };
@@ -384,7 +387,9 @@ struct Verdict {
 /// (the layer's readback is its one call out). A segment that is not judged is accepted. Every capacity a segment's
 /// judges can report has a place in the verdict (the lowering refuses a unit where they could not: L5.readback), so a
 /// demand is never dropped. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no
-/// reject, it does not give the frame's surface and retries (`retry`, from its own thread, after the hook returned).
+/// reject, it does not give the frame's surface and retries (`retry`, from its own thread, once the hook has returned:
+/// when `wait(serial)` returns, every onSegment hook and every onDone of that serial and of earlier ones has returned;
+/// onComplete callbacks of that serial run after the waiters wake, and N3 registers none).
 Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording) noexcept;
 
 struct SegmentOutcome {
