@@ -15,6 +15,7 @@
 
 #include "arms.h"
 #include "evidence.h"
+#include "salt.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_probe_free_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
@@ -161,6 +162,47 @@ testkit::Case whole_job() {
     out.push_back(std::move(bytes));
     return out;
   };
+}
+
+// graph-cost's salted copy (salt.h) meets this job's validation before graph-cost runs it unvalidated: the class
+// patched at load with a fixed salt (so the case is the same every run), every salted pipeline made and dispatched
+// once through the runs the cost launches use (the acceptance runs and the coverage runs), and what they wrote equal,
+// by digest, to what the unsalted class writes over the same runs. A validated process uses Apple's separate
+// validation part of its shader cache, so nothing this case compiles warms what graph-cost's arms measure.
+TEST(GraphCheck, SaltedCopyUnderValidation) {
+  constexpr std::uint32_t kFixedSalt = 0xF0C0FFEEu;
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    std::string e;
+    const std::shared_ptr<const RegistrySnapshot> salted_snapshot = salted_world(kFixedSalt, &e);
+    ASSERT_TRUE(salted_snapshot) << e;
+    std::size_t salted = 0;
+    const std::vector<PipelineDecl> decls = warm_declarations(*salted_snapshot, *d);
+    for (const PipelineDecl& p : decls)
+      std::visit([&](const auto& x) { salted += x.module->id.find("~saltf0c0ffee") != std::string::npos ? 1 : 0; }, p);
+    EXPECT_EQ(salted, decls.size()) << "pipelines of the salted class on unsalted code";
+    const Exec plain = exec(*d);
+    ASSERT_TRUE(plain.device);
+    Exec sx;
+    sx.device = d.get();
+    sx.kernels = true;
+    sx.registry = salted_snapshot;
+    sx.pipelines = Pipelines::warm(*salted_snapshot, *d, nullptr, &e);
+    ASSERT_TRUE(sx.pipelines) << e;
+    const Dispatched u = dispatch_every(plain), v = dispatch_every(sx);
+    EXPECT_EQ(u.error, "");
+    EXPECT_EQ(v.error, "");
+    EXPECT_EQ(v.held, u.held);
+    EXPECT_EQ(v.distinct, v.held);
+    EXPECT_EQ(v.by_all, v.held);
+    EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " salted pipelines no run dispatched";
+    EXPECT_EQ(v.digest, u.digest) << "the salted class wrote other bytes than the shipped one";
+    std::printf("graph-check salted copy under validation, salt 0x%08x: %zu of %zu pipelines salted, %zu dispatched; "
+                "digest %016llx, the shipped class's %016llx\n",
+                kFixedSalt, salted, decls.size(), v.by_all, (unsigned long long)v.digest, (unsigned long long)u.digest);
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
