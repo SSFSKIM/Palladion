@@ -550,6 +550,25 @@ class Scene:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
         return _Emitter(self).emit()
 
+    def intervals(self) -> tuple[T.Interval, ...]:
+        """The scene's intervals in wire order: element i is interval i of the timing table
+        `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
+        return tuple(self._intervals)
+
+    def timing_wire(self) -> bytes:
+        """A wire container of this scene's timing alone: its frame rate, and the timing table
+        (root, intervals, groups, constraints, weights) and cues `to_wire` writes, in a scene
+        of no nodes. `to_wire`'s own code writes it, over this scene's own timing state, so
+        the table is the one `to_wire` writes (an interval names no node). Readable while the
+        scene is compiling, where the whole wire may not be (what its nodes read is attached
+        last); it reads the scene and changes nothing."""
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
+        t = Scene(self._frame_rate)  # a carrier, dropped on return (and with it from `scenes`)
+        t.timeline, t._intervals, t._grouped = self.timeline, self._intervals, self._grouped
+        t._constraints, t._cues = self._constraints, self._cues
+        return _Emitter(t).emit()
+
     def write_wire(self, path) -> None:
         data = self.to_wire()
         tmp = f"{path}.tmp.{os.getpid()}"
