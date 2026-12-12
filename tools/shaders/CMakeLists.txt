@@ -59,11 +59,11 @@ endfunction()
 # "palladion/shaders/<target>.h") declares `std::shared_ptr<const palladion::gpu::ShaderModule> <namespace>::<module>()`
 # for each module: SPIR-V and Metal text, the entry points, no bind-group layout. NO_CONTRACT pins floating-point
 # contraction off in both and sets the modules' noContract mark; `//! mutation-safe` in a module sets its mutationSafe
-# mark. shaders/gpu is on the include path (`import palladion.gpu.table;`).
+# mark. shaders/gpu is on the include path (`import palladion.gpu.table;`), then each directory INCLUDES names.
 set(PLD_SHADERS_GPU "${CMAKE_SOURCE_DIR}/shaders/gpu" CACHE INTERNAL "")
 
 function(pld_gpu_shader_library target)
-  cmake_parse_arguments(A "NO_CONTRACT" "NAMESPACE" "SOURCES" ${ARGN})
+  cmake_parse_arguments(A "NO_CONTRACT" "NAMESPACE" "SOURCES;INCLUDES" ${ARGN})
   set(out "${CMAKE_CURRENT_BINARY_DIR}/${target}")
   set(gen_sources "")
   set(names "")
@@ -71,6 +71,12 @@ function(pld_gpu_shader_library target)
   if(A_NO_CONTRACT)
     list(APPEND flags --no-contract)
   endif()
+  # INCLUDES: more directories an `import` resolves against, after shaders/gpu (a consumer's own modules, so
+  # `import palladion.graph.forms;` finds <dir>/palladion/graph/forms.slang wherever the importing file is).
+  foreach(inc IN LISTS A_INCLUDES)
+    get_filename_component(inc_abs "${inc}" ABSOLUTE)
+    list(APPEND flags -I "${inc_abs}")
+  endforeach()
   foreach(src IN LISTS A_SOURCES)
     get_filename_component(abs "${src}" ABSOLUTE)
     get_filename_component(name "${src}" NAME_WE)
