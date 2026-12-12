@@ -1,4 +1,4 @@
-manim 0.20.1; python 3.12.16 at /home/ubuntu/c1/c3-v10-suspension/env/bin/python
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
 Circumscribe is a Succession: True
 starts ['0.0', '0.1', '0.30000000000000004', '0.6000000000000001']
 MoveAlongPath, MoveAlongPath at lag_ratio 1:

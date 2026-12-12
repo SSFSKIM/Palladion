@@ -1,89 +1,85 @@
-"""Change 1's cost, a shape match over V10's writers record (same population filter as recount.py):
-a play is refused when two of its leaves share a family member (the record's `pairs`) and their
-windows share time (start < other's end both ways, a top-level leaf's end being the play's; members of one Succession in turn do not),
-and, separately, plays whose only sharing pairs are members of one group (not a Succession) in turn,
-refused unless the class pair is pinned by a run (none of the record's is). The gap test below is
-kept for the record: its shape was withdrawn, so a match there is refused too."""
-import json, collections as C
-V = "/Users/new/.local/share/palladion-c3/v10/suspension/"
-LEFT = {tuple(k) for k in json.load(open(V + "playcount-diff.json"))}
+"""The cost of part 1's co-write rule under Scene(frame_clock="manim") (the frame-clock plan's section 10,
+page v3), a shape match over V10's writers record: per play of the owner's set, the leaves that share a
+family member with another (the record's `pairs`, Manim's families), their classes, the groups above each
+(`chain`: kind, lag_ratio, rate), windows and rates. A play is refused when any sharing pair is not admitted.
+A pair is admitted only as a row of compile.py's `_SUCCESSION_TURNS` under its conditions, as far as the
+record shows them: the two in turn (the earlier one ends before the later begins) under one Succession (or
+Circumscribe) that is the innermost group of both with the same chain, its lag_ratio 1, every group of the
+chain linear, the pair's classes and rates a row's, both of positive length. The record does not tell two
+Successions with equal chains apart, nor show wrappers other than as chain kinds, so this is a shape match.
+Usage: python3 family_count.py <V10's suspension directory> (it holds writers.jsonl and playcount-diff.json,
+the population filter V10's writers-summary.out uses); not in the repository."""
+import collections as C
+import json
+import sys
+from pathlib import Path
+
+V = Path(sys.argv[1])
+LEFT = {tuple(k) for k in json.load(open(V / "playcount-diff.json"))}
 key = lambda d: (d.get("video"), d.get("unit"), d["scene"])
 EPS = 1e-9
+ROWS = {  # compile.py's _SUCCESSION_TURNS, by the record's class names: (earlier rates, later rates)
+    ("Create", "FadeOut", "Circumscribe"): ({"smooth"}, {"smooth"}),
+    ("FadeIn", "FadeOut", "Succession"): ({"smooth"}, {"smooth"}),
+    ("MoveAlongPath", "FadeOut", "Succession"): ({"linear"}, {"smooth"}),
+    ("FadeIn", "MoveAlongPath", "Succession"): ({"smooth"}, {"linear"}),
+    ("_MethodAnimation", "FadeOut", "Succession"): ({"ease_in_quad", "smooth"}, {"smooth"}),
+}
+SUCC = {"Succession", "Circumscribe"}
 video = unit = None
 rows = []
-for l in open(V + "writers.jsonl"):
-    d = json.loads(l)
+for line in open(V / "writers.jsonl"):
+    d = json.loads(line)
     if d["t"] == "module":
         video, unit = d.get("video"), d.get("unit")
     if d["t"] == "writers":
         d.setdefault("video", video); d.setdefault("unit", unit)
         if key(d) not in LEFT:
             rows.append(d)
-SUCC = {"Succession", "Circumscribe"}  # Circumscribe is a Succession in the release (group_turns.out) and the SDK
-place = lambda l: "top" if not l["chain"] else ("succ" if any(c[0] in SUCC for c in l["chain"]) else "group")
+fv = lambda ks: (f"{len(ks)} plays; {len({k[:3] for k in ks})} scenes, {len({k[:2] for k in ks})} files, "
+                 f"{len({k[0] for k in ks})} videos")
 
 
-def inner(a, b):
-    """The innermost group the two leaves share, as (kind, the lag of that level), or None."""
-    common = None
-    for x, y in zip(a["chain"], b["chain"]):
-        if x != y:
-            break
-        common = x
-    return common
-fv = lambda ks: f"{len(ks)} plays; {len({k[:3] for k in ks})} scenes, {len({k[:2] for k in ks})} files, {len({k[0] for k in ks})} videos"
-share_any, refused, gap_ok, pc = set(), set(), set(), C.Counter()
-turns, turn_pairs = set(), C.defaultdict(set)
+def admitted(a, b):
+    """The row a sharing pair is admitted as, or None."""
+    if not a["chain"] or a["chain"] != b["chain"] or a["chain"][-1][0] not in SUCC:
+        return None
+    kind, lag, _ = a["chain"][-1]
+    if lag != 1.0 or any(r != "linear" for _, _, r in a["chain"]):
+        return None
+    if not (a["end"] <= b["start"] + EPS and a["end"] - a["start"] > EPS and b["end"] - b["start"] > EPS):
+        return None
+    row = (a["cls"], b["cls"], kind)
+    rates = ROWS.get(row)
+    if rates is None or a["rate"]["name"] not in rates[0] or b["rate"]["name"] not in rates[1]:
+        return None
+    return row
+
+
+sharing, refused, refused_pairs, turns = set(), set(), C.Counter(), C.defaultdict(set)
 t78 = set()
 for d in rows:
     k = key(d) + (d["play"],)
-    L, N = d["leaves"], d["duration"]
-    if d["pairs"]:
-        share_any.add(k)
+    L = d["leaves"]
+    if not d["pairs"]:
+        continue
+    sharing.add(k)
     for i, j, n in d["pairs"]:
         a, b = L[i], L[j]
         if a["transform"] and b["transform"] and isinstance(a.get("props"), list) and isinstance(b.get("props"), list) \
                 and set(a["props"]) != set(b["props"]):
             t78.add(k)
-    deg = C.Counter()
-    for i, j, n in d["pairs"]:
-        deg[i] += 1; deg[j] += 1
-    bad = False
-    for i, j, n in d["pairs"]:
-        a, b = L[i], L[j]
-        ea = N if place(a) == "top" else a["end"]  # the release draws a top-level leaf to the play's end
-        eb = N if place(b) == "top" else b["end"]
-        if not (a["start"] < eb - EPS and b["start"] < ea - EPS):
-            g = inner(a, b)
-            if g is not None and g[0] not in SUCC:  # members of one group in turn: refused but for a pinned pair
-                turns.add(k)
-                turn_pairs[(a["cls"], b["cls"], g[0], g[1])].add(k)
-            continue  # no shared time: Succession members in turn
-        if a["cls"] == "_MethodAnimation" and b["cls"] == "Rotate" and place(a) == "top" and place(b) == "succ" \
-                and a["end"] < N - EPS and EPS < b["start"] < N - EPS and abs(b["end"] - N) < EPS \
-                and a.get("props") == ["points"] and b.get("props") == ["points"] and deg[i] == deg[j] == 1:
-            gap_ok.add(k)
-        bad = True
-        pc[(a["cls"], b["cls"])] += 1
-    if bad:
-        refused.add(k)
-print("plays with a sharing pair:", fv(share_any))
-print("refused under change 1 (family, shared time):", fv(refused))
-print("members of one group in turn on one family (refused but for a pinned pair):", fv(turns))
-for pk, ks in sorted(turn_pairs.items(), key=lambda x: -len(x[1])):
-    print("   ", pk, fv(ks))
-print("refused in all, no group pair pinned by the record:", fv(refused | turns))
-succ_turns = set()
-for d in rows:
-    k = key(d) + (d["play"],)
-    for i, j, n in d["pairs"]:
-        a, b = d["leaves"][i], d["leaves"][j]
-        g = inner(a, b)
-        if g is not None and g[0] in SUCC and not (a["start"] < b["end"] - EPS and b["start"] < a["end"] - EPS):
-            succ_turns.add((k, a["cls"], b["cls"], g[0]))
-c = C.Counter((x[1], x[2], x[3]) for x in succ_turns)
-print("Succession members in turn on one family (not refused), by pair:", c.most_common(6),
-      fv({x[0] for x in succ_turns}))
-print("  of V10's 78:", len(refused & t78), "refused;", len(t78 - refused), "not:", sorted(t78 - refused))
-print("  gap shapes admitted:", fv(gap_ok - refused))
-print("  pairs (earlier, later): plays-pairs, top 12:", pc.most_common(12))
+        row = admitted(a, b)
+        if row is None:
+            refused.add(k)
+            refused_pairs[(a["cls"], b["cls"])] += 1
+        else:
+            turns[row].add(k)
+print("plays with a sharing pair:", fv(sharing))
+print("refused under the option (any sharing pair not admitted):", fv(refused))
+print("  of V10's 78:", len(refused & t78), "refused;", len(t78 - refused), "not")
+print("built (every sharing pair a row's turn):", fv(sharing - refused))
+print("turns admitted per row (plays with at least one; a play may be refused for another pair):")
+for row in ROWS:
+    print(f"    {row}: {fv(turns[row])}, of them built {len(turns[row] - refused)}")
+print("refused pairs (earlier, later): pairs, top 12:", refused_pairs.most_common(12))

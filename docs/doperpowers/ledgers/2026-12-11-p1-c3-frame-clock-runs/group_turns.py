@@ -9,6 +9,7 @@ frame, N = 30, is the play's end). Per frame k (drawn after frame k's update), w
 the scene, its centre, and the group's members begun.
 Run in the pinned release's venv (tests/parity/README.md), from this directory: python -I -B group_turns.py
 (its first line names the release and interpreter it ran)"""
+import os
 import sys
 import tempfile
 
@@ -19,7 +20,7 @@ from manim import (Scene, Dot, Line, Triangle, AnimationGroup, Succession, MoveA
 FPS = 30
 r9 = lambda v: round(float(v), 9)
 smooth = rate_functions.smooth
-print(f"manim {manim.__version__}; python {sys.version.split()[0]} at {sys.executable}")
+print(f"manim {manim.__version__}; python {sys.version.split()[0]} at {sys.executable.replace(os.path.expanduser('~'), '~', 1)}")
 print(f"Circumscribe is a Succession: {issubclass(Circumscribe, Succession)}")
 along = lambda d, a, b, r: MoveAlongPath(d, Line([*a, 0], [*b, 0]), run_time=r, rate_func=smooth)
 rows = []

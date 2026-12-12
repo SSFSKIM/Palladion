@@ -1,0 +1,409 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+Create->FadeOut, Circumscribe alone: covered Circumscribe(fade_out=True, run_time=1.4, stroke_width=0.01): Create then FadeOut of its frame, 0.7 s each, smooth; a blue square, its frame red
+  frame 0: red on centre (0.35, 0.35) box (0.35, 0.35, 0.35, 0.35) opacity 1.0
+  frame 1: red on centre (0.344269588, 0.35) box (0.338539177, 0.35, 0.35, 0.35) opacity 1.0
+  frame 2: red on centre (0.335141283, 0.35) box (0.320282566, 0.35, 0.35, 0.35) opacity 1.0
+  frame 3: red on centre (0.320692184, 0.35) box (0.291384368, 0.35, 0.35, 0.35) opacity 1.0
+  frame 4: red on centre (0.298048839, 0.35) box (0.246097678, 0.35, 0.35, 0.35) opacity 1.0
+  frame 5: red on centre (0.263115391, 0.35) box (0.176230783, 0.35, 0.35, 0.35) opacity 1.0
+  frame 6: red on centre (0.210501892, 0.35) box (0.071003784, 0.35, 0.35, 0.35) opacity 1.0
+  frame 7: red on centre (0.134062773, 0.35) box (-0.081874454, 0.35, 0.35, 0.35) opacity 1.0
+  frame 8: red on centre (0.028624867, 0.35) box (-0.292750266, 0.35, 0.35, 0.35) opacity 1.0
+  frame 9: red on centre (0.0, 0.243141048) box (-0.35, 0.136282097, 0.35, 0.35) opacity 1.0
+  frame 10: red on centre (0.0, 0.084067174) box (-0.35, -0.181865651, 0.35, 0.35) opacity 1.0
+  frame 11: red on centre (0.0, -0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 12: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 13: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 14: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 15: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 16: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 17: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 18: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 19: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 20: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 21: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 22: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.995906849
+  frame 23: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.989386631
+  frame 24: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.979065846
+  frame 25: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.962892028
+  frame 26: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.937939565
+  frame 27: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.900358494
+  frame 28: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.845759124
+  frame 29: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.770446334
+  frame 30: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.673672177
+  frame 31: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.560047982
+  frame 32: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.439952018
+  frame 33: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.326327823
+  frame 34: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.229553666
+  frame 35: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.154240876
+  frame 36: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.099641506
+  frame 37: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.062060435
+  frame 38: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.037107972
+  frame 39: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.020934154
+  frame 40: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.010613369
+  frame 41: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.004093151
+  frame 42: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 43: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+  frame 44: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0
+Create->FadeOut, two Circumscribes in a LaggedStart: covered LaggedStart(Circumscribe(a, fade_out=True, run_time=1.2), the same of b, lag_ratio=0.5), linear: Create then FadeOut of each frame, 0.6 s each, smooth; squares green, frames red (a's) and blue (b's)
+  frame 0: red on centre (0.35, 0.35) box (0.35, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 1: red on centre (0.343026402, 0.35) box (0.336052804, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 2: red on centre (0.331035588, 0.35) box (0.312071176, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 3: red on centre (0.310619583, 0.35) box (0.271239166, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 4: red on centre (0.276433589, 0.35) box (0.202867178, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 5: red on centre (0.220758361, 0.35) box (0.091516723, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 6: red on centre (0.134062773, 0.35) box (-0.081874454, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 7: red on centre (0.008063611, 0.35) box (-0.333872778, 0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 8: red on centre (-0.0, 0.19216525) box (-0.35, 0.034330499, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 9: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 10: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 11: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 12: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 13: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 14: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 15: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 16: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 17: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 18: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue on centre (2.35, 0.35) box (2.35, 0.35, 2.35, 0.35) opacity 1.0
+  frame 19: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.995018858; blue on centre (2.343026402, 0.35) box (2.336052804, 0.35, 2.35, 0.35) opacity 1.0
+  frame 20: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.986453992; blue on centre (2.331035588, 0.35) box (2.312071176, 0.35, 2.35, 0.35) opacity 1.0
+  frame 21: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.971871131; blue on centre (2.310619583, 0.35) box (2.271239166, 0.35, 2.35, 0.35) opacity 1.0
+  frame 22: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.947452564; blue on centre (2.276433589, 0.35) box (2.202867178, 0.35, 2.35, 0.35) opacity 1.0
+  frame 23: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.907684544; blue on centre (2.220758361, 0.35) box (2.091516723, 0.35, 2.35, 0.35) opacity 1.0
+  frame 24: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.845759124; blue on centre (2.134062773, 0.35) box (1.918125546, 0.35, 2.35, 0.35) opacity 1.0
+  frame 25: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.755759722; blue on centre (2.008063611, 0.35) box (1.666127222, 0.35, 2.35, 0.35) opacity 1.0
+  frame 26: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.637260893; blue on centre (2.0, 0.19216525) box (1.65, 0.034330499, 2.35, 0.35) opacity 1.0
+  frame 27: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.5; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 28: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.362739107; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 29: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.244240278; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 30: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.154240876; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 31: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.092315456; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 32: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.052547436; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 33: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.028128869; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 34: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.013546008; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 35: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.004981142; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 36: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 37: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.995018858
+  frame 38: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.986453992
+  frame 39: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.971871131
+  frame 40: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.947452564
+  frame 41: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.907684544
+  frame 42: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.845759124
+  frame 43: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.755759722
+  frame 44: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.637260893
+  frame 45: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.5
+  frame 46: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.362739107
+  frame 47: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.244240278
+  frame 48: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.154240876
+  frame 49: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.092315456
+  frame 50: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.052547436
+  frame 51: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.028128869
+  frame 52: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.013546008
+  frame 53: red on centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 0.0; blue on centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 0.004981142
+  frame 54: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue off centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 55: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue off centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+  frame 56: red off centre (0.0, 0.0) box (-0.35, -0.35, 0.35, 0.35) opacity 1.0; blue off centre (2.0, 0.0) box (1.65, -0.35, 2.35, 0.35) opacity 1.0
+FadeIn->FadeOut: covered Succession(FadeIn(a, 0.1 s), Wait(1.35), FadeOut(a, 0.15 s)), each smooth; a filled square
+  frame 0: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.0
+  frame 1: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.154240876
+  frame 2: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.845759124
+  frame 3: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 4: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 5: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 6: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 7: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 8: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 9: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 10: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 11: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 12: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 13: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 14: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 15: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 16: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 17: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 18: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 19: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 20: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 21: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 22: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 23: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 24: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 25: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 26: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 27: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 28: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 29: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 30: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 31: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 32: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 33: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 34: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 35: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 36: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 37: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 38: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 39: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 40: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 41: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 42: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 43: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 44: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.986453992
+  frame 45: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.845759124
+  frame 46: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.362739107
+  frame 47: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 0.052547436
+  frame 48: red off centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 49: red off centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 50: red off centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+MoveAlongPath->FadeOut: covered Succession(a dot along (-1, 0)->(1, 0) in 1.1 s, linear; Wait(0.25); FadeOut(dot, 0.15 s), smooth)
+  frame 0: red on centre (-1.0, 0.0) box (-1.08, -0.08, -0.92, 0.08) opacity 1.0
+  frame 1: red on centre (-0.939393939, 0.0) box (-1.019393939, -0.08, -0.859393939, 0.08) opacity 1.0
+  frame 2: red on centre (-0.878787879, 0.0) box (-0.958787879, -0.08, -0.798787879, 0.08) opacity 1.0
+  frame 3: red on centre (-0.818181818, 0.0) box (-0.898181818, -0.08, -0.738181818, 0.08) opacity 1.0
+  frame 4: red on centre (-0.757575758, 0.0) box (-0.837575758, -0.08, -0.677575758, 0.08) opacity 1.0
+  frame 5: red on centre (-0.696969697, 0.0) box (-0.776969697, -0.08, -0.616969697, 0.08) opacity 1.0
+  frame 6: red on centre (-0.636363636, 0.0) box (-0.716363636, -0.08, -0.556363636, 0.08) opacity 1.0
+  frame 7: red on centre (-0.575757576, 0.0) box (-0.655757576, -0.08, -0.495757576, 0.08) opacity 1.0
+  frame 8: red on centre (-0.515151515, 0.0) box (-0.595151515, -0.08, -0.435151515, 0.08) opacity 1.0
+  frame 9: red on centre (-0.454545455, 0.0) box (-0.534545455, -0.08, -0.374545455, 0.08) opacity 1.0
+  frame 10: red on centre (-0.393939394, 0.0) box (-0.473939394, -0.08, -0.313939394, 0.08) opacity 1.0
+  frame 11: red on centre (-0.333333333, 0.0) box (-0.413333333, -0.08, -0.253333333, 0.08) opacity 1.0
+  frame 12: red on centre (-0.272727273, 0.0) box (-0.352727273, -0.08, -0.192727273, 0.08) opacity 1.0
+  frame 13: red on centre (-0.212121212, 0.0) box (-0.292121212, -0.08, -0.132121212, 0.08) opacity 1.0
+  frame 14: red on centre (-0.151515152, 0.0) box (-0.231515152, -0.08, -0.071515152, 0.08) opacity 1.0
+  frame 15: red on centre (-0.090909091, 0.0) box (-0.170909091, -0.08, -0.010909091, 0.08) opacity 1.0
+  frame 16: red on centre (-0.03030303, 0.0) box (-0.11030303, -0.08, 0.04969697, 0.08) opacity 1.0
+  frame 17: red on centre (0.03030303, 0.0) box (-0.04969697, -0.08, 0.11030303, 0.08) opacity 1.0
+  frame 18: red on centre (0.090909091, 0.0) box (0.010909091, -0.08, 0.170909091, 0.08) opacity 1.0
+  frame 19: red on centre (0.151515152, 0.0) box (0.071515152, -0.08, 0.231515152, 0.08) opacity 1.0
+  frame 20: red on centre (0.212121212, 0.0) box (0.132121212, -0.08, 0.292121212, 0.08) opacity 1.0
+  frame 21: red on centre (0.272727273, 0.0) box (0.192727273, -0.08, 0.352727273, 0.08) opacity 1.0
+  frame 22: red on centre (0.333333333, 0.0) box (0.253333333, -0.08, 0.413333333, 0.08) opacity 1.0
+  frame 23: red on centre (0.393939394, 0.0) box (0.313939394, -0.08, 0.473939394, 0.08) opacity 1.0
+  frame 24: red on centre (0.454545455, 0.0) box (0.374545455, -0.08, 0.534545455, 0.08) opacity 1.0
+  frame 25: red on centre (0.515151515, 0.0) box (0.435151515, -0.08, 0.595151515, 0.08) opacity 1.0
+  frame 26: red on centre (0.575757576, 0.0) box (0.495757576, -0.08, 0.655757576, 0.08) opacity 1.0
+  frame 27: red on centre (0.636363636, 0.0) box (0.556363636, -0.08, 0.716363636, 0.08) opacity 1.0
+  frame 28: red on centre (0.696969697, 0.0) box (0.616969697, -0.08, 0.776969697, 0.08) opacity 1.0
+  frame 29: red on centre (0.757575758, 0.0) box (0.677575758, -0.08, 0.837575758, 0.08) opacity 1.0
+  frame 30: red on centre (0.818181818, 0.0) box (0.738181818, -0.08, 0.898181818, 0.08) opacity 1.0
+  frame 31: red on centre (0.878787879, 0.0) box (0.798787879, -0.08, 0.958787879, 0.08) opacity 1.0
+  frame 32: red on centre (0.939393939, 0.0) box (0.859393939, -0.08, 1.019393939, 0.08) opacity 1.0
+  frame 33: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 34: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 35: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 36: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 37: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 38: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 39: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 40: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 41: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.986453992
+  frame 42: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.845759124
+  frame 43: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.362739107
+  frame 44: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.052547436
+  frame 45: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 46: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 47: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+FadeIn->MoveAlongPath: covered Succession(FadeIn(dot, 0.1 s), smooth; the dot along (-1, 0)->(1, 0) in 1.1 s, linear)
+  frame 0: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 1: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.154240876
+  frame 2: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.845759124
+  frame 3: red on centre (-1.0, 0.0) box (-1.08, -0.08, -0.92, 0.08) opacity 1.0
+  frame 4: red on centre (-0.939393939, 0.0) box (-1.019393939, -0.08, -0.859393939, 0.08) opacity 1.0
+  frame 5: red on centre (-0.878787879, 0.0) box (-0.958787879, -0.08, -0.798787879, 0.08) opacity 1.0
+  frame 6: red on centre (-0.818181818, 0.0) box (-0.898181818, -0.08, -0.738181818, 0.08) opacity 1.0
+  frame 7: red on centre (-0.757575758, 0.0) box (-0.837575758, -0.08, -0.677575758, 0.08) opacity 1.0
+  frame 8: red on centre (-0.696969697, 0.0) box (-0.776969697, -0.08, -0.616969697, 0.08) opacity 1.0
+  frame 9: red on centre (-0.636363636, 0.0) box (-0.716363636, -0.08, -0.556363636, 0.08) opacity 1.0
+  frame 10: red on centre (-0.575757576, 0.0) box (-0.655757576, -0.08, -0.495757576, 0.08) opacity 1.0
+  frame 11: red on centre (-0.515151515, 0.0) box (-0.595151515, -0.08, -0.435151515, 0.08) opacity 1.0
+  frame 12: red on centre (-0.454545455, 0.0) box (-0.534545455, -0.08, -0.374545455, 0.08) opacity 1.0
+  frame 13: red on centre (-0.393939394, 0.0) box (-0.473939394, -0.08, -0.313939394, 0.08) opacity 1.0
+  frame 14: red on centre (-0.333333333, 0.0) box (-0.413333333, -0.08, -0.253333333, 0.08) opacity 1.0
+  frame 15: red on centre (-0.272727273, 0.0) box (-0.352727273, -0.08, -0.192727273, 0.08) opacity 1.0
+  frame 16: red on centre (-0.212121212, 0.0) box (-0.292121212, -0.08, -0.132121212, 0.08) opacity 1.0
+  frame 17: red on centre (-0.151515152, 0.0) box (-0.231515152, -0.08, -0.071515152, 0.08) opacity 1.0
+  frame 18: red on centre (-0.090909091, 0.0) box (-0.170909091, -0.08, -0.010909091, 0.08) opacity 1.0
+  frame 19: red on centre (-0.03030303, 0.0) box (-0.11030303, -0.08, 0.04969697, 0.08) opacity 1.0
+  frame 20: red on centre (0.03030303, 0.0) box (-0.04969697, -0.08, 0.11030303, 0.08) opacity 1.0
+  frame 21: red on centre (0.090909091, 0.0) box (0.010909091, -0.08, 0.170909091, 0.08) opacity 1.0
+  frame 22: red on centre (0.151515152, 0.0) box (0.071515152, -0.08, 0.231515152, 0.08) opacity 1.0
+  frame 23: red on centre (0.212121212, 0.0) box (0.132121212, -0.08, 0.292121212, 0.08) opacity 1.0
+  frame 24: red on centre (0.272727273, 0.0) box (0.192727273, -0.08, 0.352727273, 0.08) opacity 1.0
+  frame 25: red on centre (0.333333333, 0.0) box (0.253333333, -0.08, 0.413333333, 0.08) opacity 1.0
+  frame 26: red on centre (0.393939394, 0.0) box (0.313939394, -0.08, 0.473939394, 0.08) opacity 1.0
+  frame 27: red on centre (0.454545455, 0.0) box (0.374545455, -0.08, 0.534545455, 0.08) opacity 1.0
+  frame 28: red on centre (0.515151515, 0.0) box (0.435151515, -0.08, 0.595151515, 0.08) opacity 1.0
+  frame 29: red on centre (0.575757576, 0.0) box (0.495757576, -0.08, 0.655757576, 0.08) opacity 1.0
+  frame 30: red on centre (0.636363636, 0.0) box (0.556363636, -0.08, 0.716363636, 0.08) opacity 1.0
+  frame 31: red on centre (0.696969697, 0.0) box (0.616969697, -0.08, 0.776969697, 0.08) opacity 1.0
+  frame 32: red on centre (0.757575758, 0.0) box (0.677575758, -0.08, 0.837575758, 0.08) opacity 1.0
+  frame 33: red on centre (0.818181818, 0.0) box (0.738181818, -0.08, 0.898181818, 0.08) opacity 1.0
+  frame 34: red on centre (0.878787879, 0.0) box (0.798787879, -0.08, 0.958787879, 0.08) opacity 1.0
+  frame 35: red on centre (0.939393939, 0.0) box (0.859393939, -0.08, 1.019393939, 0.08) opacity 1.0
+  frame 36: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 37: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 38: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 39: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+FadeIn->MoveAlongPath->FadeOut, the owner's shape: covered Succession(FadeIn(dot, 0.1 s), smooth; along (-1, 0)->(1, 0) in 1.1 s, linear; Wait(0.25); FadeOut(dot, 0.15 s), smooth): the three pairs of the rows above in one Succession
+  frame 0: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 1: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.154240876
+  frame 2: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.845759124
+  frame 3: red on centre (-1.0, 0.0) box (-1.08, -0.08, -0.92, 0.08) opacity 1.0
+  frame 4: red on centre (-0.939393939, 0.0) box (-1.019393939, -0.08, -0.859393939, 0.08) opacity 1.0
+  frame 5: red on centre (-0.878787879, 0.0) box (-0.958787879, -0.08, -0.798787879, 0.08) opacity 1.0
+  frame 6: red on centre (-0.818181818, 0.0) box (-0.898181818, -0.08, -0.738181818, 0.08) opacity 1.0
+  frame 7: red on centre (-0.757575758, 0.0) box (-0.837575758, -0.08, -0.677575758, 0.08) opacity 1.0
+  frame 8: red on centre (-0.696969697, 0.0) box (-0.776969697, -0.08, -0.616969697, 0.08) opacity 1.0
+  frame 9: red on centre (-0.636363636, 0.0) box (-0.716363636, -0.08, -0.556363636, 0.08) opacity 1.0
+  frame 10: red on centre (-0.575757576, 0.0) box (-0.655757576, -0.08, -0.495757576, 0.08) opacity 1.0
+  frame 11: red on centre (-0.515151515, 0.0) box (-0.595151515, -0.08, -0.435151515, 0.08) opacity 1.0
+  frame 12: red on centre (-0.454545455, 0.0) box (-0.534545455, -0.08, -0.374545455, 0.08) opacity 1.0
+  frame 13: red on centre (-0.393939394, 0.0) box (-0.473939394, -0.08, -0.313939394, 0.08) opacity 1.0
+  frame 14: red on centre (-0.333333333, 0.0) box (-0.413333333, -0.08, -0.253333333, 0.08) opacity 1.0
+  frame 15: red on centre (-0.272727273, 0.0) box (-0.352727273, -0.08, -0.192727273, 0.08) opacity 1.0
+  frame 16: red on centre (-0.212121212, 0.0) box (-0.292121212, -0.08, -0.132121212, 0.08) opacity 1.0
+  frame 17: red on centre (-0.151515152, 0.0) box (-0.231515152, -0.08, -0.071515152, 0.08) opacity 1.0
+  frame 18: red on centre (-0.090909091, 0.0) box (-0.170909091, -0.08, -0.010909091, 0.08) opacity 1.0
+  frame 19: red on centre (-0.03030303, 0.0) box (-0.11030303, -0.08, 0.04969697, 0.08) opacity 1.0
+  frame 20: red on centre (0.03030303, 0.0) box (-0.04969697, -0.08, 0.11030303, 0.08) opacity 1.0
+  frame 21: red on centre (0.090909091, 0.0) box (0.010909091, -0.08, 0.170909091, 0.08) opacity 1.0
+  frame 22: red on centre (0.151515152, 0.0) box (0.071515152, -0.08, 0.231515152, 0.08) opacity 1.0
+  frame 23: red on centre (0.212121212, 0.0) box (0.132121212, -0.08, 0.292121212, 0.08) opacity 1.0
+  frame 24: red on centre (0.272727273, 0.0) box (0.192727273, -0.08, 0.352727273, 0.08) opacity 1.0
+  frame 25: red on centre (0.333333333, 0.0) box (0.253333333, -0.08, 0.413333333, 0.08) opacity 1.0
+  frame 26: red on centre (0.393939394, 0.0) box (0.313939394, -0.08, 0.473939394, 0.08) opacity 1.0
+  frame 27: red on centre (0.454545455, 0.0) box (0.374545455, -0.08, 0.534545455, 0.08) opacity 1.0
+  frame 28: red on centre (0.515151515, 0.0) box (0.435151515, -0.08, 0.595151515, 0.08) opacity 1.0
+  frame 29: red on centre (0.575757576, 0.0) box (0.495757576, -0.08, 0.655757576, 0.08) opacity 1.0
+  frame 30: red on centre (0.636363636, 0.0) box (0.556363636, -0.08, 0.716363636, 0.08) opacity 1.0
+  frame 31: red on centre (0.696969697, 0.0) box (0.616969697, -0.08, 0.776969697, 0.08) opacity 1.0
+  frame 32: red on centre (0.757575758, 0.0) box (0.677575758, -0.08, 0.837575758, 0.08) opacity 1.0
+  frame 33: red on centre (0.818181818, 0.0) box (0.738181818, -0.08, 0.898181818, 0.08) opacity 1.0
+  frame 34: red on centre (0.878787879, 0.0) box (0.798787879, -0.08, 0.958787879, 0.08) opacity 1.0
+  frame 35: red on centre (0.939393939, 0.0) box (0.859393939, -0.08, 1.019393939, 0.08) opacity 1.0
+  frame 36: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 37: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 38: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 39: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 40: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 41: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 42: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 43: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 44: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.986453992
+  frame 45: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.845759124
+  frame 46: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.362739107
+  frame 47: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.052547436
+  frame 48: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 49: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+  frame 50: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0
+FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart: covered LaggedStart(Succession(FadeIn(d, 0.08 s), along (-1, 0)->(1, 0) in 0.56 s, FadeOut(d, 0.08 s)), the same of e along (-1, -1)->(1, -1), lag_ratio=0.45), linear; d red, e blue
+  frame 0: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 1: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.300267152; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 2: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.971871131; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 3: red on centre (-0.928571429, 0.0) box (-1.008571429, -0.08, -0.848571429, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 4: red on centre (-0.80952381, 0.0) box (-0.88952381, -0.08, -0.72952381, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 5: red on centre (-0.69047619, 0.0) box (-0.77047619, -0.08, -0.61047619, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 6: red on centre (-0.571428571, 0.0) box (-0.651428571, -0.08, -0.491428571, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 7: red on centre (-0.452380952, 0.0) box (-0.532380952, -0.08, -0.372380952, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 8: red on centre (-0.333333333, 0.0) box (-0.413333333, -0.08, -0.253333333, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 9: red on centre (-0.214285714, 0.0) box (-0.294285714, -0.08, -0.134285714, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.0
+  frame 10: red on centre (-0.095238095, 0.0) box (-0.175238095, -0.08, -0.015238095, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.014682799
+  frame 11: red on centre (0.023809524, 0.0) box (-0.056190476, -0.08, 0.103809524, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.583690462
+  frame 12: red on centre (0.142857143, 0.0) box (0.062857143, -0.08, 0.222857143, 0.08) opacity 1.0; blue on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 0.995647649
+  frame 13: red on centre (0.261904762, 0.0) box (0.181904762, -0.08, 0.341904762, 0.08) opacity 1.0; blue on centre (-0.895238095, -1.0) box (-0.975238095, -1.08, -0.815238095, -0.92) opacity 1.0
+  frame 14: red on centre (0.380952381, 0.0) box (0.300952381, -0.08, 0.460952381, 0.08) opacity 1.0; blue on centre (-0.776190476, -1.0) box (-0.856190476, -1.08, -0.696190476, -0.92) opacity 1.0
+  frame 15: red on centre (0.5, 0.0) box (0.42, -0.08, 0.58, 0.08) opacity 1.0; blue on centre (-0.657142857, -1.0) box (-0.737142857, -1.08, -0.577142857, -0.92) opacity 1.0
+  frame 16: red on centre (0.619047619, 0.0) box (0.539047619, -0.08, 0.699047619, 0.08) opacity 1.0; blue on centre (-0.538095238, -1.0) box (-0.618095238, -1.08, -0.458095238, -0.92) opacity 1.0
+  frame 17: red on centre (0.738095238, 0.0) box (0.658095238, -0.08, 0.818095238, 0.08) opacity 1.0; blue on centre (-0.419047619, -1.0) box (-0.499047619, -1.08, -0.339047619, -0.92) opacity 1.0
+  frame 18: red on centre (0.857142857, 0.0) box (0.777142857, -0.08, 0.937142857, 0.08) opacity 1.0; blue on centre (-0.3, -1.0) box (-0.38, -1.08, -0.22, -0.92) opacity 1.0
+  frame 19: red on centre (0.976190476, 0.0) box (0.896190476, -0.08, 1.056190476, 0.08) opacity 1.0; blue on centre (-0.180952381, -1.0) box (-0.260952381, -1.08, -0.100952381, -0.92) opacity 1.0
+  frame 20: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.845759124; blue on centre (-0.061904762, -1.0) box (-0.141904762, -1.08, 0.018095238, -0.92) opacity 1.0
+  frame 21: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.070103717; blue on centre (0.057142857, -1.0) box (-0.022857143, -1.08, 0.137142857, -0.92) opacity 1.0
+  frame 22: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.176190476, -1.0) box (0.096190476, -1.08, 0.256190476, -0.92) opacity 1.0
+  frame 23: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.295238095, -1.0) box (0.215238095, -1.08, 0.375238095, -0.92) opacity 1.0
+  frame 24: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.414285714, -1.0) box (0.334285714, -1.08, 0.494285714, -0.92) opacity 1.0
+  frame 25: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.533333333, -1.0) box (0.453333333, -1.08, 0.613333333, -0.92) opacity 1.0
+  frame 26: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.652380952, -1.0) box (0.572380952, -1.08, 0.732380952, -0.92) opacity 1.0
+  frame 27: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.771428571, -1.0) box (0.691428571, -1.08, 0.851428571, -0.92) opacity 1.0
+  frame 28: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (0.89047619, -1.0) box (0.81047619, -1.08, 0.97047619, -0.92) opacity 1.0
+  frame 29: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 0.997341303
+  frame 30: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 0.624120775
+  frame 31: red on centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 0.0; blue on centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 0.018478929
+  frame 32: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0; blue off centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 1.0
+  frame 33: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0; blue off centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 1.0
+  frame 34: red off centre (1.0, 0.0) box (0.92, -0.08, 1.08, 0.08) opacity 1.0; blue off centre (1.0, -1.0) box (0.92, -1.08, 1.08, -0.92) opacity 1.0
+builder->FadeOut, ease_in_quad: covered Succession(a.animate(run_time=0.383, rate_func=ease_in_quad).shift(RIGHT), FadeOut(a, run_time=0.067), smooth); a filled square
+  frame 0: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 1: red on centre (0.007574604, 0.0) box (-0.242425396, -0.25, 0.257574604, 0.25) opacity 1.0
+  frame 2: red on centre (0.030298417, 0.0) box (-0.219701583, -0.25, 0.280298417, 0.25) opacity 1.0
+  frame 3: red on centre (0.068171438, 0.0) box (-0.181828562, -0.25, 0.318171438, 0.25) opacity 1.0
+  frame 4: red on centre (0.121193667, 0.0) box (-0.128806333, -0.25, 0.371193667, 0.25) opacity 1.0
+  frame 5: red on centre (0.189365104, 0.0) box (-0.060634896, -0.25, 0.439365104, 0.25) opacity 1.0
+  frame 6: red on centre (0.27268575, 0.0) box (0.02268575, -0.25, 0.52268575, 0.25) opacity 1.0
+  frame 7: red on centre (0.371155604, 0.0) box (0.121155604, -0.25, 0.621155604, 0.25) opacity 1.0
+  frame 8: red on centre (0.484774667, 0.0) box (0.234774667, -0.25, 0.734774667, 0.25) opacity 1.0
+  frame 9: red on centre (0.613542938, 0.0) box (0.363542938, -0.25, 0.863542938, 0.25) opacity 1.0
+  frame 10: red on centre (0.757460417, 0.0) box (0.507460417, -0.25, 1.007460417, 0.25) opacity 1.0
+  frame 11: red on centre (0.916527105, 0.0) box (0.666527105, -0.25, 1.166527105, 0.25) opacity 1.0
+  frame 12: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.927202666
+  frame 13: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.069224599
+  frame 14: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+  frame 15: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+  frame 16: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+builder->FadeOut, smooth: covered Succession(a.animate(run_time=1.0).shift(RIGHT), smooth; FadeOut(a, run_time=0.2), smooth); a filled square
+  frame 0: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0
+  frame 1: red on centre (0.002658697, 0.0) box (-0.247341303, -0.25, 0.252658697, 0.25) opacity 1.0
+  frame 2: red on centre (0.00634582, 0.0) box (-0.24365418, -0.25, 0.25634582, 0.25) opacity 1.0
+  frame 3: red on centre (0.01144658, 0.0) box (-0.23855342, -0.25, 0.26144658, 0.25) opacity 1.0
+  frame 4: red on centre (0.018478929, 0.0) box (-0.231521071, -0.25, 0.268478929, 0.25) opacity 1.0
+  frame 5: red on centre (0.028128869, 0.0) box (-0.221871131, -0.25, 0.278128869, 0.25) opacity 1.0
+  frame 6: red on centre (0.04128566, 0.0) box (-0.20871434, -0.25, 0.29128566, 0.25) opacity 1.0
+  frame 7: red on centre (0.059066971, 0.0) box (-0.190933029, -0.25, 0.309066971, 0.25) opacity 1.0
+  frame 8: red on centre (0.082815368, 0.0) box (-0.167184632, -0.25, 0.332815368, 0.25) opacity 1.0
+  frame 9: red on centre (0.11403653, 0.0) box (-0.13596347, -0.25, 0.36403653, 0.25) opacity 1.0
+  frame 10: red on centre (0.154240876, 0.0) box (-0.095759124, -0.25, 0.404240876, 0.25) opacity 1.0
+  frame 11: red on centre (0.204655129, 0.0) box (-0.045344871, -0.25, 0.454655129, 0.25) opacity 1.0
+  frame 12: red on centre (0.265806578, 0.0) box (0.015806578, -0.25, 0.515806578, 0.25) opacity 1.0
+  frame 13: red on centre (0.3370626, 0.0) box (0.0870626, -0.25, 0.5870626, 0.25) opacity 1.0
+  frame 14: red on centre (0.416309538, 0.0) box (0.166309538, -0.25, 0.666309538, 0.25) opacity 1.0
+  frame 15: red on centre (0.5, 0.0) box (0.25, -0.25, 0.75, 0.25) opacity 1.0
+  frame 16: red on centre (0.583690462, 0.0) box (0.333690462, -0.25, 0.833690462, 0.25) opacity 1.0
+  frame 17: red on centre (0.6629374, 0.0) box (0.4129374, -0.25, 0.9129374, 0.25) opacity 1.0
+  frame 18: red on centre (0.734193422, 0.0) box (0.484193422, -0.25, 0.984193422, 0.25) opacity 1.0
+  frame 19: red on centre (0.795344871, 0.0) box (0.545344871, -0.25, 1.045344871, 0.25) opacity 1.0
+  frame 20: red on centre (0.845759124, 0.0) box (0.595759124, -0.25, 1.095759124, 0.25) opacity 1.0
+  frame 21: red on centre (0.88596347, 0.0) box (0.63596347, -0.25, 1.13596347, 0.25) opacity 1.0
+  frame 22: red on centre (0.917184632, 0.0) box (0.667184632, -0.25, 1.167184632, 0.25) opacity 1.0
+  frame 23: red on centre (0.940933029, 0.0) box (0.690933029, -0.25, 1.190933029, 0.25) opacity 1.0
+  frame 24: red on centre (0.95871434, 0.0) box (0.70871434, -0.25, 1.20871434, 0.25) opacity 1.0
+  frame 25: red on centre (0.971871131, 0.0) box (0.721871131, -0.25, 1.221871131, 0.25) opacity 1.0
+  frame 26: red on centre (0.981521071, 0.0) box (0.731521071, -0.25, 1.231521071, 0.25) opacity 1.0
+  frame 27: red on centre (0.98855342, 0.0) box (0.73855342, -0.25, 1.23855342, 0.25) opacity 1.0
+  frame 28: red on centre (0.99365418, 0.0) box (0.74365418, -0.25, 1.24365418, 0.25) opacity 1.0
+  frame 29: red on centre (0.997341303, 0.0) box (0.747341303, -0.25, 1.247341303, 0.25) opacity 1.0
+  frame 30: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+  frame 31: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.971871131
+  frame 32: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.845759124
+  frame 33: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.5
+  frame 34: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.154240876
+  frame 35: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 0.028128869
+  frame 36: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+  frame 37: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+  frame 38: red off centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0
+zero-length member: covered Succession(Wait(0.2), a dot along (0, 0)->(1, 1) in 0 s, Wait(0.2)), linear
+  frame 0: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 1: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 2: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 3: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 4: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 5: red on centre (0.0, 0.0) box (-0.08, -0.08, 0.08, 0.08) opacity 1.0
+  frame 6: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 7: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 8: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 9: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 10: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 11: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 12: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 13: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0
+  frame 14: red on centre (1.0, 1.0) box (0.92, 0.92, 1.08, 1.08) opacity 1.0

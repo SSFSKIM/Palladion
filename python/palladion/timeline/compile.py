@@ -566,133 +566,209 @@ class Compiler(PresenceMixin):
                 old = self.member_clock[mid]
                 self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
 
-    # Members of one AnimationGroup that write one family in turn (their windows in the group's time
-    # do not overlap) are told apart only for a class pair a real-Scene run pins, every frame, N
-    # and visibility included (`(earlier class, later class)` -> its run). Every other pair of
-    # group members sharing a family is refused, in turn or not: a lagged member's window opens on
-    # its begin copy, taken when the group begins (writers_adversarial.out F2a, writers_partition.out
-    # R6), so a later whole-object writer resets what the earlier one drew. Succession members are
-    # general: each begins at its hand-off.
-    _GROUP_TURNS = {("MoveAlongPath", "MoveAlongPath"): "group_turns.out"}
+    # The Succession turns table (C3's cut, 2026-12-12): two direct members of one Succession that
+    # write one object in turn are drawn only for a row here, each pinned frame for frame on this
+    # build's emission by a real-Scene run of the pinned release (succession_turns.out, the block
+    # named) and admitted only under the conditions that run covered: the Succession of the row's
+    # kind with lag_ratio 1 and a linear rate, every group between it and the play linear, no
+    # wrapper between the play and either member, one receiver for both, positive run times and
+    # each member's rate one the run covered. Every other pair and every other schedule is refused.
+    # Row: (earlier class, later class, Succession kind) -> (earlier rates, later rates, the blocks).
+    _SUCCESSION_TURNS = {
+        ("Create", "FadeOut", "Circumscribe"): (("smooth",), ("smooth",), (
+            "Create->FadeOut, Circumscribe alone", "Create->FadeOut, two Circumscribes in a LaggedStart")),
+        ("FadeIn", "FadeOut", "Succession"): (("smooth",), ("smooth",), (
+            "FadeIn->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
+            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+        ("MoveAlongPath", "FadeOut", "Succession"): (("linear",), ("smooth",), (
+            "MoveAlongPath->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
+            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+        ("FadeIn", "MoveAlongPath", "Succession"): (("smooth",), ("linear",), (
+            "FadeIn->MoveAlongPath", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
+            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+        ("AnimationBuilder", "FadeOut", "Succession"): (("ease_in_quad", "smooth"), ("smooth",), (
+            "builder->FadeOut, ease_in_quad", "builder->FadeOut, smooth")),
+    }
+    # The rate functions this build takes as holding their end values outside [0, 1] and rising
+    # monotonically from 0 to 1 within it (`unit_interval` in `palladion.rate`, checked by a test):
+    # a lagged leaf over several parts under any other is refused (lag_subalpha.out).
+    _PROVED_RATES = ("linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from",
+                     "slow_into", "double_smooth", *(f"ease_{w}_{k}" for w in ("in", "out", "in_out")
+                                                    for k in ("sine", "quad", "cubic", "quart", "quint", "expo",
+                                                              "circ")))
+
+    @staticmethod
+    def _footprint(x) -> dict:
+        """`node id -> node` that leaf `x` writes under the co-write rule: the family of each of its
+        receivers (`mobjects`, the release's `mobject`) and the nodes its changes name; what it only
+        reads (an argument, a path) is not in it. Empty only for a leaf with no receiver (a Wait)."""
+        out = {}
+        for m in getattr(x, "mobjects", ()):
+            for n in (m.family_nodes() if hasattr(m, "family_nodes") else ()):
+                out[id(n)] = n
+        try:
+            for c in x.changes():
+                out[id(c.node)] = c.node
+        except Exception:  # its changes are known only once it is prepared: its receivers are its footprint
+            pass
+        return out
 
     def _f1_cowrites(self) -> None:
-        """Part 1's co-written objects (the frame-clock plan's section 10; page v3): under Manim's
-        frame clock no object two leaves of one play write on one frame is drawn. Each root play
-        is read on its own (never through `_f1_items`, which holds only a play's own leaves and
-        lagged groups: f1_items_path.out). Refused by name,
-        each with the facts and no remedy (none keeps the release's frames): a `ChangeSpeed`
-        anywhere (the release's frames for one depend on its speed profile's float rounding and
-        its held rate's return type: changespeed_short.out, writers_edge.out C1-C8); two
-        `.animate` builders of one object in one play, in any placement (they share one target in
-        the release: writers_partition.out 906, 924, 1056; builders_order.out); and two leaves
-        that write nodes of one family (one node, or one above the other), whatever properties
-        each writes, neither proved by the tree to end before the other begins (members of one
-        Succession hand off and do not overlap). A leaf writes the nodes of its changes, or, where
-        it writes clips of its own or cannot say its changes yet, its handles' nodes; a leaf that
-        writes nothing (a Wait) is no writer. In the release each leaf of a play writes its whole
-        object every frame, from its begin copy toward its target, so the last one listed is the
-        object drawn; no per-property composition is that (writers_partition.out, writers_edge.out).
+        """Part 1's co-written objects (the frame-clock plan's section 10; page v3): under
+        Manim's frame clock the build draws an object two leaves of one play write only where
+        the two are a row of `_SUCCESSION_TURNS` under its conditions. Each root play is read on
+        its own (never through `_f1_items`, which holds only a play's own leaves and lagged
+        groups: f1_items_path.out). Refused by name, each with the facts and no remedy (none
+        keeps the release's frames):
 
-        Members of one group are apart only where their windows in the group's time do not
-        overlap and their class pair is in `_GROUP_TURNS`; otherwise two members writing one
-        family are refused as members of one group. The gap's shape (a short top-level leaf and
-        a later Succession member on one object) was built for one pinned pair and withdrawn
-        (C3, 2026-12-12): gap_edges.out G1, G1u, G2 and G2c are AD18's named cases, and the
-        shape is refused here as any co-write."""
+        - a `ChangeSpeed` anywhere in a play's tree, wrappers included (the release's frames
+          for one depend on its speed profile's float rounding and its held rate's return
+          type: changespeed_short.out, writers_edge.out C1-C8);
+        - two `.animate` builders of one receiver in one play, in any placement (they share one
+          target in the release: writers_partition.out 906, 924, 1056; builders_order.out);
+        - a leaf lagged over several parts (lag_ratio above 0) under a rate function not in
+          `_PROVED_RATES`: the release feeds each part's progress past 1 and below 0 to it
+          (lag_subalpha.out);
+        - two leaves whose footprints share a family (one node, or one above the other),
+          whatever properties each writes, unless a row admits them. A leaf other than a Wait
+          writes the family of its receiver (the release's `mobject`: its `mobjects`) in every
+          case, plus whatever its changes name; what it only reads (an argument, a path) is no
+          footprint. In the release each leaf of a play writes its whole object on every frame
+          from its begin copy toward its target, so the last one listed is what is drawn
+          (writers_partition.out, writers_edge.out, writers_adversarial.out); members of a group
+          start on the copy taken when the group begins (F2a, R6), and a builder's target is
+          made when the builder is (F5a, 5e)."""
+        from palladion import rate as RATE
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
 
         clock_text = "under Manim's frame clock (Scene(frame_clock=\"manim\"))"
-        for it in list(self.items) + self.__dict__.get("_wrappers", []):
-            if isinstance(it, ChangeSpeed):
-                raise NotImplementedError(
-                    f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under Manim's "
-                    "frame clock; the release's frames for one depend on its speed profile's float rounding and on "
-                    "the return type of its held animation's rate function.")
+
+        def tree(x, seen):
+            """Every item under `x`, through groups, wrappers and what each stands for."""
+            if id(x) in seen:
+                return
+            seen.add(id(x))
+            yield x
+            for c in [*getattr(x, "items", ()), *getattr(x, "animations", ())]:
+                yield from tree(c, seen)
+            held = x._stands_for() if isinstance(x, Item) else None
+            if held is not None:
+                yield from tree(held, seen)
+
+        roots = self._root_children()[0]
+        seen: set = set()
+        for child in roots:
+            for it in tree(child, seen):
+                if isinstance(it, ChangeSpeed):
+                    raise NotImplementedError(
+                        f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under "
+                        "Manim's frame clock; the release's frames for one depend on its speed profile's float "
+                        "rounding and on the return type of its held animation's rate function.")
         bounds_of = self.__dict__.get("_f1_bounds_of", {})
+        proved = {id(getattr(RATE, n)) for n in self._PROVED_RATES}
+        rate_name = {id(getattr(RATE, n)): n for n in dir(RATE) if callable(getattr(RATE, n, None))}
 
-        def props(x) -> dict:
-            """`(node id, property) -> node` of what `x` writes; a property of None stands for
-            a handle's node written by clips of its own or by changes not known yet."""
-            try:
-                out = {(id(c.node), c.prop): c.node for c in x.changes()}
-            except Exception:  # its changes are known only once it is prepared: its handles write
-                out = {}
-                own = True
-            else:
-                own = x._writes_own_clips()
-            if own:
-                for h in x._handles():
-                    for n in (h.family_nodes() if hasattr(h, "family_nodes") else ()):
-                        out.setdefault((id(n), None), n)
-            return out
+        footprint = self._footprint
 
-        def units(x, entry, offset, place, end, out, lag=()) -> None:
-            x = played(x)
-            if isinstance(x, Succession):
-                b = bounds_of.get(id(x))
-                for k, m in enumerate(x.animations):
-                    units(m, entry, offset + (b[k] if b is not None else 0),
-                          "succ" if place in ("top", "succ") and x is played(entry) else "nested",
-                          offset + b[k + 1] if b is not None else None, out, lag)
+        def units(x, out, chain=(), member=None, wrapped=False) -> None:
+            """Each leaf under `x`: its footprint, the groups above it from the play down
+            (`chain`), the Succession and index it is a direct member of, and whether a wrapper
+            stands between the play and it."""
+            p = played(x)
+            wrapped = wrapped or p is not x
+            if isinstance(p, Parallel):  # its branches, at the level it is at
+                for c in p.items:
+                    units(c, out, chain, None, wrapped)
                 return
-            if isinstance(x, AnimationGroup):
-                starts, ends, _, _ = _manim_timings(x)  # each member's window in the group's time
-                for k, m in enumerate(x.animations):
-                    units(m, entry, offset, "nested", None, out, lag + ((id(x), k, starts[k], ends[k], x),))
+            if isinstance(p, Sequential):
+                for c in p.items:
+                    units(c, out, chain + (p,), None, wrapped)
                 return
-            if isinstance(x, Wait):
+            if not isinstance(p, Animation):
                 return
-            out.append({"x": x, "entry": entry, "offset": offset, "place": place, "end": end, "props": props(x),
-                        "lag": lag})
+            if isinstance(p, AnimationGroup):  # a Succession too
+                for k, m in enumerate(p.animations):
+                    units(m, out, chain + (p,), (p, k) if isinstance(p, Succession) else None, wrapped)
+                return
+            if isinstance(p, Wait):
+                return
+            out.append({"x": p, "fp": footprint(p), "chain": chain, "member": member, "wrapped": wrapped})
 
         def ancestors(n):
-            p = n.parent
-            while p is not None:
-                yield p
-                p = p.parent
+            q = n.parent
+            while q is not None:
+                yield q
+                q = q.parent
 
-        for child in self._root_children()[0]:
+        def related(n, m) -> str | None:
+            """`m` against `n`: "" (the same node), "ancestor", "descendant", or None."""
+            if n is m:
+                return ""
+            if any(a is m for a in ancestors(n)):
+                return "ancestor"
+            if any(a is n for a in ancestors(m)):
+                return "descendant"
+            return None
+
+        def family(u, w):
+            for n in u["fp"].values():
+                for m in w["fp"].values():
+                    r = related(n, m)
+                    if r is not None:
+                        return n, m, r
+            return None
+
+        def parts(x) -> int:
+            return sum(len(m.family_members_with_points()) for m in x.mobjects
+                       if hasattr(m, "family_members_with_points"))
+
+        def name_of(f) -> str:
+            return rate_name.get(id(f), getattr(f, "__name__", repr(f)))
+
+        def turn(u, w, S) -> str | None:
+            """None where `u` then `w`, direct members of Succession `S`, are a row of
+            `_SUCCESSION_TURNS` under its conditions; else what fails."""
+            A, B = u["x"], w["x"]
+            kind = "Circumscribe" if type(S).__name__ == "Circumscribe" else type(S).__name__
+            row = self._SUCCESSION_TURNS.get((type(A).__name__, type(B).__name__, kind))
+            if row is None:
+                return f"{type(A).__name__} then {type(B).__name__} in a {kind} is no pinned pair"
+            if u["wrapped"] or w["wrapped"]:
+                return "a wrapper stands between the play and one of them"
+            if S.lag_ratio != 1:
+                return f"the {kind}'s lag_ratio is {S.lag_ratio!r}, not 1"
+            for g in u["chain"][:u["chain"].index(S) + 1]:
+                if g.rate_func is not RATE.linear:
+                    return f"the {type(g).__name__} at {_line(g)} has the rate {name_of(g.rate_func)}, not linear"
+            if len(A.mobjects) != 1 or len(B.mobjects) != 1 or A.mobjects[0] is not B.mobjects[0]:
+                return "they have not one receiver"
+            if not (self._run_time(A) and self._run_time(B)):
+                return "one of them has no length"
+            if name_of(A.rate_func) not in row[0] or name_of(B.rate_func) not in row[1]:
+                return (f"their rates {name_of(A.rate_func)} and {name_of(B.rate_func)} are not the run's "
+                        f"({' or '.join(row[0])}, then {' or '.join(row[1])})")
+            return None
+
+        for child in roots:
             if not self._positive(child):
                 continue
-            entries, stack = [], [played(child)]
-            while stack:
-                x = played(stack.pop(0))
-                if isinstance(x, Parallel):
-                    stack[:0] = list(x.items)
-                else:
-                    entries.append(x)
             us: list = []
-            for e in entries:
-                units(e, e, 0, "top", None, us)
-            N = self.frames(child)
+            units(child, us)
             play = f"the play at {_line(child)}"
-
-            def apart(u, w) -> bool:
-                if self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
-                    return True
-                return turns(u, w) is True
-
-            def turns(u, w):
-                """True where `u` and `w` are members of one group taking turns as a pinned pair of
-                `_GROUP_TURNS`; the group where they are members of one group otherwise; else None."""
-                pair = (type(u["x"]).__name__, type(w["x"]).__name__)
-                pinned = pair in self._GROUP_TURNS or pair[::-1] in self._GROUP_TURNS
-                for (gu, ku, su, eu, g), (gw, kw, sw, ew, _) in zip(u["lag"], w["lag"]):
-                    if gu != gw:
-                        break
-                    if ku != kw:
-                        return True if pinned and (eu <= sw or ew <= su) else g
-                mu, mw = self.member_span.get(id(u["x"])), self.member_span.get(id(w["x"]))
-                g = self.member_group.get(id(u["x"]))
-                if mu is not None and mw is not None and g is not None and g is self.member_group.get(id(w["x"])):
-                    return True if pinned and (mu[1] <= mw[0] or mw[1] <= mu[0]) else g
-                return None
-
+            for u in us:
+                x = u["x"]
+                if getattr(x, "lag_ratio", 0) and not isinstance(x, AnimationGroup) and parts(x) > 1 \
+                        and id(x.rate_func) not in proved:
+                    raise NotImplementedError(
+                        f"{type(x).__name__} at {_line(x)} lags its {parts(x)} parts (lag_ratio {x.lag_ratio!r}) under "
+                        f"the rate function {name_of(x.rate_func)} in {play}: {clock_text} the release gives each "
+                        "part a progress past 1 or below 0, which that rate function may turn into a value beyond "
+                        "its ends, so this build does not draw it.")
             builders = [u for u in us if isinstance(u["x"], AnimationBuilder)]
             for i, u in enumerate(builders):
                 for w in builders[i + 1:]:
-                    same = [h for h in u["x"]._handles() if any(h is g for g in w["x"]._handles())]
+                    same = [h for h in u["x"].mobjects if any(h is g for g in w["x"].mobjects)]
                     if same:
                         h = same[0]
                         n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
@@ -700,44 +776,42 @@ class Compiler(PresenceMixin):
                             f"AnimationBuilder at {_line(u['x'])} and AnimationBuilder at {_line(w['x'])} are two "
                             f".animate builders of {n} in {play}: {clock_text} this build does not draw them (in the "
                             "release the builders of one object share one target).")
-            def nodes(u) -> dict:
-                return {id(n): n for (_, _p), n in u["props"].items()}
-
-            def related(n, m) -> str | None:
-                """`m` against `n`: "" (the same node), "ancestor", "descendant", or None."""
-                if n is m:
-                    return ""
-                if any(a is m for a in ancestors(n)):
-                    return "ancestor"
-                if any(a is n for a in ancestors(m)):
-                    return "descendant"
-                return None
-
-            def family(u, w):
-                for n in nodes(u).values():
-                    for m in nodes(w).values():
-                        r = related(n, m)
-                        if r is not None:
-                            return n, m, r
-                return None
-
-            writers = [u for u in us if u["props"]]
-            for i, u in enumerate(writers):
-                for w in writers[i + 1:]:
+            for i, u in enumerate(us):
+                for w in us[i + 1:]:
                     hit = family(u, w)
-                    if hit is None or apart(u, w):
+                    if hit is None:
                         continue
                     n, m, rel = hit
-                    g = turns(u, w)
-                    why = "" if g is None else f", members of the {type(g).__name__} at {_line(g)}"
+                    common = None
+                    for g, h in zip(u["chain"], w["chain"]):
+                        if g is not h:
+                            break
+                        common = g
                     A, B = type(u["x"]).__name__, type(w["x"]).__name__
                     who = (f"{A} at {_line(u['x'])} and {B} at {_line(w['x'])} both write {_name(n)}" if rel == ""
                            else f"{A} at {_line(u['x'])} writes {_name(n)} and {B} at {_line(w['x'])} its {rel} "
                                 f"{_name(m)}")
+                    if isinstance(common, Succession):
+                        direct = u["member"] is not None and w["member"] is not None and \
+                            u["member"][0] is common and w["member"][0] is common
+                        why = turn(u, w, common) if direct else "they are not both its direct members"
+                        if why is None:
+                            continue
+                        raise NotImplementedError(
+                            f"{who}, in turn in the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
+                            "this build draws an object two members of a Succession write in turn only for a pair a "
+                            f"release run pins, under the conditions it covered, and here {why}.")
+                    if common is not None:
+                        raise NotImplementedError(
+                            f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
+                            "this build does not draw an object two members of one group write.")
+                    if not u["chain"] or not w["chain"]:
+                        raise NotImplementedError(
+                            f"{who} in {play}: {clock_text} this build does not draw an object two animations of "
+                            "one play write on one frame.")
                     raise NotImplementedError(
-                        f"{who}{why} in {play}: {clock_text} this build does not draw an object two animations of "
-                        "one play write on one frame" + ("." if g is None else ", nor one two members of one group "
-                                                         "write in turn but for a pair a release run pins."))
+                        f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
+                        "animations on two branches of a play, so it does not draw an object both write.")
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -754,7 +828,7 @@ class Compiler(PresenceMixin):
           the child (`declare_steps`) or a property declared stepped (`stepped`).
         - G3: it introduces or places something at its end, or removes something it does
           not leave invisible (`Animation._ends_invisible`), or that its rate function draws
-          again past its end (`_turns_back`).
+          again from its end on (`_turns_back`).
 
         A `Succession`, and a `Succession`'s member at any depth, is not refused by G1 or G2:
         the release finishes each member at its hand-off and the last where the time reaches
@@ -805,26 +879,30 @@ class Compiler(PresenceMixin):
                            "places": f"{n} would take its paint order at {type(a).__name__}'s end",
                            "removes": f"{n} would leave the screen at {type(a).__name__}'s end, still drawn",
                            "returns": f"{n} would leave the screen at {type(a).__name__}'s end, where its rate "
-                                      "function turns back past 1 and draws it again"}[what]
+                                      "function, given progress from 1 on, draws it again"}[what]
                 manim = {"introduces": f"Manim puts {n} on screen when the play ends",
                          "places": f"Manim places {n} in the paint order when the play ends",
                          "removes": f"Manim keeps {n} on screen to the play's end",
-                         "returns": f"Manim draws {type(a).__name__} past its end at its rate past 1 and keeps "
+                         "returns": f"Manim draws {type(a).__name__} from its end at its rate there and keeps "
                                     f"{n} on screen to the play's end"}[what]
                 self._refuse_short(a, child, differs, manim, at_end=True)
 
     def _turns_back(self, x, child) -> bool:
         """Whether remover `x`, a leaf of its play that leaves its subjects invisible at its end
-        (`_ends_invisible`), is drawn again past its end: the release applies it at its alpha
-        past 1 on each frame to the play's end, and a rate function that turns back there
+        (`_ends_invisible`), is drawn again from its end: the release applies it at its
+        progress 1 and past it on each frame to the play's end, each part at its own progress
+        under a lag (lag_subalpha.out), and a rate function whose value there is not 1
         (gap_edges.out R1: `t * (2 - t)`) draws its subjects again."""
         if not list(x.removes()) or not x._ends_invisible():
             return False
         R, T_ = self._run_time(x), self._period()
         if not R:
             return False
+        n = sum(len(m.family_members_with_points()) for m in x.mobjects if hasattr(m, "family_members_with_points"))
+        n = max(n, 1)
         try:
-            return any(float(x.rate_func(k * T_ / R)) != 1.0 for k in range(self.frames(child)) if k * T_ / R > 1)
+            return any(float(x.alpha(k * T_ / R, i, n)) != 1.0 for k in range(self.frames(child))
+                       if k * T_ / R >= 1 for i in range(n))
         except (TypeError, ValueError):
             return True
 
