@@ -190,6 +190,21 @@ def _same_state(a: list, b: list) -> bool:
     return True
 
 
+def _number(v) -> bool:
+    """A plain finite number: an int or a float (Python's or NumPy's), not a bool, not an
+    expression."""
+    return (isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, (bool, np.bool_))
+            and bool(np.isfinite(v)))
+
+
+def _made_at_ends(size, angle, point) -> bool:
+    """The admission of a tick made directly at its ends (`NumberLine._tick`): a half-length
+    that is a plain positive number, an angle that is a plain number and a point of three
+    finite floats. Every other tick is turned and moved as Manim's."""
+    return (_number(size) and size > 0 and _number(angle) and type(point) is np.ndarray
+            and point.dtype == np.float64 and point.shape == (3,) and bool(np.isfinite(point).all()))
+
+
 class NumberLine(Line):
     """A number line with ticks, an optional tip and numbers (Manim's `NumberLine`)."""
 
@@ -293,37 +308,64 @@ class NumberLine(Line):
         made = []
         elongated_tick_size = self.tick_size * self.longer_tick_multiple
         elongated_tick_offsets = np.array(self.numbers_with_elongated_ticks) - self.x_min
+        tick_range = self.get_tick_range()
         angle = self.get_angle()  # the line does not turn while its ticks are made
-        for x in self.get_tick_range():
+        for x, point in zip(tick_range, self._tick_points(tick_range), strict=True):
             size = self.tick_size
             if np.any(np.isclose(x - self.x_min, elongated_tick_offsets)):
                 size = elongated_tick_size
-            made.append(self._tick(x, size, self._part_key("tick"), angle))
+            made.append(self._tick(x, size, self._part_key("tick"), angle, point))
         ticks = VGroup(*made)  # one membership change, not one per tick
         self.add(ticks)
         self.ticks = ticks
+
+    def _tick_points(self, tick_range) -> list:
+        """The ticks' points read in one conversion where that is, value for value, the
+        conversion of each tick alone: this class's conversion of numbers on a linear
+        scaling (elementwise IEEE operations). Otherwise None for each, and each tick
+        converts its own number, as Manim's does."""
+        n = len(tick_range)
+        if (n and type(self.scaling) is LinearBase and type(self).number_to_point is NumberLine.number_to_point
+                and isinstance(tick_range, np.ndarray) and tick_range.dtype == np.float64):
+            points = self.number_to_point(tick_range)
+            if type(points) is np.ndarray and points.dtype == np.float64 and points.shape == (n, 3):
+                return list(points)
+        return [None] * n
 
     def get_tick(self, x: float, size: float | None = None) -> Line:
         """A tick at `x`, of half-length `size` (the line's `tick_size` by default)."""
         return self._tick(x, size, None)
 
-    def _tick(self, x, size, key, angle=None) -> Line:
+    def _tick(self, x, size, key, angle=None, point=None) -> Line:
+        """Manim's tick: a vertical line of half-length `size` turned by the line's angle
+        and moved to `x`'s point. Where `_made_at_ends` admits it, it is made at its ends
+        directly, `point -+ size * (-sin a, cos a, 0)`: Manim's tick up to the last bits of
+        its points, with Manim's construction ends kept (`set_path_arc` remakes a line
+        from them) and its sheen turned as the turn would. Anything else is made as
+        before, byte for byte."""
         if size is None:
             size = self.tick_size
-        result = Line(size * DOWN, size * UP, key=key)
         if angle is None:
             angle = self.get_angle()
-        point = self.number_to_point(x)
-        if (isinstance(size, (int, float, np.integer, np.floating)) and size > 0 and type(point) is np.ndarray
-                and point.dtype == np.float64):
-            # Made about the origin, the tick's centre is +0 before and after the turn (its
-            # ends are opposite), so Manim's turn about that centre and `move_to` are this
-            # turn about the origin and shift by the point, bit for bit, without the two
-            # reads of the centre.
-            result.rotate(angle, about_point=ORIGIN).shift(point)
+        if point is None:
+            point = self.number_to_point(x)
+        if _made_at_ends(size, angle, point):
+            half = size * np.array([-np.sin(angle), np.cos(angle), 0.0])
+            result = Line(point - half, point + half, key=key)
+            result._set_start_and_end_attrs(size * DOWN, size * UP)
+            result.rotate_sheen_direction(float(angle))
         else:
-            result.rotate(angle)
-            result.move_to(point)
+            result = Line(size * DOWN, size * UP, key=key)
+            if (isinstance(size, (int, float, np.integer, np.floating)) and size > 0 and type(point) is np.ndarray
+                    and point.dtype == np.float64):
+                # Made about the origin, the tick's centre is +0 before and after the turn (its
+                # ends are opposite), so Manim's turn about that centre and `move_to` are this
+                # turn about the origin and shift by the point, bit for bit, without the two
+                # reads of the centre.
+                result.rotate(angle, about_point=ORIGIN).shift(point)
+            else:
+                result.rotate(angle)
+                result.move_to(point)
         result.match_style(self)
         return result
 
