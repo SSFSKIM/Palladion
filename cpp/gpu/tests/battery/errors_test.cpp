@@ -5,6 +5,8 @@
 #include "flow.h"
 
 #include <atomic>
+#include <chrono>
+#include <future>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -162,10 +164,13 @@ TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFligh
     for (const Busy& b : busy) latest = std::max(latest, b.serial);
     const Serial mk = d->mark();
     EXPECT_GT(mk, latest);
-    std::atomic<Serial> seen{0};
-    d->onComplete(mk, [&](const Completion&) { seen = d->finished(); });
+    // onComplete runs on the completion thread, which may still be running it when wait(mk) returns: its own result.
+    std::promise<Serial> seenAt;
+    auto seen = seenAt.get_future();
+    d->onComplete(mk, [&](const Completion&) { seenAt.set_value(d->finished()); });
     d->wait(mk);
-    EXPECT_GE(seen.load(), mk);
+    ASSERT_EQ(seen.wait_for(std::chrono::seconds(30)), std::future_status::ready);
+    EXPECT_GE(seen.get(), mk);
     for (const Busy& b : busy) EXPECT_EQ(outcomeOf(*d, b.serial), Outcome::Completed);
     // drop() with a segment in flight.
     const Busy ahead = submitBusy(*d, *write);
