@@ -32,7 +32,13 @@ ir::Hash key_of(const ir::Hash& package, const std::vector<double>& inputs, cons
 
 }  // namespace
 
-SceneCache::SceneCache(std::size_t entries) : bound_(entries) {}
+SceneCache::SceneCache(std::size_t entries)
+    : SceneCache(entries, [](std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                             const OpenOptions& options) {
+        return OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics,
+                                       options);
+      }) {}
+SceneCache::SceneCache(std::size_t entries, Opener opener) : bound_(entries), opener_(std::move(opener)) {}
 SceneCache::~SceneCache() = default;
 
 std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
@@ -46,7 +52,7 @@ std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t
   }
   if (!container) return nullptr;
   if (!container->built()) {  // a wire container: no package hash to key it by
-    auto out = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics, options);
+    auto out = opener_(bytes, diagnostics, options);
     std::lock_guard lock(mutex_);
     ++counts_.uncached;
     if (out) ++counts_.opened;
@@ -89,37 +95,58 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
   if (opening) {  // another caller is opening this key: its result is this one's
     std::unique_lock wait(opening->m);
     opening->done_cv.wait(wait, [&] { return opening->done; });
+    if (opening->error) std::rethrow_exception(opening->error);
     for (const ir::Diagnostic& x : opening->diagnostics.items()) diagnostics.add(*x.code, x.message);
     return opening->scene;
   }
   // Opened outside the lock (it may take a second at 10^5 nodes), no other key held behind it.
+  // Whatever happens from here, the key's opening ends (finish) before this returns or throws.
+  std::shared_ptr<const OpenedScene> made;
   ir::Diagnostics own;
-  auto made = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, own, options);
-  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
-  std::shared_ptr<Opening> mine;
-  {
-    std::lock_guard lock(mutex_);
-    mine = opening_.at(key);
-    opening_.erase(key);
+  try {
+    made = opener_(bytes, own, options);
     if (made) {
-      ++counts_.opened;
+      std::lock_guard lock(mutex_);
       lru_.push_front(key);
-      entries_.emplace(key, Entry{made, lru_.begin()});
+      try {
+        entries_.emplace(key, Entry{made, lru_.begin()});
+      } catch (...) {
+        lru_.pop_front();
+        throw;
+      }
+      ++counts_.opened;
       while (entries_.size() > bound_ && !lru_.empty()) {
         entries_.erase(lru_.back());
         lru_.pop_back();
         ++counts_.evicted;
       }
     }
+    for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  } catch (...) {
+    finish(key, nullptr, {}, std::current_exception());
+    throw;
+  }
+  finish(key, made, std::move(own), nullptr);
+  return made;
+}
+
+void SceneCache::finish(const ir::Hash& key, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
+                        std::exception_ptr error) {
+  std::shared_ptr<Opening> mine;
+  {
+    std::lock_guard lock(mutex_);
+    const auto it = opening_.find(key);
+    mine = std::move(it->second);
+    opening_.erase(it);
   }
   {
     std::lock_guard done(mine->m);
-    mine->scene = made;
-    mine->diagnostics = std::move(own);
+    mine->scene = std::move(scene);
+    mine->diagnostics = std::move(diagnostics);
+    mine->error = std::move(error);
     mine->done = true;
   }
   mine->done_cv.notify_all();
-  return made;
 }
 
 void SceneCache::clear() {

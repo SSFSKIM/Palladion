@@ -7,6 +7,7 @@
 #include <atomic>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <thread>
 #include <tuple>
 
@@ -186,6 +187,40 @@ TEST(SceneOpening, ThreadsOpeningOneColdKeyCreateOneScene) {
     EXPECT_EQ(cache.counts().opened, 1u) << "round " << round;
     EXPECT_EQ(cache.counts().hits, std::uint64_t(kThreads - 1)) << "round " << round;
   }
+}
+
+/// An opener that throws (bad_alloc while copying, say) ends its key's opening: the caller and the
+/// caller waiting on the key both get the exception, and the key opens at the next call.
+TEST(SceneOpening, AFailedOpenWakesItsWaiterAndTheKeyOpensAgain) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;
+  std::atomic<int> calls{0};
+  SceneCache* opening = nullptr;
+  SceneCache cache(8, [&](std::span<const std::uint8_t> b, ir::Diagnostics& d,
+                          const OpenOptions& options) -> std::shared_ptr<const OpenedScene> {
+    if (calls.fetch_add(1) == 0) {
+      while (opening->counts().hits == 0) std::this_thread::yield();  // the waiter has joined the key
+      throw std::runtime_error("the opener failed");
+    }
+    return OpenedScene::open(std::vector<std::uint8_t>(b.begin(), b.end()), d, options);
+  });
+  opening = &cache;
+  std::thread first([&] {
+    ir::Diagnostics d;
+    EXPECT_THROW(cache.open(bytes, d), std::runtime_error);
+  });
+  while (calls.load() == 0) std::this_thread::yield();
+  std::thread waiter([&] {
+    ir::Diagnostics d;
+    EXPECT_THROW(cache.open(bytes, d), std::runtime_error);
+  });
+  first.join();
+  waiter.join();
+  ir::Diagnostics d;
+  EXPECT_TRUE(cache.open(bytes, d)) << messages(d);
+  EXPECT_EQ(calls.load(), 2);
+  EXPECT_EQ(cache.counts().opened, 1u);
+  EXPECT_EQ(cache.counts().entries, 1u);
 }
 
 /// The cache's key resolves omitted runtime inputs from the package: the defaults given

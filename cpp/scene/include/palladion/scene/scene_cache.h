@@ -13,6 +13,8 @@
 #pragma once
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
+#include <functional>
 #include <list>
 #include <map>
 #include <memory>
@@ -36,7 +38,14 @@ struct SceneCacheCounts {
 
 class SceneCache {
  public:
+  /// How a miss is opened: OpenedScene's own, on bytes already verified in full (a test gives one
+  /// that fails). An exception it throws reaches its caller and every caller waiting on the key,
+  /// and the key opens again at the next call.
+  using Opener = std::function<std::shared_ptr<const OpenedScene>(std::span<const std::uint8_t> bytes,
+                                                                   ir::Diagnostics& diagnostics,
+                                                                   const OpenOptions& options)>;
   explicit SceneCache(std::size_t entries = 8);
+  SceneCache(std::size_t entries, Opener opener);
   ~SceneCache();
   SceneCache(const SceneCache&) = delete;
   SceneCache& operator=(const SceneCache&) = delete;
@@ -76,8 +85,13 @@ class SceneCache {
     bool done = false;
     std::shared_ptr<const OpenedScene> scene;
     ir::Diagnostics diagnostics;  // the refusal, when it refused
+    std::exception_ptr error;     // what the opener threw
   };
   std::map<ir::Hash, std::shared_ptr<Opening>> opening_;
+  /// Ends a key's opening: its in-flight entry removed, its waiters given the result and woken.
+  void finish(const ir::Hash& key, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
+              std::exception_ptr error);
+  Opener opener_;
   SceneCacheCounts counts_;
 };
 
