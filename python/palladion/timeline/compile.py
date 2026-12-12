@@ -88,6 +88,7 @@ class Clock:
     scale: float | None = None  # F1: the child's length over the run time (math.inf for a run time of 0)
     snap: bool = False  # F1: alpha is 1 at progress 1 (a leaf's, never a group's)
     own: T.Interval | None = None  # F1: the animation's own interval, where `interval` is the child's
+    member: bool = False  # F1: a group member's clock, whose progress Manim clips to [0, 1] (`progress`)
 
     def alpha(self, p):
         """Manim's alpha at the clock's progress `p` (F1; `p` itself without a scale)."""
@@ -108,8 +109,8 @@ class Clock:
         is 0 before its start and 1 from it, as Manim's group finishes a member of no run
         time once begun. Under F1, of the clock's alpha (`alpha`)."""
         p = self.alpha(p)
-        if (self.start, self.end) == (0, 1):
-            return p
+        if (self.start, self.end) == (0, 1) and not (self.member and self.scale is not None):
+            return p  # a leaf played alone keeps its unclipped alpha (Manim's `interpolate(t / run_time)`)
         from palladion import expr as X
 
         s, e = float(self.start), float(self.end)
@@ -330,6 +331,7 @@ class Compiler(PresenceMixin):
             self._f1_resolve()
         if self.frame_clock == "manim":
             self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
+            self._f1_counts()
         self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:
@@ -564,7 +566,8 @@ class Compiler(PresenceMixin):
             gc = clocks.get(id(g))
             if gc is not None:
                 old = self.member_clock[mid]
-                self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
+                self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale,
+                                               member=True)
 
     # The rate functions this build takes as holding their end values outside [0, 1] and rising
     # monotonically from 0 to 1 within it (`unit_interval` in `palladion.rate`, checked by a test),
@@ -584,7 +587,7 @@ class Compiler(PresenceMixin):
         start), and the nodes its changes name. What it only reads (a source it copies, an
         argument, a path) is not in it. Empty only for a leaf with no receiver (a Wait).
         test_frame_clock.py's exported-class ratchet holds each class to what the release
-        writes and reads."""
+        writes."""
         out = {}
 
         def put(hs):
@@ -610,27 +613,9 @@ class Compiler(PresenceMixin):
             pass
         return out
 
-    @staticmethod
-    def _reads(x, writes: dict) -> dict:
-        """`node id -> node` that leaf `x` only reads while it plays: the family of every handle
-        it holds (`_handles`: a source it copies, a path, an argument, a point) outside what it
-        writes (`writes`, its `_footprint`). test_frame_clock.py's exported-class ratchet holds
-        each class to what the release reads."""
-        out = {}
-        try:
-            hs = list(x._handles())
-        except Exception:
-            hs = []
-        for m in hs:
-            for n in (m.family_nodes() if hasattr(m, "family_nodes") else ()):
-                if id(n) not in writes:
-                    out[id(n)] = n
-        return out
-
     def _f1_cowrites(self) -> None:
-        """Part 1's co-written objects (the frame-clock plan's section 10; page v5): under
-        Manim's frame clock the build draws no object one leaf of a play writes while another
-        writes or reads it. Each root
+        """Part 1's co-written objects (the frame-clock plan's section 10; page v6): under
+        Manim's frame clock the build draws no object two leaves of one play write. Each root
         play is read on its own (never through `_f1_items`, which holds only a play's own
         leaves and lagged groups: f1_items_path.out), before any clip is written. Refused by
         name, each with the facts and no remedy (none keeps the release's frames):
@@ -641,9 +626,10 @@ class Compiler(PresenceMixin):
         - two `.animate` builders of one receiver in one play, in any placement (they share one
           target in the release: writers_partition.out 906, 924, 1056; builders_order.out);
         - two leaves whose footprints share a family (one node, or one above the other) where
-          at least one of them writes it (`_footprint`; the other may only read it,
-          `_reads`), whatever properties each writes and however they are scheduled, a
-          Succession's members in turn included; two readers build (readers.out). In the release each leaf of a play writes its
+          both write it (`_footprint`), whatever properties each writes and however they are
+          scheduled, a Succession's members in turn included. What a leaf only reads is no
+          write: a reader beside a writer of what it reads builds (read_rows.out,
+          read_rows_build.out; C3's ruling of 2026-12-12). In the release each leaf of a play writes its
           whole object on every frame from its begin copy toward its target, so the last one
           listed is what is drawn (writers_partition.out, writers_edge.out,
           writers_adversarial.out); members of a group start on the copy taken when the group
@@ -698,7 +684,7 @@ class Compiler(PresenceMixin):
             if isinstance(p, Wait):
                 return
             fp = footprint(p)
-            out.append({"x": p, "fp": fp, "rd": self._reads(p, fp), "chain": chain})
+            out.append({"x": p, "fp": fp, "chain": chain})
 
         def ancestors(n):
             q = n.parent
@@ -717,14 +703,12 @@ class Compiler(PresenceMixin):
             return None
 
         def family(u, w):
-            """The first conflict of `u` and `w`: (n, m, relation, how), `how` "write" where both
-            write, "reads" where `u` writes and `w` reads, "writes" where `u` reads and `w` writes."""
-            for a_, b_, how in (("fp", "fp", "write"), ("fp", "rd", "reads"), ("rd", "fp", "writes")):
-                for n in u[a_].values():
-                    for m in w[b_].values():
-                        r = related(n, m)
-                        if r is not None:
-                            return n, m, r, how
+            """The first node both `u` and `w` write: (n, m, relation)."""
+            for n in u["fp"].values():
+                for m in w["fp"].values():
+                    r = related(n, m)
+                    if r is not None:
+                        return n, m, r
             return None
 
         for child in roots:
@@ -749,7 +733,7 @@ class Compiler(PresenceMixin):
                     hit = family(u, w)
                     if hit is None:
                         continue
-                    n, m, rel, how = hit
+                    n, m, rel = hit
                     common = None
                     for g, h in zip(u["chain"], w["chain"]):
                         if g is not h:
@@ -757,28 +741,47 @@ class Compiler(PresenceMixin):
                         common = g
                     A, B = type(u["x"]).__name__, type(w["x"]).__name__
                     la, lb = _line(u["x"]), _line(w["x"])
-                    if how == "write":
-                        who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
-                               f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
-                    else:
-                        v1, v2 = ("writes", "reads") if how == "reads" else ("reads", "writes")
-                        who = (f"{A} at {la} {v1} {_name(n)} and {B} at {lb} {v2} it" if rel == "" else
-                               f"{A} at {la} {v1} {_name(n)} and {B} at {lb} {v2} its {rel} {_name(m)}")
-                    both = how == "write"
+                    who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
+                           f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
                     if common is not None:
                         raise NotImplementedError(
                             f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
-                            "this build does not draw an object " + ("two members of one group write." if both else
-                                                                     "one member of a group writes and another reads."))
+                            "this build does not draw an object two members of one group write.")
                     if not u["chain"] or not w["chain"]:
                         raise NotImplementedError(
-                            f"{who} in {play}: {clock_text} this build does not draw an object " +
-                            ("two animations of one play write on one frame." if both else
-                             "one animation of a play writes and another reads."))
+                            f"{who} in {play}: {clock_text} this build does not draw an object two animations of one "
+                            "play write on one frame.")
                     raise NotImplementedError(
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
-                        "animations on two branches of a play, so it does not draw an object " +
-                        ("both write." if both else "one writes and the other reads."))
+                        "animations on two branches of a play, so it does not draw an object both write.")
+
+    def _f1_counts(self) -> None:
+        """The option's frame-count property (C3, 2026-12-12): every root child of positive
+        length comes out exactly Manim's count for it (`frames`). Under the option every
+        length is fixed (F2 refuses an elastic one and an anchor), so a child's interval is a
+        tree of fixed beats whose length is its sequences' sums and its parallels' maxima;
+        one that differs is this build's error, stopped by name before any clip is written
+        (nested_frames.out)."""
+        def length(iv) -> int | None:
+            if iv.group == T.LEAF:
+                return iv.min if iv.min == iv.max else None
+            got = [length(c) for c in iv.children]
+            if any(g is None for g in got):
+                return None
+            return sum(got) if iv.group == T.SEQUENTIAL else max(got, default=0)
+
+        f = self.core.frame
+        for child in self._root_children()[0]:
+            if not self._positive(child):
+                continue
+            iv = self.intervals.get(id(played(child))) or self.intervals.get(id(child))
+            got = None if iv is None else length(iv)
+            want = self.frames(child)
+            if got is not None and got != want * f:
+                raise RuntimeError(
+                    f"internal error: {type(child).__name__} at {_line(child)} under Manim's frame clock "
+                    f"(Scene(frame_clock=\"manim\")) comes out {got / f:g} frames long, where Manim's count for it is "
+                    f"{want}; this build would shift every later play. Report it with the scene.")
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -797,7 +800,7 @@ class Compiler(PresenceMixin):
           not leave invisible (`Animation._ends_invisible`), or that its rate function draws
           again from its end on (`_turns_back`).
         - G4 (checked first): a leaf of it, at any depth, groups giving no exemption, lags
-          more than one part (its handles' family members with points) under a lag other
+          more than one part (`_parts`: its handles' family members that paint) under a lag other
           than a positive one, or under a rate function, as authored, not in `_PROVED_RATES`:
           the release applies it past its end at each part's own progress
           (short_lagged.out).
@@ -827,8 +830,7 @@ class Compiler(PresenceMixin):
                 if isinstance(x, AnimationGroup) or not isinstance(x, Animation):
                     continue
                 lag = getattr(x, "lag_ratio", 0) or 0
-                n = sum(len(m.family_members_with_points()) for m in x.mobjects
-                        if hasattr(m, "family_members_with_points"))
+                n = _parts(x)
                 if n > 1 and lag != 0 and not (lag > 0 and id(x.rate_func) in proved):
                     rf = x.rate_func
                     X = type(x).__name__
@@ -892,8 +894,7 @@ class Compiler(PresenceMixin):
         R, T_ = self._run_time(x), self._period()
         if not R:
             return False
-        n = sum(len(m.family_members_with_points()) for m in x.mobjects if hasattr(m, "family_members_with_points"))
-        n = max(n, 1)
+        n = max(_parts(x), 1)
         try:
             return any(float(x.alpha(k * T_ / R, i, n)) != 1.0 for k in range(self.frames(child))
                        if k * T_ / R >= 1 for i in range(n))
@@ -1359,8 +1360,11 @@ class Compiler(PresenceMixin):
         own length while the time has not reached the last one's end, which then finishes
         there, or at the play's clean-up. `ctx` places one that is not a play's own:
         `("own", frames)` inside another `Succession`'s window that is its own run time;
-        `("branch", k0, start, R_group, total_group, window)` inside a linear lagged group,
-        from its frame k0, its alpha the group's time over its window (the group clips it)."""
+        `("branch", k0, start, R_group, total_group, window, N)` inside a linear lagged group,
+        from its frame k0, its alpha the group's time over its window (the group clips it),
+        within the group's play of N frames: it ends by the play's last frame even where the
+        float time has not reached its window's end there (the play's clean-up finishes it;
+        nested_frames.out)."""
         T_ = self._period()
         _, ends, M, R = _manim_timings(g)
         play = ctx is None and self._on_play(g)
@@ -1374,13 +1378,13 @@ class Compiler(PresenceMixin):
                 return (k * T_) / R if R else 1.0
             c, shift = (T_ / R if R else 1.0), 0.0
         else:
-            _, k0, start, Rg, Mg, Rm = ctx
+            _, k0, start, Rg, Mg, Rm, limit = ctx
 
             def alpha_of(k):
                 return min(max(((k0 + k) * T_ / Rg * Mg - start) / Rm, 0.0), 1.0) if Rm else 1.0
             c, shift = (T_ * Mg / (Rg * Rm), k0 - start * Rg / (Mg * T_)) if Rm else (1.0, 0.0)
             n = 0
-            while alpha_of(n) < 1.0:
+            while alpha_of(n) < 1.0 and n < limit - k0:
                 n += 1
         # a play's own may finish its last member before the play's end; inside a window
         # given from outside (`ctx`), the window's end is the last member's (the one around
@@ -1456,7 +1460,7 @@ class Compiler(PresenceMixin):
                 if manim:  # its alpha at its own frame j: the group's time over its window (`_f1_bounds`)
                     s0, e0 = placed[id(played(a))]  # its window in the release's floats
                     k0 = frame_at(s0)
-                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("branch", k0, s0, Rf, Mf, e0 - s0)
+                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("branch", k0, s0, Rf, Mf, e0 - s0, N)
                     wait = self.core.beat(T.Flicks(k0 * f), label="lag", site=a.site)
                 else:
                     offset = float(start) / float(M) * float(R) if M else 0.0
@@ -3032,6 +3036,27 @@ def _fps_text(fps) -> str:
     """A frame rate as a message prints it: `30`, or `(30000/1001)` where it is not whole."""
     f = Fraction(fps)
     return str(f.numerator) if f.denominator == 1 else f"({f})"
+
+
+def _parts(x) -> int:
+    """The parts the release lags in animation `x`: the family members of its handles that
+    paint (the release zips `family_members_with_points`, and a group there has no points). A
+    rigid carrier here holds points its members move by but paints nothing (`InWorld`), so it
+    is no part; one that carries members and paints is (nested_frames.out, "rigid carrier")."""
+    out = 0
+    for m in x.mobjects:
+        if not hasattr(m, "family_members_with_points"):
+            continue
+        members = m.family_members_with_points()
+        carriers = set()
+        for h in members:
+            q = h.node.parent
+            while q is not None:
+                carriers.add(id(q))
+                q = q.parent
+        out += sum(1 for h in members if id(h.node) not in carriers or
+                   any(hasattr(h.node, prop) for prop in ("fill_opacity", "stroke_opacity")))
+    return out
 
 
 def _played_leaves(item) -> list:

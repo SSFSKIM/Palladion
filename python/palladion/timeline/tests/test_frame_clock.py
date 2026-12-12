@@ -2293,28 +2293,16 @@ def test_two_transforms_from_copies_of_one_source_build_the_releases_frames(pld_
                  names={"a": "red", "b": "red", "c": "red"})
 
 
-def _rw(a: str, va: str, b: str, vb: str, node: str, ending: str) -> str:
-    return (re.escape(f"{a} at ") + ".*" + re.escape(f" {va} {node} and {b} at ") + ".*" + re.escape(
-        f" {vb} it in the play at ") + ".*" + re.escape(f": under {CLOCK} this build does not draw an object {ending}"))
-
-
-def test_a_writer_beside_a_reader_of_its_object_is_refused() -> None:
-    """readers.out (the fourth read's finding 2): MoveAlongPath(a) beside TransformFromCopy(a, c), where
-    the release begins the move before copying a (c at -1 on frame 0, where this build would start it
-    at 0), and a MoveAlongPath beside a Create of its path. One writes what the other reads."""
-    s = TL.Scene(fps=10, frame_clock="manim")
-    a = _sq_at(R, 0, 0)
-    s.add(a)
-    s.timeline = TL.Sequential(TL.Parallel(P.MoveAlongPath(a, P.Line(P.LEFT, P.RIGHT)),
-                                           P.TransformFromCopy(a, _sq_at(R, 2, 0))))
-    _refused(s, _rw("MoveAlongPath", "writes", "TransformFromCopy", "reads", "Square",
-                    "one animation of a play writes and another reads."))
-    s = TL.Scene(fps=10, frame_clock="manim")
-    d, path = P.Dot(), P.Line(P.LEFT, P.RIGHT)
-    s.add(d)
-    s.timeline = TL.Sequential(TL.Parallel(P.MoveAlongPath(d, path), P.Create(path)))
-    _refused(s, _rw("MoveAlongPath", "reads", "Create", "writes", "Line",
-                    "one animation of a play writes and another reads."))
+def test_a_move_along_a_path_beside_a_create_of_the_path_meets_the_older_refusal() -> None:
+    """read_rows_build.out: a MoveAlongPath beside a Create of its path stays refused by the older
+    refusal (the path's drawn range changes while the object walks it), on both clocks."""
+    for clock in ("manim", "exact"):
+        s = TL.Scene(fps=10, frame_clock=clock)
+        d, path = P.Dot(), P.Line(P.LEFT, P.RIGHT)
+        s.add(d)
+        s.timeline = TL.Sequential(TL.Parallel(P.MoveAlongPath(d, path), P.Create(path)))
+        _refused(s, re.escape("MoveAlongPath walks the whole of its path, and this path's visible range changes "
+                              "while the object moves along it") + ".*")
 
 
 def _exported_fixtures(a, b, line, arrow):
@@ -2357,14 +2345,13 @@ def _exported_fixtures(a, b, line, arrow):
     }
 
 
-# The ratchet's table (C3's rulings of 2026-12-12): every exported class, its writes and its reads
-# while it plays, declared by hand from the release's source (manim 0.20.1) and this build's presence,
-# as `_exported_fixtures` builds it: `a` its first object, `b` a second, `line` a path, `arrow` an
-# Arrow, `own` objects the animation makes (which no author reaches). A target this build puts on
-# screen at the end is written (it reads the target there, where the release copies it at the
-# start). What a class reads only when it is made (Circumscribe's object, Flash's point, the
-# copies Broadcast makes) is no read while it plays.
-_A_ = (("a",), ())
+# The ratchet's table (C3's rulings of 2026-12-12): every exported class and what it writes, declared
+# by hand from the release's source (manim 0.20.1) and this build's presence, as `_exported_fixtures`
+# builds it: `a` its first object, `b` a second, `line` a path, `arrow` an Arrow, `own` objects the
+# animation makes (which no author reaches). A target this build puts on screen at the end is
+# written (it reads the target there, where the release copies it at the start). What a class only
+# reads (a source, a point, a path, a builder's argument) is no write.
+_A_ = ("a",)
 _RECEIVERS = {
     **{n: _A_ for n in (
         "AnimationGroup", "ApplyComplexFunction", "ApplyMatrix", "ApplyPointwiseFunction",
@@ -2373,36 +2360,31 @@ _RECEIVERS = {
         "LaggedStartMap", "MatrixTransform", "PhaseFlow", "Rotate", "Rotating", "ScaleInPlace",
         "ShowIncreasingSubsets", "ShowPassingFlash", "ShowSubmobjectsOneByOne", "ShrinkToCenter",
         "SmoothedVectorizedHomotopy", "SpinInFromNothing", "SpiralIn", "SpringTo", "Succession", "Uncreate", "Unwrite",
-        "Wiggle", "Write")},
-    "Wait": ((), ()), "Hold": ((), ()),
-    "Add": (("a", "b"), ()),  # puts both on
-    "GrowArrow": (("arrow",), ()),
-    "TransformFromCopy": (("a", "own"), ("b",)),  # made as (b, a): the release's Transform(a, b.copy()) backwards
-    "ReplacementTransform": (("a", "b", "own"), ()),  # writes a, then puts b on in its place
-    "ClockwiseTransform": (("a", "b", "own"), ()),  # the release's Transform(a, b) copies b; this build puts b on
-    "CounterclockwiseTransform": (("a", "b", "own"), ()),
-    "FadeTransform": (("a", "b", "own"), ()),  # Group(a, b.copy()), then b put on
-    "FadeTransformPieces": (("a", "b", "own"), ()),
-    "TransformMatchingShapes": (("a", "b", "own"), ()),  # a's pieces, then b put on
-    "CyclicReplace": (("a", "b"), ()),  # Group(a, b)
-    "Swap": (("a", "b"), ()),
-    "FadeIn": (("a",), ("b",)),  # target_position=b: its centre
-    "FadeOut": (("a",), ("b",)),
-    "GrowFromPoint": (("a",), ("b",)),  # the point it grows from
-    "MoveAlongPath": (("a",), ("line",)),  # the path
-    "AnimationBuilder": (("a",), ("b",)),  # a.animate.next_to(b)
-    "FocusOn": (("own",), ("b",)),  # a Dot it makes, sent to b when it begins
-    "Flash": (("own",), ()),  # lines it makes around b's centre when made
-    "Circumscribe": (("own",), ()),  # a frame it makes around a when made
-    "Broadcast": (("own",), ()),  # copies of a made when made
-    "ShowPassingFlashWithThinningStrokeWidth": (("own",), ()),  # copies of a made when made
+        "Wiggle", "Write", "FadeIn", "FadeOut", "GrowFromPoint", "MoveAlongPath", "AnimationBuilder")},
+    "Wait": (), "Hold": (),
+    "Add": ("a", "b"),  # puts both on
+    "GrowArrow": ("arrow",),
+    "TransformFromCopy": ("a", "own"),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "ReplacementTransform": ("a", "b", "own"),  # writes a, then puts b on in its place
+    "ClockwiseTransform": ("a", "b", "own"),  # the release's Transform(a, b) copies b; this build puts b on
+    "CounterclockwiseTransform": ("a", "b", "own"),
+    "FadeTransform": ("a", "b", "own"),  # Group(a, b.copy()), then b put on
+    "FadeTransformPieces": ("a", "b", "own"),
+    "TransformMatchingShapes": ("a", "b", "own"),  # a's pieces, then b put on
+    "CyclicReplace": ("a", "b"),  # Group(a, b)
+    "Swap": ("a", "b"),
+    "FocusOn": ("own",),  # a Dot it makes
+    "Flash": ("own",),  # lines it makes around b's centre when made
+    "Circumscribe": ("own",),  # a frame it makes around a when made
+    "Broadcast": ("own",),  # copies of a made when made
+    "ShowPassingFlashWithThinningStrokeWidth": ("own",),  # copies of a made when made
 }
 
 
-def test_every_exported_animation_writes_and_reads_exactly_what_its_class_declares() -> None:
+def test_every_exported_animation_writes_exactly_what_its_class_declares() -> None:
     """C3's rulings (2026-12-12; the fourth read's finding 10), an exact ratchet: every exported
     class is declared in `_RECEIVERS`, built on its fixture under the option, and its leaves'
-    footprints (`_footprint`) and reads (`_reads`), read as the pass reads them, touch exactly the
+    footprints (`_footprint`), read as the pass reads them, touch exactly the
     declared objects' families (and nodes of its own only where `own` is declared for writes). A
     new class fails until it is declared, whatever objects it takes, directly or in a group."""
     from palladion.timeline.compile import Compiler
@@ -2422,15 +2404,13 @@ def test_every_exported_animation_writes_and_reads_exactly_what_its_class_declar
     names = set(_exported_fixtures(*objects()))
     assert names == exported | {"AnimationBuilder"} == set(_RECEIVERS), \
         (sorted(exported - names), sorted(names ^ set(_RECEIVERS)))
-    fp, rd = Compiler._footprint, Compiler._reads
+    fp = Compiler._footprint
     for name in sorted(names):
         a, b, line, arrow = objects()
         x = _exported_fixtures(a, b, line, arrow)[name]
         W: dict = {}
-        Rd: dict = {}
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: W.update(fp(leaf)) or fp(leaf)))
-            mp.setattr(Compiler, "_reads", staticmethod(lambda leaf, w: Rd.update(rd(leaf, w)) or rd(leaf, w)))
             s = TL.Scene(fps=10, frame_clock="manim")
             s.add(a, b, line, arrow)
             s.timeline = TL.Sequential(x)
@@ -2438,23 +2418,19 @@ def test_every_exported_animation_writes_and_reads_exactly_what_its_class_declar
                 s.to_wire()
             except NotImplementedError:  # a refusal after the pass read them (Blink), or before it
                 pass
-        if not W and not Rd:  # refused before the pass (ChangeSpeed, an elastic Hold): read on its own
+        if not W:  # refused before the pass (ChangeSpeed, an elastic Hold): read on its own
             for leaf in leaves(x):
-                f = fp(leaf)
-                W.update(f)
-                Rd.update(rd(leaf, f))
+                W.update(fp(leaf))
         fam = {k: {id(n) for n in o.family_nodes()} for k, o in (("a", a), ("b", b), ("line", line),
                                                                   ("arrow", arrow))}
         every = set().union(*fam.values())
-        writes, reads = _RECEIVERS[name]
-        for got, declared, what in ((set(W), writes, "writes"), (set(Rd), reads, "reads")):
-            for k, ids in fam.items():
-                if k in declared:
-                    assert ids <= got, (name, what, k)
-                else:
-                    assert not (ids & got), (name, what, k)
-            if what == "writes":
-                assert bool(got - every) == ("own" in declared), (name, what, "own")
+        declared, got = _RECEIVERS[name], set(W)
+        for k, ids in fam.items():
+            if k in declared:
+                assert ids <= got, (name, k)
+            else:
+                assert not (ids & got), (name, k)
+        assert bool(got - every) == ("own" in declared), (name, "own")
 
 
 def test_rate_functions_taken_as_proved_hold_their_ends_and_rise() -> None:
@@ -2470,3 +2446,273 @@ def test_rate_functions_taken_as_proved_hold_their_ends_and_rise() -> None:
             abs(float(f(1.0)) - 1.0) < 1e-12, n
         v = np.array([float(f(x)) for x in t])
         assert np.all(np.diff(v) >= -1e-12) and v.max() <= 1.0 + 1e-12, n
+
+
+# -- the fifth read: nested frames, scaled members, a rigid carrier, read rows, the frame-count property --
+
+def _nested_out() -> dict:
+    """nested_frames.out (the release): per block, (marker start, root end) and its frame lines' text."""
+    out, cur = {}, None
+    for line in (RUNS / "nested_frames.out").read_text().splitlines():
+        if ": marker start " in line and not line.startswith(" "):
+            name, rest = line.split(": marker start ")
+            start, end = (int(v) for v in rest.split(", root end "))
+            cur = out[name] = ((start, end), [])
+        elif line.startswith("  frame ") and cur is not None:
+            cur[1].append(line.split(": ", 1)[1])
+    return out
+
+
+def _nested_scene(name: str, clock: str = "manim", rate=P.linear):
+    """nested_frames.py's scene for block `name` (squares of side 0.5, filled; a 0.1 s play of
+    another object after it), as nested_frames_build.py builds it; `rate` is the Homotopy's."""
+    fps = 30 if name in ("nested Succession", "scaled member, one member") else 10
+    s = TL.Scene(fps=fps, frame_clock=clock)
+    z = _sq_at(G, 0, 3)
+    s.add(z)
+    shift_x = lambda x, y, z, t: (x + t, y, z)  # noqa: E731
+    if name == "nested Succession":
+        a, b = _sq_at(R, 0, 0), _sq_at(R, 0, 1)
+        s.add(a, b)
+        play = P.AnimationGroup(P.Succession(P.FadeToColor(P.VGroup(a, b), P.GREEN, run_time=3.7, lag_ratio=0.5,
+                                                           rate_func=P.smooth)))
+    elif name == "scaled member, two members":
+        a, b, c = _sq_at(R, -2, -1), _sq_at(R, -1, -1), _sq_at(B, 0, 0)
+        s.add(a, b, c)
+        play = TL.Parallel(P.AnimationGroup(P.FadeToColor(P.VGroup(a, b), P.GREEN, run_time=0.5, lag_ratio=0.5,
+                                                          rate_func=P.smooth),
+                                            P.Homotopy(shift_x, c, run_time=0.5, rate_func=rate)), TL.Wait(1.0))
+    elif name == "scaled member, one member":
+        a, b = _sq_at(R, 0, 0), _sq_at(B, 0, 1)
+        s.add(a, b)
+        play = P.AnimationGroup(P.Homotopy(shift_x, P.VGroup(a, b), run_time=23 / 30, lag_ratio=0.5, rate_func=rate))
+    else:
+        from palladion.core.nodes import Camera
+
+        a, b = _sq_at(R, 0, 0), _sq_at(B, 0, 1)
+        g = P.InWorld(a, b)
+        s.add(Mobject(Camera(key="camera")), g)
+        play = TL.Parallel(P.FadeOut(g, run_time=0.5, lag_ratio=0.2, rate_func=P.linear), TL.Wait(1.0))
+    s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+def _xs(pld_ir, frames: int, colours: dict) -> list:
+    """Per frame, each subject's centre x (drawn in its colour), in `colours`' order."""
+    evaluated, _, _, _ = _parity()
+    rows = []
+    for k in range(frames):
+        ds = evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
+        vals = []
+        for n, col in colours.items():
+            got = [d for d in ds if d["colour"] == col and d["box"] is not None]
+            assert got, f"frame {k}: {n} not drawn"
+            vals.append((got[0]["box"][0] + got[0]["box"][2]) / 2)
+        rows.append(vals)
+    return rows
+
+
+def _parse_xs(line: str) -> list:
+    parts = line.split()
+    return [float(parts[i + 2]) for i in range(0, len(parts), 3)]
+
+
+def test_a_succession_in_a_group_ends_by_its_plays_last_frame(pld_ir) -> None:
+    """nested_frames.out (the fifth read's finding 1): AnimationGroup(Succession(FadeToColor(VGroup(a, b),
+    3.7 s, lag 0.5, smooth))) at 30 fps; at frame 111 the float time is 3.6999999999999997, and the
+    release ends the play there (its clean-up finishes the member): the marker starts on 111, the root
+    ends on 114, on both clocks."""
+    want = _nested_out()["nested Succession"][0]
+    for clock in ("manim", "exact"):
+        p = pld_ir.build(_nested_scene("nested Succession", clock))
+        assert p.returncode == 0, p.stderr
+        assert _solved_bounds(pld_ir) == want, clock
+
+
+@pytest.mark.parametrize("rate", ["linear", "lambda t: t"])
+@pytest.mark.parametrize("block, colours", [("scaled member, two members", {"c": "blue"}),
+                                            ("scaled member, one member", {"a": "red", "b": "blue"})])
+def test_a_scaled_member_spanning_its_groups_window_is_clipped_to_its_end(pld_ir, block, colours, rate) -> None:
+    """nested_frames.out (the fifth read's finding 2): a member whose window is its whole group, on the
+    group's scaled clock, is clipped to its end as the release's group clips it; a leaf played alone
+    keeps its unclipped progress. FadeToColor(VGroup(a, b), 0.5 s, lag 0.5, smooth) beside
+    Homotopy(c, 0.5 s) in one AnimationGroup beside Wait(1) at 10 fps (c holds x 1 on frames 5-10), and
+    AnimationGroup(Homotopy(VGroup(a, b), 23/30 s, lag 0.5)) at 30 fps (frame 24: a and b at their
+    ends), each under P.linear and under `lambda t: t` (the release's linear clips its input, a lambda
+    does not: the parts start at -0.5 and end at 1.5 under it), every frame the release's."""
+    name = block if rate == "linear" else f"{block}, rate lambda t: t"
+    bounds, lines = _nested_out()[name]
+    p = pld_ir.build(_nested_scene(block, rate=P.linear if rate == "linear" else (lambda t: t)))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == bounds
+    got = _xs(pld_ir, bounds[1], colours)
+    for k, line in enumerate(lines):
+        assert got[k] == pytest.approx(_parse_xs(line), abs=1e-5), f"frame {k}"
+
+
+def test_a_lagged_fade_of_a_rigid_carriers_members_builds_the_releases_frames(pld_ir) -> None:
+    """nested_frames.out (the fifth read's finding 3): FadeOut(InWorld(a, b), 0.5 s, lag 0.2, linear)
+    beside Wait(1) at 10 fps, against the release's VGroup: the carrier paints nothing and is no part,
+    so the fade has two parts and ends invisible; every frame's drawn opacities are the release's."""
+    import struct
+    import subprocess
+
+    (bounds, lines) = _nested_out()["rigid carrier"]
+    p = pld_ir.build(_nested_scene("rigid carrier"))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == bounds
+    for k, line in enumerate(lines):
+        parts = line.split()
+        want = [round(float(parts[i + 2]), 6) for i in range(0, len(parts), 3) if parts[i + 1] == "on"]
+        want = [w for w in want if w > 1e-6]
+        snap = json.loads(subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(k)],
+                                         capture_output=True, text=True, check=True).stdout)
+        got = [struct.unpack(">f", bytes.fromhex(d["opacity"].split(":")[1]))[0]
+               for c in snap["tier1"].get("cards", []) for d in c.get("draws", [])]
+        assert sorted(got) == pytest.approx(sorted(want), abs=1e-6), f"frame {k}"
+
+
+def _read_row_scene(name: str, clock: str = "manim"):
+    """read_rows.py's scene for block `name` at 10 fps: a red square a at (-2, 0) (on the scene unless
+    the reader puts it on), a blue square b at (0, 1), the reader beside a writer of what it reads (b
+    shifted right, or moved along (-1, -1)-(1, -1) linearly: "beside a move"), then a 0.1 s marker."""
+    s = TL.Scene(fps=10, frame_clock=clock)
+    z = _sq_at(G, 0, 3)
+    s.add(z)
+    base = name[:-len(" beside a move")] if name.endswith(" beside a move") else name
+    a, b = _sq_at(R, -2, 0), _sq_at(B, 0, 1)
+    if base == "MoveAlongPath":  # a and its path, no b
+        path = P.Line(P.LEFT, P.RIGHT)
+        s.add(a, path)
+        play = [path.animate.shift(P.UP), P.MoveAlongPath(a, path)]
+    else:
+        s.add(b, *(() if base in ("FadeIn target_position", "GrowFromPoint", "FocusOn", "TransformFromCopy source")
+                   else (a,)))
+        reader = {"FadeIn target_position": lambda: P.FadeIn(a, target_position=b),
+                  "FadeOut target_position": lambda: P.FadeOut(a, target_position=b),
+                  "GrowFromPoint": lambda: P.GrowFromPoint(a, b),
+                  "builder next_to": lambda: a.animate.next_to(b, P.DOWN),
+                  "builder move_to": lambda: a.animate.move_to(b),
+                  "builder align_to": lambda: a.animate.align_to(b, P.LEFT),
+                  "FocusOn": lambda: P.FocusOn(b, color=P.RED, run_time=1),
+                  "TransformFromCopy source": lambda: P.TransformFromCopy(b, a)}[base]()
+        writer = (P.MoveAlongPath(b, P.Line([-1.0, -1.0, 0.0], [1.0, -1.0, 0.0]), rate_func=P.linear)
+                  if name.endswith(" beside a move") else b.animate.shift(P.RIGHT))
+        play = [writer, reader]
+    s.timeline = TL.Sequential(TL.Parallel(*play), z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+_MATCHING_ROWS = ["FadeIn target_position", "FadeOut target_position", "builder next_to", "builder move_to",
+                  "builder align_to", "FocusOn", "MoveAlongPath", "FadeOut target_position beside a move",
+                  "builder next_to beside a move", "builder move_to beside a move", "FocusOn beside a move",
+                  "GrowFromPoint", "TransformFromCopy source"]
+
+
+@pytest.mark.parametrize("name", _MATCHING_ROWS)
+def test_a_reader_beside_a_writer_of_what_it_reads_builds_the_releases_frames(pld_ir, name) -> None:
+    """read_rows.out (the fifth read's finding 4; C3's ruling of 2026-12-12: a read is no write): each
+    reader beside a shift or a move of the object it reads builds under the option, every frame the
+    release's (every subject compared as one sorted list of centre and opacity; a path, drawn, is not a
+    subject), N included. A refusal of any of them fails here."""
+    evaluated, _, _, _ = _parity()
+    want = _runs_out("read_rows.out")[name]
+    p = pld_ir.build(_read_row_scene(name))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == (len(want) - 1, len(want)), name
+    for k, row in enumerate(want):
+        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
+              if d["colour"] != "green" and d["box"] is not None and d["opacity"] > 1e-6 and
+              (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6) and
+              not (name == "MoveAlongPath" and d["box"][3] - d["box"][1] < 0.1)]
+        got = sorted(((d["box"][0] + d["box"][2]) / 2, (d["box"][1] + d["box"][3]) / 2, d["opacity"]) for d in ds)
+        rel = sorted((v[0][0], v[0][1], v[2]) for v in row.values() if v is not None)
+        assert len(got) == len(rel), f"{name}: frame {k}: built {got}, the release {rel}"
+        for g, r in zip(got, rel):
+            np.testing.assert_allclose(g, r, atol=2e-5, err_msg=f"{name}: frame {k}")
+
+
+@pytest.mark.parametrize("name", ["GrowFromPoint beside a move", "TransformFromCopy source beside a move"])
+def test_a_source_read_at_begin_after_a_writers_begin_builds_as_on_the_default_clock(pld_ir, name) -> None:
+    """read_rows_build.out: GrowFromPoint's point and TransformFromCopy's source, read at begin
+    (growing.py:93-96, transform.py:199-204) after a MoveAlongPath listed first has moved the object,
+    build under the option and draw what the default clock draws on every frame: a difference from the
+    release of trunk's (section 10's known differences, owner AD18), none of the option's."""
+    evaluated, _, _, _ = _parity()
+    n = len(_runs_out("read_rows.out")[name])
+    got = {}
+    for clock in ("manim", "exact"):
+        p = pld_ir.build(_read_row_scene(name, clock))
+        assert p.returncode == 0, (clock, p.stderr)
+        got[clock] = [sorted(((d["colour"], d["box"], d["opacity"])
+                              for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
+                              if d["colour"] != "green"), key=repr) for k in range(n - 1)]
+    assert got["manim"] == got["exact"]
+
+
+def test_a_root_child_that_would_come_out_other_than_manims_count_is_stopped_by_name(monkeypatch) -> None:
+    """The option's frame-count property (`Compiler._f1_counts`): a root child whose interval comes out
+    other than `frames` stops the build with an internal error naming it and both counts. Forced here by
+    taking a frame from Manim's count as the check alone reads it (the layout keeps its own); with the
+    branch's frame cap removed instead, nested_frames.out's first block stops so (111 against 112)."""
+    from palladion.timeline.compile import Compiler
+
+    check, frames = Compiler._f1_counts, Compiler.frames
+
+    def short(self):
+        self.frames = lambda child: frames(self, child) - 1
+        try:
+            check(self)
+        finally:
+            del self.frames
+    monkeypatch.setattr(Compiler, "_f1_counts", short)
+    with pytest.raises(RuntimeError, match=re.escape("internal error: AnimationGroup at ") + ".*" + re.escape(
+            f" under {CLOCK} comes out 111 frames long, where Manim's count for it is 110; this build would shift "
+            "every later play. Report it with the scene.")):
+        _nested_scene("nested Succession").to_wire()
+
+
+def _sweep_scene(form: str, r: float, fps: int):
+    """A nested form of run time `r` at `fps`, then a 0.1 s play of another object. Members write
+    different objects; lagged leaves fade two squares to green under smooth."""
+    s = TL.Scene(fps=fps, frame_clock="manim")
+    z = _sq_at(G, 0, 3)
+    a, b, c, d = _sq_at(R, -2, 0), _sq_at(R, -1, 0), _sq_at(B, 1, 0), _sq_at(B, 2, 0)
+    s.add(z, a, b, c, d)
+    lagged = lambda rt: P.FadeToColor(P.VGroup(a, b), P.GREEN, run_time=rt, lag_ratio=0.5, rate_func=P.smooth)  # noqa: E731
+    move = lambda m, rt: m.animate(run_time=rt, rate_func=P.linear).shift(P.DOWN)  # noqa: E731
+    play = {
+        "Succession in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(lagged(r))),
+        "Succession beside a leaf in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(lagged(r / 2), move(c, r / 2)),
+                                                                                  move(d, r / 3)),
+        "AnimationGroup in a Succession": lambda: P.Succession(P.AnimationGroup(lagged(r / 2), move(c, r / 3)), move(d, r / 2)),
+        "lagged members": lambda: P.AnimationGroup(move(c, r / 2), move(d, r / 2), lagged(r / 2), lag_ratio=0.5),
+        "Succession of lagged groups in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(
+            P.AnimationGroup(lagged(r / 3), move(c, r / 3), lag_ratio=0.3), move(d, r / 2))),
+    }[form]()
+    s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+_SWEEP_FORMS = ["Succession in an AnimationGroup", "Succession beside a leaf in an AnimationGroup",
+                "AnimationGroup in a Succession", "lagged members", "Succession of lagged groups in an AnimationGroup"]
+_SWEEP_RUN_TIMES = [0.2, 0.5, 23 / 30, 1.0, 1.1, 1.7, 2.35, 3.7]
+
+
+@pytest.mark.parametrize("fps", [30, 60])
+@pytest.mark.parametrize("form", _SWEEP_FORMS)
+def test_nested_forms_start_the_next_play_on_manims_count(pld_ir, monkeypatch, form, fps) -> None:
+    """The frame-count property swept (tests only): each nested form over a grid of run times, the
+    package's solved marker start is Manim's count for the play (`_count`: `len(np.arange(0, R, 1/fps))`,
+    pinned against the release by clock.out's tests; R the group's run time as `_run_time` reads it,
+    pinned by the group-timings golden) and the root ends the marker's own count later."""
+    for r in _SWEEP_RUN_TIMES:
+        got: list = []
+        with monkeypatch.context() as mp:
+            mp.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: got.append(compiler)))
+            p = pld_ir.build(_sweep_scene(form, r, fps))
+        assert p.returncode == 0, (form, r, p.stderr)
+        c = got[-1]
+        kids = [k for k in c._root_children()[0] if c._positive(k)]
+        manim, marker = c._count(c._run_time(kids[0])), c._count(0.1)
+        assert _solved_bounds(pld_ir) == (manim, manim + marker), (form, r, fps)
