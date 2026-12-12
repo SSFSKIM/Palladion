@@ -64,3 +64,31 @@ def test_an_anchored_parallel_decides_as_its_unanchored_twin(pld_ir):
         [w] = r[-1].writes
         assert w.owner is None and r[-1].members(e)[1:] == (e is E and b or b2,)
     assert got[-1].members(E)[0] is s_ and want[-1].members(E2)[0] is s2  # the write went to the top level
+
+
+@pytest.mark.parametrize("fade_out_first", [False, True])
+def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_shared_frame_check(pld_ir, fade_out_first):
+    """The adversarial read's tie: `FadeIn(b)` pinned at 1 s begins on the frame `FadeOut(b)`
+    ends, in two branches of a Parallel the tree cannot time (an anchor). Ordered by the solve,
+    the one-frame check still holds: where the begin is authored first the model stops (Manim's
+    plays give the clean-up first), as the unanchored twin does today; the other way it decides."""
+    from palladion.timeline.tests.test_listpresence import _stop_of
+
+    def build():
+        s = Scene(fps=30)
+        b = P.Circle()
+        s.add(b)
+        fade_in, fade_out = P.FadeIn(b, run_time=1).at(1.0), P.FadeOut(b, run_time=1)
+        s.timeline = P.Parallel(*((fade_out, fade_in) if fade_out_first else (fade_in, fade_out)))
+        return s
+
+    assert (_stop_of(build()) or "").startswith("two edits with no proven order")  # today: untimed
+    s = build()
+    frames = SP.solved(s, pld_ir.exe)
+    assert frames is not None
+    with SP.using(frames):
+        stop = _stop_of(s)
+    if fade_out_first:
+        assert stop is None
+    else:
+        assert (stop or "").startswith("on one frame the model takes a begin before an end")
