@@ -68,7 +68,9 @@ def _plays(item, child):
             if not isinstance(k, updaters._UpdaterItem):
                 yield k, E(child, x, "begin") if i == 0 else E(child, k, "setup"), E(child, x, "end")
     elif not isinstance(x, updaters._UpdaterItem):
-        yield x, E(child, x, "begin"), E(child, x, "end")
+        from palladion.animation.remove import Remove
+
+        yield x, E(child, x, "begin"), E(child, x, "begin" if isinstance(x, Remove) else "end")  # V3's SceneRemove
 
 
 def on_lists_as_v3(compiler, handle):
@@ -76,7 +78,8 @@ def on_lists_as_v3(compiler, handle):
     played stand-in: listed before the timeline, on at `Edge(played(first root child),
     played(root_item), "begin")`; else on at the first play
     of an animation on it (Manim adds every animation's object) or at a replacement's end
-    (its target); off at the end of a play that removes it (a group's or a Succession's
+    (its target); off at the end of a play that removes it (a `Remove`'s begin, Manim's
+    `Scene.remove` between plays) (a group's or a Succession's
     end for a member's removal, a replacement's end for its source)."""
     from palladion.timeline.animation import Sequential, played
 

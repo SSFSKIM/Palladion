@@ -41,11 +41,13 @@ def _lists(listed, root) -> list:
             for r in SL.run(SL.SceneList().add(*listed), SL.from_timeline(root))]
 
 
-def _drawn(listed, made, *keys) -> dict:
+def _drawn(listed, made, *keys, before=None) -> dict:
     """Whether each of `keys`' nodes is drawn at each of ten frames (fps 10) of
-    `Sequential(Wait(0.5), made, Wait(0.5))` with `listed` added: the node and each of its
-    ancestors visible on the wire. `made` is keyed "r"."""
-    s = _scene(*listed, timeline=Sequential(Wait(0.5, key="before"), made, Wait(0.5, key="after")))
+    `Sequential(before, made, Wait(0.5))` with `listed` added, `before` a `Wait(0.5)`
+    unless given (of 0.5 s, keyed "before"): the node and each of its ancestors visible on
+    the wire (a node not on the wire is not drawn). `made` is keyed "r"."""
+    before = Wait(0.5, key="before") if before is None else before
+    s = _scene(*listed, timeline=Sequential(before, made, Wait(0.5, key="after")))
     model = Model(s.to_wire())
     spans = _spans(model, 10, _in_succession(model, 10, ("before", "r", "after")))
     P = fb.PropertyId
@@ -57,7 +59,7 @@ def _drawn(listed, made, *keys) -> dict:
             n = model.parents[n]
         return True
 
-    return {key: [on(model.node(key), k) for k in range(10)] for key in keys}
+    return {key: [key in model.keys and on(model.node(key), k) for k in range(10)] for key in keys}
 
 
 def _keyed(key):
@@ -138,16 +140,137 @@ def test_removing_an_object_not_on_changes_nothing(emitting):
     assert _drawn([a], Remove(e, key="r"), "a", "e") == {"a": [True] * 10, "e": [False] * 10}
 
 
-def test_named_difference_a_group_not_on_the_lists_goes_off_with_its_members():
+class _ModelStops(Exception):
+    """V3's model stops on the scene: its table does not play `Remove` yet."""
+
+
+def _waits_for_the_read(*items) -> None:
+    """Raises what a `Remove` fell back on, where it is the read this base lacks or V3's
+    model stopping for `Remove` itself (the joint test's two): its strict expected failure."""
+    for r in items:
+        why = r._as_given
+        if isinstance(why, WAITING["on_lists"]):
+            raise why
+        if why is not None and "Remove is not a class the model plays" in str(why):
+            raise _ModelStops(str(why))
+
+
+@pytest.mark.xfail(strict=True, raises=(WAITING["on_lists"], _ModelStops),
+                   reason="waits for c3/v3-model-table on trunk: Remove on the scene-list model's table, read "
+                          "through V3's Compiler.on_lists")
+def test_parity_a_subject_not_on_the_lists_takes_nothing_off():
     """Manim 0.20.1, through a real `Scene`, removes a subject only where it is on the
     lists, itself or inside a listed entry (`restructure_mobjects` without families): with
     `f` added alone, `self.remove(VGroup(f))` leaves `[f]`, `f` drawn; with `g = VGroup(a,
-    b)` added, `self.remove(VGroup(a))` leaves `[g]`, `a` drawn. Here the wrapper goes off
-    with its members, until presence reads the lists."""
+    b)` added, `self.remove(VGroup(a))` leaves `[g]`, `a` drawn. Here the same: what the
+    lists hold at the `Remove` is what it takes off (`Compiler.on_lists`)."""
     f = _keyed("f")
-    assert _drawn([f], Remove(VGroup(f), key="r"), "f") == {"f": UP_TO_THE_REMOVE}
+    r = Remove(VGroup(f), key="r")
+    one = _drawn([f], r, "f")
     a, b = _keyed("a"), _keyed("b")
-    assert _drawn([VGroup(a, b)], Remove(VGroup(a), key="r"), "a", "b") == {"a": UP_TO_THE_REMOVE, "b": [True] * 10}
+    r2 = Remove(VGroup(a), key="r")
+    two = _drawn([VGroup(a, b)], r2, "a", "b")
+    _waits_for_the_read(r, r2)
+    assert one == {"f": [True] * 10}
+    assert two == {"a": [True] * 10, "b": [True] * 10}
+
+
+def test_past_a_model_stop_the_subjects_go_off_as_given():
+    """Where the model stops at or before the `Remove` (an empty group, at whose begin
+    Manim raises), or its read is missing, what the lists hold there is not known: the
+    subjects go off as given, with their members, `f` with a `VGroup(f)` not on the lists
+    (the named difference past a model stop)."""
+    from palladion.timeline.composition import AnimationGroup
+
+    f = _keyed("f")
+    r = Remove(VGroup(f), key="r")
+    got = _drawn([f], r, "f", before=AnimationGroup(run_time=0.5, key="before"))
+    assert r._as_given is not None
+    assert got == {"f": UP_TO_THE_REMOVE}
+
+
+def _answering(monkeypatch, answer):
+    """`updaters.on_lists` answered by `answer(compiler, handle, root children, the
+    Remove)`, V3's shape: every item a played stand-in."""
+    from palladion.animation import remove as R
+
+    def read(compiler, handle):
+        root = played(compiler.root_item)
+        kids = [played(k) for k in root.items]
+        me = next(k for k in kids if isinstance(k, Remove))
+        return answer(compiler, handle, root, kids, me)
+
+    monkeypatch.setattr(updaters, "on_lists", read)
+    return R
+
+
+def test_what_the_lists_hold_at_the_remove_is_what_goes_off(monkeypatch):
+    """The read as V3 gives it for `g = VGroup(a, b)` listed and `Remove(a)`: `a` (and `g`,
+    split) off at the `Remove`'s begin, `b` on to the end. `a` goes off, `b` stays drawn."""
+    E, S, O = updaters.Edge, updaters.Span, updaters.OnLists
+    a, b = _keyed("a"), _keyed("b")
+
+    def answer(compiler, h, root, kids, me):
+        on = E(kids[0], root, "begin")
+        return O((S(on, E(me, me, "begin")),) if h is a else (S(on, None),), None)
+
+    _answering(monkeypatch, answer)
+    r = Remove(a, key="r")
+    assert _drawn([VGroup(a, b)], r, "a", "b") == {"a": UP_TO_THE_REMOVE, "b": [True] * 10}
+    assert r.removes() == (a,) and r._as_given is None
+
+
+def test_a_subject_the_lists_do_not_hold_takes_nothing_off(monkeypatch):
+    """The read as V3 gives it for `f` added alone and `Remove(VGroup(f))`: the wrapper
+    never on, `f` on to the end. Nothing goes off: Manim's no-op."""
+    E, S, O = updaters.Edge, updaters.Span, updaters.OnLists
+    f = _keyed("f")
+
+    def answer(compiler, h, root, kids, me):
+        return O((S(E(kids[0], root, "begin"), None),) if h is f else (), None)
+
+    _answering(monkeypatch, answer)
+    r = Remove(VGroup(f), key="r")
+    assert _drawn([f], r, "f") == {"f": [True] * 10}
+    assert r.removes() == () and r._as_given is None
+
+
+def test_a_stop_the_read_reports_before_the_remove_takes_the_subjects_as_given(monkeypatch):
+    E, S, O = updaters.Edge, updaters.Span, updaters.OnLists
+    f = _keyed("f")
+    stop = updaters.ModelStops("an empty group at Wait", "the model stops: an empty group")
+
+    def answer(compiler, h, root, kids, me):
+        return O((S(E(kids[0], root, "begin"), updaters.STOPPED),) if h is f else (), stop)
+
+    _answering(monkeypatch, answer)
+    r = Remove(VGroup(f), key="r")
+    assert _drawn([f], r, "f") == {"f": UP_TO_THE_REMOVE}
+    assert r._as_given is stop
+
+
+class _NoRead:
+    """A compile without V3's read."""
+
+
+def test_a_morph_asks_what_a_remove_takes_off_in_its_compile(monkeypatch):
+    """A morph's plan may ask an earlier `Remove` before that item's own plan: it asks in its
+    compile (`_removes_in`), not the item's answer as given."""
+    asked = []
+    real = Remove._removes_in
+
+    def spy(self, compiler):
+        asked.append(compiler)
+        return real(self, compiler)
+
+    monkeypatch.setattr(Remove, "_removes_in", spy)
+    from palladion.morph.morphing import _taken_off_in
+
+    a = Dot()
+    r = Remove(a)
+    sentinel = _NoRead()
+    assert _taken_off_in(r, sentinel) is not None and asked == [sentinel]
+    assert _taken_off_in(Wait(0.5), sentinel) == [] and asked == [sentinel]
 
 
 REFUSED = (r"^Remove\(<Dot>\) at test_remove\.py:\d+ stands inside Parallel at test_remove\.py:\d+\. Put "
@@ -171,10 +294,6 @@ def test_an_updater_on_a_removed_object_is_cut_at_the_remove(suspending, placed,
 
 
 # -- with V3's scene-list model -----------------------------------------------------------
-
-class _ModelStops(Exception):
-    """V3's model stops on the scene: its table does not play `Remove` yet."""
-
 
 def _on_during(got, kids, i) -> bool:
     """Whether a `Compiler.on_lists` answer `got` has its handle on the lists while the

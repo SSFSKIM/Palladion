@@ -764,11 +764,18 @@ def _taken_off(compiler, item, node) -> bool:
     for a in compiler.items:
         if not isinstance(a, Animation) or a is item or not compiler.before(a, item):
             continue
-        if holds(a.removes()):
+        if holds(_taken_off_in(a, compiler)):
             off.append(a)
         if holds([*a.introduces(), *(h for h, _ in a.introduces_at_end())]):
             on.append(a)
     return any(not any(compiler.before(r, i) for i in on) for r in off)
+
+
+def _taken_off_in(item, compiler) -> list:
+    """What `item` takes off, asked in `compiler`'s compile: an item whose answer is made in
+    a compile (`Remove._removes_in`) is asked there, as a plan before its own may ask it."""
+    ask = getattr(item, "_removes_in", None)
+    return list(ask(compiler) if ask is not None else item.removes())
 
 
 def _same_band(node, band) -> bool:

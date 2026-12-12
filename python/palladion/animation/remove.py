@@ -2,18 +2,21 @@
 
 Manim's `self.remove(m)` between two plays takes `m` off the scene's lists, so it is drawn
 no more and its updaters are called no more; an object neither on the lists nor inside an
-entry of them is left as it is. Here it is a leaf of length 0 that takes its subjects off
-at its instant (`removes`), puts nothing on, suspends nothing and writes no clip. It stands
-only between two children of the scene's root `Sequential`, where the instant between two
-plays is. The camera's frame is passed over: Manim's frame draws nothing. `scene.remove` on
-the scene itself edits its state at the start, wherever the call is written.
+entry of them is left as it is. Here it is a leaf of length 0 that takes off at its instant
+what the lists hold of its subjects' families there (`removes`, from V3's
+`Compiler.on_lists`), puts nothing on, suspends nothing and writes no clip. It stands only
+between two children of the scene's root `Sequential`, where the instant between two plays
+is. The camera's frame is passed over: Manim's frame draws nothing. `scene.remove` on the
+scene itself edits its state at the start, wherever the call is written.
 
 Named differences: `Remove()` with no subjects raises `TypeError`, where Manim's
-`scene.remove()` with none is a no-op; a subject not on the lists, itself or inside a
-listed entry, goes off with its members (`Remove`).
+`scene.remove()` with none is a no-op; past a model stop, the subjects go off as given
+(`Remove`); a member listed on its own goes off with its subject (`Remove`).
 """
 
 from __future__ import annotations
+
+import weakref
 
 from palladion.timeline.animation import _handles_only
 
@@ -24,9 +27,18 @@ class Remove(ManimAnimation):
     """Takes `mobjects` off the scene's lists at its instant: Manim's `Scene.remove(*mobjects)`
     between two plays.
 
-    Named difference: a subject that is not on the scene's lists, itself or inside a listed
-    entry, goes off with its members where Manim's `self.remove` does nothing, until
-    presence reads the lists."""
+    It takes off the handles of each subject's family (the subject and its members) whose
+    stretch on Manim's lists ends at this item's begin (`Compiler.on_lists`): a subject the
+    lists do not hold, itself or inside a listed entry, takes nothing off, as Manim's
+    `self.remove` does nothing then. The answer is made at the item's plan, or at the first
+    ask in a compile before it (`_removes_in`).
+
+    Named differences: where the read is missing, or the scene-list model stops with nothing
+    of those families going off here (a stop at or before this item), what the lists hold
+    is not known, and the subjects go off as given, with their members. A member of a
+    subject that is also listed on its own goes off with the subject, where Manim keeps it
+    listed: presence takes a handle off with every node below it (`presence`'s `remove`),
+    so no answer of `removes` can keep a member drawn under a subject taken off."""
 
     def __init__(self, *mobjects, key: str | None = None):
         from palladion.plot.camera import CameraFrame
@@ -45,6 +57,7 @@ class Remove(ManimAnimation):
             super().__init__(Group(*mobjects), run_time=0.0, remover=True, suspend_mobject_updating=False,
                              key=key)
         self._subjects_given = tuple(mobjects)  # as written, in order, the frame left out: V3's model reads them
+        self._as_given = None  # why the last compile took the subjects as given (`_removes_in`), else None
 
     def changes(self) -> list:
         return []
@@ -53,7 +66,49 @@ class Remove(ManimAnimation):
         return ()
 
     def removes(self):
-        return self._subjects_given  # what is given, nothing more: Manim's split of a listed group is V3's
+        """What the last compile's plan found the lists hold of the subjects' families here
+        (`_removes_in`); before any, the subjects as given."""
+        got = self.__dict__.get("_narrowed")
+        return self._subjects_given if got is None else got[1]
+
+    def _removes_in(self, compiler) -> tuple:
+        """`removes` in `compiler`'s compile, made at the first ask there (`_plan`, or a morph's
+        plan before it): the handles of the subjects' families whose span on the lists ends at
+        an `Edge` of this item, "begin"; the subjects as given where that is not known (the
+        read missing, or a stop with nothing going off here: `_as_given` says which)."""
+        got = self.__dict__.get("_narrowed")
+        if got is not None and got[0]() is compiler:
+            return got[1]
+        out = self._subjects_given
+        try:
+            out = self._on_the_lists(compiler)
+        finally:
+            self._narrowed = (weakref.ref(compiler), out)
+        return out
+
+    def _on_the_lists(self, compiler) -> tuple:
+        from palladion.timeline.animation import played
+
+        from .updaters import WAITING, _is_edge, on_lists
+
+        me, seen, asked = played(self), set(), []
+        self._as_given = None
+        try:
+            for s in self._subjects_given:
+                for h in s.get_family():
+                    if id(h) not in seen:
+                        seen.add(id(h))
+                        asked.append((h, on_lists(compiler, h)))
+        except WAITING["on_lists"] as e:
+            self._as_given = e
+            return self._subjects_given
+        off = tuple(h for h, got in asked if any(
+            _is_edge(sp.off) and played(sp.off.item) is me and sp.off.at == "begin" for sp in got.spans))
+        stop = next((got.stop for _, got in asked if got.stop is not None), None)
+        if stop is not None and not off:
+            self._as_given = stop
+            return self._subjects_given
+        return off
 
     def _text(self) -> str:
         return f"Remove({', '.join(map(repr, self._written))})"
@@ -62,6 +117,7 @@ class Remove(ManimAnimation):
         from .updaters import _Clock, _placed
 
         _placed(_Clock(compiler), self, ValueError)
+        self._removes_in(compiler)
 
 
 __all__ = ["Remove"]
