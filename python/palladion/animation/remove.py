@@ -10,8 +10,9 @@ is. The camera's frame is passed over: Manim's frame draws nothing. `scene.remov
 scene itself edits its state at the start, wherever the call is written.
 
 Named differences: `Remove()` with no subjects raises `TypeError`, where Manim's
-`scene.remove()` with none is a no-op; past a model stop, the subjects go off as given
-(`Remove`); a member listed on its own goes off with its subject (`Remove`).
+`scene.remove()` with none is a no-op; where the scene-list model does not reach it, the
+subjects go off as given (`Remove`); a member listed on its own goes off with its subject
+(`Remove`).
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ import weakref
 from palladion.timeline.animation import _handles_only
 
 from ._base import ManimAnimation
+
+
+NOT_REACHED = "the scene-list model does not reach it"  # `Remove._as_given` where it took the subjects as given
 
 
 class Remove(ManimAnimation):
@@ -33,12 +37,12 @@ class Remove(ManimAnimation):
     `self.remove` does nothing then. The answer is made at the item's plan, or at the first
     ask in a compile before it (`_removes_in`).
 
-    Named differences: where the read is missing, or the scene-list model stops with nothing
-    of those families going off here (a stop at or before this item), what the lists hold
-    is not known, and the subjects go off as given, with their members. A member of a
-    subject that is also listed on its own goes off with the subject, where Manim keeps it
-    listed: presence takes a handle off with every node below it (`presence`'s `remove`),
-    so no answer of `removes` can keep a member drawn under a subject taken off."""
+    Named differences: where the scene-list model does not reach this item (it stops at or
+    before it), what the lists hold here is not known, and the subjects go off as given,
+    with their members. A member of a subject that is also listed on its own goes off with
+    the subject, where Manim keeps it listed: presence takes a handle off with every node
+    below it (`presence`'s `remove`), so no answer of `removes` can keep a member drawn
+    under a subject taken off."""
 
     def __init__(self, *mobjects, key: str | None = None):
         from palladion.plot.camera import CameraFrame
@@ -73,9 +77,10 @@ class Remove(ManimAnimation):
 
     def _removes_in(self, compiler) -> tuple:
         """`removes` in `compiler`'s compile, made at the first ask there (`_plan`, or a morph's
-        plan before it): the handles of the subjects' families whose span on the lists ends at
-        an `Edge` of this item, "begin"; the subjects as given where that is not known (the
-        read missing, or a stop with nothing going off here: `_as_given` says which)."""
+        plan before it): where the scene-list model reached this item's begin
+        (`Compiler.model_reached`), the handles of the subjects' families whose span on the
+        lists ends at an `Edge` of this item, "begin" (none, Manim's no-op); else the subjects
+        as given (`_as_given` says why)."""
         got = self.__dict__.get("_narrowed")
         if got is not None and got[0]() is compiler:
             return got[1]
@@ -89,26 +94,21 @@ class Remove(ManimAnimation):
     def _on_the_lists(self, compiler) -> tuple:
         from palladion.timeline.animation import played
 
-        from .updaters import WAITING, _is_edge, on_lists
+        from .updaters import _is_edge, on_lists
 
-        me, seen, asked = played(self), set(), []
+        me = played(self)
         self._as_given = None
-        try:
-            for s in self._subjects_given:
-                for h in s.get_family():
-                    if id(h) not in seen:
-                        seen.add(id(h))
-                        asked.append((h, on_lists(compiler, h)))
-        except WAITING["on_lists"] as e:
-            self._as_given = e
+        if not compiler.model_reached(me, "begin"):
+            self._as_given = NOT_REACHED
             return self._subjects_given
-        off = tuple(h for h, got in asked if any(
+        seen, asked = set(), []
+        for s in self._subjects_given:
+            for h in s.get_family():
+                if id(h) not in seen:
+                    seen.add(id(h))
+                    asked.append((h, on_lists(compiler, h)))
+        return tuple(h for h, got in asked if any(
             _is_edge(sp.off) and played(sp.off.item) is me and sp.off.at == "begin" for sp in got.spans))
-        stop = next((got.stop for _, got in asked if got.stop is not None), None)
-        if stop is not None and not off:
-            self._as_given = stop
-            return self._subjects_given
-        return off
 
     def _text(self) -> str:
         return f"Remove({', '.join(map(repr, self._written))})"
