@@ -54,6 +54,11 @@ struct Memos {
 /// resource cut at some shutter step (`inline_`, compared at each frame). K5.d's inputs join the
 /// list when it is on trunk. A kind of record without a list (a card's content, Tier 1) is written
 /// in every frame (D3).
+///
+/// A record written again keeps its scene map when that holds: the map is the product of the
+/// locals strictly below the view group (Impl::relative), so it holds while no property step of a
+/// node on that chain ran since it was made (a local reads only its node's properties) and no node
+/// there has a layout pose or travel (which read the time with no step). A zoom then makes no map.
 struct Kept {
   struct Node {
     std::shared_ptr<const std::vector<Draw2>> block;  // null: none written yet, or no draw
@@ -61,9 +66,14 @@ struct Kept {
     bool unresolved = false;
     bool inline_ = false;
     bool finite = true;
+    bool has_map = false;     // `map` holds the scene map made at advance `map_at`
+    std::uint64_t map_at = 0;
+    eval::Mat4 map{};
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   std::vector<char> dirty;          // by draw_slot
+  std::vector<std::uint64_t> local_at;  // by node: the advance in which a property step of it last ran
+  std::uint64_t advance = 0;            // this scene's advances, counted
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
   // list in order (a node's records or a run of resident nodes: its id, then its size), and the
@@ -130,6 +140,8 @@ class Writer {
   /// the writer's one write into a scene. The resident scene is never written: its products were
   /// made at open.
   eval::Mat4 to_view_group(EvaluatedScene& sc, std::uint32_t i);
+  /// The scene map of node i in scene k's scene: kept (Kept) where it holds, else to_view_group.
+  eval::Mat4 view_map(EvaluatedScene& sc, std::uint32_t i, std::size_t k);
   /// Whether node i is drawn inline at this frame (another shutter step draws its resource cut).
   bool drawn_inline(std::uint32_t i) const;
 

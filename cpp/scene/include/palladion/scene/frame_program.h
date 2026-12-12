@@ -154,6 +154,7 @@ struct WorkerCounts {
   std::uint64_t steps_run = 0;     // evaluation steps run (a geometry step taken from the memo included)
   std::uint64_t records_made = 0;  // Draw2 records written for nodes that can vary
   std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
+  std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
   std::uint64_t overlay_ns = 0;       // steady-clock time making overlay steps (walk, list and hash), untimed figures
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves

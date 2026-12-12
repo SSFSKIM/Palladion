@@ -390,7 +390,7 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
   const eval::Mat4& world = n.world;
   const std::array<double, 2> q0 = anchor(world);
   std::optional<std::array<double, 6>> to_scene;
-  if (prep(i).in_view) to_scene = eval::affine2(to_view_group(*scene, i));
+  if (prep(i).in_view) to_scene = eval::affine2(view_map(*scene, i, k));
   // The lines for this view: a generator of the node's constants, its world and the zoom (the
   // frame's size is the scene's), each re-based about the anchor of its world and narrowed.
   auto make = [&] {
@@ -466,7 +466,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // Under the view group, by structure: the locals below it composed in double as the world
   // transform composes them (relative), narrowed once; the identity included.
   std::optional<Affine2> to_scene;
-  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(to_view_group(*scene, i)));
+  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(view_map(*scene, i, k)));
   auto make = [&](P color, float alpha) {
     Draw2 d;
     d.entity = prep(i).entity;
@@ -504,6 +504,37 @@ eval::Mat4 Writer::to_view_group(EvaluatedScene& sc, std::uint32_t i) {
     return o_.scene_maps[std::size_t(at)];
   }
   return e_.relative(sc, i, e_.view_group, eval::Activation{});
+}
+
+eval::Mat4 Writer::view_map(EvaluatedScene& sc, std::uint32_t i, std::size_t k) {
+  const std::int32_t slot = o_.draw_slot[i];
+  if (&sc == &o_.resident || k >= scenes_.size() || k >= ctx_.kept.size() || slot < 0 ||
+      ctx_.kept[k]->local_at.empty())
+    return to_view_group(sc, i);
+  Kept& kept = *ctx_.kept[k];
+  Kept::Node& kn = kept.nodes[std::size_t(slot)];
+  bool holds = kn.has_map;
+  // Every local the map multiplies: the node's and its ancestors' below the view group.
+  for (std::int32_t m = std::int32_t(i); holds && m >= 0 && std::uint32_t(m) != e_.view_group;
+       m = prep(std::uint32_t(m)).parent) {
+    const eval::NodePrep& p = prep(std::uint32_t(m));
+    holds = kept.local_at[std::size_t(m)] <= kn.map_at && p.layout.empty() && p.travels.empty();
+  }
+  if (holds) {
+    ++ctx_.counts->scene_maps_kept;
+    if (ctx_.check && !same_bits(kn.map, to_view_group(sc, i))) {
+      std::fprintf(stderr,
+                   "palladion: N1 frame %lld at %u shutter steps: node %u's kept scene map differs from one made "
+                   "again\n",
+                   static_cast<long long>(ctx_.frame), ctx_.steps, i);
+      std::abort();
+    }
+    return kn.map;
+  }
+  kn.map = to_view_group(sc, i);
+  kn.map_at = kept.advance;
+  kn.has_map = true;
+  return kn.map;
 }
 
 std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {

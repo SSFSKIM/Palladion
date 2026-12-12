@@ -216,6 +216,7 @@ struct Worker::State {
       o.e->run_step(sc, s, t, {});
     }
     if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
+    if (step.kind == eval::EvalStep::Kind::Property) ss.kept.local_at[i] = ss.kept.advance;
     if (std::int32_t(s) == o.view_transform)
       for (std::uint32_t slot : o.lattice_slots) ss.kept.dirty[slot] = 1;
   }
@@ -262,6 +263,7 @@ struct Worker::State {
       ss.kept.nodes.assign(o.draw_slots, {});
       ss.kept.dirty.assign(o.draw_slots, 1);
       ss.kept.identity.assign(o.geometry_slots, {});
+      ss.kept.local_at.assign(o.e->nodes.size(), 0);
       ++counts.scene_copies;
       run_list = &o.varies->ever();
     } else if (ss.scene->time == t) {
@@ -276,6 +278,7 @@ struct Worker::State {
       // of the previous instant is kept.
       std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
       sc.in_frame.clear();
+      ++ss.kept.advance;
       for (std::uint32_t s : *run_list) run(ss, s, t);
       counts.steps_run += run_list->size();
     }

@@ -415,7 +415,8 @@ int cost(const Args& a) {
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
-      "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f}, \"n1_scene_copies\": %llu, "
+      "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f, "
+      "\"scene_maps_kept\": %.1f}, \"n1_scene_copies\": %llu, "
       "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
       "\"walk\": %.4f, \"draws\": %.0f, \"groups_hashed\": %.1f, \"groups\": %.1f}, "
       "\"list_hash_ms\": {\"flat\": %.4f, \"l2_128\": %.4f, \"l2_512\": %.4f, \"l2_2048\": %.4f, "
@@ -423,6 +424,7 @@ int cost(const Args& a) {
       a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
       frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0,
       double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
+      double(w.counts().scene_maps_kept) / frames,
       static_cast<unsigned long long>(w.counts().scene_copies), w.state_bytes(),
       overlay_steps ? overlay_ns * 1e-6 / double(overlay_steps) : 0.0,
       overlay_steps ? hash_ns * 1e-6 / double(overlay_steps) : 0.0, list_ns * 1e-6,
