@@ -100,6 +100,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - Merge the trunk that carries part 1. Take V10's df5c3081 (suspension 34–38, `is_sq`) and the frame-clock goldens, if they are not already on trunk.
   - Drop the strict xfails for seams that are now on trunk.
   - The merge with part 1 brings `Compiler.child_bound` (de0dc4efe) and the flattened `Edge.child` together. C1's mapping reads both, so neither lands in head 2 without the other.
+  - Part 1's names as built (ac5d3d3b2, `python/palladion/timeline/compile.py`): the pass is `Compiler._declare` (`:540`); it marks its start with `_declaration_begun` (`:547`), which is `on_lists`' guard; and its one family read is `Compiler._declaring_handles()` (`:558`), every handle the scene and its timeline reach, in Manim's update order. `_declare_steps(compiler)` is asked of each, once per compile, before any interval exists.
   - Remove P4's refusal and its test (appendix). Head 2's cuts replace it.
   - **`Edge.child` now names the flattened root child.** Before part 1 it named the root `Sequential`'s direct child. What in head 1 (d87d13dc) leans on the old meaning, and what the merge carries:
     1. **`python/palladion/animation/updaters.py:2034-2035`, `_refuse_return`.** The remedy reads "Put `AddUpdater(h, fn)` after `{_play(last.on.child)}` at `{_where(last.on.child.site)}`, the child of the scene's root Sequential that brings h back on". With a flattened child, this can name an item inside a nested `Sequential`. An `AddUpdater` placed there is refused by `_placed` (`:1868-1883`), which admits updater items only as direct children of the root `Sequential`, and `_timed` (`:1897`) reads only those.
@@ -121,6 +122,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
     - `None` (an edge inside its child, or one that cannot be decided before the solve) covers the whole child. That costs at most one extra child.
   - C1 passes zero-length children as `on_lists` gives them and moves nothing. Q4's move, and the empty span it can leave, belong to `declare_steps`.
   - `child_bound`'s own rules (which edges are `"begin"` or `"end"` under each clock) are V3's and part 1's, and part 2 changes them. V5's side does not restate or test them; it tests only the mapping above.
+  - **Binding:** `_declare_steps` asks no `frames()` of a wait; frame counts are read at emit, once the declarations close. *Reason:* `frames(child)` answers a play's count from the pass on, but a wait's count depends on `static`, which depends on the declarations, so asking it during the pass raises by name (ac5d3d3b2, `compile.py:445`). `child_bound` asks `frames()` only of a root child that holds a `Parallel` branch, so C1's mapping is safe during the pass. C2, C3, C3b, C4, C5 and C6 all count at emit.
   - A window that meets no interval declares nothing. One that meets two is head 1's return refusal, which stands in head 2.
   - **Where the model did not reach the holder** (frame-clock plan §10, "Membership past a stop"):
     - a span open at the stop runs to its removal item or the scene's end;
@@ -175,7 +177,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
        - On nodes the animation makes itself, which no author's updater reaches, so nothing is built for them: `Flash` (`indication.py:290`), `ShowPassingFlashWithThinningStrokeWidth` (`:229`), `Circumscribe` (`:410`), `Broadcast` (`specialized.py:56`).
     2. **A start exists but cannot be written in place of the read.** Refused for a stateful step; a named difference for a stateless one, until the class exposes it.
        - `Homotopy`, `SmoothedVectorizedHomotopy`, `ComplexHomotopy`: a warp of geometry, not a property value (`movement_warp.py:108`, `homotopies.py:35`, `:52`). Their start is the homotopy at t = 0, which need not be the identity.
-       - `FadeTransform`, `FadeTransformPieces` (`morph/fade.py:228`, `:342`) and `TransformMatchingShapes` (`morph/matching.py:531`, `_write_clips` `:526`). *Corrected by C3 on 2026-12-12 against a run of the pinned release* (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/fade_transform_target.out`): Manim does not move the target itself. It animates a copy; the target keeps its centre and opacity on every frame of the play and joins the scene's family at the play's end, and the source at progress 0 reads its value in force. So these are a case only where the SDK writes the target's own node, or the source's, from a start of its own. Here a build-time copy (`_copy`) carries the start and the target's node stays as authored; `V5` restates each class's group from its `changes()` before the cut is built, and until then they stay on this refusing side. The same run shows the source itself moving and fading through the play and restored at its end, which is outside this cut: whether an updater that reads the source agrees is `V5`'s to check for the `Transform` cut.
+       - `TransformFromCopy` (`morph/kin.py:17`). The pinned release animates the target itself: at frame 0 it reads the source's shape, centre −3, fill 1.0 and the source's colour, against the target's own (3, 0.5, red) (`start_reads.out:34`). The SDK draws that start on the morph node and writes no property of the target's own node (`sdk_transform_reads.out`), so the start sits on another node than the one the read names. Refused for a stateful step and a named difference for a stateless one, until the `Transform` cut resolves the read.
     3. **A tween from the value in force, so not a case:**
        - `FadeOut`, its opacity `cur · (1 − alpha)` and its forward chain (`fading.py:85`).
        - `.animate` (`mobject/animate.py:498`, `_toward_changes` `:1546`). A layout container's pose (`:491`) also starts from the pose in force, and a read there is the base layout's whatever the timeline poses (`layout/containers.py`, `Flex`'s docstring), which is a standing difference and not C3b's.
@@ -183,22 +185,34 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
        - `Indicate` (`indication.py:188`, forward chain, `there_and_back`).
        - `Wiggle` (`indication.py:335`).
        - `FocusOn` (`indication.py:116`, from its own dot as built).
-       - `FadeToColor`, `ScaleInPlace`, `ShrinkToCenter`, `ApplyPointwiseFunctionToCenter` (forward chains, `recorded.py:62`).
+       - `FadeToColor`, `ScaleInPlace`, `ShrinkToCenter` (forward chains, `recorded.py:62`).
+       - `ApplyPointwiseFunctionToCenter` (a forward chain, `recorded.py:62`). The pinned class cannot be constructed (`pinned_unbuildable.out:5`), so only the SDK's side applies.
        - `CyclicReplace`, `Swap` (`transform.py:85`).
-       - `ApplyPointwiseFunction`, `ApplyComplexFunction`, `ApplyMatrix`, `MatrixTransform` (warps that are the identity at progress 0; `pointwise.py:223`).
+       - `ApplyPointwiseFunction`, `ApplyComplexFunction`, `ApplyMatrix` (warps the identity at progress 0, `pointwise.py:223`; the pinned release reads the points unmoved at frame 0, `start_reads.out:27`, `:43`, `:28`). `MatrixTransform` is the SDK's subclass of `ApplyMatrix`, with no pinned class (`pinned_unbuildable.out:3`).
        - `PhaseFlow` (`phaseflow.py:223`).
-       - `ApplyWave`: Manim's wave stands outside the subject at t = 0 (`homotopies.py:98`).
-       - `ReplacementTransform`, `TransformFromCopy`, `ClockwiseTransform`, `CounterclockwiseTransform`. Their morph starts at the source's points and `morph_progress` from 0 (`morph/morphing.py:434`, `:454`); the target is untouched until the end, as in Manim.
-       - `SpringTo`, baked from the value in force (`spring.py:143`).
+       - `ApplyWave` (`homotopies.py:98`): at frame 0 the pinned release reads the subject's points unmoved (`start_reads.out:29`).
+       - `ReplacementTransform`, `ClockwiseTransform`, `CounterclockwiseTransform`. The SDK draws a morph node in the source's place, with `morph_progress` from 0 (`morph/morphing.py:434`, `:454`), and writes no property of the source's or the target's own node, only presence. At frame 0 the pinned release reads both at the value in force (`start_reads.out:31-32`, `:35-36`, `:46-47`), so they are not a case. During the play Manim's source moves and restyles while the SDK's read holds; that is the `Transform` cut's (`sdk_transform_reads.out`).
+       - `SpringTo` (`spring.py:143`): the SDK's own class, baked from the value in force; it has no pinned counterpart (`pinned_unbuildable.out:2`).
        - `Add` writes no property (`add.py:17`).
        - `ChangeSpeed` (`speedmodifier.py:127`) takes its held animation's group.
        - `AnimationGroup`, `LaggedStart`, `LaggedStartMap` (`timeline/composition.py:185`) take their members' groups. `Succession` takes member 0's.
-  - **Goldens, from V10's runner** (V10 registers each before C3b is reviewed):
-    - `FadeIn`'s opacity read by a follower (stateless);
+       - `FadeTransform` (`morph/fade.py:228`; ghosts `:111`, set-up `:121`). It writes the source's own nodes as a forward chain onto the target's box, with opacity `cur · (1 − alpha)` and `finish` restoring them. At progress 0 that is the value in force. Its other writes all go to a copy of the target made at build (`_make_copy` `:103`, nodes keyed `<key>.target.<i>`): a backward chain from the source's box, opacity `base · alpha`. That start is authored, but it sits on copies no author's updater reaches. The target's own node gets no property clip, only its presence at the end (`introduces_at_end` `:208`). C3's run shows the pinned release leaves the target's centre and opacity unchanged too (`fade_transform_target.out`). So it is not a case at the boundary.
+       - `FadeTransformPieces` (`morph/fade.py:342`; ghosts `:347`, set-up `:384`). The same, piece by piece: the source's member nodes move forward from the value in force, and the copy's member nodes move backward from their partners' boxes. Not a case.
+       - `TransformMatchingShapes` (`morph/matching.py:531`; parts `:433-478`, `_write_clips` `:526`). It writes:
+         - the morph pair nodes it makes, with `morph_progress` from 0 (`morphing.py:434`);
+         - the inner `FadeTransformPieces`, as above;
+         - a `FadeOut` of the source's unmatched members' own nodes, from the value in force (`:464`);
+         - a `FadeIn` of a copy of the target's unmatched members (`:468`), on copy nodes only.
+
+         The target's own nodes get no property clip. Not a case.
+       - What a source reads during these plays, rather than at progress 0, is not this cut's question: "Reads during a play", below.
+  - **Goldens, from V10's runner** (V10 registers each before C3b is reviewed). C3's ruling, 2026-12-12: a golden reads through one author's call, the same on both sides, and an SDK probe shows that read follows the animation's write before the golden is registered. A read that does not follow its writer is listed below and not tested here.
+    - a shifted `FadeIn`'s position, `get_center()`, read by a follower (stateless; the pinned release reads the shifted start at frame 0, `start_reads.out:3`);
     - the same read folded into a counter (stateful);
-    - `Create`'s trim read at the boundary;
-    - a grow (`GrowFromCenter`'s scale);
+    - a grow (`GrowFromCenter`; width 0 at frame 0, `start_reads.out:11`);
+    - `Create` (width 0 at frame 0, `start_reads.out:5`), if the SDK's read follows the trim;
     - the control: a tween from the value in force (`.animate`), which must not change.
+  - **Not this cut's, found while backing it: a read that does not follow its writer.** `get_fill_opacity()` and `get_stroke_opacity()` read the paint's opacity, which no fade writes, so under `FadeIn`, `FadeOut` and `FadeTransform` they read the authored value on every frame where the pinned release reads the faded one ("Reads during a play", below). The detection above finds no writer for such a read, so no golden of this cut reads opacity. It is a difference of the read itself at either clock; it gets its own entry, sized by a count of the owner's updaters that read opacity.
   - **Cost.** About 150–250 lines with the substitution, about 60 without (detection, the refusal and the named difference alone).
   - Proves A4 and A5 at the boundary for an item with an authored start.
 - **C4, first-child forms** [C2; `Compiler.stepped`; `Compiler.first_frame` for f0; V1's first-child engine fixtures].
@@ -281,3 +295,66 @@ Part 1 carries this under V5's written leave: the lines below in `python/palladi
   `_refuse_frame_clock` names the first updater in Manim's update order: an `add` event on a handle (`_events`, `:400`), else the first `AddUpdater` item's `update_function`. So a scene whose handles only log removals is not refused.
 - **Text** (`UpdaterRefused`): "`{_updater_name(fn)} on {handle!r} would run under Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call this build does not write for updaters yet. Build the scene without frame_clock='manim'.`" It states facts, gives one remedy, and contains no " or ".
 - **Test.** `Scene(fps=FPS, frame_clock="manim")` with one `d.add_updater(mover())` and `Sequential(Wait(0.5))` is refused with exactly "the updater move on <Dot key='d'> would run under Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call this build does not write for updaters yet. Build the scene without frame_clock='manim'.". The same scene without the option builds.
+
+## Reads during a play (found while backing C3b; for the `Transform` cut)
+
+Runs: `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/` (`start_reads`, `pinned_unbuildable`: the pinned release through a real `Scene`; `sdk_*`: the SDK at ba755e329 through `timeline.tests.wiremodel.Model`; `fade_transform_target`: C3's).
+
+**`FadeTransform`, against C3's `fade_transform_target.out`.** The SDK side is `sdk_fade_transform_source.py` and `.out`: the same scene built with `to_wire` and evaluated by `timeline.tests.wiremodel.Model`.
+
+| frame | Manim: centre, fill, stroke | SDK: centre, node opacity, fill, stroke |
+|---|---|---|
+| 0 | (−3, 0, 0), 1.0, 1.0 | (−3, 0, 0), 1.0, 1.0, 1.0 |
+| 1 | (−2.0746, 0, 0), 0.846, 0.846 | (−2.0746, 0, 0), 0.846, 1.0, 1.0 |
+| 2 | (2.0746, 0, 0), 0.154, 0.154 | (2.0746, 0, 0), 0.154, 1.0, 1.0 |
+| end | (−3, 0, 0), 1.0, 1.0 | (−3, 0, 0), 1.0, 1.0, 1.0 |
+
+- **The centre agrees on every frame,** including the restoring end.
+- **The opacity does not.** Manim fades the source's fill and stroke opacity. The SDK fades the node's `opacity`, its tracks being translation, scale and opacity. A read of `get_fill_opacity()` or `get_stroke_opacity()` is a live read of the paint's `FillOpacity` or `StrokeOpacity` (`mobject/style.py:376`, `:396`), which no fade writes. So an updater reading the source's opacity reads 1.0 on every frame where Manim reads 0.846 and then 0.154.
+- **This is not `FadeTransform`'s alone.** `FadeIn` writes only the node's `Opacity` (`sdk_fade_in_reads.out`). A fill-opacity read there gives 1.0 on frames 0–3, where Manim reads 0, 0.154, 0.846, 1.0 (`start_reads.out:2`). `FadeOut` (`fading.py:85`) and the morphs' pair opacity are built the same way.
+
+**The morphs** (`sdk_transform_reads.py` and `.out`; Manim side `start_reads.out:31-36`, `:46-47`):
+- **`ReplacementTransform`, `ClockwiseTransform`, `CounterclockwiseTransform`.** Manim morphs the source in place: its centre goes −3 → −2.075 → 2.075 → 3 (on the arc for the turning ones) and its fill 1.0 → 0.923 → 0.577 → 0.5. The SDK draws a morph node in the source's place, and the source's own node has only a `Visible` track. So a read of the source agrees at frame 0 and then holds (−3, 1.0) for the whole play.
+- **`TransformFromCopy`.** Manim animates the target in place: at frame 0 it reads the source's shape, centre −3, fill 1.0, white, then morphs to its own. The SDK's target node has only a `Visible` track, so the read holds (3, 0.5, red). This differs at progress 0 too, which makes `TransformFromCopy` a C3b case. It belongs in list 2: its start (the source's shape) sits on the morph node, not on the node the read names.
+
+**What the `Transform` cut must hold** (my recommendation): an updater's read of a handle that an animation draws through another node gives that node's value, not the handle's own. That covers the morph's source and `TransformFromCopy`'s target. A read of paint opacity under a fade gives the paint opacity times the node opacity the fade writes. Until then, each is a named difference stated where the author meets it, or a refusal for a stateful step. Owner: C3 and V5.
+
+## C3b's classes, entry by entry
+
+"SDK" means the line claims only what the SDK writes. "Run" means it also claims what Manim reads at progress 0, backed by the named line of `start_reads.out`. Each run line gives the read just before the play and the read at frame 0 (`dt` 0).
+
+| Entry (landed C3b) | Backing |
+|---|---|
+| `FadeIn`, with `shift`, `scale`, `target_position` | run `:2` (fill 1 → 0 at frame 0), `:3` (centre 0 → −1); `scale` and `target_position` SDK only. See the opacity note in section 2. |
+| `Create`, `Uncreate` | run `:5` (width 2 → 0); `:6` (frame 0 is the whole path, the value in force where the trim in force is whole) |
+| `DrawBorderThenFill`, `Write`, `Unwrite` | run `:7`, `:8` (width 0, fill 0 at frame 0); `:39` (`Unwrite`: frame 0 whole, as `Uncreate`) |
+| `SpiralIn` | run `:9` (member's centre (0,0,0) → (−12,0,0), opacity 0) |
+| `ShowIncreasingSubsets`, `ShowSubmobjectsOneByOne` | run `:10`, `:40` (member 1's opacity 1 → 0) |
+| `GrowFromPoint`, `GrowFromCenter`, `GrowFromEdge`, `GrowArrow` | run `:12`, `:11`, `:13`, `:14` (width 0, centre at the point, edge or tail) |
+| `SpinInFromNothing` | run `:15` |
+| `MoveAlongPath` | run `:16` (centre at the path's start) |
+| `ShowPassingFlash` | run `:17` (width 0 at frame 0) |
+| `Blink` | run `:18` (fill 0.3 → 1.0 at frame 0) |
+| `Flash`, `ShowPassingFlashWithThinningStrokeWidth`, `Circumscribe`, `Broadcast` (own nodes) | SDK |
+| `FadeOut` | run `:4` (frame 0 is the value in force) |
+| `.animate`, with the layout pose sentence | run `:19`; layout sentence SDK |
+| `Rotate`, `Rotating` | run `:20`, `:41` |
+| `Indicate` | run `:21` |
+| `Wiggle` | run `:22` |
+| `FocusOn` | SDK (its own dot) |
+| `FadeToColor`, `ScaleInPlace`, `ShrinkToCenter` | run `:23` (colour at frame 0 is the value in force), `:24`, `:25` |
+| `ApplyPointwiseFunctionToCenter` | run `pinned_unbuildable.out:5` (the pinned constructor raises `TypeError`), reworded below |
+| `CyclicReplace`, `Swap` | run `:42`, `:26` |
+| `ApplyPointwiseFunction`, `ApplyComplexFunction`, `ApplyMatrix` | run `:27`, `:43`, `:28` (points unmoved at frame 0) |
+| `MatrixTransform` | run `pinned_unbuildable.out:3` (no pinned class), reworded below |
+| `PhaseFlow` | run `:44` |
+| `ApplyWave` | run `:29` (points unmoved at frame 0), reworded below |
+| `ReplacementTransform`, `ClockwiseTransform`, `CounterclockwiseTransform` | run `:31-32`, `:35-36`, `:46-47`, reworded below |
+| `TransformFromCopy` | run `:33-34`: **the landed claim is wrong**; moved to list 2 below |
+| `SpringTo` | run `pinned_unbuildable.out:2` (no pinned class), reworded below |
+| `Add` | SDK |
+| `ChangeSpeed` | run `:48` (held `FadeIn`'s start at frame 0) |
+| `AnimationGroup`, `LaggedStart`, `LaggedStartMap`; `Succession` | run `:49`, `:37`, `:50` (member 1 at its start at frame 0); `:38` (`Succession`'s member 1 at the value in force at frame 0, at its start when reached) |
+| "What it reads": a `Succession`'s later member is begun later; every lagged member is at its start | run `:38`; `:37`, `:49`, `:50` |
+| List 2, `Homotopy`, `ComplexHomotopy` | run `:30`, `:45` (a homotopy not the identity at t = 0 reads its start at frame 0) |
+| List 2, `SmoothedVectorizedHomotopy` | run `pinned_unbuildable.out:4` (the pinned play raises `NameError` before its first frame) |
