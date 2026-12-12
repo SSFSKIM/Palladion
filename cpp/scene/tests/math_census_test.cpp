@@ -7,10 +7,13 @@
 #include <chrono>
 #include <cstdio>
 #include <set>
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/math_identity.h"
+#include "spawn.h"
 
 #if !defined(__APPLE__)
 #include <dlfcn.h>
@@ -49,20 +52,22 @@ TEST(SceneMath, EveryImportedMathSymbolIsInOneOfTheTwoLists) {
   std::set<std::string> listed;
   for (std::string_view n : math_functions_exact()) listed.insert(std::string(n));
   for (std::string_view n : math_functions_library()) listed.insert(std::string(n));
+  // nm run with no shell, the tool's path one argument whatever it holds.
 #if defined(__APPLE__)
-  const std::string command = "nm -u '" PLD_SCENE_TOOL "'";
+  const std::vector<std::string> argv{"nm", "-u", PLD_SCENE_TOOL};
 #else
-  const std::string command = "nm -D --undefined-only '" PLD_SCENE_TOOL "'";
+  const std::vector<std::string> argv{"nm", "-D", "--undefined-only", PLD_SCENE_TOOL};
 #endif
-  std::FILE* p = popen(command.c_str(), "r");
-  ASSERT_TRUE(p) << command;
+  const std::string command = "nm on " PLD_SCENE_TOOL;
+  const test::Ran ran = test::run_program(argv);
+  ASSERT_TRUE(ran.ok()) << command << ": exit " << ran.exit_code << ", signal " << ran.signal;
   const std::set<std::string> math = math_names();
   std::set<std::string> imported, unlisted;
-  char line[512];
   std::size_t symbols = 0;
-  while (std::fgets(line, sizeof line, p)) {
-    std::string s(line);
-    s.erase(s.find_last_not_of(" \n\r") + 1);
+  std::istringstream lines(ran.out);
+  for (std::string s; std::getline(lines, s);) {
+    s.erase(s.find_last_not_of(" \r") + 1);
+    if (s.empty()) continue;
     s = s.substr(s.find_last_of(' ') + 1);    // "                 U sin@GLIBC_2.2.5" -> its name
     if (const auto at = s.find('@'); at != std::string::npos) s.resize(at);
 #if defined(__APPLE__)
@@ -73,7 +78,6 @@ TEST(SceneMath, EveryImportedMathSymbolIsInOneOfTheTwoLists) {
     imported.insert(s);
     if (!listed.count(s)) unlisted.insert(s);
   }
-  ASSERT_EQ(pclose(p), 0) << command;
   ASSERT_GT(symbols, 10u) << command << ": no imports listed";
   std::string names;
   for (const std::string& s : unlisted) names += " " + s;
