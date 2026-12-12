@@ -21,6 +21,7 @@
 
 #include "../src/core.h"
 #include "builder.h"
+#include "battery/differential.h"
 #include "random_graph.h"
 #include "sync_model.h"
 
@@ -751,6 +752,84 @@ TEST(SymCheckHost, TheLoweringEndsAReadbacksSegmentWithTheHostBarrier) {
                 if (c[i].kind == sc::Command::Sync && (c[i].barrier.dstStages & sc::vk::Host)) c.erase(c.begin() + long(i));
         }
     EXPECT_FALSE(sc::check(q).empty()) << sc::describe(q);
+}
+
+Config mutated(Config c, Mutation m);
+
+// The battery's mutation arm (battery/mutations_test.cpp) runs the differential generator's graphs, GPU-written indirect
+// arguments included, in packs: segment k of each graph of a pack in one submission. The L4 run of 2026-12-12 stalled at
+// the pack of seeds 1041 to 1043 (its second submission) with the arm at 128 seeds. Here the derivation, unmutated,
+// orders every hazard of the first 128 seeds, each alone and that pack as the arm submits it, the edges into and out
+// of an Args kernel's slot among them; and under either mutation the pack has an unordered hazard on memory an
+// indirect use reads, which a dispatch then sizes itself by. Not covered: the Vulkan backend's lowering of the
+// derivation into vkCmdPipelineBarrier2 (the trace device records the derivation's commands), and memory a pack reuses
+// from an earlier pack (each harness starts fresh; the sweeps above cover reuse after completion).
+uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
+    uint32_t n = 0;
+    for (const battery::Op& a : G.ops)
+        if (a.kind == battery::Op::Args)
+            for (const battery::Op& u : G.ops) n += u.kind != battery::Op::Args && u.args == a.dst;
+    return n;
+}
+
+// The graphs recorded on frames of their own and submitted as the arm's packs are: segment k of each in one submission.
+void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
+    std::vector<std::shared_ptr<Recording>> recs;
+    size_t steps = 0;
+    for (const battery::GenGraph& G : graphs) {
+        Admission a = h.d().admit(h.d().frameBudget(), h.d().need(G.g));
+        ASSERT_TRUE(a.frame) << a.what;
+        recs.push_back(h.record(a.frame, G.g));
+        steps = std::max(steps, G.g.segments.size());
+    }
+    for (uint32_t step = 0; step < steps; ++step) {
+        std::vector<SegmentRef> refs;
+        for (size_t i = 0; i < graphs.size(); ++i)
+            if (step < graphs[i].g.segments.size()) refs.push_back({recs[i], step});
+        h.submit(refs);
+    }
+    h.completeAll();
+}
+
+// Hazards the checker leaves open on memory some indirect use of the program reads (Vulkan: the DrawIndirect stage).
+uint32_t onIndirectMemory(const sc::Program& p, const std::vector<sc::Violation>& v) {
+    std::set<int> args;
+    for (const sc::Event& e : p.events)
+        if (e.kind == sc::Event::Submit)
+            for (const sc::Command& c : e.submission.commands)
+                if (c.kind == sc::Command::Access && (c.op.stage & sc::vk::DrawIndirect)) args.insert(c.op.resource);
+    return uint32_t(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return args.count(x.earlier.resource); }));
+}
+
+TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
+    battery::GenOptions go;
+    go.width = 64, go.maxIters = 64, go.gpuArgs = true;  // the arm's options on a Vulkan executor before the hang rule
+    std::vector<battery::GenGraph> pack;
+    for (uint32_t s = 1041; s <= 1043; ++s) pack.push_back(battery::generate(s, go));
+    for (const Config& c : {kVulkan, kMetal}) {
+        uint32_t uses = 0;
+        for (uint32_t s = 0; s < 128; ++s) {
+            const battery::GenGraph G = battery::generate(1000 + s, go);
+            uses += gpuWrittenIndirectUses(G);
+            Harness h(c, 1000 + s, true);
+            runPack(h, {G});
+            const sc::Program p = h.program();
+            const auto v = sc::check(p);
+            EXPECT_TRUE(v.empty()) << firstFindings(c, 1000 + s, p, v);
+        }
+        EXPECT_GT(uses, 0u) << "no GPU-written indirect use: the seeds would not test the Args kernels' edges";
+        Harness h(c, 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        const auto v = sc::check(p);
+        EXPECT_TRUE(v.empty()) << firstFindings(c, 1041, p, v);
+    }
+    for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+        Harness h(mutated(kVulkan, m), 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        EXPECT_GT(onIndirectMemory(p, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
+    }
 }
 
 // ---- The mutations ----------------------------------------------------------------------------------------------------

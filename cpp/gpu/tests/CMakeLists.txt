@@ -12,7 +12,9 @@ target_compile_options(pld_gpu_core_test PRIVATE ${_pld_gpu_prefix_map})
 
 # The symbolic checker: a model of what each API's dependencies mean (sync_model.*, ported from cpp/rhi's, not linked),
 # judging what each lowering records over seeded random scenarios.
-pld_test(pld_gpu_symcheck_test SOURCES symcheck_test.cpp sync_model.cpp DEPS pld_gpu_trace)
+# It also judges the battery's mutation arm's generated graphs (battery/differential.cpp), hence the battery's library.
+pld_test(pld_gpu_symcheck_test SOURCES symcheck_test.cpp sync_model.cpp battery/differential.cpp
+  DEPS pld_gpu_testkit pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_symcheck_test PRIVATE ${_pld_gpu_prefix_map})
 
 # The core battery (the plan's M2): run by the gpu-battery job (ci/jobs.d/n2.toml) through
