@@ -1,9 +1,9 @@
-# C3: proposed amendment of AD13 — the Python stepped bake (a proposal, not in force)
+# C3: amendment of AD13 — the Python stepped bake (in force by the owner's ruling of 2026-12-12)
 
-Written by `V5` for C3 after two architectural reads; landed by C3 so that the Phase 1 coordinator and the owner can rule on it. Nothing here binds until they answer, and no bake code is written before that. What is asked, of whom and when, is the table at the top of section (g). The parent plan is `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` (`AD13`); the runs and counts it cites are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/`.
+Written by `V5` for C3 after two architectural reads, and landed by C3 as a proposal on 2026-12-12. **In force since the owner's ruling of the same day** ("Approve both (Recommended)", on the two root exceptions it asks; the Phase 1 spec's Decision Record, 36ce78e2c): root `I1`'s escape rule and root `I2`'s step (6b) carry the exceptions, and the C3 composite's `AD13` and `AD3` carry this page's text. The page is kept as it was put to the owner, so where it says "proposed", "asked" or "would", read it as ruled, except what the table at the top of section (g) marks "at M2". What holds from when: M1 may be built now, and keeps `TIME_VARYING_READ`; the exception to `I1` and to `AD3`'s guard takes effect with M2; X or Y is decided at M2 by section (g)'s rule, and if the rule lands on Y, that form of `I2`'s step and the two items of root `I5` go to the owner then. The parent plan is `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md` (`AD13`); the runs and counts it cites are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/`.
 
 <!-- V5's proposed amendment of AD13 for C3 (2026-12-11): the Python stepped bake, the fallback for updaters the tracer refuses.
-     A proposal, not in force until main and the owner answer; Manim facts are from the pinned 0.20.1 through a real Scene. -->
+     In force by the owner's ruling of 2026-12-12; Manim facts are from the pinned 0.20.1 through a real Scene. -->
 
 ## (a) AD13: the Python stepped bake (replaces the bullet at :338 and the "Not taken" clause of :340)
 
@@ -123,6 +123,7 @@ Two lines elsewhere repeat the old limit and change with it:
 - **The solved spans.** The Python compile does not solve ("the solve stays the build's", `timeline/compile.py:5-6`; its `intervals` map an item to a core interval, not to frames, `:157`, `:357`). The build's reply carries only the scene's length and frame rate (`cpp/daemon/jobs/schema/jobs.fbs:53-65`). **Ruled (C3, on `V1`'s sizing):** `V1` adds a `spans` reply giving each interval's solved [start, end), in Flicks and in frames, from the evaluator's grid and clip bounds: about 40 lines on the same daemon door, a **second interface-ledger line**. Under `frame_clock="manim"`, `compiler.frames` (B2) already gives each root child's frames, so `spans` is needed only for an elastic solve under the default clock.
   - *Fact for `V1` and C3 to weigh:* the built package already carries every solved interval in `Baked.solved`, "parallel to `Timing.intervals`" (`cpp/ir/schema/package.fbs:1086-1087`). A builder that reads the file the reply names, with an item-to-index map from the wire writer, might do without the reply field.
 - **M1 and the solve.** A bake reading base values only does not depend on where its span starts, but the frame-clock boundaries and a `Do`'s instant inside it do. M1 therefore always builds once without the bakes and takes the spans from that build, in the first builder run (section (h)).
+  - *(2026-12-12, C3, for M1's plan to settle.)* Since this page was written the solve head's entry exists (`docs/doperpowers/plans/2026-12-12-p1-c3-v3-solve-orders.md`, B9: `pld-ir solve` and the daemon's `solve` job, on the compile's wire): it returns each interval's solved start and end in frames, parallel to `Timing.intervals`, from the build's own solver, with no package built. M1's plan says whether the bake's spans come from it, in which case the `spans` reply below is not built and one interface-ledger line falls away.
 - **What `V1` provides under X: `read(package, bake_order, node, property, component, [f0, f1])`.**
   - At each frame k it returns the state-3 value at k's start when every step clip advancing at k that the read can depend on has a lower order than `bake_order`, and the value at k−1 otherwise. At f1 it returns the left limit. `bake_order` is required, and names a place the first build reserved.
   - It runs the step stage's own machinery for one read (`StateScene` with `walk_of`/`steps_reached`), at a cost of frames × plan.
@@ -191,6 +192,8 @@ Two lines elsewhere repeat the old limit and change with it:
 | Root `I2`'s order (design spec :72) | clause (6b), X's form: M1's first builder run builds without the bakes, takes the spans, then runs the steps, so M1 needs it | now, for M1 | X's form; Y's form (6) replaces it if the rule lands on Y |
 | Root `I1`'s escape rule (:59) and `AD3`'s guard (C3 plan :96) | the exception for a time-varying read inside a bake's step or `Do` | now, taking effect with M2 (M1 keeps `TIME_VARYING_READ`) | both |
 | Root `I5` items 1 and 2 | item 1: the builder answers the daemon's calls during a build it submitted; item 2: a per-call timeout that fails one job is a job failure, not daemon recovery | at M2 | Y only |
+
+**Ruled (2026-12-12).** The owner approved both root exceptions, and the Phase 1 coordinator landed them at 36ce78e2c: root `I1`'s exception in this page's wording, and root `I2`'s step (6b) in X's form, with one clause added, that Y's form of the step and `I5` go to the owner if the rule at M2 chooses Y. Every row marked "now" is in force; the last row waits for the rule.
 
 M1 cannot run its steps before the solve: the frame-clock boundaries and a `Do`'s instant are on the solved spans. So `I2`'s clause is asked now.
 
