@@ -596,6 +596,7 @@ public:
     void freeIdle(FramePool& p, size_t i);
     void collectPools();
     FramePoolStats framePool() const override;
+    CompletionStats completions() const override;
     uint64_t nextMemId() { return ++memIds_; }
     void countAgainst(SubmissionState& s, const std::string& what, bool count = true) {
         if (count) ++errors_;
@@ -615,7 +616,21 @@ public:
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
     std::map<Serial, std::unique_ptr<SubmissionState>> subs_;  // made and not yet delivered
-    std::map<Serial, Completion> completions_;                 // delivered
+    // Delivered completions (core.h, completions; gpu.h, Device::wait), in memory made once: the whole Completion of
+    // the last kWindow serials at window_[serial % kWindow], and the last kFailures failures, oldest at failuresHead_.
+    struct FailureKept {
+        Serial serial = 0;
+        Outcome outcome = Outcome::Failed;
+        uint32_t errors = 0;
+        std::string what;
+    };
+    std::vector<Completion> window_;
+    std::vector<FailureKept> failures_;
+    size_t failuresHead_ = 0, failuresHeld_ = 0;
+    Serial forgotten_ = 0;  // the newest failure dropped from failures_
+    void keep(const Completion& c);
+    // What wait answers for a delivered serial; throws SerialForgotten.
+    Completion answer(Serial serial) const;
     Serial nextSerial_ = 1;
     Serial delivered_ = 0;  // every serial up to it has been delivered
     bool delivering_ = false;
@@ -1663,6 +1678,8 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     derived_ = std::make_unique<BudgetImpl>(this, "derived", pick(o.budgets.derived, total / 8), nullptr);
     frame_ = std::make_unique<BudgetImpl>(this, "frame", pick(o.budgets.frame, total / 2), nullptr);
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / 8), nullptr);
+    window_.resize(completions::kWindow);
+    failures_.resize(completions::kFailures);
 }
 
 DeviceImpl::~DeviceImpl() {
@@ -1748,6 +1765,55 @@ FramePoolStats DeviceImpl::framePool() const {
 Serial DeviceImpl::finished() const {
     std::lock_guard<std::recursive_mutex> l(m_);
     return delivered_;
+}
+
+CompletionStats DeviceImpl::completions() const {
+    std::lock_guard<std::recursive_mutex> l(m_);
+    CompletionStats st;
+    st.held = std::min<uint64_t>(delivered_, completions::kWindow);
+    st.capacity = window_.capacity();
+    st.failuresHeld = failuresHeld_;
+    st.forgotten = forgotten_;
+    return st;
+}
+
+void DeviceImpl::keep(const Completion& c) {
+    window_[c.serial % completions::kWindow] = c;
+    if (c.outcome == Outcome::Completed) return;
+    if (failuresHeld_ == completions::kFailures) {
+        forgotten_ = failures_[failuresHead_].serial;
+        failuresHead_ = (failuresHead_ + 1) % completions::kFailures;
+        --failuresHeld_;
+    }
+    FailureKept& k = failures_[(failuresHead_ + failuresHeld_) % completions::kFailures];
+    k.serial = c.serial, k.outcome = c.outcome, k.errors = c.errors, k.what = c.what;
+    ++failuresHeld_;
+}
+
+Completion DeviceImpl::answer(Serial serial) const {
+    if (serial + completions::kWindow > delivered_) return window_[serial % completions::kWindow];
+    // Past the window: the retained failures are in serial order.
+    size_t lo = 0, hi = failuresHeld_;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (failures_[(failuresHead_ + mid) % completions::kFailures].serial < serial) lo = mid + 1;
+        else hi = mid;
+    }
+    Completion c;
+    c.serial = serial;
+    if (lo < failuresHeld_) {
+        const FailureKept& k = failures_[(failuresHead_ + lo) % completions::kFailures];
+        if (k.serial == serial) {
+            c.outcome = k.outcome, c.errors = k.errors, c.what = k.what;
+            return c;
+        }
+    }
+    if (serial <= forgotten_)
+        throw SerialForgotten(serial, "serial " + std::to_string(serial) + " is older than the last " +
+                                          std::to_string(completions::kWindow) + " delivered and at or below serial " +
+                                          std::to_string(forgotten_) +
+                                          ", the newest failure forgotten: how it ended is no longer known");
+    return c;
 }
 
 Reservation DeviceImpl::need(const PassGraph& g) {
@@ -2455,7 +2521,7 @@ void DeviceImpl::pump() {
             ++completedSubmissions_;
             collectPools();
         }
-        completions_[serial] = c;
+        keep(c);
         subs_.erase(it);
         delivered_ = serial;
         cv_.notify_all();
@@ -2469,7 +2535,12 @@ void DeviceImpl::pump() {
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
     std::unique_lock<std::recursive_mutex> l(m_);
     if (serial <= delivered_) {
-        const Completion c = completions_[serial];
+        Completion c;
+        try {
+            c = answer(serial);
+        } catch (const SerialForgotten& e) {
+            c.serial = serial, c.outcome = Outcome::Failed, c.what = e.what();
+        }
         l.unlock();
         fn(c);
         return;
@@ -2503,7 +2574,7 @@ Completion DeviceImpl::wait(Serial serial) {
     std::unique_lock<std::recursive_mutex> l(m_);
     if (serial >= nextSerial_) throw SubmissionFailed(serial, Outcome::Failed, "no such submission");
     cv_.wait(l, [&] { return delivered_ >= serial; });
-    const Completion c = completions_[serial];
+    const Completion c = answer(serial);
     if (c.outcome != Outcome::Completed)
         throw SubmissionFailed(serial, c.outcome, "submission " + std::to_string(serial) + " " + outcomeName(c.outcome) +
                                                       (c.what.empty() ? "" : ": " + c.what));

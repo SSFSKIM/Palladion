@@ -161,6 +161,12 @@ struct SubmissionFailed : std::runtime_error {
     SubmissionFailed(Serial s, Outcome o, const std::string& what) : std::runtime_error(what), serial(s), outcome(o) {}
 };
 
+// Thrown by Device::wait for a serial too old for the device to tell how it ended (Device::wait says which).
+struct SerialForgotten : std::runtime_error {
+    Serial serial;
+    SerialForgotten(Serial s, const std::string& what) : std::runtime_error(what), serial(s) {}
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Memory: four classes (B5, B6)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -668,13 +674,20 @@ public:
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
-    // finished (at once, on the calling thread, for one already finished).
+    // finished (at once, on the calling thread, for one already finished, with what wait would answer; for one wait
+    // would throw SerialForgotten for, a Failed completion whose `what` says it was forgotten).
     virtual void onComplete(Serial, std::function<void(const Completion&)> fn) = 0;
     // A serial whose completion means every submission made before the call, from any thread, has finished. It costs no
     // GPU work. What a readback and a close need.
     virtual Serial mark() = 0;
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
-    // produces frames calls it.
+    // produces frames calls it. The device holds what it answers with in fixed memory, so a long-lived device holds
+    // the same however many submissions it delivers:
+    //  - a serial among the last 4096 delivered: its whole Completion;
+    //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
+    //    their outcome, error count and first error;
+    //  - an older one at or below the newest failure dropped from those 4096: SerialForgotten (how it ended is no
+    //    longer known).
     virtual Completion wait(Serial) = 0;
     // The last serial known finished (every one up to it has).
     virtual Serial finished() const = 0;

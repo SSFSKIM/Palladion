@@ -1660,5 +1660,100 @@ TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {
     EXPECT_EQ(f.submit(r, 0), 0u) << "what it had not submitted never has a serial";
 }
 
+// Delivered completions (gpu.h, Device::wait): the last kCompletionWindow serials keep their whole Completion, older
+// ones are answered from a watermark with their failures retained, and what the device holds stays bounded however
+// many submissions it delivers.
+namespace completions = detail::completions;
+
+// One submission of a small frame; completed at once, cleanly or with the device's verdict `what`.
+Serial oneSubmission(Fixture& f, bool failed = false, const std::string& what = {}) {
+    const Serial s = frameOf(f, 4 * KiB);
+    EXPECT_TRUE(f.t->complete(s, failed, what));
+    return s;
+}
+
+TEST(Completions, ASteadyLoopFarPastTheWindowHoldsAFixedWindowAndItsFailures) {
+    Fixture f;
+    const uint64_t n = 3 * completions::kWindow + 500;
+    detail::CompletionStats first;
+    for (uint64_t i = 0; i < n; ++i) {
+        oneSubmission(f, i % 1000 == 999, "verdict");
+        const detail::CompletionStats st = detail::coreOf(f.d()).completions();
+        if (i == 10) first = st;
+        ASSERT_LE(st.held, completions::kWindow) << "at submission " << i;
+        ASSERT_LE(st.failuresHeld, completions::kFailures) << "at submission " << i;
+    }
+    const detail::CompletionStats last = detail::coreOf(f.d()).completions();
+    EXPECT_EQ(last.held, completions::kWindow);
+    EXPECT_EQ(last.capacity, first.capacity) << "the window grew";
+    EXPECT_EQ(last.failuresHeld, n / 1000) << "every failure is retained while the failures fit";
+    EXPECT_EQ(last.forgotten, 0u);
+}
+
+TEST(Completions, AnOldSerialIsAnsweredFromTheWatermarkAndItsFailureIsRetained) {
+    Fixture f;
+    const Serial ok = oneSubmission(f);
+    const Serial bad = oneSubmission(f, true, "the device's verdict");
+    for (uint64_t i = 0; i < completions::kWindow + 10; ++i) oneSubmission(f);
+    const Serial recent = oneSubmission(f, true, "recent");
+    ASSERT_LT(ok + completions::kWindow, f.d().finished()) << "the old serials are past the window";
+    // Within the window: the whole completion.
+    try {
+        f.d().wait(recent);
+        ADD_FAILURE() << "a failed recent serial waited cleanly";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.outcome, Outcome::Failed);
+        EXPECT_NE(std::string(e.what()).find("recent"), std::string::npos) << e.what();
+    }
+    // Past it: Completed, unless a retained failure, which keeps its outcome, count and first error.
+    const Completion c = f.d().wait(ok);
+    EXPECT_EQ(c.serial, ok);
+    EXPECT_EQ(c.outcome, Outcome::Completed);
+    try {
+        f.d().wait(bad);
+        ADD_FAILURE() << "an old failed serial waited cleanly";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.serial, bad);
+        EXPECT_EQ(e.outcome, Outcome::Failed);
+        EXPECT_NE(std::string(e.what()).find("the device's verdict"), std::string::npos) << e.what();
+    }
+    Completion seen;
+    f.d().onComplete(bad, [&](const Completion& x) { seen = x; });
+    EXPECT_EQ(seen.serial, bad);
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_EQ(seen.errors, 1u);
+    // A mark's serial is answered the same way.
+    const Serial mk = f.d().mark();
+    EXPECT_EQ(f.d().wait(mk).outcome, Outcome::Completed);
+}
+
+TEST(Completions, ASerialAtOrBelowAForgottenFailureThrowsSerialForgotten) {
+    Fixture f;
+    const Serial early = oneSubmission(f);
+    std::vector<Serial> failed;
+    for (uint64_t i = 0; i < completions::kFailures + 2; ++i) failed.push_back(oneSubmission(f, true, "verdict"));
+    const Serial after = oneSubmission(f);
+    for (uint64_t i = 0; i < completions::kWindow; ++i) oneSubmission(f);
+    const detail::CompletionStats st = detail::coreOf(f.d()).completions();
+    EXPECT_EQ(st.forgotten, failed[1]) << "the two oldest failures were dropped";
+    EXPECT_EQ(st.failuresHeld, completions::kFailures);
+    for (Serial s : {early, failed[0], failed[1]}) {
+        try {
+            f.d().wait(s);
+            ADD_FAILURE() << "serial " << s << " was answered";
+        } catch (const SerialForgotten& e) {
+            EXPECT_EQ(e.serial, s);
+        } catch (const SubmissionFailed&) {
+            ADD_FAILURE() << "serial " << s << " was answered as failed";
+        }
+    }
+    EXPECT_THROW(f.d().wait(failed[2]), SubmissionFailed) << "the oldest retained failure";
+    EXPECT_EQ(f.d().wait(after).outcome, Outcome::Completed);
+    Completion seen;
+    f.d().onComplete(early, [&](const Completion& x) { seen = x; });
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("forgotten"), std::string::npos) << seen.what;
+}
+
 }  // namespace
 }  // namespace palladion::gpu

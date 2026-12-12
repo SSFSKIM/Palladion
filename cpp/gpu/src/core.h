@@ -56,6 +56,21 @@ struct FramePoolStats {
     uint64_t limit = 0;                      // the root budget's limit
 };
 
+// Delivered completions (gpu.h, Device::wait): the whole Completion of the last kWindow serials, in a ring made once,
+// and the failures (Failed or Invalidated) among the last kFailures of them, in another; an older serial that is no
+// retained failure completed, unless it is at or below the newest failure the second ring dropped.
+namespace completions {
+inline constexpr uint64_t kWindow = 4096;
+inline constexpr uint64_t kFailures = 4096;
+}  // namespace completions
+
+struct CompletionStats {
+    uint64_t held = 0;          // whole completions held (at most kWindow)
+    uint64_t capacity = 0;      // the window's slots, made once
+    uint64_t failuresHeld = 0;  // failures retained (at most kFailures)
+    Serial forgotten = 0;       // a serial at or below it, and past the window, is SerialForgotten
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // What a backend provides
 // ---------------------------------------------------------------------------------------------------------------------
@@ -279,6 +294,7 @@ public:
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
     // The frame pool of the frame budget's root.
     virtual FramePoolStats framePool() const = 0;
+    virtual CompletionStats completions() const = 0;
 };
 
 // The device's core, for its backend and for tests.
