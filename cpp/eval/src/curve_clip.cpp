@@ -248,10 +248,12 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   auto out = std::make_shared<EvaluatedPath>();
   const auto& pts = path->points;
   bool pen = false;  // the last point written ends the run being drawn
-  // The cut's bounds, in the order its points are written, as a pass over the cut would take them.
+  // The cut's bounds, in the order its points are written, as a pass over the cut would take them
+  // (std::min and std::max: minsd and maxsd, which keep the first on a tie as the pass does). put is
+  // inlined: left to the compiler, the accumulation outlined it, a call a point.
   constexpr double kInf = std::numeric_limits<double>::infinity();
   double lo_x = kInf, lo_y = kInf, hi_x = -kInf, hi_y = -kInf;
-  auto put = [&](S::PathVerb verb, double x, double y) {
+  auto put = [&](S::PathVerb verb, double x, double y) __attribute__((always_inline)) {
     out->verbs.push_back(std::uint8_t(verb));
     out->points.push_back(x);
     out->points.push_back(y);
