@@ -1,7 +1,10 @@
 """The seventh read's items, the release's side (the frame-clock plan's section 10, page v8). Scenes at 30 fps,
 each one play and then a 0.1 s play of a marker (a triangle, not printed); red squares of side 0.5, filled, no
 stroke. Per scene its marker start and root end (frames before the marker's play, and in all), then per frame
-(after the frame's update) the values named, to 1e-10:
+of the play (after the frame's update) the values named, to 1e-10, as `  values frame k: ...`, and what is drawn
+in admitted_shapes.py's form, as `  frame k: ...` or `  frames a-b: ...` (everything drawn but the marker, every
+family member with points of some extent: the centre of its points' box and its fill opacity, and its stroke
+opacity where it has a stroke width, to 1e-6, sorted), which seventh_read_items_build.py compares with the build:
 - "Wait(23/30) alone": `play(Wait(23/30))`, the play Manim makes of a Parallel of one Wait (its play of one
   animation); no values.
 - "empty <group>": `play` of an AnimationGroup, LaggedStart or Succession with no animation and run_time 1, and of
@@ -13,6 +16,8 @@ stroke. Per scene its marker start and root end (frames before the marker's play
   rate_func=lambda t: 0.5 * t), Wait(1)): a on or off and its fill opacity.
 - "lagged FadeOut under ease_out_expo": p at (0, 0) and q at (0, 0.6) on the scene; play(FadeOut(VGroup(p, q),
   lag_ratio=0.4, run_time=0.5, rate_func=ease_out_expo), Wait(1)): p's and q's on or off and fill opacity.
+- "empty play": `self.play()`, a play of no animations (what a Parallel of no item would be): what the release
+  raises, or its counts.
 Run in the pinned release's venv (tests/parity/README.md), from this directory: python -I -B seventh_read_items.py
 (its first line names the release and the interpreter it ran)."""
 import os
@@ -24,6 +29,27 @@ from manim import (Scene, Square, Triangle, Line, VGroup, AnimationGroup, Lagged
                    FadeOut, MoveAlongPath, Wait, RED, UP, LEFT, RIGHT, rate_functions, tempconfig)
 
 r6 = lambda v: repr(round(float(v), 10) + 0.0)  # to 1e-10, -0.0 as 0.0
+
+
+def num(v):
+    t = f"{round(float(v), 6):.6f}".rstrip("0").rstrip(".")
+    return "0" if t == "-0" else t
+
+
+def drawn(sc):  # admitted_shapes.py's read
+    out = []
+    for m in sc.get_mobject_family_members():
+        if any(m is x for x in sc.marker.get_family()) or not m.has_points():
+            continue
+        lo, hi = m.points.min(axis=0), m.points.max(axis=0)
+        if hi[0] - lo[0] <= 1e-6 and hi[1] - lo[1] <= 1e-6:
+            continue
+        cx, cy = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+        if m.get_fill_opacity() > 1e-6:
+            out.append((cx, cy, m.get_fill_opacity()))
+        if m.get_stroke_width() > 0 and m.get_stroke_opacity() > 1e-6:
+            out.append((cx, cy, m.get_stroke_opacity()))
+    return " ".join(",".join(num(v) for v in e) for e in sorted(out))
 print(f"manim {manim.__version__}; python {sys.version.split()[0]} at "
       f"{sys.executable.replace(os.path.expanduser('~'), '~', 1)}")
 
@@ -37,7 +63,7 @@ def run(name, build):
 
     class S(Scene):
         def construct(self):
-            z = Triangle().shift(3 * UP)
+            z = self.marker = Triangle().shift(3 * UP)
             self.add(z)
             play, self.read = build(self)
             self.play(*play)
@@ -51,7 +77,7 @@ def run(name, build):
         sc = S(); r = sc.renderer; orig = r.add_frame
 
         def add_frame(frame, num_frames=1):
-            rows.extend([sc.read(sc)] * num_frames)
+            rows.extend([(sc.read(sc), drawn(sc))] * num_frames)
             return orig(frame, num_frames=num_frames)
         r.add_frame = add_frame
         try:
@@ -60,9 +86,16 @@ def run(name, build):
             print(f"{name}: raised {type(e).__name__}: {str(e).splitlines()[0]}")
             return
     print(f"{name}: marker start {counts[0]}, root end {counts[1]}")
-    for k, row in enumerate(rows[:counts[0]]):
+    for k, (row, _) in enumerate(rows[:counts[0]]):
         if row:
-            print(f"  frame {k}: {row}")
+            print(f"  values frame {k}: {row}")
+    k, play = 0, [d for _, d in rows[:counts[0]]]
+    while k < len(play):
+        j = k
+        while j + 1 < len(play) and play[j + 1] == play[k]:
+            j += 1
+        print(f"  frame {k}: {play[k]}" if j == k else f"  frames {k}-{j}: {play[k]}")
+        k = j + 1
 
 
 def on(sc, m):
@@ -101,3 +134,4 @@ def expo(sc):
 run("sibling reader", sibling)
 run("group at 0.5 t", half)
 run("lagged FadeOut under ease_out_expo", expo)
+run("empty play", lambda sc: ([], lambda sc: ""))

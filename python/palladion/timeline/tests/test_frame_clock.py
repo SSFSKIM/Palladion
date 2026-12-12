@@ -3103,6 +3103,25 @@ def test_a_parallel_of_one_item_is_refused_under_the_option_and_builds_on_the_de
         assert _solved_bounds(pld_ir) == _seventh_counts("Wait(23/30) alone") == (23, 26)
 
 
+def test_a_parallel_of_no_item_is_refused_under_the_option_and_builds_on_the_default_clock(pld_ir) -> None:
+    """A Parallel holds two items or more under the option (page v8, row 3), so `Parallel()` is refused by name
+    there. The release refuses a play of no animations: `self.play()` raises "ValueError: Called Scene.play with
+    no animations" (seventh_read_items.out, "empty play"). The refusal sits behind the option's gate; the default
+    clock builds the scene as before, the empty play of no length (seventh_read_items_build.out)."""
+    def scene(clock):
+        s = TL.Scene(fps=30, frame_clock=clock)
+        z = _sq_at(G, 0, 3)
+        s.add(z)
+        s.timeline = TL.Sequential(TL.Parallel(), z.animate(run_time=0.1).shift(P.UP))
+        return s
+    _refused(scene("manim"), re.escape("Parallel at ") + ".*" + re.escape(
+        f" holds no item: a Parallel of no item is not among the plays this build draws under {CLOCK} (Manim "
+        "refuses a play of no animations). Give it its items, or leave it out."))
+    p = pld_ir.build(scene("exact"))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == (0, 3)
+
+
 @pytest.mark.parametrize("kind", ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"])
 def test_an_empty_group_is_refused_by_name_under_the_option(kind) -> None:
     """The seventh read's finding 3: an empty group is refused under the option before its members are read (the

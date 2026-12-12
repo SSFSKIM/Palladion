@@ -444,10 +444,10 @@ class Compiler(PresenceMixin):
         (every pair of the four kinds pinned). A library composite counts as the group it is
         only where `_ADMITTED_GROUPS` names its class. Everything else is refused by name,
         failing closed: a group or `Parallel` holding a group or a `Parallel`, another group
-        class, a `Parallel` of three groups or more, a `Parallel` of one item, an empty group,
-        and a `Succession` member before the last that removes or whose removals cannot be
-        read. The first three name the default clock as the way to build the scene today; the
-        next two name the form to write instead; the last names none, since the default clock
+        class, a `Parallel` of three groups or more, a `Parallel` of no item or of one, an
+        empty group, and a `Succession` member before the last that removes or whose removals
+        cannot be read. The first three name the default clock as the way to build the scene
+        today; the next three name the form to write instead; the last names none, since the default clock
         draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
         today = "Use the default clock to build the scene today: drop frame_clock=\"manim\"."
@@ -490,6 +490,11 @@ class Compiler(PresenceMixin):
         for child in self._root_children()[0]:
             x = played(child)
             tops = [played(c) for c in x.items] if isinstance(x, Parallel) else [x]
+            if isinstance(x, Parallel) and not tops:  # a play of no animations
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds no item: a Parallel of no item is not among the plays this build "
+                    f"draws under {clock} (Manim refuses a play of no animations). Give it its items, or leave it "
+                    "out.")
             if isinstance(x, Parallel) and len(tops) == 1:  # the seventh read's finding 1
                 t = tops[0]
                 raise NotImplementedError(
