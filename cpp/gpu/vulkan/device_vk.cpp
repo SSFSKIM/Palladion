@@ -44,6 +44,7 @@
 #include <fnmatch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -423,7 +424,15 @@ public:
     }
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
-    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.hits = cacheHits.load(), c.misses = cacheMisses.load();
+        c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
+        c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
+        c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
+        c.driverNs = driverNs.load();
+        return c;
+    }
     uint64_t submissionTimingWork() const override { return timingWork.load(); }
     const void* nativeHandles() const override { return &handles_; }
 
@@ -465,6 +474,16 @@ public:
     VkSemaphore timeline = VK_NULL_HANDLE;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
+    // testkit::CacheStats' costs. A shader module is made for each pipeline and destroyed once it is made (it is not
+    // kept), so the front end counts per pipeline here, per module on Metal. The creation feedback is read only when its
+    // valid bit is set: without it a pipeline counts as a miss and adds nothing to driverNs, so a driver that reports
+    // none reads as 0, not reported, never as free. The hit bit is the application's pipeline cache; a driver's own
+    // disk cache shows as a miss with a small duration, and driverNs is the figure that exposes it.
+    std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
+    std::atomic<uint64_t> driverNs{0};
+    // Times the module's creation, the pipeline's and the driver's own figure for it.
+    VkShaderModule timedModule(const ShaderModule& m);
+    void countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb);
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
@@ -1431,6 +1450,11 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
 // Pipelines
 // ---------------------------------------------------------------------------------------------------------------------
 
+uint64_t nowNs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+}
+
 VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     ci.codeSize = m.spirv.size();
@@ -1440,6 +1464,21 @@ VkShaderModule shaderModule(VkDevice dev, const ShaderModule& m) {
     return s;
 }
 
+VkShaderModule VkBackend::timedModule(const ShaderModule& m) {
+    const uint64_t t0 = nowNs();
+    VkShaderModule sm = shaderModule(dev, m);
+    ++frontEnds, frontEndNs += nowNs() - t0;
+    return sm;
+}
+
+void VkBackend::countBuild(uint64_t t0, const VkPipelineCreationFeedback& fb) {
+    const uint64_t ns = nowNs() - t0;
+    const bool valid = fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT;
+    const bool hit = valid && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += ns;
+    if (valid) driverNs += fb.duration;
+}
+
 std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
     const ShaderModule& m = *d.module;
     if (std::none_of(m.entries.begin(), m.entries.end(),
@@ -1447,7 +1486,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no compute entry '" + d.entry + "'";
         return nullptr;
     }
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = timedModule(m);
     if (!sm) {
         error = "compute pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -1463,7 +1502,9 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     ci.stage.pName = d.entry.c_str();
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    const uint64_t t0 = nowNs();
     const VkResult r = vkCreateComputePipelines(dev, cache, 1, &ci, nullptr, &p);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "compute pipeline '" + d.label + "': vkCreateComputePipelines failed (" + std::to_string(int(r)) + ")";
@@ -1483,7 +1524,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
         error = "render pipeline '" + d.label + "': module '" + m.id + "' lacks its entry points";
         return nullptr;
     }
-    VkShaderModule sm = shaderModule(dev, m);
+    VkShaderModule sm = timedModule(m);
     if (!sm) {
         error = "render pipeline '" + d.label + "': module '" + m.id + "' has no valid SPIR-V";
         return nullptr;
@@ -1557,7 +1598,9 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     ci.pDynamicState = &dy;
     ci.layout = layout;
     VkPipeline p = VK_NULL_HANDLE;
+    const uint64_t t0 = nowNs();
     const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &ci, nullptr, &p);
+    countBuild(t0, fb);
     vkDestroyShaderModule(dev, sm, nullptr);
     if (r != VK_SUCCESS) {
         error = "render pipeline '" + d.label + "': vkCreateGraphicsPipelines failed (" + std::to_string(int(r)) + ")";

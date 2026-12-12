@@ -245,12 +245,15 @@ uint64_t bufferAddress(Device& d, uint64_t buffer) { return detail::backendOf(d)
 
 CacheStats pipelineCacheStats(Device& d) {
     const auto s = detail::backendOf(d).cacheStats();
-    return {s.hits, s.misses};
+    return {s.hits,       s.misses,     s.frontEnds,      s.frontEndNs,      s.hitBuilds, s.hitBuildNs,
+            s.missBuilds, s.missBuildNs, s.archiveLookups, s.archiveLookupNs, s.driverNs};
 }
 
 namespace {
 detail::Core::ParkPoint parkPoint(Park p) {
-    return p == Park::Submission ? detail::Core::ParkPoint::Submission : detail::Core::ParkPoint::Growth;
+    return p == Park::Submission ? detail::Core::ParkPoint::Submission
+           : p == Park::Growth   ? detail::Core::ParkPoint::Growth
+                                 : detail::Core::ParkPoint::PipelineCreate;
 }
 }  // namespace
 void park(Device& d, Park p) { detail::coreOf(d).armPark(parkPoint(p)); }

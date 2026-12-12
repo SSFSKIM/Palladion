@@ -319,7 +319,15 @@ public:
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
-    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.hits = cacheHits.load(), c.misses = cacheMisses.load();
+        c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
+        c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
+        c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
+        c.archiveLookups = archiveLookups.load(), c.archiveLookupNs = archiveLookupNs.load();
+        return c;
+    }
     std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
         std::lock_guard<std::mutex> l(m);
         auto it = recentTimes.find(s);
@@ -414,7 +422,22 @@ private:
     MTL4CompilerTaskOptions* taskOptions;
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
-    std::map<std::string, id<MTLLibrary>> libraries;  // by module id
+    // testkit::CacheStats' costs (the device's own fill kernel, compiled at open, is not among them: a client's
+    // warming counts the client's modules). archiveLookupNs sums the archive's lookups, hits and misses alike, and is
+    // disjoint from hitBuildNs and missBuildNs: a hit costs its lookup plus its build by the compiler.
+    std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
+    std::atomic<uint64_t> archiveLookups{0}, archiveLookupNs{0};
+    // A module's library, by module id: compiled once per device whatever the threads asking. The first asker compiles
+    // with no lock held; an asker for the same module waits for that compile (bounded by it), one for another module
+    // does not; a failed compile is not kept, and every waiter gets its error.
+    struct LibraryCompile {
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        id<MTLLibrary> lib = nil;
+        std::string error;
+    };
+    std::map<std::string, std::shared_ptr<LibraryCompile>> libraries;
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
@@ -875,31 +898,58 @@ uint64_t MtlBackend::textureHandle(uint64_t texture, bool) {
 // Pipelines
 // ---------------------------------------------------------------------------------------------------------------------
 
+namespace {
+uint64_t nowNs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+}
+}  // namespace
+
 id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) {
+    std::shared_ptr<LibraryCompile> c;
+    bool compiles = false;
     {
         std::lock_guard<std::mutex> l(m);
-        auto it = libraries.find(mod.id);
-        if (it != libraries.end()) return it->second;
+        auto& slot = libraries[mod.id];
+        if (!slot) slot = std::make_shared<LibraryCompile>(), compiles = true;
+        c = slot;
     }
+    if (!compiles) {
+        std::unique_lock<std::mutex> l(c->m);
+        c->cv.wait(l, [&] { return c->done; });  // bounded by the one compile in flight
+        if (!c->lib) error = c->error;
+        return c->lib;
+    }
+    id<MTLLibrary> lib = nil;
+    std::string why;
     if (mod.msl.empty()) {
-        error = "module '" + mod.id + "' has no Metal Shading Language";
-        return nil;
+        why = "module '" + mod.id + "' has no Metal Shading Language";
+    } else {
+        MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+        ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
+        MTLCompileOptions* co = [MTLCompileOptions new];
+        co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+        co.preserveInvariance = YES;
+        ld.options = co;
+        ld.name = str(mod.id);
+        NSError* err = nil;
+        const uint64_t t0 = nowNs();
+        lib = [compiler newLibraryWithDescriptor:ld error:&err];
+        ++frontEnds, frontEndNs += nowNs() - t0;
+        if (!lib)
+            why = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
     }
-    MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
-    ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
-    MTLCompileOptions* co = [MTLCompileOptions new];
-    co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
-    co.preserveInvariance = YES;
-    ld.options = co;
-    ld.name = str(mod.id);
-    NSError* err = nil;
-    id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
-    if (!lib) {
-        error = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
-        return nil;
+    if (!lib) {  // not kept: a later asker compiles again
+        std::lock_guard<std::mutex> l(m);
+        auto it = libraries.find(mod.id);
+        if (it != libraries.end() && it->second == c) libraries.erase(it);
     }
-    std::lock_guard<std::mutex> l(m);
-    libraries[mod.id] = lib;
+    {
+        std::lock_guard<std::mutex> l(c->m);
+        c->lib = lib, c->error = why, c->done = true;
+    }
+    c->cv.notify_all();
+    if (!lib) error = why;
     return lib;
 }
 
@@ -926,10 +976,18 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
     pd.label = str(d.label);
     pd.computeFunctionDescriptor = fd;
     NSError* err = nil;
-    if (serializer) ++([archive newComputePipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    bool hit = false;
+    if (serializer) {
+        const uint64_t a0 = nowNs();
+        hit = [archive newComputePipelineStateWithDescriptor:pd error:nil] != nil;
+        ++archiveLookups, archiveLookupNs += nowNs() - a0;
+        ++(hit ? cacheHits : cacheMisses);
+    }
+    const uint64_t t0 = nowNs();
     id<MTLComputePipelineState> s = [compiler newComputePipelineStateWithDescriptor:pd
                                                                compilerTaskOptions:taskOptions
                                                                              error:&err];
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
@@ -988,10 +1046,18 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
         a.writeMask = wm;
     }
     NSError* err = nil;
-    if (serializer) ++([archive newRenderPipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    bool hit = false;
+    if (serializer) {
+        const uint64_t a0 = nowNs();
+        hit = [archive newRenderPipelineStateWithDescriptor:pd error:nil] != nil;
+        ++archiveLookups, archiveLookupNs += nowNs() - a0;
+        ++(hit ? cacheHits : cacheMisses);
+    }
+    const uint64_t t0 = nowNs();
     id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
                                                              compilerTaskOptions:taskOptions
                                                                            error:&err];
+    ++(hit ? hitBuilds : missBuilds), (hit ? hitBuildNs : missBuildNs) += nowNs() - t0;
     if (!s) {
         error = "render pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;

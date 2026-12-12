@@ -318,11 +318,20 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string&) override {
+        ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label, groupThreadsOf(*d.module, d.entry));
     }
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
+        ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
+    // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing).
+    CacheStats cacheStats() const override {
+        CacheStats c;
+        c.missBuilds = builds.load();
+        return c;
+    }
+    std::atomic<uint64_t> builds{0};
     bool allocateTexture(detail::MemKind kind, const TextureDesc& d, detail::Allocation& out) override {
         if (!allocate(kind, textureBytes(d), out)) return false;
         out.texture = (out.id << 32) | 1;

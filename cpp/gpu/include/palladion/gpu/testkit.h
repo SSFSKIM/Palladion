@@ -117,7 +117,10 @@ std::vector<int64_t> observerLateness(Device&);
 // A point in the layer where a thread is held while the test watches the others (NX3: nothing a recording thread does
 // waits on another thread's submission, admission or completion): inside the backend's queue submission, and inside
 // the device allocation of a new pool chunk (an admission or a slot that grows the pool). Every backend has them.
-enum class Park : uint8_t { Submission, Growth };
+// PipelineCreate: Device::computePipeline or ::renderPipeline, just before the driver's create call. Only the first
+// thread to arrive is held there, so that a second creation can be shown to pass beside it; the other points hold every
+// arrival.
+enum class Park : uint8_t { Submission, Growth, PipelineCreate };
 void park(Device&, Park);                       // the next thread to reach it is held there
 bool parked(Device&, Park, uint32_t ms);        // a thread is held there (false: none reached it within ms)
 void unpark(Device&, Park);                     // it goes on, as does any thread that reaches it later
@@ -125,6 +128,21 @@ uint64_t fullBarriers(Device&);                // full dependencies the backend 
 uint64_t bufferAddress(Device&, uint64_t buffer);  // the API's GPU address of a backend buffer object
 struct CacheStats {
     uint64_t hits = 0, misses = 0;
+    // What making pipelines cost, the backend's host clock around each driver call (two clock reads a creation, off a
+    // frame's path; nothing else runs when no test reads them). The front end: Metal's library compiles of a module's
+    // source (once per module per device: the device keeps the library) or Vulkan's shader-module creations (once per
+    // pipeline: the module is not kept). The back end: the pipeline-state creations, split by whether the cache the
+    // device opened with had the pipeline (every one a miss without a cache; on Metal the archive's lookup, which
+    // decides it, timed apart). driverNs: Vulkan's creation feedback, the driver's own duration of each pipeline
+    // creation, summed (0 on Metal). The cache-hit bit is the VkPipelineCache's own: a driver's disk cache (NVIDIA's)
+    // shows as a miss with a small driverNs, so driverNs is the figure that exposes a warm driver cache. On Metal
+    // archiveLookupNs (hits and misses alike) is disjoint from the builds' times. The counters are sums written from
+    // any thread (pipelines are made beside live frames, under no layer lock): read them once creations are done, not
+    // as a snapshot while they run.
+    uint64_t frontEnds = 0, frontEndNs = 0;
+    uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
+    uint64_t archiveLookups = 0, archiveLookupNs = 0;
+    uint64_t driverNs = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
 // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it

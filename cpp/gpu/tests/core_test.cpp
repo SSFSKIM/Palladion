@@ -1825,6 +1825,62 @@ TEST(Pipelines, DestroyedInsideOnDoneOrTheMomentWaitReturnsIsQuiet) {
 }
 #endif
 
+// Pipelines are made under no layer lock (gpu.h, Pipeline): a creation held in the driver (the park point just before
+// the backend's create call) leaves the device's lock free, and neither a frame recorded and submitted beside it nor a
+// creation from another module, which reaches the backend's create call while the first is held, waits for it. On a
+// timeout the park is released and every thread joined before the case fails, so a lock that creeps in ends as this
+// case's failure, not a hung run.
+TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation) {
+    Fixture f;
+    Device& d = f.d();
+    testkit::park(d, testkit::Park::PipelineCreate);
+    std::shared_ptr<Pipeline> first;
+    std::thread creator([&] { first = d.computePipeline({trace::module("first"), "main", "first"}); });
+    // Each job on a thread of its own, given 5 s: whether it finished in time.
+    std::vector<std::thread> beside;
+    auto inTime = [&](std::function<void()> job) {
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        beside.emplace_back([job, done] { job(), *done = true; });
+        for (int i = 0; i < 500 && !*done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return done->load();
+    };
+    const bool held = testkit::parked(d, testkit::Park::PipelineCreate, 5000);
+    bool frameInTime = false, otherInTime = false, lockFree = false;
+    uint64_t builtBeside = 0;
+    std::shared_ptr<Pipeline> second;
+    if (held) {
+        lockFree = !detail::deviceLockHeld(d);
+        // A frame: recorded, submitted and delivered while the creation is held.
+        Builder b;
+        const uint32_t sl = b.scratch();
+        b.fill(sl);
+        const PassGraph g = b.build();
+        auto frame = f.admit();
+        frameInTime = inTime([&d, &f, g, frame] {
+            auto r = d.record(frame, g);
+            if (!Fixture::recordAll(*r, g)) return;
+            const SegmentRef ref{r, 0};
+            const Serial sr = d.submit({&ref, 1});
+            f.t->completeAll();
+            d.wait(sr);
+        });
+        // A creation of another module beside it (the park holds only the first arrival): it reaches the backend.
+        const uint64_t before = testkit::pipelineCacheStats(d).missBuilds;
+        otherInTime = inTime([&d, &second] { second = d.computePipeline({trace::module("second"), "main", "second"}); });
+        builtBeside = testkit::pipelineCacheStats(d).missBuilds - before;
+    }
+    testkit::unpark(d, testkit::Park::PipelineCreate);
+    for (std::thread& t : beside) t.join();
+    creator.join();
+    ASSERT_TRUE(held) << "the first creation never reached the driver";
+    EXPECT_TRUE(lockFree) << "a creation held in the driver holds the device's lock";
+    EXPECT_TRUE(frameInTime) << "a frame waited for a creation held in the driver";
+    EXPECT_TRUE(otherInTime) << "a second creation waited for one held in the driver";
+    EXPECT_EQ(builtBeside, 1u) << "the second creation did not reach the backend while the first was held";
+    EXPECT_TRUE(first);
+    EXPECT_TRUE(second);
+}
+
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");

@@ -1232,6 +1232,7 @@ public:
         if (!k.armed.load(std::memory_order_acquire)) return;
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
+        if (p == ParkPoint::PipelineCreate && k.parked) return;  // only the first arrival is held there
         k.parked = true;
         k.cv.notify_all();
         k.cv.wait(l, [&] { return !k.armed; });
@@ -1284,7 +1285,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[3];  // by ParkPoint
+    Park parks_[4];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
@@ -4324,6 +4325,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         error = "compute pipeline '" + desc.label + "': module '" + desc.module->id +
                 "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
     } else {
+        parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->computePipeline(desc, error);
     }
     if (!p) raise(error);
@@ -4347,6 +4349,7 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
                 std::to_string(v) + " bytes and its fragment entry " + desc.fragment + " one of " + std::to_string(f) +
                 "; a draw pushes one block";
     } else {
+        parkAt(ParkPoint::PipelineCreate);  // testing: a creation held in the driver
         p = backend_->renderPipeline(desc, error);
         if (p)
             detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));

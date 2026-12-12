@@ -364,6 +364,10 @@ public:
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
     struct CacheStats {
         uint64_t hits = 0, misses = 0;
+        uint64_t frontEnds = 0, frontEndNs = 0;
+        uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
+        uint64_t archiveLookups = 0, archiveLookupNs = 0;
+        uint64_t driverNs = 0;
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
@@ -441,8 +445,11 @@ public:
     virtual CompletionStats completions() const = 0;
     virtual ReclaimStats reclaimStats() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
-    // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk.
-    enum class ParkPoint : uint8_t { Submission, Growth, Delivery };
+    // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
+    // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first
+    // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
+    // other points hold every arrival.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival

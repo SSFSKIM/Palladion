@@ -569,7 +569,10 @@ struct RenderPipelineDesc {
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
 // Device::computePipeline and ::renderPipeline may be called from any thread while frames are in flight: the driver's
-// create call is made under no layer lock, and the device's lock is taken only to raise a refusal.
+// create call is made under no layer lock, and the device's lock is taken only to raise a refusal. The layer holds no
+// lock of its own across the driver's create call, so pipelines may be created from several threads at once, beside
+// recording and submission (Pipelines.ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation catches a lock
+// that creeps in). How far the driver itself builds in parallel is the driver's, and is reported per executor.
 // The layer keeps no pipeline alive. Its owner keeps one until every recording that drew or dispatched with it is done
 // (its onDone has run, or would have) and none of its lists is still being recorded (List, Recording); a recording
 // done with lists ended and never submitted holds no use of it (they never run). The sanitize and thread-sanitize
