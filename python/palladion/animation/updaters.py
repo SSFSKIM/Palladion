@@ -138,12 +138,19 @@ value each frame. Not seen: a draw outside those generators (`os.urandom`, `uuid
 and one made from C or Cython code, which calls no Python method; nor a generator's
 method stored on an object and called later through an attribute by palladion's own code,
 at a site that once called a safe function there.
-A morph's ends that the compile cannot prove alike are refused as unlike: a value `held`
-does not give (an expression, a clip the tree does not order), two families of different
-sizes, a partner the play does not pair (a `TransformMatchingShapes` key with unequal
-counts, its mismatches), and a geometry other than a `Path`'s points (a warp, an expression
-path, text). Ends whose boxes are alike are not refused, though mid-play Manim's box of two
-different shapes may dip inside them.
+A morph's read is refused without proof wherever the compile cannot show it unchanged
+(`_unchanged`): a node of the drawing the morph does not pair once, plain end to plain end
+(a repeated member's faded copy, a point, a node the pairs do not hold, a
+`TransformMatchingShapes` key with unequal counts, its mismatches); a geometry other than
+a `Path`'s points (a warp, an expression path, text); a property read other than paint or
+a transform (`opacity`, `z_index`); a value `held` does not give (an expression, a clip the
+tree does not order); a property an animation writes while the morph plays (from its start
+on, for a read after a `ReplacementTransform`), or that any step clip of the scene writes,
+whose value the compile does not know yet. A read of one component (`get_x()`) is compared
+as the whole read, its component and frame dropped, so a target moved straight up is
+refused there too. After a `ReplacementTransform`, `rt.morph` holds the target as it stood
+where the morph's clock ended (the play's end, or its lagged group's), so a later move of
+the target does not reach it.
 
 **Reads of what another node draws.** An updater's read of a handle is a read of that
 handle's own node, and some animations draw a handle through another node, which the read
@@ -158,7 +165,8 @@ stays a named difference:
   the target's.
 - After a `ReplacementTransform` (or a subclass's) Manim's source, off the scene, keeps the
   target's place and style, and here it keeps its own: a read of it there is refused,
-  stateful or not, and the remedy is to read the target.
+  stateful or not. The remedy, for this and for a stateful read during the play, is to
+  read the transform's drawn handle (`rt.morph`, `morphing.py`) instead of the source.
 - `TransformFromCopy`'s target reads its own place and style from the play's first frame,
   where Manim's starts at the source's and morphs to its own.
 - A read of paint opacity (`get_fill_opacity()`, `get_stroke_opacity()`) does not follow a
@@ -167,11 +175,14 @@ stays a named difference:
   node's opacity, which those reads do not include. A read of place or size
   (`get_center()`, `get_width()`) follows a fade's shift, a grow and a `Create`.
 
-A morph's read is refused only where it takes something the morph changes: the two ends are
-compared as the read takes them when the play starts (`Compiler.held`), a property read by
-that property, a box or world read by the transforms up to the scene's root and the
-subtree's transforms and local point boxes, and ends proved alike are not refused
-(`_alike`).
+A morph's read is refused unless it is proved unchanged through the play (`_unchanged`):
+each node of the drawing it takes is an end the morph pairs once, plain, with a plain end
+of the partner's family (the pairs `family.align` gives the play), and the two are held
+equal when the play starts (`Compiler.held`), with nothing writing them while it plays: a
+paint read by that property; a box, world or transform read by the local points,
+array-equal, and the transforms of the node and of every ancestor below the scene's root,
+level by level. A fade's read of paint opacity is not refused where that opacity is held
+at 0 through the fade.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -1678,7 +1689,9 @@ class _Clock:
     # Times where the tree fixes them: fixed lengths, no anchors (a translated scene's).
     def time(self, pt: _Pt):
         """`pt`'s time in seconds where the tree alone fixes it, else None."""
+        from palladion.rate import linear
         from palladion.timeline.animation import played
+        from palladion.timeline.composition import AnimationGroup
 
         if pt.item is None:
             return Fraction(0) if pt.which == "start" else self.length(self.root)
@@ -1686,6 +1699,11 @@ class _Clock:
         start = self.start_of(x)
         if start is None or pt.which == "start":
             return start
+        p = self.parent.get(id(x))
+        if isinstance(p, AnimationGroup) and p.rate_func is linear and getattr(p, "timings", None):
+            n, whole = self.length(p), Fraction(p.max_end_time)  # a member's end, on its group's clock
+            i = next(k for k, y in enumerate(self._children(p)) if y is x)
+            return None if n is None or not whole else self.start_of(p) + Fraction(p.timings[i][1]) * n / whole
         n = self.length(x)
         return None if n is None else start + n
 
@@ -1875,12 +1893,13 @@ def emit(compiler, handles) -> None:
     clock = planned.clock
     pieces: dict = {}  # (id(node), prop) -> [_Piece]
     drawn = _drawn_elsewhere(compiler)
+    written = {(id(pw.write.node), pw.write.prop) for pw in planned.planned}
     for pw in planned.planned:
         w = pw.write
         gaps = _gaps(compiler, clock, pw)
         upd = _who(w, pw.fns)
         ivs = _between(clock, pw.start, pw.end, gaps)
-        _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn)
+        _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
             _check_writers(compiler, clock, pw.h, w, a, b, gaps, pw.live, upd)
             pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns))
@@ -2215,12 +2234,27 @@ def _stateful(w: Write, timed: set) -> bool:
 def _timed_by_dt(fns, h, dt: float, state, split: bool, t: Trace) -> set:
     """`(id(node), prop)` of each write, not incremental, whose step reads the frame period:
     told by tracing again at twice the period (an updater that takes `dt` and never uses it
-    in a write is stateless for that write)."""
+    in a write is stateless for that write). The probe is the compile's guess, not the
+    author's scene: where it cannot run (the updater refuses so large a step), each such
+    write is timed, and a place of state only it reaches gets a tracker off the scene."""
     keys = [k for k, w in t.writes.items() if not w.incremental and w.fn is None
             and w.origin is not None and _takes_dt(w.origin)]
     if not keys:
         return set()
-    again = trace(fns, h, dt=2 * dt, split=split, state=state)
+
+    def probe(place, label, value):
+        got = state.made.get(place)
+        if got is None:
+            from palladion.mobject.tracker import ValueTracker
+
+            tr = ValueTracker(float(value))
+            got = (tr.node.read("value", 0), tr.node)
+        return got
+
+    try:
+        again = trace(fns, h, dt=2 * dt, split=split, state=probe if state is not None else None)
+    except Exception:  # noqa: BLE001 (any failure of the probe alone: the trace at the real period ran)
+        return set(keys)
     return {k for k in keys if k not in again.writes or _shape_of(again.writes[k]) != _shape_of(t.writes[k])}
 
 
@@ -2384,17 +2418,21 @@ def _meets(clock: _Clock, item, a: _Pt, b: _Pt, gaps: list) -> bool:
 
 
 def _drawn_elsewhere(compiler) -> list:
-    """`(play, leaf, handle, partner, span)` for each handle a play of the timeline draws
-    through another node (its `drawn_elsewhere()`), a lagged group's members included,
-    each timed by the leaf that plays it."""
+    """`(play, leaf, handle, partner, span, pairs)` for each handle a play of the timeline
+    draws through another node (its `drawn_elsewhere()`), a lagged group's members included,
+    each timed by the leaf that plays it: the walk down from a leaf stops at a `Succession`
+    and at another leaf, which the compile places on intervals of their own."""
     from palladion.timeline.animation import played
+    from palladion.timeline.composition import Succession
 
+    leaves = [a for a, _ in compiler.leaves] + [a for *_, a, _ in compiler.remapped]
+    own = {id(played(a)) for a in leaves}
     out, seen = [], set()
-    for leaf in [a for a, _ in compiler.leaves] + [a for *_, a, _ in compiler.remapped]:
+    for leaf in leaves:
         stack = [leaf]
         while stack:
             x = played(stack.pop())
-            if id(x) in seen:
+            if id(x) in seen or x is not played(leaf) and (id(x) in own or isinstance(x, Succession)):
                 continue
             seen.add(id(x))
             stack.extend(getattr(x, "animations", ()))
@@ -2403,46 +2441,52 @@ def _drawn_elsewhere(compiler) -> list:
 
 
 _PAINT_OPACITY = ("fill_opacity", "stroke_opacity")
+_PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _PLACE = ("translation", "rotation", "angle", "scale")
 
 
-def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, upd: str, drawn: list) -> None:
+def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, upd: str, drawn: list,
+                 written: set) -> None:
     """Reads of what another node draws (this module's docstring), over the pieces `ivs`:
     a `ReplacementTransform`'s source read after its play, a morph's source or
     `TransformFromCopy`'s target read during its play by a stateful write (`_stateful`),
     and a stateful write's read of paint opacity during a fade of the node or an ancestor.
-    A morph's read is refused unless the two ends are proved to give it alike (`_alike`)."""
+    A morph's read is refused unless proved unchanged through the play (`_unchanged`), a
+    fade's unless the paint opacity is proved 0 through it; `written` holds `(id(node),
+    prop)` of every planned step clip, whose values the compile does not know yet."""
     if not (pw.stateful or any(d[4] == "play_and_after" for d in drawn)):
         return
-    from palladion.morph import TransformFromCopy
+    from palladion.morph import ReplacementTransform, TransformFromCopy
 
     reads = _reads(pw.write)
     fn = pw.write.origin if pw.write.origin is not None else pw.fns[0]
     head = f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, reads"
 
-    def attach(it, also=""):
-        return (f"Attach {upd} with {ITEMS['add']}({pw.h!r}, {_code_name(fn)}) after the {_play(it)} at "
-                f"{_where(it.site)}{also}.")
+    def attach(it):
+        r = _root_child(clock, it)
+        return f"Attach {upd} with {ITEMS['add']}({pw.h!r}, {_code_name(fn)}) after the {_play(r)} at {_where(r.site)}."
 
     for after in (True, False):
-        for it, leaf, src, tgt, span in drawn:
+        for it, leaf, src, tgt, span, pairs in drawn:
             if not (pw.stateful or after) or after and span != "play_and_after":
                 continue
-            if not any(not clock.le(b, _Pt(leaf, "end")) if after else _meets(clock, leaf, a, b, gaps)
+            if not any(not clock.le(b, _Pt(it, "end")) if after else _meets(clock, leaf, a, b, gaps)
                        for a, b in ivs):
                 continue
-            if not any(not _alike(compiler, leaf, r, src, tgt) for r in reads):
+            if all(_unchanged(compiler, clock, leaf, r, src, tgt, pairs, written, after) for r in reads):
                 continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
+            named = (f"Name the transform (rt = {_play(it)}({src!r}, {tgt!r})) and read rt.morph in {upd} instead "
+                     f"of {src!r}.")
             if after:
                 raise UpdaterRefused(
                     f"{head} {src!r} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, "
-                    f"and here it keeps its own. Read {tgt!r} in {upd} instead.")
+                    f"and here it keeps its own. {named}")
             kept = (f"{head} {src!r} while {play} draws it through its morph, and its write carries the value from "
                     "frame to frame, so it keeps after the play what it read there: ")
-            if span == "play_and_after":
+            if isinstance(it, ReplacementTransform):
                 raise UpdaterRefused(kept + f"Manim's {src!r} moves and restyles in place towards {tgt!r}, and here "
-                                     f"it holds its own place and style. {attach(it, f', reading {tgt!r} in it')}")
+                                     f"it holds its own place and style. {named}")
             if isinstance(it, TransformFromCopy):
                 raise UpdaterRefused(kept + f"Manim's {src!r} starts at {tgt!r}'s place and style and morphs to its "
                                      f"own, and here it holds its own from the play's first frame. {attach(it)}")
@@ -2452,7 +2496,8 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
         x = n if channel == "property" and prop in _PAINT_OPACITY else None
         while x is not None:
             for it in compiler.writers(x, "opacity"):
-                if any(_meets(clock, it, a, b, gaps) for a, b in ivs):
+                if any(_meets(clock, it, a, b, gaps) for a, b in ivs) and \
+                        _held_through(compiler, clock, it, n, prop, written, False) != (0.0,):
                     raise UpdaterRefused(
                         f"{head} {_node_name(n)}'s {prop} while {_play(it)} at {_where(it.site)} fades "
                         f"{_node_name(x)}, and its write carries the value from frame to frame: the fade writes the "
@@ -2461,44 +2506,82 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             x = x.parent
 
 
-def _alike(compiler, at, read, src, tgt) -> bool:
-    """Whether the timeline proves that `read` takes the same of `src` and of `tgt` when the
-    play `at` starts (`Compiler.held`), or reads nothing of `src`: a property read compares
-    that property of the read node and its partner (the node at its place in `tgt`'s
-    family); a world or box read, the transforms up to the scene's root and those of the
-    subtree with each node's local point box; a box read of a node above `src` compares
-    `src`'s and `tgt`'s own nodes so."""
-    n, channel, prop = read
-    fs = src.family_nodes()
-    above = channel.endswith("_box") and any(x is n for f in fs for x in _ancestors(f))
-    if not above and not any(n is f for f in fs):
-        return True
-    ft = tgt.family_nodes() if tgt is not None else []
-    if len(ft) != len(fs):
-        return False
-    p, q = (src.node, tgt.node) if above else (n, ft[next(i for i, f in enumerate(fs) if f is n)])
-    a, b = _seen(compiler, p, channel, prop, at), _seen(compiler, q, channel, prop, at)
-    return a is not None and a == b
+def _root_child(clock: _Clock, it):
+    """The child of the scene's root `Sequential` that holds `it` (`it` itself where it is
+    one), after which an updater may be attached (`_placed`); the root where it is no
+    `Sequential`."""
+    from palladion.timeline.animation import Sequential
+
+    if not isinstance(clock.root, Sequential):
+        return clock.root
+    p = clock.parent.get(id(it))
+    while p is not None and p is not clock.root:
+        it, p = p, clock.parent.get(id(p))
+    return it
 
 
-def _seen(compiler, n, channel: str, prop, at):
-    """What a read on `channel` (of `prop`) takes of node `n` when `at` starts, as numbers
-    (`_alike`), or None where the code cannot tell: an expression, a clip `held` does not
-    order, a geometry other than a `Path`'s points (a warp, an expression path, text)."""
+def _unchanged(compiler, clock: _Clock, at, read, handle, partner, pairs: list, written: set, after: bool) -> bool:
+    """Whether `read` takes the same of `handle` through the play `at` (and after it, with
+    `after`) as Manim's `handle`, drawn as `partner`, does: it takes nothing of `handle`'s
+    drawing, or each node of that drawing it takes is a plain end the morph pairs once with a
+    plain end of `partner`'s family (`pairs`), and the two are proved the same over that
+    time (`_held_through`). A paint property read compares that property; a box or world
+    read, or one of a transform, compares each end's local points (array-equal, anchors and
+    handles alike) and the transforms of the node and of every ancestor below the scene's
+    root, level by level. Any other read of the drawing is not proved (a repeated, faded or
+    point end, a node the pairs do not hold, a geometry other than a `Path`'s points)."""
     from palladion.core import Group, Path
     from palladion.mobject.membership import _is_root
 
-    if channel == "property":
-        return compiler.held(n, prop, at=at) if hasattr(type(n), prop) else None
-    out = [tuple(compiler.held(x, p, at=at) for p in _PLACE) for x in _ancestors(n) if not _is_root(x)]
-    for x in _subtree(n):
-        if type(x) is Path and not x.clips("geometry"):
-            pts = np.asarray(x.points, dtype=float).reshape(-1, 2)
-            out.append((*pts.min(axis=0), *pts.max(axis=0)) if len(pts) else ())
-        elif type(x) is not Group:
+    n, channel, prop = read
+    mine = {id(x) for f in handle.get_family() if f.node is not None for x in _subtree(f.node)}
+    taken = [x for x in _subtree(n) if id(x) in mine] if channel.endswith("_box") else [n] if id(n) in mine else []
+    if not taken:
+        return True
+    if partner is None or channel == "property" and prop not in _PAINT + _PLACE:
+        return False
+
+    def same(p, q, props) -> bool:
+        a = [_held_through(compiler, clock, at, p, k, written, after) for k in props]
+        return None not in a and a == [_held_through(compiler, clock, at, q, k, written, after) for k in props]
+
+    def chain(x) -> list:
+        return [x] + [y for y in _ancestors(x) if not _is_root(y)]
+
+    for x in taken:
+        if type(x) is Group and channel.endswith("_box"):  # draws nothing of its own: its members are taken
+            continue
+        mine_ends = [(s, t) for s, t in pairs if s.handle is not None and s.handle.node is x]
+        if len(mine_ends) != 1:
+            return False
+        s, t = mine_ends[0]
+        m = t.handle.node if t.handle is not None else None
+        if s.faded or s.point or t.faded or t.point or m is None or sum(
+                1 for _, u in pairs if u.handle is not None and u.handle.node is m) != 1:
+            return False
+        if channel == "property" and prop in _PAINT:
+            if not (hasattr(type(x), prop) and hasattr(type(m), prop) and same(x, m, [prop])):
+                return False
+            continue
+        if not (type(x) is Path and type(m) is Path and not x.clips("geometry") and not m.clips("geometry")
+                and np.array_equal(x.verbs, m.verbs) and np.array_equal(x.points, m.points)):
+            return False
+        cx, cm = chain(x), chain(m)
+        if len(cx) != len(cm) or not all(p.embedding == q.embedding and same(p, q, _PLACE) for p, q in zip(cx, cm)):
+            return False
+    return True
+
+
+def _held_through(compiler, clock: _Clock, at, node, prop: str, written: set, after: bool):
+    """What `node.prop` holds when `at` starts (`Compiler.held`), where nothing changes it
+    while `at` plays (and after it, with `after`): no planned step clip writes it
+    (`written`), and every animation that writes it is proved outside that time. Else None."""
+    if (id(node), prop) in written:
+        return None
+    for w in compiler.writers(node, prop):
+        if not (clock.le(_Pt(w, "end"), _Pt(at, "start")) or not after and clock.le(_Pt(at, "end"), _Pt(w, "start"))):
             return None
-        out.append(tuple(compiler.held(x, p, at=at) for p in _PLACE))
-    return None if any(v is None for t in out for v in t) else tuple(out)
+    return compiler.held(node, prop, at=at)
 
 
 def _ancestors(n) -> list:

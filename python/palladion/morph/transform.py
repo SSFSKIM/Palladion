@@ -58,12 +58,13 @@ class ReplacementTransform(Morphing):
                          introducer=introducer, key=key)
 
     def drawn_elsewhere(self) -> list:
-        """`(handle, partner, span)` for each handle this draws through another node, which an
-        updater's read of the handle does not see (`animation.updaters`): `partner` the
-        handle Manim's becomes (None where none is known), `span` "play" or
-        "play_and_after". Here the source, turned into the target through the play, and
-        wearing the target's place and style after it."""
-        return [(self.mobject, self.target_mobject, "play_and_after")]
+        """`(handle, partner, span, pairs)` for each handle this draws through another node,
+        which an updater's read of the handle does not see (`animation.updaters`): `partner`
+        the handle Manim's becomes (None where none is known), `span` "play" or
+        "play_and_after", `pairs` the aligned ends `(the handle's side, the partner's)` the
+        play draws (`family.align`). Here the source, turned into the target through the
+        play, and wearing the target's place and style after it."""
+        return [(self.mobject, self.target_mobject, "play_and_after", self._families())]
 
 
 __all__ = ["ReplacementTransform", "arc_about_out", "child_key"]

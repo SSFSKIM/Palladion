@@ -530,7 +530,8 @@ class TransformMatchingShapes(ManimAnimation):
     def drawn_elsewhere(self) -> list:
         # `ReplacementTransform.drawn_elsewhere`: the matched parts, through the play
         self._ready()
-        return [(p, q, "play") for p, q in self._drawn]
+        ends = getattr(self._morph, "_ends", [])
+        return [(p, q, "play", ends) for p, q in self._drawn]
 
     # -- change (AD7, AD8) -----------------------------------------------------------
     def _write_clips(self, compiler, interval) -> None:
