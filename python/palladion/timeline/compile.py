@@ -582,8 +582,12 @@ class Compiler(PresenceMixin):
         - A play on a `Parallel` branch below the child, with no `.at` or `.until` on it or
           its path: "begin" at its begin. Its end, under the option alone, is "end" exactly
           when its frames equal the child's (every branch then a fixed length from the
-          child's start); else None.
-        - A `Succession` member's set-up: "begin" for member 0, None for a later one.
+          child's start); else None. A branch's frames are a play's count (`_count`), a
+          `Wait` among them too: Manim's static count is a lone `Wait`'s alone.
+        - A `Succession` member's set-up: member 0's answers as its `Succession`'s own begin
+          (no member-0 set-up edge is emitted today: member 0 is set up at the
+          `Succession`'s begin, which the rules above answer; this keeps the read total);
+          a later member's is None.
         - Anything else: None."""
         child, item, at = edge
         if not self._positive(child):
@@ -593,7 +597,8 @@ class Compiler(PresenceMixin):
             return "begin"
         if at == "setup":
             parent = self.places[id(x)].parent
-            return "begin" if isinstance(parent, Succession) and played(parent.animations[0]) is x else None
+            return self.child_bound((child, parent, "begin")) if isinstance(parent, Succession) \
+                and played(parent.animations[0]) is x else None
         if x is played(child):
             return at if at in ("begin", "end") else None
         path, y = [x], x  # the play and every group between it and the child, all Parallels

@@ -405,3 +405,35 @@ def test_child_bound_of_a_succession_members_set_up_and_of_a_child_of_no_length(
     c = _compiler(monkeypatch, s)
     assert sy == [(None, None)]  # on at the second member's set-up: inside the child, which it covers
     assert c.static(w) is False
+
+
+@pytest.mark.parametrize("clock", ["exact", "manim"])
+def test_child_bound_of_member_0s_set_up_is_its_successions_begin(monkeypatch, clock) -> None:
+    """On an anchored branch (the default clock) the Succession's begin is not the child's, so
+    its member 0's set-up is not either; on a plain branch it is."""
+    from palladion.timeline import listpresence as LP
+
+    s = TL.Scene(fps=30, frame_clock=clock)
+    first, second = P.FadeIn(P.Square(), run_time=0.5), P.FadeIn(P.Circle(), run_time=0.5)
+    succession = P.Succession(first, second)
+    if clock == "exact":
+        succession.at(0.25)
+    par = TL.Parallel(succession, P.FadeIn(P.Triangle(), run_time=2))
+    s.timeline = TL.Sequential(par)
+    c = _compiler(monkeypatch, s)
+    assert c.child_bound(LP.Edge(par, first, "setup")) == (None if clock == "exact" else "begin")
+
+
+def test_child_bound_counts_a_wait_on_a_branch_as_a_play(monkeypatch) -> None:
+    """A `Wait` beside other animations is part of their play, whose count is the play's
+    (Manim's static count is a lone `Wait`'s): as long as the child, its end is the child's."""
+    from palladion.timeline import listpresence as LP
+
+    s = TL.Scene(fps=30, frame_clock="manim")
+    wait, fade = TL.Wait(0.52), P.FadeIn(P.Square(), run_time=0.25)
+    par = TL.Parallel(wait, fade)
+    s.timeline = TL.Sequential(par)
+    c = _compiler(monkeypatch, s)
+    assert c.frames(par) == 16
+    assert c.child_bound(LP.Edge(par, wait, "end")) == "end"
+    assert c.child_bound(LP.Edge(par, fade, "end")) is None
