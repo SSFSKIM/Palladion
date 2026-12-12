@@ -103,6 +103,7 @@ class RegistryContent {
   }
 
  protected:
+  friend class Pipelines;  // warms from the items themselves, held, as their identity (exec.h)
   RegistryContent() = default;
   std::map<std::string, std::shared_ptr<const NodeKind>, std::less<>> kinds_;
   std::vector<std::shared_ptr<const Implementation>> implementations_;

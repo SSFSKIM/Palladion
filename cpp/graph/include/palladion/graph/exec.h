@@ -353,7 +353,8 @@ struct FusedForm {
   bool runs_on(gpu::DeviceClass c) const;
 };
 
-class RegistrySnapshot;  // registry.h
+class RegistrySnapshot;      // registry.h
+struct Implementation;       // registry.h
 
 /// The pipelines of a device's implementations: an immutable value, made by an Owner before the frames that use it
 /// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
@@ -369,25 +370,30 @@ class Pipelines {
  public:
   /// Owner, on any thread, also while frames recorded against `base` are in flight. The set holds every declared
   /// pipeline (Executable::pipelines) of each implementation registered for the device's class whose needs hold on it,
-  /// and of each fused form that runs on the class. What `base` made for the same implementation (the same kind and id,
-  /// or the same fused form's id, with the same declared modules and entries) is shared; only the rest is created. It
-  /// takes no lock of N3's (the layer's computePipeline and renderPipeline take the device's lock only to raise a
-  /// refusal). Null, with `error` naming the implementation and its pipeline, when the device refuses one, or when
-  /// `base` was warmed on another device.
+  /// and of each fused form that runs on the class. What `base` made for the same registered item (the Implementation
+  /// or FusedForm object, which a snapshot made from another shares by pointer) is shared; only the rest is created, so
+  /// an item registered again under the same kind and id, whatever its modules, entries or render state, gets pipelines
+  /// of its own. The set holds the items it was warmed from. It takes no lock of N3's (the layer's computePipeline and
+  /// renderPipeline take the device's lock only to raise a refusal). Null, with `error` naming the implementation and
+  /// its pipeline, when the device refuses one, or when `base` was warmed on another device.
   static std::shared_ptr<const Pipelines> warm(const RegistrySnapshot& registry, gpu::Device& device,
                                                const Pipelines* base = nullptr, std::string* error = nullptr);
-  /// An implementation's pipelines in its declared order, or null when the set does not hold it. A fused form is named
-  /// by kind "" and its id.
+  /// An implementation's pipelines in its declared order, or null when the set does not hold it, by name: the set's
+  /// own entry for the kind and id. A fused form is named by kind "" and its id.
   const std::vector<gpu::Pipeline*>* of(std::string_view kind, std::string_view id) const;
+  /// The same for the registered item itself: null unless the set was warmed from this very item (not merely one of
+  /// the same kind and id, registered elsewhere). Instantiation looks pipelines up this way.
+  const std::vector<gpu::Pipeline*>* of(const Implementation& i) const;
+  const std::vector<gpu::Pipeline*>* of(const FusedForm& f) const;
   std::size_t size() const { return held_; }        // pipelines held
   std::size_t created() const { return created_; }  // of them, made by this set (the rest shared from `base`)
   const gpu::Device* device() const { return device_; }
 
  private:
   struct Entry {
+    std::shared_ptr<const void> item;  // the Implementation or FusedForm it was made for, held: its identity
     std::vector<std::shared_ptr<gpu::Pipeline>> made;
     std::vector<gpu::Pipeline*> raw;
-    std::vector<std::string> signature;  // per pipeline: its module and entry points, to share only what is the same
   };
   std::map<std::pair<std::string, std::string>, Entry, std::less<>> entries_;
   const gpu::Device* device_ = nullptr;
