@@ -1191,6 +1191,8 @@ class Compiler(PresenceMixin):
                 if k in folded:
                     self.fold_of[id(a)] = (g, tokens[next(i for i, r in enumerate(runs) if k in r)], k)
             parts.append(ivk)
+        if manim and N > bounds[-1]:  # its last member finished: nothing written to its own end
+            parts.append(self.core.beat(T.Flicks((N - bounds[-1]) * f), label="Succession's end", site=g.site))
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
 
     def _f1_bounds(self, g: Succession, ctx) -> tuple:
@@ -1198,8 +1200,9 @@ class Compiler(PresenceMixin):
         `n`, and `bounds[k]` the frame member k is set up at, by Manim's frame loop in Manim's
         arithmetic (the release's float64 timings, `_manim_timings`; `t = k · T` over
         `np.arange`, alpha `t / R`, time `rate(alpha) · max_end_time`, a hand-off where the
-        time reaches the active member's end, `_handoffs`); the last bound, `n`, is the frame
-        its last member finishes. Its alpha at frame k is `(k + shift) · c` for the members'
+        time reaches the active member's end, `_handoffs`); the last bound is the frame its
+        last member finishes, and `n` that, or for a play's own its own count where that is
+        later (its play lasts it: play_length.out). Its alpha at frame k is `(k + shift) · c` for the members'
         values. A play's own runs over the play's frames with its alpha unclipped (the
         release's `update_to_time` passes `t / run_time`), so its members run on past its
         own length while the time has not reached the last one's end, which then finishes
@@ -1232,7 +1235,9 @@ class Compiler(PresenceMixin):
         # given from outside (`ctx`), the window's end is the last member's (the one around
         # it finishes it there)
         bounds = _handoffs(g.rate_func, M, ends, alpha_of, n, finish_in_loop=play)
-        return bounds[-1], bounds, c, shift
+        # a play's own lasts its own count at least, where its last member finishes before it
+        # (a rate past 1, an end a hair below the count's last frame: play_length.out)
+        return (max(bounds[-1], self._own_frames(g)) if play else bounds[-1]), bounds, c, shift
 
     def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
         """A lagged group with members on intervals of their own (`_branches`): the

@@ -1519,3 +1519,34 @@ def test_a_follower_under_a_short_succession_follows_from_its_end_as_the_release
         xs.append((big["box"][0] + big["box"][2]) / 2)
     xs = np.array(xs)
     np.testing.assert_allclose((xs - xs[0]) / (xs[-1] - xs[0]), release, atol=2e-6)
+
+
+# -- a root child's length is its play's, not its Succession's last finish (re-review R1, R2) ----
+
+def _next_starts(pld_ir, first, frames, mobjects=()):
+    """`first`, then a 0.2 s shift of a square: the square's x at `frames`, by evaluation
+    (its play's first frame shows it unmoved, the next one moved)."""
+    c = _sq(B, (0.0, -2.0, 0.0))
+    s = _manim(*first, c.animate(run_time=0.2).shift(P.RIGHT), mobjects=(*mobjects, c))
+    return _moved(_centres(pld_ir, s, frames)["blue"], (0.0, -2.0))[:, 0]
+
+
+def test_a_succession_whose_last_member_finishes_early_lasts_its_play(pld_ir) -> None:
+    """play_length.out, R1a: Succession(FadeIn(dot, 1), rate_func=2t) takes frames 0-29 though
+    its member finishes at frame 15; the wait(0.5) after it 30-44, and the next play starts at
+    45 (unmoved there, moved at 46)."""
+    dot = _dot(R)
+    x = _next_starts(pld_ir, (P.Succession(P.FadeIn(dot, run_time=1), rate_func=lambda t: 2 * t), TL.Wait(0.5)),
+                     [16, 31, 44, 45, 46], mobjects=(dot,))
+    np.testing.assert_allclose(x[:4], 0.0, atol=1e-5)
+    assert x[4] > 1e-3
+
+
+def test_a_succession_whose_time_reaches_its_end_a_frame_before_its_play_lasts_its_play(pld_ir) -> None:
+    """play_length.out, R1b: Succession(Wait(125 * (1/30))) is 126 frames (its run time
+    4.166666666666667 s, np.arange's count), though its member finishes at frame 125; the next
+    play starts at 126."""
+    x = _next_starts(pld_ir, (P.Succession(TL.Wait(125 * (1 / 30))),), [125, 126, 127])
+    np.testing.assert_allclose(x[:2], 0.0, atol=1e-5)
+    assert x[2] > 1e-3
+
