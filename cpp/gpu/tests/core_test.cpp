@@ -1036,6 +1036,42 @@ TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
     EXPECT_EQ(derived.used(), 0u);
 }
 
+// Memory of no bytes is refused by name (gpu.h, Device::product, allocate): a budget charges a part 256-byte aligned,
+// which is nothing for zero bytes, while a device allocates at least 256, so a zero-byte part would hold memory no
+// budget counts. A product with such a component, a resize to zero, a zero-byte range and a texture of no texels
+// are each refused, and nothing is allocated or charged.
+TEST(Budget, MemoryOfNoBytesIsRefusedByNameAndNothingIsHeldUncharged) {
+    Fixture f;
+    Budget& derived = f.d().derivedBudget();
+    const uint64_t live0 = f.t->liveAllocations();
+    auto p = f.d().product(derived, {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 0, {}, "empty"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    EXPECT_NE(p->refusal().find("'empty'"), std::string::npos) << p->refusal();
+    EXPECT_NE(p->refusal().find("no bytes"), std::string::npos) << p->refusal();
+    TextureDesc none;
+    none.width = 0, none.height = 16;
+    auto t = f.d().product(derived, {{SlotKind::Texture, 0, none, "flat"}}, "t");
+    EXPECT_EQ(t->state(), ProductState::Refused);
+    EXPECT_NE(t->refusal().find("'flat'"), std::string::npos) << t->refusal();
+    EXPECT_EQ(derived.used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), live0);
+
+    auto q = f.d().product(derived, {{SlotKind::Bytes, 256, {}, "q"}}, "q");
+    ASSERT_EQ(q->state(), ProductState::Empty);
+    EXPECT_FALSE(q->resize(0, 0)) << "a resize to zero bytes";
+    EXPECT_EQ(q->component(0).bytes, 256u) << "a refused resize changes nothing";
+    EXPECT_EQ(derived.used(), 256u);
+
+    auto r = f.d().allocate(f.d().residentBudget(), 0, "nothing");
+    EXPECT_EQ(r->state(), RangeState::Refused);
+    EXPECT_NE(r->refusal().find("no bytes"), std::string::npos) << r->refusal();
+    auto rt = f.d().allocateTexture(f.d().residentBudget(), none, "flat texture");
+    EXPECT_EQ(rt->state(), RangeState::Refused);
+    EXPECT_NE(rt->refusal().find("no bytes"), std::string::npos) << rt->refusal();
+    EXPECT_EQ(f.d().residentBudget().used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), live0 + 1) << "q's memory alone";
+}
+
 TEST(Submit, WaitThrowsOnAFailedSubmission) {
     Fixture f;
     Builder b;

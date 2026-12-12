@@ -433,6 +433,7 @@ public:
         : dev_(d), budget_(b), comps_(std::move(c)), label_(std::move(label)) {}
     ~ProductImpl() override;
     ProductState state() const override;
+    std::string refusal() const override;
     const std::string& label() const override { return label_; }
     size_t components() const override { return comps_.size(); }
     const ComponentDesc& component(size_t i) const override { return comps_[i]; }
@@ -1494,6 +1495,11 @@ ProductState ProductImpl::state() const {
     return state_;
 }
 
+std::string ProductImpl::refusal() const {
+    DevLock l(dev_->m_);
+    return refusal_;
+}
+
 Location ProductImpl::location(size_t i) const {
     DevLock l(dev_->m_);
     return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
@@ -1503,7 +1509,7 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
     Deferred d;
     {
         DevLock l(dev_->m_);
-        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes) return false;
+        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0) return false;
         if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
         // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
         // the last recording binding it releases what it holds, which is after every list of it that may name the
@@ -3537,7 +3543,10 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     BudgetImpl* b = ours(budget);
     auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), false);
     const uint64_t size = alignUp(bytes);
-    if (!b->fits(size)) {
+    if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "range '" + r->label_ + "' has no bytes";
+    } else if (!b->fits(size)) {
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
                       std::to_string(size) + " asked)";
@@ -3558,7 +3567,10 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), true);
     r->desc_ = t;
     const uint64_t size = alignUp(bytes);
-    if (!b->fits(size)) {
+    if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "texture '" + r->label_ + "' has no bytes";
+    } else if (!b->fits(size)) {
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
                       std::to_string(size) + " asked)";
@@ -3645,6 +3657,13 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
+    // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
+    for (const ComponentDesc& c : p->comps_)
+        if ((c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture)) == 0) {
+            p->state_ = ProductState::Refused;
+            p->refusal_ = "component '" + c.label + "' has no bytes";
+            return p;
+        }
     if (!b->fits(total)) {
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by budget '" + b->name() + "'";

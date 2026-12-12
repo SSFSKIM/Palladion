@@ -294,6 +294,9 @@ class Product {
 public:
     virtual ~Product() = default;
     virtual ProductState state() const = 0;
+    // Refused: why (the budget that refused it, by name; the device; or a component of no bytes, by its label: a
+    // device allocates at least 256 bytes, which a budget charging nothing could not count).
+    virtual std::string refusal() const = 0;
     virtual const std::string& label() const = 0;
     virtual size_t components() const = 0;
     virtual const ComponentDesc& component(size_t) const = 0;
@@ -301,7 +304,8 @@ public:
     // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry). New memory at
     // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here, and
     // stays charged to the product's budget until then. So while a recording holds the old memory the new needs room
-    // of its own, else the difference; false, changing nothing, when the budget has no such room or the device refuses.
+    // of its own, else the difference; false, changing nothing, when the budget has no such room, the device refuses,
+    // or `bytes` is zero.
     virtual bool resize(size_t component, uint64_t bytes) = 0;
 };
 
@@ -862,7 +866,7 @@ public:
     virtual Serial finished() const = 0;
 
     // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
-    // the budget refused it.
+    // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
