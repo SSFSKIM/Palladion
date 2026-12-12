@@ -2,9 +2,10 @@
 // tests/staging_test.cpp): equal frames and frames of two sizes in turn hold chunks within a bound and do not churn, at
 // 1, 2 and 3 frames in flight; a slowly growing frame adds chunks in the log of its ratio; the pool gives back a
 // burst's chunks while later frames are recorded, and every frame still reads what it uploaded; and a staging
-// allocation that fails refuses that upload only, counted, with the device going on. Every assertion here holds
-// whatever the GPU's pace against the CPU's (a shared host's GPU can be faster or slower than the staging, and change
-// within a case): what depends on the pace is recorded as an observation, not asserted.
+// allocation that fails refuses that upload, counted, and fails the submission it would have ridden (refused_test.cpp:
+// which one, and that it runs nothing), with the device going on. Every assertion here holds whatever the GPU's pace
+// against the CPU's (a shared host's GPU can be faster or slower than the staging, and change within a case): what
+// depends on the pace is recorded as an observation, not asserted.
 #include "battery.h"
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/testing.h"
@@ -294,7 +295,10 @@ TEST_F(Staging, MemoryReturnsWhileLaterFramesAreInFlight) {
     EXPECT_EQ(fr.render(std::vector<uint32_t>(kIdleSubmissions + 8, 5 * 1024),
                         [&](uint32_t) {
                             const uint64_t freed = pool(d).freed;
-                            if (freed > freedDuringRender && !d.completed(d.lastSubmitted())) inFlightAtAFree = true;
+                            // Seen after frame g's submit: its staging freed the chunks, so the frame that may have
+                            // been in flight then is g - 1 (g itself was not yet submitted). Read now, a little late:
+                            // it can only say "no" where "yes" was true.
+                            if (freed > freedDuringRender && !d.completed(d.lastSubmitted() - 1)) inFlightAtAFree = true;
                             freedDuringRender = freed;  // seen after a submit, before the render drains
                         }),
               0u)
@@ -321,10 +325,11 @@ TEST_F(Staging, MemoryReturnsWhileLaterFramesAreInFlight) {
     EXPECT_EQ(d.errorCount(), 0u);
 }
 
-// A staging allocation that fails refuses that upload only: counted, the target keeps what it held, the device goes on
-// and a later upload succeeds; with idle chunks in the pool, the pool releases them and the second attempt succeeds.
-// The failure is injected (palladion/rhi/testing.h), never provoked by exhausting the host's memory.
-TEST(StagingFailure, ARefusedUploadIsCountedAndTheDeviceGoesOn) {
+// A staging allocation that fails refuses that upload: counted, and the next submission fails (rhi.h, writeBuffer), with
+// the uploads queued for it; the device goes on and a later upload succeeds; with idle chunks in the pool, the pool
+// releases them and the second attempt succeeds. The failure is injected (palladion/rhi/testing.h), never provoked by
+// exhausting the host's memory.
+TEST(StagingFailure, ARefusedUploadFailsItsSubmissionAndTheDeviceGoesOn) {
     if (!device()) GTEST_SKIP() << "no device here";
     NegativeDevice nd;
     ASSERT_TRUE(nd.create());
@@ -332,21 +337,30 @@ TEST(StagingFailure, ARefusedUploadIsCountedAndTheDeviceGoesOn) {
     constexpr uint64_t kSmall = 20 * MiB, kLarge = 41 * MiB;  // a 20 MiB chunk does not hold the large upload
     Texture* tex = d.createTexture({Format::RGBA8Unorm, kWidth, kHeight, 1, kTexCopyDst | kTexCopySrc, "refused.texture"});
     Buffer* buf = d.createBuffer({kLarge, kBufCopySrc | kBufCopyDst, "refused.buffer"});
-    Buffer* rb = d.createBuffer({uint64_t(kRowBytes) * kHeight + 256, kBufReadback | kBufCopyDst, "refused.readback"});
-    ASSERT_TRUE(tex && buf && rb);
+    ASSERT_TRUE(tex && buf);
     auto messages = [&](const char* fragment) {
         size_t k = 0;
         for (const std::string& m : nd.messages) k += m.find(fragment) != std::string::npos;
         return k;
     };
-    // The texture's first byte and the buffer's first byte, read back in one submission.
+    // The texture's first byte and the buffer's first byte, read back in one submission (into a buffer of its own: a
+    // failed submission's readback stays refused through partial rewrites). Throws SubmissionFailed when it fails.
     auto read = [&]() -> std::pair<int, int> {
+        Buffer* rb = d.createBuffer({uint64_t(kRowBytes) * kHeight + 256, kBufReadback | kBufCopyDst, "refused.readback"});
         CommandEncoder* e = d.beginCommands();
         e->copyTextureToBuffer(tex, rb, 0, kRowBytes);
         e->copyBufferToBuffer(buf, 0, rb, uint64_t(kRowBytes) * kHeight, 256);
-        d.wait(d.submit(e));
-        const auto* p = static_cast<const uint8_t*>(d.mapRead(rb));
-        return {p[0], p[uint64_t(kRowBytes) * kHeight]};
+        const SubmitSerial s = d.submit(e);
+        std::pair<int, int> out{-1, -1};
+        try {
+            d.wait(s);
+        } catch (const SubmissionFailed&) {
+            d.destroy(rb);
+            throw;
+        }
+        if (const auto* p = static_cast<const uint8_t*>(d.mapRead(rb))) out = {p[0], p[uint64_t(kRowBytes) * kHeight]};
+        d.destroy(rb);
+        return out;
     };
     std::vector<uint8_t> texels(uint64_t(kRowBytes) * kHeight), words(kLarge);
     // Uploads of value v; the texture's goes first, so the buffer's is staged on Metal too (uploads are queued).
@@ -357,25 +371,30 @@ TEST(StagingFailure, ARefusedUploadIsCountedAndTheDeviceGoesOn) {
         if (bufferBytes) d.writeBuffer(buf, 0, words.data(), bufferBytes);
     };
 
-    // A texture upload with no chunk in the pool: nothing to release, refused at once.
+    // A texture upload with no chunk in the pool: nothing to release, refused at once; the next submission fails.
     hook::failStagingAllocations(d, 1);
     d.writeTexture(tex, texels.data(), kRowBytes);
     EXPECT_EQ(d.errorCount(), 1u);
     EXPECT_EQ(messages("writeTexture: texture 'refused.texture'"), 1u);
     EXPECT_EQ(pool(d).allocated, 0u);
+    EXPECT_THROW(d.wait(d.submit(d.beginCommands())), SubmissionFailed);
+    EXPECT_EQ(d.errorCount(), 2u) << "the refusal and the failed submission";
     // The device goes on: uploads that can be staged succeed and land (a 4 MiB chunk and a 20 MiB one).
     upload(1, kSmall);
     EXPECT_EQ(read(), std::make_pair(1, 1));
     EXPECT_EQ(pool(d).allocated, 2u);
 
     // A large buffer upload that no chunk holds: the pool releases its idle 20 MiB chunk, the second attempt fails as
-    // well, and the upload is refused; the buffer keeps its earlier contents and the queued texture upload lands.
+    // well, and the upload is refused. The submission the uploads would have ridden fails, and neither lands: the
+    // texture's, staged, was dropped with it.
     hook::failStagingAllocations(d, 2);
     upload(2, kLarge);
-    EXPECT_EQ(d.errorCount(), 2u);
+    EXPECT_EQ(d.errorCount(), 3u);
     EXPECT_EQ(messages("writeBuffer: buffer 'refused.buffer'"), 1u);
     EXPECT_EQ(pool(d).freed, 1u) << "the idle chunk was released for the second attempt";
-    EXPECT_EQ(read(), std::make_pair(2, 1)) << "the texture's upload landed; the refused one left the buffer as it was";
+    EXPECT_THROW(read(), SubmissionFailed);
+    EXPECT_EQ(d.errorCount(), 4u);
+    EXPECT_EQ(read(), std::make_pair(1, 1)) << "an upload queued for the failed submission landed";
 
     // With an idle chunk in the pool, one failure is absorbed: released, and the second attempt succeeds.
     upload(9, kSmall);  // a new 20 MiB chunk, idle once read
@@ -383,13 +402,12 @@ TEST(StagingFailure, ARefusedUploadIsCountedAndTheDeviceGoesOn) {
     const Pool before = pool(d);
     hook::failStagingAllocations(d, 1);
     upload(3, kLarge);
-    EXPECT_EQ(d.errorCount(), 2u) << "no new error";
+    EXPECT_EQ(d.errorCount(), 4u) << "no new error";
     EXPECT_EQ(read(), std::make_pair(3, 3));
     EXPECT_EQ(pool(d).freed, before.freed + 1);
     EXPECT_EQ(pool(d).allocated, before.allocated + 1);
     recordObservation("staging.refused.messages", std::to_string(nd.messages.size()));
 
-    d.destroy(rb);
     d.destroy(buf);
     d.destroy(tex);
 }

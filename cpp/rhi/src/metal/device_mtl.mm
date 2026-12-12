@@ -73,6 +73,7 @@
 #include <chrono>
 #include <thread>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +83,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -567,6 +569,7 @@ public:
         SubmitSerial serial;
         id<MTL4CommandAllocator> allocator, uploadAllocator;
         std::vector<uint32_t> timestamps;  // MtlEnc::timestamps
+        bool ranNothing = false;           // a submission that runs nothing (refusedUpload): its timestamps unwritten
     };
     std::deque<Pending> pending;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
@@ -866,6 +869,33 @@ public:
         feedback->cv.notify_all();
     }
     Errors& errorSink() override { return errors; }
+    // A refused upload (C1 K2.i; rhi.h, writeBuffer): the next submit commits nothing and its submission fails. Its
+    // message.
+    std::optional<std::string> refusedUpload;
+    void refuseUpload(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        char text[512];
+        va_list ap;
+        va_start(ap, fmt);
+        std::vsnprintf(text, sizeof text, fmt, ap);
+        va_end(ap);
+        errors.report("%s", text);
+        if (!refusedUpload) refusedUpload = text;
+    }
+    // A submission that runs nothing: failed, its outcome known at once (no commit, so no feedback to wait for).
+    void failNothingRun(SubmitSerial s) {
+        const std::string message = "submission " + std::to_string(s) + ": runs nothing: an upload it would have " +
+                                    "carried was refused (" + *refusedUpload + ")";
+        errors.report("metal: %s", message.c_str());
+        SubmitSerial through;
+        {
+            std::lock_guard lock(feedback->mutex);
+            feedback->failed.emplace(s, message);
+            feedback->report(s);
+            through = feedback->through;
+        }
+        if (through) feedback->raise(through);
+        feedback->cv.notify_all();
+    }
     std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
     std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
     std::set<SubmitSerial> lostSignals;  // testing::loseCompletionSignal: submit signals no event for these
@@ -1776,8 +1806,8 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
     }
     auto [chunk, chunkOffset] = stage(data, size);
     if (!chunk) {
-        errors.report("writeBuffer: buffer '%s': the upload of %llu bytes is refused, its staging memory not allocated",
-                      b->desc.label, (unsigned long long)size);
+        refuseUpload("writeBuffer: buffer '%s': the upload of %llu bytes is refused, its staging memory not allocated",
+                     b->desc.label, (unsigned long long)size);
         return;
     }
     addUpload({chunk, chunkOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
@@ -1799,8 +1829,8 @@ void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
     auto [chunk, chunkOffset] = stage(data, size);
     if (!chunk) {
-        errors.report("writeTexture: texture '%s': the upload of %llu bytes is refused, its staging memory not "
-                      "allocated", t->desc.label, (unsigned long long)size);
+        refuseUpload("writeTexture: texture '%s': the upload of %llu bytes is refused, its staging memory not "
+                     "allocated", t->desc.label, (unsigned long long)size);
         return;
     }
     addUpload({chunk, chunkOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
@@ -1849,7 +1879,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     // Tracked for the bracket check (settleBrackets): a submission with timestamps, and any other while one with
     // timestamps is not settled. Its last command buffer gets GPU work of its own, so every commit's feedback carries
     // GPU times.
-    const bool track = !e->ended.empty() || unsettled > 0;
+    // An upload refused since the last submit (C1 K2.i): this submission commits nothing (neither the uploads nor the
+    // encoder's command buffers) and fails; the queue still signals its serial after the work before it.
+    const bool nothingRun = refusedUpload.has_value();
+    const bool track = !nothingRun && (!e->ended.empty() || unsettled > 0);
     if (track) {
         id<MTL4ComputeCommandEncoder> ce = [e->cmd computeCommandEncoder];
         ce.label = @"rhi timestamp tail";
@@ -1862,7 +1895,18 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     id<MTL4CommandBuffer> cmds[2];  // the next commit's: the uploads' and one of the encoder's
     NSUInteger count = 0;
     id<MTL4CommandAllocator> uploadAllocator = nil;
-    if (!uploads.empty()) {
+    if (!uploads.empty() && nothingRun) {
+        uploads.clear();
+        for (Buffer* b : uploadReadbacks) {  // they would have ridden this one
+            static_cast<MtlBuf*>(b)->sync.uploadedBy = serial;
+            noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
+        uploadReadbacks.clear();
+        uploadWholes.clear();
+        uploadBatch = 0;
+        uploadSync = {};
+        staging.submitted(serial);
+    } else if (!uploads.empty()) {
         if (!freeAllocators.empty()) {
             uploadAllocator = freeAllocators.back();
             freeAllocators.pop_back();
@@ -2025,26 +2069,31 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     };
     // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment;
     // writeTimestamp made the event).
-    for (id<MTL4CommandBuffer> c : e->ended) {
-        cmds[count++] = c;
+    if (nothingRun) {
+        failNothingRun(serial);  // its command buffers are let go uncommitted
+    } else {
+        for (id<MTL4CommandBuffer> c : e->ended) {
+            cmds[count++] = c;
+            commit();
+            [queue signalEvent:tsEvent value:++tsEventValue];
+            [queue waitForEvent:tsEvent value:tsEventValue];
+            freeCommandBuffers.push_back(c);
+        }
+        cmds[count++] = e->cmd;
         commit();
-        [queue signalEvent:tsEvent value:++tsEventValue];
-        [queue waitForEvent:tsEvent value:tsEventValue];
-        freeCommandBuffers.push_back(c);
     }
-    cmds[count++] = e->cmd;
-    commit();
     for (Buffer* b : e->readbackWrites) {
         static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
         noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
     }
     if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
     committed.store(serial);
-    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
+    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps), nothingRun});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     if (e->tableSettle) e->tableSettle->serial = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;
-    freeCommandBuffers.push_back(e->cmd);  // reusable once committed
+    if (!nothingRun) freeCommandBuffers.push_back(e->cmd);  // reusable once committed
+    refusedUpload.reset();
     open = nullptr;
     delete e;
     if (oracle()) settle(serial);  // one frame in flight
@@ -2090,7 +2139,9 @@ void MtlDev::collect() {
     const SubmitSerial done = event.signaledValue;
     while (!pending.empty() && pending.front().serial <= done) {
         Pending& p = pending.front();
-        if (!p.timestamps.empty()) {
+        if (p.ranNothing) {
+            for (uint32_t t : p.timestamps) --tsHeaps[t / kHeapEntries].live;  // never written, never read
+        } else if (!p.timestamps.empty()) {
             std::vector<uint64_t> ns(p.timestamps.size());
             const NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
             size_t missing = 0;
