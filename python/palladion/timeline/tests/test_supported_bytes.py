@@ -4,8 +4,8 @@ in every compile and changes no package byte on the default path.
 Each scene of examples/SUPPORTED is compiled as the examples job builds it (from the
 repository's root: a wire's sites name files from the working directory) and its wire is
 compared with the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
-same five), by digest (a package is `pld-ir build` of the wire and the blobs it names, so
-equal wires are equal packages), and with its own wire with
+same five but foundation_seams, retaken after the tick head, as its digest's comment says), by digest (a package
+is `pld-ir build` of the wire and the blobs it names, so equal wires are equal packages), and with its own wire with
 the model never run (`listpresence.TREE_ONLY`). The digests were taken on linux; a platform
 without its own is compared with the tree-only wire alone. Measuring needs `pld-measure`
 (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local blob store
@@ -46,7 +46,12 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # (OPENBLAS_CORETYPE), and the other four examples' wires do not move.
 TRUNK = {
     "linux": {
-        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
+        # foundation_seams' was retaken for the tick placement head (C3 V7), whose last code change is
+        # fbf82fefc; this digest is in the commit after it. On main's word that head moves float bytes
+        # of the scene's axes and nothing else. The evidence: the wire is 31296 bytes, as trunk's
+        # (b0a4784a…1b) was, and differs from it in 17 bytes, each inside a float; and its frames
+        # 0 to 1200, every 50th (the 2D ones), drawn by Tier 0's CPU path, are identical.
+        "foundation_seams": "a74cda68e475b4355debd7c96dc8cd390190aea0535c3771d66c3997841c32c7",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
         "vertex_form": "79286ebe3bf819973c54d9c741fde84a927687661cd528813858c215cab07144",
         "circle_area": "f82fcaa82b602ea68a6c02a5e69d3ce990e77d5a87f86f701706413aa80a93f0",
