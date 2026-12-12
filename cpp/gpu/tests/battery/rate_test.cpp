@@ -1,0 +1,131 @@
+// The pipelined-rate row's harness (the plan's M3; P3): at each frames-in-flight point, after a burst and the warm-up
+// its shape needs, a timed loop of steady frames; the row prints the fps beside what explains it: the CPU time inside
+// submit, the recording threads' waits for a device lock, the delivering thread's delay from a submission's end to its
+// delivery (and how often an earlier one's delivery held it), the hooks' time, admissions that waited, Metal's
+// feedback hold after the shared event, and the driver calls on a frame's path (made, released) with the frees made
+// to relieve pressure, which read zero. The row itself is a timed run on a GPU (PALLADION_GPU_RATE_FRAMES frames a
+// point, 64 by default); on a trace device it shows the harness and the zeros, and its fps means nothing.
+#include "steady.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <string>
+#include <thread>
+
+namespace palladion::gpu::battery {
+namespace {
+
+namespace shaders = palladion::gpu::battery;
+
+uint32_t framesPerPoint() {
+    const char* e = std::getenv("PALLADION_GPU_RATE_FRAMES");
+    const long n = e ? std::strtol(e, nullptr, 10) : 0;
+    return n > 0 ? uint32_t(n) : 64;
+}
+
+TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath) {
+    DeviceOptions o = testkit::options();
+    o.reclaimIdleMs = 2000;  // no idle point between the points of the row
+    PLD_GPU_OPEN(d, o);
+    Kernels k(*d);
+    auto mix = k.compute(shaders::differential(), "csMix");
+    ASSERT_TRUE(mix);
+    Loop L(*d, *mix);
+    const Shape A;
+    const uint32_t frames = framesPerPoint();
+    L.burst(A, 8);
+    std::printf("[gpu-battery] %s: pipelined rate, %u frames a point (fps; submit us/frame cpu, of it the queue "
+                "submission; lock waits on recording threads, us/frame; end-to-delivery us mean/max, held behind an "
+                "earlier; hook us mean/max; admissions waited; on a frame's path made/released, pressure frees; Metal "
+                "feedback hold us mean/max)\n",
+                testkit::executor().c_str(), frames);
+    for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
+        L.run({A}, 2 * depth + 4, depth);  // the warm-up this depth needs
+        ASSERT_FALSE(L.failed) << L.why;
+        testkit::resetDriverCounts();
+        testkit::resetInstruments();
+        const testkit::Reclaim r0 = testkit::reclaim(*d);
+        const testkit::FeedbackHold h0 = testkit::feedbackHold(*d);
+        const auto t0 = std::chrono::steady_clock::now();
+        L.run({A}, frames, depth);
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        ASSERT_FALSE(L.failed) << L.why;
+        const testkit::DriverCounts c = testkit::driverCounts();
+        const testkit::Instruments in = testkit::instruments();
+        const testkit::Reclaim r1 = testkit::reclaim(*d);
+        const testkit::FeedbackHold h1 = testkit::feedbackHold(*d);
+        uint64_t made = 0, released = 0;
+        for (auto role : {testkit::Role::Admitting, testkit::Role::Recording, testkit::Role::Committing,
+                          testkit::Role::Submitting, testkit::Role::Delivering})
+            made += c.made[size_t(role)], released += c.released[size_t(role)] + c.residency[size_t(role)];
+        const size_t rec = size_t(testkit::Role::Recording);
+        const double per = 1e-3 / frames;  // ns totals to us per frame
+        const uint64_t holds = h1.count - h0.count;
+        std::printf("[gpu-battery] %s: depth %u: %.0f fps; submit %.1f us (queue %.1f); lock waits %llu, %.2f us; "
+                    "end-to-delivery %.1f/%.1f us, %llu held %.1f us at most; hooks %.1f/%.1f us; admissions waited %llu; made %llu, "
+                    "released %llu, pressure %llu; feedback hold %.1f/%.1f us\n",
+                    testkit::executor().c_str(), depth, frames / s, double(in.submitNs) * per,
+                    double(in.backendSubmitNs) * per, (unsigned long long)in.lockWaits[rec],
+                    double(in.lockWaitNs[rec]) * per,
+                    in.delivered ? double(in.finishToDeliveryNs) / 1e3 / double(in.delivered) : 0.0,
+                    double(in.finishToDeliveryMaxNs) / 1e3, (unsigned long long)in.delayedBehindEarlier,
+                    double(in.heldBehindEarlierMaxNs) / 1e3,
+                    in.hooks ? double(in.hookNs) / 1e3 / double(in.hooks) : 0.0, double(in.hookMaxNs) / 1e3,
+                    (unsigned long long)in.admissionsWaited, (unsigned long long)made, (unsigned long long)released,
+                    (unsigned long long)(r1.pressureFrees - r0.pressureFrees),
+                    holds ? double(h1.ns - h0.ns) / 1e3 / double(holds) : 0.0, double(h1.maxNs) / 1e3);
+        EXPECT_EQ(c.onFramePath(), 0u) << "depth " << depth << ": " << c.describe();
+        EXPECT_EQ(r1.pressureFrees, r0.pressureFrees) << "depth " << depth;
+        EXPECT_EQ(in.submits, frames) << "depth " << depth;
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Delivery is in serial order (unchanged; P3 measures it): a slow hook on an earlier submission holds the delivery of
+// the later ones that have already ended, and the instruments show it (their delay, and the count held behind an
+// earlier one).
+TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasured) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    Builder b;
+    b.compute({{b.scratch(4096), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto one = [&](uint32_t holdMs) {
+        auto f = testkit::admit(*d, g);
+        auto r = d->record(f, g);
+        if (holdMs) r->onSegment([holdMs](SegmentEvent&) { std::this_thread::sleep_for(std::chrono::milliseconds(holdMs)); });
+        const Serial s = recordAndSubmit(*d, r, g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.dst = e->address(0), w.n = 1024;
+            e->dispatch(write.get(), &w, sizeof w, 16);
+            e->end();
+            return true;
+        });
+        f->release();
+        return s;
+    };
+    testkit::resetInstruments();
+    constexpr uint32_t kHoldMs = 50;
+    one(kHoldMs);
+    Serial last = 0;
+    for (int i = 0; i < 4; ++i) last = one(0);
+    EXPECT_EQ(outcomeOf(*d, last), Outcome::Completed);
+    const testkit::Instruments in = testkit::instruments();
+    std::printf("[gpu-battery] %s: behind a %u ms hook: %llu of %llu deliveries held, %.1f ms at most; end-to-delivery "
+                "max %.1f ms\n",
+                testkit::executor().c_str(), kHoldMs, (unsigned long long)in.delayedBehindEarlier,
+                (unsigned long long)in.delivered, double(in.heldBehindEarlierMaxNs) / 1e6,
+                double(in.finishToDeliveryMaxNs) / 1e6);
+    EXPECT_GE(in.hookMaxNs, uint64_t(kHoldMs) * 1000000);
+    EXPECT_GE(in.delayedBehindEarlier, 1u) << "the later submissions ended during the hook";
+    EXPECT_GE(in.heldBehindEarlierMaxNs, uint64_t(kHoldMs / 2) * 1000000);
+    EXPECT_GE(in.finishToDeliveryMaxNs, in.heldBehindEarlierMaxNs);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

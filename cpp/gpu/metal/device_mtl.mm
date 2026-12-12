@@ -256,6 +256,10 @@ public:
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
     void reclaim() override;
+    FeedbackHold feedbackHold() const override {
+        std::lock_guard<std::mutex> hl(holdM);
+        return hold;
+    }
     ResidencyStats residencyStats() const override {
         std::lock_guard<std::mutex> rl(resM);
         return resStats;
@@ -337,7 +341,8 @@ private:
     // `m` guards the maps, pools and flights, and is held only for their own operations: never across a call that makes
     // or releases memory, a commit or a call into the core. resM guards the residency set, whose commit can take a
     // while; no list takes it.
-    mutable std::mutex m, resM;
+    mutable std::mutex m, resM, holdM;
+    FeedbackHold hold;  // under holdM
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
@@ -1425,6 +1430,8 @@ void MtlBackend::complete() {
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
         }
         // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
+        // How long this wait holds the submission (and its frame's memory) after the event signalled: FeedbackHold.
+        const auto signalled = std::chrono::steady_clock::now();
         Feedback::Commits c;
         bool late = false;
         {
@@ -1433,6 +1440,11 @@ void MtlBackend::complete() {
             late = !feedback->cv.wait_for(l, kFeedbackBound, [&] { return p.left == 0 && !p.dropped; });
             c = p;
             feedback->pending.erase(serial);
+        }
+        {
+            const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - signalled).count());
+            std::lock_guard<std::mutex> hl(holdM);
+            ++hold.count, hold.ns += ns, hold.maxNs = std::max(hold.maxNs, ns);
         }
         std::string what;
         bool failed = f->fail;
@@ -1461,6 +1473,8 @@ void MtlBackend::complete() {
             }
             while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
         }
+        // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).
+        if (c.end > 0) core->noteEnded(serial, uint64_t(c.end * 1e9));
         core->backendFinished(serial, failed, what, uint64_t(c.start * 1e9), uint64_t(c.end * 1e9));
         Flight done;
         {

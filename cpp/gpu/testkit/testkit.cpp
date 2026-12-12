@@ -223,6 +223,26 @@ Reclaim reclaim(Device& d) {
     return r;
 }
 
+Instruments instruments() {
+    const detail::Instruments s = detail::instruments();
+    Instruments o;
+    o.submits = s.submits, o.submitNs = s.submitNs, o.submitMaxNs = s.submitMaxNs, o.backendSubmitNs = s.backendSubmitNs;
+    for (size_t r = 0; r < kRoles; ++r) o.lockWaits[r] = s.lockWaits[r], o.lockWaitNs[r] = s.lockWaitNs[r];
+    o.delivered = s.delivered, o.finishToDeliveryNs = s.finishToDeliveryNs;
+    o.finishToDeliveryMaxNs = s.finishToDeliveryMaxNs, o.delayedBehindEarlier = s.delayedBehindEarlier;
+    o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
+    o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
+    o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited;
+    return o;
+}
+
+void resetInstruments() { detail::resetInstruments(); }
+
+FeedbackHold feedbackHold(Device& d) {
+    const detail::FeedbackHold h = detail::backendOf(d).feedbackHold();
+    return {h.count, h.ns, h.maxNs};
+}
+
 Residency residency(Device& d) {
     const detail::ResidencyStats s = detail::backendOf(d).residencyStats();
     return {s.commits, s.ns, s.maxNs, s.added, s.removed};

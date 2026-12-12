@@ -120,6 +120,26 @@ struct Reclaim {
     uint32_t framesInFlight = 0;
 };
 Reclaim reclaim(Device&);
+// What the pipelined-rate row prints beside the fps, process-wide since the last reset: CPU time inside submit (and
+// the backend's queue submission alone), waits for a device lock by role, the delivering thread's delay from a
+// submission's end reaching the layer to its delivery (and how often an earlier one's delivery held it), the hooks'
+// time, and admissions that said "wait".
+struct Instruments {
+    uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
+    uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0, delayedBehindEarlier = 0;
+    uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
+    uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
+    uint64_t admissions = 0, admissionsWaited = 0;
+};
+Instruments instruments();
+void resetInstruments();
+// Metal: how long the completion thread's wait for a commit's feedback held a submission after its shared event had
+// signalled (zero elsewhere).
+struct FeedbackHold {
+    uint64_t count = 0, ns = 0, maxNs = 0;
+};
+FeedbackHold feedbackHold(Device&);
 // Metal's residency set: its commits, timed (wall clock), and the allocations they added and removed. Zero elsewhere.
 struct Residency {
     uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;

@@ -100,6 +100,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::condition_variable runCv;
     bool stopping = false;
     uint32_t latencyUs = 0;
+    std::map<Serial, uint64_t> madeAt;  // a running device's submissions: when made (steady clock, ns)
 
     DeviceFacts facts() const override { return facts_; }
 
@@ -129,7 +130,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             const Serial next = pending.front()->serial;
             pending.pop_front();
             const bool failed = takeFailure(next);
+            // When this device ended it: `latencyUs` after it was made (the runner may be late, inside a hook).
+            uint64_t ended = 0;
+            if (auto it = madeAt.find(next); it != madeAt.end()) ended = it->second + uint64_t(latencyUs) * 1000, madeAt.erase(it);
             l.unlock();
+            if (ended) core->noteEnded(next, ended);
             finish(next, failed, {});
             l.lock();
         }
@@ -191,6 +196,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             std::lock_guard<std::mutex> l(m);
             pending.push_back(rec);
             recs[rec->serial] = rec;
+            if (runner.joinable())
+                madeAt[rec->serial] = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                   std::chrono::steady_clock::now().time_since_epoch())
+                                                   .count());
             if (failNext) failSerials.insert(rec->serial), failNext = false;
         }
         runCv.notify_all();

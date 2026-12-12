@@ -118,6 +118,29 @@ struct ReclaimStats {
     uint32_t framesInFlight = 0;
 };
 
+// What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
+//  - the CPU time inside Device::submit, and inside the backend's queue submission alone;
+//  - waits for a device lock (the device's, a recording's pins) by the waiting thread's role, and their time;
+//  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
+//    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
+//  - admissions, and those that said "wait".
+struct Instruments {
+    uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
+    uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0;
+    uint64_t delayedBehindEarlier = 0;  // delivered later than its end because an earlier one was still delivering
+    uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
+    uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
+    uint64_t admissions = 0, admissionsWaited = 0;
+};
+Instruments instruments();
+void resetInstruments();
+// Metal: how long the completion thread's wait for a submission's commit feedback held it (and so the frame's memory)
+// after its shared event had signalled. Zero elsewhere.
+struct FeedbackHold {
+    uint64_t count = 0, ns = 0, maxNs = 0;
+};
+
 // Metal's residency set, for M3's first mini run: each commit timed (wall clock), with the allocations it added and
 // removed. Zero elsewhere.
 struct ResidencyStats {
@@ -280,6 +303,7 @@ public:
     // freed buffer leaves only then). Only the reclaim step calls it.
     virtual void reclaim() {}
     virtual ResidencyStats residencyStats() const { return {}; }
+    virtual FeedbackHold feedbackHold() const { return {}; }
     // A texture placed in an arena of MemKind::Textures: its size and alignment there.
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
@@ -361,6 +385,10 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
+    // When the device ended a submission, on the steady clock (ns), where the backend knows it (Metal's commit
+    // feedback; a running trace device): called before backendFinished, so that the delivering thread's account
+    // (Instruments) counts from the end, not from when the completion thread got to it.
+    virtual void noteEnded(Serial, uint64_t hostEndNs) = 0;
     // A submission ended on the GPU: cleanly, or failed with the device's verdict (`what`, counted as one error). Its
     // GPU start and end in nanoseconds where the device timed it (0: unknown).
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
