@@ -374,6 +374,30 @@ remove_apple_folder() {
   ( cd -P -- "$apple_cache" && [ "$(pwd -P)" = "$apple_cache" ] && rmdir -- "$apple_id" ) ||
     { echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2; return 1; }
 }
+# The shared com.apple.metal folder at the top of the user's cache directory, listed for metadata only (each file's
+# relative name, size and modification time; nothing read, written or removed) into the run's private directory, never
+# printed or kept (it names other programs' cache files); the line gives only its count. Absent counts as an empty
+# listing; a listing that fails is "unreadable". Sets shared_<when> to the count or "unreadable".
+shared_listing() {
+  local f="$apple_cache/com.apple.metal" n
+  : > "$private/shared-$1"
+  if [ -n "$apple_refused" ]; then
+    printf -v "shared_$1" unreadable
+  elif [ -e "$f" ] && ! { [ -d "$f" ] && [ ! -L "$f" ] &&
+         ( cd -P -- "$f" && find . -type f -exec stat -f '%N %z %m' {} + ) > "$private/shared-$1.raw" 2>/dev/null &&
+         sort "$private/shared-$1.raw" > "$private/shared-$1"; }; then
+    printf -v "shared_$1" unreadable
+  else
+    n="$(grep -c . "$private/shared-$1" || true)"
+    printf -v "shared_$1" '%s' "$n"
+  fi
+  rm -f "$private/shared-$1.raw"
+  echo "graph-cost $executor: the shared com.apple.metal folder $1 the archive arm: $(
+    v="shared_$1"; [ "${!v}" = unreadable ] && echo "its listing could not be read" || echo "${!v} entries")$(
+    [ "$1" = after ] && [ "$shared_before" != unreadable ] && [ "$shared_after" != unreadable ] &&
+      { cmp -s "$private/shared-before" "$private/shared-after" && echo ", unchanged" || echo ", CHANGED"; })" |
+    tee -a "$out/graph-cost.log"
+}
 # What Apple's cache left in the arm's folder after a process, read back from the disk.
 # Sets apple_kb; fails unless the folder exists and holds at least one file of some size.
 apple_folder_line() {
@@ -438,6 +462,7 @@ if [ "$executor" = metal ]; then
   rm -rf "$archive_layer"; mkdir -p "$archive_layer"
   echo "graph-cost $executor archive arm: Apple's cache folder <cache dir>/$apple_id (removed before each of its" \
        "processes and after the arm, each removal checked)" | tee -a "$out/graph-cost.log"
+  shared_listing before
   apple_active=1  # the EXIT trap removes the folder, checked, if the run ends inside the arm
   for half in first second; do
     if ! remove_apple_folder; then rc=1; break; fi
@@ -452,11 +477,27 @@ if [ "$executor" = metal ]; then
   done
   remove_apple_folder || rc=1
   apple_active=""
+  shared_listing after
 fi
-if [ "$executor" = metal ] && [ "$rc" = 0 ] && [ "${archive_bytes:-0}" -le 0 ]; then
-  echo "run_graph_check.sh: the archive arm left no size for the eviction probe" >&2; rc=1
+# The probe's small cache size is applied only behind both signals that Apple's cache was the arm's alone: every
+# process of the arm held its cache files open in the arm's folder only (the binary's assertion; a failure of the arm),
+# and the shared folder's listing did not change across the arm (a change is inconclusive, not a failure: another
+# session's unbundled program may have written there).
+probe_stop=""
+if [ "$executor" = metal ]; then
+  if [ "$rc" != 0 ]; then
+    probe_stop="the archive arm failed (its open-file assertion that Apple's cache was the arm's alone, or another check)"
+  elif [ "${archive_bytes:-0}" -le 0 ]; then
+    echo "run_graph_check.sh: the archive arm left no size for the eviction probe" >&2; rc=1
+    probe_stop="the archive arm left no size"
+  elif [ "$shared_before" = unreadable ] || [ "$shared_after" = unreadable ]; then
+    probe_stop="inconclusive: the shared com.apple.metal folder's listing could not be read"
+  elif ! cmp -s "$private/shared-before" "$private/shared-after"; then
+    probe_stop="inconclusive: the shared folder changed during the arm"
+  fi
+  [ -z "$probe_stop" ] || echo "graph-cost $executor eviction probe not run: $probe_stop" | tee -a "$out/graph-cost.log"
 fi
-if [ "$executor" = metal ] && [ "${archive_bytes:-0}" -gt 0 ] && [ "$rc" = 0 ]; then
+if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
   # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
   # checked delete), with MTL_SHADER_CACHE_SIZE, an undocumented variable known from strings in the system's binaries
   # and one third-party report, set for these three processes alone to what one salt's set left in the folder: salt A,

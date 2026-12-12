@@ -62,6 +62,7 @@ case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; e
 aid="${PALLADION_GRAPH_COST_APPLE_IDENTIFIER-}"
 if [ -n "$aid" ]; then
   echo "apple $aid held=$(find "$STUB_CACHE/$aid" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  [ "${STUB_TOUCH_SHARED-}" = 1 ] && [ "${PALLADION_GRAPH_COST_LAUNCH-}" = second ] && : > "$STUB_CACHE/com.apple.metal/another-program"
   case "${STUB_APPLE-}" in
     none) ;;
     empty) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" ;;
@@ -84,6 +85,7 @@ while read -r t; do
   r="       OK "
   case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = Sizes/GraphCost.C/1 ] && r=" SKIPPED " ;; esac
   [ "$filt" = "${STUB_SKIP_FILTER-}" ] && r=" SKIPPED "
+  [ "$t" = GraphCostColdCache.A ] && [ "${STUB_APPLE_SHARED-}" = 1 ] && r="  FAILED  "
   case "$t" in
     Sizes/*) ;;
     *) d=0123456789abcdef
@@ -457,14 +459,14 @@ pass
 #     cache did not use, refuses by name and deletes nothing; the shared com.apple.metal at the top is never touched.
 if [ "$gpu" = metal ]; then
   af="$tmp/cache/org.palladion.graph-cost-cold"
-  mkdir -p "$tmp/cache/com.apple.metal" "$af/com.apple.metal"; : > "$tmp/cache/com.apple.metal/shared"
+  mkdir -p "$tmp/cache/com.apple.metal" "$af/com.apple.metal"; : > "$tmp/cache/com.apple.metal/othersprogram.data"
   : > "$af/com.apple.metal/stale"
   o="$(cost)" || fail "the archive arm: $o"
   [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "the arm's folder not emptied first: $o"
   [[ "$o" == *"after the archive arm's first process: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal holds 1 files"* ]] \
     || fail "the arm's folder line: $o"
   [ ! -e "$af" ] || fail "the arm's folder was left"
-  [ -e "$tmp/cache/com.apple.metal/shared" ] || fail "the shared com.apple.metal was touched"
+  [ -e "$tmp/cache/com.apple.metal/othersprogram.data" ] || fail "the shared com.apple.metal was touched"
   mkdir -p "$af"; : > "$af/mine"
   if o="$(cost)"; then fail "a folder holding something else was removed: $o"; fi
   [[ "$o" == *"holds something other than Apple's com.apple.metal folder; nothing removed"* && -e "$af/mine" ]] \
@@ -500,6 +502,7 @@ if [ "$gpu" = metal ]; then
 #     archive arm's first process left), salts A, B, A again; A warm again reads as uninformative, A cold again as
 #     eviction shown.
   o="$(cost)" || fail "the eviction probe: $o"
+  o_probe="$o"
   [ "$(grep -c 'mtlsize=8192$' <<<"$o")" = 3 ] || fail "the probe's size reached other launches, or not its own: $o"
   [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 3))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
   p="$(awk '/^cost executor=/ && /mtlsize=8192$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
@@ -510,6 +513,29 @@ if [ "$gpu" = metal ]; then
   [ ! -e "$af" ] || fail "the probe left the arm's folder"
   o="$(STUB_EVICT=1 cost)" || fail "the eviction probe, evicting: $o"
   [[ "$o" == *"salt A again 100 ms: A cold again: eviction exists and the variable is honoured"* ]] || fail "an eviction: $o"
+  pass
+#     The probe runs only behind the archive arm's isolation: a process of the arm holding an Apple cache file outside
+#     its folder fails the arm, and no process is then given the small cache size.
+  if o="$(STUB_APPLE_SHARED=1 cost)"; then fail "an arm whose cache was not its own passed: $o"; fi
+  [[ "$o" != *"launch: eviction probe"* && "$o" != *mtlsize=[0-9]* && ! -e "$af" ]] || fail "the probe ran behind a failed arm: $o"
+  [[ "$o" == *"eviction probe not run: the archive arm failed (its open-file assertion"* ]] || fail "the failed arm's stop line: $o"
+  pass
+#     The shared folder is listed (metadata only) before and after the arm: unchanged, the probe runs; changed or
+#     unreadable, the probe is skipped as inconclusive and the run still passes; the listing's names are never printed.
+  [[ "$o_probe" == *"the shared com.apple.metal folder before the archive arm: 1 entries"* &&
+     "$o_probe" == *"the shared com.apple.metal folder after the archive arm: 1 entries, unchanged"* &&
+     "$o_probe" == *"launch: eviction probe, salt A"* ]] || fail "an unchanged shared folder: $o_probe"
+  o="$(STUB_TOUCH_SHARED=1 cost)" || fail "a shared folder another program wrote failed the run: $o"
+  [[ "$o" == *"after the archive arm: 2 entries, CHANGED"* && "$o" == *"eviction probe not run: inconclusive: the shared folder changed during the arm"* &&
+     "$o" != *"launch: eviction probe"* ]] || fail "a changed shared folder: $o"
+  [[ "$o$(cat "$tmp/out/graph-cost.log")" != *another-program* && "$o" != *othersprogram* ]] || fail "the listing's names were printed: $o"
+  rm -f "$tmp/cache/com.apple.metal/another-program"
+  chmod 000 "$tmp/cache/com.apple.metal"
+  o="$(cost)" || { chmod 755 "$tmp/cache/com.apple.metal"; fail "an unreadable shared folder failed the run: $o"; }
+  chmod 755 "$tmp/cache/com.apple.metal"
+  [[ "$o" == *"eviction probe not run: inconclusive: the shared com.apple.metal folder's listing could not be read"* ]] \
+    || fail "an unreadable shared folder: $o"
+  [ -e "$tmp/cache/com.apple.metal/othersprogram.data" ] || fail "the shared folder was touched"
   pass
 fi
 

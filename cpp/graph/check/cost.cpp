@@ -488,6 +488,42 @@ std::string apple_cache_open() {
   for (const std::string& f : seen) out += (out.empty() ? "" : ", ") + f;
   return out.empty() ? "no file under a com.apple.metal directory open in this process" : "open: " + out;
 }
+/// Whether Apple's cache is this binary's alone: at least one file open under a com.apple.metal directory, and every
+/// such file, resolved physically, under <cache dir>/<this process's identifier>/com.apple.metal/. A file under the
+/// shared com.apple.metal at the top of the cache directory, or under any other identifier, fails. `what` says which.
+bool apple_cache_isolated(std::string& what) {
+  char resolved[PATH_MAX];
+  const std::string dir = cache_dir(), id = bundle_identifier();
+  if (dir.empty() || id.empty() || !realpath((dir + "/" + id).c_str(), resolved)) {
+    what = "the arm's folder could not be resolved";
+    return false;
+  }
+  const std::string mine = std::string(resolved) + "/com.apple.metal/";
+  std::size_t inside = 0, outside = 0;
+  std::string first_outside;
+  for (int fd = 0; fd < getdtablesize(); ++fd) {
+    char p[MAXPATHLEN];
+    if (fcntl(fd, F_GETPATH, p) == -1) continue;
+    const std::string path = p;
+    if (path.find("/com.apple.metal/") == std::string::npos) continue;
+    const std::string real = realpath(p, resolved) ? std::string(resolved) : path;
+    if (real.compare(0, mine.size(), mine) == 0) {
+      ++inside;
+    } else {
+      ++outside;
+      if (first_outside.empty())
+        first_outside = real.compare(0, dir.size() + 1, dir + "/") == 0 ? "<cache dir>/" + real.substr(dir.size() + 1)
+                                                                         : "a file outside the cache directory";
+    }
+  }
+  if (!inside && !outside) {
+    what = "no Apple cache file open in this process";
+    return false;
+  }
+  what = std::to_string(inside) + " Apple cache files open under <cache dir>/" + id + "/com.apple.metal/, " +
+         std::to_string(outside) + " elsewhere" + (outside ? " (the first: " + first_outside + ")" : "");
+  return outside == 0 && inside > 0;
+}
 #endif
 
 std::string driver_cache() {
@@ -615,6 +651,14 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
     std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
+#ifdef PLD_GRAPH_COST_COLD
+    if (testkit::executor() == "metal") {  // the eviction probe's processes: the archive arm's assertion, on record
+      std::string isolated;
+      EXPECT_TRUE(apple_cache_isolated(isolated)) << "Apple's cache is not the probe's folder alone: " << isolated;
+      std::printf("graph-cost metal eviction probe: %s\n", isolated.c_str());
+      std::fflush(stdout);
+    }
+#endif
     warming_line("Pipelines::warm of the class", *d, w, distinct_modules(decls), all->created(), ms,
                  salted_count(decls, w), "off", dispatched(*d, all, w));
   }
@@ -690,6 +734,12 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
     std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
+    // Apple's cache must be this binary's alone before anything else counts: the eviction probe's small cap is applied
+    // only behind this (a cap honoured on the shared folder would trim every unbundled program's cache).
+    std::string isolated;
+    EXPECT_TRUE(apple_cache_isolated(isolated)) << "Apple's cache is not the arm's alone: " << isolated;
+    std::printf("graph-cost metal archive arm, %s process: %s\n", launch, isolated.c_str());
+    std::fflush(stdout);
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     // The label is the counts': the first half finds nothing in the layer's archive, the second finds every pipeline
     // there (a second half that could not load the archive would compile cold and must not pass as the archive's).
