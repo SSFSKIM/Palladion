@@ -291,6 +291,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
     # own rule for edits with no proven order, `_order_stop`)
     sl._guarded = True
+    sl._open = SL._under_par(plays)  # `_guard`'s: plays another play may be open beside
     sl._pads, sl._reversed = {}, {}
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None

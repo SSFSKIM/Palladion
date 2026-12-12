@@ -697,3 +697,27 @@ def test_provisional_z_rank_refuses_an_expression_z_index() -> None:
     s.to_wire()  # the default arm: one placement each, no rank written
     with pytest.raises(NotImplementedError, match="provisional writer of the model's paint order"):
         A.wire(s, A.MODEL)
+
+
+def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(monkeypatch) -> None:
+    """`ReplacementTransform(g, t)` aligns `g` with a copy of `t` of the same shape, so the
+    exact alignment record marks nothing; but a `ReplacementTransform` of `g`'s member `p`,
+    which writes into `g`'s members, runs in a branch open beside it, in a timed Parallel. The model does not follow what another
+    play open beside an alignment does (`scenelist._guard`): `scenelist.run` keeps the held
+    family's record for a play under a `Par` (`scene._open`), and the verdicts set their
+    run up as `run` does, so the edit through `g` stops by name, not as a verdict. (The
+    owners' table, whose run is `run`'s, refuses this compile first; it is set aside here
+    so that the verdicts' own guard is what is asserted.)"""
+    import palladion.timeline.owners as OW
+
+    monkeypatch.setattr(OW, "refuse", lambda compiler: None)
+    s = TL.Scene(fps=30)
+    p, r, q = P.Square(), P.Circle(), P.Dot()
+    g = P.Group(P.Group(p, r), q)
+    t = P.Group(P.Group(P.Square(), P.Circle()), P.Dot())
+    s.add(g)
+    s.timeline = TL.Parallel(P.ReplacementTransform(g, t, run_time=1),
+                             TL.Sequential(TL.Wait(0.5), P.ReplacementTransform(p, P.Triangle(), run_time=0.2)))
+    v = _verdicts_of(s)
+    assert (v.stop or "").startswith("the model stops:"), v.stop
+    assert v.fact.startswith("an edit through a list Manim's alignment padded"), v.fact
