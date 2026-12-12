@@ -324,11 +324,13 @@ apple_cache="" apple_refused=""
 if [ "$executor" = metal ]; then
   if apple_cache="$("${PLD_GETCONF:-/usr/bin/getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null)" &&
      [[ "$apple_cache" == /* && "$apple_cache" != *$'\n'* ]]; then
-    apple_cache="${apple_cache%/}"
-    if [ -n "${PLD_GETCONF-}" ]; then
-      t="$(cd "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
-      c="$(cd "$apple_cache" 2>/dev/null && pwd -P || true)"
-      [[ -n "$t" && -n "$c" && "$c" == "$t"/* ]] || apple_refused="a stand-in for getconf answered outside the run's TMPDIR"
+    # Resolved physically once (no symlink or .. left in it), and every later check and removal uses that path.
+    apple_cache="$(cd -P -- "$apple_cache" 2>/dev/null && pwd -P || true)"
+    [ -n "$apple_cache" ] && [ "$apple_cache" != / ] || apple_refused="the user's cache directory could not be resolved"
+    if [ -z "$apple_refused" ] && [ -n "${PLD_GETCONF-}" ]; then
+      t="$(cd -P -- "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+      [[ -n "$t" && "$t" != / && "$apple_cache" == "$t"/* ]] ||
+        apple_refused="a stand-in for getconf answered outside the run's TMPDIR"
     fi
   else
     apple_cache="" apple_refused="the user's cache directory could not be read from getconf"
@@ -361,12 +363,16 @@ remove_apple_folder() {
          "nothing removed" >&2
     return 1
   fi
-  # Only Apple's subtree recursively (rm does not follow links inside it); the folder itself by rmdir, which leaves
-  # it, and fails the arm, if anything else appeared there since the listing.
-  if [ -e "$f/com.apple.metal" ] && ! rm -rf -- "$f/com.apple.metal"; then
-    echo "run_graph_check.sh: <cache dir>/$apple_id/com.apple.metal could not be removed" >&2; return 1
+  # Only Apple's subtree recursively, from inside the folder once its physical path is shown to be the checked one
+  # (so a link swapped in since the checks is not followed: rm does not follow links below its argument); then the
+  # folder itself by rmdir from its parent, which leaves it, and fails the arm, if anything else appeared there.
+  if ! ( cd -P -- "$f" && [ "$(pwd -P)" = "$f" ] && { [ ! -e com.apple.metal ] || rm -rf -- com.apple.metal; } ); then
+    echo "run_graph_check.sh: <cache dir>/$apple_id/com.apple.metal could not be removed from the checked folder;" \
+         "nothing more removed" >&2
+    return 1
   fi
-  rmdir -- "$f" || { echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2; return 1; }
+  ( cd -P -- "$apple_cache" && [ "$(pwd -P)" = "$apple_cache" ] && rmdir -- "$apple_id" ) ||
+    { echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2; return 1; }
 }
 # What Apple's cache left in the arm's folder after a process, read back from the disk.
 # Sets apple_kb; fails unless the folder exists and holds at least one file of some size.

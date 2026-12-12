@@ -480,11 +480,21 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"holds 0 files, 0 KB: Apple's cache wrote nothing readable there"* ]] || fail "an empty folder: $o"
   [ ! -e "$af" ] || fail "an empty folder was left behind"
   #   A stand-in for getconf that answers outside the run's TMPDIR is refused, and nothing there is removed.
-  mkdir -p "$tmp/outside"; printf '#!/usr/bin/env bash\necho /\n' > "$tmp/getconf-out"; chmod +x "$tmp/getconf-out"
+  #   (A real directory beside the run's TMPDIR, holding the arm's folder; and one reached through a link and "..".)
+  mkdir -p "$tmp/outside" "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal"
+  printf '#!/usr/bin/env bash\necho "%s/sibling/"\n' "$tmp" > "$tmp/getconf-out"; chmod +x "$tmp/getconf-out"
   if o="$("${clean[@]}" TMPDIR="$tmp/outside" PLD_GETCONF="$tmp/getconf-out" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1)"; then
     fail "a getconf answer outside TMPDIR passed: $o"
   fi
-  [[ "$o" == *"a stand-in for getconf answered outside the run's TMPDIR; nothing removed"* ]] || fail "getconf outside: $o"
+  [[ "$o" == *"a stand-in for getconf answered outside the run's TMPDIR; nothing removed"* &&
+     -d "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal" ]] || fail "getconf outside: $o"
+  mkdir -p "$tmp/outside/deep"; ln -s "$tmp/sibling" "$tmp/outside/link"
+  printf '#!/usr/bin/env bash\necho "%s/outside/link/../outside/deep/.."\n' "$tmp" > "$tmp/getconf-out"
+  if o="$("${clean[@]}" TMPDIR="$tmp/outside" PLD_GETCONF="$tmp/getconf-out" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1)"; then
+    fail "a getconf answer through a link outside TMPDIR passed: $o"
+  fi
+  [[ "$o" == *"answered outside the run's TMPDIR"* && -d "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal" ]] \
+    || fail "getconf through a link: $o"
   pass
 #     The eviction probe: three processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone (to what the
 #     archive arm's first process left), salts A, B, A again; A warm again reads as uninformative, A cold again as
