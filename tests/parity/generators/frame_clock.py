@@ -24,8 +24,10 @@ cases with no script, of Manim's own arithmetic:
 - `lagged`: a `LaggedStart` of three linear 1 s shifts at lag 0.3 (ends 1.0, 1.3, 1.6) given run_time 0.55 s,
   16.5 frames, 17 by `np.arange`: each member's alpha clip(0.55 * alpha_group / 0.55 * 1.6 - start, 0, 1).
 - `succession_one_object`, in three forms, two members on one dot in a 0.25 s play (0.13 s, then 0.12 s).
-  Part 1's acceptance case is the absolute one: `move_to` (1, 0) then `move_to` (0, 1), each built where it is
-  written. Its values do not depend on the builder, so only the frame windows are under test. The other two
+  Part 1's acceptance case is the absolute one: `move_to` (1, 0) then `move_to` (0, 1), each wrapped where it
+  is written in a one-member `AnimationGroup`, which builds it there. Its values do not depend on the builder,
+  so only the frame windows are under test, and its steps hold no Manim-only call (`.build()`), so they replay
+  through `programs.run` on Palladion's side as well. The other two
   are evidence for the builder question, with `.shift(RIGHT)` then `.shift(UP)`:
   - builders share a target: as a script writes it, both builders exist before the Succession builds them,
     and each builder's `generate_target` replaced the dot's one `target`, so both members hold the second's
@@ -244,19 +246,22 @@ case("succession_one_object (builder snapshots; evidence for the builder questio
 
 
 def move_to(name, obj, to, **anim_kw):
-    """`obj.animate(**anim_kw).move_to(to).build()` as `name`: an absolute verb, built where it is written."""
+    """`obj.animate(**anim_kw).move_to(to)` as `name`, wrapped at once in a one-member `AnimationGroup` (`g_<name>`):
+    the group builds the builder where it is written, so it keeps its own target (a later builder's
+    `generate_target` replaces only the object's next one), with no Manim-only `.build()` in the steps."""
     return [["let", f"{name}_b", obj, "animate", [], anim_kw],
-            ["let", f"{name}_m", f"{name}_b", "move_to", {"list": [{"point": list(to)}]}],
-            ["let", name, f"{name}_m", "build", []]]
+            ["let", name, f"{name}_b", "move_to", {"list": [{"point": list(to)}]}],
+            ["new", f"g_{name}", "AnimationGroup", f"${name}"]]
 
 
 case("succession_one_object (absolute; part 1's acceptance case): a Succession of two members on one dot, "
-     "move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each built where it is written, in a 0.25 s play. "
-     "Each target is a place, not a step from a snapshot, so the values do not depend on the builder: the dot "
-     "goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are under test",
+     "move_to (1, 0) in 0.13 s then move_to (0, 1) in 0.12 s, each a one-member AnimationGroup made where it is "
+     "written, in a 0.25 s play. Each target is a place, not a step from a snapshot, so the values do not depend "
+     "on the builder: the dot goes from the origin to (1, 0), then from there to (0, 1); only the frame windows are "
+     "under test. The steps use no Manim-only call, so they replay through `programs.run` on Palladion's side",
      dot("a") + [["new", "lin", "rate_linear"]]
      + move_to("m1", "a", RIGHT, run_time=0.13, rate_func="$lin") + move_to("m2", "a", UP, run_time=0.12, rate_func="$lin")
-     + [["new", "s", "Succession", "$m1", "$m2"]],
+     + [["new", "s", "Succession", "$g_m1", "$g_m2"]],
      [["s"]], ["a"], expect_built, ("a",))
 
 
