@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../src/scene_impl.h"
+#include "k5d_clip_fixtures.h"
 #include "palladion/eval/curve_clip.h"
 #include "palladion/ir/self_check.h"
 #include "scene_build.h"
@@ -1661,6 +1662,81 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
   ir::Diagnostics d;
   EXPECT_FALSE(e->snapshot(0, 1, d));
   EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+}
+
+/// K5.d's three clipped-plot fixtures (k5d_clip_fixtures.h), frame by frame: the bounds drawn_path
+/// returns with the cut, bit-equal to a pass over the cut (the plot's local bounds where it is drawn
+/// whole), so a writer deciding the switch from them decides as one taking the pass; and the form
+/// each frame takes, for the record.
+struct FixtureForms {
+  std::vector<bool> plain;  // overlay_keeps_plain at each frame
+  std::vector<bool> cut;    // whether the frame's plot is cut (not its sampling itself)
+  std::vector<double> magnitude;
+};
+FixtureForms fixture_forms(K5dClipFixture (*make)(Package&)) {
+  FixtureForms out;
+  Package s;
+  const K5dClipFixture f = make(s);
+  auto b = build(s);
+  EXPECT_TRUE(b);
+  if (!b) return out;
+  auto e = evaluator(*b);
+  EXPECT_TRUE(e);
+  if (!e) return out;
+  for (std::uint32_t k = 0; k < f.frames; ++k) {
+    const std::int64_t t = e->grid().frame_start(k);
+    const EvaluatedScene sc = e->evaluate(t);
+    const EvaluatedNode& n = sc.nodes[f.plot];
+    Bounds got;
+    const auto cut = drawn_path(impl_of(*e), n, f.plot, &got);
+    EXPECT_TRUE(cut) << k;
+    if (!cut) return out;
+    const Bounds want = cut == n.geometry.path ? n.local_bounds : bounds_of(*cut);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << "frame " << k;
+    out.plain.push_back(overlay_keeps_plain(affine2(n.world), got));
+    out.cut.push_back(cut != n.geometry.path);
+    out.magnitude.push_back(overlay_magnitude(affine2(n.world), got));
+    ir::Diagnostics d;
+    EXPECT_TRUE(e->snapshot(t, 1, d)) << "frame " << k << ": " << messages(d);
+  }
+  return out;
+}
+
+TEST(CurveClip, K5dFixtureTheYEdgeTieTakesOneFormAtEveryFrame) {
+  const FixtureForms r = fixture_forms(k5d_y_edge_tie);
+  ASSERT_EQ(r.plain.size(), 4u);
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {
+    EXPECT_TRUE(r.cut[k]) << k;
+    EXPECT_EQ(r.plain[k], r.plain[0]) << k;
+    EXPECT_NEAR(r.magnitude[k], kRebaseM0, 1e-9) << k;  // at the switch, to the clip's rounding
+  }
+  char m[64];
+  std::snprintf(m, sizeof m, "%a", r.magnitude[0]);
+  RecordProperty("form", r.plain[0] ? "plain" : "re-based");
+  RecordProperty("magnitude", m);
+}
+
+TEST(CurveClip, K5dFixtureThePannedCrossingIsPlainThenReBased) {
+  const FixtureForms r = fixture_forms(k5d_panned_crossing);
+  ASSERT_EQ(r.plain.size(), 21u);
+  EXPECT_TRUE(r.plain.front());
+  EXPECT_FALSE(r.cut.front());
+  EXPECT_FALSE(r.plain.back());
+  EXPECT_TRUE(r.cut.back());
+  std::size_t crossing = 0;
+  while (crossing < r.plain.size() && r.plain[crossing]) ++crossing;
+  for (std::size_t k = crossing; k < r.plain.size(); ++k) EXPECT_FALSE(r.plain[k]) << k;  // once
+  RecordProperty("crossing_frame", int(crossing));
+}
+
+TEST(CurveClip, K5dFixtureTheTurnedWorldIsCutAndDecidedFromTheCutsBounds) {
+  const FixtureForms r = fixture_forms(k5d_turned_world);
+  ASSERT_EQ(r.plain.size(), 4u);
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {
+    EXPECT_TRUE(r.cut[k]) << k;
+    EXPECT_EQ(r.plain[k], r.plain[0]) << k;
+  }
+  RecordProperty("form", r.plain[0] ? "plain" : "re-based");
 }
 
 TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
