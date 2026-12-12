@@ -147,6 +147,9 @@ the source's held value during the play, as a stateless follower does. A statefu
 that reads an object a follower of a morph's source writes is not refused: during that
 play it folds in the follower's value, which follows the source's held value and not the
 drawn pair, until the `Transform` cut makes the pair readable.
+A child pinned inside a `Parallel` (`Parallel(AnimationGroup(rt), Wait(1).at(2))`, which
+plays to 3 s) holds the group past what `length` gives it (1 s), and the clock ends the
+group there, so an updater removed right after the group escapes the check after the play.
 
 **Reads of what another node draws.** An updater's read of a handle is a read of that
 handle's own node, and some animations draw a handle through another node, which the read
@@ -170,6 +173,11 @@ stays a named difference:
   node's opacity, which those reads do not include, so it is refused unless that opacity
   is held at 0 through the fade. A read of place or size (`get_center()`, `get_width()`)
   follows a fade's shift, a grow and a `Create`.
+
+A member of the drawn handle without points (an empty `VGroup()`) leaves no read when
+read, where Manim's morph fills it with moving parts: an updater that reaches one, by its
+argument or by what it captures, is refused as a read of it. A member the pair share is
+drawn by neither through the other, so a read of it is not refused.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -763,6 +771,7 @@ class Write:
     growing: tuple = ()  # per component: whether its step reads its own previous value (`_growing`)
     origin: object = None  # the updater whose write it is, among those traced together
     reads_state: bool = False  # its step reads a value kept in Python (`trace`): stateful (`_shown`)
+    reached: frozenset = frozenset()  # id of each handle the call reaches by argument or capture (`_reached`)
 
     def step(self, s):
         if self.fn is not None:
@@ -808,7 +817,7 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
     first = _run(fns, handle, dt, split, {})
     kept = first[2].kept()
     if not kept:
-        return _traced(*first)
+        return _reached(_traced(*first), first)
     numbers = [k for k in kept if k[0][0] in _VALUED and _scalar(k[2]) and _scalar(k[3])]
     other = next((k for k in kept if k not in numbers), None)
     if other is not None or state is None:
@@ -831,7 +840,18 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
         node = inject[place][1]
         out.writes[(id(node), "value")] = Write(node, "value", None, None, "captured", True, [],
                                                 fn=_state_step(now, node), growing=(True,), origin=fn)
-    return out
+    return _reached(out, again)
+
+
+def _reached(t: Trace, run) -> Trace:
+    """`t` with each write's `reached`: the handles of the run's views, the argument's family
+    and each handle its updaters capture, with theirs. A read of a handle without points
+    leaves no `Read` (a view's box of nothing is the origin), so what was reached is what
+    `_check_drawn` refuses a pointless member by."""
+    reached = frozenset(id(v.__dict__["_real"]) for fam in run[:2] for v in fam.views.values())
+    for w in t.writes.values():
+        w.reached = reached
+    return t
 
 
 def _reads_any(w: Write, nodes: set) -> bool:
@@ -2548,9 +2568,23 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             if not any(not clock.le(b, _Pt(it, "end")) if after else _meets(clock, leaf, a, b, gaps)
                        for a, b in ivs):
                 continue
-            if not any(_takes(r, src) for r in reads):
-                continue
+            empty = None
+            if not any(_takes(r, src, tgt) for r in reads):
+                empty = next((m for m in _pointless(src, tgt) if id(m) in pw.write.reached), None)
+                if empty is None:
+                    continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
+            if empty is not None:
+                if after:
+                    raise UpdaterRefused(
+                        f"{head} {empty!r} after {play}: Manim's morph leaves {empty!r}, a member of {src!r} without "
+                        f"points, holding parts at their places in {tgt!r}, and here it stays empty. "
+                        f"Read {tgt!r} in {upd} instead.")
+                raise UpdaterRefused(
+                    f"{head} {empty!r} while {play} draws it through its morph, and its write carries the value from "
+                    f"frame to frame, so it keeps after the play what it read there: Manim's morph fills {empty!r}, a "
+                    f"member of {src!r} without points, with parts that move while it plays, and here it stays "
+                    f"empty. " + attach(it, tgt if isinstance(it, ReplacementTransform) else None))
             if after:
                 raise UpdaterRefused(
                     f"{head} {src!r} after {play}: Manim's {src!r} keeps {tgt!r}'s place and style from then on, "
@@ -2579,13 +2613,26 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             x = x.parent
 
 
-def _takes(read, handle) -> bool:
+def _takes(read, handle, partner) -> bool:
     """Whether `read`, a `(node, channel, property)` of `_reads`, takes anything of what
-    `handle`'s family draws: a box read of a node whose subtree holds a node of it, any
-    other read of such a node."""
+    `handle`'s family draws and `partner`'s does not (a member the two share is drawn by
+    neither through the other): a box read of a node whose subtree holds a node of it,
+    any other read of such a node."""
     n, channel, _ = read
-    mine = {id(x) for f in handle.get_family() if f.node is not None for x in _subtree(f.node)}
+    mine = _drawn_nodes(handle) - _drawn_nodes(partner)
     return any(id(x) in mine for x in _subtree(n)) if channel.endswith("_box") else id(n) in mine
+
+
+def _drawn_nodes(handle) -> set:
+    return {id(x) for f in handle.get_family() if f.node is not None for x in _subtree(f.node)}
+
+
+def _pointless(handle, partner) -> list:
+    """The members of `handle`'s family, `partner`'s left out, whose families hold no
+    points: a read of one leaves no `Read` (`_reached`)."""
+    theirs = {id(f) for f in partner.get_family()}
+    return [m for m in handle.get_family()
+            if id(m) not in theirs and all(f.get_num_points() == 0 for f in m.get_family())]
 
 
 def _root_child(clock: _Clock, it):

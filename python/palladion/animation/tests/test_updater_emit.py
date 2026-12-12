@@ -1615,6 +1615,70 @@ def test_a_stateful_read_of_a_morphs_source_is_refused_without_comparing_its_end
                                           RemoveUpdater(e, f), Wait(0.5))).to_wire()
 
 
+def _empty_member(src, tgt, empty, upd, after):
+    play = f"ReplacementTransform({src!r}, {tgt!r}) at @"
+    head = f"the updater {upd}, attached to <Dot key='e'> at @, reads {empty!r}"
+    if after:
+        return _site(f"{head} after {play}: Manim's morph leaves {empty!r}, a member of {src!r} without points, "
+                     f"holding parts at their places in {tgt!r}, and here it stays empty. Read {tgt!r} in the "
+                     f"updater {upd} instead.")
+    return _site(f"{head} while {play} draws it through its morph, and its write carries the value from frame to "
+                 f"frame, so it keeps after the play what it read there: Manim's morph fills {empty!r}, a member of "
+                 f"{src!r} without points, with parts that move while it plays, and here it stays empty. Attach the "
+                 f"updater {upd} with AddUpdater(<Dot key='e'>, {upd}) after the ReplacementTransform at @, reading "
+                 f"{tgt!r} in it.")
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_read_of_a_morphed_sources_empty_member_is_refused_and_the_remedy_builds(after, suspending):
+    """`part = src[1]`, an empty `VGroup()` the morph fills (Manim's centre of it moves from
+    the origin to the target's square, `grown_member.out` in head 1's runs), reads as
+    nothing and leaves no `Read`: a stateful chaser of it during the play, and a stateless
+    follower of it after, are refused by its being reached."""
+    src, tgt, e, _, _ = _grown_member()
+    part = src[1]
+    f = _follower(part) if after else _chaser(part)
+    off = () if after else (RemoveUpdater(e, f),)
+    with pytest.raises(UpdaterRefused, match=_empty_member(src, tgt, part, f.__name__, after)):
+        scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), *off, Wait(0.5))).to_wire()
+    src, tgt, e, _, _ = _grown_member()
+    f = _follower(tgt) if after else _chaser(tgt)
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5))).to_wire()
+
+
+def _sharing():
+    """A pair that shares its first member: `(source, target, the shared member)`."""
+    common = Square(1.0)
+    common.node.key = "common"
+    src = VGroup(common, Square(0.5).shift(C.LEFT * 2))
+    tgt = VGroup(common, Square(0.5).shift(C.RIGHT * 2))
+    return src, tgt, common
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
+def test_a_member_the_pair_share_is_not_drawn_elsewhere_and_reading_the_target_builds(after, suspending,
+                                                                                     drawn_reads):
+    """The target's box reads the shared member, which is in the source's family too: the
+    remedy that reads the target builds, and so does a stateful read of the shared member
+    itself during the play; a read of the source is still refused."""
+    src, tgt, common = _sharing()
+    e = dot("e")
+    f = _follower(src) if after else _chaser(src)
+    with pytest.raises(UpdaterRefused, match=_after(src, tgt, "follow") if after else _during(src, tgt)):
+        scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt),
+                                          *(() if after else (RemoveUpdater(e, f),)), Wait(0.5))).to_wire()
+    src, tgt, common = _sharing()
+    e = dot("e")
+    f = _follower(tgt) if after else _chaser(tgt)
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5))).to_wire()
+    assert {id(common.node), id(tgt[1].node)} <= drawn_reads[id(e.node)]
+    src, tgt, common = _sharing()
+    e = dot("e")
+    f = _follower(common) if after else _chaser(common)
+    scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+    assert id(common.node) in drawn_reads[id(e.node)]
+
+
 def test_a_replaced_source_read_after_its_play_in_a_retimed_nested_group(suspending, drawn_reads):
     """`AnimationGroup(AnimationGroup(rt, Wait(2)), run_time=1)`: the outer group halves the
     inner, so the one-second morph ends at 0.5 s, and a follower of the source over the
