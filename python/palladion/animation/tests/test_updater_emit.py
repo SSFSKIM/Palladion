@@ -25,7 +25,7 @@ import pytest
 from palladion import (Add, AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
                        ReplacementTransform, Square, ValueTracker, VGroup)
 from palladion.animation import updaters
-from palladion.animation.updaters import UpdaterRefused
+from palladion.animation.updaters import WAITING, UpdaterRefused
 from palladion.core import nodes as N
 from palladion.theme import constants as C
 from palladion.timeline import Parallel, Scene, Sequential, Wait
@@ -1972,6 +1972,18 @@ def test_a_carriers_write_of_another_object_is_split_around_its_frozen_group(sus
     assert x(ev, "inc", 20) == pytest.approx(1.0, abs=1e-12)
 
 
+def test_an_updater_beside_an_animation_of_what_it_writes_waits_for_the_ordering(suspending):
+    """An updater on `d` writes `e`'s place while `e.animate.shift(...)` plays and nothing
+    suspends `d`: which of the two the frame shows is AD7's ordering, head 2's C3c with V3's
+    compile half, so head 1 raises the `beside` seam on the real compile (`Compiler.beside`
+    reports clips and their ends, not that order)."""
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    d.add_updater(lambda m: e.move_to(C.RIGHT))
+    with pytest.raises(WAITING["beside"], match=r"which of the two the frame shows waits for V3's compile to "
+                                                r"order an updater beside an animation \(AD7\)$"):
+        scene(d, e, timeline=Sequential(e.animate.shift(C.UP))).to_wire()
+
+
 def test_an_updater_that_refuses_a_step_of_twice_the_period_builds(suspending):
     """The probe that tells a timed write (twice the frame period) runs only on a write of
     the carrier's family: an updater that refuses so large a step, writing another object,
@@ -1996,8 +2008,13 @@ def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspen
     from palladion.timeline import compile as K
 
     told = []
-    monkeypatch.setattr(K.Compiler, "live", lambda self, node, prop, item: told.append((node, prop, item)),
-                        raising=False)
+    live = K.Compiler.live
+
+    def record(self, node, prop, item):
+        told.append((node, prop, item))
+        live(self, node, prop, item)
+
+    monkeypatch.setattr(K.Compiler, "live", record)
     d = dot("d")
     s, a = _fading(d)
     s.to_wire()

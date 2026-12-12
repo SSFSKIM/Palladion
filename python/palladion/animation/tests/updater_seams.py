@@ -1,20 +1,13 @@
-"""What V3 turns green for the updater emitter (C3 AD7, AD13; V5): a strict expected
-failure raised by one of `palladion.animation.updaters`'s seams and by nothing else, and the
-installs a test uses until V3's reads land (branch `c3/v3-suspenders`), each in the shape
-V3's read returns, so that the switch is a deletion.
+"""The updater emitter's tests on V3's compile (C3 AD7, AD13; V5): the marker of a test
+that waits on a seam of `palladion.animation.updaters` (`pending`), and the fixtures the
+tests name. The seams call V3's landed reads (`Compiler.suspenders`, `suspension_spans`,
+`suspended`, `live`, `on_lists`), and the emitter fills the compile's two hooks on import.
 
-- `hooks`: the compile's two hooks, `Mobject._plan_updaters(compiler, handles)` before
-  its leaves' clips are written and `Mobject._emit_updaters(compiler, handles)` after,
-  each handed the scene's reached handles in update order.
-- `emitting`: `hooks`, and `updaters.on_lists` answered as V3's `Compiler.on_lists(handle)`
-  for a plain timeline (`on_lists_as_v3`), a test's own answers first (`entering`).
-- `classing`: `updaters.suspenders` answered as V3's `Compiler.suspenders(node, prop=None)`:
-  each leaf whose suspension holds the node, with the interval it suspends over (a lagged
-  group's member answers as its group, with the group's span).
-- `suspending`: `classing`, V3's `Compiler.live(node, prop, item)` as a record of the
-  declarations, and `updaters.suspension_spans` answered as V3's
-  `Compiler.suspension_spans(node, prop=None)` where no two suspensions cluster: `((item,),
-  interval)` per suspender, less those declared live (with `prop` None, for any property)."""
+- `hooks`, `classing`, `suspending`: name what a test reads; they install nothing.
+- `emitting`: `updaters.on_lists` answered for a plain timeline (`on_lists_as_v3`) only
+  where `Compiler.on_lists` does not exist.
+- `entering`: a test's own `on_lists` answers by handle (`entering[h] = OnLists(...)`),
+  given before V3's read."""
 
 from __future__ import annotations
 
