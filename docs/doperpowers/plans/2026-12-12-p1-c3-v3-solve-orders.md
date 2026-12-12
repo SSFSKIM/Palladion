@@ -26,6 +26,8 @@ Asking the solve turns orders into facts:
 5. the declaration pass;
 6. `_plan` and the rest unchanged.
 
+This order holds where the solve answers (`Compiler.order_route` is "solved"). Where no solve is read, either because no `Parallel` asked an order ("none") or because no solver was found ("windows"), the compile keeps trunk's order: `owners.table` and `owners.refuse` before `item(root)`. A compile that reads no solve then refuses exactly as trunk does, which the 779 recorded cases show byte for byte. The route is decided before step 1, by structure: the scene is not on Manim's clock, its tree needs an order, and a solver is found. On the solved route some refused scenes meet a different refusal first, since `item(root)` now runs before `owners.refuse` and the solve decides orders the windows left open; the head's census names each such scene with both refusals.
+
 Under Manim's frame clock nothing moves: the declaration pass stays before `item(root)`, and the model asks no solve, since F2 leaves every length fixed and every time is arithmetic on the grid. A Parallel there is timed as today.
 
 *Reason:* the model needs the solved frames before its first order question. The frame-clock plan put the declarations before intervals only because a static wait's length depends on them, and that dependence exists under the option alone (B2).
@@ -57,6 +59,8 @@ The sentence for the frame-clock plan's B3 "When":
 **B5. The R3 count cycle is cut.** With the alignment port, a defaulted `Write`/`Unwrite` reads its family count from the model before any interval is made. It does so only where the count is the same under every order the tree allows for the plays before it. That needs two things. First, every play before it that can change that family, directly or through a replacement into a member list, is ordered before it by the tree's structure (a `Sequential` chain, or a play's own order). Second, the count the model reads is the same in every order of those predecessors that the tree leaves unordered among themselves; two parallel edits whose order decides where a later replacement writes (AD14's example) fail this. Where either is not established, today's stated refusal stands, and it is given before the solve.
 
 *Reason:* a count read from an order the solve decides would feed a length back into the solve that decides it, and a count that differs between admissible orders is such a read even when the reader itself is ordered. B3's re-solve cannot catch a table built with a wrong count, so the rule is structural and comes first.
+
+*Where it binds:* on trunk no count reads the model (a defaulted `Write` counts its subject's authored members, `creation._drawn_count`), so no cycle exists yet and this head has nothing to cut. B5 binds the alignment port: that head carries the structural rule and its test.
 
 **B6. What stays pure Python.** The structural model stays pure Python and asks no solve. That covers:
 - untimed questions;
@@ -187,7 +191,7 @@ table SolveReply {
 - The one-frame stops the solved frames newly reach are counted on their own, each named.
 - No decided compile becomes a stop.
 - B2, B3 and B4 each have their test, B4 with its negative control.
-- B5: a test with two parallel edits that decide where a later replacement writes, ahead of a defaulted `Write`, keeps today's refusal.
+- B5, on trunk: the defaulted `Write`'s count reads the subject's authored members in every order the tree allows for the edits before it (a test with two parallel edits that decide where a later replacement writes), and that scene is refused on the solved route (`OwnerRefused`, `AD14`'s order-independent refusal) and never builds. The structural rule's own test comes with the alignment port, the first change that makes a count read the model.
 - B6: a test with a merged play whose parent is held past its leaves' ends reads `on_lists`' off edge at the leaves' end.
 - The entry: parity at two frame rates and with a cue.
 - `Compiler.solved_frame`: a test of an `on_lists` edge inside an unordered `Parallel` reads the edge's solved frame.

@@ -74,7 +74,7 @@ In the kit, `cpp/eval/tests/k5d_clip_fixtures.h`, for any writer that decides th
 - **The panned crossing** (`k5d_panned_crossing`): x = t/2, y = 500 t, the view panned up from 0 to 1000 units over 20 frames. Magnitude 500 + pan: whole and plain, then cut at the top edge; **plain through frame 10, re-based from frame 11**, once.
 - **The turned world** (`k5d_turned_world`): the tie's plot under an axes group turned by the quaternion (0, 0, 0.6, 0.8) (not a quarter turn) under the still view; a view group may not itself carry a Rotation. **Cut and re-based at every frame.**
 
-The tests pass with Apple clang on the MacBook (the release and sanitize runs on palladion-cpu follow the premerge); the bit equality on them is the claim that a writer taking these bounds decides as trunk does.
+The tests pass with Apple clang on the MacBook and, at cc6c56fb4, in release and under sanitize on palladion-cpu (`ctest -R 'pld_eval|pld_curve'`, 13 of 13), where K5dCriteria parts a and b also pass (290 bound runs with 14,500 snapshots compared in reverse and fresh, 0 differing, and 0 draws past the switch in the five supported examples; 116 runs over decades 10 to 13 with 5,800 snapshots, 0 differing and 0 instants refused). Part c, the 3.5-hour crossing run, was not run: no byte of any package moves. The bit equality on them is the claim that a writer taking these bounds decides as trunk does.
 
 ## 6. Hashes
 
