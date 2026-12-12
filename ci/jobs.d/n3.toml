@@ -27,9 +27,10 @@ timeout = 30
 [[job]]
 # On demand (no group: `tools/gate run graph-cost --host mac,l4`): what the rules this plan questions cost on each GPU,
 # WITHOUT validation, through run_graph_check.sh in cost mode on the host's GPU executor alone, as a sequence of
-# processes: warming a class's pipelines with the caches off (GraphCostWarm.*); the layer's persistent cache in a first
-# process with an empty directory, a second, and a fresh third after both exited (GraphCostWarmCache.*); on the L4,
-# warming twice more with NVIDIA's driver disk cache on; and the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin, rounding in
+# processes: warming a class's pipelines with the caches off (GraphCostWarm.*); the same set created on 1, 4 and 8
+# threads (GraphCostWarmThreads.*); the layer's persistent cache in a first process with an empty directory, a second,
+# and a fresh third after both exited (GraphCostWarmCache.*); on the L4, warming twice more with NVIDIA's driver disk
+# cache on; and the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin, rounding in
 # the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a separate package
 # kernel against its specialised form). Every warming line gives modules, pipelines and the time and names the caches
 # in play; the driver's cache is switched by the variables NVIDIA's README documents, pointed at a directory of the

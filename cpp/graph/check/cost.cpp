@@ -14,13 +14,14 @@
 //   warming   the class's whole set on a fresh device, each arm in a process of its own (the script's launches): (a)
 //             Pipelines::warm with the layer's cache off, against the pipelines the job's plans use; (b) to (d) the
 //             layer's persistent cache on, in a first process with an empty directory, a second, and a fresh one after
-//             both exited (GraphCostWarmCache); on the
+//             both exited (GraphCostWarmCache); the set created on 1, 4 and 8 threads (GraphCostWarmThreads); on the
 //             L4, (a) again with the driver's disk cache on. Each line: modules, pipelines, the time, the caches
 //   judge     no kind of part 1 is judged (no GPU-sized work before N2's M5), so there is no judge time to count here;
 //             M4's pool kind brings it
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <set>
 #include <cstdio>
@@ -29,6 +30,9 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <thread>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include "arms.h"
@@ -494,6 +498,51 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
+
+// The threaded arm: the same set as Pipelines::warm makes, each pipeline created from its declaration through the
+// device's public calls, by a pool of threads taking the next declaration in turn, the layer's cache off. A
+// measurement, not a change to Pipelines::warm (whose serial loop is arm (a)). One thread count per process.
+class GraphCostWarmThreads : public ::testing::TestWithParam<std::uint32_t> {};
+TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    const std::uint32_t threads = GetParam();
+    const std::vector<PipelineDecl> decls = warm_declarations(*world(), *d);
+    std::vector<std::shared_ptr<gpu::Pipeline>> made(decls.size());
+    std::atomic<std::size_t> next{0};
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+      std::vector<std::thread> pool;
+      for (std::uint32_t t = 0; t < threads; ++t)
+        pool.emplace_back([&] {
+          for (std::size_t i = next++; i < decls.size(); i = next++)
+            made[i] = std::visit(
+                [&](const auto& x) -> std::shared_ptr<gpu::Pipeline> {
+                  if constexpr (std::is_same_v<std::decay_t<decltype(x)>, gpu::ComputePipelineDesc>)
+                    return d->computePipeline(x);
+                  else
+                    return d->renderPipeline(x);
+                },
+                decls[i]);
+        });
+      for (std::thread& t : pool) t.join();
+    }
+    const double ms = ms_since(t0);
+    // Read after the join: a count read while creations run is no consistent snapshot.
+    std::size_t refused = 0;
+    for (const auto& p : made) refused += p ? 0 : 1;
+    EXPECT_EQ(refused, 0u) << "pipelines the device refused";
+    const std::string arm = "on " + std::to_string(threads) + (threads == 1 ? " thread" : " threads");
+    warming_line(arm.c_str(), *d, distinct_modules(decls), decls.size() - refused, ms, "off",
+                 "the layer under it does not yet compile a module once across threads (Metal: a module's first "
+                 "pipelines on several threads may each compile it)");
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+INSTANTIATE_TEST_SUITE_P(Threads, GraphCostWarmThreads, ::testing::Values(1u, 4u, 8u),
+                         [](const auto& i) { return std::to_string(i.param); });
 
 // 2560 x 1440 tells apart what the L4's two sizes could not (1080p to 4K: 4 times the pixels, 12 to 28 times the time
 // in the texture cases, on the old machine of 2026-12-12): a cache-resident 1080p against a DRAM-bound 4K puts 1440p's

@@ -25,11 +25,12 @@
 #      becomes its name and its validation mode, and no absolute path and no NAME=value assignment passes. The
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
 #
-# cost: the cost cases (Sizes/GraphCost.*, and the warming arms GraphCostWarm.* and GraphCostWarmCache.*) on the host's
-#   GPU executor alone (metal on macOS, vulkan on Linux; never on the linux role's CPU driver), WITHOUT validation, run
-#   directly (not through the battery), as a sequence of launches, each a process of its own so no arm inherits
-#   another's compiled state: warming with the caches off; the layer's persistent cache in a first process with an
-#   empty directory, a second, and a fresh third after both exited; on Linux, warming twice more with NVIDIA's driver disk cache on (filling its directory,
+# cost: the cost cases (Sizes/GraphCost.*, and the warming arms GraphCostWarm.*, GraphCostWarmCache.*,
+#   Threads/GraphCostWarmThreads.*) on the host's GPU executor alone (metal on macOS, vulkan on Linux; never on the
+#   linux role's CPU driver), WITHOUT validation, run directly (not through the battery), as a sequence of launches,
+#   each a process of its own so no arm inherits another's compiled state: warming with the caches off; the class
+#   created on 1, 4 and 8 threads; the layer's persistent cache in a first process with an empty directory, a second,
+#   and a fresh third after both exited; on Linux, warming twice more with NVIDIA's driver disk cache on (filling its directory,
 #   then reading it); and last the kernels' cases.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
 #      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
@@ -183,9 +184,9 @@ families() {
   awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++}
        END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
 }
-every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*'
+every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*'
 families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
-for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache; do
+for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
 
@@ -286,6 +287,7 @@ launch() {
 }
 
 launch "warming, caches off" 'GraphCostWarm.*' off
+for t in 1 4 8; do launch "warming on $t threads, caches off" "Threads/GraphCostWarmThreads.*/$t" off; done
 for n in first second third; do
   launch "warming, layer cache on, $n process" 'GraphCostWarmCache.*' off \
     PALLADION_GRAPH_COST_PIPELINE_CACHE="$layer_cache" PALLADION_GRAPH_COST_LAUNCH="$n"

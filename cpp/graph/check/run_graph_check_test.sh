@@ -14,7 +14,7 @@ pass() { n=$((n + 1)); }
 
 # The binary stand-in. Listing (no device): nine GraphCheck tests, or for a cost filter the cost tests it matches
 # (gtest's patterns as globs), by family: Sizes/GraphCost (twelve), GraphCostWarm (one; STUB_LIST=nowarm drops it),
-# and GraphCostWarmCache (one). A cost run: a line of what it
+# GraphCostWarmCache (one) and Threads/GraphCostWarmThreads (three, one per thread count). A cost run: a line of what it
 # was handed (its filter, the switches, the cache directories by name and the files the layer's held when it started)
 # and whether it holds the cost lock and is the process the battery's pid file names; then it plays the caches (a file
 # in the layer's directory when it names one; one in the driver's when its switch is on, or always under
@@ -27,7 +27,7 @@ cat > "$tmp/bin" <<'R'
 tests=()
 for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
-tests+=(GraphCostWarmCache.P)
+tests+=(GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -258,7 +258,7 @@ o="$(cost)" || fail "a dead battery's pid was not replaced: $o"
 #    A pid file another owner rewrote during a launch is left, and the next launch refuses behind it, by name.
 sleep 30 & thief=$!
 if o="$(STUB_COST=steal STUB_THIEF=$thief cost)"; then fail "a run whose pid file another owner took passed: $o"; fi
-[[ "$o" == *"launch 'warming, layer cache on, first process': a battery process (pid $thief) holds the GPU; not started"* ]] \
+[[ "$o" == *"launch 'warming on 1 threads, caches off': a battery process (pid $thief) holds the GPU; not started"* ]] \
   || fail "steal: $o"
 [ "$(cat "$pidfile")" = "$thief" ] || fail "a pid file another owner wrote was removed"
 kill "$thief"; wait "$thief" 2>/dev/null || true; rm -f "$pidfile"; pass
@@ -269,15 +269,17 @@ kill "$thief"; wait "$thief" 2>/dev/null || true; rm -f "$pidfile"; pass
 if o="$(STUB_COST=skipall cost)"; then fail "an all-skipped cost run passed: $o"; fi
 for want in "launch 'the kernels': the cost family Sizes/GraphCost completed 0 of its 12 tests" \
             "launch 'warming, caches off': the cost family GraphCostWarm completed 0 of its 1 tests" \
+            "launch 'warming on 8 threads, caches off': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests" \
             "launch 'warming, layer cache on, third process': the cost family GraphCostWarmCache completed 0 of its 1 tests"; do
   [[ "$o" == *"$want"* ]] || fail "all skipped, no line '$want': $o"
 done; pass
 if o="$(STUB_COST=skipone cost)"; then fail "a cost run with a skip passed: $o"; fi
 [[ "$o" == *"launch 'the kernels': the cost family Sizes/GraphCost completed 11 of its 12 tests"* && "$o" != *"family GraphCostWarm"* ]] \
   || fail "one skipped: $o"; pass
-if o="$(STUB_SKIP_FILTER='Sizes/GraphCost.*' cost)"; then fail "a launch whose test skipped passed: $o"; fi
-[[ "$o" == *"launch 'the kernels': the cost family Sizes/GraphCost completed 0 of its 12 tests"* ]] || fail "one launch skipped: $o"
-[[ "$(grep -c 'completed 0 of its' <<<"$o")" = 1 && "$o" == *"args=--gtest_filter=GraphCostWarmCache.*"* ]] \
+if o="$(STUB_SKIP_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "a launch whose test skipped passed: $o"; fi
+[[ "$o" == *"launch 'warming on 4 threads, caches off': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests"* ]] \
+  || fail "one launch skipped: $o"
+[[ "$(grep -c 'completed 0 of its' <<<"$o")" = 1 && "$o" == *"args=--gtest_filter=Sizes/GraphCost.*"* ]] \
   || fail "a launch's failure stopped the others, or failed them: $o"; pass
 if o="$(STUB_LIST=nowarm cost)"; then fail "a listing without GraphCostWarm passed: $o"; fi
 [[ "$o" == *"lists no GraphCostWarm test"* && "$o" != *"cost executor"* ]] || fail "a missing family: $o"; pass
@@ -316,7 +318,8 @@ log="$(cat "$tmp/out/graph-cost.log")"
 o="$o_all"
 #    (By the launches' own lines, and the tests each ran: a filter's "*/1" reads as a path to the output's filter.)
 launches="$(sed -n 's/^graph-cost launch: //p' <<<"$o" | tr '\n' '|')"
-want_launches='warming, caches off|warming, layer cache on, first process|'
+want_launches='warming, caches off|warming on 1 threads, caches off|warming on 4 threads, caches off|'
+want_launches+='warming on 8 threads, caches off|warming, layer cache on, first process|'
 want_launches+='warming, layer cache on, second process|warming, layer cache on, third process|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled|'
@@ -324,7 +327,7 @@ want_launches+='the kernels|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
-want_ran="GraphCostWarm.W "
+want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
