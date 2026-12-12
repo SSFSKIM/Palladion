@@ -442,9 +442,9 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
         own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
                                                  ": its curve was not resolved within the sampling limits at t = " +
                                                  std::to_string(time) + " Flicks");
-    if (d) {
+    if (d && !refused_past_switch) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
-      // check names it, with its message.
+      // check names it, with its message. A frame past the switch is refused by that alone.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
       for (const Draw3& x : d->scene3->draws)

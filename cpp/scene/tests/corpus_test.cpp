@@ -246,6 +246,39 @@ TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) 
   EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
 }
 
+/// The guard decides before any validation: one draw both past the switch and not finite (a
+/// square and its parent under the view group, each at x scale 1e200, so its world's x scale is
+/// infinite), which production writes plain and refuses as not finite, is refused by name as past
+/// the switch, in every mode, with no SNAPSHOT_INVALID beside it.
+TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucket) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto parent = s.group(view);
+  s.base(parent, P::Scale, constant({1e200, 1, 1}));
+  const auto square = s.path(parent, unit_square());
+  styled(s, square);
+  s.base(square, P::Scale, constant({1e200, 1, 1}));
+  s.t().root = s.frames(4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  for (const VerifyResult& r : past_switch_frames("past-switch-not-finite-one-draw", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics got, want;
+  EXPECT_FALSE(w.describe(1, 1, got));
+  EXPECT_NE(messages(got).find("node " + std::to_string(square) + " is past K5.d's switch"), std::string::npos)
+      << messages(got);
+  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
+  EXPECT_FALSE(e->snapshot(1, 1, want));  // production writes it plain and refuses it as not finite
+  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+}
+
 /// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip
 /// reads its package's bake through sample_step. `discrete`: a path whose Visible a StepClip steps
 /// over [2, 6) (samples by hand); else its Translation stepped over [5, 9) between two tweens.

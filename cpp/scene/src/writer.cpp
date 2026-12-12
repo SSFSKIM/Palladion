@@ -528,8 +528,10 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
 
 bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) {
   // Realizer::draws' order: the form (read once a frame there; the tests alone change it), the
-  // kinds keeps_plain draws, the bounds decide_rebase reads, a world that is not finite (the plain
-  // form's to refuse), then trunk's own switch.
+  // kinds keeps_plain draws, the bounds decide_rebase reads, then trunk's own switch, before any
+  // validation: a world past it that is not finite (an infinite scale) is past the switch here,
+  // where trunk writes it plain and refuses it; one NaN keeps plain, as there, and the frame's
+  // validation names it.
   const eval::RebaseForm form = e_.rebase.form.load(std::memory_order_relaxed);
   if (form == eval::RebaseForm::Plain) return false;
   eval::Bounds bounds = n.local_bounds;
@@ -544,8 +546,6 @@ bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
     return false;
   }
   const std::array<double, 6> world = eval::affine2(transform);
-  for (double v : world)
-    if (!std::isfinite(v)) return false;
   return form == eval::RebaseForm::Rebased || !eval::overlay_keeps_plain(world, bounds);
 }
 
