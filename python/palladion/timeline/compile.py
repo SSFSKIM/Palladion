@@ -1483,8 +1483,8 @@ class Compiler(PresenceMixin):
 
     def declare_steps(self, node, span) -> None:
         """Declares that an updater with a parameter named `dt` steps `node` over `span`
-        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass, before any
-        interval is made (a call outside the pass is an internal error). `span` is
+        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass (`_declare`;
+        a call outside the pass is an internal error). `span` is
         `(start, end)`, each a root child as `root_child` names it, both covered; `end`
         None is the scene's end.
 
@@ -1501,7 +1501,7 @@ class Compiler(PresenceMixin):
         A start after the end is refused (a caller's error)."""
         if not self.__dict__.get("_declaring"):
             raise RuntimeError("internal: declare_steps is called outside the frame clock's declaration pass (call it "
-                               "from a handle's _declare_steps(compiler), before any interval is made)")
+                               "from a handle's _declare_steps(compiler), in the declaration pass)")
         start, end = span
         kids, _ = self._root_children()
         i = self._child_index(start, "declare_steps")
@@ -1528,9 +1528,12 @@ class Compiler(PresenceMixin):
     def _declare(self) -> None:
         """The declaration pass (B3): asks each handle the scene reaches that declares steps
         (`_declare_steps(compiler)`, which calls `declare_steps`), once per compile, in
-        `reachable` order, before any interval is made, so a wait's count (`frames`,
-        `static`) is known when its interval is. From its start `on_lists` answers; once it
-        ends no span is declared."""
+        `reachable` order. Where no solve is read (Manim's frame clock included) it runs
+        before any interval is made, so a wait's count (`frames`, `static`) is known when its
+        interval is; where one is read (the default clock) it follows the solve and the
+        owners' table (the solve page's B1, step 5), so `on_lists` gives the solved answer,
+        and no count waits on it there. From its start `on_lists` answers; once it ends no
+        span is declared."""
         self.__dict__["_declaration_begun"] = True  # on_lists' guard (and model_reached's, once on this branch)
         self.__dict__["_declaring"] = True
         try:
