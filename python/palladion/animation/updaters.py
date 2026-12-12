@@ -139,6 +139,23 @@ and one made from C or Cython code, which calls no Python method; nor a generato
 method stored on an object and called later through an attribute by palladion's own code,
 at a site that once called a safe function there.
 
+**Reads of what another node draws.** An updater's read of a handle is a read of that handle's
+own node, and some animations draw a handle through another node, which the read does not see
+(named differences until the read follows what is drawn):
+
+- A morph's source (`ReplacementTransform`, `ClockwiseTransform`, `CounterclockwiseTransform`,
+  the matched parts of `TransformMatchingShapes`) reads its own place and style through the play,
+  where Manim's moves and restyles in place towards the target's; after a `ReplacementTransform`
+  Manim's source, off the scene, keeps the target's place and style, and here it keeps its own:
+  read the target there instead.
+- `TransformFromCopy`'s target reads its own place and style from the play's first frame, where
+  Manim's starts at the source's and morphs to its own.
+- A read of paint opacity (`get_fill_opacity()`, `get_stroke_opacity()`) does not follow a fade
+  (`FadeIn`, `FadeOut`, the `FadeTransform` family, a morph's pair, the unmatched parts of
+  `TransformMatchingShapes`): the fade writes the node's opacity, which those reads do not
+  include. A read of place or size (`get_center()`, `get_width()`) follows a fade's shift, a grow
+  and a `Create`.
+
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
 what span, for classing them (`suspenders`); the spans over which Manim's suspension
