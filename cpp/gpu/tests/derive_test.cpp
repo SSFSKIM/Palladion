@@ -170,6 +170,67 @@ GenOptions sweepOptions(std::mt19937& rng, bool metal) {
     return o;
 }
 
+// The derivation's encoder boundaries, pass by pass, are what the public query (pass_graph.h, encoderUseOf) says: per
+// list, a SharesCompute pass joins an encoder a SharesCompute pass opened, an Own* pass opens its own, a timestamp ends
+// the open one, a hand-off leaves it.
+std::vector<bool> beginsByTheQuery(const PassGraph& g) {
+    std::vector<bool> out(g.passes.size(), false);
+    for (const ListDecl& l : g.lists) {
+        bool open = false, openShares = false;
+        for (uint32_t p = l.firstPass; p < l.firstPass + l.passCount; ++p) {
+            const EncoderUse u = encoderUseOf(g, p, DeviceClass::AppleTile);
+            if (u == EncoderUse::Nothing) continue;
+            if (u == EncoderUse::EndsEncoder) {
+                open = false;
+                continue;
+            }
+            const bool shares = u == EncoderUse::SharesCompute;
+            if (!(open && shares && openShares)) out[p] = true, open = true, openShares = shares;
+        }
+    }
+    return out;
+}
+
+TEST(Derive, EncoderBoundariesAreThePublicQuerysPassByPass) {
+    Builder b;
+    const uint32_t a = b.scratch(), t = b.texture(), u = b.texture();
+    b.compute({{a, W, kStageCompute}});                                      // 0: opens a compute encoder
+    b.copy(a, b.scratch());                                                  // 1: joins it
+    b.pass(PassKind::Native, {{a, R, kStageCompute}});                       // 2: a compute encoder of its own
+    b.fill(a);                                                               // 3: opens a compute encoder
+    b.timestamp();                                                           // 4: ends it
+    b.fill(a);                                                               // 5: opens one
+    b.pass(PassKind::Native, {{t, W, kStageColorTarget}});                   // 6: a render encoder of its own
+    b.render({{u, W, kStageColorTarget}});                                   // 7: another
+    b.compute({{a, R, kStageCompute}});                                      // 8: opens a compute encoder
+    b.lists({8});                                                            // and is a list's first pass
+    const PassGraph g = b.build();
+    ASSERT_EQ(validate(g), "");
+    const EncoderUse want[] = {EncoderUse::SharesCompute, EncoderUse::SharesCompute, EncoderUse::OwnCompute,
+                               EncoderUse::SharesCompute, EncoderUse::EndsEncoder,   EncoderUse::SharesCompute,
+                               EncoderUse::OwnRender,     EncoderUse::OwnRender,     EncoderUse::SharesCompute};
+    for (uint32_t p = 0; p < g.passes.size(); ++p) {
+        EXPECT_EQ(encoderUseOf(g, p, DeviceClass::AppleTile), want[p]) << "pass " << p;
+        EXPECT_EQ(encoderUseOf(g, p, DeviceClass::VulkanCore), EncoderUse::NoEncoders) << "pass " << p;
+    }
+    const Derivation& m = derived(g, Api::Metal);
+    const std::vector<bool> begins = beginsByTheQuery(g);
+    const bool expected[] = {true, false, true, true, false, true, true, true, true};
+    for (uint32_t p = 0; p < g.passes.size(); ++p) {
+        EXPECT_EQ(begins[p], expected[p]) << "pass " << p;
+        EXPECT_EQ(m.passes[p].beginsEncoder, begins[p]) << "pass " << p;
+    }
+    // And over the generator's graphs, hand-offs and timestamps among them.
+    for (uint32_t seed = 1; seed <= 2000; ++seed) {
+        std::mt19937 rng(seed);
+        const GenGraph gg = randomGraph(rng, sweepOptions(rng, true));
+        const auto d = detail::derive(gg.graph, Api::Metal);
+        const std::vector<bool> q = beginsByTheQuery(gg.graph);
+        for (uint32_t p = 0; p < gg.graph.passes.size(); ++p)
+            ASSERT_EQ(d->passes[p].beginsEncoder, q[p]) << "seed " << seed << ", pass " << p;
+    }
+}
+
 TEST(Memo, EqualsAFreshDerivationOverRandomGraphs) {
     detail::Memo memo;
     for (uint32_t seed = 1; seed <= 2000; ++seed) {
