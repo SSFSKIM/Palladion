@@ -1544,17 +1544,29 @@ EvaluatedScene SceneEvaluator::Impl::blank_scene(std::int64_t t) const {
 
 EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& activation) const {
   EvaluatedScene scene = blank_scene(t);
-  for (std::size_t s = 0; s < order.size(); ++s) run_step(scene, s, t, activation);
+  const StepScene view(scene);  // once, not per step
+  for (std::size_t s = 0; s < order.size(); ++s) run_step(view, s, t, activation);
   return scene;
 }
 
-void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property, std::int64_t t,
-                                      const StepScene& scene, Vec4& out) const {
-  const NodePrep& p = nodes[node];
+namespace {
+
+/// Impl::base_value of a node whose evaluated values are `n`, with the scene's `reads`: what
+/// run_step calls on its own node, so that it is inlined there as it was before StepScene.
+void base_value_of(const SceneEvaluator::Impl& e, std::uint32_t node, S::PropertyId property, std::int64_t t,
+                   const EvaluatedNode& n, std::span<const double> reads, Vec4& out) {
+  const NodePrep& p = e.nodes[node];
   // C3 AD15: a morph's fill and stroke are its bake's at its progress, whose step this one
   // waits for (reads.h); none where its bake is not made yet (a build stage before it).
-  if (p.morph && morph_style(p.morph_prep, property, scene.node(node)[S::PropertyId::MorphProgress][0], out)) return;
-  read(p.base[std::size_t(property)], t, inputs, scene.reads, property_info(property)->components, out);
+  if (p.morph && morph_style(p.morph_prep, property, n[S::PropertyId::MorphProgress][0], out)) return;
+  read(p.base[std::size_t(property)], t, e.inputs, reads, property_info(property)->components, out);
+}
+
+}  // namespace
+
+void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property, std::int64_t t,
+                                      const StepScene& scene, Vec4& out) const {
+  base_value_of(*this, node, property, t, scene.node(node), scene.reads, out);
 }
 
 void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::int64_t t,
@@ -1574,7 +1586,7 @@ void SceneEvaluator::Impl::run_step(const StepScene& scene, std::size_t s, std::
       if (p.track[k] >= 0)
         track_value(*this, tracks[std::size_t(p.track[k])], t, scene, activation, n.properties[k]);
       else
-        base_value(std::uint32_t(i), step.property, t, scene, n.properties[k]);
+        base_value_of(*this, std::uint32_t(i), step.property, t, n, scene.reads, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
       if (step.property == S::PropertyId::Rotation) n.properties[k] = unit_quaternion(n.properties[k]);
