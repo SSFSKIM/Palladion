@@ -247,14 +247,17 @@ public:
     uint64_t charged = 0;
 };
 
-// A product component's memory, which every recording binding it holds as long as it holds the product (SlotBind::mem):
-// a resize retires the old memory through those recordings, and it is freed, under the device's lock, when the last of
-// them lets it go (RecordingImpl::releaseHeld) or at once when none binds it.
+// One generation of a product component's memory, which every recording binding it holds as long as it holds the
+// product (SlotBind::mem): a resize retires the old generation through those recordings. It stays charged to its budget
+// until it goes, freed and credited under the device's lock when the last of them lets it go (RecordingImpl::
+// releaseHeld), or at once when none binds it.
 struct OwnedAlloc {
     OwnedAlloc(DeviceImpl* d, const Allocation& al) : dev(d), a(al) {}
     ~OwnedAlloc();
     DeviceImpl* dev;
     Allocation a;
+    BudgetImpl* budget = nullptr;
+    uint64_t charged = 0;
 };
 
 class ProductImpl final : public Product {
@@ -283,7 +286,6 @@ public:
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
-    uint64_t charged = 0;
 };
 
 class SurfaceImpl final : public Surface {
@@ -1057,18 +1059,18 @@ bool StagedImpl::commit() {
 // ---- Products -------------------------------------------------------------------------------------------------------
 
 OwnedAlloc::~OwnedAlloc() {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
-    dev->freeAlloc(a);
+    Deferred d;
+    {
+        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        dev->freeAlloc(a);
+        if (budget) budget->credit(charged, d);
+    }
+    orphan(d);
 }
 
 ProductImpl::~ProductImpl() {
-    Deferred d;
-    {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
-        mem.clear();  // no recording binds it (each holds the product): its memory goes now
-        budget_->credit(charged, d);
-    }
-    orphan(d);
+    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    mem.clear();  // no recording binds it (each holds the product): its memory goes now, and its charge
 }
 
 ProductState ProductImpl::state() const {
@@ -1087,16 +1089,21 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
         std::lock_guard<std::recursive_mutex> l(dev_->m_);
         if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes) return false;
         if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
+        // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
+        // the last recording binding it releases what it holds, which is after every list of it that may name the
+        // memory has ended or been discarded and every segment of it that ran has completed (gpu.h, Recording). Held,
+        // it stays charged, so the new generation needs room of its own; unheld, room for the difference. Without it,
+        // the resize is refused (all copies of `mem` are made and dropped under the lock, so the count is exact).
         const uint64_t old = alignUp(comps_[i].bytes), now = alignUp(bytes);
-        if (now > old && !budget_->fits(now - old)) return false;
+        const bool held = mem[i].use_count() > 1;
+        const uint64_t need = held ? now : now > old ? now - old : 0;
+        if (need && !budget_->fits(need)) return false;
         Allocation a;
         if (!dev_->allocOf(MemKind::Product, comps_[i].kind, bytes, comps_[i].texture, a)) return false;
-        // The old memory is retired without waiting: freed now unless a recording binds it, else when the last
-        // recording binding it releases what it holds, which is after every list of it that may name the memory has
-        // ended or been discarded and every segment of it that ran has completed (gpu.h, Recording).
-        mem[i] = std::make_shared<OwnedAlloc>(dev_, a);
-        if (now > old) budget_->charge(now - old), charged += now - old;
-        if (old > now) budget_->credit(old - now, d), charged -= old - now;
+        auto fresh = std::make_shared<OwnedAlloc>(dev_, a);
+        fresh->budget = budget_, fresh->charged = now;
+        budget_->charge(now);
+        mem[i] = std::move(fresh);
         memIds[i] = dev_->nextMemId();
         comps_[i].bytes = bytes;
         // New memory: nothing wrote it and nothing reads it.
@@ -2723,7 +2730,10 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         p->memIds[i] = nextMemId();
     }
     b->charge(total);
-    p->charged = total;
+    for (size_t i = 0; i < p->mem.size(); ++i) {
+        const ComponentDesc& c = p->comps_[i];
+        p->mem[i]->budget = b, p->mem[i]->charged = alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
+    }
     return p;
 }
 
