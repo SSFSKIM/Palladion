@@ -11,6 +11,7 @@
 
 #include "corpus.h"
 #include "glyph_tiling.h"
+#include "palladion/scene/bridge.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -109,6 +110,21 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
   EXPECT_TRUE(r->ok()) << summary(*r);
   EXPECT_EQ(r->frames, 2u) << summary(*r);
   EXPECT_EQ(r->refused_both, 0u) << summary(*r);
+  // The public bridge reads production's own bytes of such a frame (past the FlatBuffers default
+  // table limit) as the description N1 makes of it.
+  auto e = eval::SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto bytes = e->snapshot(1, 8, d);
+  ASSERT_TRUE(bytes) << messages(d);
+  ir::Diagnostics bridge_d;
+  const auto bridged = describe_snapshot(*bytes, bridge_d);
+  ASSERT_TRUE(bridged) << messages(bridge_d);
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto described = w.describe(1, 8, d);
+  ASSERT_TRUE(described) << messages(d);
+  EXPECT_EQ(bridged->digest, described->digest);
 }
 
 TEST(SceneSparse, DISABLED_WriteSparsePackages) {
