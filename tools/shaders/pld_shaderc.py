@@ -4,6 +4,11 @@
   pld_shaderc.py compile --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]...
                  [--slangc PATH] [--spirv-val PATH] [--spirv-cross PATH] [--depfile PATH]
   pld_shaderc.py header --out <file.h> --namespace <ns> <module name>...
+  pld_shaderc.py gpu --src <module.slang> --out-dir <dir> --namespace <ns> [-I <dir>]... [--no-contract] ...
+  pld_shaderc.py gpu-header --out <file.h> --namespace <ns> <module name>...
+
+The gpu mode (pld_gpu_shader_library, the GPU layer's modules: cpp/gpu, C12 N2) is described at `compile_gpu_module`;
+the default mode below is the RHI's and is untouched by it.
 
 `compile` runs the pinned slangc on the whole module (every `[shader(...)]` entry point) twice:
   -target spirv -O2      the Vulkan payload, validated with spirv-val (Vulkan 1.3)
@@ -763,6 +768,376 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
         Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
 
 
+# ----------------------------------------------------------------------------------------------- the GPU layer's mode
+#
+# pld_gpu_shader_library (C12 N2; the plan's request 2): a module of the GPU layer (cpp/gpu, palladion/gpu/gpu.h) has no
+# bind groups. A kernel takes one pushed block ([[vk::push_constant]] ConstantBuffer<P>, at most 128 bytes) whose fields
+# are values, pointers and DescriptorHandle<T> table handles, and reaches memory through pointers only. The mode emits,
+# per module, a function returning a palladion::gpu::ShaderModule value: SPIR-V and Metal text from the pinned slangc,
+# and per entry point its stage, threads per group and, for Metal, the buffer indices of its pushed blocks.
+#
+# Checked here, so that a pipeline never meets them at run time:
+#  * every global parameter is a pushed block; no ParameterBlock, buffer, texture or sampler is declared, and an entry
+#    point takes no uniform parameter (it would be a binding);
+#  * the only descriptors the SPIR-V declares are Slang's DescriptorHandle heaps (`__slang_resource_heap`, set 0:
+#    samplers at binding 0, sampled and storage images at binding 2), which the Vulkan backend's global table provides;
+#  * every struct reachable from a pushed block, directly or through pointers, has the same offsets, sizes and strides
+#    on both targets (the existing refusal, applied to pointers: Slang lays pointed-to data out with scalar alignment in
+#    SPIR-V and naturally packed in Metal, so a float3 field agrees, while a float3 in a pushed block does not); a
+#    DescriptorHandle field is 8 bytes on both (a uint2 in SPIR-V, a resource id in Metal);
+#  * an entry function's Metal parameters are pushed blocks (`[[buffer(i)]]`) and stage inputs only.
+# Carried from the default mode: the `//! patch <entry> <kind>` directives that name an entry point, and `//! targets`.
+# A binding patch names a binding, and a module of this mode has none: refused.
+# New directive: `//! mutation-safe`, the author's declaration that no loop bound, index, address or table index in the
+# module depends on memory the GPU wrote (the hang rule: gpu.h, Mutation). Carried into the module value as
+# `mutationSafe`; a device made with a mutation on an Apple GPU refuses a module without it.
+# NO_CONTRACT (--no-contract): contraction pinned off. In SPIR-V every result of the core floating-point arithmetic
+# opcodes in NO_CONTRACT_OPS (negate, add, subtract, multiply, divide, remainder, modulo, the vector and matrix products,
+# the dot product) is decorated NoContraction, which is what Slang's `precise` emits, applied to the whole module.
+# Extended instructions (GLSL.std.450) are not decorated: Fma is a fused operation by definition, and how a driver
+# implements mix, length or the like inside one instruction is the driver's. In the Metal text, the first line is
+# `#pragma METAL fp contract(off)` (MSL 4.1 section 1.6.3: MTLMathModeSafe still fuses a*b+c within a statement, and
+# Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
+
+MUTATION_SAFE_RE = re.compile(r"^//! mutation-safe\s*$", re.M)
+OP_FNEGATE, OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV, OP_FREM, OP_FMOD = 127, 129, 131, 133, 136, 140, 141
+OP_VECTOR_TIMES_SCALAR, OP_MATRIX_TIMES_SCALAR, OP_VECTOR_TIMES_MATRIX = 142, 143, 144
+OP_MATRIX_TIMES_VECTOR, OP_MATRIX_TIMES_MATRIX, OP_OUTER_PRODUCT, OP_DOT = 145, 146, 147, 148
+NO_CONTRACT_OPS = {OP_FNEGATE, OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV, OP_FREM, OP_FMOD, OP_VECTOR_TIMES_SCALAR,
+                   OP_MATRIX_TIMES_SCALAR, OP_VECTOR_TIMES_MATRIX, OP_MATRIX_TIMES_VECTOR, OP_MATRIX_TIMES_MATRIX,
+                   OP_OUTER_PRODUCT, OP_DOT}
+DEC_NO_CONTRACTION = 42
+# Instructions that come before the annotations (SPIR-V 2.4, logical layout): capabilities, extensions, imports, the
+# memory model, entry points, execution modes, debug strings, names and module-processed lines.
+OP_EXT_INST_IMPORT, OP_SOURCE, OP_SOURCE_CONTINUED, OP_SOURCE_EXTENSION, OP_STRING, OP_MEMBER_NAME = 11, 3, 2, 4, 7, 6
+OP_EXECUTION_MODE_ID, OP_MODULE_PROCESSED, OP_LINE, OP_NO_LINE = 331, 330, 8, 317
+ANNOTATION_OPS = {71, 72, 73, 74, 75, 332, 5632, 5633}
+PREAMBLE_OPS = {OP_CAPABILITY, OP_EXTENSION, OP_EXT_INST_IMPORT, OP_MEMORY_MODEL, OP_ENTRY_POINT, OP_EXECUTION_MODE,
+                OP_EXECUTION_MODE_ID, OP_SOURCE, OP_SOURCE_CONTINUED, OP_SOURCE_EXTENSION, OP_STRING, OP_NAME,
+                OP_MEMBER_NAME, OP_MODULE_PROCESSED, OP_LINE, OP_NO_LINE}
+GPU_HEAP_NAME = "__slang_resource_heap"
+GPU_HEAP_BINDINGS = {(0, 0), (0, 2)}  # samplers; sampled and storage images (the VkMutable preset)
+METAL_CONTRACT_OFF = "#pragma METAL fp contract(off)\n"
+
+
+def no_contraction(words: list[int]) -> tuple[list[int], int]:
+    """Decorates NoContraction on every result of NO_CONTRACT_OPS that lacks it; returns the words and how many."""
+    insts = list(spirv_instructions(words))
+    have, results, insert_at = set(), [], None
+    for i, op, ops in insts:
+        if op == OP_DECORATE and len(ops) >= 2 and ops[1] == DEC_NO_CONTRACTION:
+            have.add(ops[0])
+        if op in ANNOTATION_OPS:
+            insert_at = i + len(ops) + 1
+        elif insert_at is None and op not in PREAMBLE_OPS:
+            insert_at = i
+        if op in NO_CONTRACT_OPS and len(ops) >= 2:
+            results.append(ops[1])
+    added = []
+    for r in dict.fromkeys(results):
+        if r not in have:
+            added += instruction(OP_DECORATE, [r, DEC_NO_CONTRACTION])
+    if insert_at is None:
+        insert_at = len(words)
+    return words[:insert_at] + added + words[insert_at:], len(added) // 3
+
+
+def spirv_names(words: list[int]) -> dict[int, str]:
+    out = {}
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_NAME:
+            out[ops[0]] = spirv_string(ops[1:])[0]
+    return out
+
+
+def gpu_check_descriptors(module: str, words: list[int]) -> None:
+    """Refuses any descriptor binding but Slang's DescriptorHandle heaps (set 0, bindings 0 and 2)."""
+    names = spirv_names(words)
+    sets, binds = {}, {}
+    for _, op, ops in spirv_instructions(words):
+        if op == OP_DECORATE and len(ops) >= 3 and ops[1] == DEC_DESCRIPTOR_SET:
+            sets[ops[0]] = ops[2]
+        elif op == OP_DECORATE and len(ops) >= 3 and ops[1] == DEC_BINDING:
+            binds[ops[0]] = ops[2]
+    for v in sorted(set(sets) | set(binds)):
+        key = (sets.get(v), binds.get(v))
+        if names.get(v) != GPU_HEAP_NAME or key not in GPU_HEAP_BINDINGS:
+            raise ShaderError(f"{module}: the SPIR-V declares descriptor {names.get(v, '%' + str(v))!r} at set {key[0]} "
+                              f"binding {key[1]}; a module of the GPU layer reaches memory through pointers and textures "
+                              f"through DescriptorHandle<T> fields of its pushed block, and declares no binding")
+
+
+def gpu_struct_layout(t, path: str, out: list, seen: set, handles: list) -> None:
+    """Every offset, size and stride reachable from type t (pointers followed once per struct name), as (path, what,
+    value); fields a target reports without an offset (Metal's resource ids) are listed in `handles`."""
+    if isinstance(t, str):
+        return  # a pointer to a struct already walked, named
+    kind = t.get("kind")
+    size = next((x.get("value") for x in t.get("sizes", []) if x.get("kind") == "uniform"), None)
+    if kind == "struct":
+        name = t.get("name", "")
+        if name in seen:
+            return
+        seen.add(name)
+        after = None  # the first field with no offset (a handle, in Metal's reflection)
+        for f in t.get("fields", []):
+            fp = f"{path}.{f['name']}"
+            b = f.get("binding", {})
+            if b.get("kind") != "uniform":
+                handles.append((fp, f["type"]))
+                after = after or fp
+                continue
+            if after:
+                # Metal's reflection lays a struct out without its resource ids, so the offsets it gives the fields
+                # after one are not where the fields are: they could not be checked.
+                raise ShaderError(f"{fp} follows the handle {after}: a DescriptorHandle field comes after every other "
+                                  f"field of its struct (Metal's reflection gives the fields after one no true offset)")
+            out.append((fp, "offset", b.get("offset")))
+            out.append((fp, "size", b.get("size")))
+            gpu_struct_layout(f["type"], fp, out, seen, handles)
+        out.append((path, "size", size))
+    elif kind == "array":
+        out.append((path, "array stride", t.get("uniformStride")))
+        gpu_struct_layout(t["elementType"], path + "[]", out, seen, handles)
+    elif kind == "pointer":
+        gpu_struct_layout(t.get("valueType"), path + "->", out, seen, handles)
+
+
+def gpu_push_blocks(module: str, refl: dict, target: str) -> list[dict]:
+    """The module's pushed blocks, in declaration order (Metal buffer i is the i-th), refusing any other global."""
+    blocks = []
+    for p in refl.get("parameters", []):
+        kind = p["type"].get("kind")
+        b = p.get("binding") or {}
+        if kind != "constantBuffer" or (target == "spirv" and b.get("kind") != "pushConstantBuffer"):
+            raise ShaderError(f"{module}: global parameter {p['name']!r} is not a pushed block "
+                              f"([[vk::push_constant]] ConstantBuffer<P>): a module of the GPU layer has no bindings; "
+                              f"pass memory as pointers and textures as DescriptorHandle<T> fields of the pushed block")
+        blocks.append(p)
+    return blocks
+
+
+def gpu_check_layouts(module: str, spv_refl: dict, msl_refl: dict | None) -> None:
+    spv_blocks = gpu_push_blocks(module, spv_refl, "spirv")
+    for p in spv_blocks:
+        size = next((x.get("value") for x in p["type"]["elementType"].get("sizes", []) if x.get("kind") == "uniform"), 0)
+        if size and size > 128:
+            raise ShaderError(f"{module}: pushed block {p['name']!r} is {size} bytes; a draw or dispatch takes at most 128")
+    if msl_refl is None:
+        return
+    msl_blocks = {p["name"]: p for p in gpu_push_blocks(module, msl_refl, "metal")}
+    for p in spv_blocks:
+        m = msl_blocks.get(p["name"])
+        if m is None:
+            raise ShaderError(f"{module}: pushed block {p['name']!r} is missing from the Metal reflection")
+        a, b, ha, hb = [], [], [], []
+        gpu_struct_layout(p["type"]["elementType"], p["name"], a, set(), ha)
+        try:
+            gpu_struct_layout(m["type"]["elementType"], p["name"], b, set(), hb)
+        except ShaderError as e:
+            raise ShaderError(f"{module}: {e}") from None
+        # A DescriptorHandle is a uint2 in SPIR-V and a resource id (no offset reported) in Metal: 8 bytes on both.
+        handle_paths = {h[0] for h in hb if h[1].get("kind") in ("resource", "samplerState")}
+        # Metal's reflection leaves its resource ids out of a struct's size: a struct that holds a handle is compared
+        # by its fields' offsets and sizes, each handle being 8 bytes at an 8-aligned offset in SPIR-V
+        # (gpu_check_handle_sizes), which is a resource id's size and alignment in Metal.
+        holders = {hp.rsplit(".", 1)[0] for hp in handle_paths}
+        a = [x for x in a if x[0] not in handle_paths and not (x[0] in holders and x[1] == "size")]
+        b = [y for y in b if not (y[0] in holders and y[1] == "size")]
+        for x, y in zip(a, b):
+            if x != y:
+                raise ShaderError(f"{module}: {x[0]}: {x[1]} {x[2]} in SPIR-V but {y[2]} in MSL; memory a kernel reaches "
+                                  f"from its pushed block has one byte layout on both targets (a float3 in a pushed block "
+                                  f"takes 16 bytes in Metal and 12 in SPIR-V: use a float4, or put it behind a pointer)")
+        if len(a) != len(b):
+            raise ShaderError(f"{module}: {p['name']}: the SPIR-V and MSL layouts differ in shape")
+        for hp, ht in hb:
+            if ht.get("kind") not in ("resource", "samplerState"):
+                raise ShaderError(f"{module}: {hp} has no byte offset in the Metal reflection and is not a texture or "
+                                  f"sampler handle")
+
+
+def gpu_check_handle_sizes(module: str, spv_refl: dict, msl_refl: dict | None) -> None:
+    """A field Metal reports as a texture or sampler is, in SPIR-V, an 8-byte value aligned to 8 (DescriptorHandle)."""
+    if msl_refl is None:
+        return
+    msl_blocks = {p["name"]: p for p in msl_refl.get("parameters", [])}
+    for p in spv_refl.get("parameters", []):
+        m = msl_blocks.get(p["name"])
+        if m is None:
+            continue
+        hb = []
+        gpu_struct_layout(m["type"]["elementType"], p["name"], [], set(), hb)
+        spv_fields = {}
+        def collect(t, path, seen):
+            if isinstance(t, str) or t.get("kind") != "struct" or t.get("name", "") in seen:
+                if isinstance(t, dict) and t.get("kind") == "pointer":
+                    collect(t.get("valueType"), path + "->", seen)
+                return
+            seen.add(t.get("name", ""))
+            for f in t.get("fields", []):
+                spv_fields[f"{path}.{f['name']}"] = f
+                collect(f["type"], f"{path}.{f['name']}", seen)
+        collect(p["type"]["elementType"], p["name"], set())
+        for hp, _ in hb:
+            f = spv_fields.get(hp)
+            b = (f or {}).get("binding", {})
+            if f is None or b.get("size") != 8 or b.get("offset", 1) % 8:
+                raise ShaderError(f"{module}: {hp} is a texture or sampler in Metal but not an 8-byte, 8-aligned value in "
+                                  f"SPIR-V ({b})")
+
+
+def gpu_entry_buffers(module: str, text: str, entry: str) -> list[int]:
+    """The Metal buffer indices entry function `entry` takes; anything but pushed blocks and stage inputs is refused."""
+    sig = next((m for m in SLANG_ENTRY_RE.finditer(text) if m.group(1) == entry), None)
+    if sig is None:
+        raise ShaderError(f"{module}: Slang's MSL has no entry function {entry!r}")
+    params = parameter_list(text, sig.end() - 1)
+    for bad in ("texture(", "sampler("):
+        if f"[[{bad}" in params:
+            raise ShaderError(f"{module}: {entry}'s Metal function takes a {bad[:-1]} argument; a module of the GPU "
+                              f"layer has no bindings")
+    out = []
+    for m in re.finditer(r"\[\[buffer\((\d+)\)\]\]", params):
+        arg = params[params.rfind(",", 0, m.start()) + 1:m.start()]
+        if " constant* " not in arg + " ":
+            raise ShaderError(f"{module}: {entry}'s Metal function takes buffer {m.group(1)} ({arg.strip()}), which is "
+                              f"no pushed block")
+        out.append(int(m.group(1)))
+    return sorted(out)
+
+
+def gpu_entries(module: str, spv_refl: dict, words: list[int], msl_text: str | None) -> list[dict]:
+    """Entry points: name, stage, threads per group, and (Metal) the pushed block it reads and every one it takes."""
+    interface = spirv_interface(words)
+    names = spirv_names(words)
+    blocks = [p["name"] for p in spv_refl.get("parameters", [])]
+    entries = []
+    for e in spv_refl.get("entryPoints", []):
+        stage = e["stage"]
+        if stage not in ("vertex", "fragment", "compute"):
+            raise ShaderError(f"{module}: entry point {e['name']!r} has stage {stage!r}")
+        if e["name"] not in interface:
+            raise ShaderError(f"{module}: entry point {e['name']!r} missing from the SPIR-V")
+        for prm in e.get("parameters", []):
+            if prm.get("binding", {}).get("kind") not in (None, "varyingInput", "varyingOutput"):
+                raise ShaderError(f"{module}: entry point {e['name']!r} takes uniform parameter {prm['name']!r}; put "
+                                  f"it in the module's pushed block")
+        tpg = e.get("threadGroupSize", [1, 1, 1]) if stage == "compute" else [1, 1, 1]
+        # The pushed block the entry reads: the push-constant variable in its SPIR-V interface (SPIR-V 1.4 lists every
+        # global an entry point uses), by name, at its place in declaration order.
+        used = sorted({blocks.index(names[v]) for v in interface[e["name"]]["interface"] if names.get(v) in blocks})
+        if len(used) > 1:
+            raise ShaderError(f"{module}: entry point {e['name']!r} reads pushed blocks {[blocks[i] for i in used]}; a "
+                              f"draw or dispatch takes one")
+        mask, index = 0, used[0] if used else 0
+        if msl_text:
+            takes = gpu_entry_buffers(module, msl_text, e["name"])
+            mask = sum(1 << i for i in takes)
+            if used and not mask & (1 << index):
+                raise ShaderError(f"{module}: {e['name']}'s Metal function does not take buffer {index}, its pushed block")
+        entries.append({"name": e["name"], "stage": stage, "threads": [int(x) for x in tpg], "push": index,
+                        "mask": mask})
+    if not entries:
+        raise ShaderError(f"{module}: no [shader(...)] entry points")
+    return entries
+
+
+GPU_STAGE = {"vertex": "Vertex", "fragment": "Fragment", "compute": "Compute"}
+
+
+def emit_gpu_cpp(name: str, namespace: str, spirv: bytes, msl: str, entries: list, version: str, no_contract: bool,
+                 mutation_safe: bool) -> str:
+    ns = namespace.replace(".", "::")
+    out = [f"// Generated by tools/shaders/pld_shaderc.py (gpu) from {name}.slang (Slang {version}). Do not edit.",
+           '#include "palladion/gpu/gpu.h"', "", "#include <memory>", "", "namespace {", ""]
+    out.append(f"alignas(4) const uint8_t kSpirv[] = {{\n{cpp_bytes(spirv)}\n}};")
+    out.append(f"const char kMsl[] =\n{cpp_msl(msl)};")
+    out += ["}  // namespace", "", f"namespace {ns} {{",
+            f"std::shared_ptr<const palladion::gpu::ShaderModule> {name}() {{",
+            "    using namespace palladion::gpu;",
+            "    static const std::shared_ptr<const ShaderModule> module = [] {",
+            "        auto m = std::make_shared<ShaderModule>();",
+            f'        m->id = "{ns}::{name}";',
+            "        m->spirv.assign(kSpirv, kSpirv + sizeof kSpirv);",
+            "        m->msl.assign(kMsl, sizeof kMsl - 1);",
+            "        m->entries = {"]
+    for e in entries:
+        t = e["threads"]
+        out.append(f'            {{"{e["name"]}", EntryStage::{GPU_STAGE[e["stage"]]}, {{{t[0]}, {t[1]}, {t[2]}}}, '
+                   f'{e["push"]}, 0x{e["mask"]:x}u}},')
+    out += ["        };",
+            f"        m->noContract = {'true' if no_contract else 'false'};",
+            f"        m->mutationSafe = {'true' if mutation_safe else 'false'};",
+            "        return m;", "    }();", "    return module;", "}", f"}}  // namespace {ns}", ""]
+    return "\n".join(out)
+
+
+def emit_gpu_header(namespace: str, names: list[str]) -> str:
+    ns = namespace.replace(".", "::")
+    out = ["// Generated by tools/shaders/pld_shaderc.py (gpu). Do not edit.", "#pragma once",
+           '#include "palladion/gpu/gpu.h"', "", "#include <memory>", "", f"namespace {ns} {{"]
+    out += [f"std::shared_ptr<const palladion::gpu::ShaderModule> {n}();" for n in names]
+    out += [f"}}  // namespace {ns}", ""]
+    return "\n".join(out)
+
+
+def compile_gpu_module(src: Path, out_dir: Path, namespace: str, includes: list[str], slangc: str, spirv_val: str,
+                       depfile: str | None, no_contract: bool) -> None:
+    """The gpu mode: one module of the GPU layer to <out-dir>/<name>.gen.cpp (see the section's head)."""
+    name = src.stem
+    if not re.match(r"^[a-z_][a-z0-9_]*$", name):
+        raise ShaderError(f"{src.name}: a module's file stem is a C++ identifier in lower case")
+    out_dir = out_dir.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    spv, msl, refl, mrefl = (out_dir / f"{name}{s}" for s in (".spv", ".metal", ".json", ".metal.json"))
+    src = src.resolve()
+    base = ROOT if src.is_relative_to(ROOT) else src.parent
+    common = [slangc, os.path.relpath(src, base), "-O2", "-matrix-layout-column-major", "-fvk-use-entrypoint-name"]
+    for inc in includes:
+        common += ["-I", os.path.relpath(Path(inc).resolve(), base)]
+    dep = out_dir / f"{name}.slang.d"
+    source = src.read_text()
+    targets = read_targets(name, source)
+    entry_patches, binding_patches = read_patches(source)
+    if binding_patches:
+        raise ShaderError(f"{name}: patch names {sorted(binding_patches)[0]}, a binding; a module of the GPU layer has "
+                          f"none (only patches that name an entry point apply)")
+    run(common + ["-target", "spirv", "-o", str(spv), "-reflection-json", str(refl), "-depfile", str(dep)], base)
+    if "metal" in targets:
+        run(common + ["-target", "metal", "-o", str(msl), "-reflection-json", str(mrefl)], base)
+    else:
+        msl.write_text("")
+    version = run([slangc, "-version"]).strip()
+    spv_refl = json.loads(refl.read_text())
+    msl_refl = json.loads(mrefl.read_text()) if "metal" in targets else None
+    words = spirv_words(spv.read_bytes())
+    gpu_check_descriptors(name, words)
+    gpu_check_layouts(name, spv_refl, msl_refl)
+    gpu_check_handle_sizes(name, spv_refl, msl_refl)
+    if entry_patches:
+        words = patch_spirv(words, entry_patches, {})
+    if no_contract:
+        words, _ = no_contraction(words)
+    spv.write_bytes(struct.pack(f"<{len(words)}I", *words))
+    run([spirv_val, "--target-env", "vulkan1.3", str(spv)], out_dir)
+    msl_text = ""
+    if "metal" in targets:
+        msl_text = patch_msl(msl.read_text(), name, entry_patches, {}, [])
+        if no_contract:
+            msl_text = METAL_CONTRACT_OFF + msl_text
+        msl.write_text(msl_text)
+    entries = gpu_entries(name, spv_refl, words, msl_text or None)
+    gen = out_dir / f"{name}.gen.cpp"
+    text = emit_gpu_cpp(name, namespace, spv.read_bytes(), msl_text, entries, version, no_contract,
+                        bool(MUTATION_SAFE_RE.search(source)))
+    if not gen.exists() or gen.read_text() != text:
+        gen.write_text(text)
+    if depfile:
+        deps = [str((base / d).resolve()) for d in make_prerequisites(dep.read_text())]
+        Path(depfile).write_text(f"{make_escape(str(gen))}: " + " ".join(make_escape(d) for d in deps) + "\n")
+
+
 def make_prerequisites(text: str) -> list[str]:
     """The prerequisites of every rule in a Makefile-style dependency file, unescaped, each once."""
     out: list[str] = []
@@ -796,9 +1171,30 @@ def main(argv: list[str]) -> int:
     h.add_argument("--out", required=True, type=Path)
     h.add_argument("--namespace", required=True)
     h.add_argument("names", nargs="*")
+    g = sub.add_parser("gpu")
+    g.add_argument("--src", required=True, type=Path)
+    g.add_argument("--out-dir", required=True, type=Path)
+    g.add_argument("--namespace", required=True)
+    g.add_argument("-I", dest="includes", action="append", default=[])
+    g.add_argument("--slangc", default=os.environ.get("SLANGC", "slangc"))
+    g.add_argument("--spirv-val", default=os.environ.get("SPIRV_VAL", "spirv-val"))
+    g.add_argument("--depfile")
+    g.add_argument("--no-contract", action="store_true")
+    gh = sub.add_parser("gpu-header")
+    gh.add_argument("--out", required=True, type=Path)
+    gh.add_argument("--namespace", required=True)
+    gh.add_argument("names", nargs="*")
     a = ap.parse_args(argv)
     try:
-        if a.cmd == "compile":
+        if a.cmd == "gpu":
+            compile_gpu_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile,
+                               a.no_contract)
+        elif a.cmd == "gpu-header":
+            text = emit_gpu_header(a.namespace, a.names)
+            if not a.out.exists() or a.out.read_text() != text:
+                a.out.parent.mkdir(parents=True, exist_ok=True)
+                a.out.write_text(text)
+        elif a.cmd == "compile":
             compile_module(a.src, a.out_dir, a.namespace, a.includes, a.slangc, a.spirv_val, a.depfile, a.spirv_cross)
         else:
             text = emit_header(a.namespace, a.names)

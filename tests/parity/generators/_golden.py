@@ -27,13 +27,14 @@ def f64(values) -> dict:
     return {"f64le": base64.b64encode(a.tobytes()).decode("ascii"), "shape": list(a.shape)}
 
 
-def write(name: str, cases: list, generator: str) -> Path:
+def write(name: str, cases: list, generator: str, **header) -> Path:
+    """`header`: further top-level fields the golden's readers need (a column legend, say)."""
     import manim
 
     if manim.__version__ != "0.20.1":
         sys.exit(f"goldens are made with Manim CE 0.20.1, not {manim.__version__}")
     out = ROOT / "tests" / "parity" / "goldens" / f"{name}.json"
     rel = Path(generator).resolve().relative_to(ROOT).as_posix()
-    doc = {"manim": "0.20.1", "generator": rel, "cases": cases}
+    doc = {**header, "manim": "0.20.1", "generator": rel, "cases": cases}
     out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
     return out
