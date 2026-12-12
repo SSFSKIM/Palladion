@@ -150,6 +150,7 @@ bool allZero(const Captures& c) {
         o.sync = i == 0 ? SyncMode::Derived : SyncMode::Oracle;
         std::string why;
         auto d = open(o, &why);
+        Drained drained(d);
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
@@ -177,6 +178,7 @@ bool allZero(const Captures& c) {
         o.poisonPattern = patterns[i];
         std::string why;
         auto d = open(o, &why);
+        Drained drained(d);
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;

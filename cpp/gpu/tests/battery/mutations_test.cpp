@@ -91,6 +91,7 @@ void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, 
     std::string first;
     for (const GenGraph& g : graphs) {
         auto d = testkit::open(o);
+        testkit::Drained drained(d);  // at the end of the seed, after its counts: a rejection leaves work in flight
         if (!d) {
             ADD_FAILURE() << "no device";
             return;
@@ -134,6 +135,7 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
         o.sync = sync, o.mutation = mm;
         if (sync == SyncMode::Derived) o.validation = false;
         auto d = testkit::open(o);
+        testkit::Drained drained(d);
         if (!d) {
             ADD_FAILURE() << "no device";
             return {};
@@ -225,6 +227,7 @@ TEST(Mutations, InListAndEarlierListShow) {
             DeviceOptions o = testkit::options();
             o.mutation = m;
             auto v = testkit::open(o);
+            testkit::Drained drained(v);
             ASSERT_TRUE(v);
             ::testing::TestPartResultArray caught;
             {
