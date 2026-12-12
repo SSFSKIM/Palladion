@@ -321,7 +321,13 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    constexpr uint32_t n = 1u << 18, iters = 20000, longIters = 80000;
+    // Sized for a GPU. A CPU executor runs the same shape at a sixteenth of the iterations: at the GPU size one
+    // submission took 5 to 8 s on lavapipe, growing with the host's load, and a loaded host took it past the backend's
+    // 20 s no-progress bound. Its ratio is not asserted (below), so the size changes no assertion it makes.
+    constexpr uint32_t n = 1u << 18, kGpuIters = 20000, kGpuLongIters = 80000, kCpuDivisor = 16;
+    const bool cpuExecutor = d->facts().executor == Executor::Cpu;
+    const uint32_t iters = cpuExecutor ? kGpuIters / kCpuDivisor : kGpuIters;
+    const uint32_t longIters = cpuExecutor ? kGpuLongIters / kCpuDivisor : kGpuLongIters;
     Builder b;
     const uint32_t L = b.scratch(n * 4), S = b.scratch(n * 4);
     b.compute({{L, W, kStageCompute}});  // 0: the long pass

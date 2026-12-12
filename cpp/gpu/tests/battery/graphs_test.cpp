@@ -8,16 +8,18 @@
 namespace palladion::gpu::battery {
 namespace {
 
+// Declared after its trace device: what a case left undelivered, at a failed assertion, completes before the device
+// closes, as the close's contract asks (gpu.h, Device).
+struct Completed {
+    trace::TraceDevice& t;
+    ~Completed() { t.completeAll(); }
+};
+
 void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint32_t seeds) {
     DeviceOptions opts;
     opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
     auto t = trace::TraceDevice::create(cls, opts);
-    // A seed that fails part-way leaves its submissions pending: they complete before the device closes (the close's
-    // contract, gpu.h, Device), after the seed's recording and frame went, so the failure reported is the seed's.
-    struct Drain {
-        trace::TraceDevice& t;
-        ~Drain() { t.completeAll(); }
-    } drain{*t};
+    const Completed completed{*t};
     Device& d = t->device();
     GenPipelines P(d);
     uint64_t passes = 0, kinds[5] = {};
@@ -163,6 +165,7 @@ TEST(BatteryGraphs, OnlyCompleteCapturesCountAsADifference) {
 
 TEST(TimedRows, ADeviceThatValidatesIsRefusedByWhatItReports) {
     auto t = trace::TraceDevice::create(DeviceClass::VulkanCore);
+    const Completed completed{*t};
     Device& d = t->device();
     EXPECT_TRUE(testkit::unvalidated(d));
     EXPECT_EQ(testkit::validationTag(d), "validation off");

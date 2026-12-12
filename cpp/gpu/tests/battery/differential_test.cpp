@@ -37,6 +37,7 @@ GenOptions batteryOptions(Device& d) {
 void differential(bool threads) {
     std::string why;
     auto probe = testkit::open(testkit::options(), &why);
+    testkit::Drained drained(probe);
     if (!probe) {
         if (testkit::required()) FAIL() << "no device: " << why;
         GTEST_SKIP() << "no device: " << why;
@@ -110,6 +111,7 @@ TEST(Differential, Triage) {
     const char* threads = std::getenv("PALLADION_DIFFERENTIAL_THREADS");
     std::string why;
     auto probe = testkit::open(testkit::options(), &why);
+    testkit::Drained drained(probe);
     ASSERT_TRUE(probe) << why;
     GenOptions go = batteryOptions(*probe);
     if (cuts && std::string(cuts) == "1") go.oneList = false, std::printf("[triage] the generator's own list cuts\n");
@@ -153,8 +155,8 @@ TEST(Differential, Triage) {
                 DeviceOptions o = testkit::options();
                 o.sync = mode == 0 ? SyncMode::Derived : SyncMode::Oracle;
                 auto d = testkit::open(o, &why);
-                ASSERT_TRUE(d) << why;
                 testkit::Drained drained(d);
+                ASSERT_TRUE(d) << why;
                 Captures flat;
                 for (const auto& g : runPacks(*d, graphs, po)) flat.insert(flat.end(), g.begin(), g.end());
                 ASSERT_TRUE(testkit::noErrors(*d));
