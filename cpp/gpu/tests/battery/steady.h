@@ -3,9 +3,13 @@
 #pragma once
 #include "flow.h"
 
+#include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 namespace palladion::gpu::battery {
@@ -37,11 +41,13 @@ struct Loop {
     Device& d;
     Pipeline& mix;
     std::deque<Serial> inFlight;
-    uint32_t salt = 1;
-    bool failed = false;
-    std::string why;
+    std::atomic<uint32_t> salt{1};
+    std::atomic<bool> failed{false};
+    std::string why;  // the first failure's (under failM)
+    std::mutex failM;
 
     void fail(std::string w) {
+        std::lock_guard<std::mutex> l(failM);
         if (!failed) why = std::move(w);
         failed = true;
     }
@@ -60,7 +66,7 @@ struct Loop {
         f.range = d.allocate(d.residentBudget(), kN * 4, "upload");
         f.staged = d.stage(f.range);
         if (!f.staged || f.staged->bytes().empty()) return fail("no staging memory"), false;
-        std::memset(f.staged->bytes().data(), int(salt & 0xFF), f.staged->bytes().size());
+        std::memset(f.staged->bytes().data(), int(salt.load() & 0xFF), f.staged->bytes().size());
         return true;
     }
     // Its copy committed, its graph recorded and submitted.
@@ -72,7 +78,7 @@ struct Loop {
         PassEncoder* e = l ? l->compute(0) : nullptr;
         if (!e) return fail("the pass did not open: " + rec->refusal()), 0;
         DiffPush p;
-        p.n = uint32_t(s.scratchWords), p.width = s.width, p.salt = salt++;
+        p.n = uint32_t(s.scratchWords), p.width = s.width, p.salt = salt.fetch_add(1);
         p.src0 = pin.address, p.dst = e->address(0), p.texOut = e->handle(1);
         p.flags = kReadSrc0 | kWriteDst | kWriteTex;
         e->dispatch(&mix, &p, sizeof p, (p.n + 63) / 64);
@@ -101,6 +107,46 @@ struct Loop {
             if (const Serial s = frame(shapes[i % shapes.size()])) inFlight.push_back(s);
         }
         drain();
+    }
+    // `n` frames, cycling through `shapes`, recorded and submitted by `workers` threads at once, with at most `depth` in
+    // flight between them (a frame's slot comes back when its completion is delivered). One worker is run().
+    void runWorkers(const std::vector<Shape>& shapes, uint32_t n, uint32_t depth, uint32_t workers) {
+        if (workers <= 1) return run(shapes, n, depth);
+        struct Slots {  // outlives the callbacks that give a slot back
+            std::mutex m;
+            std::condition_variable cv;
+            uint32_t out = 0, bad = 0;
+        };
+        auto slots = std::make_shared<Slots>();
+        std::atomic<uint32_t> next{0};
+        std::vector<std::thread> ts;
+        for (uint32_t w = 0; w < workers; ++w)
+            ts.emplace_back([&, slots] {
+                for (uint32_t i; (i = next.fetch_add(1)) < n && !failed;) {
+                    {
+                        std::unique_lock<std::mutex> l(slots->m);
+                        slots->cv.wait(l, [&] { return slots->out < depth; });
+                        ++slots->out;
+                    }
+                    const Serial s = frame(shapes[i % shapes.size()]);
+                    if (!s) {
+                        std::lock_guard<std::mutex> l(slots->m);
+                        --slots->out;
+                        slots->cv.notify_all();
+                        continue;
+                    }
+                    d.onComplete(s, [slots](const Completion& c) {
+                        std::lock_guard<std::mutex> l(slots->m);
+                        --slots->out;
+                        if (c.outcome != Outcome::Completed) ++slots->bad;
+                        slots->cv.notify_all();
+                    });
+                }
+            });
+        for (std::thread& t : ts) t.join();
+        std::unique_lock<std::mutex> l(slots->m);
+        slots->cv.wait(l, [&] { return slots->out == 0; });
+        if (slots->bad) fail("a frame did not complete");
     }
     // `n` frames at once (a burst), then every one waited for. The burst is the loop's peak whatever the device's
     // speed, and without holding the completion thread: every frame is admitted and its staging taken before any copy

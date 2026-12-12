@@ -11,11 +11,26 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace palladion::gpu::battery {
 namespace {
 
 namespace shaders = palladion::gpu::battery;
+
+// The recording threads of each arm (PALLADION_GPU_RATE_WORKERS, a comma list; 1 and 4 by default).
+std::vector<uint32_t> workerArms() {
+    std::vector<uint32_t> out;
+    const char* e = std::getenv("PALLADION_GPU_RATE_WORKERS");
+    for (const char* p = e ? e : "1,4"; *p;) {
+        char* end = nullptr;
+        const long n = std::strtol(p, &end, 10);
+        if (end == p) break;
+        if (n > 0) out.push_back(uint32_t(n));
+        p = *end ? end + 1 : end;
+    }
+    return out.empty() ? std::vector<uint32_t>{1} : out;
+}
 
 uint32_t framesPerPoint() {
     const char* e = std::getenv("PALLADION_GPU_RATE_FRAMES");
@@ -39,15 +54,16 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                 "earlier; hook us mean/max; admissions waited; on a frame's path made/released, pressure frees; Metal "
                 "feedback hold us mean/max)\n",
                 testkit::executor().c_str(), frames);
+    for (uint32_t workers : workerArms())
     for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
-        L.run({A}, 2 * depth + 4, depth);  // the warm-up this depth needs
+        L.runWorkers({A}, 2 * depth + 4, depth, workers);  // the warm-up this depth needs
         ASSERT_FALSE(L.failed) << L.why;
         testkit::resetDriverCounts();
         testkit::resetInstruments();
         const testkit::Reclaim r0 = testkit::reclaim(*d);
         const testkit::FeedbackHold h0 = testkit::feedbackHold(*d);
         const auto t0 = std::chrono::steady_clock::now();
-        L.run({A}, frames, depth);
+        L.runWorkers({A}, frames, depth, workers);
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         ASSERT_FALSE(L.failed) << L.why;
         const testkit::DriverCounts c = testkit::driverCounts();
@@ -61,10 +77,10 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         const size_t rec = size_t(testkit::Role::Recording);
         const double per = 1e-3 / frames;  // ns totals to us per frame
         const uint64_t holds = h1.count - h0.count;
-        std::printf("[gpu-battery] %s: depth %u: %.0f fps; submit %.1f us (queue %.1f); lock waits %llu, %.2f us; "
+        std::printf("[gpu-battery] %s: workers %u, depth %u: %.0f fps; submit %.1f us (queue %.1f); lock waits %llu, %.2f us; "
                     "end-to-delivery %.1f/%.1f us, %llu held %.1f us at most; hooks %.1f/%.1f us; admissions waited %llu; made %llu, "
                     "released %llu, pressure %llu; feedback hold %.1f/%.1f us\n",
-                    testkit::executor().c_str(), depth, frames / s, double(in.submitNs) * per,
+                    testkit::executor().c_str(), workers, depth, frames / s, double(in.submitNs) * per,
                     double(in.backendSubmitNs) * per, (unsigned long long)in.lockWaits[rec],
                     double(in.lockWaitNs[rec]) * per,
                     in.delivered ? double(in.finishToDeliveryNs) / 1e3 / double(in.delivered) : 0.0,
@@ -80,14 +96,14 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         const auto waited = [&](testkit::Role role) { return double(in.lockWaitNs[size_t(role)]) * per; };
         testkit::resetInstruments();
         testkit::timeLockHolds(true);
-        L.run({A}, frames, depth);
+        L.runWorkers({A}, frames, depth, workers);
         testkit::timeLockHolds(false);
         ASSERT_FALSE(L.failed) << L.why;
         const testkit::Instruments held = testkit::instruments();
-        std::printf("[gpu-battery] %s: depth %u: device lock waited us/frame: admitting %.2f, record %.2f, recording %.2f, "
+        std::printf("[gpu-battery] %s: workers %u, depth %u: device lock waited us/frame: admitting %.2f, record %.2f, recording %.2f, "
                     "submitting %.2f, delivering %.2f, reclaiming %.2f; submitters' lock %.2f; longest hold %.1f us "
                     "(instrumented arm)\n",
-                    testkit::executor().c_str(), depth, waited(testkit::Role::Admitting), double(in.recordLockWaitNs) * per,
+                    testkit::executor().c_str(), workers, depth, waited(testkit::Role::Admitting), double(in.recordLockWaitNs) * per,
                     waited(testkit::Role::Recording), waited(testkit::Role::Submitting), waited(testkit::Role::Delivering),
                     waited(testkit::Role::Reclaiming), double(in.submitLockWaitNs) * per, double(held.lockHoldMaxNs) / 1e3);
         EXPECT_FALSE(in.holdsTimed) << "the timed arm read a clock at every hold";
