@@ -75,10 +75,12 @@ timeout = 5
 # `TheBoundHoldsOnTheUnitSample`): the bound's 21 runs and the switch crossing, about 117 s on 4 cores
 # in release, outside ctest's bound for the test. Unit keeps the small sample; this keeps the evidence
 # in premerge, so a failure here stops a landing as a unit failure does. Release only: sanitize gains
-# nothing from the larger sample that the unit sample does not already show it.
+# nothing from the larger sample that the unit sample does not already show it. PALLADION_SELF_CHECK=1
+# as the release ctest preset sets it: a job that runs the binary itself must set it, or it loses the
+# comparison with the reference realization and the snapshot's full validation.
 name = "k5d-suite-sample"
 hosts = ["linux"]
 needs = ["build"]
-run = "K5D_SAMPLE=1 build/release/cpp/eval/pld_eval_lattice_lines_test --gtest_filter='K5dCriteria.*OnTheSuitesSample'"
+run = "PALLADION_SELF_CHECK=1 K5D_SAMPLE=1 build/release/cpp/eval/pld_eval_lattice_lines_test --gtest_filter='K5dCriteria.*OnTheSuitesSample'"
 groups = ["premerge"]
 timeout = 30
