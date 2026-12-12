@@ -4740,7 +4740,7 @@ TEST(K5dWriter, AMapFloat32CannotHoldRefusesBelowTheSwitchAndPastItTheFillAloneI
   }
 }
 
-TEST(K5dWriter, DecideRebaseAnswersEachOutcomeAndThePlainFormNoPart) {
+TEST(K5dWriter, DecideRebaseAnswersPlainCulledWrittenAndPlainPastSwitch) {
   // A small square under a world of zoom 10^4: 10^6 frame units off (past the switch: both parts
   // culled) and at the origin (below it under the switch's form; written, fill and stroke, forced
   // re-based). The plain form answers Plain with no part, as a caller that does not call it

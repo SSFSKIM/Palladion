@@ -47,12 +47,13 @@
 //   does; rebased_draws writes what it decides, after keeps_plain's inline overlay_keeps_plain.
 //   Against the plain form, which refuses a frame whose draw holds a transform or scene map
 //   float32 cannot hold: a re-based draw left out writes no map, so it does not refuse its frame,
-//   as for any draw that cannot show; and a re-based fill's maps are composed about q0, so it
-//   refuses its frame only where those maps do not fit float32 either. A draw whose maps overflow
-//   only in their translation has local points float32 cannot hold, and a stroke's cut keeps the
-//   plain form's float32 test on the points as written, before re-basing (curve_clip.h): such a
-//   stroke is cut to nothing, so past the switch such a draw can be written with its fill and
-//   without its stroke, and its frame is accepted (a named limit). A draw past the switch that
+//   as for any draw that cannot show; and a written re-based draw's maps are composed about q0,
+//   so it refuses its frame only where those maps do not fit float32 either. Where the points
+//   themselves lie past float32 (as when the linear part is small), a stroke's line segments are
+//   cut to nothing by the cut's float32 test on the points as written, before re-basing
+//   (curve_clip.cpp cut_line); its curve pieces kept whole are not tested. So past the switch such
+//   a draw can be written with its fill and without its stroke, and its frame is accepted (a named
+//   limit). A draw past the switch that
 //   keeps the plain form (a stroke's reach past float32's, a refused fill), and every draw below
 //   the switch, refuses as the plain form does.
 //   So a draw past the switch is written inline, cut and re-based at every shutter step, with
