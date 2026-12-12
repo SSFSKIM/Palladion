@@ -96,6 +96,27 @@ TEST_P(Trace, EachRunLetsItsFrameGo) {
   }
 }
 
+// A record callback that throws on a list's worker thread: the worker is joined, its exception reaches the run as its
+// list's error, and the run's frame is let go after its submissions completed (without the join guard the exception
+// ends the process).
+TEST_P(Trace, AWorkerThatThrowsIsJoinedAndReported) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  check::Run r;
+  r.name = "throws";
+  r.build = [](const RegistrySnapshot& s) {
+    GraphBuilder b(s);
+    const NodeRef src = b.add("g.source", {Value::u32(1)});
+    const NodeRef t = b.add("g.throws", {}, {{Input::of(src)}});
+    b.picture(t);
+    b.root(RootKind::Output, b.add("g.encode", {}, {{Input::of(t)}}));
+    return b.build();
+  };
+  r.tuning = {{"lists_per_frame", 2}};
+  const Outcome o = execute(ex_, r);
+  EXPECT_NE(o.error.find("threw: g.throws' record callback"), std::string::npos) << o.error;
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+
 // ---- The forms' rounding on the CPU: the oracle (exact.h) -------------------------------------------------------------
 
 float host_half(float x) { return float(static_cast<_Float16>(x)); }  // the host's conversion: round to nearest even

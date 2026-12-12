@@ -506,6 +506,18 @@ void register_check(Registry& r) {
     g.line("g.tag", "g.tag");
   }
 
+  // g.throws: a record callback that throws (the harness's test: a worker's exception is joined and reported).
+  {
+    g.kind(stage6("g.throws", {port("in", display())}, {}));
+    Implementation i;
+    i.kind = i.id = "g.throws";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "throws"); };
+    i.exec.record = [](RecordContext&) { throw std::runtime_error("g.throws' record callback"); };
+    g.impl(std::move(i), {});
+    g.line("g.throws", "g.throws");
+  }
+
   // g.field: one identity group, a GPU member and a CPU member.
   {
     NodeKind k;

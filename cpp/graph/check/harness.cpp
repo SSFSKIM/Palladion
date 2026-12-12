@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -55,6 +56,18 @@ const float* floats(const std::vector<std::uint8_t>& b) { return reinterpret_cas
 const std::uint32_t* words(const std::vector<std::uint8_t>& b) { return reinterpret_cast<const std::uint32_t*>(b.data()); }
 
 namespace {
+
+/// Threads joined when it goes, however the scope is left.
+struct Joined {
+  std::vector<std::thread> threads;
+  Joined() = default;
+  Joined(const Joined&) = delete;
+  Joined& operator=(const Joined&) = delete;
+  ~Joined() {
+    for (std::thread& t : threads)
+      if (t.joinable()) t.join();
+  }
+};
 
 class Pick final : public Chooser {
  public:
@@ -175,7 +188,8 @@ Outcome execute(const Exec& ex, const Run& run) {
     // Every exit below lets the frame and the recording go, after whatever was submitted has completed: the instance and
     // the Pipelines set (ctx.pipelines, held by `ex`) outlive the wait on every submission made from them (N2's rule).
     // An exception between the recording and its wait (an allocation, a thread not started) takes the same path, through
-    // `settled` below.
+    // `settled` below, in this order: the recording threads joined (their scope is inside), every submission completed,
+    // then the recording and the frame let go.
     std::shared_ptr<gpu::Recording> rec;
     gpu::Serial last = 0;
     bool finished = false;
@@ -233,10 +247,21 @@ Outcome execute(const Exec& ex, const Run& run) {
         if (!record_list(I, ui, l, *rec, dev, ctx, &x)) err = x.empty() ? "list " + std::to_string(l) + " was refused" : x;
       };
       if (run.threads && sd.listCount > 1) {
-        std::vector<std::thread> ts;
+        // Every started worker is joined on every exit, a failure to start a later one included (a joinable thread
+        // destroyed unjoined would end the process before `settled` could drain the recording); a worker's exception
+        // is caught on its thread and handed to this one as its list's error.
+        Joined workers;
+        workers.threads.reserve(sd.listCount);
         for (std::uint32_t l = 0; l < sd.listCount; ++l)
-          ts.emplace_back([&, l] { record_one(sd.firstList + l, errs[l]); });
-        for (std::thread& t : ts) t.join();
+          workers.threads.emplace_back([&, l] {
+            try {
+              record_one(sd.firstList + l, errs[l]);
+            } catch (const std::exception& x) {
+              errs[l] = "list " + std::to_string(sd.firstList + l) + " threw: " + x.what();
+            } catch (...) {
+              errs[l] = "list " + std::to_string(sd.firstList + l) + " threw";
+            }
+          });
       } else {
         for (std::uint32_t l = 0; l < sd.listCount; ++l) record_one(sd.firstList + l, errs[l]);
       }
