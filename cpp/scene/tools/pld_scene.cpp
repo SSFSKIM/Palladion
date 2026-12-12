@@ -764,6 +764,7 @@ int sheet(const Args& a) {
     return 1;
   }
   const scene::OpenStages& s = r->stages;
+  for (const auto& [f, why] : r->refused) std::fprintf(stderr, "pld-scene: frame %lld refused:\n%s", (long long)f, why.c_str());
   std::printf(
       "{\"package\": \"%s\", \"frames\": %zu, \"described\": %llu,\n"
       " \"realized\": {\"draws\": %llu, \"referenced\": %llu, \"paths\": %llu, \"referenced_paths\": %llu},\n"

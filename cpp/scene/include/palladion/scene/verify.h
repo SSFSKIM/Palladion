@@ -75,8 +75,10 @@ std::string summary(const VerifyResult& r);
 /// package opened again through the same cache and the same frames described by another fresh
 /// worker.
 struct SheetResult {
-  std::vector<std::int64_t> frames;
-  std::uint64_t described = 0;  // frames not refused
+  std::uint32_t requested = 0;       // the frames asked for (two may land on one frame of a short scene)
+  std::vector<std::int64_t> frames;  // the distinct frames
+  std::uint64_t described = 0;       // frames not refused
+  std::vector<std::pair<std::int64_t, std::string>> refused;  // per frame refused: its diagnostics
   // (1) What the sheet realized of the resident slots, against what its descriptions reference.
   std::uint64_t realized_draws = 0, realized_paths = 0;
   std::uint64_t referenced_draws = 0, referenced_paths = 0;  // of those realized, referenced
@@ -85,11 +87,14 @@ struct SheetResult {
   std::uint64_t opened_again = 0, realized_again = 0;
   OpenStages stages;          // the first open's
   double second_verify_ms = 0;  // the full verification the second open still pays
+  /// Every frame described, and both counts as D8 states them.
   bool ok() const {
-    return realized_draws == referenced_draws && realized_paths == referenced_paths && same_scene &&
-           opened_again == 0 && realized_again == 0;
+    return !frames.empty() && described == frames.size() && realized_draws == referenced_draws &&
+           realized_paths == referenced_paths && same_scene && opened_again == 0 && realized_again == 0;
   }
 };
+/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or 0 shutter steps; nothing, with the
+/// opening's diagnostics, for a package that does not open.
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
                                          std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
 

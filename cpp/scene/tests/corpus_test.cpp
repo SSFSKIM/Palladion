@@ -181,6 +181,23 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
     frames += r.frames - r.refused_both;
   }
   EXPECT_EQ(past, frames);
+  // A contact sheet whose frames are all refused counts nothing realized against nothing
+  // referenced; it is still no sheet, and it says why.
+  ir::Diagnostics d;
+  const auto sheet = contact_sheet(built->file, 12, 1, d);
+  ASSERT_TRUE(sheet) << messages(d);
+  EXPECT_EQ(sheet->requested, 12u);
+  EXPECT_EQ(sheet->described, 0u);
+  EXPECT_FALSE(sheet->ok());
+  ASSERT_EQ(sheet->refused.size(), sheet->frames.size());
+  EXPECT_NE(sheet->refused.front().second.find("past K5.d's switch"), std::string::npos)
+      << sheet->refused.front().second;
+  // And a sheet of no frames, or of no shutter step, is refused rather than passed empty.
+  for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
+    ir::Diagnostics z;
+    EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
+    EXPECT_TRUE(z.has_errors()) << count << " frames, " << steps << " steps";
+  }
 }
 
 /// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip

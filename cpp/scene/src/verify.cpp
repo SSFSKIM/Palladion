@@ -255,10 +255,17 @@ std::string summary(const VerifyResult& r) {
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
                                          std::uint32_t shutter_steps, ir::Diagnostics& diagnostics) {
+  if (frames == 0 || shutter_steps == 0) {
+    diagnostics.add(ir::code("SNAPSHOT_INVALID"), std::string("contact sheet: ") +
+                                                      (frames == 0 ? "0 frames" : "shutter_steps: 0") +
+                                                      "; a sheet has at least one frame and one shutter step");
+    return std::nullopt;
+  }
   SceneCache cache;
   const auto opened = cache.open(package, diagnostics);
   if (!opened) return std::nullopt;
   SheetResult r;
+  r.requested = frames;
   r.stages = opened->stages();
   const std::int64_t duration = std::max<std::int64_t>(opened->duration(), 1);
   for (std::uint32_t k = 0; k < frames; ++k) {
@@ -271,7 +278,10 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
     Worker w(opened);
     for (std::int64_t f : r.frames) {
       ir::Diagnostics x;
-      if (auto d = w.describe(f, shutter_steps, x)) held.push_back(std::move(d));
+      if (auto d = w.describe(f, shutter_steps, x))
+        held.push_back(std::move(d));
+      else
+        r.refused.emplace_back(f, messages(x));
     }
   }
   r.described = held.size();
