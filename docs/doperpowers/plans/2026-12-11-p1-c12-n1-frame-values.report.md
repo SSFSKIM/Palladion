@@ -644,3 +644,47 @@ The packages, the measurement worktree and its builds on both machines are remov
 **Residue, logged:**
 - No edit pair holds a mesh, so the mesh matching in `AnEditNamesNewGeometryOnlyForTheDrawsItChanged` is collected but never exercised. This predates round 3 (its finding 6).
 - The scene cache's diagnostics copy can throw. The opening caller copies its opener's diagnostics into its own after the scene is already in the cache and the key's opening has ended. If that copy throws (allocation), the caller and the key's waiters get the exception though the scene is cached, and the next call is a hit. The window is an allocation failure while copying a few strings, and the cache's state stays consistent.
+
+## M3b (in progress; local branch `c12/n1-m3b` from `ecf34e4fc`; before M3 lands)
+
+### Item 1: D6's paint walk under a varying rank (form A, ruled by C12's writer 2026-12-12)
+
+Commits: `5b7a5c827` (the tests, seen failing), `58b29a7f1` (the fix), `b68893795` (a rank's step writes no record again).
+
+- **The design as built.** A mover is a node whose ZIndex or PaintRank step can vary. At open, the skeleton is the resident paint order with each mover's subtree cut out into a segment of its own. Each parent with movers keeps its constant children's keys, sorted, with their subtree ends. The static walk is made per segment, its items marked with skeleton positions.
+  - Per worker and per shutter-step scene, one place per mover: found by a binary search among its constant siblings when its rank's step ran in an advance, else kept.
+  - The walk merges the placements into the segments' items, splitting a run where a mover goes inside it.
+  - No interval table was added: the advance's rerun list is the interval test.
+  - A kept place holds because the constant siblings' keys and ends are fixed at open. Visibility through a mover's ancestors is read again at every step.
+- **The rehash under form A.** The L2 groups hashed again are those over the stretch between the old and new lists' common prefix and suffix, plus those holding a record written again.
+- **Under the self-check:** every overlay step's walk is compared with the sort-everything walk (`paint()`) over its scene, and its hash with one made from scratch.
+- **A rank's step writes no record again.** No Draw2 field reads ZIndex or PaintRank; only the paint order reads them (`frame_snapshot.cpp`'s `paint()`, and `range.cpp`). Its own test, `AFrameWhereOnlyARankMovesKeepsItsRecords`, was seen failing at `58b29a7f1`: 32 and 228 records written again at 1 and 8 steps.
+- **A card's content** is not ordered by this walk. `Writer::card` sorts it with `paint()` and writes it whole every frame (`D3`), so it keeps no order state. A mover in a card is a corpus case.
+
+Figures (untimed counts, `palladion-cpu`, at `b68893795`; the self-check off for the counts, on for every equality test):
+
+| fixture | steps | worker bytes (without the rank) | walk visits a frame | groups hashed: frame 0, then a frame |
+|---|---|---|---|---|
+| rank 715 | 1 | 4,386 (4,313) | 3 (10,726 before) | 20, then 1 |
+| rank 7,143 | 1 | 10,018 (9,945) | 3 (107,146 before) | 196, then 1 |
+| rank 715 | 8 | 25,281 (24,760) | 24 (85,808 before) | 160, then 8 |
+| rank 7,143 | 8 | 70,337 (69,816) | 24 (857,168 before) | 1,568, then 8 |
+
+- **The windowed variant** (ZIndex tweened over frames 8 to 12 of 24): movers are placed only on frames 8 to 12 (1 a step). Every other frame places 0, visits 3 (24 at 8 steps) at both sizes, and hashes 1 group a step.
+- **715 movers, one in each of 715 parents:** 1,431 visits a step, 9,782 comparisons (13.7 a mover: a search of 13 siblings and the sort of the insertions), and 1 group a step once the order holds. Under one parent: 1,431 visits and 10,148 to 12,642 comparisons.
+- **The worst case** (`root_rank`: a root square crossing every equation once) is counted: it rehashes every group on the one frame it crosses. Its time at 10,000 and 100,000 draws is a measured run that waits for C12's word.
+- **The packages for the closing pass:** `DISABLED_WriteSparsePackages` writes `rank`, `rank_window`, `ranks` and `root_rank` at 715 and 7,143 copies, for `pld-scene verify --all-modes` under the self-check.
+
+### Item 2: the leaf of four records, isolated (`4c5682387`)
+
+- **Built:**
+  - `leaf4.h`, `src/leaf4.cpp`: the leaf, the list hash, `encode_draw2` (direct stores) and `Leaf4Hasher`.
+  - `src/blake3_many.h`: N1's prototype of `blake3_hash_many`.
+- **Leaf4Hasher:** it stages 512 records a window into one accumulator per block count. The accumulators are kept across windows and flushed in whole multiples of the SIMD width. The public hasher takes a lone leaf, the short last leaf, and any leaf over one chunk.
+- **Tests and goldens:** the known-answer test (1 to 17 inputs at 1 to 16 blocks), and the batched leaves against the public ones. On `adv_g4` at 100,002 records, 25,000 of 25,001 leaves go through the routine in 588 calls at degree 16, with none alone. Goldens at 0, 1, 4, 5, 2,048, 2,049 and 4,097 records, in `tests/data/golden_leaf4.txt`.
+- **The direct-store encoder** equals the Encoder's bytes on 113,551 records over 25 corpus fixtures at 1 and 8 steps. The other nine fixtures refuse every frame or draw only 3D.
+- **Not verified:** the known-answer test on NEON; the accumulator's cost on `adv_g4`; and D18's full table on both machines.
+
+### Item 3: the `decide_rebase` carry (read only)
+
+The list went to N1's controller; it is accepted with the order: D18's record and writer first, then the carry on top once the fused bounds are on main. Keeping the cut's bounds beside a memoised cut is part of the carry. Nothing of it is built yet.
