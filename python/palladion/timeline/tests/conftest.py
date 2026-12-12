@@ -57,3 +57,11 @@ def pld_ir(tmp_path: Path) -> PldIr:
             pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
         pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
     return PldIr(exe, tmp_path)
+
+
+@pytest.fixture
+def remove_class(monkeypatch) -> type:
+    """V5's `Remove`, or the stand-in in its place (`remove_standin.install`)."""
+    from palladion.timeline.tests import remove_standin
+
+    return remove_standin.install(monkeypatch)
