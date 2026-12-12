@@ -377,7 +377,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
           e->dispatch(encode, &q, sizeof q, pp.line(encode, n));
         } else {
-          EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0), 0};
+          EffectEncodePush<TintParams> q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0)};
           e->dispatch(fused, &q, sizeof q, pp.line(fused, n));
         }
       });

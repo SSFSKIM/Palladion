@@ -219,6 +219,23 @@ std::array<float, 4> effect_texel(std::uint32_t x, std::uint32_t y, Half half) {
   return o;
 }
 
+std::array<float, 4> grain_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed, const std::array<float, 4>& amount) {
+  const std::array<float, 4> s = source_texel(x, y, 3);
+  std::array<float, 4> o{};
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    const float d = unit(mix(x, y, seed, i)) - 0.5f;
+    const float m = d * amount[i];
+    o[i] = round_unorm8(s[i] + m);
+  }
+  return o;
+}
+
+std::array<float, 4> field_texel_h16(std::uint32_t x, std::uint32_t y, std::uint32_t salt, std::uint32_t seed) {
+  std::array<float, 4> o{};
+  for (std::uint32_t i = 0; i < 4; ++i) o[i] = round_half(unit(mix(x, y, salt + i, seed)));
+  return o;
+}
+
 std::array<float, 8> ulp_moved(const std::string& kind, std::array<float, 8> p) {
   const int first = op_of(kind) == Op::Lerp ? 4 : 0;
   for (int i = first; i < first + 4; ++i) p[i] = from(bits(p[i]) + 1u);

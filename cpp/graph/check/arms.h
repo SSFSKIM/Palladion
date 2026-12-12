@@ -7,8 +7,9 @@
 //              the control (the fused form with link 0's multiply operand one ulp off, over inputs chosen to straddle
 //              link 0's binary16 or 8-bit rounding: exact.h) differs from the unfused chain on every executor, by
 //              construction
-//   insertion  a package-style data texel (stage 1), frame effect and frame filter (stage 6), each a kPassNoAddress
-//              pass inserted into a graph that rendered without it; the effect separate and specialised, equal bits
+//   insertion  package-style data texels (stage 1: R32Uint, and binary16 through the wrapper's roundHalf), frame
+//              effects and a frame filter (stage 6), each a kPassNoAddress pass inserted into a graph that rendered
+//              without it, each pushed its node's seed; the effects (one stochastic) separate and specialised, equal bits
 //   identity   g.field's GPU and CPU members: equal bytes under every pick of the chooser, and the CPU's values
 //   roots      the picture's bytes with and without the ids root and the cache root
 //   entity     ids through a keep blur equal the input's; through a remap warp, the CPU's nearest fetch

@@ -1,6 +1,7 @@
 // The pushed blocks of shaders/graph's kernels, as the kernels declare them (the shader tool checked each layout across
 // SPIR-V and Metal); the C++ side of each is here, shared by the test kinds and graph-check's cost cases.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace palladion::graph::check {
@@ -48,6 +49,8 @@ struct TagPush {
   std::uint64_t input, field, output;
 };
 static_assert(sizeof(TagPush) == 40);
+/// kinds.slang's csTagF: TagPush's layout, its field a float texture.
+using TagFPush = TagPush;
 struct FieldPush {
   std::uint32_t extent[2], seed, pad;
   std::uint64_t output;
@@ -62,14 +65,22 @@ static_assert(sizeof(RecordsPush) == 40);
 struct TintParams {
   float gain[4], bias[4];
 };
-struct EffectEncodePush {
-  std::uint64_t bytes;
-  std::uint32_t width, first, count, pad0, pad1, pad2;
-  TintParams params;
-  std::uint64_t input;
-  std::uint64_t pad3 = 0;  // the block is aligned to 16 (TintParams' float4s) and rounded to 80 on both targets
+struct GrainParams {
+  float amount[4];
 };
-static_assert(sizeof(EffectEncodePush) == 80);
+/// encodeover.slang's EffectEncodePush<P> (effect_encode.slang, grain_encode.slang): the encode's fields, the effect
+/// node's seed, the effect's Params, the input's handle. Aligned to 16 (the Params' float4s) on both targets.
+template <class P>
+struct alignas(16) EffectEncodePush {
+  std::uint64_t bytes;
+  std::uint32_t width, first, count, seed, pad0, pad1;
+  P params;
+  std::uint64_t input;
+};
+static_assert(sizeof(EffectEncodePush<TintParams>) == 80);
+static_assert(offsetof(EffectEncodePush<TintParams>, params) == 32 && offsetof(EffectEncodePush<TintParams>, input) == 64);
+static_assert(sizeof(EffectEncodePush<GrainParams>) == 64);
+static_assert(offsetof(EffectEncodePush<GrainParams>, input) == 48);
 /// palladion/graph/package.slang's PackagePush<P, Out>: the wrapper's 32 plain bytes, Params, the two handles.
 template <class P>
 struct PackagePush {
@@ -86,6 +97,7 @@ struct MaxFilterParams {
 };
 static_assert(sizeof(PackagePush<HashTexelParams>) == 56);
 static_assert(sizeof(PackagePush<TintParams>) == 80);
+static_assert(sizeof(PackagePush<GrainParams>) == 64);
 static_assert(sizeof(PackagePush<MaxFilterParams>) == 56);
 static_assert(sizeof(PackagePush<TintParams>) - 32 - 16 <= 80, "the wrapper keeps 48 of the 128 bytes");
 

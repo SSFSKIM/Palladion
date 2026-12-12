@@ -2,7 +2,7 @@
 #   palladion/graph/forms.slang    the forms' rounding functions, shared by every fused kernel (N4's, N5's)
 #   palladion/graph/package.slang  NX6's package-kernel signatures per extension point
 # and N3's test kernels (graph-check, cpp/graph/check/). Built through tools/shaders' pld_gpu_shader_library; the
-# helper modules (testops.slang, pkgtypes.slang and the two above) are imported, not listed.
+# helper modules (testops.slang, pkgtypes.slang, encodeover.slang and the two above) are imported, not listed.
 #
 # A kernel here imports palladion.graph.<name> relative to this directory: shaders/graph is not on the tool's include
 # path, so a fused kernel elsewhere cannot import forms.slang yet (a request to N2 for an include option).
@@ -10,8 +10,8 @@
 # Every kernel with contraction pinned off (the noContract mark the registry asks of fused forms and the members they
 # replace).
 pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT
-  SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_effect.slang pkg_filter.slang effect_encode.slang
-          cost.slang unorm8_check.slang)
+  SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_texel_h16.slang pkg_effect.slang pkg_grain.slang
+          pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang)
 
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).

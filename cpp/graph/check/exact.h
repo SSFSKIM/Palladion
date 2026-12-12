@@ -1,8 +1,8 @@
 // What graph-check computes on the CPU with every binary32 operation rounded on its own: exact.cpp is built with
 // contraction off (the target's -ffp-contract=off and the STDC pragma), so no multiply and add there fuse. The forms'
-// rounding as the kernels compute it, and the fusion chains: the expected words the arms check and print beside a
-// difference, the fusion control's inputs and its proof (that it differs by construction), and the pin's evidence
-// probe's two words.
+// rounding as the kernels compute it, the fusion chains and the package kernels: the expected words the arms check and
+// print beside a difference, the fusion control's inputs and its proof (that it differs by construction), and the pin's
+// evidence probe's two words.
 #pragma once
 #include <array>
 #include <cstddef>
@@ -38,7 +38,6 @@ std::uint32_t unorm8_code_fused(float x);
 /// which round half up sends to 128); it is the first of its two.
 std::vector<float> unorm8_boundary_inputs();
 
-
 /// How a binary16 product is rounded where the chains are evaluated: by the forms' function (what every kernel does
 /// now), or as runs A and B (34e3c543b, both Vulkan executors) were found to: toward zero (the store's conversion, with
 /// the kernel's cast round trip dropped) or not at all (the fused kernel, the round trip dropped). The store rounds
@@ -61,6 +60,12 @@ std::vector<std::array<float, 8>> chain_params(const Chain& ch, std::uint32_t se
 /// The insertion arm's frame effect at (x, y): Tint (colour * gain + bias, each operation rounded on its own) over
 /// g.source's texel of seed 3, then its binary16 form.
 std::array<float, 4> effect_texel(std::uint32_t x, std::uint32_t y, Half half = Half::Forms);
+/// The insertion arm's stochastic frame effect at (x, y): Grain (colour + (n - 0.5) * amount, n four 24-bit fractions
+/// of a hash of the pixel and the node's seed) over g.source's texel of seed 3, then its 8-bit form.
+std::array<float, 4> grain_texel(std::uint32_t x, std::uint32_t y, std::uint32_t seed, const std::array<float, 4>& amount);
+/// The insertion arm's data texel into a binary16 product (pkgtypes.slang's FieldTexel) at (x, y), with the wrapper's
+/// rounding: roundHalf of each 24-bit fraction.
+std::array<float, 4> field_texel_h16(std::uint32_t x, std::uint32_t y, std::uint32_t salt, std::uint32_t seed);
 
 // ---- The fusion control ---------------------------------------------------------------------------------------------
 

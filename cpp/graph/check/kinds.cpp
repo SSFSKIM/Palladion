@@ -59,6 +59,11 @@ std::uint32_t shapes_id(std::uint32_t x, std::uint32_t y, std::uint32_t seed, st
   return (h & 7u) == 0 ? 0 : (h >> 8) % 1000u + 1;
 }
 
+std::uint32_t node_seed(const ir::Hash& h) {
+  return std::uint32_t(h.bytes[0]) | std::uint32_t(h.bytes[1]) << 8 | std::uint32_t(h.bytes[2]) << 16 |
+         std::uint32_t(h.bytes[3]) << 24;
+}
+
 std::uint32_t field_value(std::uint32_t x, std::uint32_t y, std::uint32_t seed) { return mix(x, y, 0xF1E1Du, seed) & 0xFFFFFFu; }
 
 std::uint32_t hash_texel(std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t salt, std::uint32_t mask,
@@ -507,6 +512,30 @@ void register_check(Registry& r) {
     g.line("g.tag", "g.tag");
   }
 
+  // g.tagf: reads an optional float Data field.
+  {
+    PortDecl field = port("field", data());
+    field.optional = true;
+    g.kind(stage6("g.tagf", {port("in", display()), field}, {}));
+    Implementation i;
+    i.kind = i.id = "g.tagf";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      std::vector<UseTemplate> u{use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)};
+      if (present(s[0], 1)) u.push_back(use(SlotRef::input(1), R, kC));
+      return one(pass("tagf", gpu::PassKind::Compute, std::move(u)));
+    };
+    i.exec.record = [t = threads(kinds, "csTagF")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        TagFPush push{{c.width, c.height}, p.has(2) ? 1u : 0u, 0, p.handle(0), p.handle(2), p.handle(1)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{kinds, "csTagF"}});
+    g.line("g.tagf", "g.tagf");
+  }
+
   // g.throws: a record callback that throws (the harness's test: a worker's exception is joined and reported).
   {
     g.kind(stage6("g.throws", {port("in", display())}, {}));
@@ -748,13 +777,37 @@ void register_check(Registry& r) {
     i.exec.record = [t = threads(sh::pkg_texel(), "csDataTexel")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
-        PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, 0,
+        PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
                                           {c.nodes[0]->params[1].u, c.nodes[0]->params[2].u}, p.handle(0), 0};
         dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{sh::pkg_texel(), "csDataTexel"}});
     g.line("g.pkg.texel", "g.pkg.texel");
+  }
+  {
+    NodeKind k;
+    k.id = "g.pkg.texel.h16";
+    k.stage = Stage::Data;
+    k.params = {hash_param("source"), u32("salt")};
+    k.output = fixed(data());
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.texel.h16";
+    i.forms = {"g.h16", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "data_texel", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_texel_h16(), "csDataTexel")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                          {c.nodes[0]->params[1].u, 0}, p.handle(0), 0};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::pkg_texel_h16(), "csDataTexel"}});
+    g.line("g.pkg.texel.h16", "g.pkg.texel.h16");
   }
   {
     g.kind(stage6("g.pkg.effect", {port("in", display())}, {hash_param("source"), f32("gain", 4), f32("bias", 4)}));
@@ -768,7 +821,7 @@ void register_check(Registry& r) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
-        PackagePush<TintParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, 0,
+        PackagePush<TintParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
                                      {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
                                      p.handle(1), p.handle(0)};
         dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
@@ -777,6 +830,29 @@ void register_check(Registry& r) {
     i.exec.pointwise = Pointwise{"Tint.eval", "roundHalf"};
     g.impl(std::move(i), {{sh::pkg_effect(), "csFrameEffect"}});
     g.line("g.pkg.effect", "g.pkg.effect");
+  }
+  {
+    NodeKind k = stage6("g.pkg.grain", {port("in", display())}, {hash_param("source"), f32("amount", 4)});
+    k.stochastic = true;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.pkg.grain";
+    i.forms = {"g.u8", "", {}};
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "frame_effect", gpu::kPassNoAddress);
+    };
+    i.exec.record = [t = threads(sh::pkg_grain(), "csFrameEffect")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const auto amount = f4(c.nodes[0]->params[1]);
+        PackagePush<GrainParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), 0,
+                                      {{amount[0], amount[1], amount[2], amount[3]}}, p.handle(1), p.handle(0)};
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
+      });
+    };
+    i.exec.pointwise = Pointwise{"Grain.eval", "roundUnorm8"};
+    g.impl(std::move(i), {{sh::pkg_grain(), "csFrameEffect"}});
+    g.line("g.pkg.grain", "g.pkg.grain");
   }
   {
     NodeKind k = stage6("g.pkg.filter", {port("in", display())}, {hash_param("source"), u32("radius")});
@@ -793,7 +869,7 @@ void register_check(Registry& r) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const std::uint32_t radius = c.nodes[0]->params[1].u;
-        PackagePush<MaxFilterParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, radius,
+        PackagePush<MaxFilterParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, node_seed(c.nodes[0]->hash), radius,
                                           {std::int32_t(radius), 0}, p.handle(1), p.handle(0)};
         dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
@@ -828,11 +904,18 @@ void register_check(Registry& r) {
     g.fused(std::move(f), {{sh::fused(), "csF" + std::to_string(n + 1)}});
   }
 
-  // The frame effect's specialised form: the encode compiled over its type.
-  {
+  // The frame effects' specialised forms: the encode compiled over each effect's type, pushed the effect node's seed.
+  struct Specialised {
+    const char* id;
+    const char* effect;
+    std::shared_ptr<const gpu::ShaderModule> module;
+    const char* entry;
+  };
+  for (const Specialised& sp : {Specialised{"g.fuse.effect_encode", "g.pkg.effect", sh::effect_encode(), "csEffectEncode"},
+                                Specialised{"g.fuse.grain_encode", "g.pkg.grain", sh::grain_encode(), "csGrainEncode"}}) {
     FusedForm f;
-    f.id = "g.fuse.effect_encode";
-    f.chain = {{"g.pkg.effect", "g.pkg.effect", 0}, {"g.encode", "g.encode", 0}};
+    f.id = sp.id;
+    f.chain = {{sp.effect, sp.effect, 0}, {"g.encode", "g.encode", 0}};
     f.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
       return one(pass("effect_encode", gpu::PassKind::Compute,
                       {use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 0), R, kC),
@@ -844,17 +927,27 @@ void register_check(Registry& r) {
       s.bands = record_bands(c);
       return s;
     };
-    f.exec.record = [t = threads_1d(sh::effect_encode(), "csEffectEncode")](RecordContext& c) {
+    const bool grain = std::string_view(sp.effect) == "g.pkg.grain";
+    f.exec.record = [t = threads_1d(sp.module, sp.entry), grain](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
-        const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
-        EffectEncodePush push{p.address(1), c.width, first, n, 0, 0, 0,
-                              {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}}, p.handle(0), 0};
-        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+        const std::uint32_t seed = node_seed(c.nodes[0]->hash);
+        if (grain) {
+          const auto a = f4(c.nodes[0]->params[1]);
+          EffectEncodePush<GrainParams> push{p.address(1), c.width, first, n, seed, 0, 0, {{a[0], a[1], a[2], a[3]}},
+                                             p.handle(0)};
+          dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+        } else {
+          const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
+          EffectEncodePush<TintParams> push{p.address(1), c.width, first, n, seed, 0, 0,
+                                            {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
+                                            p.handle(0)};
+          dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
+        }
       });
     };
-    g.fused(std::move(f), {{sh::effect_encode(), "csEffectEncode"}});
+    g.fused(std::move(f), {{sp.module, sp.entry}});
   }
 }
 

@@ -92,6 +92,16 @@ const std::vector<std::uint8_t>* ids_plane(const Outcome& o, const std::string& 
   return b;
 }
 
+/// The seed the graph `b` gives its node of kind `kind` (node_seed of its hash), as the harness's run builds it.
+std::uint32_t seed_of(const Builder& b, const std::string& kind) {
+  const BuildResult r = b(*world());
+  if (r.graph)
+    for (const Node& n : r.graph->nodes())
+      if (n.kind && n.kind->id == kind) return node_seed(n.hash);
+  ADD_FAILURE() << "no node of kind " << kind << " in its graph";
+  return 0;
+}
+
 bool same_float(float a, float b) { return std::memcmp(&a, &b, 4) == 0; }
 
 // ---- Graphs --------------------------------------------------------------------------------------------------------
@@ -175,6 +185,36 @@ Builder tag_graph(bool field_member, bool texel) {
 const ir::Hash& effect_source() {
   static const ir::Hash h = ir::blake3({reinterpret_cast<const std::uint8_t*>("pkg_effect"), 10});
   return h;
+}
+
+/// A data texel into a binary16 product, read by g.tagf (whose picture is then the product's texels); without it,
+/// g.tagf passes its input through.
+Builder texel16_graph(bool texel) {
+  return [texel](const RegistrySnapshot& r) {
+    GraphBuilder b(r);
+    const NodeRef src = b.add("g.source", {Value::u32(3)});
+    Input field = Input::absent();
+    if (texel)
+      field = Input::of(b.add("g.pkg.texel.h16",
+                              {Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>("pkg_texel_h16"), 13})),
+                               Value::u32(91)}));
+    encode(b, b.add("g.tagf", {}, {{Input::of(src)}, {field}}));
+    return b.build();
+  };
+}
+
+const std::array<float, 4> kGrain{0.25f, 0.125f, 0.5f, 0.0625f};
+
+/// The stochastic frame effect over g.source: its node's seed is its only variation.
+Builder grain_graph() {
+  return [](const RegistrySnapshot& r) {
+    GraphBuilder b(r);
+    const NodeRef src = b.add("g.source", {Value::u32(3)});
+    encode(b, b.add("g.pkg.grain",
+                    {Value::of(ir::blake3({reinterpret_cast<const std::uint8_t*>("pkg_grain"), 9})), Value::f32s(kGrain)},
+                    {{Input::of(src)}}));
+    return b.build();
+  };
 }
 
 Builder effect_graph() {
@@ -299,6 +339,18 @@ std::string first_difference(const std::vector<std::uint8_t>& a, const char* an,
   return "none";
 }
 
+/// The first texel of a picture whose words differ from the CPU's, with both, for a failure's message.
+template <class Cpu>
+std::string first_against(const std::vector<std::uint8_t>& got, Cpu cpu) {
+  for (std::uint32_t y = 0; y < kH; ++y)
+    for (std::uint32_t x = 0; x < kW; ++x) {
+      const std::array<float, 4> g = texel(got, x, y), w = cpu(x, y);
+      if (std::memcmp(g.data(), w.data(), 16) != 0)
+        return "texel (" + std::to_string(x) + ", " + std::to_string(y) + "): device " + words4(g) + ", CPU " + words4(w);
+    }
+  return "none";
+}
+
 // ---- The acceptance runs, per arm ------------------------------------------------------------------------------------
 // Each arm checks the outcomes of its own enumeration, and acceptance_runs() is their concatenation: the oracle and
 // poison passes run exactly the runs the arms judge.
@@ -319,9 +371,13 @@ std::vector<Run> fusion_runs() {
 std::vector<Run> insertion_runs() {
   return {run("insertion.texel.without", tag_graph(false, false)),
           run("insertion.texel.with", tag_graph(false, true)),
+          run("insertion.texel16.without", texel16_graph(false)),
+          run("insertion.texel16.with", texel16_graph(true)),
           run("insertion.effect.without", source_graph(3)),
           run("insertion.effect.separate", effect_graph(), {{"unfused", 1}}),
           run("insertion.effect.specialised", effect_graph()),
+          run("insertion.grain.separate", grain_graph(), {{"unfused", 1}}),
+          run("insertion.grain.specialised", grain_graph()),
           run("insertion.filter.with", filter_graph(2))};
 }
 
@@ -431,16 +487,34 @@ void insertion_arm(const Exec& ex) {
   const Outcome& t1 = at(o, "insertion.texel.with");
   EXPECT_TRUE(t1.uses("g.pkg.texel"));
   EXPECT_EQ(t1.no_address, 1u) << "the data texel is one kPassNoAddress pass";
+  const std::uint32_t texel_seed = seed_of(tag_graph(false, true), "g.pkg.texel");
   const auto *t0b = picture(o, "insertion.texel.without"), *t1b = picture(o, "insertion.texel.with");
   if (ex.kernels && t0b && t1b) {
     EXPECT_EQ(picture_differs(*t0b, [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 3); }), 0u);
     EXPECT_EQ(picture_differs(*t1b,
                               [&](std::uint32_t x, std::uint32_t y) {
                                 std::array<float, 4> s = source_texel(x, y, 3);
-                                s[3] = float(hash_texel(x, y, kW, 77, 0xFFFFFF, 0));
+                                s[3] = float(hash_texel(x, y, kW, 77, 0xFFFFFF, texel_seed));
                                 return s;
                               }),
-              0u);
+              0u)
+        << "the data texel against the CPU's, under its node's seed " << texel_seed;
+  }
+  // Stage 1 into a binary16 product: the wrapper rounds the author's float4 by roundHalf (the device's own store would
+  // round toward zero), so the picture is the CPU's roundHalf of each fraction.
+  const Outcome& h1 = at(o, "insertion.texel16.with");
+  EXPECT_TRUE(h1.uses("g.pkg.texel.h16"));
+  EXPECT_EQ(h1.no_address, 1u);
+  const std::uint32_t texel16_seed = seed_of(texel16_graph(true), "g.pkg.texel.h16");
+  const auto *h0b = picture(o, "insertion.texel16.without"), *h1b = picture(o, "insertion.texel16.with");
+  if (ex.kernels && h0b && h1b) {
+    EXPECT_EQ(picture_differs(*h0b, [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 3); }), 0u);
+    const std::uint64_t d =
+        picture_differs(*h1b, [&](std::uint32_t x, std::uint32_t y) { return field_texel_h16(x, y, 91, texel16_seed); });
+    EXPECT_EQ(d, 0u) << "the binary16 data texel differs from the CPU's roundHalf at " << d << " texels; first: "
+                     << first_against(*h1b, [&](std::uint32_t x, std::uint32_t y) {
+                          return field_texel_h16(x, y, 91, texel16_seed);
+                        });
   }
   // Stage 6, pointwise: the frame effect, separate (unfused) and specialised (the fused form over the encode).
   const Outcome &sep = at(o, "insertion.effect.separate"), &spec = at(o, "insertion.effect.specialised");
@@ -458,6 +532,24 @@ void insertion_arm(const Exec& ex) {
                [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 3); },
                [](std::uint32_t x, std::uint32_t y) { return effect_texel(x, y); });
     EXPECT_GT(differing(*sepb, *e0b), 0u) << "the effect changed nothing";
+  }
+  // Stage 6, pointwise and stochastic: both forms are pushed the node's seed, so they draw the same numbers.
+  const Outcome &gsep = at(o, "insertion.grain.separate"), &gspec = at(o, "insertion.grain.specialised");
+  EXPECT_TRUE(gsep.chains.empty());
+  EXPECT_EQ(gsep.no_address, 1u);
+  EXPECT_EQ(gspec.chains, std::vector<std::string>{"g.fuse.grain_encode"});
+  const std::uint32_t grain_seed = seed_of(grain_graph(), "g.pkg.grain");
+  const auto grain_ref = [&](std::uint32_t x, std::uint32_t y) { return grain_texel(x, y, grain_seed, kGrain); };
+  const auto *gsepb = picture(gsep, "insertion.grain.separate"), *gspecb = picture(gspec, "insertion.grain.specialised");
+  if (ex.kernels && e0b && gsepb && gspecb) {
+    EXPECT_EQ(differing(*gsepb, *gspecb), 0u)
+        << "the stochastic effect's separate and specialised forms differ; first: "
+        << first_difference(
+               *gsepb, "separate", *gspecb, "specialised",
+               [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 3); }, grain_ref);
+    EXPECT_EQ(picture_differs(*gsepb, grain_ref), 0u) << "the stochastic effect against the CPU's, under its node's seed "
+                                                      << grain_seed;
+    EXPECT_GT(differing(*gsepb, *e0b), 0u) << "the stochastic effect changed nothing";
   }
   // Stage 6, with reach: the frame filter, a max over its radius, against the CPU's over the graph without it.
   constexpr std::uint32_t radius = 2;

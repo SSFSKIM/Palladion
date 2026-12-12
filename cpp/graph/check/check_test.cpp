@@ -387,7 +387,7 @@ TEST(Control, InputsAreFixed) {
   }
 }
 
-// ---- The 8-bit probe's comparison ------------------------------------------------------------------------------------
+// ---- The package kernels' CPU models -------------------------------------------------------------------------------
 
 // The 8-bit probe's comparison: the model's own words are equal, one changed word is named.
 TEST(Unorm8Probe, MismatchesAreCountedAndNamed) {
@@ -399,6 +399,31 @@ TEST(Unorm8Probe, MismatchesAreCountedAndNamed) {
   const std::string m = unorm8_mismatches(in, w);
   EXPECT_EQ(m.find("1 of 1020 inputs differ from the model; first: input "), 0u) << m;
   EXPECT_NE(unorm8_mismatches(in, std::vector<std::uint32_t>(w.begin(), w.end() - 2)), "");
+}
+
+// The wrapper's binary16 rounding is not the store's: on the binary16 data texel's values, roundHalf and rounding
+// toward zero (what a compute store to RGBA16Float was measured to do) disagree, so the insertion arm sees the wrapper.
+TEST(Package, Texel16RoundingIsVisible) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 128; ++y)
+    for (std::uint32_t x = 0; x < 128; ++x)
+      for (std::uint32_t i = 0; i < 4; ++i) {
+        const float raw = unit(mix(x, y, 91 + i, 0x1234u));
+        differ += word(round_half(raw)) != word(round_half_toward_zero(raw));
+        EXPECT_EQ(word(field_texel_h16(x, y, 91, 0x1234u)[i]), word(round_half(raw)));
+      }
+  EXPECT_GT(differ, 10000u);
+}
+
+// The grain draws on the seed alone: another seed, another picture.
+TEST(Package, GrainVariesWithTheSeed) {
+  std::uint64_t differ = 0;
+  for (std::uint32_t y = 0; y < 32; ++y)
+    for (std::uint32_t x = 0; x < 32; ++x) {
+      const auto a = grain_texel(x, y, 1, {0.25f, 0.125f, 0.5f, 0.0625f}), b = grain_texel(x, y, 2, {0.25f, 0.125f, 0.5f, 0.0625f});
+      for (int i = 0; i < 4; ++i) differ += word(a[std::size_t(i)]) != word(b[std::size_t(i)]);
+    }
+  EXPECT_GT(differ, 1000u);
 }
 
 // ---- The pin's evidence: the probe's triples and the classification on CPU-made words --------------------------------
