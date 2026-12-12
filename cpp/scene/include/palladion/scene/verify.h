@@ -45,10 +45,6 @@ struct VerifyResult {
   std::uint64_t differing = 0;         // frames whose bytes or refusal messages differ
   std::uint64_t refused_one_side = 0;  // refused by one side only
   std::uint64_t refused_both = 0;
-  /// Frames beyond the oracle (the plan's D15): the snapshot refused them only for the FlatBuffers
-  /// verifier's table limit (beyond_the_oracle), so they are held instead to a description written
-  /// again from scratch (a fresh worker with no memo). Never a failure, never refused_one_side.
-  std::uint64_t beyond_oracle = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
@@ -68,13 +64,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
                                    std::int64_t last, ir::Diagnostics& diagnostics,
                                    std::span<const double> inputs = {});
 
-/// Whether a frame N1 described and the oracle refused is beyond the oracle (the plan's D15): the
-/// oracle refused with SNAPSHOT_INVALID, the description's own to_snapshot bytes fail a default
-/// flatbuffers::Verifier, and they pass one whose max_tables is raised. No message is matched. Any
-/// other one-sided refusal stays a failure.
-bool beyond_the_oracle(const ir::Diagnostics& oracle, const FrameDescription& description);
-
-/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, beyond_oracle 0, ...".
+/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, ...".
 std::string summary(const VerifyResult& r);
 
 /// The first two counts of the plan's D8, on a contact sheet: `frames` frames spread evenly over

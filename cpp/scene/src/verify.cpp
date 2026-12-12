@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -141,20 +140,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       previous_frame = f;
       const auto want = oracle->snapshot(f, mode.steps, want_d);
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
-      if (got && !want && beyond_the_oracle(want_d, *got)) {
-        // D15: held instead to the description written again with nothing kept and no memo.
-        ++r.beyond_oracle;
-        WorkerOptions none;
-        none.memo_entries = 0;
-        Worker fresh(opened, none);
-        ir::Diagnostics again_d;
-        const auto again = fresh.describe(f, mode.steps, again_d);
-        if (!again || again->digest != got->digest || to_snapshot(*again) != to_snapshot(*got)) {
-          ++r.differing;
-          example(at + ": beyond the oracle, and the description differs from the one written again from scratch");
-        }
-        return;
-      }
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -213,7 +198,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.differing += l.r.differing;
     r.refused_one_side += l.r.refused_one_side;
     r.refused_both += l.r.refused_both;
-    r.beyond_oracle += l.r.beyond_oracle;
     r.shortcut += l.r.shortcut;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);
@@ -248,25 +232,10 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   return r;
 }
 
-bool beyond_the_oracle(const ir::Diagnostics& oracle, const FrameDescription& description) {
-  bool invalid = false;
-  for (const ir::Diagnostic& x : oracle.items())
-    invalid = invalid || std::string_view(x.code->code) == "SNAPSHOT_INVALID";
-  if (!invalid) return false;
-  const std::vector<std::uint8_t> bytes = to_snapshot(description);
-  flatbuffers::Verifier by_default(bytes.data(), bytes.size());
-  if (by_default.VerifyBuffer<schema::FrameSnapshot>(nullptr)) return false;
-  flatbuffers::Verifier::Options raised;
-  raised.max_tables = std::numeric_limits<flatbuffers::uoffset_t>::max();
-  flatbuffers::Verifier unlimited(bytes.data(), bytes.size(), raised);
-  return unlimited.VerifyBuffer<schema::FrameSnapshot>(nullptr);
-}
-
 std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
-         ", merged " + std::to_string(r.merged) + ", beyond_oracle " + std::to_string(r.beyond_oracle) +
-         " (refused by both " + std::to_string(r.refused_both) +
+         ", merged " + std::to_string(r.merged) + " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
          ", kept " + std::to_string(r.records_kept) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +

@@ -142,8 +142,7 @@ int verify(const Args& a) {
   }
   const auto [first, last] = frames_of(a);
   bool ok = true;
-  for (std::size_t k = 0; k < modes.size(); ++k) {
-    const scene::VerifyMode m = modes[k];
+  for (const scene::VerifyMode& m : modes) {
     ir::Diagnostics d;
     const auto r = scene::verify(*bytes, m, first, last, d);
     if (!r) {
@@ -154,16 +153,6 @@ int verify(const Args& a) {
     for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
     std::fflush(stdout);
     ok = ok && r->ok();
-    // D15: a mode of --all-modes whose frames production refuses for its table limit stays, as a
-    // run beyond the oracle; the same mode at 3 and 2 distinct steps, which production writes,
-    // shows the writer's equality with it.
-    if (a.has("--all-modes") && r->beyond_oracle > 0 && m.steps > 3)
-      for (std::uint32_t fewer : {3u, 2u}) {
-        scene::VerifyMode x = m;
-        x.steps = fewer;
-        x.name = m.name + "-as-s" + std::to_string(fewer);
-        modes.insert(modes.begin() + std::ptrdiff_t(k + (fewer == 3 ? 1 : 2)), x);
-      }
   }
   std::fflush(stdout);
   return ok ? 0 : 1;
@@ -337,7 +326,7 @@ int cost(const Args& a) {
     ir::Diagnostics x;
     const auto s = prod->snapshot(f, steps, x);
     sink += s ? s->size() : 0;
-    snapshot_refused += s ? 0 : 1;  // past the verifier's table limit, say: after doing the work
+    snapshot_refused += s ? 0 : 1;  // a frame production refuses, counted rather than keyed
   }
   const double snapshot_ms = ms(t);
   t = Clock::now();
@@ -345,15 +334,10 @@ int cost(const Args& a) {
     ir::Diagnostics x;
     const auto s = prod->snapshot(f, steps, x);
     if (!s) continue;
-    // The verified form refuses a snapshot past the FlatBuffers verifier's table limit (about a
-    // million tables: 100,002 draws at 8 steps), a trunk limit; such a frame is keyed from its
-    // root unverified, and counted.
-    if (const auto k = ir::frame_key(std::span<const std::uint8_t>(*s))) {
+    if (const auto k = ir::frame_key(std::span<const std::uint8_t>(*s)))
       sink += k->bytes[0];
-    } else {
+    else
       ++key_refused;
-      sink += ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(s->data())).bytes[0];
-    }
   }
   const double keyed_ms = ms(t);
   scene::Worker w(opened);
