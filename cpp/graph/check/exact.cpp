@@ -156,15 +156,12 @@ std::vector<float> unorm8_boundary_inputs() {
 
 float unorm8_value(std::uint32_t k) {
   // forms.slang's unorm8Value, step for step.
-  if (k == 0) return 0.0f;
-  if (k >= 255) return 1.0f;
-  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
-  const std::uint32_t t = k << s;
-  const std::uint32_t n = t << 23;
-  const std::uint32_t q = n / 255u;
-  const std::uint32_t r = n - q * 255u;
-  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
-  return from(((127u - s) << 23) | (m - (1u << 23)));
+  const std::uint32_t c = std::clamp(k, 1u, 254u);
+  const std::uint32_t z = 8u - std::uint32_t(std::bit_width((c << 1) | 1u) - 1);  // 7 - firstbithigh(c)
+  const std::uint32_t n = (c * 0x01010101u) << z;
+  const std::uint32_t m = (n >> 8) + ((n >> 7) & 1u);
+  const float v = from(((126u - z) << 23) + (m - (1u << 23)));
+  return k == 0u ? 0.0f : (k >= 255u ? 1.0f : v);
 }
 
 float round_half(float x) {

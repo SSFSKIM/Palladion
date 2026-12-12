@@ -4,6 +4,7 @@
 // before a GPU sees it. The trace device runs no kernel: bytes are graph-check's.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -269,6 +270,31 @@ TEST(Forms, Unorm8ValuesAreFarFromEveryHalf) {
     const _Float16 h = static_cast<_Float16>(v);
     const _Float16 s16 = static_cast<_Float16>(h * static_cast<_Float16>(255.0f));
     EXPECT_LE(std::fabs(double(float(s16)) - double(k)), 0.25) << k;
+  }
+}
+
+// unorm8Value builds k / 255 without a division (k / 255 is the byte k repeated in binary). It gives the same bits as
+// the division form it replaced (kept here as it was) and as k / 255 computed wide and rounded once, at every code and
+// past 255 (clamped to 1).
+float unorm8_value_by_division(std::uint32_t k) {
+  if (k == 0) return 0.0f;
+  if (k >= 255) return 1.0f;
+  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
+  const std::uint32_t n = (k << s) << 23;
+  const std::uint32_t q = n / 255u;
+  const std::uint32_t r = n - q * 255u;
+  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
+  return std::bit_cast<float>(((127u - s) << 23) | (m - (1u << 23)));
+}
+TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
+  for (std::uint32_t k = 0; k <= 300; ++k) {
+    const std::uint32_t c = std::min(k, 255u);
+    // k / 255 in long double (at least binary64), then to binary32: the second rounding cannot differ from one, since
+    // that needs a run of 28 zeros in the expansion, and the byte k repeated has none.
+    const float wide = float(static_cast<long double>(c) / 255.0L);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(unorm8_value_by_division(k)))
+        << k;
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(unorm8_value(k)), std::bit_cast<std::uint32_t>(wide)) << k;
   }
 }
 
