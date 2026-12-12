@@ -1,0 +1,12 @@
+| play | where Manim calls the step | object | state the call reads | calls | dt summed |
+| 0 | frame | on a copy | 1.0 | 9 | 0.1998 |
+| 0 | resume | on d | 1.0 | 1 | 0.0000 |
+| 0 | after_loop | on d | 1.0 | 1 | 0.0000 |
+| body after play 0 | body | st['v'] = 2 | None | 1 | 0.0000 |
+| 1 | wait_entry | on d | 2 | 1 | 0.0000 |
+| 1 | frame | on d | 2 | 3 | 0.0666 |
+| 1 | after_loop | on d | 2 | 1 | 0.0000 |
+| body after play 1 | body | st['v'] = 3 | None | 1 | 0.0000 |
+| 2 | frame | on d | 3 | 3 | 0.0666 |
+| 2 | after_loop | on d | 3 | 1 | 0.0000 |
+| body after play 2 | body | st['v'] = 4 | None | 1 | 0.0000 |
