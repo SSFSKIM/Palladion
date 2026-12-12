@@ -4,7 +4,9 @@
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
-# the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU).
+# the bump helper's forms and the encoder boundaries timed without validation (BumpCost.*, EncoderCost.*; Metal, and the
+# host's Vulkan GPU). An executor whose validated pass failed gets no cost run (it says "skipped", and the job fails):
+# a fault the debug layer turned into an assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
 # refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
@@ -69,7 +71,8 @@ export PALLADION_GPU_DELIVERY_LINES=1
 export PALLADION_GPU_SCHED_TESTS=1
 rc=0
 runs=0
-# run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs.
+last=0
+# run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs; `last` its status.
 run() {
   local executor="$1"
   shift
@@ -81,8 +84,21 @@ run() {
   env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" &
   local pid=$!
   echo "$pid" > "$lock"
-  wait "$pid" || rc=1
+  last=0
+  wait "$pid" || { rc=1; last=1; }
   rm -f "$lock"
+}
+
+# unvalidated <executor> <validated pass's status> [arguments...]: the cost run, only after the validated pass passed.
+unvalidated() {
+  local executor="$1" validated="$2"
+  shift 2
+  if [ "$validated" != 0 ]; then
+    echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped: the validated pass failed on $executor"
+    rc=1
+    return
+  fi
+  run "$executor" PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*:EncoderCost.*' "$@"
 }
 
 if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
@@ -97,14 +113,16 @@ if [ "$(uname -s)" = Darwin ]; then
   if want metal; then
     # Metal reads its validation switches when the process starts.
     run metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert -- "$@"
+    validated=$last
     # The pipeline cache is off under shader validation (an archive of instrumented pipelines does not load again),
     # so its case runs again under the debug layer alone (C1 FD2's exception). Not when a GTEST_FILTER picks the cases.
     if [ -z "${GTEST_FILTER:-}" ]; then
       run metal MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_GPU_API_VALIDATION_ONLY=1 \
         -- --gtest_filter='PipelineCache.*:Facts.*' "$@"
+      validated=$((validated | last))
     fi
     if [ -z "${GTEST_FILTER:-}" ]; then
-      run metal PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+      unvalidated metal "$validated" "$@"
     fi
   fi
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver.
@@ -118,8 +136,9 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 elif want vulkan; then
   run vulkan -- "$@"
+  validated=$last
   if [ -z "${GTEST_FILTER:-}" ]; then
-    run vulkan PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+    unvalidated vulkan "$validated" "$@"
   fi
 fi
 # Lavapipe, Mesa's CPU Vulkan driver, when PALLADION_LAVAPIPE_ICD names its ICD manifest (with

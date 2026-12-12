@@ -6,7 +6,13 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-printf '#!/bin/sh\necho "ran $PALLADION_GPU_EXECUTOR"\n' > "$tmp/fake"
+# The stand-in prints "ran <executor>", with " cost" for a cost run; FAKE_FAIL_VALIDATED=1 fails its validated runs.
+cat > "$tmp/fake" <<'EOF'
+#!/bin/sh
+echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
+[ "${FAKE_FAIL_VALIDATED:-}" = 1 ] && [ -z "${PALLADION_GPU_NO_VALIDATION:-}" ] && exit 1
+exit 0
+EOF
 chmod +x "$tmp/fake"
 : > "$tmp/icd.json"
 fail=0
@@ -21,6 +27,20 @@ expect() {
   rc=$?
   if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out"; then
     echo "FAIL: $* -> rc $rc (want $want), output:" >&2
+    sed 's/^/  /' <<<"$out" >&2
+    fail=1
+  fi
+}
+# expect_not <output pattern> <env...>: no line of the script's output matches.
+expect_not() {
+  local pattern="$1"
+  shift
+  local out
+  out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS TMPDIR="$tmp" "$@" \
+    bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
+  if grep -qE "$pattern" <<<"$out"; then
+    echo "FAIL: $* -> a line matches '$pattern', output:" >&2
     sed 's/^/  /' <<<"$out" >&2
     fail=1
   fi
@@ -41,5 +61,11 @@ expect 2 'PALLADION_LAVAPIPE_ICD is not set' PALLADION_BATTERY_EXECUTORS=lavapip
 # The GpuHang cases are Metal's: a selection without metal runs none of them, and says so.
 expect 2 'GpuHang' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
+# An executor whose validated pass failed gets no unvalidated cost run: it says so, and the job fails.
+gpu=vulkan
+[ "$(uname -s)" = Darwin ] && gpu=metal
+expect 0 "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu
+expect 1 "skipped: the validated pass failed on $gpu" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
+expect_not "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
 expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
 exit "$fail"
