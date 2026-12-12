@@ -262,7 +262,6 @@ and `emit`.
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import copy
 import dis
 import functools
@@ -556,8 +555,9 @@ def _checked(fn, index, what: str):
     return None if index is None else int(index)
 
 
-# the `_Capture` of each trace running in this context (a thread has its own), innermost last (`_run`)
-_STEPPING: contextvars.ContextVar = contextvars.ContextVar("palladion_updaters_stepping", default=())
+# `.traces`: the `_Capture` of each trace running on this thread, innermost last: the traces whose
+# `_run` is on this thread's call stack now, whatever context the code it calls runs in (`_run`)
+_STEPPING = threading.local()
 
 
 def _refuse_in_step(handle, method: str) -> None:
@@ -571,7 +571,7 @@ def _refuse_in_step(handle, method: str) -> None:
         d = {}
     fam = d.get("_vs")
     view = _Family is not None and isinstance(fam, _Family)
-    stepping = _STEPPING.get()
+    stepping = getattr(_STEPPING, "traces", ())
     if not view and not stepping:
         return
     fn = stepping[-1].current if stepping else fam.current  # the step running, else the view's last
@@ -1053,7 +1053,8 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     arg_family.forks = split
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     arg = arg_family.view(handle)
-    token = _STEPPING.set((*_STEPPING.get(), capture))
+    outer = getattr(_STEPPING, "traces", ())
+    _STEPPING.traces = (*outer, capture)
     try:
         for fn in fns:
             arg_family.current = cap_family.current = capture.current = fn
@@ -1071,7 +1072,7 @@ def _run(fns, handle, dt, split, inject) -> tuple:
         _as_written(e, fns, (arg_family, cap_family))
         raise
     finally:
-        _STEPPING.reset(token)
+        _STEPPING.traces = outer
     return arg_family, cap_family, capture, split
 
 
@@ -1446,7 +1447,10 @@ class _Capture:
         self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
         self.copying: dict = {}  # id of each function whose copy is being made -> `once` at its start (`_function`)
-        self.once = 0  # edges taken once (`_once`) on the path being copied
+        # edges taken once on the path being copied: a global name of a namespace (`done` in `_copy`)
+        # or a container's item (`made` set before its items); a cycle through one ends at its
+        # second pass, so `_function` does not count it as a re-entry
+        self.once = 0
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
@@ -1607,9 +1611,13 @@ class _Capture:
             out = copy.copy(v)
             out.clear()
             self.made[id(v)] = (v, out)
-            for k, x in v.items():
-                out[k] = self._put(("item", id(v), k), label, x, self._once(x, f"{label}[{k!r}]", site),
-                                   lambda out=out, k=k: out.get(k, _GONE))
+            self.once += 1  # an item is an edge taken once (`_function`); raised here, not in a wrapper of
+            try:  # `value`, so that each level of a deep container costs `value` alone on Python's stack
+                for k, x in v.items():
+                    out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]", site),
+                                       lambda out=out, k=k: out.get(k, _GONE))
+            finally:
+                self.once -= 1
             self.places.append((("keys", id(v)), label, tuple(v), lambda out=out: tuple(out), tuple(v)))
             return out
         if isinstance(v, MutableSet):
@@ -1620,27 +1628,20 @@ class _Capture:
         out = copy.copy(v)
         out.clear()
         self.made[id(v)] = (v, out)
-        for i, x in enumerate(v):
-            out.append(self._put(("item", id(v), i), label, x, self._once(x, f"{label}[{i}]", site),
-                                 lambda out=out, i=i: out[i] if i < len(out) else _GONE))
-        self.places.append((("len", id(v)), label, len(v), lambda out=out: len(out), len(v)))
-        return out
-
-    def _once(self, v, label: str, site=None):
-        """`value` across an edge the capture takes once: a global name of a namespace
-        (`done` in `_copy`) or an item of a container (copied once, `made` set before its
-        items). A cycle through such an edge ends at its second pass, so `_function` does
-        not count it as a re-entry."""
-        self.once += 1
+        self.once += 1  # as for a mapping's items
         try:
-            return self.value(v, label, site)
+            for i, x in enumerate(v):
+                out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]", site),
+                                     lambda out=out, i=i: out[i] if i < len(out) else _GONE))
         finally:
             self.once -= 1
+        self.places.append((("len", id(v)), label, len(v), lambda out=out: len(out), len(v)))
+        return out
 
     def _function(self, fn):
         """The copy of an author's function (`_copy`). Refused where its making reaches the
         function again through closure cells (and defaults, tuples, bound methods, partials)
-        alone, with no edge taken once between (`_once`): each pass then takes the same
+        alone, with no edge taken once between (`once`): each pass then takes the same
         path, and the copy would hold a copy of itself without end. A function reached
         again through a global name or a container's item is copied as before: the second
         pass meets the global or the container already taken and ends."""
@@ -1670,13 +1671,17 @@ class _Capture:
         if space is None:
             space = self.globals[key] = (dict(fn.__globals__), set())
         g, done = space
-        for name in _global_names(code):
-            if name in g and name not in done:
-                done.add(name)
-                orig = fn.__globals__[name]
-                at = functools.partial(_named_at, code, name)  # found only for a refusal
-                g[name] = self._put(("global", key, name), name, orig, self._once(orig, name, at),
-                                    lambda g=g, name=name: g.get(name, _GONE))
+        self.once += 1  # a global name is an edge taken once (`_function`), as a container's item
+        try:
+            for name in _global_names(code):
+                if name in g and name not in done:
+                    done.add(name)
+                    orig = fn.__globals__[name]
+                    at = functools.partial(_named_at, code, name)  # found only for a refusal
+                    g[name] = self._put(("global", key, name), name, orig, self.value(orig, name, at),
+                                        lambda g=g, name=name: g.get(name, _GONE))
+        finally:
+            self.once -= 1
         cells = None
         if fn.__closure__:
             cells = []

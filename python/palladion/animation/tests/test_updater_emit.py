@@ -13,6 +13,7 @@ pictures a built scene is held to within a play are V10's suspension golden's
 
 from __future__ import annotations
 
+import contextvars
 import csv
 import functools
 import inspect
@@ -22,6 +23,7 @@ import queue
 import random
 import re
 import struct
+import sys
 import threading
 import types
 from collections import defaultdict, deque
@@ -3058,3 +3060,65 @@ def test_a_step_that_holds_itself_in_a_container_it_closes_over_builds(emitting)
     chain = [step]
     d.add_updater(step)
     scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_verb_run_in_a_fresh_context_inside_a_step_is_refused(emitting):
+    """The running traces follow the thread's call stack, not the Python context: a verb on
+    a handle the trace does not rebind (one a library's object holds), run by the step in
+    a fresh `contextvars.Context`, is the step's and is refused, and the handle's record
+    is left as it was."""
+    d, e = dot("d"), dot("e")
+    held = Indicate(e)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        contextvars.Context().run(held.mobject.clear_updaters)
+
+    e.add_updater(_edited)
+    d.add_updater(step)
+    before = list(e.__dict__.get("_updaters", []))
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, e, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(step.__code__.co_firstlineno + 2, "clear_updaters", "<Dot key='e'>")
+    assert e.__dict__.get("_updaters", []) == before
+    assert [x.kind for x in updaters._events(e)] == ["add"]
+
+
+def test_a_context_copied_in_a_step_and_run_after_its_trace_does_not_refuse_a_verb(emitting):
+    """A context the step copied, run once the trace has returned, runs no step: a verb
+    there on a handle is the script's, and is recorded."""
+    d, other, box = dot("d"), dot("o"), queue.SimpleQueue()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        box.put(contextvars.copy_context())
+
+    updaters.trace([step], d, dt=DT)
+    box.get_nowait().run(other.add_updater, _edited)
+    assert [x.kind for x in updaters._events(other)] == ["add"]
+
+
+# Levels of nesting under the default recursion limit: on palladion-cpu up to 474 build at two
+# frames a level (the capture's), and only 316 at three.
+_DEEP = 380
+
+
+def test_a_step_closing_over_a_deeply_nested_list_builds(emitting):
+    """The capture copies a container's items by `value` itself, one Python frame for the
+    item and one for its container per level: a step that closes over a list nested a few
+    hundred levels deep (and only takes its length) builds under the default recursion
+    limit."""
+    d, tree = dot("d"), []
+    for _ in range(_DEEP):
+        tree = [tree]
+
+    def step(m, dt):
+        m.shift(C.RIGHT * len(tree) * dt)
+
+    d.add_updater(step)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)  # the default, whatever the runner set
+    try:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    finally:
+        sys.setrecursionlimit(limit)
