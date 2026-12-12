@@ -13,6 +13,7 @@ include(cmake/Palladion.cmake)
 set(PALLADION_DIRECTORIES
   tools/shaders                                     # K2
   cpp/ir cpp/eval                                   # K1
+  cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
