@@ -78,6 +78,12 @@ public:
     uint64_t allocationsMade() const;
     // Frees of an allocation that is not alive (never made, or freed already): a core bug; tests check it is zero.
     uint64_t badFrees() const;
+    // Frees and unplacings of an object (an allocation, a texture) that a list's native recording names while that list
+    // is still being recorded, or is in flight (submitted and not completed): the lifetime rule of gpu.h (Recording)
+    // broken, a core bug; tests check it is zero. The trace device's native lists note the objects their passes'
+    // slots name and the allocations an 8-byte word of a pushed block addresses. The last one, described.
+    uint64_t lifetimeViolations() const;
+    std::string lastLifetimeViolation() const;
     // Textures placed in arenas (texture slots) and not yet unplaced.
     uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).
@@ -106,6 +112,7 @@ public:
 
 private:
     struct Backend;
+    friend struct TraceList;
     TraceDevice() = default;
     Backend* backend_ = nullptr;  // owned by device_
     std::unique_ptr<Device> device_;

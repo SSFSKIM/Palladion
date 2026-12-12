@@ -414,6 +414,16 @@ public:
     uint64_t charged = 0;
 };
 
+// A product component's memory, which every recording binding it holds as long as it holds the product (SlotBind::mem):
+// a resize retires the old memory through those recordings, and it is freed, under the device's lock, when the last of
+// them lets it go (RecordingImpl::releaseHeld) or at once when none binds it.
+struct OwnedAlloc {
+    OwnedAlloc(DeviceImpl* d, const Allocation& al) : dev(d), a(al) {}
+    ~OwnedAlloc();
+    DeviceImpl* dev;
+    Allocation a;
+};
+
 class ProductImpl final : public Product {
 public:
     ProductImpl(DeviceImpl* d, BudgetImpl* b, std::vector<ComponentDesc> c, std::string label)
@@ -432,7 +442,7 @@ public:
     std::string label_;
     ProductState state_ = ProductState::Empty;
     std::string refusal_;
-    std::vector<Allocation> allocs;
+    std::vector<std::shared_ptr<OwnedAlloc>> mem;  // per component
     std::vector<uint64_t> memIds;
     // Per component: the stages that wrote it (its latest producer's), and every stage a reader read it at.
     std::vector<Obligations> writes;
@@ -519,6 +529,7 @@ public:
 struct SlotBind {
     Block* block = nullptr;  // frame-local
     std::shared_ptr<ProductImpl> product;
+    std::shared_ptr<OwnedAlloc> mem;  // the product component's memory bound (a resize retires it to here)
     uint32_t component = 0;
     std::shared_ptr<SurfaceImpl> surface;
     uint32_t plane = 0;
@@ -645,8 +656,13 @@ public:
     void refuseMemory(std::string why, Deferred& d);  // memory refused: Refused at once
     void stop(RecordingState st, std::string why, Deferred& d);
     void maybeDone(Deferred& d);
-    // What a done recording held goes back once no list of it is being recorded (gpu.h, Recording): a list counts from
-    // its first opened pass to its end, a refusal at it, or the recording's last handle (abandoned).
+    // The lifetime rule (gpu.h, Recording). One count, of the recording's lists whose native recording is live: a list
+    // counts from its first opened pass until its native recording has ended or been discarded (its end, a refusal at
+    // its end, or the recording's last handle), touched only then, so nothing is counted per object or per bind. What
+    // a verdict, a stop, a destructor or a product's resize would release meanwhile stays on the recording's retire
+    // list: everything the recording holds (its slots' frame memory, its products and their memory, a resized
+    // component's old memory among it, its surfaces and pins), released together here, the list's one drain, once the
+    // recording is over, every segment it submitted has settled, and the count is zero.
     // Under the device's lock. Lock-free against the lists (NX3), as a pair of sequentially consistent handshakes: a
     // list counts itself in listsRecording and then reads the state; the releaser changes the state, sets
     // releasePending, and then reads the count. Either the list sees the recording stopped and touches nothing, or the
@@ -1456,11 +1472,16 @@ bool StagedImpl::commit() {
 
 // ---- Products -------------------------------------------------------------------------------------------------------
 
+OwnedAlloc::~OwnedAlloc() {
+    DevLock l(dev->m_);
+    dev->freeAlloc(a);  // to the retire list on a frame's path (the reclaim step frees it)
+}
+
 ProductImpl::~ProductImpl() {
     Deferred d;
     {
         DevLock l(dev_->m_);
-        for (const Allocation& a : allocs) dev_->freeAlloc(a);
+        mem.clear();  // no recording binds it (each holds the product): its memory goes now
         budget_->credit(charged, d);
     }
     orphan(d);
@@ -1473,7 +1494,7 @@ ProductState ProductImpl::state() const {
 
 Location ProductImpl::location(size_t i) const {
     DevLock l(dev_->m_);
-    return i < allocs.size() ? Location{allocs[i].buffer, 0} : Location{};
+    return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
 }
 
 bool ProductImpl::resize(size_t i, uint64_t bytes) {
@@ -1486,10 +1507,12 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
         if (now > old && !budget_->fits(now - old)) return false;
         Allocation a;
         if (!dev_->allocOf(MemKind::Product, comps_[i].kind, bytes, comps_[i].texture, a)) return false;
-        dev_->freeAlloc(allocs[i]);
+        // The old memory is retired without waiting: freed now unless a recording binds it, else when the last
+        // recording binding it releases what it holds, which is after every list of it that may name the memory has
+        // ended or been discarded and every segment of it that ran has completed (gpu.h, Recording).
+        mem[i] = std::make_shared<OwnedAlloc>(dev_, a);
         if (now > old) budget_->charge(now - old), charged += now - old;
         if (old > now) budget_->credit(old - now, d), charged -= old - now;
-        allocs[i] = a;
         memIds[i] = dev_->nextMemId();
         comps_[i].bytes = bytes;
         // New memory: nothing wrote it and nothing reads it.
@@ -1622,6 +1645,7 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         // recording stopped under it may read it (nothing it records runs).
         if (sb.product || sb.surface) sb.cpu = nullptr;
         sb.product.reset();
+        sb.mem.reset();
         sb.surface.reset();
     }
     {
@@ -1771,11 +1795,12 @@ void RecordingImpl::drop() {
 // ---- Passes ---------------------------------------------------------------------------------------------------------
 
 // A pass's calls take no lock: the recording's graph and bindings are fixed once a pass can open, and one list (with
-// its open pass) is used by one thread at a time.
+// its open pass) is used by one thread at a time. What an open pass names of its slots, while its recording is live:
+// after a stop, nothing (gpu.h, PassEncoder).
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
+    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
     if (r.graph->slots[slot].kind != SlotKind::Bytes) return 0;
     return r.slots[slot].address;
@@ -1784,7 +1809,7 @@ uint64_t PassImpl::address(uint32_t use) const {
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || use >= pd.useCount) return 0;
+    if (!open || !r.live() || use >= pd.useCount) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
     if (r.graph->slots[u.slot].kind != SlotKind::Texture) return 0;
     const SlotBind& sb = r.slots[u.slot];
@@ -1809,13 +1834,14 @@ SlotView PassImpl::view(uint32_t use) const {
 }
 
 void* PassImpl::native() {
-    return open && list->nat ? list->nat->native() : nullptr;
+    if (!open || !list->rec->live()) return nullptr;
+    return list->nat ? list->nat->native() : nullptr;
 }
 
 Location PassImpl::location(uint32_t use) const {
     RecordingImpl& r = *list->rec;
     const PassDecl& pd = r.graph->passes[pass];
-    if (!open || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
+    if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
     const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
     return {sb.buffer, sb.offset};
 }
@@ -2978,10 +3004,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         if (sd.own == Ownership::SharedDerived) {
                             const SlotBinding& b = bindings.slots[s];
                             auto p = std::static_pointer_cast<ProductImpl>(b.product);
-                            sb.product = p, sb.component = b.component;
-                            sb.memId = p->memIds[b.component], sb.buffer = p->allocs[b.component].buffer;
-                            sb.address = p->allocs[b.component].address, sb.cpu = p->allocs[b.component].cpu;
-                            sb.texture = p->allocs[b.component].texture;
+                            sb.product = p, sb.component = b.component, sb.mem = p->mem[b.component];
+                            const Allocation& pa = sb.mem->a;
+                            sb.memId = p->memIds[b.component], sb.buffer = pa.buffer, sb.address = pa.address;
+                            sb.cpu = pa.cpu, sb.texture = pa.texture;
                             Seed& seed = r->seeds[s];
                             seed.product = true;
                             if (sd.produced) {
@@ -3616,13 +3642,12 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         const ComponentDesc& c = p->comps_[i];
         Allocation a;
         if (!allocOf(MemKind::Product, c.kind, c.bytes, c.texture, a)) {
-            for (const Allocation& x : p->allocs) freeAlloc(x);
-            p->allocs.clear();
+            p->mem.clear();
             p->state_ = ProductState::Refused;
             p->refusal_ = "refused by the device";
             return p;
         }
-        p->allocs.push_back(a);
+        p->mem.push_back(std::make_shared<OwnedAlloc>(this, a));
         p->memIds[i] = nextMemId();
     }
     b->charge(total);
