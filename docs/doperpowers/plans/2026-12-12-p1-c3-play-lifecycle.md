@@ -2,7 +2,7 @@
 
 Design page for `AD18` of `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md`. Written by C3. Lanes: `V3` (the run and the lowering, `python/palladion/timeline/`), `V5` (what each class declares, and the schedule, `python/palladion/animation/`, `morph/`), `V1` (engine questions; the frame clock's part 1, whose refusals this page retires), `V10` (records and goldens). The Phase 1 coordinator opened it on 2026-12-12 with seven points this page answers by number (section 7).
 
-**Status.** Design, 2026-12-12, revised the same day after its one architectural read (verdict: needs attention, nine findings; section 12 says where each is answered). Nothing is built. **Taken in design by the Phase 1 coordinator on 2026-12-12, as the page stood at 79c1a2793, with two conditions on measurement (section 9).** Section 10 is with the owner. No build starts before the solve route is on trunk. No build starts before `V3`'s solve head is on trunk (`docs/doperpowers/plans/2026-12-12-p1-c3-v3-solve-orders.md`), because the model takes every time from it.
+**Status.** Design, 2026-12-12, revised the same day after its one architectural read (verdict: needs attention, nine findings; section 12 says where each is answered). Nothing is built. **Taken in design by the Phase 1 coordinator on 2026-12-12, as the page stood at 79c1a2793, with two conditions on measurement (section 9).** Section 10 was ruled by the owner on 2026-12-12: choice A. No build starts before the solve route is on trunk. No build starts before `V3`'s solve head is on trunk (`docs/doperpowers/plans/2026-12-12-p1-c3-v3-solve-orders.md`), because the model takes every time from it.
 
 ## 1. What this is for
 
@@ -72,7 +72,7 @@ Each call of an updater is an event of the run, the zero-step calls included: a 
 
 **Under the option the run's keys are the release's, not the SDK's.** A model object's state is what a copy of it carries in the release and what an interpolation writes: each family member's points, its fill and stroke colour and opacity, its stroke width, and the family itself, with the suspended flag and the updater list. An SDK property is another basis for the same picture. A fade is node `Opacity` here and each member's fill and stroke opacity there (`start_reads.out` against `sdk_fade_in_reads.out`, in the frame-clock runs ledger), so a fold over SDK properties would let a `FadeIn` and a later-listed `Indicate` both show where the release shows neither change of the first. The run decides who shows in the release's basis, and a row states how its SDK clips draw those attributes.
 
-**On the default clock** the keys depend on section 10's choice. If each animation changes what it names (C3's recommendation), the keys are the SDK's properties, a writer's set is what its `changes()` names, a member writes inside its own window, and a group's finish writes each member's end in list order, which is `AD5`'s rule for lagged groups stated as the run's events. If the release's rule holds on both clocks, the keys are the release's on both. Either way the arbitration is a parameter of the one run, not a second piece of code.
+**On the default clock** the keys are the SDK's properties (the owner's ruling of 2026-12-12 on section 10: each animation changes what it names). A writer's set is what its `changes()` names, a member writes inside its own window, and a group's finish writes each member's end in list order, which is `AD5`'s rule stated as the run's events. The arbitration is a parameter of the one run, not a second piece of code.
 
 ### 3.3 What a class declares
 
@@ -109,7 +109,7 @@ The package takes no order inside a frame. The run's versions are folded to one 
 ### 3.6 The two clocks, and native timelines
 
 - **Under `frame_clock="manim"`** the run is the release's loop frame for frame: progress is the release's arithmetic on the grid, the zero-step calls are events, a wait's frames follow the scene's list, and the keys are the release's.
-- **Under the default clock** the engine's meaning stays true time (the owner's ruling of 2026-12-08). A leaf's progress is its place in its solved interval; an updater takes one step a frame and the zero-step calls are not events; the named differences `AD5` and `AD13` list stay named; two writers of one object follow section 10's choice.
+- **Under the default clock** the engine's meaning stays true time (the owner's ruling of 2026-12-08). A leaf's progress is its place in its solved interval; an updater takes one step a frame and the zero-step calls are not events; the named differences `AD5` and `AD13` list stay named; two writers of one object each keep their own change (section 10, ruled A).
 - **A timeline with no counterpart in the release** (a `Parallel` whose members end apart, anchors, cues). For a translated script the order is the release's exactly, since `self.play(a, b)` is a `Parallel` and successive plays are a `Sequential`. Between two independent items that meet on one frame, where the release defines nothing, the order is the IR's own convention: a span is half-open, so what ends on a frame is over before what begins there, and within one kind of event items go in the order the timeline lists them. That convention is what decides the 196 one-frame stops. Two items that are not members of one play and write one key over shared frames stay refused, as today.
 
 ### 3.7 Where the list half stops
@@ -220,6 +220,8 @@ Each is a head with its own read and its own census. *Advisory order.*
 
 ## 10. For the owner: two animations of one object, on the default clock
 
+**Ruled by the owner, 2026-12-12: choice A.** On the default clock two animations of one object keep each one's own change, and Manim's rule holds under `frame_clock="manim"`. The section below is kept as it was put.
+
 **The question.** When one play holds two animations of the same object, what should Palladion draw for a scene built on its default clock?
 
 Manim's answer is a side effect of how it works. Each animation redraws its whole object from a copy on every frame, so the animation written later wins everything and the earlier one's change does not show. Palladion's default clock today lets each animation change the properties it names, so both show.
@@ -242,7 +244,7 @@ Under `frame_clock="manim"`, the option a translation turns on to match Manim fr
 
 **Recommendation: A.** It matches your two earlier rulings on the same kind of question (the frame count and the zero step on 2026-12-08, the steps on live copies on 2026-12-11): the engine keeps its own meaning and a translation turns the option on to get Manim's. It is the better meaning for a scene written natively, and in both plays above it draws what the script was evidently written to show. B becomes the better pick if you want one script to draw identically under both clocks more than you want the default clock to mean what the script says.
 
-*For the coordinator.* Under A, `AD5`'s sentence is widened from lagged groups to any play, the coordinator's acceptance item (1) becomes item 8 of section 8, and C3's issue #2 comment that logged these plays as a defect (and says 44) is edited to call the 38 a named difference. Under B, 3.2's keys are the release's on both clocks and stage 4 also selects the run on the default clock.
+*Done on the ruling.* `AD5`'s sentence in the C3 composite is widened from lagged groups to any play; acceptance item 8 of section 8 stands as written under A; and C3's issue #2 entry that logged these plays as a defect (and said 44) now calls the 38 a named difference, counted by shape.
 
 ## 11. Size
 
