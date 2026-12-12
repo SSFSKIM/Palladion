@@ -114,6 +114,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // object one of them names (lifetimeViolations).
     std::set<TraceList*> activeLists;
     std::map<Serial, std::vector<TraceList*>> inFlight;
+    uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -298,6 +299,7 @@ struct TraceList final : detail::NativeList {
     ~TraceList() override {
         std::lock_guard<std::mutex> l(b_->m);
         b_->activeLists.erase(this);
+        --b_->listsAlive;
     }
     void open(const detail::PassOpen& po) override {
         std::lock_guard<std::mutex> l(b_->m);
@@ -349,6 +351,7 @@ std::unique_ptr<detail::NativeList> TraceDevice::Backend::list(const detail::Lis
     auto l = std::make_unique<TraceList>(this);
     std::lock_guard<std::mutex> g(m);
     activeLists.insert(l.get());
+    ++listsAlive;
     return l;
 }
 
@@ -456,12 +459,17 @@ void TraceDevice::completeAll() {
 }
 
 void TraceDevice::lose(const std::string& what) {
+    std::deque<std::shared_ptr<const detail::SubmissionRec>> lost;
     {
         std::lock_guard<std::mutex> l(backend_->m);
-        backend_->pending.clear();
+        lost.swap(backend_->pending);
+        for (auto& rec : lost) backend_->recs.erase(rec->serial);
         while (!backend_->inFlight.empty()) backend_->landed(backend_->inFlight.begin()->first);
     }
     backend_->core->backendLost(what);
+    // The lost records, and the native lists in them, go with no lock of the backend's held: a list's destructor takes
+    // it (as Vulkan's lost flights go outside its backend's lock).
+    lost.clear();
 }
 
 void TraceDevice::raise(const std::string& what) { backend_->core->raise(what); }
@@ -501,6 +509,11 @@ std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial seri
 uint64_t TraceDevice::liveAllocations() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->live.size();
+}
+
+uint64_t TraceDevice::nativeListsAlive() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->listsAlive;
 }
 
 uint64_t TraceDevice::placedTextures() const {

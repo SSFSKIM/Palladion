@@ -1871,14 +1871,19 @@ void VkBackend::complete() {
         if (r == VK_ERROR_DEVICE_LOST) {
             core->backendLost("the Vulkan device was lost (VK_ERROR_DEVICE_LOST)");
             std::vector<CmdSet> sets;
+            std::deque<Flight> lost;
             {
                 std::unique_lock<std::mutex> l(m);
                 // Every outstanding submission failed; the core has them all. Nothing more completes.
                 doneSerial = lastSubmitted;
                 for (Flight& x : flights)
                     for (CmdSet& g : x.glue) sets.push_back(g);
-                flights.clear();
+                lost.swap(flights);
             }
+            // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's
+            // and a copy's destructor give their command buffers back through it (giveSet).
+            for (Flight& x : lost) x.glue.clear();
+            lost.clear();
             for (CmdSet& g : sets) giveSet(g);
             cv.notify_all();
             continue;

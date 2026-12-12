@@ -1569,6 +1569,28 @@ TEST(Errors, TheDevicesVerdictAndALostDevice) {
     EXPECT_EQ(f.d().errorCount(), 2u);
 }
 
+// A lost device fails what was outstanding, and the native lists those submissions held go once the core has failed
+// them, with no lock of the backend's held (a list's destructor takes it: under the lock this hangs or aborts). A wait
+// on a mark made after the loss returns.
+TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::vector<Serial> serials;
+    for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));  // only the submissions hold
+    ASSERT_GT(f.t->nativeListsAlive(), 0u) << "nothing native is held: the case is vacuous";
+    std::vector<Outcome> got;
+    for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
+    EXPECT_EQ(f.t->nativeListsAlive(), 0u) << "a lost submission's native lists outlived the loss";
+    EXPECT_TRUE(f.t->submitted().empty());
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+    for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.

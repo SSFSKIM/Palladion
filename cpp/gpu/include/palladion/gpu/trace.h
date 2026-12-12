@@ -54,7 +54,8 @@ public:
     bool complete(Serial serial = 0, bool failed = false, const std::string& what = {});
     // Completes every pending submission cleanly, in order.
     void completeAll();
-    // The device is lost: every outstanding submission fails.
+    // The device is lost: every outstanding submission fails, and the records of those submissions go (after the core
+    // has failed them, and with no lock of this device's held, as Vulkan's backend drops its lost flights).
     void lose(const std::string& what);
     // A validation message raised on this thread: counted against the recording whose list this thread is recording,
     // else every outstanding submission, and the next one if none is.
@@ -69,7 +70,8 @@ public:
     // A surface of these planes.
     std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label);
 
-    // Every submission made, in the order made (marks are none: they reach no backend).
+    // Every submission made, in the order made (marks are none: they reach no backend), but those a lost device failed:
+    // their records go when it is lost, as a real backend's do.
     std::vector<Serial> submitted() const;
     // What submission `serial` carried, as the backend was given it (for tests that include the layer's internals).
     std::shared_ptr<const detail::SubmissionRec> submission(Serial serial) const;
@@ -84,6 +86,8 @@ public:
     // slots name and the allocations an 8-byte word of a pushed block addresses. The last one, described.
     uint64_t lifetimeViolations() const;
     std::string lastLifetimeViolation() const;
+    // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
+    uint64_t nativeListsAlive() const;
     // Textures placed in arenas (texture slots) and not yet unplaced.
     uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).
