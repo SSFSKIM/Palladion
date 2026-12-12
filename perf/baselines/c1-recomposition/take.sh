@@ -60,6 +60,12 @@ case "$set" in
       python3 "examples/$scene/scene.py" --build --out "$priv/pkg-$scene" > /dev/null
       step "cost $scene" tools/measure build/release/bin/pld-cache-cost "$priv/pkg-$scene/scene.pldn" \
         --preset master-1080p --frames "$frames" --scratch "$priv" > "$out/cost-$scene.json"
+      # The same with the device's validation on, as the tool ran until this recomposition (its Vulkan rows in FD16
+      # carry the layers' cost): for comparison with those rows only. On Metal the flag alone turns nothing on.
+      if [ "$(uname -s)" = Linux ]; then
+        step "cost $scene, validation on" tools/measure build/release/bin/pld-cache-cost "$priv/pkg-$scene/scene.pldn" \
+          --preset master-1080p --frames "$frames" --validation --scratch "$priv" > "$out/cost-$scene-validation.json"
+      fi
     done
     build/release/bin/palladion daemon stop > /dev/null  # the private one: PALLADION_RUNTIME_DIR is still set
     unset PALLADION_RUNTIME_DIR PALLADION_CACHE_DIR

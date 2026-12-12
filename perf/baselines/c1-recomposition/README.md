@@ -12,9 +12,10 @@ log of the hold or gate run that took it; the table in the plan is computed from
 | 1 | `W-3d` and `f12` through the frame pipeline: 1 and 3 in flight, derived against oracle, `tile` against the A-buffer, Tier 1's memory | mini, palladion-l4 | `tools/gate hold <mac or l4> --timed -- 'perf/baselines/c1-recomposition/take.sh w3d'` (the `w3d-replay` job's script) |
 | 2 | The hardware sink against readback at the encoder's present setting | mini | `tools/gate hold mac --timed -- 'perf/baselines/c1-recomposition/take.sh media'` |
 | 3 | Both expression evaluators: frame cost and edit latency | mini, palladion-l4 | `tools/gate hold <mac or l4> --timed -- 'perf/baselines/c1-recomposition/take.sh expr'` |
-| 4 | The fixture's cost per frame through the daemon's path, and the edit loop | mini, palladion-l4 | `tools/gate hold <mac or l4> --timed -- 'perf/baselines/c1-recomposition/take.sh fixture'` |
+| 4 | The fixture's cost per frame through the daemon's path (validation off; on Linux also with it on, as the tool ran before, for comparison with FD16's rows), and the edit loop | mini, palladion-l4 | `tools/gate hold <mac or l4> --timed -- 'perf/baselines/c1-recomposition/take.sh fixture'` |
 | 7 | `W-math` through production Tier 0 | mini, palladion-l4 | `tools/gate run tier0-replay --host <host>` (a timed job) |
 
+Every row is taken with the device's validation off; each tool says so in its own output where it prints it.
 Each timed command runs under the machine's measurement lock after an untimed `tools/gate run build` of the same
 commit on that host; no build runs inside a hold. Rows of one host come from one boot of it.
 
