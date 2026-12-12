@@ -262,6 +262,8 @@ BackendImpl& backendOf(Device&);
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
 uint64_t budgetUnderruns(Device&);
+// Testing: how many credits that made room this thread has made, on any device.
+uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another
 // thread.
 bool deviceLockHeld(Device&);

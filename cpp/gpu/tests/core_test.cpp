@@ -9,11 +9,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <random>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -941,7 +943,7 @@ TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
 // over seeded sequences of recording, submitting, completing, dropping, resizing, releasing and letting go. Sequence 0
 // is the case that stranded the wake: a two-segment producer whose first segment is in flight is dropped before its
 // final write, its failed product resized, and the completion frees and credits the old memory with no other call
-// after it. PLD_WAKE_SEEDS sets how many random sequences run.
+// after it. PLD_WAKE_SEEDS sets how many random sequences run. The threaded arm is below.
 TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
     const char* env = std::getenv("PLD_WAKE_SEEDS");
     const int seeds = env ? std::atoi(env) : 300;
@@ -956,21 +958,40 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
         Kind kind;
         uint32_t arg = 0;
     };
-    const std::vector<Step> stranded = {{Admit}, {Record}, {Open, 0}, {Close, 0}, {End, 0},
-                                        {Submit, 0}, {Drop}, {Resize}, {Complete}};
-    for (int seed = -1; seed < seeds; ++seed) {
-        SCOPED_TRACE("sequence " + std::to_string(seed + 1));
-        std::vector<Step> steps = stranded;
-        if (seed >= 0) {
-            std::mt19937 rng{uint32_t(seed)};
-            steps.clear();
-            for (int i = 0; i < 24; ++i) steps.push_back({Kind(rng() % Kinds), uint32_t(rng() % 4)});
-        }
+    {
+        SCOPED_TRACE("sequence 0: the stranded wake");
         Fixture f;
-        auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
-        std::shared_ptr<Frame> frame;
-        std::shared_ptr<Recording> r;
-        PassEncoder* open[2] = {nullptr, nullptr};
+        Budget& derived = f.d().derivedBudget();
+        int calls = 0;
+        auto qq = f.d().product(derived, {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+        auto frame = f.admit();
+        auto r = f.d().record(frame, g, Bindings{{{}, {qq, 0, nullptr, 0}}});
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->end();
+        ASSERT_TRUE(r->list(0)->end());
+        const Serial s0 = f.submit(r, 0);
+        ASSERT_NE(s0, 0u);
+        r->drop();  // before its final write
+        ASSERT_EQ(qq->state(), ProductState::Failed);
+        ASSERT_TRUE(qq->resize(0, 4 * KiB));
+        ASSERT_EQ(derived.used(), 8 * KiB) << "the old generation, held by the recording in flight, and the new";
+        derived.whenRoom([&] {
+            EXPECT_FALSE(detail::deviceLockHeld(f.d())) << "a room waiter ran under the device's lock";
+            ++calls;
+        });
+        ASSERT_TRUE(f.t->complete(s0));
+        EXPECT_EQ(calls, 1) << "the completion that freed the old generation woke its waiter, before it returned";
+        EXPECT_EQ(derived.used(), 4 * KiB);
+        r.reset();
+        frame->release();
+    }
+    for (int seed = 0; seed < seeds; ++seed) {
+        SCOPED_TRACE("sequence " + std::to_string(seed + 1));
+        std::vector<Step> steps;
+        std::mt19937 rng{uint32_t(seed)};
+        for (int i = 0; i < 24; ++i) steps.push_back({Kind(rng() % Kinds), uint32_t(rng() % 4)});
+        Fixture f;
         struct Waiter {
             Budget* budget;
             uint64_t usedWhenRegistered = 0;
@@ -978,6 +999,10 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
             int calls = 0;
         };
         std::array<Waiter, 2> waiters{{{&f.d().derivedBudget()}, {&f.d().frameBudget()}}};
+        auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+        std::shared_ptr<Frame> frame;
+        std::shared_ptr<Recording> r;
+        PassEncoder* open[2] = {nullptr, nullptr};
         auto arm = [&] {
             for (Waiter& w : waiters)
                 if (!w.waiting) {
@@ -1032,7 +1057,6 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
             }
             check(names[st.kind]);
         }
-        if (seed < 0) EXPECT_EQ(waiters[0].calls, 1) << "the completion that freed the old generation woke its waiter";
         // Everything goes: each release that makes room wakes what waits.
         arm();
         for (PassEncoder*& e : open)
@@ -1045,8 +1069,127 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
         arm();
         if (frame) frame->release(), frame.reset();
         check("releasing the frame");
+        arm();
+        qq.reset();
+        check("dropping the product");
     }
 }
+
+// The threaded arm: a waiter runs on the thread whose call credited its budget, never on another thread leaving the
+// layer. Two threads make, resize and drop products of one budget (each credits); two others only read the budget and
+// register waiters (neither credits). Each waiter checks that the thread running it credited during its current call.
+thread_local uint64_t tlCallStart = 0;  // detail::creditsOnThisThread() when this thread's current call began
+TEST(Budget, ARoomWaiterRunsOnlyOnTheThreadWhoseCallMadeRoom) {
+    const char* env = std::getenv("PLD_WAKE_ROUNDS");
+    const int rounds = env ? std::atoi(env) : 2000;
+    Fixture f;
+    Budget& derived = f.d().derivedBudget();
+    std::atomic<bool> stop{false};
+    std::atomic<int> calls{0}, foreign{0};
+    auto enter = [] { tlCallStart = detail::creditsOnThisThread(); };
+    std::function<void()> waiter = [&] {
+        ++calls;
+        if (detail::creditsOnThisThread() <= tlCallStart) ++foreign;
+    };
+    std::vector<std::thread> threads;
+    for (int w = 0; w < 2; ++w)
+        threads.emplace_back([&] {
+            for (int i = 0; i < rounds; ++i) {
+                enter();
+                auto p = f.d().product(derived, {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
+                enter();
+                p->resize(0, 1 * KiB);
+                enter();
+                p.reset();
+            }
+        });
+    for (int w = 0; w < 2; ++w)
+        threads.emplace_back([&] {
+            while (!stop) {
+                enter();
+                (void)derived.used();
+                enter();
+                derived.whenRoom(waiter);
+            }
+        });
+    threads[0].join(), threads[1].join();
+    stop = true;
+    threads[2].join(), threads[3].join();
+    EXPECT_GT(calls.load(), 0);
+    EXPECT_EQ(foreign.load(), 0) << "of " << calls.load() << " waiters run, these ran on a thread whose call credited nothing";
+}
+
+// A waiter that throws terminates the process, at the throw (gpu.h: a waiter or hook does not throw).
+TEST(BudgetDeathTest, AThrowingWaiterTerminates) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(
+        {
+            Fixture f;
+            auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
+            f.d().derivedBudget().whenRoom([] { throw std::runtime_error("a waiter threw"); });
+            p.reset();
+        },
+        "");
+}
+
+// A surface whose later plane the device refuses frees each plane it made, once.
+TEST(Surface, APlaneRefusedFreesTheEarlierPlanesOnce) {
+    Fixture f;
+    const uint64_t live = f.t->liveAllocations();
+    f.t->refuseAllocationsAfter(1);
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    const PlaneDesc uv{SlotKind::Texture, 0, {Format::RG8Unorm, 8, 8, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    EXPECT_EQ(f.t->surface({y, uv}, "nv12"), nullptr);
+    EXPECT_EQ(f.t->badFrees(), 0u) << "a plane freed twice";
+    EXPECT_EQ(f.t->liveAllocations(), live);
+}
+
+// A closing device calls no waiter: a staged upload committed and not flushed, its handles dropped, keeps its range
+// until the device closes, and the range's credit then wakes no one.
+TEST(Device, AClosingDeviceCallsNoWaiter) {
+    bool called = false;
+    {
+        Fixture f;
+        auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+        auto staged = f.d().stage(range);
+        ASSERT_TRUE(staged && staged->commit());
+        staged.reset(), range.reset();  // the queued upload holds the range now
+        f.d().residentBudget().whenRoom([&] {
+            called = true;
+            Builder b;
+            b.compute({{b.scratch(), W, kStageCompute}});
+            f.d().record(f.admit(), b.build());  // what a waiter does: retry, here on a device that is going
+        });
+    }
+    EXPECT_FALSE(called);
+}
+
+// Another device's budget, frame or recording is refused: their state is under that device's lock.
+TEST(Device, AnotherDevicesBudgetFrameOrRecordingIsRefused) {
+    Fixture f, other;
+    Reservation res;
+    res.scratch = 1 * KiB;
+    Admission a = f.d().admit(other.d().frameBudget(), res);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("another device's"), std::string::npos) << a.what;
+    auto range = f.d().allocate(other.d().residentBudget(), 256, "r");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_NE(range->refusal().find("another device's"), std::string::npos) << range->refusal();
+    auto p = f.d().product(other.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.d().record(other.admit(), g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("the frame is another device's"), std::string::npos) << r->refusal();
+    auto theirs = other.record(other.admit(), g);
+    EXPECT_EQ(f.submit(theirs, 0), 0u) << "a recording of another device";
+    EXPECT_EQ(theirs->state(), RecordingState::Recording) << "and nothing of it changed";
+    EXPECT_NE(other.submit(theirs, 0), 0u);
+}
+
 
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {

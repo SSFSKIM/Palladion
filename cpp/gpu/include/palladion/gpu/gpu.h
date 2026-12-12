@@ -208,9 +208,12 @@ public:
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
     // `fn` is called once, when memory has come back to this budget or to any budget under the same root (a sibling's
-    // release may free the device memory a refusal waited for): by the thread whose call into the layer gave it back
-    // (a completion's, a list's end, a drop, a resize, a release), before that call returns, and never under the
-    // device's lock. The caller retries, and waits again if there is still no room.
+    // release may free the device memory a refusal waited for): on the thread whose call made the room (the
+    // completer's, or an owner's whose list end, drop, resize or release gave it back), before that call returns, and
+    // never under the layer's lock. Since it runs only on the crediting thread, it never runs under a mutex some other
+    // thread's caller holds. It is short and does not block; it may call back into the layer. The caller retries, and
+    // waits again if there is still no room. A waiter, like every hook the layer calls (onSegment, onDone, onComplete,
+    // a growth's callback), does not throw: a throw terminates.
     virtual void whenRoom(std::function<void()> fn) = 0;
 };
 
