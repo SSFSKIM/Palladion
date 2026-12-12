@@ -300,7 +300,7 @@ Instruments instruments() {
     o.finishToDeliveryMaxNs = s.finishToDeliveryMaxNs, o.delayedBehindEarlier = s.delayedBehindEarlier;
     o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
     o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
-    o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.frameVisits = s.frameVisits;
+    o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited, o.walkVisits = s.walkVisits;
     o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
     o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
     o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;

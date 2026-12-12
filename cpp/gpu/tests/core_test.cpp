@@ -1740,10 +1740,10 @@ TEST(Budget, NoGrowthWaitingAnAdmissionAndAFinishVisitNoFrameHowEverManyAreHeld)
         detail::resetInstruments();
         auto one = f.admit(KiB);
         ASSERT_TRUE(one);
-        admitVisits[k] = detail::instruments().frameVisits;
+        admitVisits[k] = detail::instruments().walkVisits;
         detail::resetInstruments();
         one->release();
-        finishVisits[k] = detail::instruments().frameVisits;
+        finishVisits[k] = detail::instruments().walkVisits;
         std::printf("[core] %u frames held, no growth waiting: one admission visits %llu frames, one finish %llu\n",
                     held[k], (unsigned long long)admitVisits[k], (unsigned long long)finishVisits[k]);
     }
@@ -1751,6 +1751,59 @@ TEST(Budget, NoGrowthWaitingAnAdmissionAndAFinishVisitNoFrameHowEverManyAreHeld)
         EXPECT_EQ(admitVisits[k], admitVisits[0]) << held[k] << " frames held";
         EXPECT_EQ(finishVisits[k], finishVisits[0]) << held[k] << " frames held";
     }
+}
+
+// The rest of the same shape (the threading model, "How much work a hold does"): binding a stream region walks only
+// the frame's own recordings, not every live recording; a credit with no room waiter walks no budget, however many
+// the owner made; an admission finds an idle chunk by its shape, not by walking every idle chunk a burst left.
+TEST(Budget, AStreamBindingACreditAndAnAdmissionWalkNothingTheCallerHoldsElsewhere) {
+    uint64_t streamVisits[2] = {}, creditVisits[2] = {}, admitVisits[2] = {};
+    const uint32_t held[2] = {8, 1000};
+    for (int k = 0; k < 2; ++k) {
+        DeviceOptions o;
+        o.budgets.frame = 512ull << 20;
+        Fixture f(DeviceClass::VulkanCore, o);
+        // Recordings live on other frames.
+        Builder other;
+        other.compute({{other.scratch(256), W, kStageCompute}});
+        const PassGraph og = other.build();
+        std::vector<std::shared_ptr<Frame>> frames;
+        std::vector<std::shared_ptr<Recording>> recs;
+        for (uint32_t i = 0; i < held[k]; ++i) {
+            frames.push_back(f.admit(KiB));
+            recs.push_back(f.d().record(frames.back(), og));
+            ASSERT_EQ(recs.back()->state(), RecordingState::Recording);
+        }
+        // A stream slot whose region is handed out after the recording began: the binding walks this frame's own.
+        auto frame = f.admit(4 * KiB, 1 * KiB);
+        Builder g;
+        const uint32_t strips = g.stream(256, 7), out = g.scratch();
+        g.compute({{strips, R, kStageCompute}, {out, W, kStageCompute}});
+        auto r = f.d().record(frame, g.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording);
+        detail::resetInstruments();
+        ASSERT_FALSE(frame->stream(7, 256).empty());
+        streamVisits[k] = detail::instruments().walkVisits;
+        // Child budgets the owner made, and a credit with no one waiting for room.
+        for (uint32_t i = 0; i < held[k]; ++i) f.d().frameBudget().child("child " + std::to_string(i), KiB);
+        auto one = f.admit(KiB);
+        detail::resetInstruments();
+        one->release();
+        creditVisits[k] = detail::instruments().walkVisits;
+        // Idle chunks of many sizes (frames of as many sizes, released), then an admission of a size none has.
+        for (uint32_t i = 0; i < held[k]; ++i) f.admit(KiB + 256 * (i + 1))->release();
+        detail::resetInstruments();
+        ASSERT_TRUE(f.admit(512 * KiB));
+        admitVisits[k] = detail::instruments().walkVisits;
+        std::printf("[core] %u held elsewhere: a stream binding visits %llu, a credit %llu, an admission %llu\n", held[k],
+                    (unsigned long long)streamVisits[k], (unsigned long long)creditVisits[k],
+                    (unsigned long long)admitVisits[k]);
+        r.reset();
+        recs.clear();
+    }
+    EXPECT_EQ(streamVisits[1], streamVisits[0]) << "a stream binding walked every live recording";
+    EXPECT_EQ(creditVisits[1], creditVisits[0]) << "a credit with no waiter walked every budget";
+    EXPECT_EQ(admitVisits[1], admitVisits[0]) << "an admission walked every idle chunk";
 }
 
 // A growth's callback is handed to its deferred call by move: no copy of what it captured is destroyed under a lock of

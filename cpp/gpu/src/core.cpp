@@ -42,7 +42,7 @@ struct InstrumentCounters {
     std::atomic<uint64_t> delivered{0}, finishToDeliveryNs{0}, finishToDeliveryMaxNs{0}, delayedBehindEarlier{0};
     std::atomic<uint64_t> heldBehindEarlierNs{0}, heldBehindEarlierMaxNs{0};
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
-    std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, frameVisits{0};
+    std::atomic<uint64_t> admissions{0}, admissionsWaited{0}, walkVisits{0};
     std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
     std::atomic<uint64_t> lockHoldMaxNs{0};
     std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
@@ -146,7 +146,7 @@ Instruments instruments() {
     o.finishToDeliveryMaxNs = inst.finishToDeliveryMaxNs, o.delayedBehindEarlier = inst.delayedBehindEarlier;
     o.heldBehindEarlierNs = inst.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = inst.heldBehindEarlierMaxNs;
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
-    o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.frameVisits = inst.frameVisits;
+    o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited, o.walkVisits = inst.walkVisits;
     o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
     o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
     o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
@@ -159,7 +159,7 @@ void resetInstruments() {
     for (auto* a : {&inst.submits, &inst.submitNs, &inst.submitMaxNs, &inst.backendSubmitNs, &inst.delivered,
                     &inst.finishToDeliveryNs, &inst.finishToDeliveryMaxNs, &inst.delayedBehindEarlier,
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
-                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.frameVisits, &inst.recordLockWaits,
+                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
         a->store(0);
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -449,9 +449,62 @@ struct SegRef {
 struct FramePool {
     struct Chunk {
         Allocation alloc;
-        bool fresh = false;      // made for a call's retry (makeChunk), which takes it: no reuse
+        bool fresh = false;  // made for a call's retry (makeChunk), which takes it: no reuse
+        uint64_t age = 0;    // when it went idle (the pool's count): the reclaim step keeps the most recent
     };
-    std::vector<Chunk> idle;  // oldest first
+    // The idle chunks, by kind and size, each shape's oldest first: an admission's lookup is a search of the shapes,
+    // never a walk of every idle chunk (a burst's chunks stay idle until the reclaim step frees them).
+    class Idle {
+    public:
+        void push(const Allocation& a, bool fresh) {
+            shapes_[{int(a.kind), a.bytes}].push_back({a, fresh, ++age_});
+            ++count_, bytes_ += a.bytes;
+        }
+        // The most recent idle chunk of exactly this kind and size.
+        bool takeExact(MemKind kind, uint64_t size, Chunk& out) { return take(shapes_.find({int(kind), size}), out); }
+        // The most recent of the smallest idle size of this kind that holds `size`.
+        bool takeAtLeast(MemKind kind, uint64_t size, Chunk& out) {
+            auto it = shapes_.lower_bound({int(kind), size});
+            return it != shapes_.end() && it->first.first == int(kind) && take(it, out);
+        }
+        // Every idle chunk, the most recent first, taken out (the reclaim step and the close: off the frame's path).
+        std::vector<Chunk> takeAll() {
+            std::vector<Chunk> all;
+            for (auto& [shape, v] : shapes_) all.insert(all.end(), v.begin(), v.end());
+            std::sort(all.begin(), all.end(), [](const Chunk& a, const Chunk& b) { return a.age > b.age; });
+            shapes_.clear(), count_ = 0, bytes_ = 0;
+            return all;
+        }
+        // Puts a chunk back with its age (the reclaim step's kept ones).
+        void restore(const Chunk& c) {
+            auto& v = shapes_[{int(c.alloc.kind), c.alloc.bytes}];
+            v.insert(std::upper_bound(v.begin(), v.end(), c.age, [](uint64_t age, const Chunk& x) { return age < x.age; }),
+                     c);
+            ++count_, bytes_ += c.alloc.bytes;
+        }
+        template <class F>
+        void forEach(F&& f) const {
+            for (const auto& [shape, v] : shapes_)
+                for (const Chunk& c : v) f(c);
+        }
+        bool empty() const { return count_ == 0; }
+        size_t size() const { return count_; }
+        uint64_t bytes() const { return bytes_; }
+
+    private:
+        bool take(std::map<std::pair<int, uint64_t>, std::vector<Chunk>>::iterator it, Chunk& out) {
+            if (it == shapes_.end() || it->second.empty()) return false;
+            out = it->second.back();
+            it->second.pop_back();
+            if (it->second.empty()) shapes_.erase(it);
+            --count_, bytes_ -= out.alloc.bytes;
+            return true;
+        }
+        std::map<std::pair<int, uint64_t>, std::vector<Chunk>> shapes_;
+        size_t count_ = 0;
+        uint64_t bytes_ = 0, age_ = 0;
+    };
+    Idle idle;
     uint64_t held = 0, chunks = 0;
     uint64_t made = 0, freed = 0, reused = 0;
 };
@@ -509,10 +562,14 @@ public:
     uint64_t epochLocked() const { return root()->epoch_; }
     bool of(const DeviceImpl* d) const { return dev_ == d; }
     void wakeAll(DeviceMutex& m) {
+        inst.walkVisits.fetch_add(1, std::memory_order_relaxed);
         for (auto& f : room_) m.defer(std::move(f));
         room_.clear();
         for (auto& c : children_) c->wakeAll(m);
+        waitersInTree_ = 0;
     }
+    // A root's: the room waiters anywhere under it, so a credit with none walks no budget.
+    uint64_t waitersInTree_ = 0;
     // Whether this budget lies on `o`'s chain to the root or `o` on this one's.
     bool related(const BudgetImpl* o) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
@@ -743,6 +800,8 @@ public:
     std::map<uint32_t, Kept> kept;                 // what the latest recording left kept
     std::vector<std::shared_ptr<SurfaceImpl>> surfaces;
     int liveRecordings = 0;
+    // Its recordings not yet done, by id (liveOfFrame walks these, never the device's every live recording).
+    std::map<uint64_t, std::weak_ptr<RecordingImpl>> recs_;
     bool released_ = false, finished_ = false;
     bool inFlight = false;  // admitted and not finished (DeviceImpl::framesInFlight_)
     bool waiting = false;  // a growth waits
@@ -1241,10 +1300,10 @@ public:
     // walk on the frame's path or in an admission depends on how many frames a caller still references (the threading
     // model, "How much work a hold does"); with none waiting, a finish and an admission visit none.
     std::map<uint64_t, FrameImpl*> waiting_;
-    // A walk of the waiting frames, counted (Instruments::frameVisits).
+    // A walk of the waiting frames, counted (Instruments::walkVisits).
     template <class F>
     void forWaiting(F&& f) {
-        inst.frameVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
+        inst.walkVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
         for (auto& [seq, w] : waiting_) f(w);
     }
     struct Upload {
@@ -1260,6 +1319,7 @@ public:
     uint32_t unplacedForNext_ = 0;
     std::string unplacedWhat_;
     std::unordered_map<uint64_t, std::weak_ptr<RecordingImpl>> live_;  // live recordings by id
+    void forgetLive(RecordingImpl& r);  // out of live_ and its frame's list (under the lock)
     TableIndex tableNext_ = 0;
 };
 
@@ -1292,7 +1352,7 @@ void BudgetImpl::credit(uint64_t bytes) {
 void BudgetImpl::roomCameBack() {
     BudgetImpl* r = root();
     ++r->epoch_;
-    r->wakeAll(dev_->m_);
+    if (r->waitersInTree_) r->wakeAll(dev_->m_);  // none waiting: no budget is walked
 }
 
 Budget* BudgetImpl::child(std::string name, uint64_t limit) {
@@ -1309,7 +1369,7 @@ uint64_t BudgetImpl::roomEpoch() const {
 void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
     DeviceLock l(dev_->m_);
     if (dev_->m_.closing()) dev_->m_.defer(std::move(fn));  // discarded: a closing device calls no waiter
-    else if (epochLocked() == since) room_.push_back(std::move(fn));
+    else if (epochLocked() == since) room_.push_back(std::move(fn)), ++root()->waitersInTree_;
     else dev_->m_.defer(std::move(fn));  // room came back since the refusal: called once this call unlocks
 }
 
@@ -1571,11 +1631,16 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
 }
 
 std::vector<std::shared_ptr<RecordingImpl>> FrameImpl::liveOfFrame() {
-    std::vector<std::shared_ptr<RecordingImpl>> out;
-    for (auto& [id, w] : dev_->live_)
-        if (auto r = w.lock(); r && r->frame.get() == this && r->live()) out.push_back(r);
-    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a->id_ < b->id_; });
+    std::vector<std::shared_ptr<RecordingImpl>> out;  // by id: the map's order
+    inst.walkVisits.fetch_add(recs_.size(), std::memory_order_relaxed);
+    for (auto& [id, w] : recs_)
+        if (auto r = w.lock(); r && r->live()) out.push_back(r);
     return out;
+}
+
+void DeviceImpl::forgetLive(RecordingImpl& r) {
+    live_.erase(r.id_);
+    if (r.frame && r.frame->dev_ == this) r.frame->recs_.erase(r.id_);
 }
 
 void FrameImpl::refuseStreams(uint32_t key, const std::string& why, Deferred& d) {
@@ -1987,7 +2052,7 @@ void RecordingImpl::maybeDone(Deferred& d) {
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
     pendingErrors = 0;
     doneCompletion = c;
-    dev->live_.erase(id_);
+    dev->forgetLive(*this);
     if (doneHook) {
         // Moved, never copied, into the deferred call: no copy of its captures is destroyed here, under the lock.
         d.push_back([fn = std::move(doneHook), c] { fn(c); });
@@ -2653,8 +2718,7 @@ DeviceImpl::~DeviceImpl() {
     for (auto& [k, a] : spare_) all.push_back({a});
     spare_.clear();
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
-        for (const auto& c : b->pool.idle) all.push_back({c.alloc});
-        b->pool.idle.clear();
+        for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
     }
     freeNow(all);
     // The core's state goes now: what the backend reports from here (a validation layer's findings at its own close)
@@ -2666,15 +2730,14 @@ DeviceImpl::~DeviceImpl() {
 
 bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need) {
     FramePool& p = root->pool;
-    auto take = [&](size_t i) {
-        out = p.idle[i].alloc;
-        if (!p.idle[i].fresh) ++p.reused;
-        p.idle.erase(p.idle.begin() + std::ptrdiff_t(i));
+    FramePool::Chunk c;
+    auto take = [&] {
+        out = c.alloc;
+        if (!c.fresh) ++p.reused;
         return true;
     };
     // An idle chunk of the kind and size, the one used most recently (the older ones are the reclaim step's to trim).
-    for (size_t i = p.idle.size(); i-- > 0;)
-        if (p.idle[i].alloc.kind == kind && p.idle[i].alloc.bytes == size) return take(i);
+    if (p.idle.takeExact(kind, size, c)) return take();
     // A new one, while the pool's bound allows.
     if (p.held + size <= root->limit()) {
         if (need) {
@@ -2688,12 +2751,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         return true;
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
-    size_t best = p.idle.size();
-    for (size_t i = 0; i < p.idle.size(); ++i)
-        if (p.idle[i].alloc.kind == kind && p.idle[i].alloc.bytes >= size &&
-            (best == p.idle.size() || p.idle[i].alloc.bytes < p.idle[best].alloc.bytes))
-            best = i;
-    if (best < p.idle.size()) return take(best);
+    if (p.idle.takeAtLeast(kind, size, c)) return take();
     // Else the caller waits for room; the reclaim step frees idle chunks of other kinds and sizes.
     if (!p.idle.empty()) notePressure();
     return false;
@@ -2712,13 +2770,13 @@ bool DeviceImpl::makeChunk(const Growth& g) {
     }
     a.kind = g.kind;
     ++p.chunks, ++p.made;
-    p.idle.push_back({a, true});
+    p.idle.push(a, true);
     return true;
 }
 
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
     if (!a.id) return;
-    root->pool.idle.push_back({a, fresh});
+    root->pool.idle.push(a, fresh);
     if (idleLocked()) reclaimCv_.notify_all();
 }
 
@@ -2820,7 +2878,7 @@ bool DeviceImpl::reclaimWorkLocked() const {
     if (spare > framepool::kFloorBytes) return true;
     for (const BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         uint64_t idle = 0;
-        for (const auto& c : b->pool.idle) idle += c.alloc.bytes;
+        idle += b->pool.idle.bytes();
         if (idle > framepool::kFloorBytes) return true;
     }
     return false;
@@ -2840,13 +2898,13 @@ void DeviceImpl::reclaimStep(bool idle) {
             for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
                 FramePool& p = b->pool;
                 uint64_t kept = 0;
-                for (size_t i = p.idle.size(); i-- > 0;) {
-                    const Allocation a = p.idle[i].alloc;
+                for (const FramePool::Chunk& c : p.idle.takeAll()) {  // the most recent first
+                    const Allocation a = c.alloc;
                     if (!pressure && kept + a.bytes <= framepool::kFloorBytes) {
                         kept += a.bytes;
+                        p.idle.restore(c);
                         continue;
                     }
-                    p.idle.erase(p.idle.begin() + std::ptrdiff_t(i));
                     retireImagesOf(a.id, todo);
                     todo.push_back({a});
                     p.held -= a.bytes, --p.chunks, ++p.freed;
@@ -2940,7 +2998,7 @@ FramePoolStats DeviceImpl::framePool() const {
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
     st.limit = frame_->limit();
-    for (const auto& c : p.idle) ++st.idleChunks, st.idleBytes += c.alloc.bytes;
+    st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;
 }
 
@@ -3173,6 +3231,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
         } else {
+            r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
             r->ledger->recording = r->id_;
             r->ledger->serial.assign(g.segments.size(), 0);
@@ -3355,7 +3414,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         if (sb.block) fr.unhold(sb.block), sb.block = nullptr;
                         sb.mem.reset(), sb.product.reset(), sb.surface.reset();
                     }
-                    live_.erase(r->id_);
+                    forgetLive(*r);
                     --recordingsAlive_;  // never a recording: its destructor finds no device
                     r->dev = nullptr;
                     return nullptr;
@@ -3478,7 +3537,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 }
             }
         }
-        if (!r->live() && r->state_ != RecordingState::Done) live_.erase(r->id_);
+        if (!r->live() && r->state_ != RecordingState::Done) forgetLive(*r);
     }
     runAll(d);
     return r;
