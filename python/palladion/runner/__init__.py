@@ -910,7 +910,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if provide:
                 set_measure_provider(DaemonMeasure(runner.connect))
             t0 = time.perf_counter()
-            wire = scene.to_wire(for_build=True)
+            wire = scene.to_wire(for_build=True) if scene is not core else scene.to_wire()
         runner.report["builder_seconds"] = round(time.perf_counter() - t0, 4)
         package = out / f"{stem}.pldn"
         if not runner.build(wire, package):
