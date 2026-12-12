@@ -2111,6 +2111,32 @@ TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
     EXPECT_NO_THROW(f.d().wait(f.d().mark()));
 }
 
+// A fault the device reports while the pump is inside a segment's hook (a validation message with nothing in scope,
+// counted against every outstanding submission, the one being delivered among them) fails that segment and its
+// submission: the outcome is decided again under the lock once the hook returns.
+TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    Outcome inHook = Outcome::Failed;
+    r->onSegment([&](SegmentEvent& e) {
+        inHook = e.completion().outcome;
+        f.t->raise("a fault reported during the hook");
+    });
+    Outcome done = Outcome::Completed;
+    r->onDone([&](const Completion& c) { done = c.outcome; });
+    const Serial s = f.submit(r, 0);
+    ASSERT_NE(s, 0u);
+    Outcome seen = Outcome::Completed;
+    f.d().onComplete(s, [&](const Completion& c) { seen = c.outcome; });
+    ASSERT_TRUE(f.t->complete(s));
+    EXPECT_EQ(inHook, Outcome::Completed) << "the hook ran before the fault";
+    EXPECT_EQ(seen, Outcome::Failed);
+    EXPECT_EQ(done, Outcome::Failed) << "the recording's own completion";
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.

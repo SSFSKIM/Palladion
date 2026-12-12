@@ -3660,6 +3660,11 @@ void DeviceImpl::pump() {
                 l.lock();
             }
             st.inHook = false;
+            // Read again under the lock: an error or a loss reported while the hook ran belongs to this submission.
+            if (o != Outcome::Failed && (s.failed || s.errors || st.errors)) {
+                o = st.outcome = Outcome::Failed;
+                worst = Outcome::Failed;
+            }
             Deferred d;
             if (o != Outcome::Completed || ev.rejected) {
                 rec->ledger->verdict[seg] = Verdict::Bad;
