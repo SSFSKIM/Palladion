@@ -113,7 +113,7 @@ from palladion.theme.colors import BLUE_D
 from palladion.theme.constants import DR, SMALL_BUFF
 from palladion.theme.default import current_theme
 
-from .axes import Axes
+from .axes import Axes, _placed
 from .number_line import NumberLine
 from .scale import LinearBase
 
@@ -267,9 +267,8 @@ class NumberPlane(Axes):
 
     def _create_axis(self, range_terms, axis_config: dict, length, role: str) -> NumberLine:
         axis_config["length"] = length
-        axis = _PlaneAxis(range_terms, **{"key": self._role_key(role), **axis_config})
-        axis.shift(-axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])))
-        return axis
+        axis = _PlaneAxis(range_terms, **{"key": self._role_key(role), **axis_config}, _bare=True)
+        return _placed(axis, -axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])), axis)
 
     # -- Manim's lines ------------------------------------------------------------------
     def _init_background_lines(self) -> None:

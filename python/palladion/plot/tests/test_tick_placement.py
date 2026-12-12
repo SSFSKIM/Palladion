@@ -5,6 +5,7 @@ its ticks), one pass at a time. The passes:
 
 - `1`, the tick body: a tick made directly at its final ends (`number_line._made_at_ends` admits it);
 - `2`, the turn: a line turned before its ticks, and not by 0 (`NumberLine._turns_bare` admits it);
+- `3`, the placing: an axis shifted before its ticks and numbers are made (`NumberLine._dresses_late` and `axes._placed_bare` admit it).
 
 Each pass takes its new order only where its admission states the case positively as safe,
 and keeps the old order, byte for byte, everywhere else (the design session's ruling,
@@ -218,7 +219,7 @@ _OLD_PLANE = _compiled(_PLANE, plane)
 _TRUNK_NL = [(NumberLine, n, _OLD_NL[n]) for n in ("__init__", "add_ticks", "_tick")]
 _TRUNK_AXES = [(Axes, n, _OLD_AXES[n]) for n in ("__init__", "_create_axis")] + [
     (NumberPlane, "_create_axis", _OLD_PLANE["_create_axis"])]
-STATES = [("trunk", _TRUNK_NL + _TRUNK_AXES), ("1", _TRUNK_NL[:1] + _TRUNK_AXES), ("2", [])]
+STATES = [("trunk", _TRUNK_NL + _TRUNK_AXES), ("1", _TRUNK_NL[:1] + _TRUNK_AXES), ("2", _TRUNK_AXES), ("3", [])]
 
 
 @contextlib.contextmanager
@@ -452,8 +453,8 @@ AXES = {
     "asymmetric": lambda: Axes(x_range=(2, 11, 1), y_range=(-7, -1, 0.5), x_length=9, y_length=5),
     "no tips": lambda: Axes(x_range=(-5, 5, 1), y_range=(-3, 3, 1), tips=False),
     "logarithmic y": lambda: Axes(x_range=(0, 10, 1), y_range=(-2, 6, 1), y_axis_config={"scaling": LogBase()}),
-    "logarithmic y, numbers": lambda: Axes(x_range=(0, 10, 1), y_range=(-2, 3, 1),
-                                           y_axis_config={"scaling": LogBase(), "include_numbers": True}),
+    "logarithmic, numbers": lambda: Axes(x_range=(0, 3, 1), y_range=(-2, 3, 1),
+                                         axis_config={"scaling": LogBase(), "include_numbers": True}),
     "numbers at construction": lambda: Axes(x_range=(-4, 4, 1), y_range=(-2, 3, 1),
                                             axis_config={"include_numbers": True}),
     "coordinates after": _axes_then(lambda a: a.add_coordinates()),
@@ -471,8 +472,8 @@ AXES = {
 }
 
 AXES_HELD = {
-    "logarithmic y, numbers": "",
-    "expression size": "12",
+    "logarithmic, numbers": "3",
+    "expression size": "123",
 }
 
 
@@ -666,3 +667,15 @@ def test_a_line_turned_by_zero_is_not_turned() -> None:
     finally:
         Placement.rotate = rotate
     assert turns == [("NumberLine", 0.3)]
+
+
+TICKED_AXES = ("default", "0..2000", "asymmetric", "logarithmic y", "numbers at construction",
+               "plane with ticks and numbers")
+
+
+@pytest.mark.parametrize("name", TICKED_AXES)
+def test_axes_are_not_shifted_after_their_ticks(name: str) -> None:
+    """The placing admits these: each axis's ticks are made where it stands."""
+    with using_measure_provider(BOXES):
+        a = AXES[name]()
+    assert [_at_final_ends(axis) for axis in a.axes] == [[], []]

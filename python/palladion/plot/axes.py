@@ -95,6 +95,19 @@ def _shift_onto_screen(mob, **kwargs):
     return mob
 
 
+def _placed(mob, shift, *axes):
+    """`mob.shift(shift)`, where the shift moves `axes` made bare (`NumberLine._dresses_late`)
+    before their ticks and numbers are made. The admission of that order: a shift of three
+    finite floats. Any other shift is taken after they are made, in Manim's order."""
+    if not (isinstance(shift, np.ndarray) and shift.dtype == np.float64 and shift.shape == (3,)
+            and bool(np.isfinite(shift).all())):
+        for axis in axes:
+            if isinstance(axis, NumberLine):
+                axis._dress()
+    mob.shift(shift)
+    return mob
+
+
 class CoordinateSystem(GraphMethods):
     """What every coordinate system has: conversions, its axes, labels and coordinates."""
 
@@ -255,7 +268,13 @@ class Axes(Owner, CoordinateSystem):
         self.axes = VGroup(self.x_axis, self.y_axis)
         self.add(*self.axes)
         lines_center_point = [axis.scaling.function((axis.x_range[1] + axis.x_range[0]) / 2) for axis in self.axes]
-        self.shift(-self.coords_to_point(*lines_center_point))
+        _placed(self, -self.coords_to_point(*lines_center_point), *self.axes)
+        # The axes made bare (`_create_axis`) are placed: their ticks and numbers are made
+        # now, where they stand, so neither shift moved them (Manim makes them first and
+        # shifts them twice with their axis; the points differ in their last bits).
+        for axis in self.axes:
+            if isinstance(axis, NumberLine):
+                axis._dress()
 
     @staticmethod
     def _update_default_configs(default_configs, passed_configs) -> None:
@@ -265,9 +284,8 @@ class Axes(Owner, CoordinateSystem):
 
     def _create_axis(self, range_terms, axis_config: dict, length, role: str) -> NumberLine:
         axis_config["length"] = length
-        axis = NumberLine(range_terms, **{"key": self._role_key(role), **axis_config})
-        axis.shift(-axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])))
-        return axis
+        axis = NumberLine(range_terms, **{"key": self._role_key(role), **axis_config}, _bare=True)
+        return _placed(axis, -axis.number_to_point(self._origin_shift([axis.x_min, axis.x_max])), axis)
 
     def coords_to_point(self, *coords, x=None, y=None, z=None):
         """The scene point of axis coordinates, wherever the axes now are: `c2p(x, y)`,

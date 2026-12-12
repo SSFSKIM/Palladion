@@ -6,7 +6,7 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 
 | Here | Ported from (Manim CE 0.20.1) | What changed |
 |---|---|---|
-| `number_line.py` | `manim/mobject/graphing/number_line.py` | Written on V4's `Line`; a conversion of an expression is an expression; parts a keyed line makes are keyed from its key; a number is one typeset node until V6's `DecimalNumber` |
+| `number_line.py` | `manim/mobject/graphing/number_line.py` | Written on V4's `Line`; a conversion of an expression is an expression; parts a keyed line makes are keyed from its key; a number is one typeset node until V6's `DecimalNumber`; where admitted as safe, the line is turned, and an axis placed, before its ticks and numbers are made, each tick at its final ends |
 | `axes.py` | `manim/mobject/graphing/coordinate_systems.py` (`CoordinateSystem`, `Axes`, `PolarPlane`), `Mobject.shift_onto_screen` of `manim/mobject/mobject.py` | The axes are a grouping owner; conversions of expressions are expressions; the frame is the theme's |
 | `functions.py` | `manim/mobject/graphing/functions.py` (`ParametricFunction`, `FunctionGraph`, `ImplicitFunction`) | The curve is the engine's (a traced `ParametricCurve`, or a `SampledCurve` sampled at build split at the declared discontinuities); Manim's control points are computed for reads, areas and placement, carried through the node's transform |
 | `graphing.py` | `manim/mobject/graphing/coordinate_systems.py` (`CoordinateSystem`'s graphing: plots, points on a graph, lines, labels, areas, Riemann rectangles, slopes; `Axes.plot_line_graph`), `binary_search` of `manim/utils/simple_functions.py`, `ManimColor.invert` of `manim/utils/color/core.py` | A constant region is clipped to the engine's clip box as a polygon; a region whose bounds or graph vary is an expression polygon (`regions.py`), its edge the function at fixed fractions of the interval |
@@ -16,7 +16,8 @@ texts are beside this file: `MANIM-LICENSE.txt` (3Blue1Brown LLC) and
 | `regions.py` | the polygons `get_area` and `get_riemann_rectangles` make (`Polygon`, `Rectangle` of `manim/mobject/geometry/polygram.py`) | Vertices are expressions the engine evaluates; placement reads them at the base values; point reads are refused |
 | `_values.py` | `manim/utils/bezier.py` (`interpolate`), `manim/utils/space_ops.py` (`normalize`), `manim/utils/config_ops.py` | Exact on numbers, expressions otherwise |
 
-The arithmetic is Manim's, operation for operation, so tick positions, tips, line ends
-and label positions equal those of the pinned release (goldens
+The arithmetic is Manim's, operation for operation (but for the order of a number line's
+placement, above, which moves points in their last bits), so tick positions, tips, line ends
+and label positions equal those of the pinned release within 1e-9 (goldens
 `tests/parity/goldens/v7_*.json`); a function graph's control points and the regions built on
 them equal the pinned release's too (`v7_curves.json`), while the curve drawn is the engine's.

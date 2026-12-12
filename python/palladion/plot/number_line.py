@@ -5,7 +5,12 @@ licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt
 MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation: a
 number line is a `Line` (V4's port) drawn over its range, scaled to its length or unit
 size, centred, given a tip, ticks and numbers, and turned; its ticks are `Line`s, its
-numbers typeset nodes placed by Manim's arithmetic from their boxes.
+numbers typeset nodes placed by Manim's arithmetic from their boxes. One order differs
+where it is admitted as safe (`_made_at_ends`, `_turns_bare`, `_dresses_late`, and
+`axes._placed`): the line is turned (and an axis placed, `axes.py`) before its ticks and
+numbers are made, and each tick is made at its final ends, so no pass moves the ticks;
+their points, and a line's, differ from Manim's in their last bits (the goldens hold them
+within 1e-9). Anything not admitted is made in Manim's order.
 
 **Values.** A conversion of an expression is an expression (C3 AD3):
 `number_to_point(tracker.value)` is a point that follows the tracker, and
@@ -219,7 +224,7 @@ class NumberLine(Line):
                  tip_height: float = DEFAULT_ARROW_TIP_LENGTH, tip_shape=None, include_numbers: bool = False,
                  font_size: float = 36, label_direction=DOWN, label_constructor=None, scaling=None,
                  line_to_number_buff: float = MED_SMALL_BUFF, decimal_number_config: dict | None = None,
-                 numbers_to_exclude=None, numbers_to_include=None, **kwargs):
+                 numbers_to_exclude=None, numbers_to_include=None, _bare: bool = False, **kwargs):
         if numbers_to_exclude is None:
             numbers_to_exclude = []
         if numbers_with_elongated_ticks is None:
@@ -277,23 +282,54 @@ class NumberLine(Line):
             # ticks are then made turned, where they stand, and no turn moves them.
             if self.rotation != 0:
                 self.rotate(self.rotation)
-            if self.include_ticks:
-                self.add_ticks()
-                if self.rotation != 0:  # the group of ticks, which Manim's turn also turns
-                    self.ticks.rotate_sheen_direction(self.rotation, family=False)
+            self._bare = True
+            if not (_bare and self._dresses_late()):
+                self._dress()
         else:  # Manim's order
             if self.include_ticks:
                 self.add_ticks()
             self.rotate(self.rotation)
+            self._add_numbers_made_with()
+
+    def _dress(self) -> None:
+        """Adds a bare line's ticks and numbers, once: at construction, or after `Axes` has
+        placed it (`_dresses_late`). A line made otherwise has them already."""
+        if not self.__dict__.pop("_bare", False):
+            return
+        if self.include_ticks:
+            self.add_ticks()
+            if self.rotation != 0:  # the group of ticks, which Manim's turn also turns
+                self.ticks.rotate_sheen_direction(self.rotation, family=False)
+        self._add_numbers_made_with()
+
+    def _add_numbers_made_with(self) -> None:
+        """The numbers (or the scaling's labels) the line was made with, if any."""
         if self.include_numbers or self.numbers_to_include is not None:
             if self.scaling.custom_labels:
                 tick_range = self.get_tick_range()
                 custom_labels = self._custom_labels(
-                    tick_range, unit_decimal_places=decimal_number_config["num_decimal_places"])
+                    tick_range, unit_decimal_places=self.decimal_number_config["num_decimal_places"])
                 self.add_labels(dict(zip(tick_range, custom_labels, strict=True)))
             else:
                 self.add_numbers(x_values=self.numbers_to_include, excluding=self.numbers_to_exclude,
                                  font_size=self.font_size)
+
+    # What making numbers after the line is placed reads.
+    _NUMBERING = ("add_numbers", "_number_mobject", "get_number_mobject", "_add_numbers_made_with", "_dress")
+
+    def _dresses_late(self) -> bool:
+        """The admission of making a bare line's ticks and numbers after `Axes` places it
+        (Manim makes them first and shifts them with it): Manim's points but for their last
+        bits where the line was turned bare (`_turns_bare`, which holds the ticks) and its
+        numbers, if it has any, are the default ones: a `MathTex` of each value on a linear
+        scaling, by this class's numbering (`_NUMBERING`), each placed beside its point,
+        which a shift moves alike. Anything else is made before it is placed."""
+        if not (self.include_numbers or self.numbers_to_include is not None):
+            return True
+        cls = type(self)
+        return (type(self.scaling) is LinearBase and not self.scaling.custom_labels
+                and self.label_constructor is _math_tex()
+                and all(_defining(cls, n) is _defining(NumberLine, n) for n in self._NUMBERING))
 
     # What making a line in its turned order reads: a class that redefines any of them is
     # made in Manim's order.
