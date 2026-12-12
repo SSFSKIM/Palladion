@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -19,13 +20,16 @@ namespace {
 
 class TracePipeline final : public Pipeline {
 public:
-    TracePipeline(std::shared_ptr<const ShaderModule> m, std::string label) : module_(std::move(m)), label_(std::move(label)) {}
+    TracePipeline(std::shared_ptr<const ShaderModule> m, std::string label, uint32_t threads = 0)
+        : module_(std::move(m)), label_(std::move(label)), threads_(threads) {}
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
+    uint32_t groupThreads() const override { return threads_; }
 
 private:
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
+    uint32_t threads_ = 0;
 };
 
 }  // namespace
@@ -48,6 +52,7 @@ DeviceFacts factsFor(DeviceClass c) {
         f.apiVersion = 4;
         f.appleGpu = true;
         f.appleFamily = 8;
+        for (auto& d : f.limits.maxDispatch) d = kMetalMaxDispatch;  // as the Metal backend reports it
         f.unifiedMemory = true;
         f.deviceLocalMapped = true;
         f.encoderInterop = kInteropVideoToolbox;
@@ -86,7 +91,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
     uint64_t nextId = 0, made = 0;
     uint64_t nextTexture = 0, texturesLive = 0, texturesMade = 0, texturesReused = 0;
+    uint64_t full = 0;  // full dependencies in what was submitted (Oracle's; none under Derived), as a backend counts
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
+    std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t liveBytes = 0;
@@ -191,9 +198,26 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         live.erase(it);
     }
 
+    uint64_t fullBarriers() const override {
+        std::lock_guard<std::mutex> l(m);
+        return full;
+    }
+
     void submit(const std::shared_ptr<const detail::SubmissionRec>& rec) override {
+        uint64_t fulls = 0;
+        const auto count = [&](const std::vector<detail::Command>& cs) {
+            for (const detail::Command& c : cs)
+                if (c.kind == detail::Command::Barrier && c.barrier.dep.srcStages == detail::kStagesAll &&
+                    (c.barrier.dep.dstStages & detail::kStagesAll) == detail::kStagesAll)
+                    ++fulls;
+        };
+        for (const detail::SegmentRec& sg : rec->segments) {
+            for (const auto& list : sg.lists) count(list);
+            count(sg.end);
+        }
         {
             std::lock_guard<std::mutex> l(m);
+            full += fulls;
             pending.push_back(rec);
             recs[rec->serial] = rec;
             if (runner.joinable())
@@ -221,7 +245,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string&) override {
-        return std::make_shared<TracePipeline>(d.module, d.label);
+        return std::make_shared<TracePipeline>(d.module, d.label, groupThreadsOf(*d.module, d.entry));
     }
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
         return std::make_shared<TracePipeline>(d.module, d.label);
@@ -237,12 +261,15 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         std::lock_guard<std::mutex> l(m);
         detail::countDriver(detail::DriverOp::Made);
         ++texturesLive, ++texturesMade;
-        return (uint64_t(1) << 62) | ++nextTexture;
+        const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
+        placed.insert(id);
+        return id;
     }
-    void unplaceTexture(uint64_t) override {
+    void unplaceTexture(uint64_t id) override {
         std::lock_guard<std::mutex> l(m);
         detail::countDriver(detail::DriverOp::Released);
         --texturesLive;
+        placed.erase(id);
     }
     void reuseTexture(uint64_t) override {
         std::lock_guard<std::mutex> l(m);
@@ -251,7 +278,17 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
     }
-    uint64_t timestamp(Serial serial, uint32_t pass) override { return (serial << 20) + pass + 1; }
+    uint64_t timestamp(Serial serial, uint32_t pass) override {
+        std::lock_guard<std::mutex> l(m);
+        if (timestampsRefused) return 0;
+        return timestampsHeld ? kTimestampNotYet : (serial << 20) + pass + 1;
+    }
+    bool timestampsHeld = false, timestampsRefused = false;
+    ValidationState validation;
+    ValidationState validationState() const override {
+        std::lock_guard<std::mutex> l(m);
+        return validation;
+    }
 };
 
 TraceDevice::~TraceDevice() = default;
@@ -355,9 +392,24 @@ uint64_t TraceDevice::liveAllocations() const {
     return backend_->live.size();
 }
 
+uint64_t TraceDevice::placedTextures() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->placed.size();
+}
+
 uint64_t TraceDevice::badFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->badFrees;
+}
+
+void TraceDevice::setValidationState(const ValidationState& v) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->validation = v;
+}
+
+void TraceDevice::timestampChecks(bool held, bool refused) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->timestampsHeld = held, backend_->timestampsRefused = refused;
 }
 
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {

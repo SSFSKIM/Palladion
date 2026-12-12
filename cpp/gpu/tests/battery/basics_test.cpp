@@ -3,6 +3,8 @@
 // direct and indirect; a target written in parts and its counter-example; the bump allocator.
 #include "battery.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <numeric>
 
 namespace palladion::gpu::battery {
@@ -30,6 +32,18 @@ TEST(Facts, ClassFactsAndManifest) {
     EXPECT_GT(f.subgroupSize, 0u);
     const std::string m = testkit::manifest(*d);
     EXPECT_NE(m.find(className(d->deviceClass())), std::string::npos) << m;
+    // The positive control on the backend's own read of its validation (design section 17): asked for and set up, it
+    // must be read as on.
+    if (testkit::options().validation) {
+        EXPECT_TRUE(d->validationState().api) << testkit::validationTag(*d);
+        if (f.backend == Backend::Metal) EXPECT_TRUE(d->validationState().shader) << testkit::validationTag(*d);
+    }
+    EXPECT_NE(m.find("\"validation\":{"), std::string::npos) << m;
+    if (f.backend == Backend::Vulkan) {
+        EXPECT_NE(m.find("\"shaderDrawParameters\":true"), std::string::npos) << "a vulkan_core feature (residue 13)";
+        // A device without timestamps names why, so the cases that need them skip by the manifest, not silently.
+        if (!f.timestamps) EXPECT_NE(m.find("\"exclusions\":{\"timestamps\""), std::string::npos) << m;
+    }
     testkit::writeManifest(*d);
     std::printf("[gpu-battery] %s: %s\n", testkit::executor().c_str(), m.c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
@@ -378,21 +392,63 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
                            "poison mode did not catch the header's counter-example";
 }
 
-// The bump allocator (palladion/gpu/bump.slang; the plan's residue 31): requests of several sizes (1 to 5 words) on
-// many threads, failing and succeeding, against a slot too small for all. Per round (a capacity of its own): the
-// demand read back is exact and carries into its high word, the words handed out never pass the capacity, every
-// request that got words holds exactly its own, contiguous, never a word another holds, and the words held run from 0.
-// The form the rule replaced (a fetch-and-add taken back on failure) runs the same rounds as the check's negative
-// control: where a take-back lands between two others' adds it hands two requests the same words, which the check
-// reports.
+// The bump allocator (palladion/gpu/bump.slang; gpu.h, the bump helper; the plan's residues 31 and 35). A round runs
+// one dispatch of requests on many threads against a pool too small for all (or one that holds them), by one form, and
+// reads the header and the pool back. The check (bumpProblems) holds the shipped forms to everything the helper
+// promises: each request that got words holds exactly its own, contiguous, never a word another holds; the words held
+// run from 0 with no gap (in either form every add that is granted precedes, on the counter, every add that is
+// refused); the demand read back is exact; and once anything was refused, the words held reach within one request of
+// the capacity. The take-back form (the forms' negative control) is held only to its words, recorded and not asserted.
+enum BumpForm32 : uint32_t { kUnguarded = 0, kTakeBack = 1, kGuarded = 2 };
 struct BumpRound {
-    uint64_t demand = 0, claimed = 0;
-    uint32_t hi = 0;
+    BumpCounterWords header;
+    uint64_t restStart = 0;  // the demand counter's start (so it carries)
     std::vector<uint32_t> pool;
-    uint64_t gpuNs = 0;  // the submission's GPU interval (the dispatch, its fill and its copies); 0 without timestamps
+    uint64_t gpuNs = 0;  // the dispatch's GPU time, timed by a Timestamp pair where asked; 0 without
 };
-BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capacity, bool takeBack) {
-    constexpr uint32_t loStart = 0xFFFFF000u;  // so the demand carries
+// Request r's size: `mix` 0 (r % 5) + 1 words; 1 one word.
+uint32_t bumpWords(uint32_t r, uint32_t mix) { return mix == 0 ? r % 5 + 1 : 1; }
+// What is wrong with a round, or empty. `requests`: the requests the kernel would make, each marking its words r + 1.
+std::string bumpProblems(const BumpRound& r, uint32_t requests, uint32_t capacity, uint32_t form, uint32_t mix = 0) {
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < requests; ++i) demand += bumpWords(i, mix);
+    const uint32_t largest = mix == 0 ? 5 : 1;
+    std::vector<uint32_t> count(requests + 1, 0), first(requests + 1, ~0u), last(requests + 1, 0);
+    uint64_t held = 0;
+    for (uint32_t i = 0; i < r.pool.size(); ++i) {
+        const uint32_t t = r.pool[i];
+        if (!t) continue;
+        if (t > requests) return "word " + std::to_string(i) + " holds no request's mark";
+        ++count[t], ++held;
+        first[t] = std::min(first[t], i), last[t] = std::max(last[t], i);
+    }
+    for (uint32_t t = 1; t <= requests; ++t)
+        if (count[t] && (count[t] != bumpWords(t - 1, mix) || last[t] - first[t] + 1 != count[t]))
+            return "request " + std::to_string(t - 1) + " holds " + std::to_string(count[t]) +
+                   " words, not its own contiguous " + std::to_string(bumpWords(t - 1, mix)) + ": another took some";
+    if (held > capacity) return std::to_string(held) + " words held, past the capacity";
+    if (form == kTakeBack) return {};
+    for (uint64_t i = 0; i < held; ++i)
+        if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
+    // The public readback (BumpCounterWords, judged by the form), the demand counter's start taken off.
+    BumpCounterWords h = r.header;
+    const uint64_t rest = h.rest() - r.restStart;
+    h.restLo = uint32_t(rest), h.restHi = uint32_t(rest >> 32);
+    const BumpForm f = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded;
+    if (h.demand(f) != demand)
+        return "BumpCounterWords::demand is " + std::to_string(h.demand(f)) + ", not the demand " +
+               std::to_string(demand);
+    if (h.overflowed(f) != (held < demand)) return "BumpCounterWords::overflowed misjudges the round";
+    if (!h.overflowed(f) && h.used != held)
+        return "nothing refused, yet the use counter (" + std::to_string(h.used) + ") is not the length used";
+    if (h.used < held) return "the use counter is below the words held";
+    if (held < demand && held + largest - 1 < capacity)
+        return std::to_string(held) + " words held stop short of the capacity (" + std::to_string(capacity) +
+               ") by more than a request less one";
+    return {};
+}
+// One round of csBump (one request a thread, the battery's mix).
+BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capacity, uint32_t form) {
     Builder b;
     const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(capacity * 4), rc = b.readback(16),
                    rp = b.readback(capacity * 4);
@@ -411,48 +467,24 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
             if (p == 4) return l.copy(p, 0, 0, capacity * 4);
             PassEncoder* e = l.compute(p);
             if (!e) return false;
-            BumpPush bp{e->address(0), e->address(1), threads, takeBack ? 1u : 0u};
+            e->bump({.use = 0, .capacity = capacity, .maxRequest = 5,
+                     .form = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded});
+            BumpPush bp{e->address(0), e->address(1), threads, form};
             e->dispatch(&bump, &bp, sizeof bp, threads / 64);
             e->end();
             return true;
         },
         {rc, rp}, {.last = &done},
         [&](Frame& f) {
-            const uint32_t c[4] = {loStart, 0, 0, capacity};
+            const uint32_t c[4] = {0, capacity, 0, 0};
             std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
         });
     BumpRound r;
     if (out.size() != 2) return r;
-    const auto c = words(out[0]);
-    r.hi = c[1], r.demand = (uint64_t(c[1]) << 32 | c[0]) - loStart, r.claimed = c[2];
+    std::memcpy(&r.header, out[0].data(), 16);
     r.pool = words(out[1]);
     r.gpuNs = done.gpuEndNs - done.gpuStartNs;
     return r;
-}
-// What is wrong with a round, or empty.
-std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity) {
-    uint64_t demand = 0;
-    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
-    if (r.demand != demand)
-        return "the demand read back is " + std::to_string(r.demand) + ", not " + std::to_string(demand);
-    if (r.claimed > capacity) return "the words handed out (" + std::to_string(r.claimed) + ") passed the capacity";
-    std::vector<uint32_t> count(threads + 1, 0), first(threads + 1, ~0u), last(threads + 1, 0);
-    uint64_t held = 0;
-    for (uint32_t i = 0; i < r.pool.size(); ++i) {
-        const uint32_t t = r.pool[i];
-        if (!t) continue;
-        if (t > threads) return "word " + std::to_string(i) + " holds no thread's mark";
-        ++count[t], ++held;
-        first[t] = std::min(first[t], i), last[t] = std::max(last[t], i);
-    }
-    for (uint32_t t = 1; t <= threads; ++t)
-        if (count[t] && (count[t] != (t - 1) % 5 + 1 || last[t] - first[t] + 1 != count[t]))
-            return "thread " + std::to_string(t - 1) + " holds " + std::to_string(count[t]) +
-                   " words, not its own contiguous " + std::to_string((t - 1) % 5 + 1) + ": another took some";
-    if (held != r.claimed) return std::to_string(held) + " words held, the cursor says " + std::to_string(r.claimed);
-    for (uint64_t i = 0; i < held; ++i)
-        if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
-    return {};
 }
 
 // Overlap among requests' ranges, as "[a, b) and [c, d)", or empty. `words[i]` is request i's size.
@@ -466,71 +498,417 @@ std::string overlap(const uint32_t* at, const uint32_t* words, uint32_t n) {
 }
 
 // The interleaving that breaks the take-back form, scripted in one GPU thread (forms.slang, csBumpScript): it fails
-// the check on every executor and every run; the rule's form, under the same order, hands out no word twice.
-TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheRule) {
+// the check on every executor and every run; the unguarded and the guarded add, under the same order, hand out no word
+// twice, and their counters are exactly as the forms say.
+TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheShippedForms) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
     auto script = k.compute(shaders::forms(), "csBumpScript");
     ASSERT_TRUE(script);
     Builder b;
-    const uint32_t init = b.stream(32), counters = b.scratch(32), rb = b.readback(64);
-    b.copy(init, counters);
-    b.compute({{counters, RW, kStageCompute}, {rb, W, kStageCompute}});
+    const uint32_t init = b.stream(48), counters = b.scratch(48), rb = b.readback(48), rc = b.readback(48);
+    b.copy(init, counters);                                                // 0
+    b.compute({{counters, RW, kStageCompute}, {rb, W, kStageCompute}});    // 1
+    b.copy(counters, rc);                                                  // 2
     const PassGraph g = b.build();
     auto out = runGraph(
         *d, g,
         [&](List& l, uint32_t p, Frame&) {
-            if (p == 0) return l.copy(p, 0, 0, 32);
+            if (p != 1) return l.copy(p, 0, 0, 48);
             PassEncoder* e = l.compute(p);
             if (!e) return false;
-            ScriptPush sp{e->address(0), e->address(0) + 16, e->address(1)};
-            e->dispatch(script.get(), &sp, sizeof sp, 1);
+            e->bump({.use = 0, .offset = 16, .capacity = 10, .maxRequest = 10});
+            e->bump({.use = 0, .offset = 32, .capacity = 10, .maxRequest = 10, .form = BumpForm::Guarded});
+            const uint64_t sp[4] = {e->address(0), e->address(0) + 16, e->address(0) + 32, e->address(1)};
+            e->dispatch(script.get(), sp, sizeof sp, 1);
             e->end();
             return true;
         },
-        {rb}, {},
+        {rb, rc}, {},
         [&](Frame& f) {
-            const uint32_t c[8] = {0, 0, 2, 10, 0, 0, 2, 10};  // demand, claimed 2, capacity 10; twice
-            std::memcpy(f.stream(g.slots[init].key, 32).data(), c, 32);
+            const uint32_t c[12] = {2, 10, 0, 0, 2, 10, 0, 0, 2, 10, 0, 0};  // used 2, capacity 10, demand 0; thrice
+            std::memcpy(f.stream(g.slots[init].key, 48).data(), c, 48);
         });
-    ASSERT_EQ(out.size(), 1u);
-    const auto v = words(out[0]);
+    ASSERT_EQ(out.size(), 2u);
+    const auto v = words(out[0]), c = words(out[1]);
     const uint32_t sizes[4] = {10, 5, 3, 4};
-    const std::string takeBack = overlap(v.data(), sizes, 4), rule = overlap(v.data() + 4, sizes, 4);
-    EXPECT_EQ(takeBack, "[7, 10) and [5, 9)") << "the take-back form under the scripted order";
-    EXPECT_EQ(rule, "") << "the rule's form handed out a word twice";
-    EXPECT_EQ(v[4], ~0u);
-    EXPECT_EQ(v[5], 2u);
-    EXPECT_EQ(v[6], 7u);
-    EXPECT_EQ(v[7], ~0u);
+    EXPECT_EQ(overlap(v.data(), sizes, 4), "[7, 10) and [5, 9)") << "the take-back form under the scripted order";
+    EXPECT_EQ(std::vector<uint32_t>(v.begin() + 4, v.begin() + 8), std::vector<uint32_t>(4, ~0u))
+        << "the unguarded add: A's add passes the capacity, so all four are refused";
+    EXPECT_EQ(std::vector<uint32_t>(v.begin() + 8, v.end()), std::vector<uint32_t>(4, ~0u)) << "the guarded add";
+    EXPECT_EQ(c[4], 24u) << "the unguarded add's use counter: every request added";
+    EXPECT_EQ(c[6], 0u) << "the unguarded add's demand counter: no thread had a rest";
+    EXPECT_EQ(c[8], 12u) << "the guarded add's use counter: only A added";
+    EXPECT_EQ(c[10], 14u) << "the guarded add's demand counter: A's 2 words past the capacity, and B, C and D whole";
+    BumpCounterWords guarded;
+    std::memcpy(&guarded, c.data() + 8, 16);
+    EXPECT_EQ(guarded.demand(BumpForm::Guarded), 24u) << "the 2 words in use before, and the four requests";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-TEST(Bump, ExactDemandDisjointRangesWithCarry) {
+// The guarded add's demand counter takes, from a request refused after its add, only its words past the capacity, and
+// from one refused at the read the whole request (forms.slang, csBumpGuardedRefusals): read back, the demand is exact
+// and the overflow is the demand counter's alone. A counter at its capacity with nothing refused has not overflowed;
+// one refused there has, though its use counter never passed the capacity.
+TEST(Bump, AGuardedRefusalCountsOnlyItsWordsPastTheCapacity) {
     PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto refusals = k.compute(shaders::forms(), "csBumpGuardedRefusals");
+    ASSERT_TRUE(refusals);
+    const BumpCounterWords start[3] = {{8, 10, 0, 0}, {8, 10, 0, 0}, {10, 10, 0, 0}};  // gap, cross, full
+    EXPECT_FALSE(start[2].overflowed(BumpForm::Guarded)) << "at the capacity, nothing refused";
+    EXPECT_EQ(start[2].demand(BumpForm::Guarded), 10u);
+    Builder b;
+    const uint32_t init = b.stream(48), counters = b.scratch(48), rb = b.readback(16), rc = b.readback(48);
+    b.copy(init, counters);                                              // 0
+    b.compute({{counters, RW, kStageCompute}, {rb, W, kStageCompute}});  // 1
+    b.copy(counters, rc);                                                // 2
+    const PassGraph g = b.build();
+    auto out = runGraph(
+        *d, g,
+        [&](List& l, uint32_t p, Frame&) {
+            if (p != 1) return l.copy(p, 0, 0, 48);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            for (uint64_t at : {0, 16, 32})
+                e->bump({.use = 0, .offset = at, .capacity = 10, .maxRequest = 3, .form = BumpForm::Guarded});
+            const uint64_t gp[4] = {e->address(0), e->address(0) + 16, e->address(0) + 32, e->address(1)};
+            e->dispatch(refusals.get(), gp, sizeof gp, 1);
+            e->end();
+            return true;
+        },
+        {rb, rc}, {},
+        [&](Frame& f) { std::memcpy(f.stream(g.slots[init].key, 48).data(), start, 48); });
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(words(out[0]), std::vector<uint32_t>(4, ~0u)) << "every request refused";
+    BumpCounterWords gap, cross, full;
+    std::memcpy(&gap, out[1].data(), 16), std::memcpy(&cross, out[1].data() + 16, 16);
+    std::memcpy(&full, out[1].data() + 32, 16);
+    EXPECT_EQ(gap.rest(), 1u) << "8 in use, a 3-word request refused after its add: 1 word past the capacity";
+    EXPECT_TRUE(gap.overflowed(BumpForm::Guarded));
+    EXPECT_EQ(gap.demand(BumpForm::Guarded), 11u);
+    EXPECT_EQ(cross.rest(), 4u) << "8 in use, two 3-word requests: 1 word past the capacity, then 3";
+    EXPECT_EQ(cross.demand(BumpForm::Guarded), 14u) << "use counter " << cross.used;
+    EXPECT_EQ(full.used, 10u) << "refused at the read: no add";
+    EXPECT_EQ(full.rest(), 2u);
+    EXPECT_TRUE(full.overflowed(BumpForm::Guarded)) << "overflowed, the use counter never past the capacity";
+    EXPECT_FALSE(full.overflowed(BumpForm::Unguarded)) << "the unguarded judgement would miss it";
+    EXPECT_EQ(full.demand(BumpForm::Guarded), 12u);
+    std::printf("[gpu-battery] %s: two guarded requests at once ended the use counter at %u (14: both added)\n",
+                testkit::executor().c_str(), cross.used);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The check the stress below relies on, given rounds made up on the CPU (no device): a right one passes for each form,
+// and each seeded fault fails it. The take-back form's rounds are recorded and not asserted, since whether its race
+// shows depends on scheduling; the control that shows that form wrong is the scripted case above.
+TEST(Bump, TheCheckFailsEachSeededFault) {
+    constexpr uint32_t threads = 64, capacity = 100;
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
+    // Right: threads in order until the next does not fit (threads 0 to 33 fill all 100 words); the unguarded add's
+    // counter then holds every request, the guarded add's the granted ones and the refused one it added (thread 34's 5
+    // words), with the rest counted as demand.
+    BumpRound good;
+    good.pool.assign(capacity, 0);
+    uint32_t at = 0;
+    for (uint32_t t = 0; t < threads && at + t % 5 + 1 <= capacity; ++t)
+        for (uint32_t k = 0; k < t % 5 + 1; ++k) good.pool[at++] = t + 1;
+    good.header = {uint32_t(demand), capacity, 0, 0};
+    BumpRound guarded = good;
+    guarded.header = {at + 5, capacity, uint32_t(demand - at), 0};
+    ASSERT_EQ(bumpProblems(good, threads, capacity, kUnguarded), "");
+    ASSERT_EQ(bumpProblems(guarded, threads, capacity, kGuarded), "");
+    BumpRound refuseAll = good;
+    refuseAll.pool.assign(capacity, 0);
+    EXPECT_NE(bumpProblems(refuseAll, threads, capacity, kUnguarded), "") << "an allocator that refuses everything";
+    EXPECT_EQ(bumpProblems(refuseAll, threads, capacity, kTakeBack), "")
+        << "the take-back form is not held to the fill";
+    BumpRound shared = good;
+    shared.pool[1] = shared.pool[0];  // thread 1's first word taken by thread 0
+    EXPECT_NE(bumpProblems(shared, threads, capacity, kUnguarded), "") << "a word handed out twice";
+    EXPECT_NE(bumpProblems(shared, threads, capacity, kTakeBack), "") << "a word handed out twice (take-back)";
+    BumpRound gap = good;
+    gap.pool[0] = 0;  // a word below the held words' end left unheld
+    EXPECT_NE(bumpProblems(gap, threads, capacity, kUnguarded), "") << "a gap in the words held";
+    BumpRound shortUnguarded = good;
+    shortUnguarded.header.used -= 1;
+    EXPECT_NE(bumpProblems(shortUnguarded, threads, capacity, kUnguarded), "") << "a demand short by one";
+    BumpRound shortGuarded = guarded;
+    shortGuarded.header.restLo -= 1;
+    EXPECT_NE(bumpProblems(shortGuarded, threads, capacity, kGuarded), "") << "a guarded demand short by one";
+    BumpRound guardedClean = guarded;
+    guardedClean.header.restLo = 0;
+    EXPECT_NE(bumpProblems(guardedClean, threads, capacity, kGuarded), "")
+        << "a guarded pool that overflowed with a zero demand counter";
+}
+
+// Requests of several sizes on many threads, one a thread, against pools too small for all: the unguarded and the
+// guarded add hold to the check every round; the take-back form beside them is recorded.
+TEST(Bump, MixedSizesNeverShareAWord) {
+    DeviceOptions o = testkit::options();
+    o.submissionTiming = true;  // each round's submission interval is printed
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto bump = k.compute(shaders::forms(), "csBump");
     ASSERT_TRUE(bump);
     constexpr uint32_t threads = 1u << 16, rounds = 8;
     uint32_t takeBackWrong = 0;
-    uint64_t ruleNs = 0, takeBackNs = 0;
+    uint64_t ns[3] = {};
     std::string example;
     for (uint32_t round = 0; round < rounds; ++round) {
         const uint32_t capacity = 20000 + round * 9001;  // well below the demand (about 196,600 words)
-        const BumpRound r = bumpRound(*d, *bump, threads, capacity, false);
-        ASSERT_EQ(bumpProblems(r, threads, capacity), "") << "round " << round;
-        EXPECT_EQ(r.hi, 1u) << "the demand did not carry into its high word";
-        const BumpRound t = bumpRound(*d, *bump, threads, capacity, true);
-        ruleNs += r.gpuNs, takeBackNs += t.gpuNs;
-        const std::string tb = bumpProblems(t, threads, capacity);
+        for (uint32_t form : {kUnguarded, kGuarded}) {
+            const BumpRound r = bumpRound(*d, *bump, threads, capacity, form);
+            ASSERT_EQ(bumpProblems(r, threads, capacity, form), "") << "form " << form << ", round " << round;
+            ns[form == kGuarded ? 1 : 0] += r.gpuNs;
+        }
+        const BumpRound t = bumpRound(*d, *bump, threads, capacity, kTakeBack);
+        ns[2] += t.gpuNs;
+        const std::string tb = bumpProblems(t, threads, capacity, kTakeBack);
         if (!tb.empty()) ++takeBackWrong, example = tb;
     }
     std::printf("[gpu-battery] %s: the take-back form failed the bump check in %u of %u rounds%s%s\n",
                 testkit::executor().c_str(), takeBackWrong, rounds, example.empty() ? "" : "; e.g. ", example.c_str());
     RecordProperty("take_back_wrong_rounds", int(takeBackWrong));
-    // The rule's cost (the plan's owner's rule): each submission's GPU interval, the same fill and copies in both.
-    std::printf("[gpu-battery] %s: %u rounds of %u requests: the rule's form %.3f ms, the take-back form %.3f ms\n",
-                testkit::executor().c_str(), rounds, threads, ruleNs / 1e6, takeBackNs / 1e6);
+    std::printf("[gpu-battery] %s: %s; %u rounds of %u requests, each submission's GPU interval: the unguarded add "
+                "%.3f ms, the guarded add %.3f ms, the take-back form %.3f ms\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), rounds, threads, ns[0] / 1e6,
+                ns[1] / 1e6, ns[2] / 1e6);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- The loop kernel: refused threads' rest, and the forms' cost ----------------------------------------------------
+
+struct CostPush {
+    uint64_t counter = 0, pool = 0;
+    uint32_t n = 0, form = 0, mix = 0, loops = 0;
+};
+const char* const kCostForm[] = {"the unguarded add (bumpTake, shipped for compute)", "the take-back form (reference)",
+                                 "the guarded add (bumpTakeGuarded, shipped for rasterised stages)"};
+
+// One round of csBumpCost, the dispatch timed by a Timestamp pair when `timed`; the header and the pool read back.
+BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity, uint32_t form, uint32_t mix,
+                    uint32_t loops, bool timed, uint32_t restStart = 0) {
+    Builder b;
+    const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(uint64_t(capacity) * 4),
+                   rc = b.readback(16), rp = b.readback(uint64_t(capacity) * 4);
+    b.copy(init, counter);                                                       // 0
+    b.fill(pool);                                                                // 1
+    if (timed) b.timestamp();                                                    // 2
+    const uint32_t bumpPass = b.compute({{counter, RW, kStageCompute}, {pool, RW, kStageCompute}});
+    if (timed) b.timestamp();
+    const uint32_t backCounter = b.copy(counter, rc), backPool = b.copy(pool, rp);
+    const PassGraph g = b.build();
+    std::vector<uint64_t> stamps;
+    RunOptions o;
+    if (timed) o.stamps = &stamps;
+    auto out = runGraph(
+        d, g,
+        [&](List& l, uint32_t q, Frame&) {
+            if (q == 0 || q == backCounter) return l.copy(q, 0, 0, 16);
+            if (q == 1) return l.fill(q, 0, uint64_t(capacity) * 4, 0);
+            if (q == backPool) return l.copy(q, 0, 0, uint64_t(capacity) * 4);
+            if (q != bumpPass) return l.timestamp(q);
+            PassEncoder* e = l.compute(q);
+            if (!e) return false;
+            // The take-back reference takes the unguarded form's declaration: what the check counts is the same.
+            e->bump({.use = 0, .capacity = capacity, .maxRequest = mix == 1 ? 1u : 5u,
+                     .form = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded});
+            CostPush cp{e->address(0), e->address(1), threads, form, mix, loops};
+            e->dispatch(&p, &cp, sizeof cp, threads / 64);
+            e->end();
+            return true;
+        },
+        {rc, rp}, o,
+        [&](Frame& f) {
+            const uint32_t c[4] = {0, capacity, restStart, 0};
+            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+        });
+    BumpRound r;
+    r.restStart = restStart;
+    if (out.size() != 2) return r;
+    std::memcpy(&r.header, out[0].data(), 16);
+    r.pool = words(out[1]);
+    if (timed)
+        r.gpuNs = stamps.size() == 2 && stamps[0] && stamps[1] && stamps[1] != kTimestampNotYet ? stamps[1] - stamps[0]
+                                                                                                : 0;
+    return r;
+}
+
+// Refused threads' rest (an Exact kernel; gpu.h, the bump helper): 2^16 threads each making 16 requests of 1 to 5
+// words in a loop against a pool an eighth of the demand, by the unguarded and the guarded add. A thread stops at its
+// first refusal and adds what its later requests would have asked. The demand read back is exact every round (the use
+// counter plus the demand counter, unguarded; the words held plus the demand counter, guarded), and the demand counter,
+// started near the top of its low word, carries into its high word. This is also the forms' mixed-size stress with
+// several requests a thread.
+TEST(Bump, ARefusedThreadsRestMakesTheDemandExact) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto p = k.compute(shaders::forms(), "csBumpCost");
+    ASSERT_TRUE(p);
+    constexpr uint32_t threads = 1u << 16, loops = 16, requests = threads * loops, restStart = 0xFFFFF000u;
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < requests; ++i) demand += bumpWords(i, 0);
+    for (uint32_t round = 0; round < 3; ++round) {
+        const uint32_t capacity = uint32_t(demand / 8) + round * 7919;
+        for (uint32_t form : {kUnguarded, kGuarded}) {
+            const BumpRound r = costRound(*d, *p, threads, capacity, form, 2, loops, false, restStart);
+            ASSERT_EQ(bumpProblems(r, requests, capacity, form), "") << kCostForm[form] << ", round " << round;
+            EXPECT_EQ(r.header.restHi, 1u) << kCostForm[form] << ": the demand counter did not carry";
+            const BumpForm f = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded;
+            EXPECT_TRUE(r.header.overflowed(f));
+            EXPECT_EQ(r.header.demand(f) - restStart, demand) << kCostForm[form] << ": BumpCounterWords::demand";
+        }
+    }
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// An unguarded pool's indirect dispatch declares a maximum thread count, pushed to its kernel, which guards it
+// (gpu.h, BumpPool::maxThreads). The dispatch's group counts are written on the GPU, above that maximum: only the
+// threads below it request, and none past it touches memory.
+TEST(Bump, AnIndirectDispatchsGuardHoldsAGpuWrittenCountAboveItsMaximum) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto guard = k.compute(shaders::forms(), "csBumpGuard");
+    auto writeArgs = k.compute(shaders::forms(), "csWriteArgs");
+    ASSERT_TRUE(guard && writeArgs);
+    constexpr uint32_t maxThreads = 1000, groups = 64;  // 4096 threads dispatched
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < maxThreads; ++i) demand += bumpWords(i, 0);
+    const uint32_t capacity = uint32_t(demand) + 64;  // holds every guarded thread's request
+    Builder b;
+    const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(capacity * 4), args = b.scratch(16),
+                   rc = b.readback(16), rp = b.readback(capacity * 4), ra = b.readback(16);
+    b.copy(init, counter);                                                                    // 0
+    b.fill(pool);                                                                             // 1
+    b.compute({{args, W, kStageCompute}});                                                    // 2
+    b.compute({{args, R, kStageIndirect}, {counter, RW, kStageCompute}, {pool, RW, kStageCompute}});  // 3
+    b.copy(counter, rc);                                                                      // 4
+    b.copy(pool, rp);                                                                         // 5
+    b.copy(args, ra);                                                                         // 6
+    const PassGraph g = b.build();
+    auto out = runGraph(
+        *d, g,
+        [&](List& l, uint32_t q, Frame&) {
+            if (q == 0 || q == 4 || q == 6) return l.copy(q, 0, 0, 16);
+            if (q == 1) return l.fill(q, 0, capacity * 4, 0);
+            if (q == 5) return l.copy(q, 0, 0, capacity * 4);
+            PassEncoder* e = l.compute(q);
+            if (!e) return false;
+            if (q == 2) {
+                struct {
+                    uint64_t args;
+                    uint32_t x, y, z, pad;
+                } ap{e->address(0), groups, 1, 1, 0};
+                e->dispatch(writeArgs.get(), &ap, sizeof ap, 1);
+            } else {
+                e->bump({.use = 1, .capacity = capacity, .maxRequest = 5, .maxThreads = maxThreads});
+                struct {
+                    uint64_t counter, pool;
+                    uint32_t maxThreads, pad;
+                } gp{e->address(1), e->address(2), maxThreads, 0};
+                e->dispatchIndirect(guard.get(), &gp, sizeof gp, 0, 0);
+            }
+            e->end();
+            return true;
+        },
+        {rc, rp, ra}, {},
+        [&](Frame& f) {
+            const uint32_t c[4] = {0, capacity, 0, 0};
+            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+        });
+    ASSERT_EQ(out.size(), 3u);
+    const auto a = words(out[2]);
+    ASSERT_EQ(a[0], groups) << "the GPU wrote the group count";
+    ASSERT_GT(a[0] * 64, maxThreads) << "the dispatch is above the maximum";
+    BumpRound r;
+    std::memcpy(&r.header, out[0].data(), 16);
+    r.pool = words(out[1]);
+    EXPECT_EQ(r.header.used, demand) << "only the threads below the maximum requested";
+    EXPECT_EQ(bumpProblems(r, maxThreads, capacity, kUnguarded), "");
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The forms' cost without validation (the script's cost run: PALLADION_GPU_COST=1, PALLADION_GPU_NO_VALIDATION=1),
+// indicative and untimed (not under tools/measure; the GPU possibly shared). Cells: the battery's mix (1 to 5 words a
+// request) and one 1-word request per thread, each with a capacity that holds the whole demand and one that holds an
+// eighth of it; and the loop cell, 16 requests of mixed sizes per thread on 2^16 threads against an eighth. The arms:
+// the unguarded add against the guarded add on this compute dispatch (the figure the composite's writer rules the
+// helper's one form on), with the take-back reference. The compare-and-swap form the ruling replaced is not run: its
+// figures are recorded (gate run 20261212-043330-c12-n2-gpu-layer-217ba5c-96708), its command buffer timed out on
+// Metal, and on the L4 it took about 80 s of each run. In each cell the take-back reference's failed rounds are
+// printed; two kinds of cell have no power by construction and say so: a capacity that holds the whole demand never
+// takes back, and one-word requests cannot overlap under the take-back form. Each arm is checked every round; the
+// figures are the median GPU time of the dispatch.
+TEST(BumpCost, FormsWithoutValidation) {
+    const char* v = std::getenv("PALLADION_GPU_COST");
+    if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
+    DeviceOptions o = testkit::options();
+    ASSERT_FALSE(o.validation) << "the cost run is made without validation";
+    PLD_GPU_OPEN(d, o);
+    // Without validation as the device reports it, not as asked (design section 17): else the row is refused.
+    ASSERT_TRUE(testkit::unvalidated(*d));
+    testkit::writeManifest(*d);  // the no-validation row's own manifest
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Kernels k(*d);
+    auto p = k.compute(shaders::forms(), "csBumpCost");
+    ASSERT_TRUE(p);
+    constexpr uint32_t rounds = 5;
+    struct Cell {
+        uint32_t threads, mix, loops;
+        bool fits;
+        const char* what;
+        const char* noPowerBecause;  // set where the take-back reference cannot fail by construction
+    };
+    const Cell cells[] = {
+        {1u << 20, 0, 0, true, "2^20 requests of 1 to 5 words, capacity the whole demand",
+         "a capacity that holds the whole demand never takes back"},
+        {1u << 20, 0, 0, false, "2^20 requests of 1 to 5 words, capacity an eighth", nullptr},
+        {1u << 20, 1, 0, true, "2^20 requests of 1 word, capacity the whole demand",
+         "a capacity that holds the whole demand never takes back"},
+        {1u << 20, 1, 0, false, "2^20 requests of 1 word, capacity an eighth",
+         "one-word requests cannot overlap under the take-back form"},
+        {1u << 16, 2, 16, false, "2^16 threads of 16 requests of 1 to 5 words in a loop, capacity an eighth", nullptr},
+    };
+    for (const Cell& cell : cells) {
+        // The check sees each request as one of its own in the loop cell (its words carry request ids).
+        const uint32_t requests = cell.mix == 2 ? cell.threads * cell.loops : cell.threads;
+        const uint32_t checkMix = cell.mix == 2 ? 0 : cell.mix;
+        uint64_t demand = 0;
+        for (uint32_t i = 0; i < requests; ++i) demand += bumpWords(i, checkMix);
+        const uint32_t capacity = uint32_t(cell.fits ? demand : demand / 8);
+        uint32_t takeBackFailed = 0;
+        std::string example;
+        for (uint32_t form : {kUnguarded, kGuarded, kTakeBack}) {
+            std::vector<uint64_t> ns;
+            for (uint32_t round = 0; round < rounds; ++round) {
+                const BumpRound r = costRound(*d, *p, cell.threads, capacity, form, cell.mix, cell.loops, true);
+                const std::string problem = bumpProblems(r, requests, capacity, form, checkMix);
+                if (form == kTakeBack) {
+                    if (!problem.empty()) ++takeBackFailed, example = problem;
+                } else {
+                    ASSERT_EQ(problem, "") << kCostForm[form] << ", " << cell.what << ", round " << round;
+                }
+                ASSERT_GT(r.gpuNs, 0u) << "no timestamp pair";
+                ns.push_back(r.gpuNs);
+            }
+            std::sort(ns.begin(), ns.end());
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: %s %.3f ms (median of %u; %.3f to %.3f)\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what, kCostForm[form],
+                        ns[rounds / 2] / 1e6, rounds, ns.front() / 1e6, ns.back() / 1e6);
+        }
+        if (takeBackFailed)
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference failed the check in %u of %u "
+                        "rounds (e.g. %s)\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what, takeBackFailed,
+                        rounds, example.c_str());
+        else
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference never failed the check: no power%s%s\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what,
+                        cell.noPowerBecause ? ", by construction: " : "", cell.noPowerBecause ? cell.noPowerBecause : "");
+        RecordProperty(std::string("take_back_failed: ") + cell.what, int(takeBackFailed));
+    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

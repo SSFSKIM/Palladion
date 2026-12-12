@@ -35,7 +35,7 @@ bool appleGpu();
 // The options of a device of this process's executor, under its validation: Vulkan's Khronos layer with
 // synchronisation validation and its shader-access heuristic, or Metal's debug layer and shader validation (read from
 // the environment when the process started). PALLADION_GPU_API_VALIDATION_ONLY=1 (the script's pipeline-cache run on
-// Metal) asks for no shader validation.
+// Metal) asks for no shader validation; PALLADION_GPU_NO_VALIDATION=1 (the script's cost run) for none.
 DeviceOptions options();
 // A device of this process's executor with `o` (its backend, adapter and validation set from options() unless the
 // caller set them). Null, with `why`, when none opens.
@@ -56,9 +56,13 @@ bool required();
 // The directory the script gives for artifacts (PALLADION_GPU_ARTIFACTS/<executor>, created), or empty.
 std::string artifacts();
 // The capability manifest of the device (JSON: the backend's facts, features and limits, and its class), written to
-// artifacts()/manifest.json when there is a directory.
+// artifacts()/manifest-<kind>.json when there is a directory, <kind> the run's validation as the device reports it
+// (shader-validation, api-validation, no-validation).
 std::string manifest(Device&);
 void writeManifest(Device&);
+// The reason the manifest's exclusions give for `name` (what the executor cannot do that a case would test), or
+// empty. A case that needs it skips naming it.
+std::string exclusion(Device&, const std::string& name);
 
 // A frame for `graph` alone: its need on this device, admitted on the frame budget. Null, with an ADD_FAILURE, when
 // it is not admitted.
@@ -69,13 +73,20 @@ using Captures = std::vector<std::vector<uint8_t>>;
 // A case: records and submits its work on the device it is given, waits, and returns what it read back.
 using Case = std::function<Captures(Device&)>;
 // The case run on a device under Derived and on one under Oracle (each with `base`'s other options), compared
-// capture by capture; each device ends with zero errors, and the Derived one recorded no full dependency.
+// capture by capture; each device ends with zero errors, the Derived one recorded no full dependency and the Oracle one
+// some, and on each the case captured something, with a nonzero byte (else the comparison would be vacuous).
 ::testing::AssertionResult derivedEqualsOracle(const Case&, DeviceOptions base = options());
 // The case run twice under the poison mode with two patterns. Equal when nothing read what it did not write and no
 // pass leaned on a discarded target; `equal` says which.
 ::testing::AssertionResult poisonRuns(const Case&, bool& equal, DeviceOptions base = options());
 // A short account of the first difference between two captures, or empty.
 std::string difference(const Captures& a, const Captures& b);
+
+// Timed rows (design section 17): the device's validation as the backend set it up, for every timing line ("validation
+// off", or "validation ON (api, shader: <what was read>)"), and the refusal a row measured without validation makes
+// when its device validates anyway (the case fails, so the process exits non-zero).
+std::string validationTag(const Device&);
+::testing::AssertionResult unvalidated(const Device&);
 
 // The backend's test hooks, for the battery (not for rendering).
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback };
@@ -155,6 +166,15 @@ void raise(Device&, const std::string& what);
 // Surfaces of one plane each, of `format` and extent, in memory the device allocates (no encoder session; M5's
 // testing::surfaces adds the encoder's own memory): the class's state machine, with the case as the consumer.
 std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, uint32_t height, uint32_t count);
+// Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
+// commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
+std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
+// The submissions the device has recorded timing work of their own for (Vulkan: a submission's two timestamp writes,
+// their query set and command buffers; DeviceOptions::submissionTiming). Zero elsewhere.
+uint64_t submissionTimingWork(Device&);
+// The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
+// was never committed runs its next commit zero-length.
+uint64_t commandBuffersRecycledUncommitted(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

@@ -150,7 +150,7 @@ void classicControl(Mutation m) {
     const uint64_t before = d->errorCount();
     const uint64_t errors = errorsOf(*d, b.build(), [&](List& l, uint32_t p, Frame&) {
         if (p == 0) return l.fill(p, 0, bytes, 1);
-        PassEncoder* e = l.native(p);
+        PassEncoder* e = l.native(p, NativeSafety::MutationSafe);  // classic.slang keeps the hang rule
         if (!e || !e->native()) return false;
         classic.record(static_cast<VkCommandBuffer>(e->native()), e->location(0), bytes);
         e->end();

@@ -5,8 +5,11 @@
 # under the debug layer and shader validation, and KosmicKrisp, on the mini; Vulkan on the L4, under Khronos
 # validation with synchronisation validation and its shader-access heuristic. Derived equals Oracle on the
 # differential generator's fixed seeds, the negative controls show, validation is shown to be on. The capability
-# manifest of each executor lands in the artifacts under <executor>/manifest.json. It joins premerge once M2 has
-# landed (request 4).
+# manifest of each executor lands in the artifacts under <executor>/manifest-<kind>.json, <kind> the run's validation as
+# the device reports it. It joins premerge once M2 has landed (request 4). The script also makes the cost run
+# (BumpCost.*): the bump helper's forms timed WITHOUT validation, the second exception to "every GPU job runs under
+# validation" (the first is the API-validation-only pipeline-cache run). Its figures are indicative and untimed: not
+# under tools/measure, no uptime token, and the GPU possibly shared; each line states the validation the device reports.
 name = "gpu-battery"
 hosts = ["mac", "l4"]
 needs = ["build"]
@@ -34,3 +37,17 @@ name = "unit-thread-sanitize"
 hosts = ["mac", "linux"]
 run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_gpu_pass_graph_test pld_gpu_derive_test pld_gpu_core_test pld_gpu_symcheck_test pld_gpu_battery_graphs_test pld_gpu_battery_flow pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_gpu_|pld_scene' -LE gpu"
 timeout = 90
+
+# On demand, on the Phase 1 writer's word only (no group: `tools/gate run gpu-hang --host mac`; never in gpu-battery):
+# Metal's queued wait times out after about 4 s and releases the work behind it, so a command buffer is kept busy for
+# over 5 s with a timestamp after it, inside a submission and at its end, and the layer must refuse that timestamp
+# when work after it started early and give it out otherwise (src/brackets.h; cpp/gpu/tests/battery/hang_test.cpp).
+# Without validation. How it ends with nobody touching the mini: the long work finishes on its own after about 5.5 s;
+# if the GPU stops making progress instead, the layer's watchdog aborts its own process (20 s without progress), the
+# script's pid lock refuses a later battery while that process is still exiting, and the job's timeout bounds the rest.
+# Run again on any change to the timestamp chain and on an OS change on the mini.
+name = "gpu-hang"
+hosts = ["mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_HANG_TESTS=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 10

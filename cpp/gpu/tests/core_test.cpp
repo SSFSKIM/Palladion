@@ -8,10 +8,15 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <atomic>
+#include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <cstring>
 #include <deque>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace palladion::gpu {
@@ -177,6 +182,57 @@ TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArgu
     EXPECT_EQ(apple.d().record(fa, s.build())->state(), RecordingState::Recording);
     auto fv = vk.admit();
     EXPECT_EQ(vk.d().record(fv, b.build())->state(), RecordingState::Recording);
+}
+
+// A Native pass records commands no module mark covers, so on a mutated Apple device it is refused unless its
+// recording call declares them mutation-safe; elsewhere, and on an unmutated device, it is taken either way.
+TEST(Device, AMutatedAppleDeviceRefusesANativePassNotDeclaredMutationSafe) {
+    setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+    DeviceOptions o;
+    o.mutation = Mutation::InList;
+    Fixture apple(DeviceClass::AppleTile, o), vk(DeviceClass::VulkanCore, o);
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    Fixture plain(DeviceClass::AppleTile);
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.pass(PassKind::Native, {{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto run = [&](Fixture& f, NativeSafety safety) {
+        auto r = f.d().record(f.admit(), g);
+        PassEncoder* e = r->list(0)->native(0, safety);
+        if (e) e->end();
+        return std::pair{e != nullptr, r->refusal()};
+    };
+    const auto [undeclared, why] = run(apple, NativeSafety::Undeclared);
+    EXPECT_FALSE(undeclared);
+    EXPECT_NE(why.find("not declared mutation-safe"), std::string::npos) << why;
+    EXPECT_EQ(apple.d().errorCount(), 1u);
+    EXPECT_TRUE(run(apple, NativeSafety::MutationSafe).first);
+    EXPECT_TRUE(run(vk, NativeSafety::Undeclared).first);
+    EXPECT_TRUE(run(plain, NativeSafety::Undeclared).first);
+}
+
+// A timestamp whose bracket's check waits (Metal, past the queued wait's hold) reads kTimestampNotYet, and is asked
+// again: it then reads its value, or none once the check refused it.
+TEST(Device, ATimestampNotYetCheckedIsAskedAgain) {
+    for (bool refused : {false, true}) {
+        Fixture f;
+        Builder b;
+        b.timestamp();
+        const PassGraph g = b.build();
+        auto r = f.d().record(f.admit(), g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->end());
+        const SegmentRef ref{r, 0};
+        const Serial s = f.d().submit({&ref, 1});
+        EXPECT_FALSE(r->timestamp(0)) << "before its segment completed";
+        f.t->timestampChecks(true);
+        f.t->complete(s);
+        EXPECT_EQ(r->timestamp(0), kTimestampNotYet);
+        EXPECT_EQ(r->timestamp(0), kTimestampNotYet) << "still waiting";
+        f.t->timestampChecks(false, refused);
+        if (refused) EXPECT_FALSE(r->timestamp(0));
+        else EXPECT_EQ(r->timestamp(0), (s << 20) + 1);
+    }
 }
 
 // ---- Validation and the four binding checks -------------------------------------------------------------------------
@@ -365,6 +421,304 @@ TEST(Recording, APushedBlockIsAtMost128Bytes) {
     EXPECT_EQ(r->state(), RecordingState::Refused);
 }
 
+// A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
+// trace device's is 65535, lavapipe's too), on any backend, where the API alone would leave it undefined.
+TEST(Recording, ADispatchPastTheDevicesGroupLimitIsRefused) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    ASSERT_EQ(f.d().facts().limits.maxDispatch[1], 65535u);
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    const uint8_t push[16] = {};
+    // An Apple class reports no tighter limit than Metal's own (kMetalMaxDispatch): 65,536 groups are recorded.
+    {
+        Fixture apple(DeviceClass::AppleTile);
+        auto p = apple.d().computePipeline({trace::module("k"), "main", "k"});
+        ASSERT_EQ(apple.d().facts().limits.maxDispatch[0], kMetalMaxDispatch);
+        auto r = apple.d().record(apple.admit(), g);
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->dispatch(p.get(), push, 16, 65536, 65536);
+        EXPECT_EQ(r->refusal(), "") << "the Metal path at 65,536 groups";
+    }
+    for (const std::array<uint32_t, 3> at : {std::array<uint32_t, 3>{65535, 65535, 65535}, {65536, 1, 1}, {1, 65536, 1},
+                                             {1, 1, 65536}}) {
+        auto r = f.d().record(f.admit(), g);
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->dispatch(pipe.get(), push, 16, at[0], at[1], at[2]);
+        if (at[0] == 65535 && at[1] == 65535) {
+            EXPECT_EQ(r->refusal(), "");
+            continue;
+        }
+        EXPECT_NE(r->refusal().find("dispatch: pass 0: 65536 groups in dimension"), std::string::npos) << r->refusal();
+    }
+}
+
+// The bump helper's record-time check (gpu.h, the bump helper; residues 31 and 35): an unguarded pool's dispatches add
+// their threads x largest request to the pool's load across the recording, and the one that takes capacity + load to
+// 2^32 is refused, naming the pass and the pool; a guarded pool's check is capacity + kBumpInFlight x largest request,
+// at its declaration. What a declaration alone shows wrong is refused at once.
+TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});  // 64 threads a group
+    ASSERT_EQ(pipe->groupThreads(), 64u);
+    Builder b;
+    const uint32_t pool = b.scratch(64), args = b.scratch(16), tex = b.texture();
+    b.fill(pool);                                                         // 0
+    b.fill(args);                                                         // 1
+    b.compute({{pool, RW, kStageCompute}, {args, R, kStageIndirect}});    // 2
+    b.compute({{pool, RW, kStageCompute}});                               // 3
+    b.render({{pool, RW, kStageFragment}, {tex, W, kStageColorTarget}});  // 4
+    b.lists({0, 3, 4});
+    const PassGraph g = b.build();
+    constexpr uint32_t kTop = 0xFFFFFFFFu;
+    // Runs `body` on pass `pass` of a fresh recording (the earlier passes recorded, the compute ones by `before`); the
+    // refusal.
+    auto run = [&](uint32_t pass, const std::function<void(PassEncoder&)>& body,
+                   const std::function<void(PassEncoder&)>& before = {}) {
+        auto r = f.d().record(f.admit(), g);
+        for (uint32_t p = 0; p <= pass && r->state() == RecordingState::Recording; ++p) {
+            List& l = *r->list(p < 3 ? 0 : p - 2);
+            if (p < 2) {
+                l.fill(p, 0, p == 0 ? 64 : 16, 0);
+                continue;
+            }
+            PassEncoder* e = p == 4 ? l.render(p, std::array{Attachment{.use = 1}}) : l.compute(p);
+            if (!e) break;
+            if (p == pass) body(*e);
+            else if (before) before(*e);
+            e->end();
+        }
+        return r->refusal();
+    };
+    const uint8_t push[16] = {};
+    // Within the bound: 4096 threads of 5 words over a capacity of 1000.
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+                  e.dispatch(pipe.get(), push, 16, 64);
+              }),
+              "");
+    // Over it: 64 threads of 5 words with 99 words of room.
+    std::string why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = kTop - 99, .maxRequest = 5});
+        e.dispatch(pipe.get(), push, 16, 1);
+    });
+    EXPECT_NE(why.find("dispatch: pass 2: the pool in slot 0 at offset 0"), std::string::npos) << why;
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    // Dispatches add up, in one pass and across passes: 2^30 threads of one word over a capacity of 2^31, twice.
+    const uint32_t half = 1u << 31, groups30 = 1u << 12;  // 2^12 x 2^12 groups of 64
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+                  e.dispatch(pipe.get(), push, 16, groups30, groups30);
+              }),
+              "");
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+        e.dispatch(pipe.get(), push, 16, groups30, groups30);
+        e.dispatch(pipe.get(), push, 16, groups30, groups30);
+    });
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    why = run(
+        3,
+        [&](PassEncoder& e) {
+            e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+            e.dispatch(pipe.get(), push, 16, groups30, groups30);
+        },
+        [&](PassEncoder& e) {
+            e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+            e.dispatch(pipe.get(), push, 16, groups30, groups30);
+        });
+    EXPECT_NE(why.find("dispatch: pass 3: the pool in slot 0"), std::string::npos) << "named by the pass that "
+                                                                                        "passed the bound: " << why;
+    // An indirect dispatch declares its maximum, and is counted by it.
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+        e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+    });
+    EXPECT_NE(why.find("declares no maximum thread count"), std::string::npos) << why;
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .maxThreads = 1u << 20});
+                  e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+              }),
+              "");
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = kTop - 99, .maxRequest = 5, .maxThreads = 20});
+        e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+    });
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    // What a declaration alone shows wrong.
+    why = run(4, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("bump: pass 4: an unguarded pool whose use is not at kStageCompute alone"), std::string::npos)
+        << why;
+    why = run(2, [&](PassEncoder& e) { e.bump({.use = 1, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("not ReadWrite"), std::string::npos) << why;
+    for (uint64_t at : {uint64_t(52), uint64_t(56), uint64_t(64), uint64_t(68), UINT64_MAX - 3}) {
+        why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = at, .capacity = 1000, .maxRequest = 5}); });
+        EXPECT_NE(why.find("does not lie in its slot"), std::string::npos) << "offset " << at << ": " << why;
+    }
+    EXPECT_EQ(run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = 48, .capacity = 1000, .maxRequest = 5}); }),
+              "")
+        << "the slot's last 16 bytes";
+    why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 0}); });
+    EXPECT_NE(why.find("a largest request of 0 words"), std::string::npos) << why;
+    why = run(
+        3, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 2000, .maxRequest = 5}); },
+        [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("declared with another capacity"), std::string::npos) << why;
+    why = run(
+        3, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = BumpForm::Guarded}); },
+        [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("declared with another capacity or form"), std::string::npos) << why;
+    // Kernels sharing a pool may differ in what their demand is (the pool's LowerBound when any is).
+    EXPECT_EQ(run(
+                  3,
+                  [&](PassEncoder& e) {
+                      e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .demand = BumpDemand::LowerBound});
+                  },
+                  [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); }),
+              "");
+    // A guarded pool, at a fragment stage too: capacity + 2^24 x largest request < 2^32, whatever the threads.
+    EXPECT_EQ(run(4, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 255, .form = BumpForm::Guarded});
+                  e.draw(pipe.get(), push, 16, 3, 1u << 30);
+              }),
+              "");
+    why = run(4, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = 1000, .maxRequest = 256, .form = BumpForm::Guarded});
+    });
+    EXPECT_NE(why.find("bump: pass 4: a guarded pool of capacity 1000"), std::string::npos) << why;
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = BumpForm::Guarded});
+                  e.dispatchIndirect(pipe.get(), push, 16, 1, 0);  // no maximum: a guarded pool counts no threads
+              }),
+              "");
+}
+
+// An unguarded pool's load is counted per recording, from a header the graph writes whole: a pool bumped across
+// recordings bumps by the guarded form, so an unguarded pool in a carried slot is refused by name, with that way out,
+// whatever writes it; in any other slot an earlier fill or copy of the graph writes the header's 16 bytes, checked
+// once every earlier pass is recorded (at the latest, when the pool's segment is submitted). A guarded pool's check
+// rests on no load, so it may live in a carried slot as it is.
+TEST(Recording, AnUnguardedPoolsHeaderIsWrittenWholeByAnEarlierFillOrCopyAndNeverCarried) {
+    // Carried: refused even when a covering fill precedes it; the guarded form accepted either way.
+    Builder first;
+    const uint32_t k = first.scratch(64, 9);
+    first.slot(k).kept = true;
+    first.compute({{k, W, kStageCompute}});
+    for (bool write : {false, true})
+        for (BumpForm form : {BumpForm::Unguarded, BumpForm::Guarded}) {
+            Fixture f;
+            auto frame = f.admit();
+            auto r1 = f.record(frame, first.build());
+            ASSERT_EQ(r1->refusal(), "");
+            Builder b;
+            const uint32_t c = b.scratch(64, 9);
+            b.slot(c).carried = true;
+            if (write) b.fill(c);
+            const uint32_t pass = b.compute({{c, RW, kStageCompute}});
+            auto r = f.d().record(frame, b.build());
+            ASSERT_EQ(r->refusal(), "");
+            if (write) ASSERT_TRUE(r->list(0)->fill(0, 0, 64, 0));
+            PassEncoder* e = r->list(0)->compute(pass);
+            ASSERT_TRUE(e);
+            e->bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = form});
+            e->end();
+            if (form == BumpForm::Unguarded) {
+                const std::string why = r->refusal();
+                EXPECT_NE(why.find("bump: pass " + std::to_string(pass) + ": an unguarded pool in carried slot"),
+                          std::string::npos)
+                    << why;
+                EXPECT_NE(why.find("the guarded form"), std::string::npos) << "names the way out: " << why;
+            } else {
+                EXPECT_EQ(r->refusal(), "") << (write ? "written first" : "guarded, not written");
+            }
+            r->drop();
+        }
+    // Not carried: the fill before the bump covers its header or not; in its own list, recorded after the bump's, it
+    // is judged at submit. Pass 0 fills the 64-byte slot from `from` for `bytes`; pass 1 bumps the header at 0 (list
+    // 1 when `lists`).
+    struct Case {
+        uint64_t from, bytes;
+        bool lists;
+        bool ok;
+    };
+    for (const Case c : {Case{16, 48, false, false}, Case{0, 64, false, true}, Case{0, 16, false, true},
+                         Case{4, 16, false, false}, Case{16, 48, true, false}, Case{0, 64, true, true}}) {
+        Fixture f;
+        Builder b;
+        const uint32_t pool = b.scratch(64);
+        b.fill(pool);
+        b.compute({{pool, RW, kStageCompute}});
+        if (c.lists) b.lists({1});
+        auto r = f.d().record(f.admit(), b.build());
+        auto bump = [&] {
+            PassEncoder* e = r->list(c.lists ? 1 : 0)->compute(1);
+            ASSERT_TRUE(e);
+            e->bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+            e->end();
+        };
+        if (c.lists) bump();  // before the fill is recorded
+        ASSERT_TRUE(r->list(0)->fill(0, c.from, c.bytes, 0));
+        if (!c.lists) bump();
+        for (uint32_t l = 0; l < (c.lists ? 2u : 1u); ++l) ASSERT_TRUE(r->list(l)->end()) << r->refusal();
+        const Serial s = f.submitAll(r);
+        const std::string at = "fill " + std::to_string(c.from) + "+" + std::to_string(c.bytes) +
+                               (c.lists ? ", in an earlier list" : "");
+        if (c.ok) {
+            EXPECT_NE(s, 0u) << at << ": " << r->refusal();
+        } else {
+            EXPECT_EQ(s, 0u) << at;
+            EXPECT_NE(r->refusal().find("pass 1: the unguarded pool in slot 0 at offset 0: no earlier fill or copy of "
+                                        "the graph writes its header's 16 bytes"),
+                      std::string::npos)
+                << at << ": " << r->refusal();
+        }
+    }
+}
+
+// The header check costs nothing on a slot no unguarded pool can use: only fills and copies of a slot with a ReadWrite
+// use at kStageCompute alone are tracked (SlotFacts::bumpHeader); a graph of ordinary transfers tracks none.
+TEST(Recording, OnlyASlotThatCanHoldAnUnguardedHeaderTracksItsWrites) {
+    Fixture f;
+    Builder b;
+    const uint32_t plain = b.scratch(64), dst = b.scratch(64), pool = b.scratch(64), rendered = b.scratch(64),
+                   tex = b.texture();
+    b.fill(plain);                                                         // 0: not a header's slot
+    b.copy(plain, dst);                                                    // 1: nor this
+    b.fill(pool);                                                          // 2: a header's slot (pass 4)
+    b.fill(rendered);                                                      // 3: read-written at a fragment stage only
+    b.compute({{pool, RW, kStageCompute}});                                // 4
+    b.render({{rendered, RW, kStageFragment}, {tex, W, kStageColorTarget}});  // 5
+    const PassGraph g = b.build();
+    auto r = f.record(f.admit(), g);
+    ASSERT_EQ(r->refusal(), "");
+    EXPECT_EQ(detail::trackedByteWrites(*r), 1u) << "the fill of the slot an unguarded pool can use, alone";
+}
+
+TEST(Recording, AnUnguardedBumpPoolIsRefusedInANativePass) {
+    Fixture f;
+    Builder b;
+    const uint32_t pool = b.scratch(64);
+    b.fill(pool);
+    b.pass(PassKind::Native, {{pool, RW, kStageCompute}});
+    const PassGraph g = b.build();
+    for (BumpForm form : {BumpForm::Unguarded, BumpForm::Guarded}) {
+        auto r = f.d().record(f.admit(), g);
+        ASSERT_TRUE(r->list(0)->fill(0, 0, 64, 0));
+        PassEncoder* e = r->list(0)->native(1);
+        ASSERT_TRUE(e);
+        e->bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = form});
+        e->end();
+        if (form == BumpForm::Unguarded)
+            EXPECT_NE(r->refusal().find("an unguarded pool in a Native pass"), std::string::npos) << r->refusal();
+        else
+            EXPECT_EQ(r->refusal(), "");
+    }
+}
+
 // ---- Submission, completion, mark -----------------------------------------------------------------------------------
 
 TEST(Submit, NeverBlocksCompletesInSerialOrderAndMarkFollowsEverythingBefore) {
@@ -391,6 +745,132 @@ TEST(Submit, NeverBlocksCompletesInSerialOrderAndMarkFollowsEverythingBefore) {
     // A mark with nothing outstanding completes at once.
     const Serial m2 = f.d().mark();
     EXPECT_EQ(f.d().finished(), m2);
+}
+
+// Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording): a render pass is
+// open on a later segment's texture slot, on this thread, when another thread delivers the failure of an earlier
+// segment. The recording stops (its later segments never run), the open pass records nothing more and its end()
+// touches nothing freed, and the texture and the slot's memory go back only once the list has ended. The texture stays
+// placed (gpu.h, "Release"): going back is joining the frame pool's kept images, where a later frame could bind it.
+TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    Builder b;
+    const uint32_t a = b.scratch(256), s = b.scratch(256), tex = b.texture();
+    b.compute({{a, W, kStageCompute}});                                // 0: segment 0
+    b.render({{s, W, kStageFragment}, {tex, W, kStageColorTarget}});  // 1: segment 1
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto r = f.d().record(f.admit(), g);
+    ASSERT_EQ(r->refusal(), "");
+    PassEncoder* e0 = r->list(0)->compute(0);
+    ASSERT_TRUE(e0);
+    e0->end();
+    ASSERT_TRUE(r->list(0)->end());
+    const Serial s0 = f.submit(r, 0);
+    ASSERT_NE(s0, 0u);
+    PassEncoder* e1 = r->list(1)->render(1, std::array{Attachment{.use = 1}});
+    ASSERT_TRUE(e1);
+    const auto kept = [&] { return detail::coreOf(f.d()).reclaimStats().keptImages; };
+    ASSERT_EQ(f.t->placedTextures(), 1u);
+    ASSERT_EQ(kept(), 0u);
+    ASSERT_EQ(f.t->bytes(*r, s).size(), 256u);
+    std::thread deliver([&] { f.t->complete(s0, true, "a fault"); });
+    deliver.join();
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("segment 0"), std::string::npos) << r->refusal();
+    EXPECT_EQ(f.t->placedTextures(), 1u) << "the texture was unplaced under the open pass";
+    EXPECT_EQ(kept(), 0u) << "the texture went back to the kept images under the open pass";
+    EXPECT_EQ(f.t->bytes(*r, s).size(), 256u) << "the slot's memory went back under the open pass";
+    const uint8_t push[16] = {};
+    e1->draw(pipe.get(), push, 16, 3);  // records nothing more, and refuses nothing more
+    e1->end();
+    EXPECT_FALSE(r->list(1)->end()) << "a list of a stopped recording does not end as if it would run";
+    EXPECT_EQ(kept(), 1u) << "the list has ended: its recording's texture goes back, kept placed";
+    EXPECT_EQ(f.t->placedTextures(), 1u) << "and stays placed";
+    EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "and its slot's memory";
+    EXPECT_EQ(f.submit(r, 1), 0u) << "its later segment never runs";
+    EXPECT_EQ(f.d().errorCount(), 1u) << "the fault alone: the open pass's calls after it count nothing";
+}
+
+// The same rule with the lists on threads of their own and no device lock on their path (NX3): each list of a later
+// segment opens a pass on its own slot and texture, reads them while the pass is open, and ends, while another thread
+// delivers the failure of the first segment at a moment that varies from round to round. However the two interleave,
+// no slot's memory goes while a pass that binds it is open, and once the last list has finished everything goes back,
+// once: the slots' memory, and every texture to the kept images. ThreadSanitizer reads the count's handshake
+// (RecordingImpl::releaseHeld) here.
+TEST(Record, AStopRacingListsOnOtherThreadsReleasesOnlyAfterTheLastListFinishes) {
+    constexpr uint32_t kLists = 4, kRounds = 200;
+    uint32_t openedBeforeStop = 0, refusedAfterStop = 0;
+    for (uint32_t round = 0; round < kRounds; ++round) {
+        Fixture f;
+        auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+        Builder b;
+        b.compute({{b.scratch(256), W, kStageCompute}});
+        std::vector<uint32_t> slots;
+        for (uint32_t i = 0; i < kLists; ++i) {
+            const uint32_t s = b.scratch(256), t = b.texture();
+            b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+            slots.push_back(s);
+        }
+        static_assert(kLists == 4);
+        b.lists({1, 2, 3, 4}).segments({1});
+        const PassGraph g = b.build();
+        auto r = f.d().record(f.admit(16 * KiB, 0, 0, 32 * KiB), g);
+        ASSERT_EQ(r->refusal(), "");
+        PassEncoder* e0 = r->list(0)->compute(0);
+        ASSERT_TRUE(e0);
+        e0->end();
+        ASSERT_TRUE(r->list(0)->end());
+        const Serial s0 = f.submit(r, 0);
+        ASSERT_NE(s0, 0u);
+        const auto kept = [&] { return detail::coreOf(f.d()).reclaimStats().keptImages; };
+        ASSERT_EQ(kept(), 0u);
+        std::atomic<bool> go{false};
+        std::atomic<uint32_t> opened{0}, lost{0};
+        std::atomic<bool> stopped{false};
+        std::vector<std::thread> lists;
+        for (uint32_t i = 0; i < kLists; ++i)
+            lists.emplace_back([&, i] {
+                while (!go.load()) std::this_thread::yield();
+                List* l = r->list(i + 1);
+                if (PassEncoder* e = l->compute(i + 1)) {
+                    ++opened;
+                    const uint8_t push[16] = {};
+                    // The pass stays open across the stop, and a little past it.
+                    for (int after = 0; after < 4; after += stopped.load() ? 1 : 0) {
+                        if (f.t->bytes(*r, slots[i]).size() != 256) ++lost;  // its slot's memory, still held
+                        (void)e->address(0), (void)e->handle(1);
+                        e->dispatch(pipe.get(), push, 16, 1);
+                    }
+                    e->end();
+                }
+                l->end();
+            });
+        // One round in four delivers before any list starts (the stop first); the rest race it, later each round.
+        const bool stopFirst = round % 4 == 0;
+        if (stopFirst) f.t->complete(s0, true, "a fault"), stopped = true;
+        std::thread deliver([&] {
+            while (!go.load()) std::this_thread::yield();
+            if (stopFirst) return;
+            for (uint32_t spin = 0; spin < round * 20; ++spin) std::this_thread::yield();
+            f.t->complete(s0, true, "a fault");
+            stopped = true;
+        });
+        go = true;
+        for (auto& t : lists) t.join();
+        deliver.join();
+        EXPECT_EQ(lost.load(), 0u) << "round " << round << ": a slot's memory went under an open pass";
+        EXPECT_EQ(r->state(), RecordingState::Refused);
+        for (uint32_t s : slots) EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "round " << round << ": slot " << s;
+        EXPECT_EQ(kept(), kLists) << "round " << round << ": every texture back, kept placed, once";
+        EXPECT_EQ(f.d().errorCount(), 1u) << "round " << round << ": the fault alone";
+        opened.load() ? ++openedBeforeStop : ++refusedAfterStop;
+    }
+    // Both orders were seen: lists that opened before the stop, and rounds where the stop came first.
+    std::printf("[core] %u of %u rounds had a list open when the recording stopped\n", openedBeforeStop, kRounds);
+    EXPECT_GT(openedBeforeStop, 0u);
+    EXPECT_GT(refusedAfterStop, 0u);
 }
 
 TEST(Submit, WaitThrowsOnAFailedSubmission) {
@@ -1890,7 +2370,9 @@ TEST(Completions, ASteadyLoopFarPastTheWindowHoldsAFixedWindowAndItsFailures) {
     const uint64_t n = 3 * completions::kWindow + 500;
     detail::CompletionStats first;
     for (uint64_t i = 0; i < n; ++i) {
-        oneSubmission(f, i % 1000 == 999, "verdict");
+        // A verdict only on the failures: a clean end with a message is an error counted against it (M2).
+        const bool fail = i % 1000 == 999;
+        oneSubmission(f, fail, fail ? "verdict" : "");
         const detail::CompletionStats st = detail::coreOf(f.d()).completions();
         if (i == 10) first = st;
         ASSERT_LE(st.held, completions::kWindow) << "at submission " << i;

@@ -41,6 +41,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <fnmatch.h>
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -119,6 +121,9 @@ const Feature kFeatures[] = {
     PLD_F0(shaderInt64, true),
     PLD_F0(fragmentStoresAndAtomics, true),
     PLD_F(mut, mutableDescriptorType, true),
+    // What every vertex shader Slang makes declares (SV_VertexID gives SPIR-V the DrawParameters capability; core in
+    // Vulkan 1.1, VkPhysicalDeviceVulkan11Features). The plan's residue 13.
+    PLD_F(f11, shaderDrawParameters, true),
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_F0(independentBlend, false),
@@ -130,11 +135,11 @@ const Feature kFeatures[] = {
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
     PLD_F0(samplerAnisotropy, false),
-    PLD_F(f11, shaderDrawParameters, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
     PLD_F(f12, shaderFloat16, false),
+    PLD_F(f12, shaderBufferInt64Atomics, false),  // read for the record: the bump helper uses 32-bit atomics only
     PLD_F(f12, vulkanMemoryModel, false),
     PLD_F(f12, vulkanMemoryModelDeviceScope, false),
     PLD_F(f12, drawIndirectCount, false),
@@ -319,16 +324,19 @@ struct VkTex {
 
 class VkPipe final : public Pipeline {
 public:
-    VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev)
-        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev) {}
+    VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev,
+           uint32_t threads = 0)
+        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev), threads_(threads) {}
     ~VkPipe() override { vkDestroyPipeline(dev_, pipe, nullptr); }
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
+    uint32_t groupThreads() const override { return threads_; }
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
     VkPipeline pipe;
     bool compute;
     VkDevice dev_;
+    uint32_t threads_ = 0;
 };
 
 // A command pool with one primary command buffer and a small timestamp pool: a list's, or a submission's glue.
@@ -403,7 +411,9 @@ public:
         return buffer ? vkGetBufferDeviceAddress(dev, &ai) : 0;
     }
     std::string manifest() const override { return manifest_; }
+    ValidationState validationState() const override { return validationRead; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    uint64_t submissionTimingWork() const override { return timingWork.load(); }
     const void* nativeHandles() const override { return &handles_; }
 
     // Shared with the lists. A texture's id is its VkTex's address, so a list finds it without a lock (NX3); the core
@@ -440,6 +450,9 @@ public:
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     double tsPeriod = 1.0;
     bool validation = false;
+    bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
+    ValidationState validationRead;
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
@@ -517,6 +530,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
+    submissionTiming = opt.submissionTiming;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -574,6 +588,39 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     ici.ppEnabledExtensionNames = iext.data();
     ici.pNext = validation ? static_cast<void*>(&vf) : (debugUtils ? static_cast<void*>(&mi) : nullptr);
     if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) return fail("no Vulkan instance");
+    {
+        // What validation the instance has: the layers it was created with, and any the loader adds from the
+        // environment (it enables those without the application naming them). The loader exposes no query of an
+        // instance's enabled layers, so the environment is read as the loader reads it: VK_INSTANCE_LAYERS is a list
+        // of names, VK_LOADER_LAYERS_ENABLE a list of globs ("*", "VK_LAYER_KHRONOS_*", "*validation"), each matched
+        // against the Khronos layer's name. A layer an implicit-layer manifest enables is not read.
+        std::string layers;
+        for (const char* l : ilayers) layers += std::string(layers.empty() ? "" : ",") + l;
+        bool fromEnv = false;
+        std::string env;
+        const auto names = [](const std::string& v) {
+            std::vector<std::string> out;
+            size_t a = 0;
+            while (a <= v.size()) {
+                const size_t b = v.find_first_of(",:;", a);
+                out.push_back(v.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                if (b == std::string::npos) break;
+                a = b + 1;
+            }
+            return out;
+        };
+        if (const char* v = std::getenv("VK_INSTANCE_LAYERS"); v && *v) {
+            env += std::string("VK_INSTANCE_LAYERS=") + v;
+            for (const std::string& n : names(v)) fromEnv |= n == "VK_LAYER_KHRONOS_validation";
+        }
+        if (const char* v = std::getenv("VK_LOADER_LAYERS_ENABLE"); v && *v) {
+            env += std::string(env.empty() ? "" : "; ") + "VK_LOADER_LAYERS_ENABLE=" + v;
+            for (const std::string& n : names(v))
+                fromEnv |= !n.empty() && fnmatch(n.c_str(), "VK_LAYER_KHRONOS_validation", 0) == 0;
+        }
+        validationRead.api = validation || fromEnv;
+        validationRead.detail = "instance layers [" + layers + "]" + (env.empty() ? "" : "; " + env);
+    }
     if (debugUtils) {
         auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
             vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
@@ -744,7 +791,36 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
-          << "\",\"missing\":\"" << missing << "\"}";
+          << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
+        // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
+        // need it skip naming this list (the plan's pre-flight: "each exclusion named in the manifest").
+        first = true;
+        const auto exclude = [&](const char* what, const char* why) {
+            o << (first ? "" : ",") << "\"" << what << "\":\"" << why << "\"";
+            first = false;
+        };
+        if (!F.timestamps && props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0)
+            exclude("timestamps", "a Vulkan driver on an Apple GPU (KosmicKrisp): its timestamps do not bracket the "
+                                  "work between them (cpp/rhi measured it), so the device reports none");
+        if (!F.transferQueue) exclude("transferQueue", "one queue family: no transfer queue (M4's cases)");
+        if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
+            // Its driverVersion is 1 whatever the release; the release is in driverInfo ("Mesa 23.2.1 (LLVM ...)"),
+            // and one that does not read so is taken as affected.
+            unsigned major = 0, minor = 0;
+            const bool read = std::sscanf(driver.driverInfo, "Mesa %u.%u", &major, &minor) == 2;
+            // A barrier that is a command buffer's first command is skipped (lvp_execute.c, "skip flushes since every
+            // cmdbuf does a flush"), while the queue flushes once a submission without waiting and llvmpipe defers
+            // its rasterisation: a dependency on an earlier list's work is lost. Mesa 24.0 skips only after a flush.
+            if (!read || major < 24)
+                exclude("leadingBarrier", "lavapipe < 24.0 drops a command buffer's leading barrier (Mesa "
+                                          "lvp_execute.c): a dependency on an earlier list's work is lost, so the "
+                                          "cases with more than one list run their one-list forms");
+            exclude("pipelineCache", "lavapipe keeps no pipeline cache: vkGetPipelineCacheData gives its 32-byte "
+                                     "header alone and creation feedback reports no hit (Mesa lvp_pipeline_cache.c, "
+                                     "23.2 through 25.1)");
+        }
+        o << "},\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
+          << ",\"shader\":false,\"detail\":\"" << jsonEscape(validationRead.detail) << "\"}}";
         manifest_ = o.str();
     }
     if (!F.requiredFeatures)
@@ -1306,7 +1382,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     }
     if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
-    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev);
+    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
 std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d, std::string& error) {
@@ -1571,18 +1647,32 @@ void VkList::open(const PassOpen& po) {
             break;
         case PassKind::HandOff: break;  // encoder surfaces are M5's: the timeline already orders an outside reader
         case PassKind::Timestamp: {
-            if (!b.facts().timestamps || queries >= kQueriesPerList) break;
-            if (!set.queries) {
-                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-                qi.queryCount = kQueriesPerList;
-                countDriver(DriverOp::Made);
-                vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
+            if (b.facts().timestamps && queries < kQueriesPerList) {
+                if (!set.queries) {
+                    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                    qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                    qi.queryCount = kQueriesPerList;
+                    countDriver(DriverOp::Made);
+                    vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
+                }
+                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
+                // A timestamp at ALL_COMMANDS is written once every command before it has completed
+                // (vkCmdWriteTimestamp2).
+                vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
+                timestamps.push_back({po.pass, queries++});
             }
-            if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
-            // A timestamp at ALL_COMMANDS is written once every command before it has completed (vkCmdWriteTimestamp2).
-            vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
-            timestamps.push_back({po.pass, queries++});
+            // A Timestamp pass orders the queue (pass_graph.h, PassKind::Timestamp): the timestamp waits for every
+            // earlier command, but a later one may start before it is written, and an independent pass after it would
+            // run partly outside the pair. Every later command waits for the earlier ones here. This is the pass's own
+            // execution order, not a dependency the derivation made, so it is recorded here and not by recordBarrier:
+            // fullBarriers() counts only the derivation's, and stays 0 under Derived.
+            VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            di.memoryBarrierCount = 1;
+            di.pMemoryBarriers = &mb;
+            vkCmdPipelineBarrier2(cb, &di);
             break;
         }
     }
@@ -1644,9 +1734,11 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
     }
-    // Its GPU interval (Completion::gpuStartNs, gpuEndNs): a timestamp before everything and one after.
+    // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
+    // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
     CmdSet timingSet;
-    if (facts_.timestamps) {
+    if (facts_.timestamps && submissionTiming) {
+        ++timingWork;
         timingSet = takeSet();
         if (!timingSet.queries) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};

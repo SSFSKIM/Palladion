@@ -5,6 +5,7 @@
 // fill a budget and both ask to grow.
 #include "flow.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -50,9 +51,14 @@ Submitted submit4K(Device& d, Pipeline& write, const Frame4K& F, const std::shar
         if (p == 1) return l.copy(p, 0, 0, kOutWords * 4);
         PassEncoder* e = l.compute(p);
         if (!e) return false;
-        WritePush w;
-        w.dst = e->address(0), w.n = uint32_t(k4KWords), w.salt = salt;
-        e->dispatch(&write, &w, sizeof w, uint32_t(k4KWords / 64));
+        // Written whole, in dispatches of at most 2^15 groups (Vulkan's floor for maxComputeWorkGroupCount is 65535):
+        // the readback copies the first part's words.
+        constexpr uint64_t kPart = uint64_t(1) << 21;  // words a dispatch writes: 2^15 groups of 64
+        for (uint64_t at = 0; at < k4KWords; at += kPart) {
+            WritePush w;
+            w.dst = e->address(0) + at * 4, w.n = uint32_t(std::min(kPart, k4KWords - at)), w.salt = salt;
+            e->dispatch(&write, &w, sizeof w, (w.n + 63) / 64);
+        }
         e->end();
         return true;
     });

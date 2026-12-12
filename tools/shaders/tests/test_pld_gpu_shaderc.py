@@ -150,6 +150,29 @@ void cs(uint3 t : SV_DispatchThreadID) { g.a[0] = fmod(g.a[1], g.b) + g.a[2] % g
     assert rem and set(rem) <= set(re.findall(r"OpDecorate %(\w+) NoContraction", text))
 
 
+def test_the_guarded_bump_reads_its_use_counter_by_an_atomic_load(tmp_path):
+    # Other threads add to the word atomically while the guarded form reads it: a plain read is a data race (gpu.h,
+    # the bump helper). The read is OpAtomicLoad at device scope, relaxed, and in MSL atomic_load_explicit, relaxed.
+    src = """
+import palladion.gpu.bump;
+struct P { BumpCounter* c; uint* out; };
+[[vk::push_constant]] ConstantBuffer<P> g;
+[shader("compute")] [numthreads(64, 1, 1)]
+void cs(uint3 t : SV_DispatchThreadID) { g.out[t.x] = bumpTakeGuarded(g.c, 3u); }
+"""
+    (tmp_path / "src").mkdir()
+    s = tmp_path / "src" / "guarded.slang"
+    s.write_text(src)
+    out = tmp_path / "out"
+    shaderc.compile_gpu_module(s, out, "palladion::gpu::test", [str(HERE.parents[2] / "shaders" / "gpu")], SLANGC,
+                               SPIRV_VAL, str(tmp_path / "guarded.d"), False)
+    text = dis(out / "guarded.spv")
+    consts = dict(re.findall(r"%(\w+) = OpConstant %uint (\d+)", text))
+    loads = re.findall(r"= OpAtomicLoad %uint %\w+ %(\w+) %(\w+)", text)
+    assert loads and all(consts.get(scope) == "1" and consts.get(sem) == "0" for scope, sem in loads), loads
+    assert re.search(r"atomic_load_explicit\([^;]*memory_order_relaxed\)", (out / "guarded.metal").read_text())
+
+
 @pytest.mark.parametrize("decl, message", [
     ("struct S { RWStructuredBuffer<uint> b; }; ParameterBlock<S> gBlock;", "is not a pushed block"),
     ("RWStructuredBuffer<uint> gBuf;", "is not a pushed block"),

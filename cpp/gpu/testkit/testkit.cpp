@@ -44,7 +44,7 @@ DeviceOptions options() {
     const std::string e = executor();
     o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
     if (e == "lavapipe") o.adapter = "llvmpipe";
-    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY");
+    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY") && !envOn("PALLADION_GPU_NO_VALIDATION");
     return o;
 }
 
@@ -91,10 +91,27 @@ std::string manifest(Device& d) {
     return o.str();
 }
 
+std::string exclusion(Device& d, const std::string& name) {
+    const std::string m = detail::backendOf(d).manifest();
+    const std::string head = "\"exclusions\":{";
+    const size_t at = m.find(head);
+    if (at == std::string::npos) return {};
+    // The object's entries are "name":"reason" pairs, and no reason holds a quote or a brace.
+    const size_t end = m.find('}', at + head.size());
+    const std::string key = "\"" + name + "\":\"";
+    const size_t k = m.find(key, at + head.size());
+    if (k == std::string::npos || k > end) return {};
+    const size_t from = k + key.size();
+    return m.substr(from, m.find('"', from) - from);
+}
+
 void writeManifest(Device& d) {
     const std::string dir = artifacts();
     if (dir.empty()) return;
-    std::ofstream(dir + "/manifest.json") << manifest(d) << "\n";
+    // Named by the run's kind, as the device reports its validation, so one executor's runs do not overwrite each other.
+    const ValidationState v = d.validationState();
+    const char* kind = v.shader ? "shader-validation" : v.api ? "api-validation" : "no-validation";
+    std::ofstream(dir + "/manifest-" + kind + ".json") << manifest(d) << "\n";
 }
 
 std::shared_ptr<Frame> admit(Device& d, const PassGraph& g) {
@@ -121,6 +138,23 @@ std::string difference(const Captures& a, const Captures& b) {
     return {};
 }
 
+namespace {
+// A case that captured nothing, or a capture with no bytes, would make every comparison of it pass.
+std::string emptyCapture(const Captures& c) {
+    if (c.empty()) return "the case captured nothing";
+    for (size_t i = 0; i < c.size(); ++i)
+        if (c[i].empty()) return "capture " + std::to_string(i) + " is empty";
+    return {};
+}
+// So would captures that hold only zeros (memory nothing wrote, on both devices).
+bool allZero(const Captures& c) {
+    for (const auto& x : c)
+        for (uint8_t b : x)
+            if (b) return false;
+    return true;
+}
+}  // namespace
+
 ::testing::AssertionResult derivedEqualsOracle(const Case& run, DeviceOptions base) {
     Captures out[2];
     for (int i = 0; i < 2; ++i) {
@@ -131,9 +165,16 @@ std::string difference(const Captures& a, const Captures& b) {
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
+        if (const std::string e = emptyCapture(out[i]); !e.empty())
+            return ::testing::AssertionFailure() << (i == 0 ? "Derived: " : "Oracle: ") << e;
+        // A device that runs no kernel (the trace device: M3's flow cases) writes nothing for a capture to hold.
+        if (runsKernels(*d) && allZero(out[i]))
+            return ::testing::AssertionFailure() << (i == 0 ? "Derived" : "Oracle") << ": no captured byte is nonzero";
         if (i == 0 && fullBarriers(*d) != 0)
             return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
                                                  << " full dependencies";
+        if (i == 1 && fullBarriers(*d) == 0)
+            return ::testing::AssertionFailure() << "the Oracle device recorded no full dependency: it ran as Derived";
     }
     // A trace device runs no kernel: its bytes say nothing (the flow, the errors and the barriers above do).
     if (executor().rfind("trace-", 0) == 0) return ::testing::AssertionSuccess();
@@ -154,9 +195,24 @@ std::string difference(const Captures& a, const Captures& b) {
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
+        if (const std::string e = emptyCapture(out[i]); !e.empty())
+            return ::testing::AssertionFailure() << "pattern " << i << ": " << e;
     }
     equal = difference(out[0], out[1]).empty();
     return ::testing::AssertionSuccess();
+}
+
+std::string validationTag(const Device& d) {
+    const ValidationState v = d.validationState();
+    if (!v.on()) return "validation off";
+    return std::string("validation ON (") + (v.api ? "api" : "") + (v.api && v.shader ? ", " : "") +
+           (v.shader ? "shader" : "") + ": " + v.detail + ")";
+}
+
+::testing::AssertionResult unvalidated(const Device& d) {
+    if (!d.validationState().on()) return ::testing::AssertionSuccess();
+    return ::testing::AssertionFailure() << "a row measured without validation, on a device with " << validationTag(d)
+                                         << ": refused";
 }
 
 bool armNext(Device& d, Hook h) {
@@ -267,6 +323,13 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_
         out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
     }
     return out;
+}
+
+std::vector<std::pair<double, double>> commitTimes(Device& d, Serial s) { return detail::backendOf(d).commitTimes(s); }
+
+uint64_t submissionTimingWork(Device& d) { return detail::backendOf(d).submissionTimingWork(); }
+uint64_t commandBuffersRecycledUncommitted(Device& d) {
+    return detail::backendOf(d).commandBuffersRecycledUncommitted();
 }
 
 const VulkanObjects* vulkanObjects(Device& d) {

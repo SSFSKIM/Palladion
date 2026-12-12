@@ -13,6 +13,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <array>
+#include <map>
 #include <set>
 #include <mutex>
 #include <condition_variable>
@@ -548,22 +550,26 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void bump(const BumpPool&) override;
     void* native() override;
     void end() override;
 
-    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
+    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
+    // The bump helper's check at a dispatch; `groups` null for an indirect one.
+    bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;
 
     ListImpl* list = nullptr;
     uint32_t pass = 0;
     bool open = false;
+    std::vector<BumpPool> pools;  // declared by bump() since the pass opened
 };
 
 class ListImpl final : public List {
 public:
     PassEncoder* compute(uint32_t pass) override;
     PassEncoder* render(uint32_t pass, std::span<const Attachment>, RenderArea) override;
-    PassEncoder* native(uint32_t pass) override;
+    PassEncoder* native(uint32_t pass, NativeSafety) override;
     bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level,
               uint32_t bytesPerRow) override;
     bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) override;
@@ -580,6 +586,14 @@ public:
     uint32_t index = 0;
     uint32_t next = 0;  // the next pass to open, relative to the list's first
     bool ended = false;
+    // On the list's thread: a pass was opened and the list has not finished (RecordingImpl::listsRecording).
+    bool recording = false;
+    // The list is no longer recorded (ended, refused, or of a recording that stopped): its native recording is ended
+    // or discarded first, then what its recording holds may go. On the list's thread, with no lock held.
+    void finish();
+    // Its native recording closed and discarded (a list that will not run): nothing of it references what its
+    // recording holds once that goes.
+    void discardNative();
     std::vector<Command> commands;
     PassImpl enc;
     std::shared_ptr<NativeList> nat;  // the backend's recording of it (null on the trace device), until submitted
@@ -631,6 +645,16 @@ public:
     void refuseMemory(std::string why, Deferred& d);  // memory refused: Refused at once
     void stop(RecordingState st, std::string why, Deferred& d);
     void maybeDone(Deferred& d);
+    // What a done recording held goes back once no list of it is being recorded (gpu.h, Recording): a list counts from
+    // its first opened pass to its end, a refusal at it, or the recording's last handle (abandoned).
+    // Under the device's lock. Lock-free against the lists (NX3), as a pair of sequentially consistent handshakes: a
+    // list counts itself in listsRecording and then reads the state; the releaser changes the state, sets
+    // releasePending, and then reads the count. Either the list sees the recording stopped and touches nothing, or the
+    // releaser sees the list and leaves the release to the list's finish, which reads releasePending after its count
+    // falls to zero.
+    void releaseHeld(Deferred& d);
+    std::atomic<uint32_t> listsRecording{0};
+    std::atomic<bool> releasePending{false};
     int32_t lastSubmitted() const;
     std::string slotName(uint32_t s) const {
         return s < labels.slots.size() && !labels.slots[s].empty() ? "'" + labels.slots[s] + "'" : std::to_string(s);
@@ -669,8 +693,46 @@ public:
     uint32_t pendingErrors = 0;
     std::string pendingWhat;
     uint32_t submittedCount = 0, settledCount = 0;
-    std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none)
+    mutable std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none; kTimestampNotYet: ask again)
+    std::vector<Serial> timestampSerial;  // per pass, the submission that wrote it
     Serial lastSerial = 0;
+    // The bump helper's pools (PassEncoder::bump), by slot and header offset: what was declared, and the load (threads
+    // x largest request) every dispatch declaring it has added. Kernels sharing a pool may differ in BumpDemand (the
+    // pool's is LowerBound when any is: gpu.h), which no check here needs.
+    struct BumpState {
+        uint32_t capacity = 0;
+        BumpForm form = BumpForm::Unguarded;
+        uint64_t load = 0;  // unguarded: threads x largest request, saturating
+    };
+    // bumpPools, byteWrites and openHeaders are shared by the recording's lists, which run on their own threads with
+    // no device lock (NX3): under bumpM_, held only for their own operations.
+    mutable std::mutex bumpM_;
+    std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
+    // The byte ranges fills and copies have written, by slot, for the slots that can hold an unguarded pool's header
+    // (SlotFacts::bumpHeader: a ReadWrite use at kStageCompute alone, which an unguarded pool's use must be), and the
+    // unguarded headers no recorded one covered yet, judged at submit. Other slots' fills and copies cost nothing.
+    struct ByteWrite {
+        uint32_t pass;
+        uint64_t begin, end;
+    };
+    std::map<uint32_t, std::vector<ByteWrite>> byteWrites;
+    struct OpenHeader {
+        uint32_t pass, slot;
+        uint64_t offset;
+    };
+    std::vector<OpenHeader> openHeaders;
+    // Whether a fill or copy recorded in a pass before `pass` wrote the 16 bytes at `offset` of `slot`.
+    bool headerWritten(uint32_t pass, uint32_t slot, uint64_t offset) const {
+        auto it = byteWrites.find(slot);
+        if (it == byteWrites.end()) return false;
+        for (const ByteWrite& w : it->second)
+            if (w.pass < pass && w.begin <= offset && offset + sizeof(BumpCounterWords) <= w.end) return true;
+        return false;
+    }
+    std::string headerUnwritten(const OpenHeader& h) const {
+        return "bump: pass " + passName(h.pass) + ": the unguarded pool in slot " + slotName(h.slot) + " at offset " +
+               std::to_string(h.offset) + ": no earlier fill or copy of the graph writes its header's 16 bytes";
+    }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -727,6 +789,7 @@ public:
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs) override;
     void noteEnded(Serial serial, uint64_t hostEndNs) override {
@@ -1536,13 +1599,9 @@ void RecordingImpl::stop(RecordingState st, std::string why, Deferred& d) {
     maybeDone(d);
 }
 
-void RecordingImpl::maybeDone(Deferred& d) {
-    if (doneFired) return;
-    const bool over = state_ == RecordingState::Refused || state_ == RecordingState::Dropped ||
-                      state_ == RecordingState::Submitted;
-    if (!over || settledCount < submittedCount) return;
-    doneFired = true;
-    if (state_ == RecordingState::Submitted) state_ = RecordingState::Done;
+void RecordingImpl::releaseHeld(Deferred& d) {
+    if (!releasePending.load(std::memory_order_seq_cst) || listsRecording.load(std::memory_order_seq_cst) > 0) return;
+    if (!releasePending.exchange(false, std::memory_order_seq_cst)) return;
     // Release what it held: its slots' memory (kept slots stay with the frame, which holds them too), its surfaces,
     // its pins, its hold on stream regions.
     for (uint32_t s = 0; s < slots.size(); ++s) {
@@ -1570,6 +1629,22 @@ void RecordingImpl::maybeDone(Deferred& d) {
         pins.clear();
         uploadingPins.clear();
     }
+    if (counted) {
+        counted = false;
+        --frame->liveRecordings;
+        frame->maybeFinish(d);
+    }
+}
+
+void RecordingImpl::maybeDone(Deferred& d) {
+    if (doneFired) return;
+    const bool over = state_ == RecordingState::Refused || state_ == RecordingState::Dropped ||
+                      state_ == RecordingState::Submitted;
+    if (!over || settledCount < submittedCount) return;
+    doneFired = true;
+    if (state_ == RecordingState::Submitted) state_ = RecordingState::Done;
+    releasePending.store(true, std::memory_order_seq_cst);
+    releaseHeld(d);
     Completion c;
     c.serial = lastSerial;
     c.outcome = Outcome::Completed;
@@ -1581,11 +1656,6 @@ void RecordingImpl::maybeDone(Deferred& d) {
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
     pendingErrors = 0;
     doneCompletion = c;
-    if (counted) {
-        counted = false;
-        --frame->liveRecordings;
-        frame->maybeFinish(d);
-    }
     dev->live_.erase(id_);
     if (doneHook) {
         auto fn = std::move(doneHook);
@@ -1665,6 +1735,8 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     DevLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
+    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
+    if (!timestamps[pass]) return std::nullopt;
     return timestamps[pass];
 }
 
@@ -1672,11 +1744,16 @@ std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
 // before it is over is dropped, so its frame's memory and the frame itself are not held forever.
 RecordingImpl::~RecordingImpl() {
     if (!dev) return;
+    // Its lists' native recordings end before anything they reference is released (a list not submitted never runs).
+    for (auto& l : lists_)
+        if (l) l->discardNative();
     Deferred d;
     {
         DevLock l(dev->m_);
+        listsRecording.store(0, std::memory_order_seq_cst);  // its lists go with it: none is recorded any more
         if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
         else maybeDone(d);
+        releaseHeld(d);
     }
     orphan(d);
 }
@@ -1743,8 +1820,12 @@ Location PassImpl::location(uint32_t use) const {
     return {sb.buffer, sb.offset};
 }
 
-bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call) {
+bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups) {
     RecordingImpl& r = *list->rec;
+    // A recording that stopped records nothing more: its refusal (or the failure that stopped it) was counted once.
+    // What the pass's list binds stays until the list finishes (releaseHeld), so a stop between here and the backend's
+    // call frees nothing it reads.
+    if (!r.live()) return false;
     std::string why;
     const PassDecl& pd = r.graph->passes[pass];
     if (!open) why = "the pass is not open";
@@ -1753,8 +1834,110 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
                                   !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
         why = "its arguments' use is not declared at kStageIndirect";
+    for (int i = 0; why.empty() && groups && i < 3; ++i)
+        if (groups[i] > r.dev->facts_.limits.maxDispatch[i])
+            why = std::to_string(groups[i]) + " groups in dimension " + std::to_string(i) + ", past the device's " +
+                  std::to_string(r.dev->facts_.limits.maxDispatch[i]) + " (DeviceFacts::limits.maxDispatch)";
     if (why.empty()) return true;
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
+    return false;
+}
+
+// The bump helper's declarations (gpu.h, the bump helper). Checked here what a declaration alone shows, a guarded
+// pool's whole check among it; an unguarded pool's load at each dispatch (bumpLoad).
+void PassImpl::bump(const BumpPool& b) {
+    RoleScope role_(Role::Recording);
+    RecordingImpl& r = *list->rec;
+    if (!r.live()) return;  // a stopped recording records nothing more (its stop was counted once)
+    std::string why;
+    {
+        TimedLock<std::mutex> l(r.bumpM_);
+        const PassDecl& pd = r.graph->passes[pass];
+        const bool guarded = b.form == BumpForm::Guarded;
+        const UseDecl* u = b.use < pd.useCount ? &r.graph->uses[pd.firstUse + b.use] : nullptr;
+        if (!open) why = "the pass is not open";
+        else if (!u) why = "use " + std::to_string(b.use) + " is not one of the pass's";
+        else if (r.graph->slots[u->slot].kind != SlotKind::Bytes) why = "the pool's header is not in a Bytes slot";
+        else if (u->access != Access::ReadWrite) why = "the pool's use is not ReadWrite (a kernel bumps its header)";
+        else if (const uint64_t bytes = r.graph->slots[u->slot].bytes;
+                 b.offset % 4 || b.offset > bytes || bytes - b.offset < sizeof(BumpCounterWords))
+            why = "the header (16 bytes at offset " + std::to_string(b.offset) + ") does not lie in its slot, aligned";
+        else if (b.maxRequest == 0) why = "a largest request of 0 words";
+        else if (!guarded && pd.kind == PassKind::Native)
+            why = "an unguarded pool in a Native pass, whose dispatches the layer cannot count";
+        else if (!guarded && u->stages != kStageCompute)
+            why = "an unguarded pool whose use is not at kStageCompute alone: a rasterised stage's invocations are the "
+                  "rasteriser's and no recording call knows them, so it bumps by the guarded form";
+        else if (!guarded && r.graph->slots[u->slot].carried)
+            why = "an unguarded pool in carried slot " + r.slotName(u->slot) + ": its use counter is what an earlier "
+                  "recording left, whose load this one cannot count; a pool bumped across recordings bumps by the "
+                  "guarded form (or takes a fresh header in a slot that is not carried)";
+        else if (guarded && (uint64_t(1) << 32) - b.capacity <= kBumpInFlight * b.maxRequest)
+            why = "a guarded pool of capacity " + std::to_string(b.capacity) + " whose largest request (" +
+                  std::to_string(b.maxRequest) + ") x the invocations in flight (kBumpInFlight, 2^24) reaches 2^32 "
+                  "with it";
+        if (why.empty()) {
+            auto [it, fresh] = r.bumpPools.try_emplace({u->slot, b.offset});
+            RecordingImpl::BumpState& st = it->second;
+            if (fresh) st.capacity = b.capacity, st.form = b.form;
+            else if (st.capacity != b.capacity || st.form != b.form)
+                why = "the pool was declared with another capacity or form earlier in the recording";
+        }
+        if (why.empty() && !guarded) {
+            pools.push_back(b);  // its dispatches are counted (bumpLoad)
+            // Its header written whole before it: by a fill or copy already recorded, else judged at submit, when
+            // every earlier pass is (an earlier list may be recorded after this one).
+            if (!r.headerWritten(pass, u->slot, b.offset)) r.openHeaders.push_back({pass, u->slot, b.offset});
+        }
+    }
+    if (!why.empty()) r.refuseOnRecorder("bump: pass " + r.passName(pass) + ": " + why, true);
+}
+
+// The load a dispatch adds to each unguarded pool its pass declared: its threads (a direct dispatch's groups x threads
+// per group; an indirect one's declared maximum) x the pool's largest request. Refuses the recording, naming the pass
+// and the pool, when a pool's capacity plus its load reaches 2^32: its use counter could wrap.
+bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
+    if (pools.empty()) return true;
+    RecordingImpl& r = *list->rec;
+    std::string refusal;
+    {
+        TimedLock<std::mutex> l(r.bumpM_);
+        const PassDecl& pd = r.graph->passes[pass];
+        for (const BumpPool& b : pools) {
+            const uint32_t slot = r.graph->uses[pd.firstUse + b.use].slot;
+            RecordingImpl::BumpState& st = r.bumpPools[{slot, b.offset}];
+            const std::string pool = "the pool in slot " + r.slotName(slot) + " at offset " + std::to_string(b.offset);
+            std::string why;
+            // Products saturate at 2^33, past anything the check accepts, so none overflows.
+            constexpr uint64_t kCap = uint64_t(1) << 33;
+            const auto mul = [](uint64_t a, uint64_t c) -> uint64_t { return a && c && a > kCap / c ? kCap : a * c; };
+            uint64_t threads = 0;
+            if (!groups) {
+                threads = b.maxThreads;
+                if (!threads) why = "an indirect dispatch that bumps " + pool + " declares no maximum thread count";
+            } else {
+                threads = mul(mul(mul(groups[0], groups[1]), groups[2]), p.groupThreads());
+                if (!p.groupThreads())
+                    why = "pipeline '" + p.label() + "' does not give its threads per group, so its bump of " + pool +
+                          " cannot be counted";
+            }
+            const uint64_t room = (uint64_t(1) << 32) - 1 - st.capacity;  // what the load may reach
+            if (why.empty() && threads) {
+                st.load = std::min(st.load + mul(threads, b.maxRequest), kCap);
+                if (st.load > room)
+                    why = pool + ": capacity " + std::to_string(st.capacity) + " + threads x largest request (" +
+                          std::to_string(threads) + " x " + std::to_string(b.maxRequest) +
+                          " in this dispatch, with the recording's earlier dispatches of the pool) reaches 2^32: its "
+                          "use counter could wrap";
+            }
+            if (!why.empty()) {
+                refusal = std::string(call) + ": pass " + r.passName(pass) + ": " + why;
+                break;
+            }
+        }
+    }
+    if (refusal.empty()) return true;
+    r.refuseOnRecorder(std::move(refusal), true);
     return false;
 }
 
@@ -1762,12 +1945,14 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
 // time, and its native recording is that list's alone.
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, -1, "dispatch") || !list->nat) return;
+    const std::array<uint32_t, 3> groups{x, y, z};
+    if (!check(p, pushBytes, -1, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
     RoleScope role_(Role::Recording);
-    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+        return;
     list->nat->dispatchIndirect(*p, push, pushBytes, view(use), offset);
 }
 void PassImpl::draw(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) {
@@ -1792,13 +1977,24 @@ void PassImpl::end() {
 
 // On the list's thread, with no lock (NX3): the checks read the list's own state, the recording's fixed graph and
 // derivation, its atomic state and slot flags; the lowering writes the list's own commands. Only a refusal takes the
-// device's lock.
+// device's lock. Before the pass reads a binding the list counts itself as recorded (RecordingImpl::releaseHeld's
+// handshake), so nothing a stopped recording held goes while the list can still read it.
 bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::function<std::string()>& check,
                     const std::function<void(PassOpen&)>& fill) {
     RoleScope role_(Role::Recording);
     RecordingImpl& r = *rec;
-    // A refused or dropped recording opens nothing (its refusal was counted once).
-    if (!r.live()) return false;
+    if (!recording && !ended) {
+        recording = true;
+        r.listsRecording.fetch_add(1, std::memory_order_seq_cst);
+    }
+    // A refused or dropped recording opens nothing (its refusal was counted once). A list that had opened a pass stays
+    // counted until its end() or the recording's last handle.
+    // A list refused before it opened a pass read nothing: it finishes at once (its native list first).
+    const auto refusedBeforeAnyPass = [this] {
+        if (next == 0) discardNative(), finish();
+        return false;
+    };
+    if (r.state_.load(std::memory_order_seq_cst) != RecordingState::Recording) return refusedBeforeAnyPass();
     // The list's native recording, made on this thread at its first pass (a backend's command buffer).
     if (!nat && !ended) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({r.id_, index, r.graph}));
     const PassGraph& g = *r.graph;
@@ -1815,7 +2011,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
     }
     if (!why.empty()) {
         r.refuseOnRecorder(std::move(why), true);
-        return false;
+        return refusedBeforeAnyPass();
     }
     // A pass that declares a use of a slot without memory cannot be opened.
     const PassDecl& pd = g.passes[pass];
@@ -1824,12 +2020,13 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
             r.refuseOnRecorder("pass " + r.passName(pass) + " reads stream slot " + r.slotName(g.uses[i].slot) +
                                    ", whose region was never handed out",
                                false);
-            return false;
+            return refusedBeforeAnyPass();
         }
     const size_t from = commands.size();
     lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
     ++next;
     enc.list = this, enc.pass = pass;
+    enc.pools.clear();
     enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
     tlRecording = r.id_;
     if (nat) {
@@ -1903,7 +2100,19 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
     return ok ? &enc : nullptr;
 }
 
-PassEncoder* ListImpl::native(uint32_t pass) { return open(pass, PassKind::Native, "native") ? &enc : nullptr; }
+PassEncoder* ListImpl::native(uint32_t pass, NativeSafety safety) {
+    // The hang rule, kept by the device: under a mutation on an Apple GPU, a Native pass runs only what its recording
+    // call declares mutation-safe (its commands are the caller's, which no module mark covers).
+    const DeviceImpl& dev = *rec->dev;
+    const bool refuse = dev.opts_.mutation != Mutation::None && dev.facts_.appleGpu && safety != NativeSafety::MutationSafe;
+    return open(pass, PassKind::Native, "native", [refuse]() -> std::string {
+               return refuse ? "a Native pass not declared mutation-safe (NativeSafety), on a device that runs a "
+                               "mutation on an Apple GPU"
+                             : std::string();
+           })
+               ? &enc
+               : nullptr;
+}
 
 namespace {
 uint64_t texelBytes(Format f) {
@@ -1927,6 +2136,11 @@ bool ListImpl::copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint6
         if (s.kind == SlotKind::Bytes && t.kind == SlotKind::Bytes) {
             if (!size || size % 4 || srcOffset % 4 || dstOffset % 4) return "a copy's offsets and size are multiples of 4";
             if (srcOffset + size > s.bytes || dstOffset + size > t.bytes) return "a copy reaches past its slots";
+            if (const uint32_t slot = g.uses[pd.firstUse + uint32_t(dst)].slot; rec->derived->slots[slot].bumpHeader)
+            {
+                TimedLock<std::mutex> l(rec->bumpM_);
+                rec->byteWrites[slot].push_back({pass, dstOffset, dstOffset + size});
+            }
             return {};
         }
         const SlotDecl& tex = s.kind == SlotKind::Texture ? s : t;
@@ -1958,6 +2172,10 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
         const SlotDecl& sd = g.slots[g.uses[pd.firstUse].slot];
         if (sd.kind != SlotKind::Bytes) return "a fill writes a byte slot";
         if (!size || offset + size > sd.bytes) return "a fill reaches past its slot";
+        if (const uint32_t slot = g.uses[pd.firstUse].slot; rec->derived->slots[slot].bumpHeader) {
+            TimedLock<std::mutex> l(rec->bumpM_);
+            rec->byteWrites[slot].push_back({pass, offset, offset + size});
+        }
         return {};
     }, [&](PassOpen& po) {
         po.dst = enc.view(0);
@@ -1968,26 +2186,59 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
 bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
 
+void ListImpl::discardNative() {
+    if (enc.open) {
+        enc.open = false;
+        if (nat) nat->close();
+    }
+    nat.reset();
+}
+
+void ListImpl::finish() {
+    if (!recording) return;
+    recording = false;
+    // The last list out releases what a done recording held, if the release is waiting for it; else it stays the
+    // releaser's (maybeDone), which reads the count after setting releasePending.
+    if (rec->listsRecording.fetch_sub(1, std::memory_order_seq_cst) != 1 ||
+        !rec->releasePending.load(std::memory_order_seq_cst))
+        return;
+    Deferred d;
+    {
+        DevLock l(rec->dev->m_);
+        rec->releaseHeld(d);
+    }
+    runAll(d);
+}
+
 bool ListImpl::end() {
     RoleScope role_(Role::Recording);
     RecordingImpl& r = *rec;
-    if (!r.live() || ended) return false;
+    // A list that will not run: its native recording is closed and discarded, then it finishes, and what a stopped
+    // recording held may go (releaseHeld). Its end() returns false.
+    const auto wontRun = [this] {
+        discardNative();
+        finish();
+        return false;
+    };
+    if (ended) return false;
+    if (!r.live()) return wontRun();
     if (enc.open) {
         r.refuseOnRecorder("end: list " + std::to_string(index) + " has a pass open", true);
-        return false;
+        return wontRun();
     }
     if (next != r.graph->lists[index].passCount) {
         r.refuseOnRecorder("end: list " + std::to_string(index) + " has passes not recorded", true);
-        return false;
+        return wontRun();
     }
     tlRecording = r.id_;  // what ending the native list raises is the recording's
     if (!nat) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({r.id_, index, r.graph}));  // a list of no pass
     if (nat) nat->end();
     tlRecording = 0;
-    if (!r.live()) return false;
+    if (!r.live()) return wontRun();
     ended = true;
     // After the list's commands and native recording: submit reads them once it counts every list ended (acquire).
     r.listsEnded_[r.derived->segmentOfList[index]].fetch_add(1, std::memory_order_release);
+    finish();  // its native recording is ended: nothing more of it reads what its recording holds
     return true;
 }
 
@@ -2532,6 +2783,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             r->ledger->serial.assign(g.segments.size(), 0);
             r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
             r->timestamps.assign(g.passes.size(), 0);
+            r->timestampSerial.assign(g.passes.size(), 0);
             for (uint32_t i = 0; i < g.lists.size(); ++i) {
                 auto li = std::make_unique<ListImpl>();
                 li->rec = r.get(), li->index = i, li->enc.list = li.get();
@@ -2913,6 +3165,15 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
             else if (r->listsEnded_[ref.segment].load(std::memory_order_acquire) != g.segments[ref.segment].listCount)
                 why = "segment " + std::to_string(ref.segment) + " has lists not ended";
+            // An unguarded pool's header no fill or copy had covered when it was declared: every earlier pass is
+            // recorded now (this segment's lists have ended, and every earlier segment was submitted).
+            {
+                TimedLock<std::mutex> hl(r->bumpM_);  // later segments' lists may be recording beside it
+                for (const RecordingImpl::OpenHeader& h : r->openHeaders)
+                    if (why.empty() && r->derived->segmentOfList[r->derived->listOfPass[h.pass]] == ref.segment &&
+                        !r->headerWritten(h.pass, h.slot, h.offset))
+                        why = r->headerUnwritten(h);
+            }
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotFacts& f = r->derived->slots[s];
                 if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;
@@ -3148,7 +3409,8 @@ void DeviceImpl::pump() {
                     const PassGraph& g = *rec->graph;
                     for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                         for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
-                            if (g.passes[p].kind == PassKind::Timestamp) rec->timestamps[p] = backend_->timestamp(serial, p);
+                            if (g.passes[p].kind == PassKind::Timestamp)
+                                rec->timestamps[p] = backend_->timestamp(serial, p), rec->timestampSerial[p] = serial;
                 }
             }
             ++rec->settledCount;
@@ -3161,7 +3423,8 @@ void DeviceImpl::pump() {
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
-        if (worst == Outcome::Completed && facts_.timestamps) c.gpuStartNs = s.gpuStartNs, c.gpuEndNs = s.gpuEndNs;
+        if (worst == Outcome::Completed && facts_.timestamps && opts_.submissionTiming)
+            c.gpuStartNs = s.gpuStartNs, c.gpuEndNs = s.gpuEndNs;
         for (const auto& sg : s.segs) {  // and its recordings' errors, which it delivered
             const SegState& st = sg.rec->segs[sg.seg];
             c.errors += st.errors;
@@ -3439,10 +3702,8 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         it->second->finished = true;
         it->second->gpuStartNs = gpuStartNs, it->second->gpuEndNs = gpuEndNs;
         it->second->finishedAtNs = nowNs();
-        if (failed) {
-            it->second->failed = true;
-            countAgainst(*it->second, what);
-        }
+        if (failed) it->second->failed = true;
+        if (failed || !what.empty()) countAgainst(*it->second, what);
     }
     pump();
 }
@@ -3516,5 +3777,12 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
 
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
+size_t trackedByteWrites(Recording& r) {
+    auto& ri = static_cast<RecordingImpl&>(r);
+    TimedLock<std::mutex> l(ri.bumpM_);
+    size_t n = 0;
+    for (const auto& [slot, w] : ri.byteWrites) n += w.size();
+    return n;
+}
 
 }  // namespace palladion::gpu::detail

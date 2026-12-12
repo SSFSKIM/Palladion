@@ -85,9 +85,9 @@ TEST(Submission, NeverBlocksAndCompletesInSerialOrder) {
     d->wait(d->mark());
     double worst = 0;
     for (double ms : submitMs) worst = std::max(worst, ms);
-    std::printf("[gpu-battery] %s: one submission alone %.1f ms; six submitted with the slowest submit taking %.2f ms; "
-                "finished at return %llu of %llu\n",
-                testkit::executor().c_str(), aloneMs, worst, (unsigned long long)finishedAtReturn,
+    std::printf("[gpu-battery] %s: %s; one submission alone %.1f ms; six submitted with the slowest submit taking "
+                "%.2f ms; finished at return %llu of %llu\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), aloneMs, worst, (unsigned long long)finishedAtReturn,
                 (unsigned long long)serials.back());
     EXPECT_LT(finishedAtReturn, serials.back()) << "every submission had finished when the last submit returned";
     EXPECT_LT(worst, aloneMs) << "a submit took longer than the GPU work of one submission";
@@ -115,6 +115,52 @@ TEST(Hooks, AFailedSubmissionIsFailedAndCounted) {
     EXPECT_EQ(d->errorCount(), 1u);
     d->wait(submitBusy(*d, *write, 4096, 0, keep, nullptr));  // the device goes on
     for (Busy& b : keep) b.frame->release();
+}
+
+// Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording), on a device:
+// a render pass is open on a later segment's texture when the device fails the earlier segment and the failure is
+// delivered. The pass's remaining draw and its end record nothing more and touch nothing freed (the sanitize build and
+// validation watch it), the list does not end as one that will run, and only the armed failure is counted.
+TEST(Hooks, AStoppedRecordingFreesNothingUnderAPassStillOpen) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    ASSERT_TRUE(write && draw);
+    constexpr uint32_t n = 4096, w = 64;
+    Builder b;
+    const uint32_t A = b.scratch(n * 4), T = b.texture(kTexColorTarget, Format::R32Uint, w, w);
+    b.compute({{A, W, kStageCompute}});    // 0: segment 0, failed by the device
+    b.render({{T, W, kStageColorTarget}});  // 1: segment 1, open when the failure lands
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    PassEncoder* e0 = r->list(0)->compute(0);
+    ASSERT_TRUE(e0);
+    WritePush wp;
+    wp.dst = e0->address(0), wp.n = n, wp.iters = 1;
+    e0->dispatch(write.get(), &wp, sizeof wp, n / 64);
+    e0->end();
+    ASSERT_TRUE(r->list(0)->end());
+    if (!testkit::armNext(*d, testkit::Hook::FailSubmission)) GTEST_SKIP() << "no failure hook on this backend";
+    const SegmentRef ref{r, 0};
+    const Serial s0 = d->submit({&ref, 1});
+    ASSERT_NE(s0, 0u);
+    Attachment a;
+    PassEncoder* e1 = r->list(1)->render(1, {&a, 1});
+    ASSERT_TRUE(e1);
+    DrawPush dp{0, 7, 0};
+    e1->draw(draw.get(), &dp, sizeof dp, 3);
+    EXPECT_THROW(d->wait(s0), SubmissionFailed);
+    EXPECT_EQ(r->state(), RecordingState::Refused) << r->refusal();
+    e1->draw(draw.get(), &dp, sizeof dp, 3);  // records nothing more
+    e1->end();
+    EXPECT_FALSE(r->list(1)->end());
+    r.reset();
+    f->release();
+    EXPECT_EQ(d->errorCount(), 1u) << "the armed failure alone";
 }
 
 TEST(Hooks, LostCommitFeedbackFailsAtItsBound) {
@@ -218,50 +264,192 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
 // Timestamps bracket the work between them: the interval between a Timestamp pass before a kernel and one after it
 // holds the kernel's GPU time (measured alone, from its completion's interval), and the completion carries its GPU
 // interval. A device whose facts say it has none (KosmicKrisp, whose timestamps do not bracket) gives none.
+// A long pass, then a timestamp, a kernel independent of the long pass, and a timestamp. The kernel may start only
+// once the first timestamp is written (a Timestamp pass orders the queue: pass_graph.h), so the pair holds the whole
+// kernel: at least about its time alone. Without that order the kernel starts beside the long pass and the pair
+// holds only its tail.
+// Submission timing is opt-in (DeviceOptions::submissionTiming; the plan's residue 37): off, a Completed submission's
+// interval is zero and the device records no timing work of its own for it (on Vulkan no timestamp write, query or
+// command buffer); on, where the device has timestamps, the interval is read.
+TEST(Timestamps, ASubmissionsIntervalIsOptIn) {
+    for (bool timing : {false, true}) {
+        DeviceOptions o = testkit::options();
+        o.submissionTiming = timing;
+        PLD_GPU_OPEN(d, o);
+        Kernels k(*d);
+        auto write = k.compute(shaders::basics(), "csWrite");
+        ASSERT_TRUE(write);
+        Builder b;
+        const uint32_t s = b.scratch(64 * 4);
+        b.compute({{s, W, kStageCompute}});
+        const PassGraph g = b.build();
+        for (int i = 0; i < 3; ++i) {
+            auto f = testkit::admit(*d, g);
+            ASSERT_TRUE(f);
+            auto r = d->record(f, g);
+            PassEncoder* e = r->list(0)->compute(0);
+            ASSERT_TRUE(e);
+            WritePush w;
+            w.dst = e->address(0), w.n = 64, w.iters = 1;
+            e->dispatch(write.get(), &w, sizeof w, 1);
+            e->end();
+            ASSERT_TRUE(r->list(0)->end());
+            const SegmentRef ref{r, 0};
+            const Completion c = d->wait(d->submit({&ref, 1}));
+            ASSERT_EQ(c.outcome, Outcome::Completed);
+            if (!timing) {
+                EXPECT_EQ(c.gpuStartNs, 0u);
+                EXPECT_EQ(c.gpuEndNs, 0u);
+            } else if (d->facts().timestamps) {
+                EXPECT_GT(c.gpuEndNs, c.gpuStartNs) << "timing on: the interval is read";
+            }
+            f->release();
+        }
+        if (!timing) EXPECT_EQ(testkit::submissionTimingWork(*d), 0u) << "timing off recorded timing work";
+        else if (d->facts().timestamps && d->facts().backend == Backend::Vulkan)
+            EXPECT_EQ(testkit::submissionTimingWork(*d), 3u);
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
+}
+
 TEST(Timestamps, BracketTheWorkBetweenThem) {
-    PLD_GPU_OPEN(d, testkit::options());
+    DeviceOptions o = testkit::options();
+    o.submissionTiming = true;  // the submission's interval and the kernel's alone are read
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    constexpr uint32_t n = 1u << 18, iters = 20000;
+    constexpr uint32_t n = 1u << 18, iters = 20000, longIters = 80000;
     Builder b;
-    const uint32_t S = b.scratch(n * 4);
-    b.timestamp();
-    b.compute({{S, W, kStageCompute}});
-    b.timestamp();
+    const uint32_t L = b.scratch(n * 4), S = b.scratch(n * 4);
+    b.compute({{L, W, kStageCompute}});  // 0: the long pass
+    b.timestamp();                       // 1
+    b.compute({{S, W, kStageCompute}});  // 2: the kernel, independent of 0
+    b.timestamp();                       // 3
     const PassGraph g = b.build();
     auto f = testkit::admit(*d, g);
     ASSERT_TRUE(f);
     auto r = d->record(f, g);
     List* l = r->list(0);
-    ASSERT_TRUE(l->timestamp(0));
-    PassEncoder* e = l->compute(1);
-    ASSERT_TRUE(e);
-    WritePush w;
-    w.dst = e->address(0), w.n = n, w.iters = iters;
-    e->dispatch(write.get(), &w, sizeof w, n / 64);
-    e->end();
-    ASSERT_TRUE(l->timestamp(2));
+    for (uint32_t p : {0u, 2u}) {
+        PassEncoder* e = l->compute(p);
+        ASSERT_TRUE(e);
+        WritePush w;
+        w.dst = e->address(0), w.n = n, w.iters = p == 0 ? longIters : iters;
+        e->dispatch(write.get(), &w, sizeof w, n / 64);
+        e->end();
+        if (p == 0) ASSERT_TRUE(l->timestamp(1));
+    }
+    ASSERT_TRUE(l->timestamp(3));
     ASSERT_TRUE(l->end());
     const SegmentRef ref{r, 0};
     const Completion c = d->wait(d->submit({&ref, 1}));
-    const auto t0 = r->timestamp(0), t2 = r->timestamp(2);
+    const auto t1 = r->timestamp(1), t3 = r->timestamp(3);
     if (!d->facts().timestamps) {
-        EXPECT_FALSE(t0 || t2) << "a device without timestamps gave one";
+        EXPECT_FALSE(t1 || t3) << "a device without timestamps gave one";
         f->release();
-        GTEST_SKIP() << testkit::executor() << " reports no timestamps";
+        GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     }
-    ASSERT_TRUE(t0 && t2);
+    ASSERT_TRUE(t1 && t3);
     EXPECT_GT(c.gpuEndNs, c.gpuStartNs);
     std::vector<Busy> keep;
     const Completion alone = d->wait(submitBusy(*d, *write, n, iters, keep, nullptr));
-    const double between = double(*t2 - *t0) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6;
-    std::printf("[gpu-battery] %s: %.3f ms between the timestamps; the kernel alone %.3f ms\n",
-                testkit::executor().c_str(), between, kernel);
-    EXPECT_GT(*t2, *t0);
-    EXPECT_GE(between, 0.5 * kernel) << "the timestamps did not bracket the kernel";
+    const double between = double(*t3 - *t1) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6,
+                 whole = double(c.gpuEndNs - c.gpuStartNs) / 1e6;
+    std::printf("[gpu-battery] %s: %s; %.3f ms between the timestamps; the kernel alone %.3f ms; the submission %.3f "
+                "ms\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), between, kernel, whole);
+    EXPECT_GT(*t3, *t1) << "the stamps are ordered, and the bracket is not empty";
+    // The ratio is a timing, which a CPU executor's result is not (the layer's rule): a lavapipe run shares its cores
+    // with the host's other work, and the kernel timed alone runs in another submission. Asserted on every GPU.
+    if (d->facts().executor == Executor::Cpu)
+        std::printf("[gpu-battery] %s: the bracket's floor (0.9 of the kernel alone) not asserted: a CPU executor's "
+                    "result is not a timing (%.2f here)\n",
+                    testkit::executor().c_str(), between / kernel);
+    else
+        EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
     f->release();
     for (Busy& x : keep) x.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
+// than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
+// The same submitted pair runs first on the fresh device, so a pair that never reads is told apart from entries that
+// did not come back; each read prints its values and commit times. Which way a "none" fails is settled: the bracket
+// check holds a zero-length commit (Brackets.AZeroLengthCommitIsInOrder, from this test's own figures on the mini), so
+// the check is right and the timestamps need no work placed beside them; an entry Metal did not write is an error the
+// device counts, which noErrors reports by name. The cause suspected on the mini, a dropped list's never committed
+// command buffer reused, is removed (device_mtl.mm, ~MtlList), and this test is its evidence.
+namespace {
+// A list of two Timestamp passes, submitted; what each read gave (none, a value, or kTimestampNotYet).
+std::pair<std::optional<uint64_t>, std::optional<uint64_t>> submittedPair(Device& d, const PassGraph& g, const char* when) {
+    auto f = testkit::admit(d, g);
+    if (!f) return {};
+    auto r = d.record(f, g);
+    EXPECT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << r->refusal();
+    EXPECT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.wait(s);
+    const auto t0 = r->timestamp(0), t1 = r->timestamp(1);
+    std::string times;
+    for (const auto& [a, b] : testkit::commitTimes(d, s)) times += " [" + std::to_string(a) + ", " + std::to_string(b) + "]";
+    std::printf("[gpu-battery] %s: a submitted pair %s: %s, %s; errors %llu; commits%s\n", testkit::executor().c_str(),
+                when, t0 ? std::to_string(*t0).c_str() : "none", t1 ? std::to_string(*t1).c_str() : "none",
+                (unsigned long long)d.errorCount(), times.empty() ? " (none kept)" : times.c_str());
+    f->release();
+    return {t0, t1};
+}
+}  // namespace
+
+TEST(Timestamps, AListNeverSubmittedGivesItsEntriesBack) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    const auto before = submittedPair(*d, g, "on the fresh device");
+    ASSERT_TRUE(before.first && before.second) << "a submitted pair does not read even before any list was dropped";
+    ASSERT_NE(*before.first, kTimestampNotYet);
+    const uint32_t lists = d->facts().limits.timestampsInFlight / 2 + 16;
+    for (uint32_t i = 0; i < lists; ++i) {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << "list " << i << ": " << r->refusal();
+        ASSERT_TRUE(r->list(0)->end());
+        r->drop();
+        f->release();
+    }
+    EXPECT_TRUE(testkit::noErrors(*d)) << "taking the dropped lists' entries";
+    const auto after = submittedPair(*d, g, "after the dropped lists");
+    EXPECT_TRUE(after.first && after.second) << "the dropped lists' entries did not come back";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A command buffer goes back for reuse only once committed: a submitted list that ends in a timestamp leaves an empty
+// last piece, which submit does not commit, and a dropped list commits nothing (Metal; 0 elsewhere). The second pair's
+// completion follows the first's release, so the first list's pieces have gone back when it is read.
+TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    EXPECT_TRUE(submittedPair(*d, g, "ending in a timestamp").second);
+    {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1) && r->list(0)->end()) << r->refusal();
+        r->drop();
+        f->release();
+    }
+    EXPECT_TRUE(submittedPair(*d, g, "after a dropped list").second);
+    EXPECT_EQ(testkit::commandBuffersRecycledUncommitted(*d), 0u);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -290,6 +478,11 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     if (testkit::executor() == "metal" && std::getenv("MTL_SHADER_VALIDATION") &&
         std::string(std::getenv("MTL_SHADER_VALIDATION")) == "1")
         GTEST_SKIP() << "Metal's cache is off under shader validation; the script runs this case under API validation";
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        if (const std::string why = testkit::exclusion(*d, "pipelineCache"); !why.empty())
+            GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
+    }
     const std::string dir = scratchDir() + "/pipeline-cache";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);

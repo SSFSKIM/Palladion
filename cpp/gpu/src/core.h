@@ -322,6 +322,7 @@ public:
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
+    virtual ValidationState validationState() const { return {}; }
     // A list's native recording; null records nothing (the trace device).
     virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
     // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
@@ -350,6 +351,12 @@ public:
         (void)lowered;
         return nullptr;
     }
+    // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
+    virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
+    // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
+    virtual uint64_t submissionTimingWork() const { return 0; }
+    // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
+    virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
     // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
     // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread).
@@ -360,7 +367,8 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
-    // A Timestamp pass's value, once its submission completed.
+    // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
+    // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
@@ -389,8 +397,9 @@ public:
     // feedback; a running trace device): called before backendFinished, so that the delivering thread's account
     // (Instruments) counts from the end, not from when the completion thread got to it.
     virtual void noteEnded(Serial, uint64_t hostEndNs) = 0;
-    // A submission ended on the GPU: cleanly, or failed with the device's verdict (`what`, counted as one error). Its
-    // GPU start and end in nanoseconds where the device timed it (0: unknown).
+    // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
+    // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
+    // and end in nanoseconds where the device timed it (0: unknown).
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0) = 0;
     // The device is lost: every outstanding submission fails (Vulkan's lost device).
@@ -419,5 +428,7 @@ public:
 Core& coreOf(Device&);
 // The device's backend, for the battery's hooks.
 BackendImpl& backendOf(Device&);
+// Testing: the fills' and copies' byte ranges a recording tracks for unguarded bump headers.
+size_t trackedByteWrites(Recording&);
 
 }  // namespace palladion::gpu::detail

@@ -263,7 +263,7 @@ GenGraph generate(uint32_t seed, const GenOptions& o) {
     const uint32_t nPasses = uint32_t(b.g.passes.size());
     std::vector<uint32_t> listStarts{0};
     for (uint32_t p = 1; p < nPasses; ++p)
-        if (chance(25)) listStarts.push_back(p);
+        if (chance(25) && !o.oneList) listStarts.push_back(p);  // drawn either way: the same passes for a seed
     for (size_t i = 0; i < listStarts.size(); ++i) {
         const uint32_t end = i + 1 < listStarts.size() ? listStarts[i + 1] : nPasses;
         b.g.lists.push_back({listStarts[i], end - listStarts[i]});
@@ -663,6 +663,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         inFlight.pop_front();
     }
     std::vector<Captures> out(units.size());
+    bool short_ = false;
     for (size_t i = 0; i < units.size(); ++i) {
         const GenGraph& G = *units[i].G;
         Live& L = live[i];
@@ -676,14 +677,19 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                 out[i].push_back(at < perPart[k].size() ? perPart[k][at] : std::vector<uint8_t>{});
             }
         // A capture never readable would make Derived equal Oracle vacuously: each must hold its slot's bytes.
-        if (out[i].size() != G.captures.size()) ADD_FAILURE() << "unit " << i << ": " << out[i].size() << " of "
-                                                              << G.captures.size() << " captures";
+        if (out[i].size() != G.captures.size()) {
+            ADD_FAILURE() << "unit " << i << ": " << out[i].size() << " of " << G.captures.size() << " captures";
+            short_ = true;
+        }
         for (size_t c = 0; c < out[i].size() && c < G.captures.size(); ++c)
-            if (out[i][c].size() != G.g.slots[G.captures[c]].bytes)
+            if (out[i][c].size() != G.g.slots[G.captures[c]].bytes) {
                 ADD_FAILURE() << "unit " << i << ", capture " << c << ": " << out[i][c].size() << " bytes, the slot has "
                               << G.g.slots[G.captures[c]].bytes;
+                short_ = true;
+            }
         L.frame->release();
     }
+    if (short_) return {};  // as every other failure: callers stop at their size check
     return out;
 }
 
@@ -730,6 +736,19 @@ std::vector<Captures> runProductScenario(Device& d, const ProductScenario& sc, P
     auto out = runUnits(d, units, o);
     if (when == Produced::InFlight && !out.empty()) out.erase(out.begin());  // the producer's: none
     return out;
+}
+
+uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
+                           uint32_t& incomplete) {
+    uint32_t differ = 0;
+    incomplete = 0;
+    for (size_t i = 0; i < want.size(); ++i) {
+        bool complete = i < got.size() && got[i].size() == want[i].size();
+        for (size_t k = 0; complete && k < want[i].size(); ++k) complete = got[i][k].size() == want[i][k].size();
+        if (!complete) ++incomplete;
+        else differ += !testkit::difference(want[i], got[i]).empty();
+    }
+    return differ;
 }
 
 uint32_t envOr(const char* name, uint32_t fallback) {

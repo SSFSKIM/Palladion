@@ -34,6 +34,7 @@ struct GenOptions {
     uint32_t maxIters = 8;   // the kernels' work per thread, at most
     bool gpuArgs = true;     // indirect arguments a kernel writes (not on a mutated Apple device: the hang rule)
     bool vertexWrites = false;
+    bool oneList = false;    // every graph one list (the same passes as without): the manifest's leadingBarrier
     // The products the graph reads, as read-only slots its passes read beside its own. With produceHere, the graph
     // makes them itself: their slots are `produced` and its first passes write them (a miss; without, a hit, which
     // another graph produced). The rest of the graph, and so its captures, are the same either way.
@@ -124,5 +125,11 @@ std::vector<Captures> runProductScenario(Device&, const ProductScenario&, Produc
 
 bool vertexStores(Device&);
 uint32_t envOr(const char* name, uint32_t fallback);
+
+// Of graphs run twice, per graph its captures: how many of `got` differ from `want`, comparing only complete ones (as
+// many captures as `want`'s, each of its size); the rest are counted in `incomplete` and never as a difference (a run
+// that captured nothing shows nothing).
+uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
+                           uint32_t& incomplete);
 
 }  // namespace palladion::gpu::battery
