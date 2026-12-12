@@ -819,6 +819,40 @@ def _ordering_scene():
     return s
 
 
+def test_a_package_error_that_is_not_the_timings_stays_the_builds(needs_solver) -> None:
+    """The end check solves the timing table alone (`Scene.timing_wire`), as step 3 does: a
+    scene on the solved route whose whole wire the build refuses for a reason that is not
+    its timing (two top nodes with one key) compiles, and its route is not "refused"; the
+    whole wire's own solve is what refuses it."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(key="dup"), P.Circle(key="dup")
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeIn(a, run_time=1), P.FadeIn(b, run_time=2)), P.FadeOut(a))
+    wire = s.to_wire()
+    assert needs_solver[-1].order_route == "solved"
+    with pytest.raises(solve.SolveRefused) as e:
+        solve.solved_frames(wire)
+    assert e.value.code == "DUPLICATE_NODE_KEY"
+
+
+def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monkeypatch, needs_solver) -> None:
+    """The mirror: a requirement written after step 3 that the solve cannot meet (a hook on
+    the model's verdicts constrains the root to end before it starts) is refused by the end
+    check, as the solve's own refusal, with the route "refused"."""
+    real = LP.verdicts
+
+    def conflicting(compiler, watch=None):
+        out = real(compiler, watch)
+        root = compiler.core.timeline
+        compiler.core.constrain(root.end, root.start, lo=1, label="conflict", site=("conflict", 1))
+        return out
+
+    monkeypatch.setattr(LP, "verdicts", conflicting)
+    with pytest.raises(solve.SolveRefused) as e:
+        _ordering_scene().to_wire()
+    assert e.value.code == "TIMING_CONFLICT"
+    assert needs_solver[-1].order_route == "refused"
+
+
 def _other_schema(tmp_path) -> str:
     """A stand-in `pld-ir` of another schema: it refuses every wire as the tool refuses a
     package of another schema version (PACKAGE_INVALID)."""

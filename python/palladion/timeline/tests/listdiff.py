@@ -33,6 +33,7 @@ engine rejects; the ratchet's engine run (`reading`'s `build`) builds every case
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -369,6 +370,18 @@ def scene_of(case: dict):
 
 # -- the ratchet (C3 AD17 part 5) -------------------------------------------------------------
 RESIDUE = Path(__file__).parent / "listdiff_residue.json"
+# The windows route's entries where they are not the solved route's (a value of None: matches
+# there); `RESIDUE` is the solved route's, the route the gate's unit job takes.
+WINDOWS = Path(__file__).parent / "listdiff_windows.json"
+
+
+def listed(windows: bool) -> dict:
+    """The committed list: the solved route's, or with `windows` the windows route's
+    (`RESIDUE` with `WINDOWS` over it)."""
+    out = json.loads(RESIDUE.read_text())
+    if windows:
+        out.update(json.loads(WINDOWS.read_text()))
+    return {n: r for n, r in out.items() if r is not None}
 
 
 def cases() -> dict:
@@ -459,8 +472,7 @@ def readings(build=None) -> dict:
     return out
 
 
-if __name__ == "__main__":  # rewrites the committed list from this checkout: `--engine PLD_IR` builds every case too
-    import json
+if __name__ == "__main__":  # rewrites the committed lists from this checkout: `--engine PLD_IR` builds every case too
     import subprocess
     import sys
     import tempfile
@@ -474,4 +486,17 @@ if __name__ == "__main__":  # rewrites the committed list from this checkout: `-
             (tmp / "s.wire").write_bytes(wire)
             return subprocess.run([exe, "build", str(tmp / "s.wire"), "-o", str(tmp / "s.pldn")],
                                   capture_output=True).returncode == 0
-    RESIDUE.write_text(json.dumps(readings(build), indent=1, sort_keys=True) + "\n")
+    from palladion.timeline import solve as solver  # not `solve`: this module's layout is
+
+    if solver.tool() is None:
+        sys.exit("no pld-ir to solve with, so only the windows route can be read: build the release preset "
+                 "or set PALLADION_PLD_IR")
+    solved = readings(build)
+    real, solver.tool = solver.tool, lambda: None
+    try:
+        windows = readings(build)
+    finally:
+        solver.tool = real
+    RESIDUE.write_text(json.dumps(solved, indent=1, sort_keys=True) + "\n")
+    over = {n: windows.get(n) for n in solved.keys() | windows.keys() if windows.get(n) != solved.get(n)}
+    WINDOWS.write_text(json.dumps(over, indent=1, sort_keys=True) + "\n")

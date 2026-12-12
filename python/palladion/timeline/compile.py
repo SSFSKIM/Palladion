@@ -375,11 +375,15 @@ class Compiler(PresenceMixin):
     def check_solve(self, wire: bytes) -> None:
         """The end check (the solve page's B3): the final table solved again through the same
         seam, and every interval read earlier in the compile on the same frames; an internal
-        error naming the first that moved. Nothing to check where nothing was read."""
+        error naming the first that moved. Nothing to check where nothing was read. `wire` is
+        the compile's whole wire, which hooks read; what is solved is the timing table alone
+        (`Scene.timing_wire`), as step 3 solves it, so a refusal of the package that is not
+        the timing's (a node key, a property) stays the build's."""
         got = self.__dict__.get("_solved")
         if got is None:
             return
-        after = self._ask_solver(wire)  # classified as the first read was; `_solved` is left as read
+        # classified as the first read was; `_solved` is left as read
+        after = self._ask_solver(self.core.timing_wire)
         if after is None:
             if self.for_build:
                 raise solve.NoSolverAnswered(solve.why_missing())
