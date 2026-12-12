@@ -28,7 +28,8 @@ std::size_t sentinels(const std::vector<std::uint8_t>& spirv);
 std::size_t sentinels(const std::string& msl);
 
 /// `copy` with its sentinel replaced by `salt` and its id suffixed with it: the one OpConstant's operand in the SPIR-V
-/// (a word of the sentinel's value anywhere else is not touched) and the one literal in the Metal text. Null, with the
+/// (a word of the sentinel's value anywhere else is not touched) and the one literal in the Metal text, which every
+/// module of the copy has. Null, with the
 /// module and the reason, when the salt is below kSaltFloor or either form holds the sentinel other than exactly once,
 /// so a tool that folds or duplicates the constant fails the arm instead of leaving it warm.
 std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, std::uint32_t salt, std::string* error);
@@ -36,6 +37,12 @@ std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, s
 /// The world (harness.h) registered over the salted copy of each module it declares pipelines from, the copy's
 /// entries checked equal to the shipped module's. Null, with the reason, on any refusal.
 std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::string* error);
+
+/// FNV-1a over the distinct modules the declarations name, in the order of their ids: each id, SPIR-V and Metal text.
+/// The unsalted warming lines print it beside kShippedTextAtCf709b7d1, the same hash of the shipped modules as built
+/// from cf709b7d1's sources (Slang 2026.23.1), so a run on a rebuilt binary says whether its kernel text is that run's.
+std::uint64_t text_hash(const std::vector<PipelineDecl>& decls);
+constexpr std::uint64_t kShippedTextAtCf709b7d1 = 0x0823be078dbb3856ull;
 
 /// What a warmed set's pipelines did when the job's runs and the coverage runs (arms.h) ran through them.
 struct Dispatched {

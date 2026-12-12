@@ -459,10 +459,12 @@ struct ArmWorld {
   std::shared_ptr<const RegistrySnapshot> registry;
   std::string code;
   std::string error;
+  std::string text;  // text_note's, set by salted_count
 };
 ArmWorld arm_world() {
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
   const char* use = std::getenv("PALLADION_GRAPH_COST_SALT_USE");
+  if ((!v || !*v) && use && *use) return {nullptr, "", "PALLADION_GRAPH_COST_SALT_USE names a salted arm with no salt"};
   if (!v || !*v)
     return {world(), "unsalted: the shipped modules' code, which an earlier process on this machine may have compiled", ""};
   char* end = nullptr;
@@ -480,9 +482,21 @@ ArmWorld arm_world() {
   return a;
 }
 
+/// For an unsalted arm: whether its kernel text is the text cf709b7d1's run warmed (salt.h), so a first unsalted line
+/// on a rebuilt binary says whether Apple's cache answers text it has seen from another binary.
+std::string text_note(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
+  if (w.registry != world()) return "";
+  const std::uint64_t h = text_hash(decls);
+  char line[200];
+  std::snprintf(line, sizeof line, "; the shipped modules' text hash %016llx, %s cf709b7d1's build's", (unsigned long long)h,
+                h == kShippedTextAtCf709b7d1 ? "the same as" : "NOT");
+  return line;
+}
+
 /// How many of the declarations are from a salted module; a salted arm fails unless all are (salt.h's copy has only
 /// compute entries, and cost_salt.py refuses any other stage).
-std::size_t salted_count(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
+std::size_t salted_count(const std::vector<PipelineDecl>& decls, ArmWorld& w) {
+  w.text = text_note(decls, w);
   std::size_t n = 0;
   for (const PipelineDecl& p : decls)
     std::visit([&](const auto& x) { n += x.module->id.find("~salt") != std::string::npos ? 1 : 0; }, p);
@@ -494,10 +508,10 @@ std::size_t salted_count(const std::vector<PipelineDecl>& decls, const ArmWorld&
 void warming_line(const char* arm, gpu::Device& d, const ArmWorld& w, std::size_t modules, std::size_t pipelines,
                   double ms, std::size_t salted, const std::string& layer_cache, const std::string& note) {
   std::printf("graph-cost %s warming, %s: %zu modules, %zu pipelines created in %.1f ms (%.2f ms each); %s, %zu of "
-              "%zu pipelines salted; layer cache %s; %s; %s; %s\n",
+              "%zu pipelines salted%s; layer cache %s; %s; %s; %s\n",
               testkit::executor().c_str(), arm, modules, pipelines, ms, pipelines ? ms / pipelines : 0.0,
-              w.code.c_str(), salted, pipelines, layer_cache.c_str(), driver_cache().c_str(), note.c_str(),
-              testkit::validationTag(d).c_str());
+              w.code.c_str(), salted, pipelines, w.text.c_str(), layer_cache.c_str(), driver_cache().c_str(),
+              note.c_str(), testkit::validationTag(d).c_str());
   std::fflush(stdout);
 }
 
@@ -530,7 +544,7 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 // Every pipeline of the class made once by Pipelines::warm, the layer's cache off, salted or not as the script says.
 TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  const ArmWorld w = arm_world();
+  ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
   PLD_GPU_OPEN(d, testkit::options());
   ASSERT_TRUE(testkit::unvalidated(*d));
@@ -556,7 +570,7 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
   const char* launch = std::getenv("PALLADION_GRAPH_COST_LAUNCH");
   ASSERT_TRUE(dir && *dir && launch && *launch)
       << "the persistent-cache arm runs only as run_graph_check.sh launches it (its directory and which launch)";
-  const ArmWorld w = arm_world();
+  ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
   gpu::DeviceOptions o = testkit::options();
   o.pipelineCache = dir;
@@ -591,7 +605,7 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
 class GraphCostWarmThreads : public ::testing::TestWithParam<std::uint32_t> {};
 TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
-  const ArmWorld w = arm_world();
+  ArmWorld w = arm_world();
   ASSERT_TRUE(w.registry) << w.error;
   PLD_GPU_OPEN(d, testkit::options());
   ASSERT_TRUE(testkit::unvalidated(*d));

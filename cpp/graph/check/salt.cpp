@@ -96,11 +96,9 @@ std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, s
   each_sentinel(m->spirv.data(), m->spirv.size(), [&](std::size_t i) { at.push_back(i); });
   if (at.size() != 1) return fail(std::to_string(at.size()) + " sentinel constants in its SPIR-V, not one");
   std::memcpy(m->spirv.data() + at[0] * 4, &salt, 4);
-  if (!copy.msl.empty()) {
-    const std::vector<std::size_t> pos = sentinel_positions(m->msl);
-    if (pos.size() != 1) return fail(std::to_string(pos.size()) + " sentinel literals in its Metal text, not one");
-    m->msl.replace(pos[0], kSentinelText.size(), std::to_string(salt) + "U");
-  }
+  const std::vector<std::size_t> pos = sentinel_positions(m->msl);
+  if (pos.size() != 1) return fail(std::to_string(pos.size()) + " sentinel literals in its Metal text, not one");
+  m->msl.replace(pos[0], kSentinelText.size(), std::to_string(salt) + "U");
   char suffix[16];
   std::snprintf(suffix, sizeof suffix, "~salt%08x", salt);
   m->id += suffix;
@@ -136,6 +134,18 @@ std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::st
     if (error) *error = e.what();
     return nullptr;
   }
+}
+
+std::uint64_t text_hash(const std::vector<PipelineDecl>& decls) {
+  std::map<std::string, const gpu::ShaderModule*> by_id;
+  for (const PipelineDecl& d : decls) std::visit([&](const auto& x) { by_id[x.module->id] = x.module.get(); }, d);
+  std::uint64_t h = 0xcbf29ce484222325ull;
+  for (const auto& [id, m] : by_id) {
+    h = fnv(h, id.data(), id.size());
+    h = fnv(h, m->spirv.data(), m->spirv.size());
+    h = fnv(h, m->msl.data(), m->msl.size());
+  }
+  return h;
 }
 
 Dispatched dispatch_every(const Exec& ex) {

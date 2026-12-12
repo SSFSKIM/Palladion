@@ -22,7 +22,8 @@ pass() { n=$((n + 1)); }
 # (Sizes/GraphCost.C/1 skipped), linger (a child left running, its pid added to $TMPDIR/linger), steal (the pid file
 # rewritten to STUB_THIEF, a live process), sigterm and sigkill (the process kills itself after its first lines); STUB_SKIP_FILTER skips
 # every test of the launch whose filter it equals. Each warming test prints its digest line (0123456789abcdef; another
-# for the launch whose filter is STUB_DIGEST_FILTER; none under STUB_DIGEST=none).
+# for the launch whose filter is STUB_DIGEST_FILTER; none for the launch whose filter is STUB_NODIGEST_FILTER, or for
+# any under STUB_DIGEST=none).
 cat > "$tmp/bin" <<'R'
 #!/usr/bin/env bash
 tests=()
@@ -67,7 +68,7 @@ while read -r t; do
     Sizes/*) ;;
     *) d=0123456789abcdef
        [ "$filt" = "${STUB_DIGEST_FILTER-}" ] && d=fedcba9876543210
-       [ "${STUB_DIGEST-}" = none ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines; digest $d" ;;
+       [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines; digest $d" ;;
   esac
   echo "[$r] $t (3 ms)"
 done < <(matching "$filt")
@@ -389,10 +390,14 @@ grep -q "$(awk 'NR==1{print $2}' <<<"$layer")" <<<"$cold" && fail "the layer arm
 [ "$(sed -n '8p;9p' <<<"$salts" | awk '{print $2, $3}' | tr '\n' ,)" = "unset unset,unset unset," ] || fail "the unsalted launches: $salts"
 if [ "$gpu" = vulkan ]; then
   d="$(sed -n '10p;11p' <<<"$salts")"
-  [ "$(awk '{print $3}' <<<"$d" | tr '\n' ,)" = "new,again," && "$(awk '{print $2}' <<<"$d" | sort -u | wc -l | tr -d ' ')" = 1 ] \
+  [[ "$(awk '{print $3}' <<<"$d" | tr '\n' ,)" = "new,again," && "$(awk '{print $2}' <<<"$d" | sort -u | wc -l | tr -d ' ')" = 1 ]] \
     || fail "the driver-cache pair's salt: $d"
   [ "$(sed -n '12p;13p' <<<"$salts" | awk '{print $2}' | tr '\n' ,)" = "unset,unset," ] || fail "the driver-cache unsalted: $salts"
+  [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
+#     Every arm's salt is new to the run: as many distinct salts as arms.
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = vulkan ] && echo 6 || echo 5)" ] \
+  || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
   || fail "a second run drew the same salt"
@@ -405,6 +410,9 @@ pass
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \
   || fail "differing digests: $o4"
+if o4="$(STUB_NODIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "one launch's missing digest passed: $o4"; fi
+[[ "$o4" == *"launch 'warming on 4 threads, caches off, salted': 0 digests of its dispatches, not one"* ]] \
+  || fail "one launch without its digest: $o4"
 if o4="$(STUB_DIGEST=none cost)"; then fail "no digest passed: $o4"; fi
 [[ "$o4" == *"no warming launch gave the digest of its dispatches"* ]] || fail "no digest: $o4"
 pass

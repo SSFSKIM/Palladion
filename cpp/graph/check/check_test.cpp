@@ -704,7 +704,7 @@ TEST(Salt, TheCopyHoldsTheSentinelAndTheShippedModulesDoNot) {
                         cs::pkg_texel_h16(), cs::pkg_effect(), cs::pkg_grain(), cs::pkg_filter(), cs::effect_encode(),
                         cs::grain_encode()}) {
     EXPECT_EQ(sentinels(m->spirv), 1u) << m->id;
-    if (!m->msl.empty()) EXPECT_EQ(sentinels(m->msl), 1u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 1u) << m->id;
   }
   namespace sh = palladion::graph::shaders;
   namespace hw = palladion::graph::hw;
@@ -736,10 +736,8 @@ TEST(Salt, ASaltReplacesTheSentinelAlone) {
   }
   EXPECT_EQ(differ, 1u);
   EXPECT_EQ(sentinels(m->spirv), 0u);
-  if (!copy->msl.empty()) {
-    EXPECT_EQ(sentinels(m->msl), 0u);
-    EXPECT_NE(m->msl.find(std::to_string(0xF1234567u) + "U"), std::string::npos);
-  }
+  EXPECT_EQ(sentinels(m->msl), 0u);
+  EXPECT_NE(m->msl.find(std::to_string(0xF1234567u) + "U"), std::string::npos);
   EXPECT_EQ(m->id, copy->id + "~saltf1234567");
   EXPECT_FALSE(salted(*copy, 0x1234u, &e));
   EXPECT_NE(e.find("0xF0000000"), std::string::npos) << e;
@@ -747,18 +745,28 @@ TEST(Salt, ASaltReplacesTheSentinelAlone) {
   // literal twice; a word of the sentinel's value that is no OpConstant's operand.
   EXPECT_FALSE(salted(*palladion::graph::shaders::fused(), 0xF1234567u, &e));
   EXPECT_NE(e.find("palladion::graph::shaders::fused': 0 sentinel constants"), std::string::npos) << e;
-  if (!copy->msl.empty()) {
-    gpu::ShaderModule twice = *copy;
-    twice.msl += "\n// " + std::to_string(kSaltSentinel) + "U\n";
-    EXPECT_FALSE(salted(twice, 0xF1234567u, &e));
-    EXPECT_NE(e.find("2 sentinel literals"), std::string::npos) << e;
-  }
+  gpu::ShaderModule twice = *copy;
+  twice.msl += "\n// " + std::to_string(kSaltSentinel) + "U\n";
+  EXPECT_FALSE(salted(twice, 0xF1234567u, &e));
+  EXPECT_NE(e.find("2 sentinel literals"), std::string::npos) << e;
+  gpu::ShaderModule textless = *copy;  // no Metal text: refused, not salted in its SPIR-V alone
+  textless.msl.clear();
+  EXPECT_FALSE(salted(textless, 0xF1234567u, &e));
+  EXPECT_NE(e.find("0 sentinel literals"), std::string::npos) << e;
   gpu::ShaderModule stray = *palladion::graph::shaders::fused();
   const std::uint32_t source_word = kSaltSentinel;  // a raw word of the value, appended past the module's last instruction
   stray.spirv.insert(stray.spirv.end(), reinterpret_cast<const std::uint8_t*>(&source_word),
                      reinterpret_cast<const std::uint8_t*>(&source_word) + 4);
   EXPECT_EQ(sentinels(stray.spirv), 0u);
   EXPECT_FALSE(salted(stray, 0xF1234567u, &e));
+}
+
+// The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
+// on both.
+TEST_P(Trace, TheShippedTextHash) {
+  const std::uint64_t h = text_hash(warm_declarations(*world(), td_->device()));
+  std::printf("shipped text hash %016llx\n", (unsigned long long)h);
+  EXPECT_EQ(h, kShippedTextAtCf709b7d1);
 }
 
 // The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;

@@ -265,6 +265,18 @@ launch() {
     env "${costenv[@]}" sh -c "$launch_line" sh "$pidfile" "$private/pid" "$bin" --gtest_filter="$filt" || exit "$?"
   ) 2>&1 | tee "$private/launch-raw" 9>&- | filter 9>&- | tee -a "$out/graph-cost.log" 9>&- || lrc=$?
   cat "$private/launch-raw" >> "$raw"
+  # A warming launch's one test gives exactly one digest of what its dispatches wrote; the comparison below reads these.
+  case "$filt" in
+    *Warm*)
+      local dg
+      dg="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$private/launch-raw" | grep -Eo '[0-9a-f]{16}$' || true)"
+      if [ "$(grep -c . <<<"$dg" || true)" != 1 ]; then
+        echo "run_graph_check.sh: launch '$name': $(grep -c . <<<"$dg" || true) digests of its dispatches, not one" >&2
+        rc=1
+      else
+        echo "$dg" >> "$private/digests"
+      fi ;;
+  esac
   [ "$lrc" = 0 ] || rc=1
   # Between launches the pid file names this script, so a battery started in the gap refuses too.
   mine="$(cat "$private/pid" 2>/dev/null || true)"
@@ -292,14 +304,27 @@ launch() {
 
 # A salt per arm (cost.cpp, salt.h): 32 bits from the kernel's random source, at least 0xF0000000 (no dispatch reaches
 # it), so an arm's code is new to every cache; the processes of one arm that is about reuse across processes share it.
-salt() { printf '%08x' $(( 0xF0000000 | ($(od -An -N4 -tu4 /dev/urandom | tr -d ' ') & 0x0FFFFFFF) )); }
-cold="$(salt)"
+# Each is drawn in a checked assignment (a failed draw stops the run), checked for its form and new to the run.
+drawn=" "
+salt() {
+  local r s
+  for _ in 1 2 3 4; do
+    r="$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n')"
+    [[ "$r" =~ ^[0-9]+$ ]] || { echo "run_graph_check.sh: no random salt could be drawn" >&2; return 1; }
+    s="$(printf '%08x' $(( 0xF0000000 | (r & 0x0FFFFFFF) )))"
+    [[ "$s" =~ ^f[0-9a-f]{7}$ && "$drawn" != *" $s "* ]] && { echo "$s"; return 0; }
+  done
+  echo "run_graph_check.sh: no new salt in four draws" >&2; return 1
+}
+: > "$private/digests"
+cold="$(salt)"; drawn+="$cold "
 launch "warming, caches off, salted" 'GraphCostWarm.*' off PALLADION_GRAPH_COST_SALT="$cold" PALLADION_GRAPH_COST_SALT_USE=new
 for t in 1 4 8; do
+  ts="$(salt)"; drawn+="$ts "
   launch "warming on $t threads, caches off, salted" "Threads/GraphCostWarmThreads.*/$t" off \
-    PALLADION_GRAPH_COST_SALT="$(salt)" PALLADION_GRAPH_COST_SALT_USE=new
+    PALLADION_GRAPH_COST_SALT="$ts" PALLADION_GRAPH_COST_SALT_USE=new
 done
-layer="$(salt)" use=new
+layer="$(salt)"; drawn+="$layer "; use=new
 for n in first second third; do
   launch "warming, layer cache on, $n process, salted" 'GraphCostWarmCache.*' off \
     PALLADION_GRAPH_COST_PIPELINE_CACHE="$layer_cache" PALLADION_GRAPH_COST_LAUNCH="$n" \
@@ -313,7 +338,7 @@ launch "warming, caches off, unsalted again" 'GraphCostWarm.*' off
 if [ "$executor" = vulkan ]; then
   # NVIDIA's disk cache on, in the job's own directory: salted code into the empty directory and again from what that
   # filled, then the shipped code twice the same way; each launch's line says whether the directory holds anything.
-  driven="$(salt)"
+  driven="$(salt)"; drawn+="$driven "
   launch "warming, driver cache on, empty directory, salted" 'GraphCostWarm.*' on \
     PALLADION_GRAPH_COST_SALT="$driven" PALLADION_GRAPH_COST_SALT_USE=new
   launch "warming, driver cache on, the directory the previous launch filled, salted" 'GraphCostWarm.*' on \
@@ -323,7 +348,7 @@ if [ "$executor" = vulkan ]; then
 fi
 # Every warming launch ran the job and the coverage runs through its own pipelines: what they wrote is the same bytes
 # whatever the salt (a salt changes no dispatch's result), so one digest across them all, or the run fails by name.
-digests="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$raw" | grep -Eo '[0-9a-f]{16}$' | sort | uniq -c || true)"
+digests="$(sort "$private/digests" | uniq -c || true)"
 if [ -z "$digests" ]; then
   echo "run_graph_check.sh: no warming launch gave the digest of its dispatches" >&2; rc=1
 elif [ "$(wc -l <<<"$digests" | tr -d ' ')" != 1 ]; then
