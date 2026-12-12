@@ -1261,6 +1261,106 @@ TEST(StepBake, ManimFrameClockBitIdenticalOverALongRun) {
   EXPECT_EQ(apart, 313u) << "seconds where a constant-period sum's timer fires apart from Manim's";
 }
 
+// The first child of a span under Scene(frame_clock="manim") (the frame-clock plan, section 5's
+// boundary rows): Manim calls an updater once with dt = 0 before the span's first frame is
+// written (attach_first_frame.out: (0, 1, 1) at the scene's start). Form (2), at t = 0: the
+// property's base is the updater traced once over its authored value with dt = 0, its reads of
+// other nodes kept live, and the step clip from t = 0 has no predecessor, so its v[0] is that base
+// taken at frame 0 with the read evaluated there (captures.cpp's ClipGraph::plan Start). Here the
+// updater is fn(v, r, dt) = v / 2 + r + dt over a tracker a tween moves from 1.5, with Manim's dt
+// (the form of the long run above).
+//
+// "Evaluated there" is state 2 of instant 0 (captures.h): a clip of positive length that starts at
+// 0 is not yet active, so the read sees the tracker's value before the tween. Manim's call reads
+// the tween at alpha 0. The two agree where the tween starts from the value in force (the first
+// case, a ValueTracker's own animation), and part where an animation starting at frame 0 has an
+// authored start of its own (the second case: Manim's call would read 1.5): what form (2) writes
+// against.
+TEST(StepBake, ManimFrameClockFirstChildAtTheStartReadsLive) {
+  for (const double before : {1.5, 0.25}) {  // the tracker's value before its tween from 1.5
+    SCOPED_TRACE("the tracker's value before its tween: " + std::to_string(before));
+    Steps f(30);
+    const auto t = f.tracker(before), x = f.tracker();
+    const std::uint32_t children[2] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "play 0.5 s")};
+    f.s.t().root = f.s.seq({children[0], children[1]});
+    f.s.tween(t, P::Value, children[0], constant({1.5, 0}), constant({4.5, 0}));
+    const auto r = f.read_index(t);
+    auto fn = [&](E v, E dt) { return v * 0.5 + f.read(r) + dt; };
+    f.value(x, fn(f.c(0.5), f.c(0)));  // the authored 0.5, the updater applied once with dt = 0
+    const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+    const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+    std::uint32_t clips[2];
+    for (int i = 0; i < 2; ++i) clips[i] = f.s.step(x, P::Value, children[i], {fn(f.p(1), dt).id, f.p(2).id});
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    const std::uint32_t track = f.track(x, P::Value);
+    const std::vector<double> first = samples_of(*b, track, clips[0]), second = samples_of(*b, track, clips[1]);
+    ASSERT_EQ(first.size(), 16u * 2);
+    ASSERT_EQ(second.size(), 16u * 2);
+    const double want = 0.5 * 0.5 + before + 0.0;  // fn(authored, the read at t = 0 in state 2, 0)
+    EXPECT_TRUE(same_bits(first[0], want)) << "v[0] " << hexd(first[0]) << ", fn over the read " << hexd(want);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const double shown = e->evaluate(0).nodes[x].properties[std::size_t(P::Value)][0];
+    EXPECT_TRUE(same_bits(shown, want)) << "frame 0 shows " << hexd(shown);
+    EXPECT_TRUE(same_bits(second[0], first[30])) << "the second child starts from the first's v[N]";
+    // Each later sample is the updater over the sample before, the read taken at its own frame.
+    for (int i = 0; i < 2; ++i) samples_equal_evaluation(*b, {track, clips[i], {{r, false}}});
+  }
+}
+
+// Form (3), the fallback where form (1)'s clip from f0 - 1 meets PROPERTY_CONFLICT (a play that
+// animates the property ends at f0, the attachment's frame): the span's first step applies fn twice,
+// first with dt = 0, as where(elapsed < 1.5 T, fn(fn(v, 0), dt), fn(v, dt)). Frame f0 shows the value
+// before the first call, a one-frame named difference (the plan's section 10); from f0 + 1 on, every
+// frame equals Manim's: m[f0] = fn(v, 0), m[k] = fn(m[k - 1], dt_k), dt_k = q T - (q - 1) T over
+// np.arange's times (attach_first_frame.out: mid-scene (5, 1, 0) then (6, 1, 1)).
+TEST(StepBake, ManimFrameClockFirstChildMidSceneFallback) {
+  constexpr std::int64_t kF0 = 15, kN = 15;
+  auto make = [&](Steps& f, bool early) {
+    const auto x = f.tracker(0.25);
+    const std::uint32_t played = f.s.frames(kF0, "play animating x");
+    const std::uint32_t after = early ? f.s.frames(kN + 1, "form (1): from f0 - 1") : f.s.frames(kN, "play after");
+    f.s.t().root = early ? f.s.par({played, f.s.seq({f.s.frames(kF0 - 1), after})}) : f.s.seq({played, after});
+    f.s.tween(x, P::Value, played, constant({0.25, 0}), constant({3, 0}));
+    auto fn = [&](E v, E dt) { return v * 0.5 + 1.0 + dt; };
+    const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+    const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+    const E step = early ? fn(f.p(1), dt) : select(lt(f.p(3), T * 1.5), fn(fn(f.p(1), f.c(0)), dt), fn(f.p(1), dt));
+    return std::pair{x, f.s.step(x, P::Value, after, {step.id, f.p(2).id})};
+  };
+  {  // form (1) here: its first frame is the play's last, where the tween writes the property
+    Steps f(30);
+    make(f, true);
+    ir::Diagnostics d;
+    EXPECT_FALSE(build_steps(f, d));
+    EXPECT_TRUE(d.contains("PROPERTY_CONFLICT")) << messages(d);
+  }
+  Steps f(30);
+  const auto [x, clip] = make(f, false);
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::vector<double> v = samples_of(*b, f.track(x, P::Value), clip);
+  ASSERT_EQ(v.size(), std::size_t(kN + 1) * 2);
+  const double T = FrameGrid::seconds(e->grid().frame_start(1));
+  auto fn = [](double s, double dt) { return s * 0.5 + 1.0 + dt; };
+  auto shown = [&](std::int64_t k) { return e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0]; };
+  EXPECT_TRUE(same_bits(v[0], 3.0)) << "v[0] " << hexd(v[0]);
+  EXPECT_TRUE(same_bits(shown(kF0), 3.0)) << "frame f0 shows " << hexd(shown(kF0)) << ", the unstepped value";
+  double manim = fn(3.0, 0.0);  // Manim's frame f0: the first call, with dt = 0
+  EXPECT_FALSE(same_bits(shown(kF0), manim)) << "the named difference at f0 does not show here";
+  for (std::int64_t q = 1; q < kN; ++q) {
+    manim = fn(manim, double(q) * T - double(q - 1) * T);
+    SCOPED_TRACE("frame f0 + " + std::to_string(q));
+    EXPECT_TRUE(same_bits(v[std::size_t(q) * 2], manim)) << "engine " << hexd(v[std::size_t(q) * 2]) << ", Manim " << hexd(manim);
+    EXPECT_TRUE(same_bits(shown(kF0 + q), manim)) << "evaluated " << hexd(shown(kF0 + q)) << ", Manim " << hexd(manim);
+  }
+  // The last sample is the zero step, on the next child's first frame.
+  EXPECT_TRUE(same_bits(v[std::size_t(kN) * 2], fn(manim, 0.0))) << hexd(v[std::size_t(kN) * 2]);
+}
+
 // ------------------------------------------------------------------ property 6's fixture
 
 TEST(StepBake, ArithmeticOnlyFixture) {
