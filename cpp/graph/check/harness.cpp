@@ -135,7 +135,7 @@ std::optional<ResolvedPreset> preset(const RegistrySnapshot& r, const gpu::Devic
 Outcome execute(const Exec& ex, const Run& run) {
   Outcome out;
   gpu::Device& dev = *ex.device;
-  const std::shared_ptr<const RegistrySnapshot> snapshot = world();
+  const std::shared_ptr<const RegistrySnapshot> snapshot = ex.registry ? ex.registry : world();
   const RegistrySnapshot& r = *snapshot;
   const std::uint64_t errors_before = dev.errorCount();
   const auto fail = [&](std::string m) {

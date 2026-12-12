@@ -41,6 +41,10 @@ std::string hardware_rounding_record(const Exec& ex);
 /// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();
+/// What the acceptance runs leave undispatched of the warmed class, each once (seed 1): every pointwise kind alone, and
+/// each hardware-rounding kind (its chain as one node of the kind). graph-cost runs them beside the acceptance runs so
+/// every pipeline of the class is dispatched.
+std::vector<Run> coverage_runs();
 /// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);

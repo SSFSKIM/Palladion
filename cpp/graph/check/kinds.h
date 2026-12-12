@@ -39,6 +39,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -88,8 +89,12 @@ Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::strin
 // ---- Registration ------------------------------------------------------------------------------------------------
 
 /// The forms, kinds, implementations (each declaring its pipelines, Executable::pipelines), fused forms, preset lines
-/// and graph tuning fields above, on the builder. Throws on a refusal.
-void register_check(Registry& r);
+/// and graph tuning fields above, on the builder. Throws on a refusal. `module_of`, when given, maps each module a
+/// pipeline is declared from to the one declared in its place (graph-cost's salted copy of the class: salt.h); every
+/// other part of the registration is the same.
+using ModuleOf =
+    std::function<std::shared_ptr<const gpu::ShaderModule>(const std::shared_ptr<const gpu::ShaderModule>&)>;
+void register_check(Registry& r, const ModuleOf& module_of = {});
 
 /// The fused forms of the fusion arm, each with its chain's kinds, in link order.
 struct Chain {

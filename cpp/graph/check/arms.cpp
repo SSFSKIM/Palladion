@@ -758,6 +758,19 @@ std::vector<Run> acceptance_runs() {
   return out;
 }
 
+std::vector<Run> coverage_runs() {
+  std::vector<Run> out;
+  for (const char* op : {"mad", "over", "lerp"})
+    for (const char* form : {"h16", "u8", "f32"}) {
+      const Chain alone{"", {std::string("g.") + op + "." + form}, "", ""};
+      out.push_back(run("coverage." + alone.links[0], chain_graph(alone, 1)));
+    }
+  for (const Chain& ch : chains())
+    for (const std::string* kind : {&ch.hw8, &ch.hw16})
+      if (!kind->empty()) out.push_back(run("coverage." + *kind, whole_chain_graph(ch, *kind, 1)));
+  return out;
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {

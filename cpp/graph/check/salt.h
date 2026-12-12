@@ -1,0 +1,53 @@
+// graph-cost's salt (C12 N3; cost.cpp's warming arms): a copy of the warmed class whose code no cache has held, and
+// the proof that a warmed set's pipelines are real ones.
+//
+// The salted copy is pld_graph_cost_salt_shaders, built by shaders/graph/cost_salt.py from the same sources as the
+// shipped modules with every compute entry's thread position passed through `t.x == kCostSalt ? uint3(0, t.y, t.z) :
+// t`. Its kCostSalt is kSaltSentinel; `salted` replaces it at load with an arm's salt, in the SPIR-V's one OpConstant
+// and the Metal text's literal, so the compiled code differs per salt: the constant is an operand of every entry's
+// first comparison, which no compiler can fold. A salt is at least kSaltFloor, so no dispatch of fewer than that many
+// threads in x reaches it and every result is the shipped module's. Nothing graph-check runs loads the copy.
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "harness.h"
+#include "palladion/gpu/gpu.h"
+#include "palladion/graph/registry.h"
+
+namespace palladion::graph::check {
+
+constexpr std::uint32_t kSaltSentinel = 0xC0575A17u;
+constexpr std::uint32_t kSaltFloor = 0xF0000000u;
+
+/// How often the sentinel occurs: as a 32-bit unsigned OpConstant in SPIR-V, and as the literal `3226950167U` (a whole
+/// token) in Metal text.
+std::size_t sentinels(const std::vector<std::uint8_t>& spirv);
+std::size_t sentinels(const std::string& msl);
+
+/// `copy` with its sentinel replaced by `salt` and its id suffixed with it: the one OpConstant's operand in the SPIR-V
+/// (a word of the sentinel's value anywhere else is not touched) and the one literal in the Metal text. Null, with the
+/// module and the reason, when the salt is below kSaltFloor or either form holds the sentinel other than exactly once,
+/// so a tool that folds or duplicates the constant fails the arm instead of leaving it warm.
+std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, std::uint32_t salt, std::string* error);
+
+/// The world (harness.h) registered over the salted copy of each module it declares pipelines from, the copy's
+/// entries checked equal to the shipped module's. Null, with the reason, on any refusal.
+std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::string* error);
+
+/// What a warmed set's pipelines did when the job's runs and the coverage runs (arms.h) ran through them.
+struct Dispatched {
+  std::size_t held = 0;      // pipelines the set holds
+  std::size_t distinct = 0;  // of them, distinct pipeline objects
+  std::size_t by_job = 0;    // dispatched by the acceptance runs
+  std::size_t by_all = 0;    // dispatched by the acceptance runs and the coverage runs together
+  std::vector<std::string> undispatched;  // the labels of those no run dispatched
+  std::uint64_t digest = 0;  // FNV-1a over every run's name and captured bytes, in order (equal across salts)
+  double first_ms = 0;       // the first run's wall time: a creation left undone would land here
+  std::string error;         // the first run that failed, and why
+};
+Dispatched dispatch_every(const Exec& ex);
+
+}  // namespace palladion::graph::check

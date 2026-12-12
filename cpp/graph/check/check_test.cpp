@@ -15,7 +15,10 @@
 #include "arms.h"
 #include "evidence.h"
 #include "exact.h"
+#include "salt.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/shaders/pld_graph_cost_salt_shaders.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 
@@ -690,6 +693,112 @@ TEST(Evidence, StoreRecordNamesEachProbe) {
   EXPECT_NE(s.find("a compute kernel's image store to RGBA16Float rounds no words"), std::string::npos) << s;
   EXPECT_NE(s.find("a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds no words"),
             std::string::npos) << s;
+}
+
+// ---- graph-cost's salt (salt.h) --------------------------------------------------------------------------------------
+
+// The salted copy holds the sentinel once in each module's SPIR-V and in its Metal text; no shipped module holds it.
+TEST(Salt, TheCopyHoldsTheSentinelAndTheShippedModulesDoNot) {
+  namespace cs = palladion::graph::cost_salt;
+  for (const auto& m : {cs::kinds(), cs::ops(), cs::fused(), cs::fused_hw8(), cs::fused_hw16(), cs::pkg_texel(),
+                        cs::pkg_texel_h16(), cs::pkg_effect(), cs::pkg_grain(), cs::pkg_filter(), cs::effect_encode(),
+                        cs::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 1u) << m->id;
+    if (!m->msl.empty()) EXPECT_EQ(sentinels(m->msl), 1u) << m->id;
+  }
+  namespace sh = palladion::graph::shaders;
+  namespace hw = palladion::graph::hw;
+  for (const auto& m : {sh::kinds(), sh::ops(), sh::fused(), hw::fused_hw8(), hw::fused_hw16(), sh::pkg_texel(),
+                        sh::pkg_texel_h16(), sh::pkg_effect(), sh::pkg_grain(), sh::pkg_filter(), sh::effect_encode(),
+                        sh::grain_encode()}) {
+    EXPECT_EQ(sentinels(m->spirv), 0u) << m->id;
+    EXPECT_EQ(sentinels(m->msl), 0u) << m->id;
+  }
+}
+
+// A salt replaces the sentinel and nothing else: one SPIR-V word, the Metal literal; the id names the salt. A salt a
+// dispatch could reach is refused.
+TEST(Salt, ASaltReplacesTheSentinelAlone) {
+  const auto copy = palladion::graph::cost_salt::fused();
+  std::string e;
+  const auto m = salted(*copy, 0xF1234567u, &e);
+  ASSERT_TRUE(m) << e;
+  ASSERT_EQ(m->spirv.size(), copy->spirv.size());
+  std::size_t differ = 0;
+  for (std::size_t i = 0; i + 4 <= m->spirv.size(); i += 4) {
+    std::uint32_t a, b;
+    std::memcpy(&a, copy->spirv.data() + i, 4);
+    std::memcpy(&b, m->spirv.data() + i, 4);
+    if (a == b) continue;
+    ++differ;
+    EXPECT_EQ(a, kSaltSentinel);
+    EXPECT_EQ(b, 0xF1234567u);
+  }
+  EXPECT_EQ(differ, 1u);
+  EXPECT_EQ(sentinels(m->spirv), 0u);
+  if (!copy->msl.empty()) {
+    EXPECT_EQ(sentinels(m->msl), 0u);
+    EXPECT_NE(m->msl.find(std::to_string(0xF1234567u) + "U"), std::string::npos);
+  }
+  EXPECT_EQ(m->id, copy->id + "~saltf1234567");
+  EXPECT_FALSE(salted(*copy, 0x1234u, &e));
+  EXPECT_NE(e.find("0xF0000000"), std::string::npos) << e;
+  // Refused, naming the module, rather than patched by a guess: no sentinel constant (the shipped module); the Metal
+  // literal twice; a word of the sentinel's value that is no OpConstant's operand.
+  EXPECT_FALSE(salted(*palladion::graph::shaders::fused(), 0xF1234567u, &e));
+  EXPECT_NE(e.find("palladion::graph::shaders::fused': 0 sentinel constants"), std::string::npos) << e;
+  if (!copy->msl.empty()) {
+    gpu::ShaderModule twice = *copy;
+    twice.msl += "\n// " + std::to_string(kSaltSentinel) + "U\n";
+    EXPECT_FALSE(salted(twice, 0xF1234567u, &e));
+    EXPECT_NE(e.find("2 sentinel literals"), std::string::npos) << e;
+  }
+  gpu::ShaderModule stray = *palladion::graph::shaders::fused();
+  const std::uint32_t source_word = kSaltSentinel;  // a raw word of the value, appended past the module's last instruction
+  stray.spirv.insert(stray.spirv.end(), reinterpret_cast<const std::uint8_t*>(&source_word),
+                     reinterpret_cast<const std::uint8_t*>(&source_word) + 4);
+  EXPECT_EQ(sentinels(stray.spirv), 0u);
+  EXPECT_FALSE(salted(stray, 0xF1234567u, &e));
+}
+
+// The salted world declares what the world declares, pipeline for pipeline, each from the salted copy of its module;
+// the job's runs and the coverage runs dispatch every pipeline of either on each class, with the same implementations.
+TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
+  std::string e;
+  const auto salted_snapshot = salted_world(0xF00D0001u, &e);
+  ASSERT_TRUE(salted_snapshot) << e;
+  const std::vector<PipelineDecl> plain = warm_declarations(*world(), td_->device());
+  const std::vector<PipelineDecl> salt = warm_declarations(*salted_snapshot, td_->device());
+  ASSERT_EQ(salt.size(), plain.size());
+  EXPECT_EQ(distinct_modules(salt), distinct_modules(plain));
+  for (std::size_t i = 0; i < salt.size(); ++i) {
+    const auto& p = std::get<gpu::ComputePipelineDesc>(plain[i]);
+    const auto& s = std::get<gpu::ComputePipelineDesc>(salt[i]);
+    EXPECT_EQ(s.entry, p.entry);
+    const std::string stem = p.module->id.substr(p.module->id.rfind("::") + 2);
+    EXPECT_EQ(s.module->id, "palladion::graph::cost_salt::" + stem + "~saltf00d0001");
+    EXPECT_EQ(sentinels(s.module->spirv), 0u) << s.module->id;
+  }
+  const Dispatched u = dispatch_every(ex_);
+  EXPECT_EQ(u.error, "");
+  EXPECT_EQ(u.distinct, u.held);
+  EXPECT_EQ(u.by_all, u.held);
+  std::string missing;
+  for (const std::string& l : u.undispatched) missing += " " + l;
+  EXPECT_TRUE(u.undispatched.empty()) << "undispatched:" << missing;
+  std::string we;
+  Exec sx;
+  sx.device = &td_->device();
+  sx.settle = ex_.settle;
+  sx.registry = salted_snapshot;
+  sx.pipelines = Pipelines::warm(*salted_snapshot, td_->device(), nullptr, &we);
+  ASSERT_TRUE(sx.pipelines) << we;
+  const Dispatched v = dispatch_every(sx);
+  EXPECT_EQ(v.error, "");
+  EXPECT_EQ(v.held, u.held);
+  EXPECT_EQ(v.by_job, u.by_job);
+  EXPECT_EQ(v.by_all, u.by_all);
+  EXPECT_TRUE(v.undispatched.empty());
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),
