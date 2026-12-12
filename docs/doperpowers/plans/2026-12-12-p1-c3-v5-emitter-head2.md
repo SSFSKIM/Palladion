@@ -210,8 +210,9 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
     - a shifted `FadeIn`'s position, `get_center()`, read by a follower (stateless; the pinned release reads the shifted start at frame 0, `start_reads.out:3`);
     - the same read folded into a counter (stateful);
     - a grow (`GrowFromCenter`; width 0 at frame 0, `start_reads.out:11`);
-    - `Create` (width 0 at frame 0, `start_reads.out:5`), if the SDK's read follows the trim;
+    - `Create` (width 0 at frame 0, `start_reads.out:5`);
     - the control: a tween from the value in force (`.animate`), which must not change.
+    - The probe (`sdk_follow_reads_engine.out`, head 1's SDK evaluated by the release `pld-ir`): all three reads follow the animation and equal the pinned release on every frame. The goldens are evaluated by the engine, not by the timeline tests' wire model, which ignores trim in a box read: there `Create`'s width reads 2.0 throughout (`sdk_follow_reads.out`).
   - **Not this cut's, found while backing it: a read that does not follow its writer.** `get_fill_opacity()` and `get_stroke_opacity()` read the paint's opacity, which no fade writes, so under `FadeIn`, `FadeOut` and `FadeTransform` they read the authored value on every frame where the pinned release reads the faded one ("Reads during a play", below). The detection above finds no writer for such a read, so no golden of this cut reads opacity. It is a difference of the read itself at either clock; it gets its own entry, sized by a count of the owner's updaters that read opacity.
   - **Cost.** About 150–250 lines with the substitution, about 60 without (detection, the refusal and the named difference alone).
   - Proves A4 and A5 at the boundary for an item with an authored start.
@@ -318,6 +319,15 @@ Runs: `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/` (`start_read
 - **`TransformFromCopy`.** Manim animates the target in place: at frame 0 it reads the source's shape, centre −3, fill 1.0, white, then morphs to its own. The SDK's target node has only a `Visible` track, so the read holds (3, 0.5, red). This differs at progress 0 too, which makes `TransformFromCopy` a C3b case. It belongs in list 2: its start (the source's shape) sits on the morph node, not on the node the read names.
 
 **What the `Transform` cut must hold** (my recommendation): an updater's read of a handle that an animation draws through another node gives that node's value, not the handle's own. That covers the morph's source and `TransformFromCopy`'s target. A read of paint opacity under a fade gives the paint opacity times the node opacity the fade writes. Until then, each is a named difference stated where the author meets it, or a refusal for a stateful step. Owner: C3 and V5.
+
+**After a `ReplacementTransform`** (`after_replacement_reads.out`). The pinned release leaves the source, off the scene, at the target's place and style for the rest of the scene; here the source keeps its own. Head 1 already refuses an updater on that source after the play; a read of it is the new part, and its faithful remedy exists: read the target.
+
+**`TransformMatchingShapes`** (`tms_reads.out`, `sdk_tms_reads.out`). Manim's matched source moves through the play and is restored at its end; the SDK's holds. Both leave the target's members untouched. The unmatched source's centre agrees on every frame; its paint opacity does not, as under any fade.
+
+**Where these go** (C3, 2026-12-12).
+- Head 1's Limits name them: a morph's source, `TransformFromCopy`'s target, and paint opacity under a fade, as a docstring commit at its final trunk merge. Whether head 1 also refuses the stateful cases by name is decided on `V10`'s count of the owner's updaters that reach such a mobject, by class.
+- The cure for the first two is a use of `V3`'s lens during a play: `lens.during(item, h)`, the node that draws `h` over an item's window, the seventh use in the lens head; the emitter then binds the read piecewise, that node's track inside the window and the handle's own outside it.
+- Paint opacity is a head of `V3`'s after the lens: inside a compile, a read of fill or stroke opacity is the paint's times the node opacity of the node and of every ancestor, with the node `during` returns under a morph. The ancestors belong in it because Manim fades a group by writing each member's own opacity.
 
 ## C3b's classes, entry by entry
 
