@@ -1,10 +1,13 @@
 // N1's corpus (the plan's D9): a named fixture for each branch of the two mirrors (the record
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
+#include <atomic>
 #include <cmath>
 #include <numbers>
+#include <thread>
 
 #include "corpus.h"
+#include "program.h"     // OpenedScene::Impl::switch_evidence
 #include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
@@ -198,6 +201,44 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
     EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
     EXPECT_TRUE(z.has_errors()) << count << " frames, " << steps << " steps";
   }
+}
+
+/// The guard's evidence is the frame's own call on a private evaluator: while another thread writes
+/// a frame past the switch on the scene's shared evaluator again and again (which a worker's
+/// self-check does), a frame below the switch is never evidenced and one past it always is.
+TEST(SceneCorpus, TheSwitchEvidenceIsTheFramesOwnCall) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const eval::SceneEvaluator& shared = *o->impl().evaluator;
+  std::atomic<bool> done{false};
+  std::atomic<std::uint64_t> written{0};
+  std::thread noise([&] {
+    while (!done.load()) {
+      ir::Diagnostics x;
+      written += shared.snapshot(22, 1, x).has_value();
+    }
+  });
+  while (written.load() == 0) std::this_thread::yield();
+  for (int k = 0; k < 200; ++k) {
+    const auto below = o->impl().switch_evidence(2, 1);
+    EXPECT_TRUE(below.written);
+    EXPECT_FALSE(below.switched) << "frame 2 evidenced past the switch, round " << k;
+  }
+  for (int k = 0; k < 20; ++k) EXPECT_TRUE(o->impl().switch_evidence(22, 1).switched) << "round " << k;
+  done = true;
+  noise.join();
+  EXPECT_GT(eval::switched_draws(shared), 0u);
 }
 
 /// The guard never turns production's own refusal into N1's: a frame with a draw past the switch

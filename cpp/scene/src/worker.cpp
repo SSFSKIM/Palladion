@@ -454,14 +454,14 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     if (d && !own.has_errors()) out = std::move(d);
   }
   if (ir::self_check() && refused_past_switch) {
-    // The guard's refusal: trunk writes the frame, and its writer counts draws past the switch.
-    ir::Diagnostics want_d;
-    const std::uint64_t before = eval::switched_draws(ev);
-    const auto want = ev.snapshot(frame, shutter_steps, want_d);
-    if (!want || eval::switched_draws(ev) == before)
+    // The guard's refusal, evidenced by this frame's own call on a private evaluator: trunk writes
+    // the frame, and that call's writer takes a draw past the switch.
+    const SwitchEvidence want = o.switch_evidence(frame, shutter_steps);
+    if (!want.switched)
       defect(frame, shutter_steps,
              std::string("refused as past K5.d's switch, where the snapshot ") +
-                 (want ? "counts no draw past it" : "refuses the frame too") + "\nsnapshot:\n" + messages(want_d));
+                 (want.written ? "takes no draw past it" : "refuses the frame too") + "\nsnapshot:\n" +
+                 messages(want.diagnostics));
   } else if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
