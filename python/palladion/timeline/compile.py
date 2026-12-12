@@ -345,7 +345,11 @@ class Compiler(PresenceMixin):
         that needs the solver's frames and no windows answer (V5's bake). After it returns,
         `solved_frame` answers from the solver alone. With no solver it raises
         `solve.SolverMissing`, or `solve.NoSolverAnswered` in a build; asked again, it
-        returns the same solve."""
+        returns the same solve. Under Manim's frame clock no solve is read (the solve page's
+        B1), and it raises."""
+        if self._manim_clock():
+            raise NotImplementedError("require_solve under Manim's frame clock: no solve is read there; its frames "
+                                      "are the frame clock's own arithmetic, which the frame-clock plan gives")
         got = self.__dict__.get("_solved")
         if got is not None:
             return got
@@ -558,7 +562,8 @@ class Compiler(PresenceMixin):
             owners.refuse(self)  # the one place the compile reads the owners' table
         self._check_frame_clock()
         self.present = self._present_now()
-        self._declare()
+        if not solving:  # where a solve is read, the declaration pass follows it (B1's step 5, below)
+            self._declare()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
@@ -592,6 +597,7 @@ class Compiler(PresenceMixin):
         if solving:
             self.__dict__["_owners"] = owners.table(self)
             owners.refuse(self)
+            self._declare()  # on the default clock no count waits on it (`frames` and `static` are the option's)
         self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")

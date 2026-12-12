@@ -509,6 +509,20 @@ def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_
     assert comp.solved_frame(span.off.item, "end") == 30
 
 
+def test_b1_the_declaration_pass_on_the_solved_route_reads_the_solved_lists(needs_solver) -> None:
+    """B1's step 5: where a solve is read the declaration pass follows it, so a handle's
+    `_declare_steps` that asks `on_lists` gets the solved answer (the merged clean-up at the
+    leaves' end), the one presence then finds, not the tree's stop."""
+    s, a, inner, fa = _held_merged()
+    seen: list = []
+    a._declare_steps = lambda c: seen.append(c.on_lists(a))
+    s.to_wire()
+    assert needs_solver[-1].order_route == "solved"
+    [on_a] = seen
+    [span] = on_a.spans
+    assert span.off.item is fa and span.off.at == "end"
+
+
 def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(monkeypatch, windows_route) -> None:
     """The same scene with no solver: the tree proves no order between the branches (a pin
     follows them), so the model stops before the clean-up and the span ends STOPPED."""
@@ -856,7 +870,8 @@ def test_a_final_timing_table_the_solve_refuses_is_refused_at_the_end_check(monk
 def test_no_solve_is_read_under_manims_frame_clock(monkeypatch, needs_solver) -> None:
     """Under `Scene(frame_clock="manim")` no solve is read (the solve page's B1): scenes
     that read one on the default clock (`Parallel`s of plays of several lengths) build
-    without asking the solver, with the route "none", and nothing asks it later (`_frames`)."""
+    without asking the solver, with the route "none", and nothing asks it later (`_frames`,
+    `require_solve`)."""
     def scenes(clock):
         s1 = TL.Scene(fps=30, frame_clock=clock)
         a, b = P.Square(), P.Circle()
@@ -885,6 +900,8 @@ def test_no_solve_is_read_under_manims_frame_clock(monkeypatch, needs_solver) ->
         with pytest.raises(RuntimeError, match="under Manim's frame clock"):
             needs_solver[-1]._frames()
         assert needs_solver[-1]._frames(need=False) is None
+        with pytest.raises(NotImplementedError, match="require_solve under Manim's frame clock"):
+            needs_solver[-1].require_solve()
     assert asked == []
 
 
