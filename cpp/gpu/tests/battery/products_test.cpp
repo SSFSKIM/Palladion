@@ -6,6 +6,9 @@
 // products in their three states are in differential_test.cpp.
 #include "flow.h"
 
+#include <atomic>
+#include <chrono>
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -117,8 +120,16 @@ void failedProducer(bool reject) {
     const Producer prod;
     const Reader rd;
     // Work ahead of the producer keeps it in flight while its readers are recorded; submitted before the failure is
-    // armed, so the failure falls on the producer.
-    const Busy busy = submitBusy(*d, *write);
+    // armed, so the failure falls on the producer. Its hook holds delivery until the readers are submitted (delivery is
+    // in serial order, so the producer settles after them on every device, the trace flow under a slow host included).
+    const auto readersIn = std::make_shared<std::atomic<bool>>(false);
+    struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
+        std::atomic<bool>& in;
+        ~Let() { in = true; }
+    } let{*readersIn};
+    const Busy busy = submitBusy(*d, *write, 1u << 18, 20000, [readersIn](SegmentEvent&) {
+        while (!readersIn->load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
     ASSERT_NE(busy.serial, 0u);
     auto fp = testkit::admit(*d, prod.g);
     auto rp = d->record(fp, prod.g, bindProduct(prod.g, prod.P, P));
@@ -139,7 +150,8 @@ void failedProducer(bool reject) {
         refs.push_back({readers.back(), 0});
     }
     const Serial sr = d->submit(refs);
-    ASSERT_NE(sr, 0u);
+    *readersIn = true;
+    ASSERT_NE(sr, 0u) << readers[0]->refusal();
     EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
     EXPECT_EQ(outcomeOf(*d, sp), Outcome::Failed);
     EXPECT_EQ(outcomeOf(*d, sr), Outcome::Invalidated);
@@ -167,6 +179,70 @@ void failedProducer(bool reject) {
 
 TEST(Products, AFailedProducingSegmentInvalidatesItsReadersAndTheProductIsProducedAgain) { failedProducer(false); }
 TEST(Products, ARejectedProducingSegmentInvalidatesItsReadersAndTheProductIsProducedAgain) { failedProducer(true); }
+
+// The other orders of a reader and a failing producer, each made certain by holding delivery behind the work ahead
+// (delivery is in serial order). A reader recorded while its product was Producing names that producer: submitted after
+// the producer was delivered Failed, it is accepted and Invalidated, and gets no bytes. A reader recorded after the
+// product Failed names no producer: its segment is refused at submit, and stays refused once a new producer has begun
+// (the product was produced again after it bound it); the owner records the reader again, behind the new producer.
+TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhenItWasRecorded) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    auto P = makeProduct(*d, "p");
+    const Producer prod;
+    const Reader rd;
+    const auto release = std::make_shared<std::atomic<bool>>(false);
+    struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
+        std::atomic<bool>& go;
+        ~Let() { go = true; }
+    } let{*release};
+    const Busy busy = submitBusy(*d, *write, 1u << 18, 20000, [release](SegmentEvent&) {
+        while (!release->load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    ASSERT_NE(busy.serial, 0u);
+    auto fp = testkit::admit(*d, prod.g);
+    auto rp = d->record(fp, prod.g, bindProduct(prod.g, prod.P, P));
+    rp->onSegment([](SegmentEvent& e) { e.reject("the owner's verdict"); });
+    const Serial sp = recordAndSubmit(*d, rp, prod.g, 0, *fp, writeWith(*write, 5));
+    ASSERT_NE(sp, 0u) << rp->refusal();
+    // Recorded while the product is Producing (its producer submitted and held behind the work ahead).
+    auto fa = testkit::admit(*d, rd.g);
+    auto early = d->record(fa, rd.g, bindProduct(rd.g, rd.P, P));
+    auto capEarly = Captured::on(early, {rd.RB});
+    EXPECT_EQ(P->state(), ProductState::Producing);
+    ASSERT_TRUE(recordList(*early, rd.g, 0, *fa, copyAll)) << early->refusal();
+    // The producer is delivered, Failed, before the reader is submitted.
+    *release = true;
+    EXPECT_EQ(outcomeOf(*d, sp), Outcome::Failed);
+    ASSERT_EQ(P->state(), ProductState::Failed);
+    const SegmentRef earlyRef{early, 0};
+    const Serial se = d->submit({&earlyRef, 1});
+    ASSERT_NE(se, 0u) << "a reader recorded while its producer was in flight is refused: " << early->refusal();
+    EXPECT_EQ(outcomeOf(*d, se), Outcome::Invalidated);
+    EXPECT_TRUE(capEarly->get()[0].empty()) << "an invalidated reader's bytes were returned";
+    // Recorded after the product Failed: refused at submit, by the product's name.
+    auto fl = testkit::admit(*d, rd.g);
+    auto late = d->record(fl, rd.g, bindProduct(rd.g, rd.P, P));
+    EXPECT_EQ(recordAndSubmit(*d, late, rd.g, 0, *fl, copyAll), 0u);
+    EXPECT_NE(late->refusal().find("product 'p'"), std::string::npos) << late->refusal();
+    std::printf("[gpu-battery] %s: a reader recorded after its product failed: %s\n", testkit::executor().c_str(),
+                late->refusal().c_str());
+    // Produced again: a reader recorded behind the new producer reads its bytes.
+    auto fq = testkit::admit(*d, prod.g);
+    auto rq = d->record(fq, prod.g, bindProduct(prod.g, prod.P, P));
+    ASSERT_NE(recordAndSubmit(*d, rq, prod.g, 0, *fq, writeWith(*write, 6)), 0u) << rq->refusal();
+    auto f2 = testkit::admit(*d, rd.g);
+    auto r2 = d->record(f2, rd.g, bindProduct(rd.g, rd.P, P));
+    auto cap = Captured::on(r2, {rd.RB});
+    const Serial s2 = recordAndSubmit(*d, r2, rd.g, 0, *f2, copyAll);
+    ASSERT_NE(s2, 0u) << r2->refusal();
+    EXPECT_EQ(outcomeOf(*d, s2), Outcome::Completed);
+    if (testkit::runsKernels(*d)) EXPECT_EQ(words(cap->get()[0]), written(kN, 6));
+    EXPECT_EQ(d->errorCount(), 1u) << "the late reader's refusal; a rejection is a verdict, not an error";
+    for (auto& f : {fp, fa, fl, fq, f2}) f->release();
+}
 
 // The producer's recording: segment 0 writes the product; segment 1, a long one, writes a word its owner judges. Once
 // segment 0 has settled the product is complete: another graph reads it while segment 1 still runs, and segment 1's

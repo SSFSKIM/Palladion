@@ -33,6 +33,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace palladion::gpu {
 namespace {
@@ -1101,16 +1102,19 @@ void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind
         h.submit({{r, 0}});
         h.completeAll();
         const sc::Program p = h.program();
-        return std::pair{p, sc::check(p)};
+        // The arguments' slot is the graph's one use at kStageIndirect: its resource, as the harness numbered it.
+        const std::set<int>& args = h.indirectResources();
+        EXPECT_EQ(args.size(), 1u) << "the graph's uses at kStageIndirect are not on one slot";
+        return std::tuple{p, sc::check(p), args.empty() ? 0 : *args.begin()};
     };
     {
-        const auto [p, v] = run(c);
+        const auto [p, v, args] = run(c);
         EXPECT_TRUE(v.empty()) << nameOf(c) << " unmutated:\n" << sc::describe(p);
     }
-    const auto [p, v] = run(mutated(c, m));
+    const auto [p, v, args] = run(mutated(c, m));
     ASSERT_EQ(v.size(), plusWaw ? 2u : 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
     for (const sc::Violation& x : v) {
-        EXPECT_EQ(x.earlier.resource, 1) << "not on the arguments' slot: " << x.what;
+        EXPECT_EQ(x.earlier.resource, args) << "not on the arguments' slot (resource " << args << "): " << x.what;
         const bool main = int(x.kind) == kind;  // plusWaw is used only with a kind other than WAW
         EXPECT_TRUE(main || int(x.kind) == kWAW) << x.what;
         if (c.api != sc::Api::Vulkan) continue;

@@ -7,13 +7,15 @@ namespace palladion::gpu::battery {
 
 // A delayed GPU workload (the plan's M3: work submitted behind it waits on the queue): one frame of its own, one
 // compute pass of `iters` rounds per thread over n words (csWrite: its bounds from the pushed block, the hang rule).
-// Held until released; its serial.
+// Held until released; its serial. `hook`, when given, is its recording's onSegment hook, set before it is submitted
+// (delivery is in serial order: a hook that holds the delivering thread holds the delivery of everything after it).
 struct Busy {
     std::shared_ptr<Frame> frame;
     std::shared_ptr<Recording> rec;
     Serial serial = 0;
 };
-inline Busy submitBusy(Device& d, Pipeline& write, uint32_t n = 1u << 18, uint32_t iters = 20000) {
+inline Busy submitBusy(Device& d, Pipeline& write, uint32_t n = 1u << 18, uint32_t iters = 20000,
+                       std::function<void(SegmentEvent&)> hook = {}) {
     Builder b;
     const uint32_t S = b.scratch(uint64_t(n) * 4);
     b.compute({{S, W, kStageCompute}});
@@ -22,6 +24,7 @@ inline Busy submitBusy(Device& d, Pipeline& write, uint32_t n = 1u << 18, uint32
     x.frame = testkit::admit(d, g);
     if (!x.frame) return x;
     x.rec = d.record(x.frame, g);
+    if (hook) x.rec->onSegment(std::move(hook));
     List* l = x.rec->list(0);
     PassEncoder* e = l->compute(0);
     if (!e) return x;
