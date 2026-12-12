@@ -765,8 +765,8 @@ class Compiler(PresenceMixin):
         run time, which changes the item's length. A `Succession` (refused for its end, G3),
         or a lagged group around one (whose run time of its own the build refuses): a `Wait`
         appended, so that it ends with its play and its
-        members keep their lengths (its own `run_time` dropped first where it is its members'
-        and so changes nothing), printed only where the `Succession` it makes ends with the
+        members keep their lengths (its own `run_time` dropped first: where that is not its
+        members', which it paced, the message says their frames move), printed only where the `Succession` it makes ends with the
         play in the compile's arithmetic: the release's float timings (`_manim_timings`), the
         play's count unchanged, and its last member finishing on the play's last frame
         (`_handoffs`); else the property alone, as the folded finish states it."""
@@ -783,24 +783,27 @@ class Compiler(PresenceMixin):
                     f"Give `{name}` its play's run time, `run_time={R!r}`.")
         _, _, M, Rg = _manim_timings(g)
         given = getattr(g, "_run_time_given", False)
-        if not given or Rg == M:  # a Wait appended lengthens it (its run time dropped where it is M)
-            rts = np.array([_manim_run_time(m) for m in g.animations], dtype=np.float64)
-            start = float(np.add.accumulate(rts * g.lag_ratio)[-1]) if len(rts) else 0.0
-            w = R - start
-            if w > 0:
-                rts = np.append(rts, w)
-                starts = np.zeros(len(rts))
-                starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
-                ends = [float(x) for x in starts + rts]
-                M2 = max(ends)
-                T_ = self._period()
-                if isinstance(g, Succession):
-                    end = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
-                else:  # a lagged group's own frames
-                    end = self._count(M2)
-                if self._count(max(M2, R)) == N and end == N:
-                    drop = f"Drop its `run_time={g.run_time!r}` and append" if given else "Append"
-                    return f"{drop} `Wait({w!r})` to the {name}, so that it ends with its play."
+        # a Wait appended lengthens it, its run time dropped where it has one
+        rts = np.array([_manim_run_time(m) for m in g.animations], dtype=np.float64)
+        start = float(np.add.accumulate(rts * g.lag_ratio)[-1]) if len(rts) else 0.0
+        w = R - start
+        if w > 0:
+            rts = np.append(rts, w)
+            starts = np.zeros(len(rts))
+            starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
+            ends = [float(x) for x in starts + rts]
+            M2 = max(ends)
+            T_ = self._period()
+            if isinstance(g, Succession):
+                end = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
+            else:  # a lagged group's own frames
+                end = self._count(M2)
+            if self._count(max(M2, R)) == N and end == N:
+                drop = f"Drop its `run_time={g.run_time!r}` and append" if given else "Append"
+                # a run time other than its members' paces them; dropped, they play at their own
+                pace = (f"Taking the remedy changes the {name}'s pace (its members' {M!r} s, not {Rg!r} s), so "
+                        "their frames move. ") if given and Rg != M else ""
+                return f"{pace}{drop} `Wait({w!r})` to the {name}, so that it ends with its play."
         return (f"End the {name} with its play: give it a last member, a Wait, that makes its run time "
                 f"take the play's {N} frames.")
 

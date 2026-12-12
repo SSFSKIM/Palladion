@@ -1560,3 +1560,24 @@ def test_a_change_speed_around_a_succession_lasts_its_own_run_time(pld_ir) -> No
     x = _next_starts(pld_ir, (cs,), [14, 15, 16], mobjects=(a,))
     np.testing.assert_allclose(x[:2], 0.0, atol=1e-5)
     assert x[2] > 1e-3
+
+
+def test_g3_on_a_succession_given_another_run_time_drops_it_with_the_wait(monkeypatch) -> None:
+    """Re-review R8: a Succession refused for its end whose run_time (0.4 s) is not its members'
+    (0.2 s) is remedied by one rewrite, its run_time dropped and a Wait appended that lands on
+    the play's last frame; the members then play at their own pace, which the message states.
+    Applied as worded it builds."""
+    def scene(fixed: bool):
+        s = TL.Scene(fps=30, frame_clock="manim")
+        z, x = P.Triangle(), P.Square()
+        s.add(z, x)
+        out = P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back)
+        succ = P.Succession(out, TL.Wait(0.8)) if fixed else P.Succession(out, run_time=0.4)
+        s.timeline = TL.Sequential(TL.Parallel(succ, P.Indicate(z, run_time=1)))
+        return s
+
+    _refused(scene(False), _succession_text(0.4, 1.0, 30, "Taking the remedy changes the Succession's pace (its "
+                                                          "members' 0.2 s, not 0.4 s), so their frames move. Drop "
+                                                          "its `run_time=0.4` and append `Wait(0.8)` to the "
+                                                          "Succession, so that it ends with its play."))
+    scene(True).to_wire()
