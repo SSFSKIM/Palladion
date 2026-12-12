@@ -1,0 +1,184 @@
+nested Succession [exact]: marker start 111, root end 114
+nested Succession [manim]: marker start 111, root end 114
+scaled member, two members, rate linear [exact]: marker start 10, root end 11
+  frame 0: c x 0.0
+  frame 1: c x 0.2
+  frame 2: c x 0.4
+  frame 3: c x 0.6
+  frame 4: c x 0.8
+  frame 5: c x 1.0
+  frame 6: c x 1.0
+  frame 7: c x 1.0
+  frame 8: c x 1.0
+  frame 9: c x 1.0
+  frame 10: c x 1.0
+scaled member, two members, rate linear [manim]: marker start 10, root end 11
+  frame 0: c x 0.0
+  frame 1: c x 0.2
+  frame 2: c x 0.4
+  frame 3: c x 0.6
+  frame 4: c x 0.8
+  frame 5: c x 1.0
+  frame 6: c x 1.0
+  frame 7: c x 1.0
+  frame 8: c x 1.0
+  frame 9: c x 1.0
+  frame 10: c x 1.0
+scaled member, two members, rate lambda t: t [exact]: marker start 10, root end 11
+  frame 0: c x 0.0
+  frame 1: c x 0.2
+  frame 2: c x 0.4
+  frame 3: c x 0.6
+  frame 4: c x 0.8
+  frame 5: c x 1.0
+  frame 6: c x 1.0
+  frame 7: c x 1.0
+  frame 8: c x 1.0
+  frame 9: c x 1.0
+  frame 10: c x 1.0
+scaled member, two members, rate lambda t: t [manim]: marker start 10, root end 11
+  frame 0: c x 0.0
+  frame 1: c x 0.2
+  frame 2: c x 0.4
+  frame 3: c x 0.6
+  frame 4: c x 0.8
+  frame 5: c x 1.0
+  frame 6: c x 1.0
+  frame 7: c x 1.0
+  frame 8: c x 1.0
+  frame 9: c x 1.0
+  frame 10: c x 1.0
+scaled member, one member, rate linear [exact]: marker start 23, root end 26
+  frame 0: a x 0.0 b x 0.0
+  frame 1: a x 0.065217 b x 0.0
+  frame 2: a x 0.130435 b x 0.0
+  frame 3: a x 0.195652 b x 0.0
+  frame 4: a x 0.26087 b x 0.0
+  frame 5: a x 0.326087 b x 0.0
+  frame 6: a x 0.391304 b x 0.0
+  frame 7: a x 0.456522 b x 0.0
+  frame 8: a x 0.521739 b x 0.021739
+  frame 9: a x 0.586957 b x 0.086957
+  frame 10: a x 0.652174 b x 0.152174
+  frame 11: a x 0.717391 b x 0.217391
+  frame 12: a x 0.782609 b x 0.282609
+  frame 13: a x 0.847826 b x 0.347826
+  frame 14: a x 0.913043 b x 0.413043
+  frame 15: a x 0.978261 b x 0.478261
+  frame 16: a x 1.0 b x 0.543478
+  frame 17: a x 1.0 b x 0.608696
+  frame 18: a x 1.0 b x 0.673913
+  frame 19: a x 1.0 b x 0.73913
+  frame 20: a x 1.0 b x 0.804348
+  frame 21: a x 1.0 b x 0.869565
+  frame 22: a x 1.0 b x 0.934783
+  frame 23: a x 1.0 b x 1.0
+  frame 24: a x 1.0 b x 1.0
+  frame 25: a x 1.0 b x 1.0
+scaled member, one member, rate linear [manim]: marker start 24, root end 27
+  frame 0: a x 0.0 b x 0.0
+  frame 1: a x 0.065217 b x 0.0
+  frame 2: a x 0.130435 b x 0.0
+  frame 3: a x 0.195652 b x 0.0
+  frame 4: a x 0.26087 b x 0.0
+  frame 5: a x 0.326087 b x 0.0
+  frame 6: a x 0.391304 b x 0.0
+  frame 7: a x 0.456522 b x 0.0
+  frame 8: a x 0.521739 b x 0.021739
+  frame 9: a x 0.586957 b x 0.086957
+  frame 10: a x 0.652174 b x 0.152174
+  frame 11: a x 0.717391 b x 0.217391
+  frame 12: a x 0.782609 b x 0.282609
+  frame 13: a x 0.847826 b x 0.347826
+  frame 14: a x 0.913043 b x 0.413043
+  frame 15: a x 0.978261 b x 0.478261
+  frame 16: a x 1.0 b x 0.543478
+  frame 17: a x 1.0 b x 0.608696
+  frame 18: a x 1.0 b x 0.673913
+  frame 19: a x 1.0 b x 0.73913
+  frame 20: a x 1.0 b x 0.804348
+  frame 21: a x 1.0 b x 0.869565
+  frame 22: a x 1.0 b x 0.934783
+  frame 23: a x 1.0 b x 1.0
+  frame 24: a x 1.0 b x 1.0
+  frame 25: a x 1.0 b x 1.0
+  frame 26: a x 1.0 b x 1.0
+scaled member, one member, rate lambda t: t [exact]: marker start 23, root end 26
+  frame 0: a x 0.0 b x -0.5
+  frame 1: a x 0.065217 b x -0.434783
+  frame 2: a x 0.130435 b x -0.369565
+  frame 3: a x 0.195652 b x -0.304348
+  frame 4: a x 0.26087 b x -0.23913
+  frame 5: a x 0.326087 b x -0.173913
+  frame 6: a x 0.391304 b x -0.108696
+  frame 7: a x 0.456522 b x -0.043478
+  frame 8: a x 0.521739 b x 0.021739
+  frame 9: a x 0.586957 b x 0.086957
+  frame 10: a x 0.652174 b x 0.152174
+  frame 11: a x 0.717391 b x 0.217391
+  frame 12: a x 0.782609 b x 0.282609
+  frame 13: a x 0.847826 b x 0.347826
+  frame 14: a x 0.913043 b x 0.413043
+  frame 15: a x 0.978261 b x 0.478261
+  frame 16: a x 1.043478 b x 0.543478
+  frame 17: a x 1.108696 b x 0.608696
+  frame 18: a x 1.173913 b x 0.673913
+  frame 19: a x 1.23913 b x 0.73913
+  frame 20: a x 1.304348 b x 0.804348
+  frame 21: a x 1.369565 b x 0.869565
+  frame 22: a x 1.434783 b x 0.934783
+  frame 23: a x 1.5 b x 1.0
+  frame 24: a x 1.5 b x 1.0
+  frame 25: a x 1.5 b x 1.0
+scaled member, one member, rate lambda t: t [manim]: marker start 24, root end 27
+  frame 0: a x 0.0 b x -0.5
+  frame 1: a x 0.065217 b x -0.434783
+  frame 2: a x 0.130435 b x -0.369565
+  frame 3: a x 0.195652 b x -0.304348
+  frame 4: a x 0.26087 b x -0.23913
+  frame 5: a x 0.326087 b x -0.173913
+  frame 6: a x 0.391304 b x -0.108696
+  frame 7: a x 0.456522 b x -0.043478
+  frame 8: a x 0.521739 b x 0.021739
+  frame 9: a x 0.586957 b x 0.086957
+  frame 10: a x 0.652174 b x 0.152174
+  frame 11: a x 0.717391 b x 0.217391
+  frame 12: a x 0.782609 b x 0.282609
+  frame 13: a x 0.847826 b x 0.347826
+  frame 14: a x 0.913043 b x 0.413043
+  frame 15: a x 0.978261 b x 0.478261
+  frame 16: a x 1.043478 b x 0.543478
+  frame 17: a x 1.108696 b x 0.608696
+  frame 18: a x 1.173913 b x 0.673913
+  frame 19: a x 1.23913 b x 0.73913
+  frame 20: a x 1.304348 b x 0.804348
+  frame 21: a x 1.369565 b x 0.869565
+  frame 22: a x 1.434783 b x 0.934783
+  frame 23: a x 1.5 b x 1.0
+  frame 24: a x 1.5 b x 1.0
+  frame 25: a x 1.5 b x 1.0
+  frame 26: a x 1.5 b x 1.0
+rigid carrier [exact]: marker start 10, root end 11
+  frame 0: drawn opacities [1.0, 1.0]
+  frame 1: drawn opacities [0.76, 0.96]
+  frame 2: drawn opacities [0.52, 0.72]
+  frame 3: drawn opacities [0.28, 0.48]
+  frame 4: drawn opacities [0.04, 0.24]
+  frame 5: drawn opacities []
+  frame 6: drawn opacities []
+  frame 7: drawn opacities []
+  frame 8: drawn opacities []
+  frame 9: drawn opacities []
+  frame 10: drawn opacities []
+rigid carrier [manim]: marker start 10, root end 11
+  frame 0: drawn opacities [1.0, 1.0]
+  frame 1: drawn opacities [0.76, 0.96]
+  frame 2: drawn opacities [0.52, 0.72]
+  frame 3: drawn opacities [0.28, 0.48]
+  frame 4: drawn opacities [0.04, 0.24]
+  frame 5: drawn opacities []
+  frame 6: drawn opacities []
+  frame 7: drawn opacities []
+  frame 8: drawn opacities []
+  frame 9: drawn opacities []
+  frame 10: drawn opacities []
