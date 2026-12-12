@@ -1821,10 +1821,12 @@ and the CPU path is cheaper still (about 0.45 / 0.67 ms of executor work at 10 t
   GPU mask pixel's time goes.
 - Float32 coverage is not proposed: no exact form was needed to stay within 1.3x of it on the frames the Mac renders,
   and its 4K outliers would need diagnosis first.
-- **Vulkan** [code]: the L4's integer SPIR-V holds the same 64-bit divisions (2 in fine, 6 in geometry). NVIDIA GPUs
-  have no integer divide instruction, so the L4 most likely pays the same per call, on a fine pass of about 3.2 ms
-  (section 15.1). The exact division's SPIR-V builds and validates; one untimed L4 run against integer, when the L4 is
-  free, settles it.
+- **Vulkan** [untimed; L4, hold 01:49:39-01:52:22Z on 2026-12-12, no foreign compute process;
+  `results/tier0n-g2-fastdiv-l4-g10-0149Z.jsonl`]. The exact division passes the quick battery on Vulkan byte for byte
+  against the model. Integer against exact, alternated twice, 1080p / 4K: W-illus-flat 3.93 / 7.62 -> 3.89 / 7.45 ms,
+  S-60k 8.17 / 15.75 -> 7.91 / 15.02, W-math 0.338 / 0.691 -> 0.336 / 0.684. The fine pass gains 1-5% (S-60k most),
+  count and place move by under 0.04 ms either way. The L4 gains 1-5% of a frame where Metal gains 11-27%: NVIDIA's
+  64-bit division routine is a small share of a 3-15 ms frame. The same bits on both backends, so it is kept on both.
 
 ### 22.2 The 64-sample masks
 
