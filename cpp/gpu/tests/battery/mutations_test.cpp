@@ -4,8 +4,9 @@
 // fixed-seed graph of the generator (KosmicKrisp: recorded only); the upload dependency is run and its result recorded; the product, carried-slot, transfer-wait and completion-as-visibility holes have no GPU case in
 // M2 (one queue, no graph across graphs on a GPU) and stand on the checker's witnesses (tests/symcheck_test.cpp).
 //
-// The hang rule: every kernel run here carries the mutation-safe mark, and on an Apple GPU no indirect argument the GPU
-// wrote is used (the device refuses one; HangRule.*).
+// The hang rule: every kernel run here carries the mutation-safe mark, and on no executor is an indirect argument the
+// GPU wrote used (an Apple device refuses one; HangRule.*): with an edge into that memory dropped, a dispatch sizes
+// itself by stale words and runs until the watchdog ends it, which no count of differing captures can show.
 #include "differential.h"
 
 #include <gtest/gtest-spi.h>
@@ -124,7 +125,7 @@ void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, 
 // captures on the mutated device differ from Oracle's.
 uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
     GenOptions go;
-    go.width = 64, go.maxIters = 64, go.gpuArgs = !testkit::appleGpu(), go.oneList = oneList;
+    go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
