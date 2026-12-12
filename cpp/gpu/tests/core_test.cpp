@@ -27,6 +27,7 @@
 
 #if defined(__linux__)
 #include <sched.h>
+#include <unistd.h>
 #endif
 
 namespace palladion::gpu {
@@ -1584,10 +1585,14 @@ TEST(DeviceDeathTest, AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimes
 #else
     // How it runs: on the trace device, four spinning threads pinned to one CPU, judged on the kernel's own figures
     // (not a loaded host, not made-up figures). It runs as a child of this test whose line is kept and printed.
+    char self[4096] = {};
+    const ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);  // this binary (popen's shell is another)
+    ASSERT_GT(len, 0);
+    const std::string command = "PALLADION_GPU_STARVED_CHILD=1 '" + std::string(self, size_t(len)) +
+                                "' --gtest_filter=DeviceDeathTest.AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFour"
+                                "TimesTheBound 2>&1";
     const auto t0 = std::chrono::steady_clock::now();
-    FILE* child = popen("PALLADION_GPU_STARVED_CHILD=1 /proc/self/exe --gtest_filter="
-                        "DeviceDeathTest.AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimesTheBound 2>&1",
-                        "r");
+    FILE* child = popen(command.c_str(), "r");
     ASSERT_TRUE(child);
     std::string out;
     char buf[512];
