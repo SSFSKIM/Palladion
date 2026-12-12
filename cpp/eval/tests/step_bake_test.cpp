@@ -1274,5 +1274,155 @@ TEST(StepBake, ConstantTableWithANonFiniteNeighbourIsRefused) {
   }
 }
 
+
+// ------------------------------------------------------------------ the first sample from an instant at the start
+
+// A StepClip starts from its predecessor's end value (tracks.h: the latest absolute writer
+// ending at or before its start, by latest end, then latest start), else the base value. So a
+// zero-length absolute constant Tween at the clip's start, from == to == table[0] (what the
+// SDK's instant writes emit: timeline/presence.py `node.tween(prop, start=v, to=v, during=step)`
+// over a beat of length 0), makes s_0 table[0] whatever the base value, and the step clip then
+// plays the table back exactly from there.
+
+/// What a first-sample scene holds besides the instant and the step clips.
+struct FirstSample {
+  std::int64_t f0 = 0;
+  bool prior = false;   // (a) a positive absolute clip of each property ending at f0
+  bool lower = false;   // (b) a lower-order step clip on another node starting at f0
+  int second = 0;       // a second instant of translation at f0: 1 equal value, 2 a different one
+  bool released = false;  // (f) the translation instant released
+};
+
+/// A zero-length interval at frame `from`, its length fixed.
+std::uint32_t instant_at(Steps& f, std::int64_t from) {
+  const std::uint32_t iv = f.s.frames(0);
+  f.roots.push_back(from == 0 ? iv : f.s.seq({f.s.frames(from), iv}));
+  return iv;
+}
+
+struct FirstSampleScene {
+  Steps f;
+  std::uint32_t a = 0, z = 0, ct = 0, cv = 0, cz = 0;
+  std::int64_t n = 0;
+  Table tt, tv, tz;
+};
+
+void first_sample_scene(FirstSampleScene& x, const FirstSample& w, std::uint32_t m) {
+  Steps& f = x.f;
+  x.n = std::int64_t(1) << m;
+  const double hi = double(x.n);
+  x.a = f.s.path(0, unit_square());
+  x.tt = add_table(f.s, 0, hi, 3, random_samples(std::size_t(x.n + 1) * 3, 0x9e3779b97f4a7c15ull + m + 100));
+  x.tv = add_table(f.s, 0, hi, 1, random_samples(std::size_t(x.n + 1), 0x2545f4914f6cdd1dull + m + 100));
+  // Base values unlike table[0].
+  f.s.base(x.a, P::Translation, constant({9.5, -8.25, 7.125}));
+  f.s.base(x.a, P::Visible, constant({0.375}));
+  const auto t0 = constant({x.tt.at(0, 0), x.tt.at(0, 1), x.tt.at(0, 2)});
+  const auto v0 = constant({x.tv.at(0, 0)});
+  if (w.prior) {  // ending at f0, writing something else
+    const auto iv = f.span(w.f0 - 3, 3);
+    f.s.tween(x.a, P::Translation, iv, constant({1, 2, 3}), constant({-4.5, 5.5, -6.5}));
+    f.s.tween(x.a, P::Visible, iv, constant({0.5}), constant({0.625}));
+  }
+  const std::uint32_t at = instant_at(f, w.f0);
+  const auto first = f.s.tween(x.a, P::Translation, at, t0, t0);
+  if (w.released) f.s.track(x.a, P::Translation).clips[first]->release = true;
+  f.s.tween(x.a, P::Visible, at, v0, v0);
+  if (w.second == 1) f.s.tween(x.a, P::Translation, instant_at(f, w.f0), t0, t0);
+  if (w.second == 2) {
+    // One ulp away: a value that differs in its bytes at all (equal_steps.h) is another write.
+    const double up = std::nextafter(x.tt.at(0, 0), std::numeric_limits<double>::infinity());
+    const auto other = constant({up, x.tt.at(0, 1), x.tt.at(0, 2)});
+    f.s.tween(x.a, P::Translation, instant_at(f, w.f0), other, other);
+  }
+  x.ct = f.s.step(x.a, P::Translation, f.span(w.f0, x.n), table_step(f, x.tt, 3), 1);
+  x.cv = f.s.step(x.a, P::Visible, f.span(w.f0, x.n), table_step(f, x.tv, 1), 1);
+  if (w.lower) {
+    x.z = f.s.path(0, unit_square());
+    x.tz = add_table(f.s, 0, hi, 1, random_samples(std::size_t(x.n + 1), 0x5851f42d4c957f2dull + m + 100));
+    f.s.base(x.z, P::ZIndex, constant({x.tz.at(0, 0)}));
+    x.cz = f.s.step(x.z, P::ZIndex, f.span(w.f0, x.n), table_step(f, x.tz, 1), 0);
+  }
+  f.finish(w.f0 + x.n);
+}
+
+/// The scene builds; every sample, s_0 included, is the table's, baked and played; and the
+/// scene evaluator shows table[0] at f0 and table[j] at f0 + j (for the small table).
+void first_sample_is_the_instants(const FirstSample& w, std::uint32_t m) {
+  SCOPED_TRACE("f0 " + std::to_string(w.f0) + (w.prior ? ", a clip ending at f0" : "") +
+               (w.lower ? ", a lower order" : "") + (w.second ? ", an equal second instant" : "") + ", 2^" +
+               std::to_string(m) + " + 1 samples");
+  FirstSampleScene x;
+  first_sample_scene(x, w, m);
+  Steps& f = x.f;
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  std::vector<Want> wants{{"translation", f.track(x.a, P::Translation), x.ct, P::Translation, x.n, &x.tt},
+                          {"visible", f.track(x.a, P::Visible), x.cv, P::Visible, x.n, &x.tv}};
+  if (w.lower) wants.push_back({"z_index", f.track(x.z, P::ZIndex), x.cz, P::ZIndex, x.n, &x.tz});
+  for (const Want& y : wants) bakes_the_table(*b, y);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t last = m > 4 ? 0 : x.n - 1;
+  for (std::int64_t j = 0; j <= last; ++j) {
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(w.f0 + j));
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_TRUE(same_bits(sc.nodes[x.a][P::Translation][c], x.tt.at(std::size_t(j), c)))
+          << "frame f0 + " << j << " c " << c << ": " << sc.nodes[x.a][P::Translation][c];
+    EXPECT_TRUE(same_bits(sc.nodes[x.a][P::Visible][0], x.tv.at(std::size_t(j), 0)))
+        << "frame f0 + " << j << ": " << sc.nodes[x.a][P::Visible][0];
+  }
+}
+
+TEST(StepBake, FirstSampleFromAnInstantAtTheStart) {
+  for (std::uint32_t m : {4u, 14u}) first_sample_is_the_instants({}, m);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantBeatsAClipEndingThere) {  // (a), under a nonzero f0 (c)
+  first_sample_is_the_instants({.f0 = 5, .prior = true}, 4);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantBesideALowerOrder) {  // (b)
+  first_sample_is_the_instants({.lower = true}, 4);
+  first_sample_is_the_instants({.f0 = 5, .prior = true, .lower = true}, 4);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantUnderANonzeroStart) {  // (c)
+  first_sample_is_the_instants({.f0 = 5}, 4);
+  first_sample_is_the_instants({.f0 = 7}, 14);
+}
+
+TEST(StepBake, FirstSampleFromTwoEqualInstantsIsOneWrite) {  // (e)
+  first_sample_is_the_instants({.second = 1}, 4);
+  first_sample_is_the_instants({.f0 = 5, .second = 1}, 4);
+}
+
+/// The build's refusal of a first-sample scene, its messages.
+std::string first_sample_refusal(const FirstSample& w) {
+  FirstSampleScene x;
+  first_sample_scene(x, w, 4);
+  ir::Diagnostics d;
+  EXPECT_FALSE(build_steps(x.f, d));
+  return messages(d);
+}
+
+TEST(StepBake, FirstSampleFromTwoDifferentInstantsIsAmbiguous) {  // (d)
+  for (std::int64_t f0 : {0, 5}) {
+    const std::string m = first_sample_refusal({.f0 = f0, .second = 2});
+    EXPECT_NE(m.find("AMBIGUOUS_PREDECESSOR: "), std::string::npos) << m;
+    EXPECT_NE(m.find("both end last before it and neither comes first"), std::string::npos) << m;
+    std::printf("two different instants at f0 = %lld:\n%s", static_cast<long long>(f0), m.c_str());
+  }
+}
+
+TEST(StepBake, FirstSampleFromAReleasedInstantIsRefused) {  // (f)
+  for (std::int64_t f0 : {0, 5}) {
+    const std::string m = first_sample_refusal({.f0 = f0, .released = true});
+    EXPECT_NE(m.find("PACKAGE_INVALID: "), std::string::npos) << m;
+    EXPECT_NE(m.find("is released and solves to zero length"), std::string::npos) << m;
+    std::printf("a released instant at f0 = %lld:\n%s", static_cast<long long>(f0), m.c_str());
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
