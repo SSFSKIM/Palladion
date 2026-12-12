@@ -410,6 +410,9 @@ class Outline {
       if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
       return dot_(poly.p[0], out);
     }
+    if (poly.closed && poly.p.size() == 2 && turns_back(poly.t_in[0], poly.t_out[0]) &&
+        turns_back(poly.t_in[1], poly.t_out[1]))
+      return there_and_back(poly, out);
     Poly rev = reversed(poly);
     side(poly);
     if (poly.closed) flush(out);
@@ -418,6 +421,38 @@ class Outline {
   }
 
  private:
+  // Whether the turn from tangent u to v at a vertex is a half turn whose join is a flat end within
+  // the tolerance: reversing, tilted from exact reversal by at most what moves the end's offset
+  // points by tol_ (a straight curve's handles rounded to float32 tilt it a little), and with no
+  // miter that the limit lets through (a curve bent within the tolerance, taken in one step and
+  // closed by its chord, can turn back by less than a half turn, and Cairo's spline faces then
+  // give it a miter spike).
+  bool turns_back(V2 u, V2 v) const {
+    const double k = dot(u, v);
+    return k < 0 && r_ * std::fabs(cross(u, v)) <= tol_ && (join_ != Join::Miter || (1 + k) * limit2_ < 2);
+  }
+
+  // A closed subpath whose centre line is two vertices at each of which it turns back
+  // (turns_back): out along one segment and back over the same ground. Its two sides as loops would each cover the whole line, winding it twice; Cairo
+  // strokes it as one line whose ends are the joins of a half turn, which no miter limit lets
+  // through: flat at the end point for Miter and Bevel, a half disc for Round. That is the open
+  // line's one contour with those ends as its caps, from the open line's own vertices and true
+  // tangents (a straight curve's from its control points), so it is the open stroke of the same
+  // segment under Butt or Round caps exactly.
+  void there_and_back(const Poly& poly, Path& out) {
+    Poly line = poly;
+    line.closed = false;
+    line.t_in[0] = {};
+    line.t_out[1] = {};
+    const Cap cap = cap_;
+    cap_ = join_ == Join::Round ? Cap::Round : Cap::Butt;
+    Poly rev = reversed(line);
+    side(line);
+    side(rev);
+    flush(out);
+    cap_ = cap;
+  }
+
   static Poly reversed(const Poly& a) {
     Poly b;
     b.closed = a.closed;

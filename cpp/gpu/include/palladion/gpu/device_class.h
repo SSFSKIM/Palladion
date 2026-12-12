@@ -1,0 +1,84 @@
+// Device classes and the facts a device reports beside its class (the design's NX8; the plan's "NX8 — device
+// classes"). Includes nothing else of the layer: a test, or N3's resolution of a preset, fills DeviceFacts by hand
+// with no device. The names DeviceClass and DeviceFacts and the two ids are fixed: N3 puts the class in the preset key
+// and so in the render key.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+namespace palladion::gpu {
+
+// Ids are stable and never reused. Every pass implementation and every lowering choice that can change a bit of a
+// frame is the same for two devices of one class, so the class, and not the backend, is what a preset is resolved by.
+// A device that meets neither class does not open; there is no fallback class. A class is appended when a pass first
+// needs a guarantee no present class gives; Phase 1 adds none.
+enum class DeviceClass : uint32_t {
+    // Metal 4 on an Apple GPU of family Apple7 or later. Guaranteed: tile memory (imageblocks, raster order groups,
+    // tile pipelines), argument tables, GPU addresses and resource ids, residency sets, unified memory. The mini
+    // (Apple8) and the MacBook (Apple7).
+    AppleTile = 1,
+    // Vulkan 1.3 or later with the layer's required features (the list M2 fixes in the capability manifest). Nothing is
+    // guaranteed about tile memory, memory topology or queue count. The L4; the Vulkan-on-Metal pre-flight (KosmicKrisp
+    // on the mini); the CPU driver.
+    VulkanCore = 2,
+};
+
+// "apple_tile", "vulkan_core"; "unknown" for a value that is neither.
+const char* className(DeviceClass);
+// The class of a name className gives, or none.
+std::optional<DeviceClass> classNamed(const std::string&);
+
+enum class Backend : uint8_t { Metal, Vulkan };
+const char* backendName(Backend);  // "metal", "vulkan"
+enum class Executor : uint8_t { Hardware, Translated, Cpu };
+enum EncoderInterop : uint32_t { kInteropVideoToolbox = 1u << 0, kInteropNvenc = 1u << 1 };
+
+constexpr uint32_t kAppleVendorId = 0x106B;  // a Vulkan driver whose vendor id is Apple's runs on an Apple GPU
+
+struct DeviceLimits {
+    uint64_t maxSlotBytes = 0;  // the largest single slot or binding
+    uint32_t maxTextureExtent = 0;
+    uint32_t maxDispatch[3] = {0, 0, 0};  // groups per dimension
+    uint32_t timestampsPerSubmission = 0, timestampsInFlight = 0;
+    uint64_t memoryBudget = 0;  // what the device reports it can hold (Metal: recommendedMaxWorkingSetSize, MTLDevice.h;
+                                // Vulkan: the device-local heap's budget, VK_EXT_memory_budget, else its size)
+    bool operator==(const DeviceLimits&) const = default;
+};
+
+// What a device reports beside its class. A fact may set tuning and splits only, and neither changes a bit: where a
+// frame target lives, the upload route by size, frames per submission, frames in flight, the transfer queue, and,
+// where a limit forces structure (a band count from the largest binding), the split size. Each is a tuning field of the
+// resolved preset, outside the preset key. A pass implementation that needs more than its class guarantees (the present
+// transparency resolve needs a subgroup of 32 and 4x multisampling) states the need as a predicate over these facts,
+// checked when the preset is resolved; resolution fails by name on a device that lacks it, and nothing falls through to
+// another implementation. The pushed block is 128 bytes on every class and is no fact.
+struct DeviceFacts {
+    Backend backend = Backend::Vulkan;
+    std::string adapter, driver;  // with the backend, the fingerprint (what the render epoch hashes)
+    uint32_t apiVersion = 0;      // Vulkan: VK_MAKE_API_VERSION(0, major, minor, patch); Metal: 4
+    uint32_t vendorId = 0;        // Vulkan: VkPhysicalDeviceProperties::vendorID; 0 on Metal
+    bool appleGpu = false;        // Metal, or a Vulkan driver whose vendor id is Apple's
+    uint32_t appleFamily = 0;     // 7 for Apple7, 8 for Apple8, ...; 0 where unknown
+    bool requiredFeatures = false;  // Vulkan: every feature of the vulkan_core list
+    Executor executor = Executor::Hardware;
+    bool unifiedMemory = false;
+    bool deviceLocalMapped = false;
+    uint64_t deviceLocalMappedBytes = 0;
+    bool transferQueue = false;
+    uint32_t subgroupSize = 0;
+    uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target
+    uint32_t encoderInterop = 0;  // EncoderInterop bits
+    bool timestamps = false;
+    DeviceLimits limits;
+
+    std::string fingerprint() const;  // "<backend>|<adapter>|<driver>"
+    bool operator==(const DeviceFacts&) const = default;
+};
+
+// The class a device with these facts reports, or none when it meets neither class's requirement: Metal on an Apple
+// GPU of family 7 or later is apple_tile; Vulkan 1.3 or later with the required features is vulkan_core.
+std::optional<DeviceClass> classOf(const DeviceFacts&);
+
+}  // namespace palladion::gpu

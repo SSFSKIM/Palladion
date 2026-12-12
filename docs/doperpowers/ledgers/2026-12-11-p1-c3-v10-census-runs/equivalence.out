@@ -1,0 +1,21 @@
+final-form instruments, rerun on palladion-cpu through drive.py, against the records their edited-from versions wrote
+full: c46val-higgs-mass-d0 S02_Wheelbarrow.py: 3 lines, identical to the record: True
+full: c46val-higgs-mass-d0 S12_MirrorBox.py: 24 lines, identical to the record: True
+full: regress-g2-w5-eval923-06x04j S01_Hook.py: 7 lines, identical to the record: True
+lists: c46val-higgs-mass-d0 S09_BeadRow.py: 3 lines, identical to the record: True
+lists: c46val-higgs-mass-d0 S12_MirrorBox.py: 3 lines, identical to the record: True
+lists: regress-c422-02049f73-eval23-wxdjnw S07_Payoff.py: 3 lines, identical to the record: True
+waits: c46val-higgs-mass-d0 S09_BeadRow.py: 22 lines, identical to the record: True
+waits: c46val-higgs-mass-d0 S12_MirrorBox.py: 18 lines, identical to the record: True
+waits: regress-c422-02049f73-eval23-wxdjnw S07_Payoff.py: 17 lines, identical to the record: True
+track: apchem-u5c04-mechanisms-rate-law scenes.py: 2 lines, identical to the record: True
+lists: linalg-u2c02-complete-solution scenes.py S03_Solvability: 4 lines of the scene (aligned, hit, scene), identical to the record: True; plus 0 split lines the final form adds
+lists (full mode, the check of the narrow scenes and the remove rerun): the remove rerun on palladion-cpu (final form) against the macOS run of the version before the call serial: 1,134 lines, identical apart from the call fields
+
+summarisers in their final form against their edited-from versions, on the full records
+summ2.py: its output is the old output's first 121 lines (the old version's stale Transform-subject section, superseded by morph.py, is cut)
+morph.py: identical (51 lines), and equal to the morph summary first reported
+lists_summary.py: identical (98 lines)
+waits_summary.py: identical (113 lines)
+waits_split.py: identical (12 lines)
+prefilter.py: pick-census.json and prefilter.json rewritten byte for byte

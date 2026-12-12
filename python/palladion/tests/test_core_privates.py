@@ -35,6 +35,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
+    # AD17's census plugin (a measuring tool, not run by the suite): a step's interval as the
+    # wire numbers it, to read its solved frames from the built package.
+    ("timeline/tests/listcensus/plugin.py", "_intervals"): "a public index of a scene's intervals in wire order (C1)",
 }
 
 

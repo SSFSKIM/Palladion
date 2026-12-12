@@ -1,0 +1,7 @@
+manim 0.20.1
+lone Wait(0.5) time 0.5 calls 7 [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0]
+lone Wait(0.5, frozen_frame=True) time 0.5 calls 0 []
+lone Wait(0.5, frozen_frame=False) time 0.5 calls 7 [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0]
+Wait(0.5) beside FadeIn(0.3) time 0.5 calls 6 [0.0, 0.1, 0.1, 0.1, 0.1, 0.0]
+Wait(0.5, frozen_frame=True) beside FadeIn(0.3) time 0.5 calls 6 [0.0, 0.1, 0.1, 0.1, 0.1, 0.0]
+Wait(0.5, frozen_frame=False) beside FadeIn(0.3) time 0.5 calls 6 [0.0, 0.1, 0.1, 0.1, 0.1, 0.0]

@@ -1,0 +1,32 @@
+13	Pan is not a class the model plays
+13	two edits with no proven order
+12	Frame is not a class the model plays
+10	Reads is not a class the model plays
+9	FrameAnimation is not a class the model plays
+7	Rotate is not a class the model plays
+5	Create is not a class the model plays
+3	Tilt is not a class the model plays
+3	Wiggle is not a class the model plays
+2	Circumscribe is not a class the model plays
+2	CyclicReplace is not a class the model plays
+2	GrowFromEdge is not a class the model plays
+2	MoveAlongPath is not a class the model plays
+2	PhaseFlow is not a class the model plays
+2	SpinInFromNothing is not a class the model plays
+2	SpringTo is not a class the model plays
+2	Write is played here as the model's Animation
+2	the provisional z_index refusal (an expression z_index)
+1	AnimationBuilder makes a layout call
+1	ApplyWave is not a class the model plays
+1	Bend is not a class the model plays
+1	Flash is not a class the model plays
+1	FocusOn is not a class the model plays
+1	GrowFromCenter is not a class the model plays
+1	Hide is not a class the model plays
+1	Homotopy is not a class the model plays
+1	LocalTurn is not a class the model plays
+1	OpacityWhileX is not a class the model plays
+1	ReadsPaint is not a class the model plays
+1	Walk is not a class the model plays
+1	the model stops: an Add of no length between plays adds a Group
+SUM	106

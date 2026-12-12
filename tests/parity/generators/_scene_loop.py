@@ -15,8 +15,9 @@ A case holds:
 - `steps`: the program; `add`: the names put on the scene before the first play;
 - `plays`: a list of plays, each a list of names of animations played together in that
   order (the order is part of the case: the animations of one frame run in it), or
-  `{"steps": [...], "play": [...]}`, whose steps continue the program just before that play
-  (an animation built from the state the plays before it left, as a script builds it);
+  `{"steps": [...], "remove": [...], "add": [...], "play": [...]}`, whose steps continue the
+  program just before that play (an animation built from the state the plays before it left,
+  as a script builds it), then `Scene.remove` and `Scene.add` the names given, in that order;
 - `watch`: the names recorded, `members`: how many family members with points each has at
   the first read of the first play (`family_members_with_points()`, in order), and per play
   the same at that play's first read (a family a play changes is counted again for the next);
@@ -166,6 +167,10 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
                 names = spec["play"] if isinstance(spec, dict) else spec
                 if isinstance(spec, dict) and spec.get("steps"):
                     run_program(spec["steps"], ns, manim.ManimColor, lambda step, v: None, objs)
+                if isinstance(spec, dict) and spec.get("remove"):
+                    self.remove(*[objs[n] for n in spec["remove"]])
+                if isinstance(spec, dict) and spec.get("add"):
+                    self.add(*[objs[n] for n in spec["add"]])
                 self._cur = {"points": [], "style": [], "present": [], "calls": [], "leaves": None}
                 CALLS["n"] = 0
                 self.play(*[objs[n] for n in names])

@@ -1,8 +1,10 @@
 // What a SceneEvaluator derives from its package at creation (scene.h), shared by
 // evaluation (scene.cpp) and snapshot realization (frame_snapshot.cpp).
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -298,6 +300,12 @@ struct NodePrep {
   }
 };
 
+/// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
+/// for tests, force one for every draw the switch reaches). An evaluator's own
+/// (SceneEvaluator::Impl::rebase), never ambient: a frame is a function of the package, the
+/// instant and the settings.
+enum class RebaseForm : std::uint8_t { Switch, Plain, Rebased };
+
 struct SceneEvaluator::Impl {
   const ir::Container* container = nullptr;  // `verified`, or the caller's when it was Full
   ir::Container verified;
@@ -420,6 +428,17 @@ struct SceneEvaluator::Impl {
     std::vector<std::pair<std::pair<std::int64_t, bool>, std::shared_ptr<SharedState>>> kept;  // latest first
   };
   mutable SharedStates states;
+
+  /// K5.d's writer (frame_snapshot.cpp rebased_draws), for tests: the form it takes, set between
+  /// snapshots (Switch by default), and the draws its snapshots wrote re-based, left out as off
+  /// the view, and took past the switch (counted at the decision). A snapshot counts in locals and adds them here once, when not zero (one evaluator
+  /// takes snapshots from several threads, scene.h, so these are atomic; the cull path itself
+  /// touches no atomic). The reference path under the self-check (snapshot()) is not counted.
+  struct Rebase {
+    std::atomic<RebaseForm> form{RebaseForm::Switch};
+    std::atomic<std::uint64_t> rebased{0}, culled{0}, switched{0};
+  };
+  mutable Rebase rebase;
 
   /// Every step at `t`, the clips `activation` leaves out left out (none for a frame).
   EvaluatedScene evaluate(std::int64_t t, const Activation& activation = {}) const;
@@ -560,12 +579,101 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+/// The reach of node i's stroke as the snapshot writes it, frame units: its width as float32,
+/// halved, times its join's or cap's factor (a Miter join's limit, sqrt 2 for a square cap, else 1).
+double stroke_reach(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
 /// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
 /// unchanged between shutter steps (on by default), or at every step: the same bytes either
 /// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
 /// drawn_path has entered the clip, for tests that count them.
 void set_clip_reuse(bool on);
 std::uint64_t clip_entries();
+
+/// K5.d (C3 V7): an overlay draw of a node under the view group is written in its plain form
+/// (as before K5.d) or re-based (frame_snapshot.cpp draws(): cut to a box about the view in
+/// double, its points written less q0 and its maps composed with T(q0)), by whether its
+/// magnitude exceeds kRebaseM0 frame units. The magnitude of a draw whose 2D world is `a`
+/// (affine2's order) and whose plain geometry has local bounds `b`:
+/// max over frame axes i of (sum_k |A_ik| P_k + |t_i|), P_k the largest |coordinate k| of `b`:
+/// the largest magnitude float32 carries for that draw on a frame axis. NaN where `b` is
+/// empty or a term is NaN (the comparison then keeps the plain form).
+inline constexpr double kRebaseM0 = 0x1p10;
+/// The q0 a re-based draw is written about (frame_snapshot.cpp): the local point `world` draws at
+/// the frame's centre, clamped axis by axis into `b`, the cut geometry's bounds (b not empty).
+std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b);
+inline double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
+  if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
+  const double px = std::max(std::abs(b.min[0]), std::abs(b.max[0]));
+  const double py = std::max(std::abs(b.min[1]), std::abs(b.max[1]));
+  const double mx = std::abs(a[0]) * px + std::abs(a[2]) * py + std::abs(a[4]);
+  const double my = std::abs(a[1]) * px + std::abs(a[3]) * py + std::abs(a[5]);
+  return std::isnan(mx) || std::isnan(my) ? std::numeric_limits<double>::quiet_NaN() : std::max(mx, my);
+}
+
+/// K5.d's switch, its cheap half: true where a 2D overlay draw under the view group keeps its plain
+/// form, from its world's 2D affine (affine2's order) and the bounds of what the plain form writes
+/// (RebaseInput::bounds' contract). NaN keeps plain. It knows no form: a caller uses it under
+/// RebaseForm::Switch only, before looking up any geometry, and asks decide_rebase where it is false.
+inline bool overlay_keeps_plain(const std::array<double, 6>& world, const Bounds& bounds) {
+  return !(overlay_magnitude(world, bounds) > kRebaseM0);
+}
+
+/// Everything decide_rebase reads, all of it the caller's.
+struct RebaseInput {
+  /// The draw's transform's 2D affine, in affine2's order (m0, m1, m4, m5, m12, m13): whichever
+  /// product the caller composes (the snapshot: the node's world). Nothing else of a Mat4 is read.
+  std::array<double, 6> world{};
+  /// The bounds of the geometry the plain form writes: for a clipped plot, its cut's, the finite
+  /// points' bounds as a pass over the cut takes them; otherwise the node's local bounds. A cut
+  /// plot's local bounds in their place would flip the form at exactly kRebaseM0. They are the
+  /// cut's as written: no rectangle derived from the node's bounds and the clip's box stands in for
+  /// them, since the points the clip places can pass both, by its placement error (curve_clip.h).
+  Bounds bounds;
+  /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
+  /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
+  /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
+  const EvaluatedPath* path = nullptr;
+  const S::PathData* data = nullptr;
+  bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
+  double reach = 0;                   // the stroke's: stroke_reach's value
+  std::array<double, 2> frame_size{};
+  RebaseForm form = RebaseForm::Switch;  // the tests force the other two; Plain answers Plain, no work
+};
+
+/// What K5.d writes for one node's draws at one step. Its counts are the caller's to take: the draws
+/// past the switch (Impl::rebase.switched) are fill + stroke unless the form is Plain; the culled,
+/// the parts Culled; the re-based, the parts Written.
+struct RebaseDecision {
+  enum class Form : std::uint8_t {
+    Plain,            // below the switch (NaN included), a world with an entry that is not finite, no
+                      // source, or RebaseForm::Plain: the plain form, no part
+    PlainPastSwitch,  // past the switch but refused (a stroke's reach past float32's, or the fill's
+                      // cut refusing a subpath): the plain form for the whole draw, its stroke too
+    Rebased,          // past the switch: each draw that shows is Culled, Empty or Written
+  } form = Form::Plain;
+  /// The outcomes that occur (the struct can hold others; decide_rebase returns none of them): no
+  /// part under Plain and PlainPastSwitch; under Rebased: Absent where that draw does not show;
+  /// Culled where its bounds miss its box (a stroke's box holds the fill's, so a culled stroke has
+  /// its fill culled or absent); Empty where its cut, or the cut narrowed, holds nothing (written
+  /// nowhere, counted neither culled nor re-based); Written otherwise. Any other pair can occur,
+  /// both Culled (the draw absent from the frame) and both Empty included.
+  enum class Part : std::uint8_t { Absent, Culled, Empty, Written };
+  struct Draw {
+    Part part = Part::Absent;
+    S::InlinePathT points;        // Written: the cut less q0, narrowed (narrowed_path), not empty
+    std::array<double, 2> q0{};   // its anchor: the frame centre's local point clamped into the cut
+  } fill, stroke;
+};
+
+/// K5.d's whole order for one node at one step, pure (values in, values out; no state; any thread):
+/// the form; the source; the magnitude test (Switch only); a world entry that is not finite; the
+/// stroke's reach; the cull, on `bounds`, against the fill's box and the stroke's (2H, and 2H + r,
+/// about the frame's centre); the fill's cut, whose refusal makes the whole draw PlainPastSwitch;
+/// the stroke's cut; each cut's anchor, its points re-based and narrowed. A writer composes a
+/// Written draw's `transform` = world T(q0) and `scene_map` = relative T(q0) with rebased_affine.
+RebaseDecision decide_rebase(const RebaseInput& in);
+/// `a` (affine2's order) composed with T(q0), in double.
+std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::array<double, 2>& q0);
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
@@ -578,6 +686,19 @@ std::uint64_t curve_samplings();
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
+/// For tests: K5.d's form for `e`'s snapshots, and its counts (Impl::rebase).
+inline void set_rebase_form(const SceneEvaluator& e, RebaseForm form) {
+  impl_of(e).rebase.form.store(form, std::memory_order_relaxed);
+}
+inline std::uint64_t rebased_draws(const SceneEvaluator& e) {
+  return impl_of(e).rebase.rebased.load(std::memory_order_relaxed);
+}
+inline std::uint64_t culled_draws(const SceneEvaluator& e) { return impl_of(e).rebase.culled.load(std::memory_order_relaxed); }
+/// The draws past the switch: counted at the decision, whatever is then written (none, culled,
+/// re-based, or plain again where the fill's cut refuses).
+inline std::uint64_t switched_draws(const SceneEvaluator& e) {
+  return impl_of(e).rebase.switched.load(std::memory_order_relaxed);
+}
 
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);

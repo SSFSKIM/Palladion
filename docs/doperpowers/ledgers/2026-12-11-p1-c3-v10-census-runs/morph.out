@@ -1,0 +1,51 @@
+population: 752 files, 4615 scenes
+
+## Transform proper (Transform, TransformFromCopy, Clockwise-, CounterclockwiseTransform): 20 objects carry a live updater at a frame after it, in 15 scenes, 14 files
+   by class of the first such animation: {'TransformFromCopy': 8, 'Transform': 12}
+   dt updater after it: 0
+       6  nothing changed  [no dt]
+       5  rotation, scale or shape + position  [no dt]
+       3  position alone  [no dt]
+       2  rotation, scale or shape + colour/opacity + position  [no dt]
+       1  rotation, scale or shape + colour/opacity  [no dt]
+       1  colour or opacity alone  [no dt]
+       1  rotation, scale or shape  [no dt]
+       1  structure (become / rebuilt)  [no dt]
+   e.g. ap1-u4c02-momentum-conservation-collisions/source/scenes.py:2500 S12_TwoDReasoning Transform -> Arrow; live frames after 1654; changes {'position': 408, 'rotation-or-scale-or-shape': 408, 'colour-or-opacity': 331}; dt=False; ['S12_TwoDReasoning.construct.<locals>.<lambda>@scenes.py:2505']
+   e.g. linalg-u6c03-svd/source/scenes.py:630 S06_PerpendicularHunt TransformFromCopy -> VGroup; live frames after 703; changes {'position': 513, 'rotation-or-scale-or-shape': 513}; dt=False; ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. linalg-u6c03-svd/source/scenes.py:630 S06_PerpendicularHunt TransformFromCopy -> VGroup; live frames after 703; changes {'position': 513, 'rotation-or-scale-or-shape': 513}; dt=False; ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. ap1-u4c02-momentum-conservation-collisions/source/scenes.py:2500 S12_TwoDReasoning Transform -> Arrow; live frames after 1654; changes {'position': 408, 'rotation-or-scale-or-shape': 408}; dt=False; ['S12_TwoDReasoning.construct.<locals>.<lambda>@scenes.py:2504']
+   e.g. apchem-u4c02-physical-chemical-reaction-types/source/repair/scenes.py:1189 S09_ElectronTransfer Transform -> VGroup; live frames after 634; changes {'position': 599}; dt=False; ['S09_ElectronTransfer.construct.<locals>.<lambda>@repair/scenes.py:1192']
+   e.g. apchem-u4c02-physical-chemical-reaction-types/source/scenes.py:1189 S09_ElectronTransfer Transform -> VGroup; live frames after 634; changes {'position': 599}; dt=False; ['S09_ElectronTransfer.construct.<locals>.<lambda>@scenes.py:1192']
+
+## MoveToTarget: 3 objects carry a live updater at a frame after it, in 1 scenes, 1 files
+   by class of the first such animation: {'MoveToTarget': 3}
+   dt updater after it: 0
+       2  rotation, scale or shape  [no dt]
+       1  structure (become / rebuilt)  [no dt]
+   e.g. c2-2-proof-d2-white-holes-d1-d93432a3-20261102-201720-ea42/source/S10_ThreeBins.py:107 S10_ThreeBins MoveToTarget -> VGroup; live frames after 1729; changes {'rotation-or-scale-or-shape': 1635}; dt=False; ['S10_ThreeBins.construct.<locals>.<lambda>@S10_ThreeBins.py:108']
+   e.g. c2-2-proof-d2-white-holes-d1-d93432a3-20261102-201720-ea42/source/S10_ThreeBins.py:130 S10_ThreeBins MoveToTarget -> VGroup; live frames after 1402; changes {'rotation-or-scale-or-shape': 1325}; dt=False; ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. c2-2-proof-d2-white-holes-d1-d93432a3-20261102-201720-ea42/source/S10_ThreeBins.py:173 S10_ThreeBins MoveToTarget -> VGroup; live frames after 472; changes {'rotation-or-scale-or-shape': 68, 'colour-or-opacity': 70, 'position': 2, 'structure': 4}; dt=False; ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+
+## .animate: 231 objects carry a live updater at a frame after it, in 153 scenes, 107 files
+   by class of the first such animation: {'_MethodAnimation': 231}
+   dt updater after it: 60
+      68  nothing changed  [no dt]
+      52  position alone  [no dt]
+      35  position alone  [dt]
+      24  rotation, scale or shape + position  [no dt]
+      15  rotation, scale or shape  [no dt]
+      12  rotation, scale or shape  [dt]
+       9  structure (become / rebuilt)  [no dt]
+       6  rotation, scale or shape + position  [dt]
+       3  structure (become / rebuilt)  [dt]
+       2  rotation, scale or shape + colour/opacity + position  [dt]
+       2  nothing changed  [dt]
+       2  position alone + colour/opacity  [no dt]
+       1  rotation, scale or shape + colour/opacity + position  [no dt]
+   e.g. apchem-u6c02-calorimetry-phase-changes/source/scenes.py:102 S02_HeatIsNotTemperature _MethodAnimation -> Pot; live frames after 717; changes {'position': 691, 'rotation-or-scale-or-shape': 691, 'colour-or-opacity': 691}; dt=True; ['Pot.__init__.<locals>.bub@style.py:226', 'Pot.__init__.<locals>.wsp@style.py:247']
+   e.g. ap2-u12c03-induction-faraday/source/scenes.py:1172 S09_RodFlux _MethodAnimation -> Rectangle; live frames after 1020; changes {'position': 957, 'rotation-or-scale-or-shape': 957}; dt=False; ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/source/scenes.py:273 S03_RepeatedHits _MethodAnimation -> Dot; live frames after 1761; changes {'position': 1717}; dt=True; ['S03_RepeatedHits.construct.<locals>.move@scenes.py:263']
+   e.g. apchem-u6c02-calorimetry-phase-changes/source/scenes.py:1281 S10_Payoff _MethodAnimation -> Pot; live frames after 590; changes {'position': 566, 'rotation-or-scale-or-shape': 566, 'colour-or-opacity': 566}; dt=True; ['Pot.__init__.<locals>.bub@style.py:226', 'Pot.__init__.<locals>.wsp@style.py:247']
+   e.g. c2-2-proof-d2-white-holes-d1-d93432a3-20261102-201720-ea42/source/S10_ThreeBins.py:106 S10_ThreeBins _MethodAnimation -> VGroup; live frames after 1729; changes {'rotation-or-scale-or-shape': 1635}; dt=False; ['S10_ThreeBins.construct.<locals>.<lambda>@S10_ThreeBins.py:108']
+   e.g. apchem-u5c05-multistep-profiles-catalysis/source/scenes.py:178 S02_TwoSteps _MethodAnimation -> VGroup; live frames after 1213; changes {'rotation-or-scale-or-shape': 1164, 'position': 249}; dt=True; ['Bubbler._tick@style.py:244']

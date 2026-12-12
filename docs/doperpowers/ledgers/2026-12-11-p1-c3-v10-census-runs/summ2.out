@@ -1,0 +1,121 @@
+# Leaves with a live updater on a copy: 10897 in 6870 plays, 2437 scenes, 640 files
+
+## follows (a copy changes at 2+ frames; no dt updater among the changing copies): leaves 766, plays 633, scenes 359, files 161
+  by class: {'FadeIn': 370, 'FadeOut': 152, 'Indicate': 129, '_MethodAnimation': 93, 'Write': 10, 'Create': 6, 'TransformFromCopy': 2, 'ReplacementTransform': 2, 'Transform': 2}
+  top-level / member: {'top': 761, 'member': 5}  target made: {'begin': 651, 'written': 93, 'none': 16, 'given': 6}
+  roles that changed: {('starting_mobject', 'target_copy', 'target_mobject'): 372, ('starting_mobject', 'target_copy'): 369, ('starting_mobject',): 15, ('other:VGroup', 'starting_mobject'): 10}
+  frames changed per leaf (max over roles): median 22 p90 44 max 268
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:152 S12_MirrorBox (play 16, leaf 0) FadeIn [('starting_mobject', 23), ('target_copy', 23)] ['S12_MirrorBox.construct.<locals>.<lambda>@S12_MirrorBox.py:149']
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:156 S12_MirrorBox (play 18, leaf 0) FadeIn [('starting_mobject', 23), ('target_copy', 23)] ['S12_MirrorBox.construct.<locals>.<lambda>@S12_MirrorBox.py:150']
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:165 S12_MirrorBox (play 20, leaf 0) FadeIn [('starting_mobject', 28), ('target_copy', 28)] ['S12_MirrorBox.construct.<locals>.<lambda>@S12_MirrorBox.py:162']
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:165 S12_MirrorBox (play 20, leaf 1) FadeIn [('starting_mobject', 28), ('target_copy', 28)] ['S12_MirrorBox.construct.<locals>.<lambda>@S12_MirrorBox.py:163']
+
+## steps (a copy changes at 2+ frames; a dt updater on the changing copies): leaves 452, plays 318, scenes 215, files 104
+  by class: {'FadeOut': 212, 'FadeIn': 204, '_MethodAnimation': 16, 'UpdateFromAlphaFunc': 9, 'Indicate': 7, 'Transform': 2, 'ShowPassingFlash': 1, 'GrowFromCenter': 1}
+  top-level / member: {'top': 380, 'member': 72}  target made: {'begin': 424, 'written': 16, 'none': 10, 'given': 2}
+  roles that changed: {('starting_mobject', 'target_copy', 'target_mobject'): 235, ('starting_mobject', 'target_copy'): 204, ('starting_mobject',): 10, ('target_copy', 'target_mobject'): 2, ('target_copy',): 1}
+  frames changed per leaf (max over roles): median 29 p90 45 max 104
+   e.g. apchem-u9c01-entropy/source/scenes.py:193 S01_Hook (play 14, leaf 1) FadeOut [('starting_mobject', 23), ('target_mobject', 23), ('target_copy', 23)] ['S01_Hook.construct.<locals>.upd@scenes.py:125']
+   e.g. apchem-u9c01-entropy/source/scenes.py:365 S03_ScaleUp (play 14, leaf 1) FadeIn [('starting_mobject', 29), ('target_copy', 29)] ['Sim.attach.<locals>.upd@style.py:233']
+   e.g. apchem-u9c01-entropy/source/scenes.py:368 S03_ScaleUp (play 18, leaf 13) FadeOut [('starting_mobject', 23), ('target_mobject', 23), ('target_copy', 23)] ['Sim.attach.<locals>.upd@style.py:233']
+   e.g. apchem-u9c01-entropy/source/scenes.py:460 S04_Boltzmann (play 21, leaf 2) FadeIn [('starting_mobject', 29), ('target_copy', 29)] ['S04_Boltzmann.construct.<locals>.<lambda>@scenes.py:455', 'Sim.attach.<locals>.upd@style.py:233']
+
+## cancelled (the target changes at its first update only): leaves 294, plays 244, scenes 187, files 106
+  by class: {'Indicate': 171, 'FadeOut': 113, '_MethodAnimation': 5, 'ReplacementTransform': 3, 'TransformFromCopy': 1, 'FocusOn': 1}
+  top-level / member: {'top': 294}  target made: {'begin': 285, 'given': 4, 'written': 5}
+  roles that changed: {('target_copy', 'target_mobject'): 269, ('starting_mobject', 'target_copy', 'target_mobject'): 23, ('target_mobject',): 2}
+  frames changed per leaf (max over roles): median 1 p90 1 max 1
+   e.g. calcab-u2c01-defining-derivative/source/scenes.py:1582 S10_DerivativeFunction (play 25, leaf 0) Indicate [('starting_mobject', 0), ('target_mobject', 1), ('target_copy', 1)] ['S10_DerivativeFunction.construct.<locals>.<lambda>@scenes.py:1565']
+   e.g. calcab-u2c01-defining-derivative/source/scenes.py:1586 S10_DerivativeFunction (play 28, leaf 0) Indicate [('starting_mobject', 0), ('target_mobject', 1), ('target_copy', 1)] ['S10_DerivativeFunction.construct.<locals>.<lambda>@scenes.py:1565']
+   e.g. apchem-u3c03-ideal-gas-kmt-real-gases/source/scenes.py:266 S03_MoreMolecules (play 22, leaf 1) Indicate [('starting_mobject', 0), ('target_mobject', 1), ('target_copy', 1)] ['Gauge.__init__.<locals>._upd@style.py:391']
+   e.g. apchem-u3c03-ideal-gas-kmt-real-gases/source/scenes.py:342 S04_Squeeze (play 8, leaf 0) Indicate [('starting_mobject', 0), ('target_mobject', 1), ('target_copy', 1)] ['Gauge.__init__.<locals>._upd@style.py:391']
+
+## first update only, not the target (start copy catching up): leaves 747, plays 590, scenes 450, files 219
+  by class: {'FadeIn': 698, 'Write': 24, 'GrowFromEdge': 7, 'Create': 4, 'FadeTransform': 3, 'Indicate': 3, 'GrowArrow': 2, 'ShowPassingFlash': 2, 'FadeOut': 2, '_MethodAnimation': 1, 'GrowFromCenter': 1}
+  top-level / member: {'top': 678, 'member': 69}  target made: {'begin': 716, 'none': 30, 'written': 1}
+  roles that changed: {('starting_mobject', 'target_copy'): 492, ('starting_mobject',): 225, ('other:VGroup',): 13, ('other:MathTex', 'starting_mobject'): 6, ('starting_mobject', 'target_copy', 'target_mobject'): 5, ('other:VGroup', 'starting_mobject'): 4}
+  frames changed per leaf (max over roles): median 1 p90 1 max 1
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:112 S09_BeadRow (play 23, leaf 0) FadeIn [('starting_mobject', 1), ('target_copy', 1)] ['S09_BeadRow.construct.<locals>.<lambda>@S09_BeadRow.py:93']
+   e.g. local-apcmp1-u12c03-induction-faraday/source/S11_RodEnergy.py:126 S11_RodEnergy (play 15, leaf 0) FadeIn [('starting_mobject', 1), ('target_copy', 1)] ['S11_RodEnergy.construct.<locals>.<lambda>@S11_RodEnergy.py:125']
+   e.g. regress-pin-e3a922fd-eval23-wqm4jl/source/scenes.py:121 S01_Hook (play 5, leaf 0) FadeIn [('starting_mobject', 1), ('target_copy', 0)] ['slope_readout.<locals>.<lambda>@style.py:191']
+   e.g. regress-pin-e3a922fd-eval23-wqm4jl/source/scenes.py:485 S04_Nudge (play 2, leaf 0) FadeIn [('starting_mobject', 1), ('target_copy', 0)] ['S04_Nudge.construct.<locals>.<lambda>@scenes.py:477']
+
+## live, unchanged: leaves 8638, plays 5515, scenes 2184, files 604
+  by class: {'FadeIn': 4409, 'FadeOut': 2537, 'Indicate': 824, 'Create': 503, '_MethodAnimation': 106, 'GrowArrow': 104, 'ReplacementTransform': 35, 'TransformFromCopy': 26, 'GrowFromCenter': 24, 'Write': 24, 'GrowFromEdge': 15, 'GrowFromPoint': 10}
+  top-level / member: {'top': 8465, 'member': 173}  target made: {'begin': 7928, 'none': 536, 'given': 66, 'written': 108}
+  roles that changed: {(): 8638}
+  frames changed per leaf (max over roles): median 0 p90 0 max 0
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:101 S12_MirrorBox (play 3, leaf 0) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['LightBox.__init__.<locals>.<lambda>@S12_MirrorBox.py:43']
+   e.g. regress-c46-15020d2a-eval23-gebs9w/source/S03_Rate.py:144 S03_Rate (play 31, leaf 0) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+
+## always_redraw on a copy (all): leaves 6431, plays 4147, scenes 1790, files 511
+  by class: {'FadeIn': 3198, 'FadeOut': 2014, 'Indicate': 531, 'Create': 456, 'GrowArrow': 103, 'ReplacementTransform': 31, 'TransformFromCopy': 26, 'GrowFromCenter': 20, '_MethodAnimation': 19, 'GrowFromEdge': 15, 'Write': 8, 'GrowFromPoint': 6}
+  top-level / member: {'top': 6349, 'member': 82}  target made: {'begin': 5888, 'none': 464, 'given': 58, 'written': 21}
+  roles that changed: {(): 6339, ('starting_mobject', 'target_copy', 'target_mobject'): 37, ('starting_mobject', 'target_copy'): 36, ('target_copy', 'target_mobject'): 16, ('starting_mobject',): 2, ('target_mobject',): 1}
+  frames changed per leaf (max over roles): median 0 p90 0 max 37
+   e.g. regress-c46-15020d2a-eval23-gebs9w/source/S03_Rate.py:144 S03_Rate (play 31, leaf 0) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. local-apcmp2-u12c03-induction-faraday/source/S06_FaradayExample.py:163 S06_FaradayExample (play 39, leaf 1) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+
+## always_redraw on a copy whose become rewrote the animated object itself: leaves 6370, plays 4100, scenes 1771, files 511
+  by class: {'FadeIn': 3182, 'FadeOut': 2012, 'Indicate': 531, 'Create': 456, 'GrowArrow': 101, 'GrowFromCenter': 20, '_MethodAnimation': 19, 'GrowFromEdge': 15, 'ReplacementTransform': 12, 'Write': 7, 'TransformFromCopy': 6, 'GrowFromPoint': 6}
+  top-level / member: {'top': 6288, 'member': 82}  target made: {'begin': 5868, 'none': 463, 'given': 18, 'written': 21}
+  roles that changed: {(): 6279, ('starting_mobject', 'target_copy', 'target_mobject'): 37, ('starting_mobject', 'target_copy'): 36, ('target_copy', 'target_mobject'): 16, ('starting_mobject',): 2}
+  frames changed per leaf (max over roles): median 0 p90 0 max 37
+   e.g. regress-c46-15020d2a-eval23-gebs9w/source/S03_Rate.py:144 S03_Rate (play 31, leaf 0) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. local-apcmp2-u12c03-induction-faraday/source/S06_FaradayExample.py:163 S06_FaradayExample (play 39, leaf 1) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+   e.g. local-apcmp2-u12c03-induction-faraday/source/S06_FaradayExample.py:179 S06_FaradayExample (play 40, leaf 1) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['always_redraw.<locals>.<lambda>@manim:mobject_update_utils.py:105']
+
+## a copy's updater changed other objects of the scene: leaves 332, plays 257, scenes 112, files 33
+  by class: {'FadeIn': 163, 'FadeOut': 84, 'Indicate': 76, '_MethodAnimation': 5, 'TransformFromCopy': 2, 'Write': 2}
+  top-level / member: {'top': 328, 'member': 4}  target made: {'begin': 323, 'written': 5, 'given': 2, 'none': 2}
+  roles that changed: {(): 295, ('target_copy', 'target_mobject'): 17, ('starting_mobject', 'target_copy', 'target_mobject'): 10, ('starting_mobject', 'target_copy'): 10}
+  frames changed per leaf (max over roles): median 0 p90 1 max 41
+   e.g. apchem-u9c01-entropy/source/scenes.py:1275 S10_GasMoles (play 18, leaf 1) FadeOut [('starting_mobject', 0), ('target_mobject', 0), ('target_copy', 0)] ['S10_GasMoles.construct.<locals>.<lambda>@scenes.py:1225']
+   e.g. c43fork-u9c01-kinetic-theory-ideal-gas/source/S04_ManyMolecules.py:94 S04_ManyMolecules (play 0, leaf 1) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['S04_ManyMolecules.construct.<locals>.place_n@S04_ManyMolecules.py:83']
+   e.g. ap2-u9c03-first-law-pv-diagrams/source/repair/scenes.py:928 S08_Isotherms (play 6, leaf 0) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['live.<locals>.upd@repair/style.py:358']
+
+## members of a group with a live copy (all): leaves 319, plays 72, scenes 64, files 51
+  by class: {'FadeIn': 275, 'Create': 25, '_MethodAnimation': 5, 'Write': 5, 'GrowFromEdge': 4, 'GrowFromCenter': 3, 'GrowArrow': 2}
+  top-level / member: {'member': 319}  target made: {'begin': 284, 'none': 30, 'written': 5}
+  roles that changed: {(): 173, ('starting_mobject', 'target_copy'): 116, ('starting_mobject',): 27, ('other:MathTex', 'starting_mobject'): 3}
+  frames changed per leaf (max over roles): median 0 p90 29 max 171
+   e.g. regress-g2-w5-eval925-56hxry/source/S07_PassingShip.py:43 S07_PassingShip (play 3, leaf 0) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['event_dot.<locals>.<lambda>@helpers.py:263']
+   e.g. regress-g2-w5-eval925-56hxry/source/S07_PassingShip.py:43 S07_PassingShip (play 3, leaf 1) FadeIn [('starting_mobject', 0), ('target_copy', 0)] ['event_dot.<locals>.<lambda>@helpers.py:263']
+
+## members whose starting copy is suspended while the target is live: leaves 5, plays 2, scenes 2, files 2
+  by class: {'_MethodAnimation': 5}
+  top-level / member: {'member': 5}  target made: {'written': 5}
+  roles that changed: {(): 5}
+  frames changed per leaf (max over roles): median 0 p90 0 max 0
+   e.g. amc10-u3c03-overcounting/source/scenes.py:204 S03_Blocks (play 5, leaf 0) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S03_Blocks.construct.<locals>.<lambda>@scenes.py:200']
+   e.g. scratch-kube23-assembled/source/S12_HowMany.py:119 S12_HowMany (play 14, leaf 0) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S12_HowMany.construct.<locals>.make_slot.<locals>.upd@S12_HowMany.py:39']
+   e.g. scratch-kube23-assembled/source/S12_HowMany.py:119 S12_HowMany (play 14, leaf 1) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S12_HowMany.construct.<locals>.make_slot.<locals>.upd@S12_HowMany.py:39']
+
+##   ... and the target changed: leaves 0, plays 0, scenes 0, files 0
+  by class: {}
+  top-level / member: {}  target made: {}
+  roles that changed: {}
+
+## dt updaters on copies: plays x updater functions by the most copies that ran it in one frame: {1: 12, 2: 223, 3: 249, 4: 1, 6: 11, 9: 10, 12: 6, 15: 1}
+   (state kept outside the mobject is stepped that many times per frame)
+
+## .animate leaves 40686; members of a group 13469; on an object with an updater 225; both 5
+
+## .animate members with a live copy: leaves 5, plays 2, scenes 2, files 2
+  by class: {'_MethodAnimation': 5}
+  top-level / member: {'member': 5}  target made: {'written': 5}
+  roles that changed: {(): 5}
+  frames changed per leaf (max over roles): median 0 p90 0 max 0
+   e.g. amc10-u3c03-overcounting/source/scenes.py:204 S03_Blocks (play 5, leaf 0) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S03_Blocks.construct.<locals>.<lambda>@scenes.py:200']
+   e.g. scratch-kube23-assembled/source/S12_HowMany.py:119 S12_HowMany (play 14, leaf 0) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S12_HowMany.construct.<locals>.make_slot.<locals>.upd@S12_HowMany.py:39']
+   e.g. scratch-kube23-assembled/source/S12_HowMany.py:119 S12_HowMany (play 14, leaf 1) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S12_HowMany.construct.<locals>.make_slot.<locals>.upd@S12_HowMany.py:39']
+   e.g. scratch-kube23-assembled/source/S12_HowMany.py:119 S12_HowMany (play 14, leaf 2) _MethodAnimation [('target_mobject', 0), ('target_copy', 0)] ['S12_HowMany.construct.<locals>.make_slot.<locals>.upd@S12_HowMany.py:39']
+
+##   ... whose copy changed: leaves 0, plays 0, scenes 0, files 0
+  by class: {}
+  top-level / member: {}  target made: {}
+  roles that changed: {}
+  ApplyMethod leaves 0 {}
+
+## animation leaves by class (all plays): {'FadeIn': 61278, 'Wait': 55419, 'FadeOut': 45261, '_MethodAnimation': 40686, 'Create': 19730, 'Write': 16834, 'Indicate': 15306, 'ShowPassingFlash': 14290, 'ReplacementTransform': 5728, 'Transform': 4864, 'GrowArrow': 4374, 'GrowFromCenter': 3247, 'TransformFromCopy': 2193, 'GrowFromEdge': 2145, 'MoveAlongPath': 468, 'Rotate': 401, 'UpdateFromAlphaFunc': 283, 'FadeTransform': 215, 'GrowFromPoint': 161, 'ChangeDecimalToValue': 151, 'Pulse': 82, 'Wiggle': 72, 'MoveToTarget': 58, 'ApplyFunction': 50, 'DrawBorderThenFill': 43}
+   of which top-level/member: {'top': 171146, 'group': 66893}

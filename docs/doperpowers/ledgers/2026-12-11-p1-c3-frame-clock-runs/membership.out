@@ -1,0 +1,3 @@
+after play 1 (15 frames): {'faded out in play 1': 46}
+after play 2 (15 frames): {'faded out in play 1': 46, 'faded in by play 2': 32}
+after wait 0.5 (15 frames, not static: 'late' is time-based and in the scene): {'faded out in play 1': 46, 'faded in by play 2': 49}

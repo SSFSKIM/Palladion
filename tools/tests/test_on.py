@@ -63,7 +63,9 @@ def test_a_sync_into_a_checkout_with_a_process_in_it_is_refused_and_writes_nothi
     assert (home / "c1/wt/.pld-sync-commit").read_text() == "worktree\n"  # the record is untouched
 
 
-def test_a_daemon_left_running_is_named_with_how_to_stop_it(machine):
+def test_a_daemon_left_running_is_named_as_possibly_shared_with_what_harms_nobody(machine):
+    # Checkouts whose palladiond has the same bytes share one daemon (CLAUDE.md, Traps): the
+    # refusal says stopping it ends every job on it, and offers waiting or --no-sync, never a stop.
     checkout, home, env, on = machine
     p = started_in(home / "c1/wt", name="palladiond")
     try:
@@ -72,8 +74,20 @@ def test_a_daemon_left_running_is_named_with_how_to_stop_it(machine):
         p.kill()
         p.wait()
     assert r.returncode == 1
-    assert (f"{p.pid} palladiond (a Palladion daemon, safe to stop: "
-            f"`palladion daemon stop` from that checkout, or `kill {p.pid}`)") in r.stderr, r.stderr
+    note = r.stderr.split(f"{p.pid} palladiond (", 1)[1]
+    assert note.startswith("a Palladion daemon, which may be another session's") and "shares one" in note, r.stderr
+    assert "stopping it ends every job on it" in note and "wait for that" in note, r.stderr
+    assert "Wait for them or end only those that are yours, or run beside them with --no-sync" in note, r.stderr
+    assert "safe to stop" not in r.stderr and "daemon stop" not in r.stderr and f"kill {p.pid}" not in r.stderr, r.stderr
+
+
+def test_a_daemon_note_offers_waiting_and_leaves_the_rest_to_its_caller():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_lib
+
+    note = on_lib.describe_procs([f"proc\t123\t{on_lib.DAEMON}\t\t\t"])  # the gate's refusal has no --no-sync
+    assert "stopping it ends every job on it" in note and "wait for that" in note
+    assert "--no-sync" not in note and "safe to stop" not in note
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="a command name apart from the file is Linux's")
@@ -88,7 +102,7 @@ def test_a_daemon_that_reexecuted_itself_is_still_named_as_one(machine):
     finally:
         p.kill()
         p.wait()
-    assert r.returncode == 1 and f"{p.pid} palladiond (a Palladion daemon, safe to stop" in r.stderr, r.stderr
+    assert r.returncode == 1 and f"{p.pid} palladiond (a Palladion daemon, which may be" in r.stderr, r.stderr
 
 
 def test_no_sync_runs_beside_them(machine):

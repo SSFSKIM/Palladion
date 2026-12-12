@@ -29,7 +29,9 @@ is `sq` and `scene:<class>` otherwise. The object an animation's role names is u
 hidden copy, but not always: `TransformFromCopy(sq, ...)` holds `sq` itself as its
 `target_mobject` (the release passes its arguments swapped to `Transform`), so in those rows a
 `target_mobject` call runs the square's own updaters a second time each frame, beside the
-scene's `self` call.
+scene's `self` call. Each call also holds `is_sq`, whether its object is `sq` itself (by
+identity, `m is sq`), so a reader tells a second call on the square from a call on a copy
+without inferring it from the role.
 
 The golden is `goldens/live_copies.json`: `_golden.write`'s document, whose `cases` are the
 rows' records (V5's JSONL lines, one per case). Each record holds `row`, `release`, `fps`,
@@ -129,7 +131,7 @@ class Log:
         return "self" if m is self.sq else f"scene:{type(m).__name__}"
     def note(self, name, m, dt):
         self.calls.append({"updater": name, "phase": self.phase(), "frame": self.frame, "role": self.role(m),
-                           "dt": float(dt), **({"play": self.play} if self.multi else {})})
+                           "is_sq": m is self.sq, "dt": float(dt), **({"play": self.play} if self.multi else {})})
 
 
 def fixture(log: Log, sq, only_a2=False, tracker_updater=True):
@@ -339,6 +341,15 @@ ROLE_CHECKS = {"Write": lambda r: len(anim_roles(r)) == 2,
                and any(c["role"] == "self" for c in r["calls"] if c["updater"] == "C1" and c["frame"] == 5)}
 
 
+def is_sq_ok(rec, c) -> bool:
+    """Stated before the table was regenerated with `is_sq`: true on the scene's `self` calls and on
+    TransformFromCopy's `target_mobject` calls, false on every other animation's copy roles and on
+    `scene:<class>` calls."""
+    if c["role"] == "self" or (rec["row"]["class"] == "TransformFromCopy" and c["role"] == "target_mobject"):
+        return c["is_sq"] is True
+    return c["is_sq"] is False
+
+
 def check(records) -> None:
     for rec in records:
         row = rec["row"]
@@ -350,6 +361,9 @@ def check(records) -> None:
         if row["placement"] == "top" and row["variant"] == "default" and row["class"] in ROLE_CHECKS:
             if not ROLE_CHECKS[row["class"]](rec):
                 sys.exit(f"{row}: the animation's C1 calls at frame 5 have roles {anim_roles(rec)}")
+        odd = sorted({(c["role"], c["is_sq"]) for c in rec["calls"] if not is_sq_ok(rec, c)})
+        if odd:
+            sys.exit(f"{row}: is_sq differs from the stated check on roles {odd}")
         bad = [c["role"] for c in rec["calls"] if c["role"].startswith("animation:")]
         if bad:
             sys.exit(f"{row}: an animation's call on an object it does not hold: {bad[:3]}")

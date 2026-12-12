@@ -95,12 +95,6 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
   const S::ScenePackage& pkg = *package.package();
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
   const Frame f = frame_of(pkg);
-  // The entity of each node's own geometry (FD5: entry i + 1 names node i, sub-element -1).
-  std::vector<std::uint32_t> entity(nodes ? nodes->size() : 0, 0);
-  if (const auto* es = pkg.entities())
-    for (std::uint32_t e = 1; e < es->size(); ++e)
-      if (es->Get(e)->sub_element() < 0 && es->Get(e)->node() < entity.size() && entity[es->Get(e)->node()] == 0)
-        entity[es->Get(e)->node()] = e;
   const eval::FrameGrid& grid = evaluator.grid();
   std::string o = "{\n  \"format\": \"palladion.layout/0\",\n  \"frame_size\": [" + num(2 * f.half_w) + ", " +
                   num(2 * f.half_h) + "],\n  \"frame_rate\": [" + std::to_string(grid.num()) + ", " +
@@ -115,7 +109,7 @@ std::string layout_dump(const ir::Container& package, const eval::SceneEvaluator
       const eval::EvaluatedNode& e = s.nodes[i];
       char id[24];
       std::snprintf(id, sizeof id, "%016" PRIx64, n->id());
-      o += std::string(i ? "," : "") + "\n      {\"entity\": " + std::to_string(entity[i]) + ", \"node_id\": \"" + id +
+      o += std::string(i ? "," : "") + "\n      {\"entity\": " + std::to_string(evaluator.entity(i)) + ", \"node_id\": \"" + id +
            "\", \"type\": " + json_string(n->type_name() ? n->type_name()->string_view() : "") +
            ", \"key\": " + (n->key() ? json_string(n->key()->string_view()) : "null") + ", \"parent\": " +
            std::to_string(n->parent());

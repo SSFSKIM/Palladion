@@ -45,7 +45,8 @@ def test_case_decodes_and_its_live_copies_are_the_ruling(case):
         style = decode(run["style"])
         assert style.shape == (rows, units, 9) and np.isfinite(style).all()
         assert len(run["present"]) == rows and len(run["calls"]) == rows
-        assert len(run["live"]) >= len(names)
+        played = names["play"] if isinstance(names, dict) else names  # a dict also edits the list first
+        assert len(run["live"]) >= len(played)
         for cls, where, carries, live in run["live"]:
             assert live == expected_live(cls, where, carries), (cls, where, carries, live)
 

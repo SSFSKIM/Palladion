@@ -1,0 +1,333 @@
+// The hashes of the plan's Contracts section (NX2): each one's preimage restated here from the
+// table, independently of hashes.cpp, and its bytes and hash pinned by golden values committed
+// with this test (tests/data/golden_leaves.txt). A change to either is an epoch change that goes
+// through the composite's writer, never a golden regenerated to pass.
+//
+// PLD_SCENE_WRITE_GOLDENS=<file> writes the goldens this build computes, for a new kind only.
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+
+#include "palladion/scene/hashes.h"
+
+namespace palladion::scene {
+namespace {
+
+namespace S = palladion::schema;
+
+/// The contract's parts, written out longhand.
+class Pre {
+ public:
+  explicit Pre(std::string_view domain) {
+    u64(domain.size());
+    for (char c : domain) b_.push_back(std::uint8_t(c));
+  }
+  Pre& u8(std::uint8_t v) {
+    b_.push_back(v);
+    return *this;
+  }
+  Pre& u32(std::uint32_t v) {
+    for (int k = 0; k < 4; ++k) b_.push_back(std::uint8_t(v >> (8 * k)));
+    return *this;
+  }
+  Pre& u64(std::uint64_t v) {
+    for (int k = 0; k < 8; ++k) b_.push_back(std::uint8_t(v >> (8 * k)));
+    return *this;
+  }
+  Pre& f32(float v) {
+    std::uint32_t bits;
+    std::memcpy(&bits, &v, 4);
+    return u32(bits);
+  }
+  template <class A>
+  Pre& f32s(const A& a) {
+    for (float v : a) f32(v);
+    return *this;
+  }
+  Pre& hash(const Hash& h) {
+    b_.insert(b_.end(), h.bytes.begin(), h.bytes.end());
+    return *this;
+  }
+  const Bytes& bytes() const { return b_; }
+
+ private:
+  Bytes b_;
+};
+
+Hash filled(std::uint8_t first) {
+  Hash h;
+  for (std::size_t k = 0; k < 32; ++k) h.bytes[k] = std::uint8_t(first + 3 * k);
+  return h;
+}
+
+std::string hex(const Bytes& b) {
+  static const char* d = "0123456789abcdef";
+  std::string s;
+  for (std::uint8_t x : b) {
+    s.push_back(d[x >> 4]);
+    s.push_back(d[x & 15]);
+  }
+  return s;
+}
+
+// ---- One record of each kind ------------------------------------------------------------------
+
+const std::vector<std::uint8_t> kVerbs = {0, 1, 2, 3, 4};
+const std::vector<Vec2> kPoints = {{0.5f, -1.25f}, {2, 3}, {-0.0f, 7.75f}, {1e-30f, -2}, {4, 4}, {5, 6}, {0.5f, -1.25f}};
+
+Draw2 resource_draw() {
+  Draw2 d;
+  d.geometry = GeometryRef::resource(filled(7));
+  d.transform = {1.5f, 0.25f, -0.5f, 2, 10, -20};
+  d.fill_rule = S::FillRule::EvenOdd;
+  d.color = {0.25f, 0.5f, 0.75f, 1};
+  d.opacity = 0.5f;
+  d.entity = 99;  // beside the record, in no hash
+  return d;
+}
+
+Draw2 generated_draw() {
+  Draw2 d;
+  d.geometry = GeometryRef::generated(make_path32(kVerbs, kPoints));
+  d.transform = {1, 0, 0, 1, 3.25f, -1};
+  d.scene_map = Affine2{2, 0, 0, 2, 6.5f, -2};
+  d.stroke = Stroke{0.125f, S::LineJoin::Round, S::LineCap::Square, 4};
+  d.color = {1, 0, 0, 0.75f};
+  d.opacity = 1;
+  return d;
+}
+
+Mat4 translation(float x, float y, float z) { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}; }
+
+Draw3 mesh_draw() {
+  Draw3 d;
+  d.kind = Draw3::Kind::Mesh;
+  d.mesh = filled(40);
+  d.model = {translation(0, 0, -5), translation(1, 0, -5)};
+  d.material = {{0.5f, 0.5f, 0.5f, 0.5f}, 0.25f, 0.75f, {1, 2, 3}};
+  d.translucent = true;
+  d.domain = S::RadiometricDomain::SceneReferred;
+  d.double_sided = true;
+  d.entity = 3;
+  return d;
+}
+
+Draw3 kernel_draw() {
+  Draw3 d;
+  d.kind = Draw3::Kind::Kernel;
+  d.kernel = {filled(80), {7, 8, 9}, 2, {0.5f, 1.5f}, 33, 17, {0, 1, -2, 2}};
+  d.model = {translation(0, 2, -4)};
+  d.material = {{1, 1, 1, 1}, 0, 0, {0, 0, 0}};
+  d.domain = S::RadiometricDomain::DisplayReferred;
+  return d;
+}
+
+View view() {
+  View v;
+  v.background = {0.1f, 0.2f, 0.3f};
+  v.frame_size = {14.2222f, 8};
+  v.exposure_ev100 = -0.263f;
+  v.steps.push_back({translation(0, 0, -10), S::Projection::Perspective, 0.6f, 0, 0.1f, 100});
+  v.steps.push_back({translation(0.5f, 0, -10), S::Projection::Orthographic, 0, 8, 0.25f, 50});
+  return v;
+}
+
+struct World {
+  Draw2 a = resource_draw(), b = generated_draw();
+  Draw3 m = mesh_draw(), k = kernel_draw();
+  Card card;
+  View v = view();
+  Scene3 s;
+  World() {
+    seal(a);
+    seal(b);
+    seal(m);
+    seal(k);
+    auto content = std::make_shared<CardContent>();
+    content->draws = {a, b};
+    content->hash = card_content_hash(content->draws);
+    card.plane = {translation(0, 0, -3), translation(0, 1, -3)};
+    card.domain = S::RadiometricDomain::DisplayReferred;
+    card.content = content;
+    card.entity = 4;
+    card.leaf = card_leaf(card);
+    v.hash = view_hash(v);
+    s.lights = {{{0, 0, 1}, {1, 0.9f, 0.8f}, 1000}, {{1, 0, 0}, {0.5f, 0.5f, 0.5f}, 20}};
+    s.environment = {0.01f, 0.02f, 0.03f};
+    s.draws = {m, k};
+    s.cards = {card};
+    s.hash = scene3_hash(s);
+  }
+};
+
+// ---- The contract restated ---------------------------------------------------------------------
+
+Pre path32_pre(const std::vector<std::uint8_t>& verbs, const std::vector<Vec2>& points) {
+  Pre p("palladion.scene.path32.v1");
+  p.u64(verbs.size());
+  for (auto v : verbs) p.u8(v);
+  p.u64(points.size());
+  for (const Vec2& q : points) p.f32(q[0]).f32(q[1]);
+  return p;
+}
+
+Pre draw2_pre(const Draw2& d) {
+  Pre p("palladion.scene.draw2.v1");
+  p.u8(std::uint8_t(d.geometry.kind)).hash(d.geometry.hash).f32s(d.transform);
+  if (d.scene_map)
+    p.u8(1).f32s(*d.scene_map);
+  else
+    p.u8(0);
+  p.u8(std::uint8_t(d.fill_rule));
+  if (d.stroke)
+    p.u8(1).f32(d.stroke->width).u8(std::uint8_t(d.stroke->join)).u8(std::uint8_t(d.stroke->cap)).f32(d.stroke->miter_limit);
+  else
+    p.u8(0);
+  p.u8(0).f32s(d.color).f32(d.opacity);  // paint kind 0: solid
+  return p;
+}
+
+Pre draw3_pre(const Draw3& d) {
+  Pre p("palladion.scene.draw3.v1");
+  p.u8(std::uint8_t(d.kind));
+  if (d.kind == Draw3::Kind::Mesh) {
+    p.hash(d.mesh);
+  } else {
+    p.hash(d.kernel.kernel).u64(d.kernel.outputs.size());
+    for (auto o : d.kernel.outputs) p.u32(o);
+    p.u32(d.kernel.leaf_count).u64(d.kernel.params.size()).f32s(d.kernel.params);
+    p.u32(d.kernel.u_samples).u32(d.kernel.v_samples).f32s(d.kernel.domain);
+  }
+  p.u64(d.model.size());
+  for (const Mat4& m : d.model) p.f32s(m);
+  p.f32s(d.material.base_color).f32(d.material.metalness).f32(d.material.roughness).f32s(d.material.emission);
+  p.u8(d.translucent).u8(std::uint8_t(d.domain)).u8(d.double_sided);
+  return p;
+}
+
+Pre leaves_pre(std::string_view domain, const std::vector<Hash>& leaves) {
+  Pre p(domain);
+  p.u64(leaves.size());
+  for (const Hash& h : leaves) p.hash(h);
+  return p;
+}
+
+Pre card_pre(const Card& c) {
+  Pre p("palladion.scene.card.v1");
+  p.u64(c.plane.size());
+  for (const Mat4& m : c.plane) p.f32s(m);
+  p.u8(std::uint8_t(c.domain)).hash(c.content->hash);
+  return p;
+}
+
+Pre view_pre(const View& v) {
+  Pre p("palladion.scene.view.v1");
+  p.f32s(v.background).f32s(v.frame_size).f32(v.exposure_ev100).u64(v.steps.size());
+  for (const CameraStep& c : v.steps)
+    p.f32s(c.view_from_world).u8(std::uint8_t(c.projection)).f32(c.vertical_fov).f32(c.ortho_height).f32(c.near).f32(c.far);
+  return p;
+}
+
+Pre scene3_pre(const Scene3& s) {
+  Pre p("palladion.scene.scene3.v1");
+  p.u64(s.lights.size());
+  for (const Light& l : s.lights) p.f32s(l.direction).f32s(l.color).f32(l.illuminance);
+  p.f32s(s.environment).u64(s.draws.size());
+  for (const Draw3& d : s.draws) p.hash(d.leaf);
+  p.u64(s.cards.size());
+  for (const Card& c : s.cards) p.hash(c.leaf);
+  return p;
+}
+
+struct Computed {
+  Bytes preimage;
+  Hash hash;
+};
+
+/// Every kind: what hashes.cpp hashed, and its hash.
+std::map<std::string, Computed> computed(const World& w, std::map<std::string, Bytes>* restated) {
+  std::map<std::string, Computed> out;
+  const auto put = [&](const std::string& name, const Pre& expected, auto&& fn) {
+    Computed c;
+    c.hash = fn(&c.preimage);
+    out[name] = c;
+    if (restated) (*restated)[name] = expected.bytes();
+  };
+  put("path32", path32_pre(kVerbs, kPoints), [&](Bytes* b) { return path32_hash(kVerbs, kPoints, b); });
+  put("draw2-resource", draw2_pre(w.a), [&](Bytes* b) { return draw2_leaf(w.a, b); });
+  put("draw2-generated", draw2_pre(w.b), [&](Bytes* b) { return draw2_leaf(w.b, b); });
+  put("draw3-mesh", draw3_pre(w.m), [&](Bytes* b) { return draw3_leaf(w.m, b); });
+  put("draw3-kernel", draw3_pre(w.k), [&](Bytes* b) { return draw3_leaf(w.k, b); });
+  put("card-content", leaves_pre("palladion.scene.card-content.v1", {w.a.leaf, w.b.leaf}),
+      [&](Bytes* b) { return card_content_hash(w.card.content->draws, b); });
+  put("card", card_pre(w.card), [&](Bytes* b) { return card_leaf(w.card, b); });
+  put("view", view_pre(w.v), [&](Bytes* b) { return view_hash(w.v, b); });
+  put("scene3", scene3_pre(w.s), [&](Bytes* b) { return scene3_hash(w.s, b); });
+  const std::vector<const Draw2*> step = {&w.b, &w.a};
+  put("overlay-step", leaves_pre("palladion.scene.overlay-step.v1", {w.b.leaf, w.a.leaf}),
+      [&](Bytes* b) { return overlay_step_hash(step, b); });
+  const std::vector<Hash> steps = {filled(1), filled(2)};
+  Pre sections("palladion.scene.sections.v1");
+  sections.hash(w.v.hash).hash(w.s.hash).u64(2).hash(steps[0]).hash(steps[1]);
+  put("sections", sections, [&](Bytes* b) { return sections_digest(w.v.hash, w.s.hash, steps, b); });
+  return out;
+}
+
+TEST(SceneHashes, EachPreimageIsTheContractsAndHashesToItsHash) {
+  const World w;
+  std::map<std::string, Bytes> restated;
+  const auto got = computed(w, &restated);
+  for (const auto& [name, c] : got) {
+    EXPECT_EQ(hex(c.preimage), hex(restated.at(name))) << name << ": the bytes hashed are not the contract's";
+    EXPECT_EQ(c.hash, ir::blake3(c.preimage)) << name;
+  }
+  // Records hold their leaf of what is stored, entity aside.
+  Draw2 a = w.a;
+  a.entity = 12345;
+  EXPECT_EQ(draw2_leaf(a), w.a.leaf);
+  EXPECT_EQ(w.b.geometry.hash, path32_hash(kVerbs, kPoints));
+}
+
+TEST(SceneHashes, GoldenBytesOfEveryKind) {
+  const World w;
+  const auto got = computed(w, nullptr);
+  if (const char* out = std::getenv("PLD_SCENE_WRITE_GOLDENS")) {
+    std::ofstream f(out);
+    for (const auto& [name, c] : got) f << name << ' ' << c.hash.hex() << ' ' << hex(c.preimage) << '\n';
+  }
+  std::ifstream in(PLD_SCENE_GOLDENS);
+  ASSERT_TRUE(in) << PLD_SCENE_GOLDENS;
+  std::map<std::string, std::pair<std::string, std::string>> golden;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream s(line);
+    std::string name, h, pre;
+    s >> name >> h >> pre;
+    golden[name] = {h, pre};
+  }
+  EXPECT_EQ(golden.size(), got.size());
+  for (const auto& [name, c] : got) {
+    ASSERT_TRUE(golden.count(name)) << name << " has no golden";
+    EXPECT_EQ(hex(c.preimage), golden[name].second) << name << ": preimage";
+    EXPECT_EQ(c.hash.hex(), golden[name].first) << name << ": hash";
+  }
+}
+
+TEST(SceneHashes, AFloatIsHashedAsItsBitsWithNothingNormalised) {
+  Draw2 a = resource_draw(), b = resource_draw();
+  a.opacity = 0.0f;
+  b.opacity = -0.0f;
+  EXPECT_NE(draw2_leaf(a), draw2_leaf(b));
+  Draw2 c = resource_draw();
+  c.scene_map = Affine2{};
+  EXPECT_NE(draw2_leaf(c), draw2_leaf(resource_draw()));  // present and zero is not absent
+}
+
+}  // namespace
+}  // namespace palladion::scene
