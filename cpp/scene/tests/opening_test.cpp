@@ -291,33 +291,32 @@ TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
   EXPECT_EQ(cache.counts().opened, 1u);
 }
 
-/// Every geometry hash a description names (2D geometry and meshes), and by draw: (overlay step or
-/// card, entity, ordinal among the entity's draws there) -> its geometry hash.
-struct Named {
-  std::set<ir::Hash> hashes;
-  std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, ir::Hash> by_draw;
-};
-Named named(const FrameDescription& d) {
-  Named out;
+/// A draw's place in a description: (overlay step, card (1000 + c) or the 3D section (kScene3),
+/// entity, ordinal among the entity's draws there).
+using DrawAt = std::tuple<std::size_t, std::uint32_t, std::uint32_t>;
+constexpr std::size_t kScene3 = std::size_t(1) << 30;
+
+/// Every draw's geometry a description names, by draw: a 2D draw's geometry hash, a mesh's hash.
+std::map<DrawAt, ir::Hash> named(const FrameDescription& d) {
+  std::map<DrawAt, ir::Hash> out;
   std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> ordinal;
-  auto add = [&](std::size_t where, const Draw2& x) {
-    out.hashes.insert(x.geometry.hash);
-    out.by_draw[{where, x.entity, ordinal[{where, x.entity}]++}] = x.geometry.hash;
+  auto add = [&](std::size_t where, std::uint32_t entity, const ir::Hash& h) {
+    out[{where, entity, ordinal[{where, entity}]++}] = h;
   };
   for (std::size_t s = 0; s < d.overlay.size(); ++s)
-    for (const Draw2* x : d.overlay[s]->draws) add(s, *x);
+    for (const Draw2* x : d.overlay[s]->draws) add(s, x->entity, x->geometry.hash);
   for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
-    for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x);
+    for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x.entity, x.geometry.hash);
   for (const Draw3& x : d.scene3->draws)
-    if (x.kind == Draw3::Kind::Mesh) out.hashes.insert(x.mesh);
+    if (x.kind == Draw3::Kind::Mesh) add(kScene3, x.entity, x.mesh);
   return out;
 }
 
-/// What trunk's snapshot of a frame draws, by draw (as Named keys them): the geometry's own content
-/// (a resource's package hash; a generated path's verbs and points), independent of N1's hashing.
-std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> trunk_geometry(
-    const FrameDescription& d) {
-  std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> out;
+/// What trunk's snapshot of a frame draws, by draw (as named() keys them): the geometry's own content
+/// (a resource's or a mesh's package hash; a generated path's verbs and points), independent of
+/// N1's hashing.
+std::map<DrawAt, std::vector<std::uint8_t>> trunk_geometry(const FrameDescription& d) {
+  std::map<DrawAt, std::vector<std::uint8_t>> out;
   std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> ordinal;
   auto add = [&](std::size_t where, const Draw2& x) {
     std::vector<std::uint8_t> c{std::uint8_t(x.geometry.kind)};
@@ -335,6 +334,13 @@ std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, std::vector<std:
     for (const Draw2* x : d.overlay[s]->draws) add(s, *x);
   for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
     for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x);
+  for (const Draw3& x : d.scene3->draws)
+    if (x.kind == Draw3::Kind::Mesh) {
+      // A mesh by its kind (apart from any 2D geometry's) and its package hash.
+      std::vector<std::uint8_t> c{0xff};
+      c.insert(c.end(), x.mesh.bytes.begin(), x.mesh.bytes.end());
+      out[{kScene3, x.entity, ordinal[{kScene3, x.entity}]++}] = std::move(c);
+    }
   return out;
 }
 
@@ -375,9 +381,14 @@ TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
         const auto described = describe_snapshot(*snapshot, x);
         ASSERT_TRUE(described) << messages(x);
         const auto content = trunk_geometry(*described);
-        for (const auto& [draw, hash] : named(*n1).by_draw) {
+        const auto hashes = named(*n1);
+        // The same draws on both sides, by place, before any content is held to a hash.
+        std::vector<DrawAt> n1_draws, trunk_draws;
+        for (const auto& [draw, hash] : hashes) n1_draws.push_back(draw);
+        for (const auto& [draw, bytes] : content) trunk_draws.push_back(draw);
+        ASSERT_EQ(n1_draws, trunk_draws) << what << " frame " << f << ": N1 and trunk draw different draws";
+        for (const auto& [draw, hash] : hashes) {
           const auto it = content.find(draw);
-          ASSERT_NE(it, content.end()) << what << " frame " << f << ": a draw N1 names and trunk does not";
           const auto [h, new_content] = hash_of.emplace(it->second, hash);
           EXPECT_EQ(h->second, hash) << what << " frame " << f << ": one geometry trunk draws, two N1 hashes";
           const auto g = content_of.emplace(hash, it->second).first;
