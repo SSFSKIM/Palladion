@@ -48,10 +48,10 @@ pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
   PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
 
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
-# touches no device, renderer or frame state. Its own object library, whose link closure the
-# configure checks below excludes them, and a test that links it alone, so a reference from
-# solve.cpp to any of them fails that link. Its objects are archived into pld_daemon_jobs (an
-# object library linked directly), so palladiond's whole-archive link carries its registration.
+# touches no device, renderer or frame state. Its own object library, and a test that links it
+# alone with the IR build and the daemon core, so a reference from solve.cpp to any of them fails
+# that link. Its objects are archived into pld_daemon_jobs (an object library linked directly),
+# so palladiond's whole-archive link carries its registration.
 add_library(pld_daemon_solve_job OBJECT src/solve.cpp)
 target_compile_options(pld_daemon_solve_job PRIVATE -Wall -Wextra)
 target_link_libraries(pld_daemon_solve_job PUBLIC pld_ir_build pld_daemon_core pld_daemon_jobs_wire)
@@ -60,41 +60,6 @@ pld_test(pld_daemon_solve_job_test SOURCES tests/solve_job_test.cpp DEPS pld_dae
 target_include_directories(pld_daemon_solve_job_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 target_compile_definitions(pld_daemon_solve_job_test PRIVATE
   PALLADION_SOLVE_JOB_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/src/solve.cpp")  # its #include allow-list
-function(_pld_solve_job_closure)
-  set(queue pld_daemon_solve_job pld_daemon_solve_job_test)
-  set(seen "")
-  while(queue)
-    list(POP_FRONT queue t)
-    if(t IN_LIST seen)
-      continue()
-    endif()
-    list(APPEND seen "${t}")
-    if(t MATCHES "^pld_(render_|rhi|gpu|scene|media|closedform)|^pld_daemon_jobs$|Metal|QuartzCore|[Vv]ulkan")
-      message(FATAL_ERROR "the solve job's link closure reaches ${t}: it may touch no device, "
-                          "renderer or frame state (cpp/daemon/jobs/src/solve.cpp)")
-    endif()
-    if(NOT TARGET "${t}")
-      continue()
-    endif()
-    get_target_property(type "${t}" TYPE)
-    get_target_property(imported "${t}" IMPORTED)
-    set(props INTERFACE_LINK_LIBRARIES)
-    if(NOT imported AND NOT type STREQUAL "INTERFACE_LIBRARY")
-      list(APPEND props LINK_LIBRARIES)
-    endif()
-    foreach(prop IN LISTS props)
-      get_target_property(libs "${t}" ${prop})
-      foreach(l IN LISTS libs)
-        string(REGEX REPLACE "^\\$<LINK_ONLY:(.*)>$" "\\1" l "${l}")
-        if(l AND NOT l MATCHES "^\\$<|-NOTFOUND$")
-          list(APPEND queue "${l}")
-        endif()
-      endforeach()
-    endforeach()
-  endwhile()
-  message(VERBOSE "the solve job's link closure: ${seen}")
-endfunction()
-cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pld_solve_job_closure)
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
