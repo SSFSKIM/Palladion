@@ -149,6 +149,10 @@ def solved(scene, exe: str) -> dict | None:
         raise _Done
 
     O.table, O.refuse, C.Compiler._check_member_targets = table, (lambda compiler: None), after_pins
+    # The measuring hook runs inside the outer compile's `emitting()` block; the pre-pass is a
+    # compile of its own, so its hand-over starts outside one, as the real route's would.
+    from palladion.mobject import handle as H
+    depth, H._EMITTING[0] = H._EMITTING[0], 0
     try:
         try:
             scene._to_wire(LP.TREE_ONLY)
@@ -159,6 +163,7 @@ def solved(scene, exe: str) -> dict | None:
             return None
     finally:
         O.table, O.refuse, C.Compiler._check_member_targets = real_table, real_refuse, real_after
+        H._EMITTING[0] = depth
         _busy[0] = False
     if "wire" not in grab:
         last_reason[0] = "compile: no timeline"
