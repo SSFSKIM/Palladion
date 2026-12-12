@@ -11,6 +11,7 @@
 // PALLADION_REQUIRE_GPU=1; without a hardware encoder they fail when PALLADION_REQUIRE_HARDWARE_ENCODER=1.
 #include "palladion/media/process.h"
 #include "palladion/media/sink.h"
+#include "palladion/media/testing.h"
 #include "palladion/reference/compare.h"
 #include "palladion/rhi/frames.h"
 #include "palladion/rhi/testing.h"
@@ -259,8 +260,10 @@ protected:
         return s;
     }
     // The hardware sink's stream with `fault`, `inFlight` frames in flight and `delay` chain steps a frame, judged.
+    // `session`: VideoToolbox's session properties, read back once the sink is made (media/testing.h).
     Judged hardwareRun(const std::string& name, SinkFault fault, uint32_t inFlight, uint32_t delay, bool kept = false,
-                       uint32_t depth = HardwareSinkOptions{}.depth, std::vector<int64_t>* surfaceHistory = nullptr) {
+                       uint32_t depth = HardwareSinkOptions{}.depth, std::vector<int64_t>* surfaceHistory = nullptr,
+                       [[maybe_unused]] std::map<std::string, std::string>* session = nullptr) {
         HardwareSinkOptions o;
         o.surfaceHistory = surfaceHistory;
         o.depth = depth;
@@ -279,6 +282,9 @@ protected:
             ADD_FAILURE() << why;
             return {};
         }
+#ifdef __APPLE__
+        if (session) *session = media::testing::encoderSessionProperties(*sink);
+#endif
         const bool fed = feed(dev(), *sink, inFlight, delay, &why);
         EXPECT_TRUE(fed) << why;
         const SinkStats st = sink->stats();
@@ -430,9 +436,21 @@ TEST_F(Encode, TheSequenceSeparatesEveryFrame) {
 
 TEST_F(Encode, TheHardwareSinkDecodesToItsSources) {
     if (!hardware()) GTEST_SKIP() << "no hardware encoder hand-off on this device";
+    std::map<std::string, std::string> session;
     for (uint32_t inFlight : {1u, 3u}) {
-        const Judged j = hardwareRun("hardware-" + std::to_string(inFlight), SinkFault::None, inFlight, 0);
+        const Judged j = hardwareRun("hardware-" + std::to_string(inFlight), SinkFault::None, inFlight, 0, false,
+                                     HardwareSinkOptions{}.depth, nullptr, inFlight == 1 ? &session : nullptr);
         EXPECT_TRUE(j.pass) << inFlight << " in flight:\n" << j.summary();
+    }
+    if (dev().caps().backend == rhi::Backend::Metal) {
+        // A master encode prioritises encoding speed at Quality 0.9, with real-time mode off (the owner's ruling of
+        // 2026-12-11), as the session that encoded the stream just judged reports it.
+        EXPECT_EQ(session["PrioritizeEncodingSpeedOverQuality"], "true");
+        EXPECT_EQ(session["Quality"], "0.9");
+        EXPECT_EQ(session["RealTime"], "false");
+        std::string json;
+        for (const auto& [key, value] : session) json += (json.empty() ? "" : ", ") + ("\"" + key + "\": \"" + value + "\"");
+        record("{\"case\": \"hardware-session\", \"backend\": \"metal\", \"properties\": {" + json + "}}");
     }
     // The controls' conditions with the contract kept: the delay alone breaks nothing.
     const Judged j = hardwareRun("hardware-3-delayed", SinkFault::None, 3, handoff::Sequence(dev(), kW, kH).delaySteps());

@@ -6,7 +6,7 @@ spared side of its two narrowings (a reversed `Write`'s family, a member list Ma
 alignment padded), played in the pinned Manim CE 0.20.1's dry run as `generate.py` plays
 a case (its vocabulary; its docstring defines a case).
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/ported.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/ported.py
 
 writes `ported.json` beside this file: hand-picked cases, then generated races (members
 of a play's groups that bring owners sharing one object onto the scene, each at a time
@@ -326,6 +326,7 @@ def main() -> None:
     spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
+    gen.require_hash_seed()
     rng, cases, excluded = random.Random(SEED), [], {}
     made = hand() + [race(rng, n) for n in range(COUNT)]
     for c in made:
@@ -341,7 +342,8 @@ def main() -> None:
     for c in stops:
         c["after"] = gen.play_case(c, copies=c.get("copies", False))
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/ported.py",
-           "seed": SEED, "tried": len(made), "excluded": excluded, "cases": cases, "stopped": stops}
+           "hash_seed": gen.HASH_SEED, "seed": SEED, "tried": len(made), "excluded": excluded, "cases": cases,
+           "stopped": stops}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"{len(cases)} cases of {len(made)} (excluded {excluded}) -> {OUT.name}")
 
