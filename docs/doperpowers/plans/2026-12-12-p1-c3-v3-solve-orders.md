@@ -86,17 +86,47 @@ The emitter also compares a span's solved frames with the endpoints of the windo
 
 **B8. Paint ranks may follow solved times** (main's condition 3, stated so no reader takes it for a regression). On the default clock, a narration retiming can now reorder paint ranks and list edits between events the tree leaves unordered. That is the intended meaning, and it is Manim's: its add order is its execution order, which is time.
 
-**B9. The solver's entry, a request** (main routes it to whoever owns the daemon's jobs).
-- **In:** a versioned solve input with everything `eval::solve_timing` reads: the package's frame rate (rational), the timing root, intervals, groups, constraints and weights (the wire's `Timing`), and the cues (beside `Timing` on the package, not in it).
-- **Out:** each interval's solved start and end in frames, in the table's order, or the solve's own diagnostic (`TIMING_CONFLICT`, `GRID_INFEASIBLE`, `PACKAGE_INVALID`), with parity to `eval::solve_timing` on the same input. The build's `solve_stage` also checks narration overlap after the solve; that check stays the build's and is not part of the entry.
-- **Two forms:**
-  - a daemon job, which the builder reaches through its daemon client as `measure` is reached today;
-  - a `pld-ir solve <wire>` subcommand, for tests and the census.
-- Both run the build's own `eval::solve_timing`.
-- Parity is tested at two frame rates and with a cue: the entry's frames equal the build's solve on the same package.
-- *What the timing-only form buys over the whole build the prototype used:* it solves scenes the build refuses after the solve. In the census those are the 270 typeset compiles (SCHEMA_MEMBER_UNIMPLEMENTED: members a bake does not evaluate yet) and the corpus's PROPERTY_CONFLICT scenes; it also pays no bake.
+**B9. The solver's entry** (routed by main, 2026-12-12: `pld-ir solve` and the daemon job are both built in this head's lane, the subcommand under main's leave for `cpp/ir`'s tool and the job under `C12`'s leave for `cpp/daemon/jobs`).
+- **In:** the wire container the compile already writes, with no new table and no new version. Both forms read only its `Timing` (frame rate, root, intervals, groups, constraints, weights) and its cues.
+- **What each form verifies of the input:** exactly what the build's first step does (`PackageBuild::from_wire`): the container's structure, the IR buffer's FlatBuffers verification, `check_structure` and the node ids. Then they run `eval::solve_timing`, and no other stage: no validation, no resolve, no bake.
+  - So the 270 typeset compiles solve: the build refuses them at its validation stage (SCHEMA_MEMBER_UNIMPLEMENTED), which the entry does not run.
+  - A wire the build refuses at its first step stays refused with the same code. The 4 PACKAGE_INVALID compiles are camera and typeset scenes whose typeset results are absent from a bare wire. The prototype's timing-only fallback met the same code on them; the head's census reports which of them solve.
+- **Out:** each interval's solved start and end in frames, parallel to `Timing.intervals`, plus the scene's length in frames; or the solve's own diagnostics (`TIMING_CONFLICT`, `GRID_INFEASIBLE`, `PACKAGE_INVALID`), each as `ir::Diagnostic::to_json` writes it. The build's `solve_stage` also checks narration overlap after the solve; that check stays the build's and is not part of the entry.
+- **The two forms:**
+  - `pld-ir solve <wire>` (`cpp/ir/tools/pld_ir.cpp`): prints one JSON line `{"intervals": [[start, end], ...], "frames": n}` and the diagnostics as `build` prints them; exit 1 on a diagnostic.
+  - The daemon job `solve`: the wire as resource 0, as `build` takes it. It is a file of its own, `cpp/daemon/jobs/src/solve.cpp`, with its test, and it registers itself with `PALLADION_DAEMON_JOBS` as `jobs.h` prescribes for job libraries, so no line of `jobs.cpp` changes. It is `Replay::Yes`, since it writes nothing. Its request and reply are tables of `jobs.fbs` (below).
+- **The job's contract** (the conditions `C12`'s design session set with its leave, binding, so that the port of the frame path never meets the job):
+  - It touches no device, no renderer and no frame state.
+  - It runs on the daemon's job thread like every job, between jobs; it starts no thread, uses none of the render path's worker threads, and takes no lock a frame takes.
+  - It lives in its own file beside the registry, with no edit to the render job's code or to `build.cpp`.
+  - Its result is the solve's own, with parity to `eval::solve_timing` shown in its test.
+- **Shown by construction:** `solve.cpp` includes only the `ir`, eval-timing and daemon-core headers, and its test target links the job's object without the renderer and device libraries, so a renderer symbol fails the link. A CMake check lists the target's link libraries, and a test compares `solve.cpp`'s includes with an allow-list.
+- **Parity:** both forms equal the build's `solve_stage` intervals on the same wire at two frame rates (24 and 60 fps) and with a cue, in `cpp/ir`'s tests for the subcommand and in `solve.cpp`'s test for the job.
+- **The SDK's seam:** the compile asks one function for the solved frames. It is served by `pld-ir solve` first and by the daemon job once that lands, switched in that one place. A solve diagnostic at compile is the scene's refusal, with the code the build would give.
+- *What the timing-only form buys over the whole build the prototype used:* it solves scenes the build refuses after the solve (the 270 typeset compiles, and the corpus's PROPERTY_CONFLICT scenes), and it pays no bake.
 
-A solve diagnostic at compile is the scene's refusal, with the code the build would give.
+The job's tables, appended to `cpp/daemon/jobs/schema/jobs.fbs` as read by the schema owner and by `C12`'s design session (2026-12-12); the header's job list gains "solve", `python/palladion/runner/jobs_fb.py` is regenerated, and `jobs_schema` changes with the file as for any edit of it:
+
+```
+// solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives
+// it: the wire verified as the build's first step verifies it, then eval::solve_timing on its
+// Timing and cues; no other stage runs. Replay::Yes: it writes nothing.
+table SolveRequest {
+  jobs_schema: string;
+}
+// One timing interval's solved bounds, [start, end) in frames on the scene's grid.
+struct SolvedFrames {
+  start: long;
+  end: long;
+}
+table SolveReply {
+  outcome: Outcome;            // the solve's own diagnostics when not ok
+  intervals: [SolvedFrames];   // parallel to the wire's Timing.intervals
+  frames: long;                // the root interval's end
+  rate_num: long;              // the frame rate solved on, num/den
+  rate_den: long;
+}
+```
 
 **The cost, measured as an upper bound.** The prototype paid one extra compile, cut at `pins()`, plus one whole `pld-ir build` (spawn, read, solve, bake) per compile. On palladion-cpu under a load of 11–21 (run 7), that was median 6 ms, mean 7.6 ms, max 618 ms a compile over the suite's 10,174 solved compiles, and median 5 ms, mean 6.4 ms, max 134 ms over the 736 native compiles. The entry pays for neither the extra compile nor the bake.
 
@@ -134,7 +164,7 @@ A solve diagnostic at compile is the scene's refusal, with the code the build wo
 
 - Code: about 150–200 lines: the solve call and the reorder in `compile`, the solved order in `scenelist._Order`, the end check, the R3 cut, and the suspension clusters' spans from solved frames (`_gap`).
 - Tests: about 250 lines: B2, B3's failure text, B4, the solved orders, the suspension example above for both `suspension_spans` and the freeze, and the prototype's cases kept as tests.
-- The entry itself (B9) is the daemon owner's.
+- The entry (B9), in this head's lane: the `pld-ir solve` subcommand with its parity tests, and the daemon job (one file and its test, the tables above, no line of the registry).
 
 ## Acceptance
 
