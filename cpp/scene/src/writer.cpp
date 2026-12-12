@@ -605,6 +605,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
   auto piece = [&](std::uint64_t id, std::size_t size) { pieces.push_back(id << 32 | std::uint64_t(size)); };
   auto emit = [&](std::uint32_t i) {
+    ++ctx_.counts->paint_visits;
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
     if (o_.record_resident[i]) {
@@ -654,8 +655,10 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     // visibility can vary.
     using W = OpenedScene::Impl::Walk::Kind;
     const auto& walk = o_.walk;
+    ++ctx_.counts->overlay_steps_settled;
     for (std::size_t w = 0; w < walk.size();) {
       const auto& item = walk[w];
+      if (item.kind != W::Node) ++ctx_.counts->paint_visits;  // a Node item: emit counts it
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
         for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);

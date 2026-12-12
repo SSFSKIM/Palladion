@@ -171,6 +171,15 @@ struct WorkerCounts {
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
   std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
+  /// The overlay steps' paint walks (D6): the items they visited (a run of resident nodes, a node,
+  /// a visibility check, a mover's insertion), never one per visible resident draw; the movers (a
+  /// node whose ZIndex or PaintRank can vary) placed among their siblings from their scene's rank;
+  /// and the overlay steps whose paint order took no rank from their scene (no mover, or each
+  /// mover's place kept from the scene's previous instant: D6's fast path with the settled rank).
+  std::uint64_t paint_visits = 0;
+  std::uint64_t movers_placed = 0;
+  std::uint64_t overlay_steps_settled = 0;
+  std::uint64_t mover_comparisons = 0;  // key comparisons placing movers and ordering them at one position
   /// Frames refused because a draw is past K5.d's switch (D11's guard until M3b carries the
   /// re-based form): trunk's writer writes them, N1 names them, and a comparison counts them apart.
   std::uint64_t refused_past_switch = 0;

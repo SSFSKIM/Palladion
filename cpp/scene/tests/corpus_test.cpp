@@ -7,6 +7,7 @@
 #include <numbers>
 
 #include "corpus.h"
+#include "palladion/scene/scene_cache.h"
 #include "program.h"     // Varies (the stepped spans)
 #include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
 #include "hand_glyphs.h"
@@ -629,6 +630,199 @@ TEST(SceneCorpus, AnimatedPaintOrderWithNaN) {
   auto built = build(s);
   ASSERT_TRUE(built);
   expect_same("paint-order", *built);
+}
+
+TEST(SceneCorpus, MoversAmongConstantSiblingsNestedAndHidden) {
+  // D6's paint walk with movers (a node whose ZIndex or PaintRank can vary) among constant
+  // siblings: a mover at the roots; movers crossing constant ranks, and tying with one (the
+  // sibling index decides); a mover group holding a mover and constant ranks of its own; a mover
+  // under a parent whose visibility varies, and one under a parent hidden at every instant; a
+  // mover whose own visibility varies; a rank that is NaN over a span (NaN sorts as 0); and a
+  // rank stepped once outside every tween's interval.
+  Package s;
+  Spans span{s, {}};
+  auto square = [&](std::uint32_t parent, double x, double y) {
+    const auto n = s.path(parent, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({x, y, 0}));
+    return n;
+  };
+  const auto left = s.group();
+  std::vector<std::uint32_t> a;
+  for (int k = 0; k < 6; ++k) a.push_back(square(left, 0.2 * k, 0));
+  s.base(a[2], P::ZIndex, constant({1}));
+  s.base(a[4], P::ZIndex, constant({2}));
+  const auto m1 = square(left, 0.1, 0.3);  // crosses a[2] and a[4], ties a[4] at the end
+  s.tween(m1, P::ZIndex, span(2, 10), constant({-1}), constant({2}));
+  const auto m2 = s.group(left);  // a mover group, with a mover and constant ranks inside
+  s.tween(m2, P::PaintRank, span(4, 6), constant({0}), constant({-2}));
+  std::vector<std::uint32_t> b;
+  for (int k = 0; k < 4; ++k) b.push_back(square(m2, 0.2 * k, -0.4));
+  s.base(b[3], P::ZIndex, constant({-1}));
+  s.tween(b[0], P::ZIndex, span(6, 12), constant({0}), constant({5}));
+  const E nan = s.b.constant(0.0) / s.b.constant(0.0);
+  s.base(b[1], P::PaintRank, expr({select(lt(s.b.time(), s.b.constant(0.3)), nan, s.b.constant(-3.0)).id}));
+  a.push_back(square(left, 1.4, 0));  // a constant sibling after the movers
+  const auto blink = s.group();       // visibility varies: its mover is skipped while hidden
+  s.base(blink, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+  std::vector<std::uint32_t> c;
+  for (int k = 0; k < 3; ++k) c.push_back(square(blink, 0.2 * k, -0.8));
+  s.tween(c[1], P::ZIndex, span(3, 9), constant({0}), constant({4}));
+  const auto hidden = s.group();  // hidden at every instant: its mover never draws
+  s.base(hidden, P::Visible, constant({0}));
+  const auto h = square(hidden, 0, 1);
+  square(hidden, 0.2, 1);
+  s.tween(h, P::ZIndex, span(2, 10), constant({0}), constant({3}));
+  const auto root_mover = square(0, -0.5, -1);  // at the roots, before and after `left`
+  s.tween(root_mover, P::ZIndex, span(8, 8), constant({-1}), constant({1}));
+  s.tween(root_mover, P::Visible, span(14, 1), constant({1}), constant({0}));
+  const auto stepped = square(0, 1, 1);  // a rank that changes once, between tweens
+  s.tween(stepped, P::PaintRank, span(16, 0), constant({0}), constant({-4}));
+  for (int k = 0; k < 3; ++k) square(0, -1 + 0.3 * k, 1.2);
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("movers", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_FALSE(o->counts().paint_order_static);
+}
+
+/// A mover whose ancestor's visibility changes while the mover's rank step does not run: the
+/// mover's draw drops out and comes back, equal to the oracle, with no mover placed from the scene
+/// (its place kept from the instant its rank last ran; its ancestors' visibility read every step).
+TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Visible, span(10, 1), constant({1}), constant({0}));
+  s.tween(parent, P::Visible, span(14, 1), constant({0}), constant({1}));
+  std::vector<std::uint32_t> squares;
+  for (int k = 0; k < 4; ++k) {
+    squares.push_back(s.path(parent, unit_square()));
+    styled(s, squares.back());
+    s.base(squares.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(squares[0], P::ZIndex, span(2, 4), constant({0}), constant({1}));
+  styled(s, s.path(0, unit_square()));  // beside the group: drawn throughout
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-under-a-hiding-ancestor", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::vector<std::size_t> drawn;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::uint64_t placed = w.counts().movers_placed;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, 1, x);
+    ASSERT_TRUE(desc) << messages(x);
+    drawn.push_back(desc->overlay[0]->draws.size());
+    if (f >= 8) EXPECT_EQ(w.counts().movers_placed - placed, 0u) << "frame " << f;
+  }
+  EXPECT_LT(drawn[12], drawn[8]);   // hidden with its parent
+  EXPECT_EQ(drawn[20], drawn[8]);   // and back
+}
+
+/// A mover inside an in-world card's content. A card's content is not ordered by the overlay's
+/// paint walk: Writer::card sorts its content with the sort-everything walk (paint()) and writes it
+/// whole in every frame (D3: a kind of record without a list), so it keeps no paint-order state and
+/// equals the oracle as it did.
+TEST(SceneCorpus, AMoverInsideACardsContent) {
+  Package s;
+  Spans span{s, {}};
+  const auto cam = s.camera();
+  s.base(cam, P::Translation, constant({0, -6, 1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.base(card, P::Translation, constant({0, 4, 1}));
+  std::vector<std::uint32_t> items;
+  for (int k = 0; k < 4; ++k) {
+    items.push_back(s.path(card, unit_square()));
+    styled(s, items.back());
+    s.base(items.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(items[1], P::ZIndex, span(2, 10), constant({-1}), constant({2}));
+  span.finish(16);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-in-a-card", *built);
+}
+
+/// Many movers under one parent, crossing each other and constant siblings: 715 squares whose
+/// ZIndex tweens from k to 714 - k, among 64 constant ones. Ordering movers at one position is a
+/// sort of them; the walk equals the sort-everything walk at every step (the self-check) and the
+/// oracle in every mode.
+TEST(SceneCorpus, ManyMoversUnderOneParent) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  for (int k = 0; k < 715 + 64; ++k) {
+    const auto n = s.path(parent, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({0.001 * k, 0, 0}));
+    if (k < 715)
+      s.tween(n, P::ZIndex, span(1, 6), constant({double(k)}), constant({double(714 - k)}));
+    else
+      s.base(n, P::ZIndex, constant({double((k - 715) * 11)}));
+  }
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("many-movers-one-parent", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  for (std::int64_t f = 0; f < 8; ++f) {
+    const WorkerCounts before = w.counts();
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(f, 1, x)) << messages(x);
+    const WorkerCounts now = w.counts();
+    std::printf("715 movers under one parent, frame %lld: visits %llu, comparisons %llu, placed %llu\n",
+                static_cast<long long>(f), static_cast<unsigned long long>(now.paint_visits - before.paint_visits),
+                static_cast<unsigned long long>(now.mover_comparisons - before.mover_comparisons),
+                static_cast<unsigned long long>(now.movers_placed - before.movers_placed));
+    EXPECT_LE(now.paint_visits - before.paint_visits, 3u * 715 + 8) << "frame " << f;
+  }
+}
+
+/// A rank constant for an opened scene (a runtime input's) is a constant sibling's key, not a
+/// mover: each opened scene, one per input set (the scene cache keys by effective inputs), has its
+/// own skeleton, a static order, and the order its inputs give.
+TEST(SceneCorpus, ARankFromARuntimeInputIsConstantPerOpenedScene) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  styled(s, a);
+  const E z = s.slider("z");
+  s.base(a, P::ZIndex, expr({(z * 2.0 - 1.0).id}));
+  const auto b = s.path(0, unit_square());
+  styled(s, b);
+  s.base(b, P::Translation, constant({0.5, 0, 0}));
+  s.t().root = s.frames(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("rank-input-low", *built, {0.0});
+  expect_same("rank-input-high", *built, {1.0});
+  SceneCache cache;
+  std::vector<std::uint32_t> first;
+  for (double v : {0.0, 1.0}) {
+    ir::Diagnostics d;
+    OpenOptions options;
+    options.inputs = {v};
+    const auto o = cache.open(built->file, d, options);
+    ASSERT_TRUE(o) << messages(d);
+    EXPECT_TRUE(o->counts().paint_order_static) << v;
+    Worker w(o);
+    const auto desc = w.describe(0, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    ASSERT_EQ(desc->overlay[0]->draws.size(), 4u);  // a fill and a stroke each
+    first.push_back(desc->overlay[0]->draws[0]->entity);
+  }
+  EXPECT_NE(first[0], first[1]);  // a under b at z = 0, above it at z = 1
+  EXPECT_EQ(cache.counts().opened, 2u);
 }
 
 TEST(SceneCorpus, VisibilityAndInheritedOpacity) {
