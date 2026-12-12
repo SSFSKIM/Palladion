@@ -889,10 +889,11 @@ def _reads(w: Write) -> list:
         seen.add(id(e))
         t = e.owner
         if e.op == Op.Read and getattr(t, "node", None) is not None:
-            # The property's name from the public `Prop.pid` / `Prop.name`, walking the MRO from
-            # the node's own class so that a subclass's name wins for a pid two classes define, as
-            # the core's own lookup (later classes overwrite) gives; None for an id no class defines.
-            prop = next((v.name for k in type(t.node).__mro__ for v in vars(k).values()
+            # The property's name as the core's own lookup gives it (`_prop_names().get(pid)`): the
+            # attribute a `Prop` with that pid is bound to, the node's own class first up its MRO and
+            # each class's last binding first, so a subclass's wins as there and an alias does not
+            # rename it (`Prop.name` is shared); None for an id no class defines.
+            prop = next((name for k in type(t.node).__mro__ for name, v in reversed(vars(k).items())
                          if isinstance(v, Prop) and v.pid == t.property), None) if t.channel == "property" else None
             found.setdefault((id(t.node), t.channel, prop), (t.node, t.channel, prop))
         stack.extend(x for x in e.args if isinstance(x, Expr))
