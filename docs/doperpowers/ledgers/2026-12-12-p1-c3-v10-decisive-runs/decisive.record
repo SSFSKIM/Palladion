@@ -1,0 +1,8 @@
+decisive-part1.jsonl (palladion-cpu, 8 wide, 05:52Z to the freeze at 06:42:02Z on 2026-12-12)   331 units   8,266 lines   35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d
+decisive2.jsonl (palladion-cpu, 8 wide 09:35:25Z-11:05Z, 16 wide 15:10:56Z-15:17Z, on 2026-12-12)   521 units   13,695 lines   c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+merged record (decisive-part1.jsonl then decisive2.jsonl, concatenated)                           852 units   21,961 lines   51acceba90e5b633f7b392db3c130f6a7c56116aa485eb4921d8e999a896230d
+steps3.py (as run, fields revision 2)                                    86ef51f01230ba7f7434e2be920796a9da9d28fa2b79146880b7e844e97bd8b9
+drive.py (as run; steps3 mode)                                           cdbc567dbb3a5f65a6337e96f1d4de171c9c771d8bd126fdc33dc08dc011456b
+decisive-scenes.json (V5's population, BAKE_FILE)                        d57238ce9f28010d746ff2100745817d167a4dd063c71763a8e4e379e122918c
+pick-decisive.json (852 per-scene units)                                 56b161fb0e1f808aa85c5369dcf329e47d0c06f568214434a63eed22d3426e80
+pick-decisive-rest.json (the 521 units the first run did not reach)      64d4f4bd5fed7d6edb089ba1e7c22a3c3e771f6d2cdd0e47aa43c114addb1a54

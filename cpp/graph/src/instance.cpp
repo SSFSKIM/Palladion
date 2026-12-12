@@ -1,0 +1,1701 @@
+#include "palladion/graph/instance.h"
+
+#include <algorithm>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
+
+#include "palladion/graph/key.h"
+#include "palladion/scene/encoder.h"
+
+namespace palladion::graph {
+
+const char* name(Answer a) {
+  switch (a) {
+    case Answer::Read: return "read";
+    case Answer::Publish: return "publish";
+    case Answer::Keep: return "keep";
+  }
+  return "?";
+}
+
+// ---- The local implementations of the interfaces --------------------------------------------------------------
+
+std::optional<std::uint64_t> LocalCapacityTable::get(const CapacityId& id) const {
+  auto it = table_.find(id);
+  return it == table_.end() ? std::nullopt : std::optional(it->second);
+}
+
+void LocalCapacityTable::learn(const CapacityId& id, std::uint64_t demand) {
+  std::uint64_t& v = table_[id];
+  v = std::max(v, demand);
+}
+
+std::shared_ptr<gpu::Product> LocalResolver::find(const ir::Hash& key) const {
+  auto it = store_.find(key);
+  return it == store_.end() ? nullptr : it->second.product;
+}
+
+static bool same_components(const gpu::Product& p, std::span<const gpu::ComponentDesc> c) {
+  if (p.components() != c.size()) return false;
+  for (std::size_t k = 0; k < c.size(); ++k) {
+    const gpu::ComponentDesc& d = p.component(k);
+    if (d.kind != c[k].kind) return false;
+    if (d.kind == gpu::SlotKind::Bytes ? d.bytes != c[k].bytes : !(d.texture == c[k].texture)) return false;
+  }
+  return true;
+}
+
+Resolution LocalResolver::resolve(const ProductRequest& r) {
+  asked_.push_back(r.key);
+  const auto answer_absent = [&]() {
+    Answer a = policy ? policy(r) : Answer::Publish;
+    return a == Answer::Read ? Answer::Publish : a;
+  };
+  if (r.fresh) return {Answer::Keep, nullptr, {}};
+  bool again = false;  // held and to be produced again: published whatever the policy
+  if (auto it = store_.find(r.key); it != store_.end()) {
+    Held& h = it->second;
+    switch (h.product->state()) {
+      case gpu::ProductState::Complete:
+      case gpu::ProductState::Producing: return {Answer::Read, h.product, h.split};
+      case gpu::ProductState::Empty:
+        if (same_components(*h.product, r.components)) {
+          h.split = r.split;
+          return {Answer::Publish, h.product, {}};
+        }
+        again = true;
+        break;
+      case gpu::ProductState::Failed: again = true; break;
+      case gpu::ProductState::Refused: break;
+    }
+    store_.erase(it);
+  }
+  if (!again && answer_absent() == Answer::Keep) return {Answer::Keep, nullptr, {}};
+  auto p = device_->product(*budget_, r.components, r.label);
+  if (p->state() == gpu::ProductState::Refused) return {Answer::Keep, nullptr, {}};
+  store_[r.key] = {p, r.split};
+  return {Answer::Publish, p, {}};
+}
+
+ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit) {
+  return scene::Encoder("palladion.graph.stored-layout.v1").u64(form.size()).raw(form.data(), form.size()).u64(slot_bytes_limit).done();
+}
+
+namespace {
+
+constexpr std::uint32_t kNone = ~0u;
+constexpr std::uint32_t kFrameUnit = ~0u;
+
+std::uint64_t align256(std::uint64_t b) { return (b + 255) / 256 * 256; }
+
+/// A frame-local slot's key, as instance.h states it (above SlotSite), with its caps; none when past one.
+std::optional<std::uint32_t> product_key_of(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
+                                            bool shadow) {
+  if (node + 1 >= 0x10000 || component >= 8 || part >= 1024) return std::nullopt;
+  return ((node + 1) << 16) | (std::uint32_t(port) << 14) | (std::uint32_t(shadow) << 13) | (component << 10) | part;
+}
+std::optional<std::uint32_t> own_key_of(std::uint32_t node, std::uint32_t tmpl, bool shadow) {
+  if (node + 1 >= 0x10000 || tmpl >= 0x4000) return std::nullopt;
+  return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
+}
+
+gpu::Access merge(gpu::Access a, gpu::Access b) {
+  const bool r = a != gpu::Access::Write || b != gpu::Access::Write;
+  const bool w = a != gpu::Access::Read || b != gpu::Access::Read;
+  return r && w ? gpu::Access::ReadWrite : w ? gpu::Access::Write : gpu::Access::Read;
+}
+
+bool writes(gpu::Access a) { return a != gpu::Access::Read; }
+
+struct Piece {
+  std::uint32_t component = 0, part = 0, parts = 1;
+  gpu::ComponentDesc desc;
+};
+
+using PieceKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // product, component, part
+
+struct Carry {
+  std::map<std::uint32_t, std::map<PieceKey, gpu::SlotDecl>> units;  // per unit identity
+  std::map<std::uint32_t, std::uint32_t> continues;
+  bool frame_done = false;
+  std::map<CapacityId, std::uint64_t> demands;
+};
+
+/// One pass before ordering.
+struct Pending {
+  gpu::PassDecl decl;
+  std::vector<gpu::UseDecl> uses;
+  std::vector<UsePart> parts;
+  PassSite site;
+  std::string label;
+};
+
+class Build {
+ public:
+  Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
+
+  Instantiated run() {
+    if (!ctx_.graph || !ctx_.canonical || !ctx_.plan || !ctx_.registry || !ctx_.preset || !ctx_.resolver)
+      return fail("the instance's context lacks a graph, its shape, a plan, a registry, a preset or a resolver");
+    const Plan& P = *ctx_.plan;
+    if (ctx_.canonical->graph_node.size() != P.nodes.size()) return fail("the graph's shape is not the plan's");
+    const PlanContext& pc = P.context;
+    cls_ = pc.device_class;
+    lists_ = std::max<std::uint64_t>(1, pc.tuning_value("lists_per_frame", 1));
+    timed_ = pc.tuning_value("timed") != 0;
+    no_reuse_ = pc.tuning_value("no_reuse") != 0;
+    limit_ = pc.tuning_value("slot_bytes_limit");
+    dispatch_ = pc.tuning_value("dispatch_limit");
+    caps_on_ = pc.tuning_value("capacities", 1) != 0;
+    if (ctx_.preset->table.settings) {
+      width_ = ctx_.preset->table.settings->output_width;
+      height_ = ctx_.preset->table.settings->output_height;
+    }
+    if (!width_ || !height_)
+      return fail("the preset gives no output size (PresetSettings.output_width and output_height), which is the "
+                  "extent of every frame it renders");
+    if (carry_) I_.demands = carry_->demands;
+    const std::size_t N = P.nodes.size(), Q = P.products.size();
+    I_.picks.assign(N, 0);
+    I_.answers.resize(Q);
+    draft_.resize(N);
+    drafted_.assign(N, 0);
+    reached_.assign(N, 0);
+    layout_.resize(Q);
+    own_layout_.resize(Q);
+    for (const auto& [k, ids] : ctx_.preset->runnable) runnable_.emplace(k, &ids);
+    if (std::string e = walk(); !e.empty()) return fail(e);
+    take_chains();
+    if (std::string e = works(); !e.empty()) return fail(e);
+    if (std::string e = units(); !e.empty()) return fail(e);
+    return {std::move(I_), {}};
+  }
+
+ private:
+  /// A work before it is committed: sized, with its capacities' ids not yet in Instance::capacities.
+  struct Draft {
+    Work w;
+    std::vector<CapacityId> caps;
+  };
+
+  static Instantiated fail(std::string m) { return {std::nullopt, std::move(m)}; }
+  const Node* gnode(std::uint32_t i) const { return &ctx_.graph->nodes()[ctx_.canonical->graph_node[i]]; }
+  std::string who(std::uint32_t i) const {
+    return "node " + std::to_string(i) + " (" + ctx_.plan->nodes[i].shape.kind + ")";
+  }
+
+  /// The data of the frame a node of offset `offset` belongs to: this frame's, or a neighbour's as N4 describes it.
+  const void* frame_of(std::int32_t offset) {
+    if (offset == 0 || !ctx_.frame_at) return ctx_.frame;
+    auto it = frames_.find(offset);
+    if (it != frames_.end()) return it->second;
+    return frames_.emplace(offset, ctx_.frame_at(offset)).first->second;
+  }
+
+  /// A node's raster: its grid over the preset's output size, every frame's extent, or its explicit extent.
+  std::pair<std::uint32_t, std::uint32_t> raster(std::uint32_t node) const {
+    const Grid& g = ctx_.plan->nodes[node].shape.type.raster.grid;
+    if (g.kind == Grid::Kind::Extent) return {g.width, g.height};
+    const std::uint64_t num = g.num ? g.num : 1, den = g.den ? g.den : 1;
+    return {std::uint32_t((std::uint64_t(width_) * num + den - 1) / den),
+            std::uint32_t((std::uint64_t(height_) * num + den - 1) / den)};
+  }
+
+  std::optional<std::uint32_t> producer(const ShapeInput& in) const {
+    if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) return in.node;
+    return std::nullopt;
+  }
+
+  /// Sizes a draft whose fragment, executable, links and implementation are set.
+  std::string size(Draft& d, const std::string& kind_name) {
+    Work& w = d.w;
+    w.nodes.clear();
+    for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
+    w.frame = frame_of(ctx_.plan->nodes[w.node].frame);
+    std::tie(w.width, w.height) = raster(w.node);
+    d.caps.clear();
+    std::vector<std::optional<std::uint64_t>> learned;
+    for (const std::string& role : w.fragment->capacities) {
+      CapacityId id{kind_name, w.implementation, role, ctx_.preset->key};
+      std::optional<std::uint64_t> l;
+      if (auto it = I_.demands.find(id); it != I_.demands.end()) l = it->second;
+      else if (caps_on_ && ctx_.capacities) l = ctx_.capacities->get(id);
+      learned.push_back(l);
+      d.caps.push_back(std::move(id));
+    }
+    SizeContext sc{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, learned, w.frame};
+    w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
+    if (!w.sizes.error.empty())
+      return who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error;
+    w.sizes.slots.resize(w.fragment->slots.size(), 256);
+    w.sizes.reserve.resize(w.fragment->slots.size(), 0);
+    w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
+    w.sizes.bands = std::max<std::uint32_t>(1, w.sizes.bands);
+    w.sizes.tiles = std::max<std::uint32_t>(1, w.sizes.tiles);
+    return {};
+  }
+
+  std::string draft_node(std::uint32_t i, bool with_ids, Draft& d) {
+    const PlanNode& pn = ctx_.plan->nodes[i];
+    const std::uint32_t m = I_.picks[i];
+    const Implementation* impl = ctx_.registry->implementation(pn.shape.kind, pn.members[m]);
+    if (!impl) return who(i) + ": implementation '" + pn.members[m] + "' is not registered";
+    d.w = Work{};
+    d.w.node = i;
+    d.w.member = m;
+    d.w.exec = &impl->exec;
+    d.w.fragment = with_ids ? &pn.ids_fragments[m] : &pn.fragments[m];
+    d.w.ids = with_ids;
+    d.w.links = {i};
+    d.w.implementation = impl->id;
+    return size(d, pn.shape.kind);
+  }
+
+  std::string draft_chain(std::uint32_t c, bool with_ids, Draft& d) {
+    const Plan& P = *ctx_.plan;
+    const PlanChain& ch = P.chains[c];
+    const FusedForm* F = nullptr;
+    for (const FusedForm* x : ctx_.registry->fused_forms())
+      if (x->id == ch.id) F = x;
+    if (!F) return "fused form '" + ch.id + "' is not registered";
+    d.w = Work{};
+    d.w.node = ch.nodes.back();
+    d.w.chain = std::int32_t(c);
+    d.w.exec = &F->exec;
+    d.w.fragment = with_ids ? &ch.ids_fragment : &ch.fragment;
+    d.w.ids = with_ids;
+    d.w.links = ch.nodes;
+    d.w.implementation = ch.id;
+    std::string kind_name;
+    for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
+    return size(d, kind_name);
+  }
+
+  std::uint32_t commit(const Draft& d) {
+    Work w = d.w;
+    for (const CapacityId& id : d.caps) {
+      auto it = std::find(I_.capacities.begin(), I_.capacities.end(), id);
+      w.capacities.push_back(std::uint32_t(it - I_.capacities.begin()));
+      if (it == I_.capacities.end()) I_.capacities.push_back(id);
+    }
+    I_.works.push_back(std::move(w));
+    return std::uint32_t(I_.works.size() - 1);
+  }
+
+  // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work sized and its products'
+  // pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or produces it
+  // for ids). A node under a read is never needed.
+  std::string ensure(std::uint32_t i) {
+    if (drafted_[i]) return {};
+    drafted_[i] = 1;
+    const PlanNode& pn = ctx_.plan->nodes[i];
+    auto it = runnable_.find(pn.shape.kind);
+    if (it == runnable_.end())
+      return who(i) + ": the preset names no member of group '" + pn.group +
+             "' whose needs hold on the device (a preset admitted from outside is resolved against the device's "
+             "facts before it is instantiated)";
+    const auto runs = [&](std::uint32_t m) {
+      return std::find(it->second->begin(), it->second->end(), pn.members[m]) != it->second->end();
+    };
+    std::uint32_t first = kNone, count = 0;
+    for (std::uint32_t m = 0; m < pn.members.size(); ++m)
+      if (runs(m)) {
+        if (first == kNone) first = m;
+        ++count;
+      }
+    if (!count) return who(i) + ": no member of group '" + pn.group + "' registered for the class has its needs hold";
+    I_.picks[i] = first;
+    if (count > 1 && ctx_.chooser) {  // the chooser is asked only where it has a choice
+      std::vector<std::string> candidates;
+      std::vector<std::uint32_t> index;
+      for (std::uint32_t m = 0; m < pn.members.size(); ++m)
+        if (runs(m)) {
+          candidates.push_back(pn.members[m]);
+          index.push_back(m);
+        }
+      const std::uint32_t pick = ctx_.chooser->choose(pn.shape.kind, pn.group, candidates);
+      if (pick >= candidates.size())
+        return who(i) + ": the chooser picked member " + std::to_string(pick) + " of " + std::to_string(candidates.size());
+      I_.picks[i] = index[pick];
+    }
+    if (std::string e = draft_node(i, false, draft_[i]); !e.empty()) return e;
+    for (const std::optional<std::uint32_t>& q : {pn.main, pn.ids})
+      if (q)
+        if (std::string e = layout(*q); !e.empty()) return e;
+    return {};
+  }
+
+  // ---- A product's pieces as this frame produces it: its form's components, a byte component cut into parts of at
+  // most slot_bytes_limit, as its node's own work sizes them (a fused form computes the same product). A product read
+  // from the store takes the stored one's instead (adopt).
+  std::string layout(std::uint32_t q) {
+    const PlanProduct& pp = ctx_.plan->products[q];
+    const Form* form = ctx_.registry->form(pp.form);
+    if (!form) return "form '" + pp.form + "' is not registered";
+    const Work& w = draft_[pp.node].w;
+    const std::uint32_t rw = w.width, rh = w.height;
+    const std::size_t port = std::size_t(pp.port);
+    layout_[q].clear();
+    for (std::uint32_t c = 0; c < form->components.size(); ++c) {
+      const Component& comp = form->components[c];
+      const std::string label = pp.form + "." + comp.name;
+      if (comp.kind == gpu::SlotKind::Texture) {
+        Piece pc;
+        pc.component = c;
+        pc.desc.kind = gpu::SlotKind::Texture;
+        pc.desc.texture = {comp.format, rw, rh, 1, 1, 1, comp.usage};
+        pc.desc.label = label;
+        layout_[q].push_back(pc);
+        continue;
+      }
+      std::uint64_t bytes = std::uint64_t(comp.record_bytes) * rw * rh;
+      if (port < w.sizes.outputs.size() && c < w.sizes.outputs[port].size() && w.sizes.outputs[port][c])
+        bytes = w.sizes.outputs[port][c];
+      bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
+      const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
+      const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
+      for (std::uint32_t k = 0; k < parts; ++k) {
+        Piece pc;
+        pc.component = c;
+        pc.part = k;
+        pc.parts = parts;
+        pc.desc.kind = gpu::SlotKind::Bytes;
+        pc.desc.bytes = std::min(per, bytes - std::uint64_t(k) * per);
+        pc.desc.label = parts > 1 ? label + ".p" + std::to_string(k) : label;
+        layout_[q].push_back(pc);
+      }
+    }
+    return {};
+  }
+
+  /// Per component of the product's form, the slots its pieces cut it into (ProductRequest::split).
+  std::vector<std::uint32_t> split_of(std::uint32_t q) const {
+    const Form* form = ctx_.registry->form(ctx_.plan->products[q].form);
+    std::vector<std::uint32_t> out(form ? form->components.size() : 0, 0);
+    for (const Piece& pc : layout_[q])
+      if (pc.component < out.size()) ++out[pc.component];
+    return out;
+  }
+
+  bool carried_in(std::uint32_t unit_id, std::uint32_t q) const {
+    if (!carry_) return false;
+    auto it = carry_->units.find(unit_id);
+    if (it == carry_->units.end() || layout_[q].empty()) return false;
+    for (const Piece& pc : layout_[q])
+      if (!it->second.count({q, pc.component, pc.part})) return false;
+    return true;
+  }
+  bool carried_anywhere(std::uint32_t q) const {
+    if (!carry_) return false;
+    for (const auto& [id, kept] : carry_->units)
+      if (carried_in(id, q)) return true;
+    return false;
+  }
+  bool ids_carried(std::uint32_t v) const {
+    const std::optional<std::uint32_t>& q = ctx_.plan->nodes[v].ids;
+    return q && carried_in(kFrameUnit, *q);
+  }
+
+  // ---- What the units bind, and the resolver's answers (L2). From the frame unit's starts (the picture's product, then
+  // each root's but an ids root's), then from each product answered publish, in the order found, through the inputs,
+  // port by port and element by element: each product stored Shared is asked the first time a unit would bind it, and
+  // the walk never goes below a product its unit reads (or carries). So the questions and their order are a function of
+  // the plan and the answers, and nothing under a hit is in the instance.
+  std::string walk() {
+    const Plan& P = *ctx_.plan;
+    std::deque<std::pair<std::uint32_t, std::vector<std::uint32_t>>> todo;  // (unit, its start products)
+    if (!carry_ || !carry_->frame_done) {
+      std::vector<std::uint32_t> f;
+      if (const std::optional<std::uint32_t> q = P.nodes[P.picture].main) f.push_back(*q);
+      for (const Root& r : P.roots)
+        if (r.kind != RootKind::Ids)
+          if (const std::optional<std::uint32_t> q = P.nodes[r.node].main) f.push_back(*q);
+      todo.push_back({kFrameUnit, std::move(f)});
+    } else {
+      // The frame's unit completed: only the producers that did not are made again.
+      for (const auto& [id, ui] : carry_->continues)
+        if (id != kFrameUnit) todo.push_back({id, {id}});
+    }
+    std::set<std::uint32_t> queued;
+    for (const auto& t : todo) queued.insert(t.first);
+    std::vector<std::uint8_t> seen;
+    std::vector<std::uint32_t> stack, next;
+    while (!todo.empty()) {
+      const std::uint32_t unit = todo.front().first;
+      stack.assign(todo.front().second.rbegin(), todo.front().second.rend());
+      todo.pop_front();
+      seen.assign(P.nodes.size(), 0);
+      while (!stack.empty()) {
+        const std::uint32_t q = stack.back();
+        stack.pop_back();
+        const std::uint32_t v = P.products[q].node;
+        if (std::string e = ensure(v); !e.empty()) return e;
+        if (std::string e = ask(q); !e.empty()) return e;
+        const ProductAnswer& a = I_.answers[q];
+        if (a.asked && a.answer == Answer::Publish && queued.insert(q).second) todo.push_back({q, {q}});
+        if (read_here(q, unit) || carried_in(unit, q) || seen[v]) continue;
+        seen[v] = 1;
+        reached_[v] = 1;
+        next.clear();
+        for (const auto& port : P.nodes[v].wiring)
+          for (const ShapeInput& in : port)
+            if (const std::optional<std::uint32_t> u = producer(in)) next.push_back(*P.nodes[*u].main);
+        stack.insert(stack.end(), next.rbegin(), next.rend());
+      }
+    }
+    return {};
+  }
+
+  /// The resolver's answer for a product stored Shared, asked once.
+  std::string ask(std::uint32_t q) {
+    const Plan& P = *ctx_.plan;
+    const PlanProduct& pp = P.products[q];
+    ProductAnswer& a = I_.answers[q];
+    if (pp.storage != Storage::Shared || a.asked || a.carried) return {};
+    a.offset_read = pp.offset_read;
+    if (carried_anywhere(q)) {  // a retry: kept by a unit (the frame's or a producer's) and carried, so answered keep
+      a.carried = true;
+      a.answer = Answer::Keep;
+      return {};
+    }
+    a.key = product_key(gnode(pp.node)->hash, pp.port, ctx_.preset->key, ctx_.render_epoch, stored_layout(pp.form, limit_));
+    ProductRequest req;
+    req.key = a.key;
+    req.frame = P.nodes[pp.node].frame;
+    req.label = pp.form + "@" + std::to_string(pp.node) + (req.frame ? "f" + std::to_string(req.frame) : std::string());
+    for (const Piece& pc : layout_[q]) req.components.push_back(pc.desc);
+    req.split = split_of(q);
+    req.fresh = no_reuse_;
+    req.offset_read = pp.offset_read;
+    req.place_read = pp.place_read;
+    Resolution r = ctx_.resolver->resolve(req);
+    if (r.answer != Answer::Keep && !r.product) return who(pp.node) + ": the resolver answered " + name(r.answer) + " with no product";
+    if (no_reuse_ && r.answer != Answer::Keep)
+      return who(pp.node) + ": the resolver answered " + name(r.answer) + " under no_reuse, which produces and keeps every product";
+    a.asked = true;
+    a.answer = r.answer;
+    a.product = r.product;
+    if (r.answer == Answer::Read) return adopt(q, r.split.empty() ? req.split : r.split);
+    if (r.answer == Answer::Publish) return check_published(q);
+    return {};
+  }
+
+  static std::string texture_text(const gpu::TextureDesc& t) {
+    std::string o = "format " + std::to_string(std::uint32_t(t.format)) + " at " + std::to_string(t.width) + "x" +
+                    std::to_string(t.height);
+    if (t.layers != 1 || t.levels != 1 || t.samples != 1) o += " (" + std::to_string(t.layers) + " layers, " +
+                                                              std::to_string(t.levels) + " levels, " +
+                                                              std::to_string(t.samples) + " samples)";
+    return o;
+  }
+
+  /// A product read from the store: its pieces become the stored product's, at the split it was stored with (the part
+  /// count follows from bytes, so a reader's own count may differ), each checked against this frame's: a texture's
+  /// format and extent (the preset's), and every component's kind. A mismatch is refused by name, before recording.
+  std::string adopt(std::uint32_t q, const std::vector<std::uint32_t>& split) {
+    const PlanProduct& pp = ctx_.plan->products[q];
+    const Form* form = ctx_.registry->form(pp.form);
+    const gpu::Product& prod = *I_.answers[q].product;
+    const std::string what = who(pp.node) + ": the product read ('" + prod.label() + "')";
+    if (split.size() != form->components.size())
+      return what + " was stored at a split of " + std::to_string(split.size()) + " components, and its form '" + pp.form +
+             "' has " + std::to_string(form->components.size());
+    std::size_t total = 0;
+    for (std::uint32_t n : split) total += n;
+    if (total != prod.components())
+      return what + " has " + std::to_string(prod.components()) + " components, and its split names " + std::to_string(total);
+    std::vector<Piece> mine = std::move(layout_[q]), pieces;
+    std::size_t k = 0;
+    for (std::uint32_t c = 0; c < form->components.size(); ++c) {
+      const Component& comp = form->components[c];
+      const std::string cname = "component '" + comp.name + "'";
+      const auto own = std::find_if(mine.begin(), mine.end(), [&](const Piece& x) { return x.component == c; });
+      if (comp.kind == gpu::SlotKind::Texture && split[c] != 1)
+        return what + ": " + cname + ", a texture, was stored in " + std::to_string(split[c]) + " slots";
+      if (comp.kind == gpu::SlotKind::Bytes && split[c] == 0) return what + ": " + cname + " was stored in no slot";
+      for (std::uint32_t part = 0; part < split[c]; ++part, ++k) {
+        const gpu::ComponentDesc& d = prod.component(k);
+        if (d.kind != comp.kind)
+          return what + ": " + cname + " is stored as " + (d.kind == gpu::SlotKind::Texture ? "a texture" : "bytes") +
+                 ", and this frame reads " + (comp.kind == gpu::SlotKind::Texture ? "a texture" : "bytes");
+        if (comp.kind == gpu::SlotKind::Texture) {
+          if (!(d.texture == own->desc.texture))
+            return what + ": " + cname + " is stored as " + texture_text(d.texture) + ", and this frame reads it as " +
+                   texture_text(own->desc.texture) + " (the extent is the preset's output size, in its key)";
+        } else if (!d.bytes || d.bytes % comp.record_bytes || (split[c] > 1 && (!limit_ || d.bytes > limit_))) {
+          return what + ": part " + std::to_string(part) + " of " + cname + " holds " + std::to_string(d.bytes) +
+                 " bytes, which are not whole records of " + std::to_string(comp.record_bytes) +
+                 (split[c] > 1 ? " within slot_bytes_limit" : "");
+        }
+        Piece pc;
+        pc.component = c;
+        pc.part = part;
+        pc.parts = split[c];
+        pc.desc = d;
+        pieces.push_back(std::move(pc));
+      }
+    }
+    own_layout_[q] = std::move(mine);  // a shadow production writes the node's main product as this frame sizes it
+    layout_[q] = std::move(pieces);
+    return {};
+  }
+
+  /// A product this frame publishes into: exactly the components it asked for (the resolver replaces, never resizes).
+  std::string check_published(std::uint32_t q) const {
+    const PlanProduct& pp = ctx_.plan->products[q];
+    const gpu::Product& prod = *I_.answers[q].product;
+    const std::string what = who(pp.node) + ": the product to publish into ('" + prod.label() + "')";
+    if (prod.components() != layout_[q].size())
+      return what + " has " + std::to_string(prod.components()) + " components, and this frame produces " +
+             std::to_string(layout_[q].size());
+    for (std::size_t k = 0; k < layout_[q].size(); ++k) {
+      const gpu::ComponentDesc& d = prod.component(k);
+      const gpu::ComponentDesc& want = layout_[q][k].desc;
+      const bool same = d.kind == want.kind && (d.kind == gpu::SlotKind::Bytes ? d.bytes == want.bytes : d.texture == want.texture);
+      if (!same)
+        return what + ": its component " + std::to_string(k) + " ('" + want.label + "') is " +
+               (d.kind == gpu::SlotKind::Bytes ? std::to_string(d.bytes) + " bytes" : texture_text(d.texture)) +
+               ", and this frame produces " +
+               (want.kind == gpu::SlotKind::Bytes ? std::to_string(want.bytes) + " bytes" : texture_text(want.texture));
+    }
+    return {};
+  }
+
+  // ---- The matches it takes (plan.h, Fusion): in the plan's order, each that a unit holds, whose nodes are free, whose
+  // products of `shared` storage the resolver said to keep, and none of whose products a retry carries.
+  void take_chains() {
+    const Plan& P = *ctx_.plan;
+    covered_.assign(P.nodes.size(), -1);
+    elided_.assign(P.products.size(), 0);
+    for (std::uint32_t c = 0; c < P.chains.size(); ++c) {
+      const PlanChain& ch = P.chains[c];
+      bool ok = reached_[ch.nodes.back()] != 0;  // a unit holds it
+      for (std::uint32_t v : ch.nodes) ok &= covered_[v] < 0;
+      for (std::uint32_t q : ch.shared) ok &= I_.answers[q].asked && I_.answers[q].answer == Answer::Keep;
+      for (std::uint32_t q : ch.elides) ok &= !carried_anywhere(q);
+      if (!ok) continue;
+      for (std::uint32_t v : ch.nodes) covered_[v] = std::int32_t(c);
+      for (std::uint32_t q : ch.elides) {
+        elided_[q] = 1;
+        I_.answers[q].elided = true;
+      }
+      I_.chains.push_back(c);
+    }
+  }
+
+  // ---- The works of the main products a unit holds: each match taken, each node no match covers; in canonical node
+  // order.
+  std::string works() {
+    const Plan& P = *ctx_.plan;
+    const std::uint32_t N = std::uint32_t(P.nodes.size());
+    work_of_.assign(N, kNone);
+    for (std::uint32_t i = 0; i < N; ++i) {
+      if (!reached_[i]) continue;
+      if (covered_[i] >= 0) {
+        const PlanChain& ch = P.chains[std::size_t(covered_[i])];
+        if (i != ch.nodes.back()) continue;
+        Draft d;
+        if (std::string e = draft_chain(std::uint32_t(covered_[i]), false, d); !e.empty()) return e;
+        const std::uint32_t w = commit(d);
+        for (std::uint32_t v : ch.nodes) work_of_[v] = w;
+      } else {
+        work_of_[i] = commit(draft_[i]);
+      }
+    }
+    return {};
+  }
+
+  // ---- Units.
+  bool read_here(std::uint32_t q, std::uint32_t unit_id) const {
+    const ProductAnswer& a = I_.answers[q];
+    if (!a.asked) return false;
+    return a.answer == Answer::Read || (a.answer == Answer::Publish && unit_id != q);
+  }
+
+  /// The main works a unit holds: from its starts, every producer whose product is neither read here, published by
+  /// another unit, nor carried.
+  std::vector<std::uint32_t> needed(std::uint32_t unit_id, const std::vector<std::uint32_t>& starts) const {
+    const Plan& P = *ctx_.plan;
+    std::set<std::uint32_t> need;
+    std::vector<std::uint32_t> stack = starts;
+    while (!stack.empty()) {
+      const std::uint32_t v = stack.back();
+      stack.pop_back();
+      const std::uint32_t w = work_of_[v];
+      if (w == kNone) continue;  // never: the walk reached every node a unit holds
+      if (!need.insert(w).second) continue;
+      for (std::uint32_t node : I_.works[w].links)
+        for (const auto& port : P.nodes[node].wiring)
+          for (const ShapeInput& in : port) {
+            const std::optional<std::uint32_t> u = producer(in);
+            if (!u || work_of_[*u] == w) continue;  // inside the chain: elided
+            const std::uint32_t q = *P.nodes[*u].main;
+            if (read_here(q, unit_id) || carried_in(unit_id, q)) continue;
+            stack.push_back(*u);
+          }
+    }
+    return {need.begin(), need.end()};
+  }
+
+  /// The frame unit's ids (L3): a main work that writes a node's main product here writes its ids too where they are
+  /// demanded (its fragment with ids); every other node whose ids are demanded gets a shadow production, as does every
+  /// input a shadow production reads that this unit does not hold.
+  std::string ids_side(std::vector<std::uint32_t>& works) {
+    const Plan& P = *ctx_.plan;
+    const std::uint32_t N = std::uint32_t(P.nodes.size());
+    main_here_.assign(N, 0);
+    std::vector<std::uint8_t> ids_written(N, 0);
+    for (std::uint32_t& w : works) {
+      const Work& W = I_.works[w];
+      main_here_[W.node] = 1;
+      bool wants = false;
+      if (W.chain < 0) {
+        wants = P.nodes[W.node].shape.ids && !ids_carried(W.node);
+      } else if (P.chains[std::size_t(W.chain)].with_ids) {
+        for (std::uint32_t v : W.links) wants |= P.nodes[v].shape.ids && !ids_carried(v);
+      }
+      if (!wants) continue;
+      Draft d;
+      if (std::string e = W.chain < 0 ? draft_node(W.node, true, d) : draft_chain(std::uint32_t(W.chain), true, d); !e.empty())
+        return e;
+      const std::vector<std::uint32_t> links = W.links;
+      w = commit(d);
+      for (std::uint32_t v : links) ids_written[v] |= P.nodes[v].shape.ids;
+    }
+    for (std::uint32_t v = 0; v < N; ++v) {
+      const std::uint32_t q = *P.nodes[v].main;
+      if (read_here(q, kFrameUnit) || carried_in(kFrameUnit, q)) main_here_[v] = 1;
+    }
+    shadow_of_.assign(N, kNone);
+    std::vector<std::uint32_t> todo;
+    for (std::uint32_t v = N; v-- > 0;)
+      if (P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v)) todo.push_back(v);
+    while (!todo.empty()) {
+      const std::uint32_t v = todo.back();
+      todo.pop_back();
+      if (shadow_of_[v] != kNone) continue;
+      const bool with_ids = P.nodes[v].shape.ids && !ids_written[v] && !ids_carried(v);
+      if (std::string e = ensure(v); !e.empty()) return e;
+      Draft d;
+      if (std::string e = draft_node(v, with_ids, d); !e.empty()) return e;
+      d.w.shadow = true;
+      shadow_of_[v] = commit(d);
+      works.push_back(shadow_of_[v]);
+      ids_written[v] |= with_ids;
+      for (const auto& port : P.nodes[v].wiring)
+        for (const ShapeInput& in : port)
+          if (const std::optional<std::uint32_t> u = producer(in); u && !main_here_[*u] && shadow_of_[*u] == kNone)
+            todo.push_back(*u);
+    }
+    return {};
+  }
+
+  std::string units() {
+    const Plan& P = *ctx_.plan;
+    struct Want {
+      std::uint32_t id;
+      std::vector<std::uint32_t> starts;
+    };
+    std::vector<Want> wants;
+    for (std::uint32_t q = 0; q < P.products.size(); ++q)
+      if (I_.answers[q].asked && I_.answers[q].answer == Answer::Publish) wants.push_back({q, {P.products[q].node}});
+    if (!carry_ || !carry_->frame_done) {
+      Want f{kFrameUnit, {}};
+      const auto root = [&](std::optional<std::uint32_t> q) {
+        if (!q) return;
+        if (read_here(*q, kFrameUnit) || carried_in(kFrameUnit, *q)) return;
+        f.starts.push_back(P.products[*q].node);
+      };
+      root(P.nodes[P.picture].main);
+      for (const Root& r : P.roots)
+        if (r.kind != RootKind::Ids) root(P.nodes[r.node].main);
+      wants.push_back(std::move(f));
+    }
+    for (const Want& want : wants) {
+      Unit u;
+      u.kind = want.id == kFrameUnit ? Unit::Kind::Frame : Unit::Kind::Producer;
+      if (want.id != kFrameUnit) u.product = want.id;
+      if (carry_)
+        if (auto it = carry_->continues.find(want.id); it != carry_->continues.end()) u.continues = it->second;
+      u.works = needed(want.id, want.starts);
+      const std::string where = u.kind == Unit::Kind::Frame ? std::string("the frame's unit: ")
+                                                            : "the unit of product " + std::to_string(want.id) + ": ";
+      if (u.kind == Unit::Kind::Frame)
+        if (std::string e = ids_side(u.works); !e.empty()) return where + e;
+      std::sort(u.works.begin(), u.works.end(), [&](std::uint32_t a, std::uint32_t b) {
+        const Work &x = I_.works[a], &y = I_.works[b];
+        return std::tie(x.node, x.shadow, a) < std::tie(y.node, y.shadow, b);
+      });
+      if (std::string e = assemble(u, want.id); !e.empty()) return where + e;
+      if (u.graph.passes.empty() && u.graph.slots.empty()) continue;
+      if (std::string e = check_unit(u, cls_); !e.empty()) return where + e;
+      if (u.product) I_.answers[*u.product].unit = std::uint32_t(I_.units.size());
+      I_.units.push_back(std::move(u));
+    }
+    return {};
+  }
+
+  // ---- One unit's graph.
+  struct Asm {
+    Unit* u = nullptr;
+    std::uint32_t id = 0;
+    std::map<std::tuple<std::uint32_t, std::uint32_t, bool>, std::uint32_t> product;  // (product, piece, shadow) -> slot
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> own;            // (work, template) -> slot
+    std::vector<gpu::SlotDecl> slots;
+    std::vector<SlotSite> sites;
+    std::vector<gpu::SlotBinding> bindings;
+    std::vector<std::string> labels;
+    std::string error;
+  };
+
+  std::uint32_t add_slot(Asm& a, const gpu::SlotDecl& d, const SlotSite& s, gpu::SlotBinding b, std::string label) {
+    a.slots.push_back(d);
+    a.sites.push_back(s);
+    a.bindings.push_back(std::move(b));
+    a.labels.push_back(std::move(label));
+    return std::uint32_t(a.slots.size() - 1);
+  }
+
+  /// A product's pieces as a slot of this unit holds them: a shadow production's are this frame's own, a read product's
+  /// main ones the stored product's.
+  const std::vector<Piece>& pieces_of(std::uint32_t q, bool shadow) const {
+    return shadow && !own_layout_[q].empty() ? own_layout_[q] : layout_[q];
+  }
+
+  std::uint32_t slot_product(Asm& a, std::uint32_t q, std::uint32_t k, bool shadow = false) {
+    if (auto it = a.product.find({q, k, shadow}); it != a.product.end()) return it->second;
+    const PlanProduct& pp = ctx_.plan->products[q];
+    const Piece& pc = pieces_of(q, shadow)[k];
+    const ProductAnswer& ans = I_.answers[q];
+    gpu::SlotDecl d;
+    gpu::SlotBinding b;
+    d.kind = pc.desc.kind;
+    d.bytes = pc.desc.bytes;
+    d.texture = pc.desc.texture;
+    const Form* form = ctx_.registry->form(pp.form);
+    const std::string label = ctx_.plan->nodes[pp.node].shape.kind + "#" + std::to_string(pp.node) +
+                              (shadow ? ".shadow." : ".") + pc.desc.label;
+    if (shadow) {
+      // A shadow production's main product: frame-local, read by other shadow productions only, never kept.
+      d.own = gpu::Ownership::FrameLocal;
+      d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
+      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, true);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      else d.key = *key;
+    } else if (ans.asked && ans.answer != Answer::Keep) {
+      d.own = gpu::Ownership::SharedDerived;
+      d.produced = ans.answer == Answer::Publish && a.id == q;
+      b.product = ans.product;
+      b.component = k;
+    } else if (form->surface) {
+      d.own = gpu::Ownership::EncoderSurface;
+      std::uint32_t surface_root = 0;
+      bool found = false;
+      for (const Root& r : ctx_.plan->roots) {
+        if (r.kind != RootKind::Output) continue;
+        const std::optional<std::uint32_t> rq = ctx_.plan->nodes[r.node].main;
+        if (rq && *rq == q) {
+          found = true;
+          break;
+        }
+        if (rq && ctx_.registry->form(ctx_.plan->products[*rq].form)->surface) ++surface_root;
+      }
+      if (!found || surface_root >= ctx_.surfaces.size() || !ctx_.surfaces[surface_root]) {
+        a.error = "product " + std::to_string(q) + " in surface form '" + pp.form + "' has no surface to bind";
+      } else {
+        b.surface = ctx_.surfaces[surface_root];
+        b.plane = pc.component;
+        d.texture = b.surface->plane(pc.component).texture;
+      }
+    } else {
+      d.own = gpu::Ownership::FrameLocal;
+      d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
+      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, false);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      else d.key = *key;
+      if (carry_)
+        if (auto it = carry_->units.find(a.id); it != carry_->units.end())
+          if (auto c = it->second.find({q, pc.component, pc.part}); c != it->second.end() && carried_in(a.id, q)) {
+            d.carried = true;
+            d.bytes = c->second.bytes;
+            d.texture = c->second.texture;
+          }
+    }
+    SlotSite s;
+    s.role = SlotSite::Role::Product;
+    s.shadow = shadow;
+    s.node = pp.node;
+    s.index = q;
+    s.component = pc.component;
+    s.part = pc.part;
+    s.parts = pc.parts;
+    const std::uint32_t slot = add_slot(a, d, s, std::move(b), label);
+    a.product[{q, k, shadow}] = slot;
+    return slot;
+  }
+
+  std::uint32_t slot_own(Asm& a, std::uint32_t w, std::uint32_t t) {
+    if (auto it = a.own.find({w, t}); it != a.own.end()) return it->second;
+    const Work& work = I_.works[w];
+    const SlotTemplate& st = work.fragment->slots[t];
+    gpu::SlotDecl d;
+    d.own = gpu::Ownership::FrameLocal;
+    d.kind = st.kind;
+    if (st.kind == gpu::SlotKind::Bytes) {
+      d.memory = st.memory;
+      d.bytes = std::max<std::uint64_t>(work.sizes.slots[t], 4);
+    } else {
+      const auto& ext = work.sizes.extents[t];
+      d.texture = {st.format, ext[0] ? ext[0] : work.width, ext[1] ? ext[1] : work.height, 1, 1, st.samples, st.usage};
+    }
+    auto key = own_key_of(work.node, t, work.shadow);
+    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + " is past the slot key's room";
+    else d.key = *key;
+    SlotSite s;
+    s.role = SlotSite::Role::Own;
+    s.shadow = work.shadow;
+    s.node = work.node;
+    s.index = w;
+    s.component = t;
+    if (st.kind == gpu::SlotKind::Bytes && st.memory == gpu::Memory::Stream)
+      s.reserve = work.sizes.reserve[t] ? work.sizes.reserve[t] : d.bytes;
+    const std::uint32_t slot = add_slot(a, d, s, {}, ctx_.plan->nodes[work.node].shape.kind + "#" +
+                                                         std::to_string(work.node) + (work.shadow ? ".shadow." : ".") + st.role);
+    a.own[{w, t}] = slot;
+    return slot;
+  }
+
+  /// The slots one use template names at a repetition of `count`, each with whether the use is of the whole slot: a
+  /// per-repetition use of a byte component cut into as many parts as the axis has repetitions names part `rep` alone,
+  /// whole (parts_of, exec.h).
+  std::vector<std::pair<std::uint32_t, bool>> resolve(Asm& a, std::uint32_t w, const UseTemplate& u, std::uint32_t rep,
+                                                      std::uint32_t count) {
+    const Plan& P = *ctx_.plan;
+    const Work& work = I_.works[w];
+    const SlotRef& r = u.slot;
+    std::vector<std::pair<std::uint32_t, bool>> out;
+    const bool per_rep = u.parts == UseTemplate::kPerRepetition;
+    const auto pieces = [&](std::uint32_t q, std::uint32_t component, bool shadow) {
+      const std::vector<Piece>& all = pieces_of(q, shadow);
+      for (std::uint32_t k = 0; k < all.size(); ++k) {
+        const Piece& pc = all[k];
+        if (component != SlotRef::kAll && pc.component != component) continue;
+        if (per_rep && pc.parts > 1 && pc.parts == count) {
+          if (pc.part == rep) out.push_back({slot_product(a, q, k, shadow), true});
+          continue;
+        }
+        out.push_back({slot_product(a, q, k, shadow), false});
+      }
+    };
+    switch (r.space) {
+      case SlotRef::Space::Own: out.push_back({slot_own(a, w, r.index), false}); break;
+      case SlotRef::Space::Input: {
+        const std::uint32_t node = work.links[r.link];
+        const auto& port = P.nodes[node].wiring[r.index];
+        std::uint32_t e = r.element == SlotRef::kStep ? (port.size() == 1 ? 0 : rep) : std::uint32_t(r.element);
+        if (e >= port.size()) {
+          a.error = who(node) + ": element " + std::to_string(e) + " of port " + std::to_string(r.index) + ", which has " +
+                    std::to_string(port.size());
+          break;
+        }
+        const std::optional<std::uint32_t> u = producer(port[e]);
+        if (!u) break;
+        const PlanNode& prod = P.nodes[*u];
+        if (r.product == Port::Ids) {
+          if (prod.ids) pieces(*prod.ids, r.component, false);
+        } else {
+          // A shadow production reads the main product this unit holds, else its producer's shadow production's.
+          pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);
+        }
+        break;
+      }
+      case SlotRef::Space::Output: {
+        const std::uint32_t node = work.links[r.link];
+        if (r.index == std::uint32_t(Port::Ids)) {
+          if (P.nodes[node].ids) pieces(*P.nodes[node].ids, r.component, false);
+        } else {
+          pieces(*P.nodes[node].main, r.component, work.shadow);
+        }
+        break;
+      }
+    }
+    return out;
+  }
+
+  std::string assemble(Unit& u, std::uint32_t unit_id) {
+    const Plan& P = *ctx_.plan;
+    Asm a;
+    a.u = &u;
+    a.id = unit_id;
+    std::vector<Pending> prog;
+    std::vector<std::uint32_t> work_of_pass;
+    for (std::uint32_t w : u.works) {
+      const Work& work = I_.works[w];
+      const Fragment& f = *work.fragment;
+      const auto count_of = [&](Axis axis) -> std::uint32_t {
+        switch (axis) {
+          case Axis::None: return 1;
+          case Axis::Step: return P.nodes[work.node].shape.steps;
+          case Axis::Band: return work.sizes.bands;
+          case Axis::Tile: return work.sizes.tiles;
+        }
+        return 1;
+      };
+      for (std::size_t i = 0; i < f.passes.size();) {
+        std::size_t j = i;
+        while (j < f.passes.size() && f.passes[j].repeat == f.passes[i].repeat) ++j;
+        const std::uint32_t count = count_of(f.passes[i].repeat);
+        for (std::uint32_t rep = 0; rep < count; ++rep)
+          for (std::size_t t = i; t < j; ++t) {
+            const PassTemplate& pt = f.passes[t];
+            Pending pd;
+            pd.decl.kind = pt.kind;
+            pd.decl.flags = pt.flags;
+            pd.site.kind = PassSite::Kind::Work;
+            pd.site.work = w;
+            pd.site.tmpl = std::uint32_t(t);
+            pd.site.repetition = rep;
+            pd.site.count = count;
+            pd.label = P.nodes[work.node].shape.kind + "#" + std::to_string(work.node) + (work.shadow ? ".shadow." : ".") +
+                       pt.name + (count > 1 ? "[" + std::to_string(rep) + "]" : "");
+            for (const UseTemplate& ut : pt.uses) {
+              std::vector<std::uint32_t> run;
+              const gpu::Access acc = ut.accumulate ? (rep == 0 ? gpu::Access::Write : gpu::Access::ReadWrite) : ut.access;
+              UsePart part;
+              if (ut.parts == UseTemplate::kPerRepetition) part = {std::uint16_t(rep), std::uint16_t(count)};
+              else if (ut.parts) part = {ut.part, ut.parts};
+              for (const auto& [s, whole] : resolve(a, w, ut, rep, count)) {
+                const UsePart this_part = whole ? UsePart{} : part;
+                std::uint32_t at = kNone;
+                for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
+                  if (pd.uses[x].slot == s) at = x;
+                if (at == kNone) {
+                  pd.uses.push_back({s, acc, ut.stages});
+                  pd.parts.push_back(this_part);
+                  at = std::uint32_t(pd.uses.size() - 1);
+                } else {
+                  pd.uses[at].access = merge(pd.uses[at].access, acc);
+                  pd.uses[at].stages |= ut.stages;
+                  if (pd.parts[at].parts != this_part.parts || pd.parts[at].part != this_part.part) pd.parts[at] = {};
+                }
+                run.push_back(at);
+              }
+              pd.site.uses.push_back(std::move(run));
+            }
+            if (!a.error.empty()) return a.error;
+            prog.push_back(std::move(pd));
+            work_of_pass.push_back(w);
+          }
+        i = j;
+      }
+    }
+    // A root kept by the frame and carried, which nothing here reads, passes through so the frame keeps it.
+    if (carry_)
+      for (std::uint32_t q = 0; q < P.products.size(); ++q)
+        if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
+          for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
+    if (!a.error.empty()) return a.error;
+
+    // L4's order.
+    const std::size_t n = prog.size();
+    std::vector<std::size_t> order;
+    if (timed_) {
+      for (std::size_t i = 0; i < n; ++i) order.push_back(i);
+    } else {
+      std::vector<std::vector<std::size_t>> succ(n);
+      std::vector<std::uint32_t> indeg(n, 0);
+      std::vector<std::int64_t> last_write(a.slots.size(), -1);
+      std::vector<std::vector<std::size_t>> readers(a.slots.size());
+      std::vector<std::uint8_t> late(n, 0);
+      for (std::size_t j = 0; j < n; ++j) {
+        late[j] = !I_.works[work_of_pass[j]].fragment->judged.empty();
+        std::set<std::size_t> preds;
+        for (const gpu::UseDecl& use : prog[j].uses) {
+          if (last_write[use.slot] >= 0) preds.insert(std::size_t(last_write[use.slot]));
+          if (writes(use.access))
+            for (std::size_t r : readers[use.slot]) preds.insert(r);
+        }
+        for (const gpu::UseDecl& use : prog[j].uses) {
+          if (writes(use.access)) {
+            last_write[use.slot] = std::int64_t(j);
+            readers[use.slot].clear();
+          } else {
+            readers[use.slot].push_back(j);
+          }
+        }
+        preds.erase(j);
+        for (std::size_t p : preds) {
+          succ[p].push_back(j);
+          ++indeg[j];
+          late[j] |= late[p];
+        }
+      }
+      const auto encoder = [&](std::size_t i) -> int {
+        const Pending& p = prog[i];
+        if (p.decl.kind == gpu::PassKind::Render) return 1;
+        if (p.decl.kind == gpu::PassKind::Native)
+          for (const gpu::UseDecl& use : p.uses)
+            if (use.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
+                              gpu::kStageTile))
+              return 1;
+        return 0;
+      };
+      const bool apple = cls_ == gpu::DeviceClass::AppleTile;
+      // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
+      // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference
+      // and program order may interleave two works, never two judged points.
+      std::vector<std::int64_t> judged_work(n, -1);
+      std::vector<std::uint8_t> writes_readback(n, 0);
+      std::map<std::uint32_t, std::uint32_t> readback_writes;  // judged work -> its passes that write a readback
+      {
+        std::set<std::uint32_t> readbacks;
+        for (const auto& [key, slot] : a.own) {
+          const Fragment& f = *I_.works[key.first].fragment;
+          for (const JudgedPoint& j : f.judged)
+            if (std::find(j.readbacks.begin(), j.readbacks.end(), key.second) != j.readbacks.end()) readbacks.insert(slot);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+          const std::uint32_t w = work_of_pass[i];
+          if (I_.works[w].fragment->judged.empty()) continue;
+          judged_work[i] = w;
+          for (const gpu::UseDecl& use : prog[i].uses)
+            if (writes(use.access) && readbacks.count(use.slot)) writes_readback[i] = 1;
+          if (writes_readback[i]) ++readback_writes[w];
+        }
+      }
+      std::int64_t open = -1;
+      const auto eligible = [&](std::size_t i) { return open < 0 || judged_work[i] < 0 || judged_work[i] == open; };
+      std::set<std::pair<std::uint8_t, std::size_t>> ready[2];
+      const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
+        for (const auto& x : ready[k])
+          if (eligible(x.second)) return x;
+        return std::nullopt;
+      };
+      for (std::size_t i = 0; i < n; ++i)
+        if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], i});
+      int last_enc = -1;
+      while (order.size() < n) {
+        std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
+        if (!h0 && !h1) {  // nothing eligible: take the first ready (no judged work can wait on another here)
+          h0 = ready[0].empty() ? std::nullopt : std::optional(*ready[0].begin());
+          h1 = !apple || ready[1].empty() ? std::nullopt : std::optional(*ready[1].begin());
+        }
+        int pick = 0;
+        if (h0 && h1) {
+          if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
+          else if (last_enc >= 0) pick = last_enc;
+          else pick = h0->second < h1->second ? 0 : 1;
+        } else {
+          pick = h0 ? 0 : 1;
+        }
+        const auto chosen = pick == 0 ? *h0 : *h1;
+        const std::size_t i = chosen.second;
+        ready[pick].erase(chosen);
+        order.push_back(i);
+        last_enc = apple ? encoder(i) : 0;
+        if (judged_work[i] >= 0) {
+          const std::uint32_t w = std::uint32_t(judged_work[i]);
+          if (open < 0 && readback_writes[w]) open = w;
+          if (writes_readback[i] && --readback_writes[w] == 0 && open == std::int64_t(w)) open = -1;
+        }
+        for (std::size_t s : succ[i])
+          if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], s});
+      }
+    }
+
+    // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write.
+    std::vector<Pending> seq;
+    for (std::size_t k = 0; k < order.size(); ++k) {
+      const std::size_t i = order[k];
+      const bool first = k == 0 || work_of_pass[order[k - 1]] != work_of_pass[i];
+      const bool last = k + 1 == order.size() || work_of_pass[order[k + 1]] != work_of_pass[i];
+      const auto stamp = [&]() {
+        Pending t;
+        t.decl.kind = gpu::PassKind::Timestamp;
+        t.site.kind = PassSite::Kind::Timestamp;
+        t.site.work = work_of_pass[i];
+        t.label = "timestamp";
+        seq.push_back(std::move(t));
+      };
+      if (timed_ && first) stamp();
+      seq.push_back(std::move(prog[i]));
+      if (timed_ && last) stamp();
+    }
+    {
+      std::map<gpu::Surface*, std::vector<std::uint32_t>> surfaces;
+      for (std::uint32_t s = 0; s < a.slots.size(); ++s)
+        if (a.slots[s].own == gpu::Ownership::EncoderSurface) surfaces[a.bindings[s].surface.get()].push_back(s);
+      for (const auto& [surface, planes] : surfaces) {
+        std::int64_t at = -1;
+        for (std::size_t k = 0; k < seq.size(); ++k)
+          for (const gpu::UseDecl& use : seq[k].uses)
+            if (writes(use.access) && std::find(planes.begin(), planes.end(), use.slot) != planes.end()) at = std::int64_t(k);
+        if (at < 0) return "an encoder surface is bound and nothing writes it";
+        Pending h;
+        h.decl.kind = gpu::PassKind::HandOff;
+        h.site.kind = PassSite::Kind::HandOff;
+        h.label = "handoff";
+        for (std::uint32_t s : planes) {
+          h.uses.push_back({s, gpu::Access::Read, 0});
+          h.parts.push_back({});
+        }
+        seq.insert(seq.begin() + at + 1, std::move(h));
+      }
+    }
+
+    // Segments: after the last write of each judged point's readbacks; in a Producer unit, none after its product's
+    // last write.
+    const std::size_t m = seq.size();
+    std::vector<std::int64_t> last_write(a.slots.size(), -1);
+    for (std::size_t k = 0; k < m; ++k)
+      for (const gpu::UseDecl& use : seq[k].uses)
+        if (writes(use.access)) last_write[use.slot] = std::int64_t(k);
+    std::set<std::size_t> seg_starts;
+    std::int64_t product_last = -1;
+    if (u.product)
+      for (std::uint32_t s = 0; s < a.slots.size(); ++s)
+        if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    for (std::uint32_t w : u.works) {
+      const Fragment& f = *I_.works[w].fragment;
+      for (const JudgedPoint& j : f.judged) {
+        std::int64_t at = -1;
+        for (std::uint32_t r : j.readbacks)
+          if (auto it = a.own.find({w, r}); it != a.own.end()) at = std::max(at, last_write[it->second]);
+        if (at < 0) continue;
+        if (u.product && at >= product_last) continue;
+        seg_starts.insert(std::size_t(at + 1));
+      }
+    }
+    seg_starts.erase(0);
+    seg_starts.erase(m);
+    std::set<std::size_t> list_starts(seg_starts.begin(), seg_starts.end());
+    for (std::uint64_t k = 1; k < lists_; ++k) {
+      const std::size_t at = std::size_t(k * m / lists_);
+      if (at > 0 && at < m) list_starts.insert(at);
+    }
+
+    // The graph.
+    gpu::PassGraph& g = u.graph;
+    g.slots = a.slots;
+    u.slots = a.sites;
+    u.bindings.slots = a.bindings;
+    u.labels.slots = a.labels;
+    std::vector<std::uint32_t> seg_of(m, 0);
+    {
+      std::uint32_t seg = 0;
+      for (std::size_t k = 0; k < m; ++k) {
+        if (seg_starts.count(k)) ++seg;
+        seg_of[k] = seg;
+      }
+    }
+    for (std::size_t k = 0; k < m; ++k) {
+      Pending& pd = seq[k];
+      pd.decl.firstUse = std::uint32_t(g.uses.size());
+      pd.decl.useCount = std::uint32_t(pd.uses.size());
+      g.uses.insert(g.uses.end(), pd.uses.begin(), pd.uses.end());
+      u.parts.insert(u.parts.end(), pd.parts.begin(), pd.parts.end());
+      g.passes.push_back(pd.decl);
+      u.labels.passes.push_back(pd.label);
+      u.passes.push_back(std::move(pd.site));
+    }
+    {
+      std::size_t start = 0;
+      for (std::size_t k = 1; k <= m; ++k)
+        if (k == m || list_starts.count(k)) {
+          g.lists.push_back({std::uint32_t(start), std::uint32_t(k - start)});
+          start = k;
+        }
+      std::size_t first_list = 0;
+      for (std::size_t l = 1; l <= g.lists.size(); ++l)
+        if (l == g.lists.size() || seg_starts.count(g.lists[l].firstPass)) {
+          g.segments.push_back({std::uint32_t(first_list), std::uint32_t(l - first_list)});
+          first_list = l;
+        }
+    }
+    const std::int32_t last_seg = g.segments.empty() ? 0 : std::int32_t(g.segments.size() - 1);
+    for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
+      if (last_write[s] >= 0) u.slots[s].last_segment = std::int32_t(seg_of[std::size_t(last_write[s])]);
+      gpu::SlotDecl& d = g.slots[s];
+      const SlotSite& site = u.slots[s];
+      if (d.own != gpu::Ownership::FrameLocal || site.role != SlotSite::Role::Product || site.shadow) continue;
+      if (d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream) continue;
+      const bool root = P.products[site.index].root;
+      d.kept = d.carried || root || (site.last_segment >= 0 && site.last_segment < last_seg);
+    }
+    for (std::uint32_t w : u.works) {
+      const Fragment& f = *I_.works[w].fragment;
+      for (std::uint32_t j = 0; j < f.judged.size(); ++j) {
+        JudgedSegment js;
+        js.work = w;
+        js.point = j;
+        std::int64_t at = -1;
+        for (std::uint32_t r : f.judged[j].readbacks)
+          if (auto it = a.own.find({w, r}); it != a.own.end()) {
+            js.readbacks.push_back(it->second);
+            at = std::max(at, last_write[it->second]);
+          }
+        if (at < 0) continue;
+        js.segment = seg_of[std::size_t(at)];
+        u.judged.push_back(std::move(js));
+      }
+    }
+    u.reservation = gpu::needOf(g, cls_);
+    u.reservation.stream = 0;
+    std::set<gpu::Surface*> bound;
+    for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      if (d.own == gpu::Ownership::FrameLocal && !d.carried && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream)
+        u.reservation.stream += align256(u.slots[s].reserve);
+      if (d.own == gpu::Ownership::EncoderSurface && bound.insert(u.bindings.slots[s].surface.get()).second)
+        u.reservation.surfaces.push_back(u.bindings.slots[s].surface);
+      if (d.own == gpu::Ownership::SharedDerived && !d.produced)
+        for (std::uint32_t v = 0; v < I_.units.size(); ++v)
+          if (I_.units[v].product && I_.answers[*I_.units[v].product].product == u.bindings.slots[s].product &&
+              std::find(u.after.begin(), u.after.end(), v) == u.after.end())
+            u.after.push_back(v);
+    }
+    return {};
+  }
+
+  const InstanceContext& ctx_;
+  const Carry* carry_;
+  Instance I_;
+  gpu::DeviceClass cls_ = gpu::DeviceClass::VulkanCore;
+  std::uint64_t lists_ = 1, limit_ = 0, dispatch_ = 0;
+  bool timed_ = false, no_reuse_ = false, caps_on_ = true;
+  std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
+  std::map<std::int32_t, const void*> frames_;
+  std::map<std::string_view, const std::vector<std::string>*> runnable_;
+  std::vector<Draft> draft_;             // per node: its own work, sized (where drafted_)
+  std::vector<std::uint8_t> drafted_;    // per node: picked, sized and its products laid out
+  std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
+  std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1
+  std::vector<std::uint8_t> elided_;     // per product: a match taken elides it
+  std::vector<std::uint32_t> work_of_;   // per node: its main work
+  std::vector<std::uint8_t> main_here_;  // per node: the frame unit holds its main product (written, read or carried)
+  std::vector<std::uint32_t> shadow_of_; // per node: its shadow production in the frame unit, or kNone
+  std::vector<std::vector<Piece>> layout_;
+  std::vector<std::vector<Piece>> own_layout_;  // per product read from the store: this frame's own pieces (adopt)
+};
+
+std::string slot_name(const Unit& u, std::uint32_t s) {
+  return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
+}
+std::string pass_name(const Unit& u, std::uint32_t p) {
+  return "pass " + std::to_string(p) + (p < u.labels.passes.size() ? " '" + u.labels.passes[p] + "'" : std::string());
+}
+
+}  // namespace
+
+Instantiated instantiate(const InstanceContext& ctx) { return Build(ctx, nullptr).run(); }
+
+// ---- L5 -------------------------------------------------------------------------------------------------------
+
+std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
+  const gpu::PassGraph& g = u.graph;
+  static std::mutex memo_m;
+  static std::set<ir::Hash> passed;
+  scene::Encoder e("palladion.graph.l5.v1");
+  const gpu::Hash128 sh = gpu::shapeOf(g);
+  e.u64(sh.lo).u64(sh.hi).u64(u.parts.size());
+  for (const UsePart& p : u.parts) e.u32(p.part).u32(p.parts);
+  e.u64(u.judged.size());
+  for (const JudgedSegment& j : u.judged) {
+    e.u32(j.segment).u64(j.readbacks.size());
+    for (std::uint32_t r : j.readbacks) e.u32(r);
+  }
+  for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+    if (g.slots[s].memory == gpu::Memory::Stream) e.u32(s).u32(g.slots[s].key).u32(u.slots[s].node).u32(u.slots[s].component);
+  const ir::Hash key = e.done();
+  bool known;
+  {
+    std::lock_guard<std::mutex> l(memo_m);
+    known = passed.count(key) != 0;
+  }
+  const auto stream_slot = [&](const gpu::SlotDecl& d) {
+    return d.own == gpu::Ownership::FrameLocal && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream;
+  };
+  if (!known) {
+    // L5.parts
+    struct State {
+      bool complete = false;
+      std::uint16_t parts = 0;
+      std::vector<bool> have;
+    };
+    std::vector<State> st(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      st[s].complete = d.carried || stream_slot(d) || (d.own == gpu::Ownership::SharedDerived && !d.produced);
+    }
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      const gpu::PassDecl& pd = g.passes[p];
+      for (std::uint32_t k = 0; k < pd.useCount; ++k) {
+        const std::uint32_t ui = pd.firstUse + k;
+        const gpu::UseDecl& use = g.uses[ui];
+        const UsePart part = ui < u.parts.size() ? u.parts[ui] : UsePart{};
+        State& x = st[use.slot];
+        const bool reads = use.access == gpu::Access::Read || (use.access == gpu::Access::ReadWrite && part.parts == 0);
+        if (reads && !x.complete) {
+          std::string written = "nothing wrote it";
+          if (x.parts) {
+            written = "parts {";
+            bool first = true;
+            for (std::size_t i = 0; i < x.have.size(); ++i)
+              if (x.have[i]) {
+                written += (first ? "" : ", ") + std::to_string(i);
+                first = false;
+              }
+            written += "} of " + std::to_string(x.parts) + " were written";
+          }
+          return "L5.parts: " + pass_name(u, p) + " reads " + slot_name(u, use.slot) + ", and before it " + written +
+                 ": a read follows one whole write or a complete set of parts";
+        }
+        if (use.access == gpu::Access::Read) continue;
+        if (part.parts == 0) {
+          x.complete = true;
+          continue;
+        }
+        if (x.parts != part.parts) {
+          x.parts = part.parts;
+          x.have.assign(part.parts, false);
+        }
+        x.have[part.part] = true;
+        x.complete |= std::all_of(x.have.begin(), x.have.end(), [](bool b) { return b; });
+      }
+    }
+    // L5.target
+    std::vector<std::uint8_t> written(g.slots.size(), 0);
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) written[s] = g.slots[s].carried;
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+      const gpu::PassDecl& pd = g.passes[p];
+      for (std::uint32_t k = 0; k < pd.useCount; ++k) {
+        const std::uint32_t ui = pd.firstUse + k;
+        const gpu::UseDecl& use = g.uses[ui];
+        const UsePart part = ui < u.parts.size() ? u.parts[ui] : UsePart{};
+        if (use.stages & (gpu::kStageColorTarget | gpu::kStageDepthTarget)) {
+          if (use.access == gpu::Access::Write && written[use.slot] && part.parts != 0)
+            return "L5.target: " + pass_name(u, p) + " draws part " + std::to_string(part.part) + " of " +
+                   std::to_string(part.parts) + " of render target " + slot_name(u, use.slot) +
+                   " as a Write, which clears or discards what the passes before it drew; a later pass that draws into "
+                   "part of a target declares ReadWrite and loads";
+          if (use.access == gpu::Access::ReadWrite && !written[use.slot])
+            return "L5.target: " + pass_name(u, p) + " is the first writer of render target " + slot_name(u, use.slot) +
+                   " and declares ReadWrite, which loads what nothing wrote; the first writer declares Write and clears "
+                   "or discards";
+        }
+        if (use.access != gpu::Access::Read) written[use.slot] = 1;
+      }
+    }
+    // L5.readback
+    {
+      std::vector<std::uint32_t> seg_of_pass(g.passes.size(), 0);
+      for (std::uint32_t sgi = 0; sgi < g.segments.size(); ++sgi)
+        for (std::uint32_t l = g.segments[sgi].firstList; l < g.segments[sgi].firstList + g.segments[sgi].listCount; ++l)
+          for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) seg_of_pass[p] = sgi;
+      std::map<std::uint32_t, std::uint32_t> owner;  // readback slot -> its judged segment
+      for (const JudgedSegment& j : u.judged)
+        for (std::uint32_t r : j.readbacks) {
+          auto [it, fresh] = owner.emplace(r, j.segment);
+          if (!fresh && it->second != j.segment)
+            return "L5.readback: " + slot_name(u, r) + " is the readback of judged segments " + std::to_string(it->second) +
+                   " and " + std::to_string(j.segment) + "; each judged segment has a readback slot of its own";
+        }
+      std::map<std::uint32_t, std::uint32_t> judged_segments;  // segment -> a readback
+      for (const auto& [slot, seg] : owner) {
+        auto [it, fresh] = judged_segments.emplace(seg, slot);
+        (void)it;
+        (void)fresh;
+      }
+      for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+        const gpu::PassDecl& pd = g.passes[p];
+        for (std::uint32_t k = 0; k < pd.useCount; ++k) {
+          const gpu::UseDecl& use = g.uses[pd.firstUse + k];
+          auto it = owner.find(use.slot);
+          if (it == owner.end() || !writes(use.access)) continue;
+          if (seg_of_pass[p] != it->second)
+            return "L5.readback: " + pass_name(u, p) + " in segment " + std::to_string(seg_of_pass[p]) + " writes " +
+                   slot_name(u, use.slot) + ", the readback of judged segment " + std::to_string(it->second) +
+                   ", which is written by that segment only";
+        }
+      }
+    }
+    // L5.stream
+    {
+      std::set<std::uint32_t> keys;
+      for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+        const gpu::SlotDecl& d = g.slots[s];
+        if (!stream_slot(d)) continue;
+        const SlotSite& site = u.slots[s];
+        const auto expected = own_key_of(site.node, site.component, site.shadow);
+        if (site.role != SlotSite::Role::Own || !expected || *expected != d.key)
+          return "L5.stream: " + slot_name(u, s) + " has key " + std::to_string(d.key) +
+                 ", which is not the plan's for its node and role";
+        if (!keys.insert(d.key).second) return "L5.stream: two stream slots share key " + std::to_string(d.key);
+      }
+    }
+    // L5.validate
+    if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
+  }
+  // L5.reservation
+  const gpu::Reservation need = gpu::needOf(g, cls);
+  const gpu::Reservation& r = u.reservation;
+  const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {
+    return "L5.reservation: the unit reserves " + std::to_string(have) + " bytes of " + what + " for slots of " +
+           std::to_string(want);
+  };
+  if (r.scratch < need.scratch) return below("scratch", r.scratch, need.scratch);
+  if (r.stream < need.stream) return below("stream", r.stream, need.stream);
+  if (r.readback < need.readback) return below("readback", r.readback, need.readback);
+  if (r.textures < need.textures) return below("textures", r.textures, need.textures);
+  if (!known) {
+    std::lock_guard<std::mutex> l(memo_m);
+    passed.insert(key);
+  }
+  return {};
+}
+
+// ---- Preparing and recording ------------------------------------------------------------------------------------
+
+std::string check_reads(const Instance& inst, std::uint32_t ui) {
+  const Unit& u = inst.units[ui];
+  for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+    const gpu::SlotDecl& d = u.graph.slots[s];
+    if (d.own != gpu::Ownership::SharedDerived || d.produced) continue;
+    const std::shared_ptr<gpu::Product>& p = s < u.bindings.slots.size() ? u.bindings.slots[s].product : nullptr;
+    if (!p) return "L5.read: " + slot_name(u, s) + " is bound to no product";
+    const gpu::ProductState st = p->state();
+    if (st == gpu::ProductState::Complete || st == gpu::ProductState::Producing) continue;
+    const char* what = st == gpu::ProductState::Empty ? "empty" : st == gpu::ProductState::Failed ? "failed" : "refused";
+    return "L5.read: " + slot_name(u, s) + " reads product '" + p->label() + "', which is " + what +
+           ": nothing has produced it or is producing it (a read is answered only for a product complete, in flight or "
+           "in a producer unit already admitted, and that unit is recorded before any unit that reads it)";
+  }
+  return {};
+}
+
+bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_unused]] const InstanceContext& ctx,
+             std::string* error) {
+  const Unit& u = inst.units[ui];
+  if (std::string e = check_reads(inst, ui); !e.empty()) {
+    if (error) *error = std::move(e);
+    return false;
+  }
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::span<std::byte>> regions;  // (work, template)
+  for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+    const gpu::SlotDecl& d = u.graph.slots[s];
+    if (d.own != gpu::Ownership::FrameLocal || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Stream) continue;
+    std::span<std::byte> r = frame.stream(d.key, d.bytes);
+    if (r.size() < d.bytes) {
+      if (error) *error = "the frame's reservation holds no stream region of " + std::to_string(d.bytes) + " bytes for " +
+                          (s < u.labels.slots.size() ? u.labels.slots[s] : std::to_string(s));
+      return false;
+    }
+    regions[{u.slots[s].index, u.slots[s].component}] = r.first(d.bytes);
+  }
+  for (std::uint32_t w : u.works) {
+    const Work& work = inst.works[w];
+    if (!work.fragment->cpu || !work.exec->cpu) continue;
+    std::vector<std::span<std::byte>> stream(work.fragment->slots.size());
+    for (std::uint32_t t = 0; t < stream.size(); ++t)
+      if (auto it = regions.find({w, t}); it != regions.end()) stream[t] = it->second;
+    CpuContext cc{work.nodes, work.sizes, stream, work.frame};
+    work.exec->cpu(cc);
+  }
+  return true;
+}
+
+bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, gpu::Device& device, PipelineCache& pipelines,
+            [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
+  const Unit& u = inst.units[ui];
+  const gpu::PassGraph& g = u.graph;
+  const auto fail = [&](std::string m) {
+    if (error) *error = std::move(m) + (rec.refusal().empty() ? "" : ": " + rec.refusal());
+    return false;
+  };
+  for (std::uint32_t l = 0; l < g.lists.size(); ++l) {
+    gpu::List* list = rec.list(l);
+    if (!list) return fail("list " + std::to_string(l) + " is not open");
+    for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+      const PassSite& site = u.passes[p];
+      if (site.kind == PassSite::Kind::HandOff) {
+        if (!list->handOff(p)) return fail(pass_name(u, p) + " was refused");
+        continue;
+      }
+      if (site.kind == PassSite::Kind::Timestamp) {
+        if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
+        continue;
+      }
+      const Work& work = inst.works[site.work];
+      const PassTemplate& pt = work.fragment->passes[site.tmpl];
+      RecordContext rc{*list,           device,          pipelines,   g,           p,         pt,
+                       site.tmpl,       site.repetition, site.count,  site.uses,   work.nodes, work.sizes,
+                       work.width,      work.height,     work.frame};
+      if (work.exec->record) {
+        work.exec->record(rc);
+        continue;
+      }
+      switch (g.passes[p].kind) {
+        case gpu::PassKind::Copy:
+          if (!list->copy(p, 0, 0, 4)) return fail(pass_name(u, p) + " was refused");
+          break;
+        case gpu::PassKind::Fill:
+          if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
+          break;
+        default: {
+          gpu::PassEncoder* enc = rc.open();
+          if (!enc) return fail(pass_name(u, p) + " was refused");
+          enc->end();
+        }
+      }
+    }
+    if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
+  }
+  return rec.state() != gpu::RecordingState::Refused || fail("the recording was refused");
+}
+
+// ---- The verdict and the retry ------------------------------------------------------------------------------
+
+Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) {
+  Verdict v;
+  const Unit& u = inst.units[ui];
+  for (const JudgedSegment& j : u.judged) {
+    if (j.segment != segment) continue;
+    const Work& w = inst.works[j.work];
+    if (!w.exec->judge) continue;
+    std::array<std::span<const std::byte>, 8> words{};
+    const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
+    for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
+    const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
+    for (std::size_t k = 0; k < r.count; ++k) {
+      v.retry = true;
+      if (v.count < Verdict::kMax && r.overflows[k].capacity < w.capacities.size())
+        v.demands[v.count++] = {w.capacities[r.overflows[k].capacity], r.overflows[k].demand};
+    }
+  }
+  if (v.retry)
+    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+      const gpu::SlotDecl& d = u.graph.slots[s];
+      if (d.own == gpu::Ownership::SharedDerived && d.produced && u.slots[s].last_segment >= std::int32_t(segment)) {
+        v.reject = true;
+        break;
+      }
+    }
+  return v;
+}
+
+std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome) {
+  for (std::uint32_t s = 0; s < outcome.size(); ++s) {
+    const SegmentOutcome& o = outcome[s];
+    if (!o.submitted || o.outcome != gpu::Outcome::Completed || o.verdict.retry) return s;
+  }
+  return std::nullopt;
+}
+
+std::uint64_t growth(const Unit& u, const gpu::Frame& f) {
+  const std::uint64_t need = u.reservation.total();
+  const std::uint64_t free = f.reserved() > f.used() ? f.reserved() - f.used() : 0;
+  return need > free ? need - free : 0;
+}
+
+Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx) {
+  if (outcomes.size() != prev.units.size())
+    return {std::nullopt, "the retry is given " + std::to_string(outcomes.size()) + " units' outcomes for " +
+                              std::to_string(prev.units.size()) + " units"};
+  Carry carry;
+  carry.demands = prev.demands;
+  for (std::uint32_t ui = 0; ui < prev.units.size(); ++ui) {
+    const Unit& u = prev.units[ui];
+    for (const SegmentOutcome& o : outcomes[ui])
+      for (std::size_t k = 0; k < o.verdict.count; ++k) {
+        const auto& [cap, demand] = o.verdict.demands[k];
+        std::uint64_t& d = carry.demands[prev.capacities[cap]];
+        d = std::max(d, demand);
+      }
+    const std::uint32_t id = u.kind == Unit::Kind::Frame ? kFrameUnit : *u.product;
+    const std::optional<std::uint32_t> c = cutoff(outcomes[ui]);
+    if (!c) {
+      if (u.kind == Unit::Kind::Frame) carry.frame_done = true;
+      continue;
+    }
+    carry.continues[id] = ui;
+    auto& kept = carry.units[id];
+    for (std::uint32_t s = 0; s < u.graph.slots.size(); ++s) {
+      const gpu::SlotDecl& d = u.graph.slots[s];
+      const SlotSite& site = u.slots[s];
+      if (site.role != SlotSite::Role::Product || site.shadow || d.own != gpu::Ownership::FrameLocal || !d.kept) continue;
+      if (site.last_segment >= std::int32_t(*c)) continue;
+      kept[{site.index, site.component, site.part}] = d;
+    }
+  }
+  return Build(ctx, &carry).run();
+}
+
+// ---- Printing -------------------------------------------------------------------------------------------------
+
+std::string Instance::print() const {
+  std::string o;
+  const auto own_name = [](gpu::Ownership x) {
+    return x == gpu::Ownership::FrameLocal ? "local" : x == gpu::Ownership::SharedDerived ? "shared" : "surface";
+  };
+  const auto mem_name = [](gpu::Memory x) {
+    return x == gpu::Memory::Scratch ? "scratch" : x == gpu::Memory::Stream ? "stream" : "readback";
+  };
+  const auto acc_name = [](gpu::Access x) { return x == gpu::Access::Read ? "R" : x == gpu::Access::Write ? "W" : "RW"; };
+  for (std::size_t ui = 0; ui < units.size(); ++ui) {
+    const Unit& u = units[ui];
+    const gpu::PassGraph& g = u.graph;
+    o += "unit " + std::to_string(ui) + (u.kind == Unit::Kind::Frame ? " frame" : " producer of product " + std::to_string(*u.product));
+    if (u.continues) o += " continues " + std::to_string(*u.continues);
+    if (!u.after.empty()) {
+      o += " after";
+      for (std::uint32_t a : u.after) o += " " + std::to_string(a);
+    }
+    o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
+         std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
+         std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    for (std::size_t s = 0; s < g.slots.size(); ++s) {
+      const gpu::SlotDecl& d = g.slots[s];
+      o += "  slot " + std::to_string(s) + " " + u.labels.slots[s] + " " + own_name(d.own) + " ";
+      if (d.kind == gpu::SlotKind::Bytes) o += std::string(mem_name(d.memory)) + " " + std::to_string(d.bytes) + "B";
+      else o += "tex " + std::to_string(d.texture.width) + "x" + std::to_string(d.texture.height) + " fmt " +
+                std::to_string(std::uint32_t(d.texture.format)) + " x" + std::to_string(d.texture.samples);
+      if (d.own == gpu::Ownership::FrameLocal) o += " key " + std::to_string(d.key);
+      o += std::string(d.carried ? " carried" : "") + (d.kept ? " kept" : "") + (d.produced ? " produced" : "") +
+           " last-seg " + std::to_string(u.slots[s].last_segment) + "\n";
+    }
+    for (std::size_t sg = 0; sg < g.segments.size(); ++sg) {
+      o += "  segment " + std::to_string(sg) + "\n";
+      for (std::uint32_t l = g.segments[sg].firstList; l < g.segments[sg].firstList + g.segments[sg].listCount; ++l) {
+        o += "    list " + std::to_string(l) + "\n";
+        for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+          o += "      pass " + std::to_string(p) + " " + u.labels.passes[p] + ":";
+          for (std::uint32_t k = 0; k < g.passes[p].useCount; ++k) {
+            const std::uint32_t ui2 = g.passes[p].firstUse + k;
+            const gpu::UseDecl& use = g.uses[ui2];
+            o += " s" + std::to_string(use.slot) + ":" + acc_name(use.access);
+            if (u.parts[ui2].parts) o += "(" + std::to_string(u.parts[ui2].part) + "/" + std::to_string(u.parts[ui2].parts) + ")";
+          }
+          o += "\n";
+        }
+      }
+    }
+    for (const JudgedSegment& j : u.judged)
+      o += "  judged segment " + std::to_string(j.segment) + " node " + std::to_string(works[j.work].node) + " point " +
+           std::to_string(j.point) + "\n";
+  }
+  for (std::size_t q = 0; q < answers.size(); ++q)
+    if (answers[q].asked || answers[q].carried)
+      o += "product " + std::to_string(q) + " " + (answers[q].carried ? std::string("carried") : name(answers[q].answer)) +
+           (answers[q].elided ? " elided" : "") + (answers[q].offset_read ? " offset-read" : "") + "\n";
+  if (!chains.empty()) {
+    o += "chains";
+    for (std::uint32_t c : chains) o += " " + std::to_string(c);
+    o += "\n";
+  }
+  return o;
+}
+
+}  // namespace palladion::graph

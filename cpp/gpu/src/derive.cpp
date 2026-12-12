@@ -133,6 +133,7 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
                 SlotFacts& f = d.slots[u.slot];
                 if (f.firstPass < 0) f.firstPass = int32_t(p), f.firstSegment = int32_t(seg);
                 if (f.segments.empty() || f.segments.back() != seg) f.segments.push_back(seg);
+                if (u.access == Access::ReadWrite && u.stages == kStageCompute) f.bumpHeader = true;
                 if (u.stages == 0) continue;  // a hand-off's use: its reader is outside the queue
                 const bool read = u.access != Access::Write, write = u.access != Access::Read;
                 const uint32_t access = accessOf(u.stages, read, write);

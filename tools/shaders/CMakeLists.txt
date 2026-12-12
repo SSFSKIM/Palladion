@@ -51,6 +51,52 @@ function(pld_shader_library target)
   target_link_libraries(${target} PUBLIC pld_rhi)
 endfunction()
 
+# The GPU layer's modules (cpp/gpu, C12 N2; pld_shaderc.py's gpu mode, described at compile_gpu_module):
+#
+#   pld_gpu_shader_library(<target> NAMESPACE <c++ namespace> SOURCES <module.slang>... [NO_CONTRACT])
+#
+# <target> is a static library linking pld_gpu (not pld_rhi), whose header <target>.h (include as
+# "palladion/shaders/<target>.h") declares `std::shared_ptr<const palladion::gpu::ShaderModule> <namespace>::<module>()`
+# for each module: SPIR-V and Metal text, the entry points, no bind-group layout. NO_CONTRACT pins floating-point
+# contraction off in both and sets the modules' noContract mark; `//! mutation-safe` in a module sets its mutationSafe
+# mark. shaders/gpu is on the include path (`import palladion.gpu.table;`).
+set(PLD_SHADERS_GPU "${CMAKE_SOURCE_DIR}/shaders/gpu" CACHE INTERNAL "")
+
+function(pld_gpu_shader_library target)
+  cmake_parse_arguments(A "NO_CONTRACT" "NAMESPACE" "SOURCES" ${ARGN})
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/${target}")
+  set(gen_sources "")
+  set(names "")
+  set(flags "")
+  if(A_NO_CONTRACT)
+    list(APPEND flags --no-contract)
+  endif()
+  foreach(src IN LISTS A_SOURCES)
+    get_filename_component(abs "${src}" ABSOLUTE)
+    get_filename_component(name "${src}" NAME_WE)
+    set(gen "${out}/${name}.gen.cpp")
+    add_custom_command(OUTPUT "${gen}"
+      COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu --src "${abs}" --out-dir "${out}"
+              --namespace "${A_NAMESPACE}" -I "${PLD_SHADERS_GPU}" ${flags}
+              --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" --depfile "${out}/${name}.d"
+      DEPENDS "${abs}" "${PLD_SHADERC}"
+      DEPFILE "${out}/${name}.d"
+      COMMENT "pld_shaderc gpu ${name}.slang"
+      VERBATIM)
+    list(APPEND gen_sources "${gen}")
+    list(APPEND names "${name}")
+  endforeach()
+  set(header "${out}/include/palladion/shaders/${target}.h")
+  add_custom_command(OUTPUT "${header}"
+    COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu-header --out "${header}" --namespace "${A_NAMESPACE}" ${names}
+    DEPENDS "${PLD_SHADERC}"
+    COMMENT "pld_shaderc gpu-header ${target}.h"
+    VERBATIM)
+  add_library(${target} STATIC ${gen_sources} "${header}")
+  target_include_directories(${target} PUBLIC "${out}/include")
+  target_link_libraries(${target} PUBLIC pld_gpu)
+endfunction()
+
 # The toolchain's own tests, against the pinned slangc and the SDK's SPIR-V
 # tools (the repository's pytest.ini collects only python/ and tools/tests),
 # with the python3 of the environment ctest runs in (tools/env), which has pytest.

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# run_battery.sh's executor selection, with a stand-in binary that prints the executor it was run as (no GPU): a name
+# the host cannot run, or a selection that runs nothing, fails by name with a non-zero exit; a runnable one runs
+# exactly what it names. A ctest (pld_gpu_run_battery_test), no `gpu` label.
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+printf '#!/bin/sh\necho "ran $PALLADION_GPU_EXECUTOR"\n' > "$tmp/fake"
+chmod +x "$tmp/fake"
+: > "$tmp/icd.json"
+fail=0
+# expect <rc> <output pattern> <env...>: runs the script with the environment given.
+expect() {
+  local want="$1" pattern="$2"
+  shift 2
+  local out rc
+  out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS TMPDIR="$tmp" "$@" \
+    bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
+  rc=$?
+  if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out"; then
+    echo "FAIL: $* -> rc $rc (want $want), output:" >&2
+    sed 's/^/  /' <<<"$out" >&2
+    fail=1
+  fi
+}
+if [ "$(uname -s)" = Darwin ]; then
+  foreign=vulkan
+  expect 0 '^ran metal$' PALLADION_BATTERY_EXECUTORS=metal
+  expect 0 '^ran kosmickrisp$' PALLADION_BATTERY_EXECUTORS=kosmickrisp PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
+  expect 0 '^ran metal$' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=metal
+else
+  foreign=metal
+  expect 0 '^ran vulkan$' PALLADION_BATTERY_EXECUTORS=vulkan
+fi
+expect 2 "names '$foreign', which this host cannot run" PALLADION_BATTERY_EXECUTORS=$foreign
+expect 2 "names 'kosmickrisp'|PALLADION_KOSMICKRISP_ICD" PALLADION_BATTERY_EXECUTORS=kosmickrisp
+expect 0 '^ran lavapipe$' PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
+expect 2 'PALLADION_LAVAPIPE_ICD is not set' PALLADION_BATTERY_EXECUTORS=lavapipe
+# The GpuHang cases are Metal's: a selection without metal runs none of them, and says so.
+expect 2 'GpuHang' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
+expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
+expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
+exit "$fail"

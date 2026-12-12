@@ -1,0 +1,457 @@
+// pld-graph (C12 N3): prints a graph, its plan and an instance, and measures what planning costs on the CPU. Over N3's
+// test kinds and its stand-ins for today's kinds (tests/exec_kinds.h), on the trace device: no GPU, no engine pass.
+//
+//   pld-graph plan [--graph 2d|3d|test] [--steps N] [--nodes N] [--class apple_tile|vulkan_core]
+//                  [--answer keep|publish|read] [--ids 0|1] [--width W --height H] [--tuning name=value]...
+//   pld-graph cost [--batches N]
+//   pld-graph window [--batches N] [--frames N]
+//
+// `cost` times, per graph and class, the median over batches of: building the graph (its nodes added and built, the
+// order key included), its canonical shape (the walk and its hash, which only a miss of the order key pays), lowering
+// it cold (no memo), the memo's hit by the shape's hash and by the order key (a frame's lookup), instantiating
+// (answers keep and read), and
+// on the instance's units the layer's validate and its derivation of synchronisation (gpu/src/derive.h, read-only: the
+// layer's internal entry, as its own pld-gpu-handover measures it). Nanoseconds per call.
+//
+// `window` gives, for the temporal test kind (t.window over fill -> tint -> offset) and for today's 3D frame at 8 steps
+// with t.denoise over each step's view, at windows of 0, 1 and 3, in a moving and a still scene: the graph's and the
+// plan's sizes, lowering cold, N3's work per frame with the plan in the memo (the key, the lookup and the instance, with
+// everything read and with everything produced), and the distinct shapes a run of frames lowers; and the closure of a
+// window over a window.
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "../../gpu/src/derive.h"
+#include "../tests/exec_kinds.h"
+#include "palladion/gpu/trace.h"
+
+using namespace palladion;
+using namespace palladion::graph;
+
+namespace {
+
+struct Args {
+  std::string cmd, graph = "3d", answer = "keep";
+  std::uint32_t steps = 8, nodes = 200, width = 1920, height = 1080, batches = 15, frames = 24, ids = 0;
+  gpu::DeviceClass cls = gpu::DeviceClass::VulkanCore;
+  std::vector<std::pair<std::string, std::uint64_t>> tuning;
+};
+
+[[noreturn]] void usage(const char* why) {
+  std::fprintf(stderr, "pld-graph: %s\n", why);
+  std::fprintf(stderr,
+               "usage: pld-graph plan [--graph 2d|3d|test] [--steps N] [--nodes N] [--class apple_tile|vulkan_core]\n"
+               "                      [--answer keep|publish|read] [--ids 0|1] [--width W --height H] [--tuning name=value]...\n"
+               "       pld-graph cost [--batches N]\n"
+               "       pld-graph window [--batches N] [--frames N]\n");
+  std::exit(2);
+}
+
+Args parse(int argc, char** argv) {
+  Args a;
+  if (argc < 2) usage("no command");
+  a.cmd = argv[1];
+  if (a.cmd != "plan" && a.cmd != "cost" && a.cmd != "window") usage("unknown command");
+  for (int i = 2; i < argc; ++i) {
+    const std::string k = argv[i];
+    if (i + 1 >= argc) usage(("no value for " + k).c_str());
+    const std::string v = argv[++i];
+    if (k == "--graph") a.graph = v;
+    else if (k == "--steps") a.steps = std::uint32_t(std::stoul(v));
+    else if (k == "--nodes") a.nodes = std::uint32_t(std::stoul(v));
+    else if (k == "--width") a.width = std::uint32_t(std::stoul(v));
+    else if (k == "--height") a.height = std::uint32_t(std::stoul(v));
+    else if (k == "--batches") a.batches = std::uint32_t(std::stoul(v));
+    else if (k == "--frames") a.frames = std::uint32_t(std::stoul(v));
+    else if (k == "--ids") a.ids = std::uint32_t(std::stoul(v));
+    else if (k == "--answer") a.answer = v;
+    else if (k == "--class") {
+      if (v == "apple_tile") a.cls = gpu::DeviceClass::AppleTile;
+      else if (v == "vulkan_core") a.cls = gpu::DeviceClass::VulkanCore;
+      else usage("unknown class");
+    } else if (k == "--tuning") {
+      const auto eq = v.find('=');
+      if (eq == std::string::npos) usage("--tuning takes name=value");
+      a.tuning.emplace_back(v.substr(0, eq), std::stoull(v.substr(eq + 1)));
+    } else {
+      usage(("unknown option " + k).c_str());
+    }
+  }
+  return a;
+}
+
+Answer answer_of(const std::string& s) {
+  if (s == "keep") return Answer::Keep;
+  if (s == "publish") return Answer::Publish;
+  if (s == "read") return Answer::Read;
+  usage("unknown answer");
+}
+
+struct World {
+  Registry registry;
+  std::optional<Graph> graph;
+  std::optional<ResolvedPreset> preset;
+};
+
+void make(World& w, const std::string& which, std::uint32_t steps, std::uint32_t nodes, gpu::DeviceClass cls,
+          const std::vector<std::pair<std::string, std::uint64_t>>& tuning, std::uint32_t width, std::uint32_t height,
+          bool ids = false) {
+  BuildResult b;
+  if (which == "test") {
+    test::register_exec(w.registry);
+    b = test::test_graph(w.registry, nodes);
+  } else {
+    test::register_standins(w.registry);
+    b = which == "2d" ? test::today_2d(w.registry, ids) : test::today_3d(w.registry, steps, ids);
+  }
+  if (!b.graph) {
+    std::fprintf(stderr, "pld-graph: the graph did not build: %s\n", b.errors.empty() ? "?" : b.errors[0].message.c_str());
+    std::exit(1);
+  }
+  w.graph = std::move(b.graph);
+  std::string e;
+  w.preset = test::preset_for(w.registry, cls, tuning, which == "3d" ? steps : 1, width, height, &e);
+  if (!w.preset) {
+    std::fprintf(stderr, "pld-graph: the preset did not resolve: %s\n", e.c_str());
+    std::exit(1);
+  }
+}
+
+std::string print_graph(const Graph& g) {
+  std::string o;
+  for (std::size_t i = 0; i < g.nodes().size(); ++i) {
+    const Node& n = g.nodes()[i];
+    o += "node " + std::to_string(i) + " " + n.kind->id + " " + n.hash.hex().substr(0, 16) +
+         (n.frame ? " frame " + std::to_string(n.frame) : std::string());
+    for (std::size_t p = 0; p < n.inputs.size(); ++p) {
+      o += " [";
+      for (std::size_t e = 0; e < n.inputs[p].size(); ++e) {
+        const Input& in = n.inputs[p][e];
+        o += e ? " " : "";
+        o += in.from == Input::From::Absent ? "-" : in.from == Input::From::Node ? std::to_string(in.node.index)
+                                                                                 : "f" + std::to_string(in.offset) +
+                                                                                       (in.present ? "@" + std::to_string(in.node.index) : "");
+      }
+      o += "]";
+    }
+    o += "\n";
+  }
+  o += "picture " + std::to_string(g.picture_index()) + "\n";
+  for (const Root& r : g.roots())
+    o += std::string("root ") + (r.kind == RootKind::Output ? "output" : r.kind == RootKind::CacheWrite ? "cache" : "ids") +
+         " " + std::to_string(r.node) + "\n";
+  return o;
+}
+
+int plan_cmd(const Args& a) {
+  World w;
+  make(w, a.graph, a.steps, a.nodes, a.cls, a.tuning, a.width, a.height, a.ids != 0);
+  std::printf("== graph\n%s", print_graph(*w.graph).c_str());
+  const test::Planned p = test::plan_of(*w.graph, *w.preset, w.registry);
+  if (!p.plan) {
+    std::fprintf(stderr, "pld-graph: lowering failed: %s\n", p.error.c_str());
+    return 1;
+  }
+  std::printf("== plan %s\n%s", p.plan->hash().hex().substr(0, 16).c_str(), p.plan->print().c_str());
+  auto td = gpu::trace::TraceDevice::create(a.cls);
+  test::FixedResolver resolver(td->device(), answer_of(a.answer));
+  InstanceContext ctx;
+  ctx.graph = &*w.graph;
+  ctx.canonical = &p.canonical;
+  ctx.plan = p.plan.get();
+  ctx.registry = &w.registry;
+  ctx.preset = &*w.preset;
+  ctx.resolver = &resolver;
+  const Instantiated in = instantiate(ctx);
+  if (!in.instance) {
+    std::fprintf(stderr, "pld-graph: instantiation failed: %s\n", in.error.c_str());
+    return 1;
+  }
+  std::printf("== instance (answer %s)\n%s", a.answer.c_str(), in.instance->print().c_str());
+  return 0;
+}
+
+double median(std::vector<double> v) {
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
+/// The median over `batches` of the time per call of `body`, which makes `n` calls.
+double time_it(std::uint32_t batches, int n, const std::function<void(int)>& body) {
+  std::vector<double> per;
+  for (std::uint32_t b = 0; b < batches; ++b) {
+    const auto t0 = std::chrono::steady_clock::now();
+    body(n);
+    const auto t1 = std::chrono::steady_clock::now();
+    per.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() / n);
+  }
+  return median(per);
+}
+
+volatile std::uint64_t sink;
+
+void cost_row(const char* name, const std::string& which, std::uint32_t steps, std::uint32_t nodes, gpu::DeviceClass cls,
+              std::uint32_t batches) {
+  World w;
+  make(w, which, steps, nodes, cls, {}, 1920, 1080);
+  const Graph& g = *w.graph;
+  const int n = which == "test" ? 50 : 400;
+
+  const test::Planned p = test::plan_of(g, *w.preset, w.registry);
+  if (!p.plan) {
+    std::fprintf(stderr, "pld-graph: %s: lowering failed: %s\n", name, p.error.c_str());
+    std::exit(1);
+  }
+  const double build = time_it(batches, n, [&](int k) {
+    for (int i = 0; i < k; ++i)
+      sink = sink + (which == "test"  ? test::test_graph(w.registry, nodes)
+                     : which == "2d" ? test::today_2d(w.registry)
+                                     : test::today_3d(w.registry, steps))
+                        .graph->nodes()
+                        .size();
+  });
+  const double shape = time_it(batches, n, [&](int k) {
+    for (int i = 0; i < k; ++i) sink = sink + canonical(g).shape.nodes.size();
+  });
+  const double cold = time_it(batches, n, [&](int k) {
+    for (int i = 0; i < k; ++i) sink = sink + lower(p.canonical.shape, *w.preset, w.registry).plan->nodes.size();
+  });
+  PlanMemo memo;
+  memo.get(p.canonical.shape, *w.preset, w.registry);
+  const double hit = time_it(batches, n, [&](int k) {
+    for (int i = 0; i < k; ++i) sink = sink + memo.get(p.canonical.shape, *w.preset, w.registry).plan->nodes.size();
+  });
+  memo.get(g, *w.preset, w.registry);
+  const double order_hit = time_it(batches, n, [&](int k) {
+    for (int i = 0; i < k; ++i) sink = sink + memo.get(g, *w.preset, w.registry).plan->nodes.size();
+  });
+
+  auto td = gpu::trace::TraceDevice::create(cls);
+  const auto instance_cost = [&](Answer answer, std::size_t* units, std::size_t* passes, std::size_t* slots,
+                                 double* validate, double* derive) {
+    test::FixedResolver resolver(td->device(), answer);
+    InstanceContext ctx;
+    ctx.graph = &g;
+    ctx.canonical = &p.canonical;
+    ctx.plan = p.plan.get();
+    ctx.registry = &w.registry;
+    ctx.preset = &*w.preset;
+    ctx.resolver = &resolver;
+    Instantiated first = instantiate(ctx);
+    if (!first.instance) {
+      std::fprintf(stderr, "pld-graph: %s: instantiation failed: %s\n", name, first.error.c_str());
+      std::exit(1);
+    }
+    const Instance& I = *first.instance;
+    *units = I.units.size();
+    *passes = *slots = 0;
+    for (const Unit& u : I.units) {
+      *passes += u.graph.passes.size();
+      *slots += u.graph.slots.size();
+    }
+    const double t = time_it(batches, n, [&](int k) {
+      for (int i = 0; i < k; ++i) sink = sink + instantiate(ctx).instance->units.size();
+    });
+    const gpu::detail::Api api = gpu::detail::apiOf(cls);
+    *validate = time_it(batches, n, [&](int k) {
+      for (int i = 0; i < k; ++i)
+        for (const Unit& u : I.units) sink = sink + gpu::validate(u.graph).size();
+    });
+    *derive = time_it(batches, n, [&](int k) {
+      for (int i = 0; i < k; ++i)
+        for (const Unit& u : I.units) sink = sink + gpu::detail::derive(u.graph, api)->passes.size();
+    });
+    return t;
+  };
+  std::size_t ku, kp, ks, ru, rp, rs;
+  double kv, kd, rv, rd;
+  const double keep = instance_cost(Answer::Keep, &ku, &kp, &ks, &kv, &kd);
+  const double read = instance_cost(Answer::Read, &ru, &rp, &rs, &rv, &rd);
+  std::printf("%-10s %-11s %4zu nodes | build %9.0f | shape %9.0f | lower cold %9.0f | memo hit %7.0f | order hit %7.0f | "
+              "keep: %zu unit %4zu passes %4zu slots inst %9.0f validate %8.0f derive %9.0f | "
+              "read: %zu unit %4zu passes %4zu slots inst %9.0f validate %8.0f derive %9.0f\n",
+              name, cls == gpu::DeviceClass::AppleTile ? "apple_tile" : "vulkan_core", p.canonical.shape.nodes.size(),
+              build, shape, cold, hit, order_hit, ku, kp, ks, keep, kv, kd, ru, rp, rs, read, rv, rd);
+}
+
+// ---- Windows -------------------------------------------------------------------------------------------------
+
+/// A window of `k` over a window of `j` over place "src" (as temporal_frame's): the host's t.window reads the inner
+/// window's place "w1" at offsets -k..k but 0, and each inner window reads "src" at -j..j but 0.
+BuildResult chained_frame(const Registry& r, std::int64_t f, std::uint32_t k, std::uint32_t j, const SceneFrames& scene,
+                          bool still) {
+  GraphBuilder b(r);
+  std::map<std::int64_t, NodeRef> src, w1;
+  const std::function<NodeRef(std::int64_t)> source = [&](std::int64_t g) {
+    if (auto it = src.find(g); it != src.end()) return it->second;
+    const std::int32_t at = std::int32_t(g - f);
+    const NodeRef fill = b.add("t.fill", {Value::u32(1)}, {}, {}, at);
+    const float c = still ? 0.5f : 0.1f + 0.01f * float(g);
+    const NodeRef t = b.add("t.tint", {Value::f32s(std::array<float, 3>{c, 0.5f, 0.25f})}, {{Input::of(fill)}}, "tinted", at);
+    return src[g] = b.add("t.offset", {Value::f32(0.5f)}, {{Input::of(t)}}, "src", at);
+  };
+  const auto window = [&](std::int64_t centre, std::uint32_t width, const std::string& place,
+                          const std::function<NodeRef(std::int64_t)>& read, std::int32_t at, const std::string& own) {
+    std::vector<Input> frames;
+    for (std::int32_t o = -std::int32_t(width); o <= std::int32_t(width); ++o)
+      if (o) frames.push_back(Input::frame(scene, centre, o, place, read));
+    return b.add("t.window", {Value::f32(0.5f)}, {{Input::of(read(centre))}, std::move(frames)}, own, at);
+  };
+  const std::function<NodeRef(std::int64_t)> inner = [&](std::int64_t g) {
+    if (auto it = w1.find(g); it != w1.end()) return it->second;
+    return w1[g] = window(g, j, "src", source, std::int32_t(g - f), "w1");
+  };
+  const NodeRef host = window(f, k, "w1", inner, 0, "w2");
+  b.picture(host);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(host)}}));
+  return b.build();
+}
+
+struct PlanSize {
+  std::size_t nodes = 0, passes = 0, slots = 0;
+};
+PlanSize plan_size(const Plan& p) {
+  PlanSize s;
+  s.nodes = p.nodes.size();
+  for (const PlanNode& n : p.nodes)
+    if (!n.fragments.empty()) {
+      s.passes += n.fragments[0].passes.size();
+      s.slots += n.fragments[0].slots.size();
+    }
+  for (const PlanChain& c : p.chains) {
+    s.passes += c.fragment.passes.size();
+    s.slots += c.fragment.slots.size();
+  }
+  return s;
+}
+
+void window_row(const char* name, bool standins, std::uint32_t k, bool still, gpu::DeviceClass cls, std::uint32_t batches,
+                std::uint32_t frames) {
+  Registry registry;
+  if (standins) test::register_standins(registry);
+  else test::register_exec(registry);
+  const SceneFrames scene{0, 1000};
+  const std::int64_t f = 500;
+  const std::uint32_t steps = standins ? 8 : 1;
+  const auto build = [&](std::int64_t at, const SceneFrames& sc) {
+    return standins ? test::today_3d_window(registry, steps, at, k, sc, still) : test::temporal_frame(registry, at, k, sc, still);
+  };
+  BuildResult b = build(f, scene);
+  if (!b.graph) {
+    std::fprintf(stderr, "pld-graph: %s: the graph did not build: %s\n", name, b.errors.empty() ? "?" : b.errors[0].to_string().c_str());
+    std::exit(1);
+  }
+  const Graph& g = *b.graph;
+  std::string e;
+  const std::optional<ResolvedPreset> preset = test::preset_for(registry, cls, {}, steps, 1920, 1080, &e);
+  if (!preset) {
+    std::fprintf(stderr, "pld-graph: %s: the preset did not resolve: %s\n", name, e.c_str());
+    std::exit(1);
+  }
+  const test::Planned p = test::plan_of(g, *preset, registry);
+  if (!p.plan) {
+    std::fprintf(stderr, "pld-graph: %s: lowering failed: %s\n", name, p.error.c_str());
+    std::exit(1);
+  }
+  const int n = standins ? 100 : 400;
+  const PlanSize ps = plan_size(*p.plan);
+  const double cold = time_it(batches, n, [&](int c) {
+    for (int i = 0; i < c; ++i) sink = sink + lower(p.canonical.shape, *preset, registry).plan->nodes.size();
+  });
+  const double key = time_it(batches, n, [&](int c) {
+    for (int i = 0; i < c; ++i) sink = sink + build(f, scene).graph->nodes().size();
+  });
+  PlanMemo memo;
+  memo.get(g, *preset, registry);
+  const double lookup = time_it(batches, n, [&](int c) {
+    for (int i = 0; i < c; ++i) sink = sink + memo.get(g, *preset, registry).plan->nodes.size();
+  });
+  auto td = gpu::trace::TraceDevice::create(cls);
+  const auto instance = [&](Answer a, std::size_t* passes, std::size_t* slots) {
+    test::FixedResolver resolver(td->device(), a);
+    InstanceContext ctx;
+    ctx.graph = &g;
+    ctx.canonical = &p.canonical;
+    ctx.plan = p.plan.get();
+    ctx.registry = &registry;
+    ctx.preset = &*preset;
+    ctx.resolver = &resolver;
+    const Instantiated first = instantiate(ctx);
+    if (!first.instance) {
+      std::fprintf(stderr, "pld-graph: %s: instantiation failed: %s\n", name, first.error.c_str());
+      std::exit(1);
+    }
+    *passes = *slots = 0;
+    for (const Unit& u : first.instance->units) {
+      *passes += u.graph.passes.size();
+      *slots += u.graph.slots.size();
+    }
+    return time_it(batches, n, [&](int c) {
+      for (int i = 0; i < c; ++i) sink = sink + instantiate(ctx).instance->units.size();
+    });
+  };
+  std::size_t rp, rs, kp, ks;
+  const double read = instance(Answer::Read, &rp, &rs);
+  const double produced = instance(Answer::Keep, &kp, &ks);
+  // A run of frames over a scene of exactly that many: the shapes lowered (misses of the memo by the shape's hash).
+  PlanMemo run;
+  const SceneFrames short_scene{0, std::int64_t(frames)};
+  for (std::int64_t at = 0; at < short_scene.count; ++at) run.get(*build(at, short_scene).graph, *preset, registry);
+  std::printf("%-22s k=%u %-6s | graph %3zu nodes | plan %3zu nodes %4zu passes %4zu slots | lower cold %9.0f | "
+              "per frame: key %8.0f lookup %6.0f | read: %4zu passes %4zu slots inst %8.0f | produced: %4zu passes "
+              "%4zu slots inst %8.0f | %u frames: %llu shapes, %llu order hits\n",
+              name, k, still ? "still" : "moving", g.nodes().size(), ps.nodes, ps.passes, ps.slots, cold, key, lookup, rp,
+              rs, read, kp, ks, produced, frames, (unsigned long long)run.misses(), (unsigned long long)run.order_hits());
+}
+
+int window_cmd(const Args& a) {
+  std::printf("nanoseconds per call, the median of %u batches; one thread; extent 1920x1080; vulkan_core; frame 500 of a "
+              "scene of 1000\n",
+              a.batches);
+  for (const auto& [name, standins] : {std::pair{"temporal", false}, std::pair{"3d-8 denoise", true}})
+    for (std::uint32_t k : {0u, 1u, 3u})
+      for (bool still : {false, true}) window_row(name, standins, k, still, gpu::DeviceClass::VulkanCore, a.batches, a.frames);
+  // T10's bound on the closure: a window of k over a window of j reaches k + j frames each way.
+  Registry registry;
+  test::register_exec(registry);
+  for (const auto& [k, j] : {std::pair{1u, 1u}, std::pair{3u, 3u}, std::pair{1u, 3u}})
+    for (bool still : {false, true}) {
+      const BuildResult b = chained_frame(registry, 500, k, j, SceneFrames{0, 1000}, still);
+      if (!b.graph) {
+        std::fprintf(stderr, "pld-graph: chained: %s\n", b.errors.empty() ? "?" : b.errors[0].to_string().c_str());
+        return 1;
+      }
+      std::int32_t lo = 0, hi = 0;
+      for (const Node& n : b.graph->nodes()) {
+        lo = std::min(lo, n.frame);
+        hi = std::max(hi, n.frame);
+      }
+      std::printf("chained k=%u over j=%u %-6s | graph %3zu nodes | frames %d..%d\n", k, j, still ? "still" : "moving",
+                  b.graph->nodes().size(), lo, hi);
+    }
+  return 0;
+}
+
+int cost_cmd(const Args& a) {
+  std::printf("nanoseconds per call, the median of %u batches; one thread; extent 1920x1080\n", a.batches);
+  for (gpu::DeviceClass c : {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile}) {
+    cost_row("today-2d", "2d", 1, 0, c, a.batches);
+    cost_row("today-3d-8", "3d", 8, 0, c, a.batches);
+    cost_row("test-200", "test", 0, 200, c, a.batches);
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const Args a = parse(argc, argv);
+  return a.cmd == "plan" ? plan_cmd(a) : a.cmd == "window" ? window_cmd(a) : cost_cmd(a);
+}

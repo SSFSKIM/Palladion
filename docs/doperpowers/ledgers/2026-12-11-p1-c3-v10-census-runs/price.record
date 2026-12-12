@@ -1,0 +1,8 @@
+shapes5.jsonl (palladion-cpu, 16 wide, 19:21:49Z-19:38Z on 2026-12-12; not in the repository)  48,901 lines  734fc61a58c61a8299dce32dbaeaec9f9ec93f966a4739079c308ba015e4a361
+wr.jsonl (extended-writers run 2; extended-writers.record; not in the repository)  d63d3c2b612f21685a72542b554427c27c0ab29fed65a32b8cbc3925a68d1076
+playlist-shapes5.py  36e38f3be80da2d7e64c7c0b69c6479209b38f05cf1fa4edbe1fe8affa2c8e7a
+drive-shapes5.py  0c141d9df002abbd53737a5a7155114c1edc5cd540bf492962a3e21d2161162f
+price_union.py  a055e0e63ba0f3b164528d04b5a0a20dab971848a1e5ec72d22f629cfc058dbb
+v1_predicates.py  bdf4c8f0b5968747cab46e8226064d9bc514714f346ce81ae4ae48a7e987ff0f
+price-union.out  d963ad99dbce7a3aed4a517044915f90144ba8fa0da8d7d01f6517e3e8e5add6
+(playlist-shapes5.py is the as-run rider byte for byte: playlist-shapes.py with the WRITERS=5 leaf fields added; drive-shapes5.py is drive.py's code with the rider's name, compared with the as-run driver by syntax tree at staging)
