@@ -384,7 +384,7 @@ public:
     void* native() override;
     void end() override;
 
-    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
+    bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;  // under the lock
@@ -1339,7 +1339,7 @@ Location PassImpl::location(uint32_t use) const {
     return {sb.buffer, sb.offset};
 }
 
-bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call) {
+bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups) {
     RecordingImpl& r = *list->rec;
     Deferred d;
     bool ok = true;
@@ -1353,6 +1353,10 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
                                       !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
             why = "its arguments' use is not declared at kStageIndirect";
+        for (int i = 0; why.empty() && groups && i < 3; ++i)
+            if (groups[i] > r.dev->facts_.limits.maxDispatch[i])
+                why = std::to_string(groups[i]) + " groups in dimension " + std::to_string(i) + ", past the device's " +
+                      std::to_string(r.dev->facts_.limits.maxDispatch[i]) + " (DeviceFacts::limits.maxDispatch)";
         if (!why.empty()) {
             r.refuse(std::string(call) + ": pass " + r.passName(pass) + ": " + why, d);
             ok = false;
@@ -1458,7 +1462,7 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 // time, and its native recording is that list's alone.
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
     const std::array<uint32_t, 3> groups{x, y, z};
-    if (!check(p, pushBytes, -1, "dispatch") || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
+    if (!check(p, pushBytes, -1, "dispatch", groups.data()) || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {

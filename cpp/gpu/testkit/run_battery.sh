@@ -5,7 +5,7 @@
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
 # the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
-# cases alone instead (gpu-hang): Metal without validation, macOS only.
+# cases alone instead (gpu-hang): Metal without validation, macOS only. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
 #
 # It refuses to start while an earlier battery process of its own is alive: on an Apple GPU a process the watchdog
 # aborted can stay in its exiting state, holding the GPU, for many minutes, and nothing should queue work behind it.
@@ -78,6 +78,21 @@ else
   run vulkan -- "$@"
   if [ -z "${GTEST_FILTER:-}" ]; then
     run vulkan PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+  fi
+fi
+# Lavapipe, Mesa's CPU Vulkan driver, when PALLADION_LAVAPIPE_ICD names its ICD manifest (with
+# PALLADION_LAVAPIPE_LIBRARY_PATH, when set, for a driver installed under a prefix): the battery under validation, no
+# cost run (a CPU driver's times say nothing of a GPU's). A driver that does not open fails every case naming it (the
+# executor requires an adapter named llvmpipe). Not in the gate's job until C1's install provides the driver.
+if [ -n "${PALLADION_LAVAPIPE_ICD:-}" ]; then
+  if [ ! -f "$PALLADION_LAVAPIPE_ICD" ]; then
+    echo "run_battery.sh: PALLADION_LAVAPIPE_ICD names no file ($PALLADION_LAVAPIPE_ICD): lavapipe cannot run" >&2
+    rc=1
+  else
+    lvp=(VK_DRIVER_FILES="$PALLADION_LAVAPIPE_ICD")
+    [ -n "${PALLADION_LAVAPIPE_LIBRARY_PATH:-}" ] &&
+      lvp+=(LD_LIBRARY_PATH="$PALLADION_LAVAPIPE_LIBRARY_PATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}")
+    run lavapipe "${lvp[@]}" -- "$@"
   fi
 fi
 exit "$rc"

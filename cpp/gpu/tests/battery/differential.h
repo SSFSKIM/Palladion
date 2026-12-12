@@ -22,6 +22,7 @@ struct GenOptions {
     uint32_t maxIters = 8;   // the kernels' work per thread, at most
     bool gpuArgs = true;     // indirect arguments a kernel writes (not on a mutated Apple device: the hang rule)
     bool vertexWrites = false;
+    bool oneList = false;    // every graph one list (the same passes as without): the manifest's leadingBarrier
 };
 
 struct GenGraph {

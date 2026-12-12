@@ -401,6 +401,11 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     if (testkit::executor() == "metal" && std::getenv("MTL_SHADER_VALIDATION") &&
         std::string(std::getenv("MTL_SHADER_VALIDATION")) == "1")
         GTEST_SKIP() << "Metal's cache is off under shader validation; the script runs this case under API validation";
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        if (const std::string why = testkit::exclusion(*d, "pipelineCache"); !why.empty())
+            GTEST_SKIP() << testkit::executor() << ": the manifest's exclusion pipelineCache: " << why;
+    }
     const std::string dir = scratchDir() + "/pipeline-cache";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);

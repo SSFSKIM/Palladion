@@ -56,6 +56,9 @@ std::string artifacts();
 // (shader-validation, api-validation, no-validation).
 std::string manifest(Device&);
 void writeManifest(Device&);
+// The reason the manifest's exclusions give for `name` (what the executor cannot do that a case would test), or
+// empty. A case that needs it skips naming it.
+std::string exclusion(Device&, const std::string& name);
 
 // A frame for `graph` alone: its need on this device, admitted on the frame budget. Null, with an ADD_FAILURE, when
 // it is not admitted.

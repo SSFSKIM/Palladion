@@ -579,7 +579,8 @@ public:
     // for a write).
     virtual uint64_t handle(uint32_t use) const = 0;
     virtual Location location(uint32_t use) const = 0;
-    // Compute passes. A dispatch of zero groups records nothing.
+    // Compute passes. A dispatch of zero groups records nothing; one past DeviceFacts::limits.maxDispatch in any
+    // dimension refuses the recording (an indirect one's counts are the GPU's, and its writer keeps them in bounds).
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
     // Three uint32 group counts at `offset` in the slot `use` names (a Read at kStageIndirect).
     virtual void dispatchIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;

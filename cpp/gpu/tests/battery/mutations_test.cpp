@@ -8,6 +8,7 @@
 // wrote is used (the device refuses one; HangRule.*).
 #include "differential.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace palladion::gpu::battery {
@@ -70,9 +71,9 @@ bool writerThenReaderRight(const Captures& c, uint32_t n, uint32_t iters) {
 // Fixed seeds of the generator, heavier than the differential's own. The unmutated Derived device must equal Oracle on
 // every seed (else a difference on the mutated one says nothing about the mutation); then the number of seeds whose
 // captures on the mutated device differ from Oracle's.
-uint32_t generatorShows(Mutation m, uint32_t seeds) {
+uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
     GenOptions go;
-    go.width = 64, go.maxIters = 64, go.gpuArgs = !testkit::appleGpu();
+    go.width = 64, go.maxIters = 64, go.gpuArgs = !testkit::appleGpu(), go.oneList = oneList;
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
@@ -135,7 +136,17 @@ TEST(Mutations, InListAndEarlierListShow) {
     const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
     uint32_t generatorDiffer = 0;
     Executor kind = Executor::Hardware;
+    std::string oneList;  // the manifest's leadingBarrier: the earlier-list form skipped, the generator one list a graph
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        oneList = testkit::exclusion(*d, "leadingBarrier");
+    }
     for (const auto& [m, twoLists] : {std::pair{Mutation::InList, false}, std::pair{Mutation::EarlierList, true}}) {
+        if (twoLists && !oneList.empty()) {
+            std::printf("[gpu-battery] %s, mutation %s: skipped (the manifest's exclusion leadingBarrier: %s)\n",
+                        testkit::executor().c_str(), mutationName(m), oneList.c_str());
+            continue;
+        }
         Captures baseline;
         {
             PLD_GPU_OPEN(d, testkit::options());
@@ -156,7 +167,7 @@ TEST(Mutations, InListAndEarlierListShow) {
             PLD_GPU_OPEN(d, o);
             pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
         }
-        const uint32_t differ = generatorShows(m, seeds);
+        const uint32_t differ = generatorShows(m, seeds, !oneList.empty());
         generatorDiffer += differ;
         std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair differs from its baseline in %u of %u runs; "
                     "%u of %u generator seeds differ from Oracle\n",
@@ -206,9 +217,15 @@ uint32_t uploadWrong(Device& d, uint32_t runs) {
         List* l = r->list(0);
         PassEncoder* e = l->compute(0);
         if (!pin.ok() || !e) return runs;
-        WritePush w;
-        w.src = pin.address, w.dst = e->address(0), w.n = n, w.scale = 1, w.salt = 0;
-        e->dispatch(scaleAdd.get(), &w, sizeof w, n / 64);
+        // Split by the device's groups per dispatch (lavapipe's is 65535, under the 65536 this needs whole): each
+        // dispatch takes its own window of the range, the kernel's value being the source word's alone.
+        const uint32_t step = std::min(n / 64, d.facts().limits.maxDispatch[0]) * 64;
+        for (uint32_t at = 0; at < n; at += step) {
+            WritePush w;
+            w.src = pin.address + uint64_t(at) * 4, w.dst = e->address(0) + uint64_t(at) * 4;
+            w.n = std::min(step, n - at), w.scale = 1, w.salt = 0;
+            e->dispatch(scaleAdd.get(), &w, sizeof w, (w.n + 63) / 64);
+        }
         e->end();
         EXPECT_TRUE(l->end());
         const SegmentRef ref{r, 0};

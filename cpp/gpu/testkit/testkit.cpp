@@ -79,6 +79,20 @@ std::string manifest(Device& d) {
     return o.str();
 }
 
+std::string exclusion(Device& d, const std::string& name) {
+    const std::string m = detail::backendOf(d).manifest();
+    const std::string head = "\"exclusions\":{";
+    const size_t at = m.find(head);
+    if (at == std::string::npos) return {};
+    // The object's entries are "name":"reason" pairs, and no reason holds a quote or a brace.
+    const size_t end = m.find('}', at + head.size());
+    const std::string key = "\"" + name + "\":\"";
+    const size_t k = m.find(key, at + head.size());
+    if (k == std::string::npos || k > end) return {};
+    const size_t from = k + key.size();
+    return m.substr(from, m.find('"', from) - from);
+}
+
 void writeManifest(Device& d) {
     const std::string dir = artifacts();
     if (dir.empty()) return;

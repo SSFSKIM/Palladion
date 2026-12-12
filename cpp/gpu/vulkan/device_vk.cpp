@@ -799,6 +799,22 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             exclude("timestamps", "a Vulkan driver on an Apple GPU (KosmicKrisp): its timestamps do not bracket the "
                                   "work between them (cpp/rhi measured it), so the device reports none");
         if (!F.transferQueue) exclude("transferQueue", "one queue family: no transfer queue (M4's cases)");
+        if (driver.driverID == VK_DRIVER_ID_MESA_LLVMPIPE) {
+            // Its driverVersion is 1 whatever the release; the release is in driverInfo ("Mesa 23.2.1 (LLVM ...)"),
+            // and one that does not read so is taken as affected.
+            unsigned major = 0, minor = 0;
+            const bool read = std::sscanf(driver.driverInfo, "Mesa %u.%u", &major, &minor) == 2;
+            // A barrier that is a command buffer's first command is skipped (lvp_execute.c, "skip flushes since every
+            // cmdbuf does a flush"), while the queue flushes once a submission without waiting and llvmpipe defers
+            // its rasterisation: a dependency on an earlier list's work is lost. Mesa 24.0 skips only after a flush.
+            if (!read || major < 24)
+                exclude("leadingBarrier", "lavapipe < 24.0 drops a command buffer's leading barrier (Mesa "
+                                          "lvp_execute.c): a dependency on an earlier list's work is lost, so the "
+                                          "cases with more than one list run their one-list forms");
+            exclude("pipelineCache", "lavapipe keeps no pipeline cache: vkGetPipelineCacheData gives its 32-byte "
+                                     "header alone and creation feedback reports no hit (Mesa lvp_pipeline_cache.c, "
+                                     "23.2 through 25.1)");
+        }
         o << "},\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
           << ",\"shader\":false,\"detail\":\"" << jsonEscape(validationRead.detail) << "\"}}";
         manifest_ = o.str();

@@ -416,6 +416,31 @@ TEST(Recording, APushedBlockIsAtMost128Bytes) {
     EXPECT_EQ(r->state(), RecordingState::Refused);
 }
 
+// A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
+// trace device's is 65535, lavapipe's too), on any backend, where the API alone would leave it undefined.
+TEST(Recording, ADispatchPastTheDevicesGroupLimitIsRefused) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    ASSERT_EQ(f.d().facts().limits.maxDispatch[1], 65535u);
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.compute({{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    const uint8_t push[16] = {};
+    for (const std::array<uint32_t, 3> at : {std::array<uint32_t, 3>{65535, 65535, 65535}, {65536, 1, 1}, {1, 65536, 1},
+                                             {1, 1, 65536}}) {
+        auto r = f.d().record(f.admit(), g);
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->dispatch(pipe.get(), push, 16, at[0], at[1], at[2]);
+        if (at[0] == 65535 && at[1] == 65535) {
+            EXPECT_EQ(r->refusal(), "");
+            continue;
+        }
+        EXPECT_NE(r->refusal().find("dispatch: pass 0: 65536 groups in dimension"), std::string::npos) << r->refusal();
+    }
+}
+
 // The bump helper's record-time check (gpu.h, the bump helper; residues 31 and 35): an unguarded pool's dispatches add
 // their threads x largest request to the pool's load across the recording, and the one that takes capacity + load to
 // 2^32 is refused, naming the pass and the pool; a guarded pool's check is capacity + kBumpInFlight x largest request,
@@ -468,27 +493,27 @@ TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
     EXPECT_NE(why.find("dispatch: pass 2: the pool in slot 0 at offset 0"), std::string::npos) << why;
     EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
     // Dispatches add up, in one pass and across passes: 2^30 threads of one word over a capacity of 2^31, twice.
-    const uint32_t half = 1u << 31, groups30 = 1u << 24;
+    const uint32_t half = 1u << 31, groups30 = 1u << 12;  // 2^12 x 2^12 groups of 64
     EXPECT_EQ(run(2, [&](PassEncoder& e) {
                   e.bump({.use = 0, .capacity = half, .maxRequest = 1});
-                  e.dispatch(pipe.get(), push, 16, groups30);
+                  e.dispatch(pipe.get(), push, 16, groups30, groups30);
               }),
               "");
     why = run(2, [&](PassEncoder& e) {
         e.bump({.use = 0, .capacity = half, .maxRequest = 1});
-        e.dispatch(pipe.get(), push, 16, groups30);
-        e.dispatch(pipe.get(), push, 16, groups30);
+        e.dispatch(pipe.get(), push, 16, groups30, groups30);
+        e.dispatch(pipe.get(), push, 16, groups30, groups30);
     });
     EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
     why = run(
         3,
         [&](PassEncoder& e) {
             e.bump({.use = 0, .capacity = half, .maxRequest = 1});
-            e.dispatch(pipe.get(), push, 16, groups30);
+            e.dispatch(pipe.get(), push, 16, groups30, groups30);
         },
         [&](PassEncoder& e) {
             e.bump({.use = 0, .capacity = half, .maxRequest = 1});
-            e.dispatch(pipe.get(), push, 16, groups30);
+            e.dispatch(pipe.get(), push, 16, groups30, groups30);
         });
     EXPECT_NE(why.find("dispatch: pass 3: the pool in slot 0"), std::string::npos) << "named by the pass that "
                                                                                         "passed the bound: " << why;

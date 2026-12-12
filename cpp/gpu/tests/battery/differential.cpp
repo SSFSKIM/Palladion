@@ -189,7 +189,7 @@ GenGraph generate(uint32_t seed, const GenOptions& o) {
     const uint32_t nPasses = uint32_t(b.g.passes.size());
     std::vector<uint32_t> listStarts{0};
     for (uint32_t p = 1; p < nPasses; ++p)
-        if (chance(25)) listStarts.push_back(p);
+        if (chance(25) && !o.oneList) listStarts.push_back(p);  // drawn either way: the same passes for a seed
     for (size_t i = 0; i < listStarts.size(); ++i) {
         const uint32_t end = i + 1 < listStarts.size() ? listStarts[i + 1] : nPasses;
         b.g.lists.push_back({listStarts[i], end - listStarts[i]});
