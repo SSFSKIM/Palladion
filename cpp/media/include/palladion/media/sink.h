@@ -1,10 +1,12 @@
 // FrameSink: where the frame pipeline's finished frames go (C1 FD12; contract Y11, consumer K9).
 //
-// The renderer owns its frames, its encoders and its frame slots (FD7 rule 2). For each frame, in order, it records
-// the frame and then calls record() on the frame's last encoder with its final target; the sink records its own
-// passes behind the frame's (on both platforms a GPU conversion into the encoder's 4:2:0 layout) and, on the hardware
-// paths, the hand-off (FD7 rule 3). After Device::submit the renderer passes the serial to submitted(). finish() ends
-// the stream. One thread calls record, submitted and finish: the renderer's recording thread.
+// The renderer owns its frames, its encoders and its frame slots (FD7 rule 2). For each frame, in order, the caller
+// calls record() with the frame's final target and an open encoder of the main queue whose commands are ordered after
+// the frame's writes to that target: the frame's last encoder, or one begun after the renderer returned the frame
+// (FrameRenderer::finish(), frame.h), which is what the one production caller, the daemon's encode job, does. The
+// sink records its own passes into that encoder (on both platforms a GPU conversion into the encoder's 4:2:0 layout)
+// and, on the hardware paths, the hand-off (FD7 rule 3). After Device::submit of that encoder the caller passes the
+// serial to submitted(). finish() ends the stream. One thread calls record, submitted and finish.
 //
 // The hand-off contract (FD12, binding; a broken rule corrupts frames and no API reports it):
 //  * Metal (VideoToolbox): the conversion writes the two planes of an IOSurface the encoder session's own pixel-buffer
@@ -55,13 +57,16 @@ class FrameSink {
 public:
     virtual ~FrameSink() = default;
     virtual const VideoFormat& format() const = 0;
-    // Records the sink's work on the frame's final target into `enc`, the frame's last encoder (Queue::Main). False,
-    // with the reason in error(), when it cannot; the frame is then not delivered.
+    // Records the sink's work on the frame's final target into `enc`, an open encoder of Queue::Main ordered after the
+    // frame's writes to the target (the frame's last encoder, or one begun after the frame was returned; the opening
+    // paragraph). False, with the reason in error(), when it cannot; the frame is then not delivered.
     virtual bool record(rhi::CommandEncoder& enc, rhi::Texture& finalTarget) = 0;
     // The serial Device::submit returned for that encoder. Never blocks unless the sink must wait for its consumer.
     virtual void submitted(rhi::SubmitSerial) = 0;
-    // Delivers every frame recorded, closes the output and releases what the sink holds of the device. False if any
-    // frame or the output failed. The sink takes nothing more afterwards.
+    // Delivers every frame recorded and submitted, closes the output and releases what the sink holds of the device.
+    // False if any frame or the output failed. The sink takes nothing more afterwards. A frame recorded whose
+    // submitted() never came is the caller's error, and its result differs by sink: the VideoToolbox and readback
+    // sinks drop it, and the NVENC sink fails ("the encoder returned N of N + 1 frames").
     virtual bool finish() = 0;
     virtual SinkStats stats() const = 0;
     virtual std::string error() const = 0;
@@ -97,17 +102,22 @@ struct HardwareSinkOptions {
     std::string output;               // the MP4 file written (HEVC Main, 8-bit, 4:2:0, kVideoTags)
     std::string ffmpeg = pinnedTool("ffmpeg");  // the pinned binary, run as the muxer
     uint32_t keyframeInterval = 0;    // frames between key frames (0: two seconds)
-    // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]. Every hardware session is a master encode's (the
-    // daemon's encode job is the one production caller), so the owner's ruling of 2026-12-11, "Fast mode + higher
-    // quality", holds for all: speed priority on (vt_sink.mm), Quality 0.9, real-time off. NVENC stays at P1 and `qp`.
+    // VideoToolbox's kVTCompressionPropertyKey_Quality in (0, 1]. The sink has one setting for every session it
+    // opens, so the owner's ruling of 2026-12-11 for master encodes, "Fast mode + higher quality", holds for all of
+    // them, preview encodes included (the gate's `examples` job and the runner's `--encode` go through the daemon's
+    // encode job and this sink): speed priority on (vt_sink.mm), Quality 0.9, real-time off. NVENC stays at P1 and
+    // `qp`.
     double quality = 0.9;
     uint32_t qp = 20;                 // NVENC's constant QP
     // The most frames given to the sink and not yet returned by the encoder; record() waits beyond it, so the
-    // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. VideoToolbox's
-    // frame delay and the ring of NVENC's exported buffers are sized from it. VideoToolbox's HEVC encoder holds more
-    // than 8 frames before it returns one: at 8 it had to be flushed every ten frames or so, a quarter of the mini's
-    // 1080p rate; at 16 never (K7's report, at Quality 0.8 without speed priority; at 16 still never with both
-    // settings of the ruling above, in the K7.b entry of docs/doperpowers/ledgers/2026-12-05-p1-c1-k7-report.md).
+    // encoder's queue and the surfaces behind it stay bounded when the renderer outruns the encoder. It sizes the
+    // ring of NVENC's exported buffers, and VideoToolbox's sink takes a surface back once its pool has not handed it
+    // out for 4 x depth frames and the encoder has returned its last frame; VideoToolbox gets no frame delay (its
+    // hardware encoders refuse one, vt_sink.mm).
+    // VideoToolbox's HEVC encoder holds more than 8 frames before it returns one: at 8 it had to be flushed every ten
+    // frames or so, a quarter of the mini's 1080p rate; at 16 never (K7's report, at Quality 0.8 without speed
+    // priority; at 16 still never with both settings of the ruling above, in the K7.b entry of
+    // docs/doperpowers/ledgers/2026-12-05-p1-c1-k7-report.md).
     uint32_t depth = 16;
     SinkFault fault = SinkFault::None;
     // With a fault: its control's structure (one surface or buffer for the reuse controls; every frame read by the

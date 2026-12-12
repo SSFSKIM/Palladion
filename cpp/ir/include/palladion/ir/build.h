@@ -92,8 +92,9 @@ class PackageBuild {
 };
 
 /// Stage 2: expressions and binding times (cpp/eval's validate.h), the shape of
-/// tracks and base values (tracks.h's check_tracks), and the payload of every
-/// geometry resource (resources.h).
+/// tracks and base values (tracks.h's check_tracks), the payload of every
+/// geometry resource (resources.h), and a spring that reads what is baked after it
+/// (a morph, a stepped value: stage 7's order).
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 4: places every timing interval on the frame grid (timing.h); writes `baked.solved`.
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
@@ -101,8 +102,15 @@ bool solve_stage(PackageBuild& build, Diagnostics& diagnostics);
 bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 /// Stage 7: every bake made on the laid-out scene, in this order, each on the package with the
 /// ones before it written:
-///   1. the stateful domains (cpp/eval's bake.h); writes `baked.tracks` and their resources.
-///   2. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
+///   1. the stateful domains (cpp/eval's bake.h): the springs; writes `baked.tracks` and their
+///      resources. A spring reads no stepped value and starts from no step clip's end (its
+///      refusals: check_springs_before_steps, resolve_tracks).
+///   2. the step clips (C3 AD13; cpp/eval's step_bake.h): iterates each StepClip once per frame
+///      on the package built so far and adds its samples to `baked.tracks`. Nothing to do, not
+///      even closing the package, without a StepClip. Bakes that read stepped values follow
+///      this one. A later stepped domain placed before it (the springs that read, when they
+///      are lifted) must change no StepClip's baked bytes; that head tests it.
+///   3. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
 ///      reach, evaluates each Morph's source at its interval's solved start and its target at
 ///      its end on the package built so far, aligns them and writes `baked.morphs` with their
 ///      MorphData resources. Nothing to do without a Morph.

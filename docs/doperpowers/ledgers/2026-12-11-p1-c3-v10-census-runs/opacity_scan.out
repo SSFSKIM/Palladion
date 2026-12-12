@@ -1,0 +1,6 @@
+updater sites (add_updater, always_redraw) in the owner's sources: 12590, resolved 12393; reading opacity: 22 in 16 files, 11 videos
+  reads: {'get_fill_opacity': 20, 'get_stroke_opacity': 15} kinds: {'add_updater': 9, 'always_redraw': 13}
+population: the list pass's 4983 scenes, 1017 files, 330 videos (all scenes; a static count has no play-count concern)
+scenes holding an opacity-reading updater in their own class: 10 scenes, 10 files, 8 videos
+scenes naming a helper (any file of the video) that holds one: 27 scenes, 3 files, 2 videos
+either: 37 scenes, 13 files, 10 videos

@@ -1,0 +1,5 @@
+tracks: [('k.morph', 'MorphProgress'), ('k.morph', 'Visible'), ('k.morph', 'ZIndex'), ('k.part.1.target.0', 'Opacity'), ('k.part.1.target.0', 'Visible'), ('k.part.1.target.0', 'ZIndex'), ('s.circle', 'Opacity'), ('s.circle', 'Translation'), ('s.circle', 'Visible'), ('s.circle', 'ZIndex'), ('s.square', 'Visible'), ('t.square', 'Visible'), ('t.square', 'ZIndex'), ('t.triangle', 'Visible'), ('t.triangle', 'ZIndex')]
+source matched (square) [(0, (-3.0, 0.0, 0.0), 1.0), (1, (-3.0, 0.0, 0.0), 1.0), (2, (-3.0, 0.0, 0.0), 1.0), (3, (-3.0, 0.0, 0.0), 1.0)]
+source unmatched (circle) [(0, (-3.0, -2.0, 0.0), 1.0), (1, (-2.075, -1.961, 0.0), 0.846), (2, (2.075, -1.789, 0.0), 0.154), (3, (-3.0, -2.0, 0.0), 1.0)]
+target matched (square) [(0, (3.0, 0.0, 0.0), 1.0), (1, (3.0, 0.0, 0.0), 1.0), (2, (3.0, 0.0, 0.0), 1.0), (3, (3.0, 0.0, 0.0), 1.0)]
+target unmatched (triangle) [(0, (3.0, -1.75, 0.0), 1.0), (1, (3.0, -1.75, 0.0), 1.0), (2, (3.0, -1.75, 0.0), 1.0), (3, (3.0, -1.75, 0.0), 1.0)]

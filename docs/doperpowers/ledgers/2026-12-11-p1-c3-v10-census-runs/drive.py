@@ -8,9 +8,10 @@ set, holds each start while the host's one-minute load is above it.
     <venv>/bin/python -I drive.py REPO OUT.jsonl MODE WIDTH [LIMIT] [PICK.json]
 
 MODE: census or full (instrument.py), track (track.py), lists or listsfull (lists.py, skipping or every frame),
-waits (waits.py), leaves (leaves.py), removes (removes.py). Budgets: 300 s of processor and 900 s by the clock a unit for census,
-lists, waits and leaves; 1,800 s
-and 3,600 s otherwise. PICK.json, if given, is a list of [video, file, [scene, ...]]: only those, one unit per
+waits (waits.py), leaves (leaves.py), removes (removes.py), steps (steps.py, every frame), playlist (playlist.py; with
+DT0=1 in the environment its dt-0 rider is on, DT0_LIMIT bounding it). Budgets: 300 s of processor and 900 s by the clock
+a unit for census, lists, waits, leaves, removes and playlist (900 s and 2,700 s for playlist with the rider); 1,800 s
+and 3,600 s otherwise. Each unit runs with one numeric thread (OPENBLAS, OMP, MKL, VECLIB). PICK.json, if given, is a list of [video, file, [scene, ...]]: only those, one unit per
 entry. Writes the instrument's lines with video and unit added, one `unit` line per unit, and a progress log on
 stdout."""
 import concurrent.futures as CF, hashlib, json, os, random, re, shutil, sys, threading, time
@@ -85,7 +86,9 @@ def run(u):
         work, media = O.shadow(ROOT / v / "source", box, ROOT)
         res = box / "out.jsonl"
         env = {"PATH": os.environ.get("TEXBIN", "/Library/TeX/texbin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(box / "home"),
-               "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+               "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"),
+               **{k: "1" for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}}
         for d in ("home", "tmp"):
             (box / d).mkdir(exist_ok=True)
         guard = (["sandbox-exec", "-D", f"BOX={box}", "-D", f"HOME={Path.home()}", "-f", str(policy)]
@@ -97,8 +100,11 @@ def run(u):
                   else [str(HERE / "waits.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "waits"
                   else [str(HERE / "leaves.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "leaves"
                   else [str(HERE / "removes.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "removes"
+                  else [str(HERE / "steps.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "steps"
+                  else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
-        budget = ({"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes")
+        budget = ({"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"
+                  else {"processor": 300.0, "deadline": time.monotonic() + 900} if MODE in ("census", "lists", "waits", "leaves", "removes", "playlist")
                   else {"processor": 1800.0, "deadline": time.monotonic() + 3600})
         t0 = time.monotonic()
         late, code = O.attend(cmd, env, box, box / "last.log", budget)

@@ -202,7 +202,12 @@ class PresenceMixin:
         from . import listpresence
 
         arm = getattr(self, "arm", None)
-        self.model_verdicts = None if arm is listpresence.TREE_ONLY else listpresence.verdicts(self)
+        if self.__dict__.get("_on_lists_asked"):  # the same run, read for `on_lists`' check as well
+            run = listpresence.entries(self)
+            self._check_on_lists(run)
+            self.model_verdicts = None if arm is listpresence.TREE_ONLY else run[0]
+        else:
+            self.model_verdicts = None if arm is listpresence.TREE_ONLY else listpresence.verdicts(self)
 
         events: dict[int, _Presence] = {}
         nodes: dict[int, Node] = {}

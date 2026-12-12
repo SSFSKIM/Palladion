@@ -14,7 +14,14 @@
 // Reuse of equal frame keys stays off, so every frame is work. One JSON object on stdout.
 //
 //   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] [--writers N,...]
-//                  --scratch DIR
+//                  [--validation] --scratch DIR
+//
+// Validation is off, as every timed run's (FD2), and the JSON says what the device had; `--validation`
+// turns the device's validation on (on Vulkan the Khronos and synchronisation layers; on Metal it also
+// needs the debug layer from the environment, and the tool fails where it is not active), for a row to
+// set beside one taken that way. Until C1's recomposition the
+// tool made its device with the default options, which have it on: the Vulkan rows before that carry the
+// layers' cost.
 //
 // The cold pass runs once per (level, writer count): `--levels` are zstd levels (negative ones
 // are its fast levels; default 3), `--writers` the writer threads (0: the default; default 0).
@@ -68,6 +75,7 @@ int main(int argc, char** argv) {
   std::int64_t limit = 0;
   std::vector<int> levels{3};
   std::vector<unsigned> writers{0};
+  bool validation = false;
   auto ints = [](const std::string& v) {
     std::vector<int> out;
     std::size_t at = 0;
@@ -93,11 +101,12 @@ int main(int argc, char** argv) {
       for (int n : ints(next())) writers.push_back(unsigned(std::max(0, n)));
     }
     else if (a == "--scratch") scratch = next();
+    else if (a == "--validation") validation = true;
     else package = a;
   }
   if (package.empty() || scratch.empty()) {
     std::fprintf(stderr, "usage: pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] "
-                         "[--writers N,...] --scratch DIR\n");
+                         "[--writers N,...] [--validation] --scratch DIR\n");
     return 2;
   }
   ir::Diagnostics d;
@@ -106,13 +115,19 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pld-cache-cost: the package does not open\n");
     return 2;
   }
+  rhi::DeviceOptions options;
+  options.validation = validation;
 #ifdef __APPLE__
-  auto dev = rhi::createDevice(rhi::Backend::Metal, {});
+  auto dev = rhi::createDevice(rhi::Backend::Metal, options);
 #else
-  auto dev = rhi::createDevice(rhi::Backend::Vulkan, {});
+  auto dev = rhi::createDevice(rhi::Backend::Vulkan, options);
 #endif
   if (!dev) {
     std::fprintf(stderr, "pld-cache-cost: no device\n");
+    return 2;
+  }
+  if (validation && !dev->caps().validation) {  // the layer is not installed, or Metal's is not in the environment
+    std::fprintf(stderr, "pld-cache-cost: --validation asked, and the device's validation is not active\n");
     return 2;
   }
   std::string error;
@@ -285,14 +300,16 @@ int main(int argc, char** argv) {
     ++entries;
   }
   const double e = entries ? double(entries) : 1.0;
-  std::printf("{\"device\": \"%s %s\", \"size\": [%u, %u], \"preset\": \"%s\", \"frames\": %zu, \"level\": %d,\n"
+  std::printf("{\"device\": \"%s %s\", \"validation\": %s, \"size\": [%u, %u], \"preset\": \"%s\", \"frames\": %zu, "
+              "\"level\": %d,\n"
               " \"ms_per_frame\": {\"gpu_only\": %.3f, \"no_cache\": %.3f, \"cold_writing\": %.3f, \"warm_hits\": %.3f},\n"
               " \"cold\": {\"rendered\": %llu, \"stored\": %llu}, \"warm\": {\"rendered\": %llu, \"cached\": %llu},\n"
               " \"hit_ms\": {\"read\": %.3f, \"decode\": %.3f, \"hash\": %.3f, \"deliver_raw_file\": %.3f},\n"
               " \"entry_encode_ms\": %.3f, \"entry_encode_split_ms\": {\"blake3\": %.3f, \"zstd\": %.3f},"
               " \"entry_bytes\": %.0f, \"raw_bytes\": %u,\n"
               " \"hardware_threads\": %u, \"cold_rows\": [\n%s]}\n",
-              rhi::backendName(dev->caps().backend), dev->caps().adapter.c_str(), w, h, preset.c_str(), frames.size(),
+              rhi::backendName(dev->caps().backend), dev->caps().adapter.c_str(), dev->caps().validation ? "true" : "false", w, h,
+              preset.c_str(), frames.size(),
               level, gpu_only, no_cache, cold, warm, (unsigned long long)s2.rendered, (unsigned long long)s2.stored,
               (unsigned long long)s3.rendered, (unsigned long long)s3.cached, read / e, decode / e, hash / e,
               deliver / e, encode / e, entry_cost.hash_ms / e, entry_cost.zstd_ms / e, bytes / e, w * h * 4,

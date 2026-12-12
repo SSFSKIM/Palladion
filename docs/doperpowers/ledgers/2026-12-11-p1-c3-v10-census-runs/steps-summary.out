@@ -1,0 +1,167 @@
+population: 960 units, 230 videos; units late 0, exiting 1 0
+
+# core: 559 scenes asked; ran 559, raised 2, not reached 0
+scenes with an author updater: 557; with a step: 425; with an updater V5's file names, found by key: 557
+state kinds that change, by step: {'number': 10663, 'list': 3277, 'array': 9241}
+
+## a step reads a value something else changes while it is attached: 286 of 425 scenes with a step, 120 files, 68 videos (347 steps)
+   e.g. amc10-u5c03-parity/source/repair/scenes.py:761 S08_PolySolve: S08_PolySolve.construct.<locals>.paint
+   e.g. amc10-u5c03-parity/source/scenes.py:755 S08_PolySolve: S08_PolySolve.construct.<locals>.paint
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S02_Law: add_clock.<locals>.tick
+
+##   of which by animation: 251 of 425 scenes with a step, 113 files, 66 videos (292 steps)
+
+##   of which by updater: 113 of 425 scenes with a step, 48 files, 32 videos (133 steps)
+
+##   of which by body: 15 of 425 scenes with a step, 14 files, 6 videos (16 steps)
+
+## a step whose reads never change: 258 of 425 scenes with a step, 103 files, 62 videos (288 steps)
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S01_Hook: add_clock.<locals>.tick
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S03_FlatFBD: add_clock.<locals>.tick
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S04_Incline: add_clock.<locals>.tick
+
+## the scene's body edits the step's helper between plays: 160 of 425 scenes with a step, 76 files, 49 videos (182 steps)
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S01_Hook: add_clock.<locals>.tick
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S02_Law: add_clock.<locals>.tick
+   e.g. ap1-u2c03-second-law/source/repair/style.py:176 S03_FlatFBD: add_clock.<locals>.tick
+
+## a step makes or removes mobjects: 126 of 425 scenes with a step, 52 files, 35 videos (140 steps)
+   e.g. amc10-u5c03-parity/source/repair/scenes.py:761 S08_PolySolve: S08_PolySolve.construct.<locals>.paint
+   e.g. amc10-u5c03-parity/source/scenes.py:755 S08_PolySolve: S08_PolySolve.construct.<locals>.paint
+   e.g. ap1-u6c01-rotational-energy-rolling/source/repair/style.py:333 S03_WorkByTorque: lazy_redraw.<locals>._u
+
+## a step reads what another updater wrote, changed between its calls: 113 of 425 scenes with a step, 48 files, 32 videos (133 steps)
+   e.g. ap1-u5c01-rotational-kinematics/source/scenes.py:796 S06_AngularAcceleration: S06_AngularAcceleration.construct.<locals>.tick
+   e.g. ap1-u6c01-rotational-energy-rolling/source/repair/scenes.py:457 S03_WorkByTorque: S03_WorkByTorque.construct.<locals>.<lambda>
+   e.g. ap1-u6c01-rotational-energy-rolling/source/repair/style.py:333 S03_WorkByTorque: lazy_redraw.<locals>._u
+
+##   the writer another untraceable step of the scene (V5's keys): 49 of 425 scenes with a step, 25 files, 20 videos (61 steps)
+   e.g. ap1-u5c01-rotational-kinematics/source/scenes.py:796 S06_AngularAcceleration: S06_AngularAcceleration.construct.<locals>.tick
+   e.g. ap2-u9c01-kinetic-theory-ideal-gas/source/style.py:194 S01_Hook: Gas._step
+   e.g. ap2-u9c01-kinetic-theory-ideal-gas/source/style.py:116 S01_Hook: TickPool._age
+
+##   the writer a traceable updater: 55 of 425 scenes with a step, 23 files, 17 videos (60 steps)
+
+## a step's read follows another step's write through something not a direct property (holds the written object): 20 of 425 scenes with a step, 8 files, 7 videos (26 steps)
+   e.g. apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/source/repair/scenes.py:495 S04_Contact: Sparks.__init__.<locals>.<lambda>
+   e.g. apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/source/repair/scenes.py:495 S05_WhyItStops: Sparks.__init__.<locals>.<lambda>
+   e.g. apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/source/scenes.py:495 S04_Contact: Sparks.__init__.<locals>.<lambda>
+
+## a property a step writes is also written by an animation: 207 of 425 scenes with a step, 90 files, 50 videos (236 steps)
+   e.g. ap1-u2c05-friction-springs/source/patch/2026-11-03-t195/scenes.py:1667 S08_DirectionOfKinetic: S08_DirectionOfKinetic.construct.<locals>.top_adv
+   e.g. ap1-u2c05-friction-springs/source/repair/scenes.py:1667 S08_DirectionOfKinetic: S08_DirectionOfKinetic.construct.<locals>.top_adv
+   e.g. ap1-u2c05-friction-springs/source/scenes.py:1632 S08_DirectionOfKinetic: S08_DirectionOfKinetic.construct.<locals>.top_adv
+
+##   and the step reads that object: 207 of 425 scenes with a step, 90 files, 50 videos (236 steps)
+   by animation class: {'FadeOut': 341, 'FadeIn': 246, '_MethodAnimation': 54, 'Indicate': 36, 'Transform': 7, 'Create': 7, 'GrowFromPoint': 4, 'ReplacementTransform': 2}
+
+## a step stepped on a play's copy, with state through its argument or bound self: 58 of 425 scenes with a step, 34 files, 18 videos (63 steps)
+   e.g. ap2-u9c03-first-law-pv-diagrams/source/repair/style.py:223 S01_Hook: Gas._step
+   e.g. ap2-u9c03-first-law-pv-diagrams/source/repair/style.py:223 S02_InternalEnergy: Gas._step
+   e.g. ap2-u9c03-first-law-pv-diagrams/source/repair/scenes.py:106 S02_InternalEnergy: Dumbbells._step
+   by the play's class: {'FadeOut': 165, 'FadeIn': 112, '_MethodAnimation': 18, 'Indicate': 12}
+
+## idle stepped object-frames (drawn state equal to the previous frame's, attached): 189410 of 703955 (26.9%)
+   by scene, % idle: min 0.0, p25 0.6, median 1.9, p75 47.2, max 100.0; at 0% 69, at 100% 56
+
+# sample: 301 scenes asked; ran 301, raised 0, not reached 0
+scenes with an author updater: 294; with a step: 87; with an updater V5's file names, found by key: 294
+state kinds that change, by step: {'number': 665, 'list': 157, 'array': 182}
+
+## a step reads a value something else changes while it is attached: 56 of 87 scenes with a step, 42 files, 30 videos (62 steps)
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S01_Hook: Flow._step
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S04_Series: Flow._step
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S05_Parallel: Flow._step
+
+##   of which by animation: 51 of 87 scenes with a step, 37 files, 27 videos (57 steps)
+
+##   of which by updater: 9 of 87 scenes with a step, 9 files, 8 videos (9 steps)
+
+##   of which by body: 5 of 87 scenes with a step, 5 files, 4 videos (6 steps)
+
+## a step whose reads never change: 53 of 87 scenes with a step, 39 files, 31 videos (62 steps)
+   e.g. amc10-u3c02-complement/source/scenes.py:1189 S15_SystemsEncode: S15_SystemsEncode.construct.<locals>.flick
+   e.g. ap1-u2c04-gravitation-weight/source/repair/scenes.py:932 S10_TwoMasses: S10_TwoMasses.construct.<locals>.advance
+   e.g. ap1-u2c04-gravitation-weight/source/repair/scenes.py:1008 S10_TwoMasses: S10_TwoMasses.construct.<locals>.fall
+
+## the scene's body edits the step's helper between plays: 26 of 87 scenes with a step, 23 files, 18 videos (31 steps)
+   e.g. amc10-u3c02-complement/source/scenes.py:1189 S15_SystemsEncode: S15_SystemsEncode.construct.<locals>.flick
+   e.g. ap1-u2c04-gravitation-weight/source/repair/scenes.py:932 S10_TwoMasses: S10_TwoMasses.construct.<locals>.advance
+   e.g. ap1-u2c04-gravitation-weight/source/repair/scenes.py:1008 S10_TwoMasses: S10_TwoMasses.construct.<locals>.fall
+
+## a step makes or removes mobjects: 10 of 87 scenes with a step, 8 files, 8 videos (10 steps)
+   e.g. ap2-u11c04-capacitors-in-circuits/source/scenes.py:834 S07_Discharging: S07_Discharging.construct.<locals>.upd
+   e.g. apchem-u8c05-buffers-henderson-hasselbalch-capacity/source/style.py:501 S03_AddAcid: Tally.__init__.<locals>.<lambda>
+   e.g. apchem-u8c05-buffers-henderson-hasselbalch-capacity/source/style.py:501 S04_AddBase: Tally.__init__.<locals>.<lambda>
+
+## a step reads what another updater wrote, changed between its calls: 9 of 87 scenes with a step, 9 files, 8 videos (9 steps)
+   e.g. apchem-u1c02-empirical-formulas-mixtures/source/repair/scenes.py:37 S02_DefiniteProportions: add_wobble.<locals>.upd
+   e.g. apchem-u1c02-empirical-formulas-mixtures/source/scenes.py:37 S02_DefiniteProportions: add_wobble.<locals>.upd
+   e.g. apchem-u4c02-physical-chemical-reaction-types/source/scenes.py:316 S02_Melting: S02_Melting.construct.<locals>.refresh
+
+##   the writer another untraceable step of the scene (V5's keys): 2 of 87 scenes with a step, 2 files, 1 videos (2 steps)
+   e.g. apchem-u1c02-empirical-formulas-mixtures/source/repair/scenes.py:37 S02_DefiniteProportions: add_wobble.<locals>.upd
+   e.g. apchem-u1c02-empirical-formulas-mixtures/source/scenes.py:37 S02_DefiniteProportions: add_wobble.<locals>.upd
+
+##   the writer a traceable updater: 6 of 87 scenes with a step, 6 files, 6 videos (6 steps)
+
+## a step's read follows another step's write through something not a direct property (holds the written object): 0 of 87 scenes with a step, 0 files, 0 videos (0 steps)
+
+## a property a step writes is also written by an animation: 43 of 87 scenes with a step, 34 files, 27 videos (45 steps)
+   e.g. amc10-u3c02-complement/source/scenes.py:1189 S15_SystemsEncode: S15_SystemsEncode.construct.<locals>.flick
+   e.g. ap1-u6c01-rotational-energy-rolling/source/scenes.py:1135 S07_NoLoss: S07_NoLoss.construct.<locals>.roll
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S01_Hook: Flow._step
+
+##   and the step reads that object: 43 of 87 scenes with a step, 34 files, 27 videos (45 steps)
+   by animation class: {'FadeOut': 218, 'FadeIn': 59, '_MethodAnimation': 5, 'Indicate': 2, 'LaggedStart': 1, 'UpdateFromAlphaFunc': 1, 'Transform': 1}
+
+## a step stepped on a play's copy, with state through its argument or bound self: 20 of 87 scenes with a step, 12 files, 10 videos (21 steps)
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S01_Hook: Flow._step
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S04_Series: Flow._step
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/style.py:219 S05_Parallel: Flow._step
+   by the play's class: {'FadeOut': 102, 'FadeIn': 26, '_MethodAnimation': 3, 'UpdateFromAlphaFunc': 1}
+
+## idle stepped object-frames (drawn state equal to the previous frame's, attached): 41629 of 240588 (17.3%)
+   by scene, % idle: min 0.0, p25 0.9, median 6.4, p75 70.2, max 100.0; at 0% 9, at 100% 9
+
+# control: 100 scenes asked; ran 100, raised 0, not reached 0
+scenes with an author updater: 27; with a step: 1; with an updater V5's file names, found by key: 0
+state kinds that change, by step: {'number': 3}
+
+## a step reads a value something else changes while it is attached: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   e.g. apchem-u9c05-nonstandard-cells-electrolysis-faraday/source/style.py:193 S06_ThreeChanges: Meter.bind.<locals>.<lambda>
+
+##   of which by animation: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+
+##   of which by updater: 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+##   of which by body: 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+## a step whose reads never change: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   e.g. apchem-u9c05-nonstandard-cells-electrolysis-faraday/source/style.py:193 S06_ThreeChanges: Meter.bind.<locals>.<lambda>
+
+## the scene's body edits the step's helper between plays: 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+## a step makes or removes mobjects: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   e.g. apchem-u9c05-nonstandard-cells-electrolysis-faraday/source/style.py:193 S06_ThreeChanges: Meter.bind.<locals>.<lambda>
+
+## a step reads what another updater wrote, changed between its calls: 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+##   the writer another untraceable step of the scene (V5's keys): 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+##   the writer a traceable updater: 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+## a step's read follows another step's write through something not a direct property (holds the written object): 0 of 1 scenes with a step, 0 files, 0 videos (0 steps)
+
+## a property a step writes is also written by an animation: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   e.g. apchem-u9c05-nonstandard-cells-electrolysis-faraday/source/style.py:193 S06_ThreeChanges: Meter.bind.<locals>.<lambda>
+
+##   and the step reads that object: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   by animation class: {'FadeIn': 1}
+
+## a step stepped on a play's copy, with state through its argument or bound self: 1 of 1 scenes with a step, 1 files, 1 videos (1 steps)
+   e.g. apchem-u9c05-nonstandard-cells-electrolysis-faraday/source/style.py:193 S06_ThreeChanges: Meter.bind.<locals>.<lambda>
+   by the play's class: {'FadeIn': 2}
+
+## idle stepped object-frames (drawn state equal to the previous frame's, attached): 0 of 666 (0.0%)
+   by scene, % idle: min 0.0, p25 0.0, median 0.0, p75 0.0, max 0.0; at 0% 1, at 100% 0
