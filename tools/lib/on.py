@@ -159,7 +159,8 @@ def not_own_filter(run_id: str | None) -> str:
 
 def describe_procs(lines: list[str]) -> str:
     """The processes `procs_under` printed, for a refusal: pids and names; one a gate run
-    left with that run, and what to do about it; a daemon named as one, with how to stop it."""
+    left with that run, and what to do about it; any other daemon named as one, with what
+    stopping it costs and that waiting harms nobody (the caller's sentence gives the rest)."""
     procs = [x.split("\t") for x in lines if x.startswith("proc\t") and len(x.split("\t")) >= 3]
     parts = []
     for _, pid, cmd, *rest in procs:
@@ -169,8 +170,14 @@ def describe_procs(lines: list[str]) -> str:
             notes.append(f"left by gate run {run}" if run else f"left by the gate run whose daemons live in /tmp/pld-run-{tag}")
             notes.append(f"if no `tools/gate run` {'with that id ' if run else ''}is running on the machine that "
                          f"started it, that run is dead: end it with `kill {pid}`; else wait for it")
-        if cmd == DAEMON:
-            notes.append(f"a Palladion daemon, safe to stop: `palladion daemon stop` from that checkout, or `kill {pid}`")
+        elif cmd == DAEMON:
+            # Every checkout whose palladiond has the same bytes shares one daemon through the
+            # user's runtime directory (CLAUDE.md, Traps), so this one may serve other sessions.
+            # A gate run's daemons are its own (their runtime directory is the run's), above.
+            notes.append("a Palladion daemon, which may be another session's: every checkout on the machine whose "
+                         "palladiond has the same bytes shares one through the user's runtime directory, so "
+                         "stopping it ends every job on it, theirs too; it ends itself once no client has used it "
+                         "for its idle limit (PALLADION_DAEMON_IDLE_EXIT, 0 for never), so wait for that")
         parts.append(f"{pid} {cmd}" + (f" ({'; '.join(notes)})" if notes else ""))
     return ", ".join(parts)
 
@@ -248,7 +255,8 @@ def sync(target: str, commit: str | None) -> None:
                              "(a sync could replace files under one); run beside them with --no-sync")
         if r.returncode == 3:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
-                             f"{describe_procs(r.stdout.splitlines())}. End them, or run beside them with --no-sync")
+                             f"{describe_procs(r.stdout.splitlines())}. Wait for them or end only those that are "
+                             "yours, or run beside them with --no-sync")
         if r.returncode:
             sys.stderr.write(r.stderr)
             raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
