@@ -1612,6 +1612,54 @@ TEST(Device, AnotherDevicesBudgetFrameOrRecordingIsRefused) {
 }
 
 
+// The remaining entry points that take another device's object refuse it by name, before reading any of its state
+// (under that device's lock): a surface in an admission's reservation, a range staged or pinned, and a frame given
+// with a graph that is invalid as well (the frame is let go, not held by the refused recording).
+TEST(Device, AnotherDevicesSurfaceRangeOrFrameIsRefusedAtEveryEntryPoint) {
+    Fixture f, other;
+    Reservation res;
+    res.scratch = 1 * KiB;
+    res.surfaces = other.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    Admission a = f.d().admit(f.d().frameBudget(), res);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << "a wait for another device's surface could never end";
+    EXPECT_NE(a.what.find("is another device's"), std::string::npos) << a.what;
+    EXPECT_EQ(res.surfaces[0]->state(), SurfaceState::Free) << "and it is not held";
+
+    auto theirs = other.d().allocate(other.d().residentBudget(), 256, "theirs");
+    ASSERT_EQ(theirs->state(), RangeState::Allocated);
+    const uint64_t used = f.d().residentBudget().used(), live = f.t->liveAllocations();
+    auto staged = f.d().stage(theirs);
+    EXPECT_FALSE(staged && staged->commit()) << "another device's range was staged";
+    EXPECT_EQ(f.d().residentBudget().used(), used);
+    EXPECT_EQ(f.t->liveAllocations(), live);
+    EXPECT_EQ(theirs->state(), RangeState::Allocated);
+
+    auto published = other.d().allocate(other.d().residentBudget(), 256, "published");
+    ASSERT_TRUE(published->publish());
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    const Pin pin = r->pin(published);
+    EXPECT_EQ(pin.address, 0u);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("'published' cannot be pinned: it is another device's"), std::string::npos)
+        << r->refusal();
+
+    Builder bad;
+    bad.compute({{bad.scratch(), R, kStageCompute}});  // read before any write: invalid
+    std::weak_ptr<Frame> frame;
+    {
+        auto theirFrame = other.admit();
+        frame = theirFrame;
+        auto r2 = f.d().record(theirFrame, bad.build());
+        EXPECT_EQ(r2->state(), RecordingState::Refused);
+        EXPECT_NE(r2->refusal().find("the frame is another device's"), std::string::npos) << r2->refusal();
+        theirFrame.reset();
+        EXPECT_TRUE(frame.expired()) << "the refused recording holds another device's frame";
+    }
+}
+
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
     Fixture f, other;

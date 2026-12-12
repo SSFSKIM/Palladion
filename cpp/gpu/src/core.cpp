@@ -1869,6 +1869,10 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
     Pin p;
     auto r = std::static_pointer_cast<RangeImpl>(range);
     if (!live()) return p;
+    if (r && r->dev_ != dev) {
+        refuseOnRecorder("range '" + r->label_ + "' cannot be pinned: it is another device's", false);
+        return p;
+    }
     const RangeState st = r ? r->state_.load() : RangeState::Refused;
     if (!r || r->retired || (st != RangeState::Uploading && st != RangeState::Published)) {
         std::string why = "range '" + (r ? r->label_ : std::string("?")) + "' cannot be pinned: ";
@@ -2927,6 +2931,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
     }
     for (size_t i = 0; i < r.surfaces.size(); ++i) {
         if (!r.surfaces[i]) return out;
+        if (std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->dev_ != this) {  // its state is under its device's lock
+            out.never = true;
+            out.what = "surface '" + std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->label_ + "' is another device's";
+            return out;
+        }
         for (size_t j = 0; j < i; ++j)
             if (r.surfaces[j] == r.surfaces[i]) {
                 out.never = true;
@@ -3014,11 +3023,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             r->refusal_ = std::move(why);
             r->maybeDone(d);
         };
-        if (!dv.invalid.empty()) {
-            refuse(validate(g, labels));
-        } else if (r->frame && r->frame->dev_ != this) {  // its state is another device's, under that device's lock
+        if (r->frame && r->frame->dev_ != this) {  // its state is another device's, under that device's lock
             refuse("the frame is another device's");
-            r->frame.reset();
+            r->frame.reset();  // first: a refusal for another reason would hold it
+        } else if (!dv.invalid.empty()) {
+            refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
         } else {
@@ -3841,7 +3850,8 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     uint64_t size = 0;
     {
         DeviceLock l(m_);
-        if (!r || r->state_ != RangeState::Allocated) return s;
+        // Another device's range: nothing to stage (its commit returns false), and no memory of this device's.
+        if (!r || r->dev_ != this || r->state_ != RangeState::Allocated) return s;
         // The budget counts the copy's bytes; the pool's memory is of a few sizes (stagingClass), its rounding no budget's.
         size = stagingClass(r->bytes_);
         const uint64_t charge = alignUp(r->bytes_);
