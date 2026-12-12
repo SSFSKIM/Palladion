@@ -174,14 +174,19 @@ class AnimationGroup(Animation):
     def _float_timings(self) -> tuple:
         """`(starts, ends, max_end_time)` as floats: under Manim's frame clock the release's
         float64 sums (`compile._manim_timings`), else the exact timings' floats."""
+        # each made once: the members' run times are fixed once the group is made
         if getattr(self, "_frame_clock", "exact") == "manim":
             got = self.__dict__.get("_manim_float")
-            if got is None:  # the members' run times are fixed once the group is made
+            if got is None:
                 from .compile import _manim_timings
 
                 got = self.__dict__["_manim_float"] = _manim_timings(self)[:3]
             return got
-        return [float(s) for s, _ in self.timings], [float(e) for _, e in self.timings], float(self.max_end_time)
+        got = self.__dict__.get("_exact_float")
+        if got is None:
+            got = self.__dict__["_exact_float"] = ([float(s) for s, _ in self.timings],
+                                                   [float(e) for _, e in self.timings], float(self.max_end_time))
+        return got
 
     def group_time(self, p):
         """The group's own time at its linear progress `p` (Manim: rate_func(alpha) · max_end_time)."""

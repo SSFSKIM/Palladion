@@ -1604,3 +1604,22 @@ def test_the_member_a_group_shows_where_two_windows_meet_is_the_releases(pld_ir)
     got = [next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")["opacity"]
            for k in range(32)]
     np.testing.assert_allclose(got, _WINNER, atol=1e-5)
+
+
+def test_a_members_read_under_the_default_clock_costs_the_same_at_any_group_size() -> None:
+    """Re-review R10: under the default clock, group_time and member_progress of one member
+    cost the same in a group of 100, 400 or 800 members (each read used to rebuild every
+    member's floats: 277 ms for the 800 reads at 800). Timed per read, best of five."""
+    import time
+
+    per = {}
+    for n in (100, 400, 800):
+        g = P.AnimationGroup(*[TL.Wait(0.1) for _ in range(n)], lag_ratio=1)
+        best = float("inf")
+        for _ in range(5):
+            t0 = time.perf_counter()
+            for k in range(n):
+                g.member_progress(k, g.group_time(0.5))
+            best = min(best, (time.perf_counter() - t0) / n)
+        per[n] = best
+    assert per[800] < 3 * per[100] and per[400] < 3 * per[100], per
