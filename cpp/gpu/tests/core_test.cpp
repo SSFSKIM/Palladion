@@ -187,7 +187,7 @@ TEST(Device, AMutatedDeviceIsMadeOnlyUnderTheBatterysVariable) {
     unsetenv("PALLADION_GPU_MUTATIONS");
 }
 
-TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArguments) {
+TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModule) {
     setenv("PALLADION_GPU_MUTATIONS", "1", 1);
     DeviceOptions o;
     o.mutation = Mutation::InList;
@@ -197,20 +197,44 @@ TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArgu
     EXPECT_EQ(apple.d().errorCount(), 1u);
     EXPECT_TRUE(apple.d().computePipeline({trace::module("safe", false, true), "main", "safe"}));
     EXPECT_TRUE(vk.d().computePipeline({trace::module("plain"), "main", "plain"}));
-    // Indirect arguments a pass wrote: refused on the Apple device, taken on the Vulkan one; a Stream slot's on both.
+}
+
+// The hang rule on every executor (gpu.h, Mutation): under each mutation, a device of either class refuses indirect
+// arguments a pass wrote, at record and by the rule's name, and takes a Stream slot's; an unmutated device takes both.
+TEST(Device, AMutatedDeviceOfEitherClassRefusesGpuWrittenIndirectArguments) {
     Builder b;
     const uint32_t args = b.scratch(), out = b.scratch();
     b.compute({{args, W, kStageCompute}});
     b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    const PassGraph gpuWritten = b.build();
     Builder s;
     const uint32_t sargs = s.stream(256, 5), sout = s.scratch();
     s.compute({{sargs, R, kStageIndirect}, {sout, W, kStageCompute}});
-    auto fa = apple.admit(8 * KiB, 1 * KiB);
-    EXPECT_EQ(apple.d().record(fa, b.build())->state(), RecordingState::Refused);
-    ASSERT_FALSE(fa->stream(5, 256).empty());
-    EXPECT_EQ(apple.d().record(fa, s.build())->state(), RecordingState::Recording);
-    auto fv = vk.admit();
-    EXPECT_EQ(vk.d().record(fv, b.build())->state(), RecordingState::Recording);
+    const PassGraph cpuWritten = s.build();
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+        for (Mutation m : {Mutation::None, Mutation::InList, Mutation::EarlierList, Mutation::Product, Mutation::Carried,
+                           Mutation::Upload, Mutation::TransferWait, Mutation::CompletionAsVisibility}) {
+            SCOPED_TRACE(std::string(cls == DeviceClass::VulkanCore ? "vulkan" : "apple") + ", " + mutationName(m));
+            DeviceOptions o;
+            o.mutation = m;
+            setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+            Fixture f(cls, o);
+            unsetenv("PALLADION_GPU_MUTATIONS");
+            auto fr = f.admit(8 * KiB, 1 * KiB);
+            auto r = f.d().record(fr, gpuWritten);
+            if (m == Mutation::None) {
+                EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            } else {
+                EXPECT_EQ(r->state(), RecordingState::Refused);
+                EXPECT_NE(r->refusal().find("indirect arguments come only from a Stream slot"), std::string::npos)
+                    << r->refusal();
+            }
+            r->drop();
+            ASSERT_FALSE(fr->stream(5, 256).empty());
+            auto rs = f.d().record(fr, cpuWritten);
+            EXPECT_EQ(rs->state(), RecordingState::Recording) << rs->refusal();
+            rs->drop();
+        }
 }
 
 // A Native pass records commands no module mark covers, so on a mutated Apple device it is refused unless its

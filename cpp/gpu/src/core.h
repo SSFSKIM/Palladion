@@ -461,5 +461,9 @@ uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another
 // thread.
 bool deviceLockHeld(Device&);
+// Testing, for the symbolic checker's witnesses alone (tests/symcheck_test.cpp): a mutated device records a use at
+// kStageIndirect of a slot a pass writes, which the hang rule refuses (gpu.h, Mutation), so that the checker can judge
+// what the mutation drops on the way to it. Only on a trace device, which runs no kernel.
+void waiveIndirectHangRule(Device&);
 
 }  // namespace palladion::gpu::detail

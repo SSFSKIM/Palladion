@@ -100,12 +100,16 @@ enum class SyncMode : uint8_t { Derived, Oracle };
 
 // Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
 // script) and its options ask for it: the variable permits a mutation and never mutates a device whose
-// DeviceOptions::mutation is None. Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
-// a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark, a Native pass its
-// recording call does not declare mutation-safe (List::native, NativeSafety), and a pass with a use at kStageIndirect
-// of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
-// on an Apple GPU only if no loop bound, index, address or table index of a reachable kernel depends on data another
-// pass writes).
+// DeviceOptions::mutation is None. Each has a witness in tests/symcheck_test.cpp.
+// The hang rule, kept by the device. A device made with a mutation, of any class on any executor, refuses a pass with a
+// use at kStageIndirect of anything but a Stream slot, which the CPU wrote: a negative control counts wrong pixels, and
+// work whose extent the GPU's own writes decide turns a dropped edge into unbounded work or a fault, which no count
+// shows, which costs a GPU for minutes and on an Apple GPU cannot be freed. The edges into and out of such a slot have
+// their negative control on the CPU instead (tests/symcheck_test.cpp, SymCheckIndirect). On an Apple GPU (Metal, and
+// the Vulkan-on-Metal pre-flight) it also refuses a pipeline from a module without the `mutation-safe` mark and a
+// Native pass its recording call does not declare mutation-safe (List::native, NativeSafety): there a negative control
+// is safe only if no loop bound, index, address or table index of a reachable kernel depends on data another pass
+// writes.
 enum class Mutation : uint8_t {
     None,
     InList,                  // the dependencies between passes of one list

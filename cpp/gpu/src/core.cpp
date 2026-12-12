@@ -1260,6 +1260,8 @@ public:
     std::unique_ptr<BackendImpl> backend_;
     DeviceOptions opts_;
     DeviceFacts facts_;
+    // detail::waiveIndirectHangRule: the symbolic checker's trace devices only, which run no kernel.
+    bool indirectHangRuleWaived_ = false;
     DeviceClass class_;
     Api api_;
     std::unique_ptr<BudgetImpl> resident_, derived_, frame_, surface_;
@@ -3312,12 +3314,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             r->seeds.resize(g.slots.size());
             FrameImpl& fr = *r->frame;
             std::string why;
-            // The hang rule, kept by the device: under a mutation on an Apple GPU, indirect arguments only from a
-            // Stream slot, which the CPU wrote.
-            if (opts_.mutation != Mutation::None && facts_.appleGpu)
+            // The hang rule, kept by the device of any class: under a mutation, indirect arguments only from a Stream
+            // slot, which the CPU wrote.
+            if (opts_.mutation != Mutation::None && !indirectHangRuleWaived_)
                 for (const UseDecl& u : g.uses)
                     if ((u.stages & kStageIndirect) && g.slots[u.slot].memory != Memory::Stream)
-                        why = "under a mutation on an Apple GPU, indirect arguments come only from a Stream slot (slot " +
+                        why = "under a mutation, indirect arguments come only from a Stream slot (slot " +
                               r->slotName(u.slot) + ")";
             // The bindings: injective; products and surfaces as the shape needs them.
             std::set<std::pair<const void*, uint32_t>> bound;
@@ -4468,6 +4470,8 @@ uint64_t budgetUnderruns(Device& d) {
 }
 
 uint64_t creditsOnThisThread() { return tlCredits; }
+
+void waiveIndirectHangRule(Device& d) { static_cast<DeviceImpl&>(d).indirectHangRuleWaived_ = true; }
 
 bool deviceLockHeld(Device& d) {
     auto& di = static_cast<DeviceImpl&>(d);

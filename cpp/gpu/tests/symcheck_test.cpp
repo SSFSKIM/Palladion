@@ -110,6 +110,9 @@ public:
         if (c.mutation != Mutation::None) setenv("PALLADION_GPU_MUTATIONS", "1", 1);
         t_ = TraceDevice::create(cls, facts, o);
         if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
+        // A mutated device refuses indirect arguments a pass wrote (the hang rule); a trace device runs no kernel, so
+        // here it records them and the checker judges what the mutation drops on the way to them.
+        if (c.mutation != Mutation::None) detail::waiveIndirectHangRule(t_->device());
     }
     ~Harness() {
         t_->completeAll();  // what a case left pending, at a failed assertion: the close's contract (gpu.h, Device)
@@ -756,14 +759,13 @@ TEST(SymCheckHost, TheLoweringEndsAReadbacksSegmentWithTheHostBarrier) {
 
 Config mutated(Config c, Mutation m);
 
-// The battery's mutation arm (battery/mutations_test.cpp) runs the differential generator's graphs, GPU-written indirect
-// arguments included, in packs: segment k of each graph of a pack in one submission. The L4 run of 2026-12-12 stalled at
-// the pack of seeds 1041 to 1043 (its second submission) with the arm at 128 seeds. Here the derivation, unmutated,
-// orders every hazard of the first 128 seeds, each alone and that pack as the arm submits it, the edges into and out
-// of an Args kernel's slot among them; and under either mutation the pack has an unordered hazard on memory an
-// indirect use reads, which a dispatch then sizes itself by. Not covered: the Vulkan backend's lowering of the
-// derivation into vkCmdPipelineBarrier2 (the trace device records the derivation's commands), and memory a pack reuses
-// from an earlier pack (each harness starts fresh; the sweeps above cover reuse after completion).
+// The battery's mutation arm (battery/mutations_test.cpp) runs the differential generator's graphs in packs: segment k
+// of each graph of a pack in one submission. On the L4 on 2026-12-12, with GPU-written indirect arguments, which the
+// hang rule now keeps from every mutated device, it stalled at the pack of seeds 1041 to 1043 (its second submission)
+// with the arm at 128 seeds. Here the derivation, unmutated, orders every hazard of those graphs' first 128 seeds, each
+// alone and that pack as the arm submitted it, the edges into and out of an Args kernel's slot among them; and under
+// either mutation the pack has an open hazard on memory an indirect use reads, which a dispatch then sizes itself by.
+// The limits are the checker's (sync_model.h).
 uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
     uint32_t n = 0;
     for (const battery::Op& a : G.ops)
@@ -829,6 +831,38 @@ TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
         runPack(h, pack);
         const sc::Program p = h.program();
         EXPECT_GT(onIndirectMemory(p, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
+    }
+}
+
+// The mutation arm as it runs since the hang rule binds every executor (battery/mutations_test.cpp, generatorShows: no
+// GPU-written arguments), at its seeds (PALLADION_MUTATION_SEEDS, default 16, from 1000), one list a graph or not, in its
+// packs (packSeed 1): no graph of no pass, no GPU-written indirect use, and under either mutation no open hazard on
+// memory an indirect use reads, Stream slots' included, on a device of either class. Before the rule, at the default
+// seeds, the in-list arm had such hazards in 7 seeds and the earlier-list arm in 7.
+TEST(SymCheck, TheMutationArmHasNoHazardOnIndirectMemory) {
+    const uint32_t seeds = battery::envOr("PALLADION_MUTATION_SEEDS", 16);
+    for (bool oneList : {false, true}) {
+        battery::GenOptions go;
+        go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
+        std::vector<battery::GenGraph> graphs;
+        for (uint32_t s = 0; s < seeds; ++s) {
+            graphs.push_back(battery::generate(1000 + s, go));
+            EXPECT_FALSE(graphs.back().g.passes.empty()) << "seed " << 1000 + s << " has no pass";
+            EXPECT_EQ(gpuWrittenIndirectUses(graphs.back()), 0u) << "seed " << 1000 + s;
+        }
+        for (const Config& c : {kVulkan, kMetal})
+            for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+                Harness h(mutated(c, m), 1, true);
+                std::mt19937 rng(1);  // runPacks' packing: PackOptions::packSeed 1, maxPack 4
+                for (size_t next = 0; next < graphs.size();) {
+                    const size_t n = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+                    runPack(h, std::vector<battery::GenGraph>(graphs.begin() + next, graphs.begin() + next + n));
+                    next += n;
+                }
+                const sc::Program p = h.program();
+                EXPECT_EQ(onIndirectMemory(p, sc::check(p)), 0u)
+                    << nameOf(c) << " under " << mutationName(m) << ", oneList " << oneList;
+            }
     }
 }
 
@@ -1039,6 +1073,86 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+
+// ---- The edges of GPU-written indirect arguments --------------------------------------------------------------------
+// The negative control of these edges lives here. A mutated device refuses indirect arguments a pass wrote on every
+// executor (the hang rule, gpu.h, Mutation), since with one of these edges dropped a dispatch sizes itself by stale
+// words, which no count of wrong pixels shows; so the battery's mutation arm runs none, and each edge stands on its
+// witness below: the mutation that drops exactly that edge, in its in-list form and its earlier-list form, leaves one
+// open hazard, of that kind, on the arguments' slot, and nothing else; unmutated, none.
+
+constexpr int kWAW = int(sc::Violation::WriteAfterWrite);
+
+// The arguments are scratch slot 0 and a dispatch's output slot 1; `build` adds the passes and the list cuts, and the
+// graph is recorded and submitted as one segment. `indirectEnd`: which end of the hazard is the indirect read (1 the
+// earlier, 2 the later, 0 neither), checked on Vulkan, whose stages name it.
+void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind, int indirectEnd) {
+    auto run = [&](const Config& cc) {
+        Harness h(cc, 1, true);
+        Builder b;
+        EXPECT_EQ(b.scratch(), 0u);
+        EXPECT_EQ(b.scratch(), 1u);
+        build(b);
+        auto r = h.record(h.admit(), b.build());
+        h.submit({{r, 0}});
+        h.completeAll();
+        const sc::Program p = h.program();
+        return std::pair{p, sc::check(p)};
+    };
+    {
+        const auto [p, v] = run(c);
+        EXPECT_TRUE(v.empty()) << nameOf(c) << " unmutated:\n" << sc::describe(p);
+    }
+    const auto [p, v] = run(mutated(c, m));
+    ASSERT_EQ(v.size(), 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
+    EXPECT_EQ(int(v[0].kind), kind) << v[0].what;
+    if (c.api == sc::Api::Vulkan) {
+        const bool earlier = v[0].earlier.stage & sc::vk::DrawIndirect, later = v[0].later.stage & sc::vk::DrawIndirect;
+        EXPECT_EQ(earlier, indirectEnd == 1) << v[0].what;
+        EXPECT_EQ(later, indirectEnd == 2) << v[0].what;
+    }
+}
+
+constexpr U kArgsWrite{0, W, kStageCompute}, kArgsRead{0, R, kStageIndirect}, kOutWrite{1, W, kStageCompute};
+
+// (i) The argument write before its indirect use: a kernel writes the arguments, a dispatch reads them.
+TEST(SymCheckIndirect, TheArgumentWriteBeforeItsIndirectUse) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite});
+        }, kRAW, 2);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kRAW, 2);
+    }
+}
+
+// (ii) A write that must land before the argument write: an earlier pass writes the same memory (on the L4 on
+// 2026-12-12, another slot's bytes the frame placed there), then the kernel writes the arguments, which a dispatch of a
+// later list reads (that edge kept).
+TEST(SymCheckIndirect, AnEarlierWriteLandsBeforeTheArgumentWrite) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({2});
+        }, kWAW, 0);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kWAW, 0);
+    }
+}
+
+// (iii) A later write that must not overtake the indirect read: the arguments written (that edge kept), read by a
+// dispatch, then written again.
+TEST(SymCheckIndirect, ALaterWriteDoesNotOvertakeTheIndirectRead) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({1});
+        }, kWAR, 1);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({2});
+        }, kWAR, 1);
+    }
 }
 
 // The sweep finds each mutation: seeds of the random scenarios have findings on the mutated device (how many is
