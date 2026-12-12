@@ -1,7 +1,8 @@
 """nested_frames.py's scenes built by this branch on the default clock and under frame_clock="manim": per block
 and clock, the built package's solved bounds (`pld-ir dump`, `baked.solved`: the marker's start, the root's
 end) and per frame the values nested_frames.out prints, read from the package (tests/parity/evaluated.py for
-the overlay; the rigid carrier, an in-world card, from the snapshot's tier-1 card draws, with a Camera added).
+the overlay; the rigid carrier, an in-world card, from the snapshot's tier-1 card draws, with a Camera added),
+or the refusal. The nested Succession and the Succession in a group are nestings the option refuses (page v7).
 Run from the repository's root with the repository's Python and a built pld-ir:
 PALLADION_PLD_IR=build/release/cpp/ir/pld-ir python -B docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/nested_frames_build.py"""
 import json, os, struct, subprocess, sys, tempfile
@@ -41,10 +42,16 @@ def scene(name, clock, lin=P.linear):
         play = P.AnimationGroup(P.Homotopy(shift_x, P.VGroup(a, b), run_time=23 / 30, lag_ratio=0.5,
                                            rate_func=lin))
         keys = {"a": "red", "b": "blue"}
+    elif name == "Succession in a group under 0.5 t":
+        a = sq(0, 0); s.add(a)
+        play = TL.Parallel(P.AnimationGroup(P.Succession(a.animate(run_time=0.5, rate_func=P.linear).shift(P.UP),
+                                                         rate_func=lambda t: 0.5 * t)), TL.Wait(1.0))
+        keys = {"a": "red"}
     else:
         a, b = sq(0, 0), sq(0, 1); g = P.InWorld(a, b)
         s.add(Mobject(Camera(key="camera")), g)
-        play = TL.Parallel(P.FadeOut(g, run_time=0.5, lag_ratio=0.2, rate_func=P.linear), TL.Wait(1.0))
+        lag = 0.4 if name.endswith("lag 0.4") else 0.2
+        play = TL.Parallel(P.FadeOut(g, run_time=0.5, lag_ratio=lag, rate_func=P.linear), TL.Wait(1.0))
     s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
     return s, keys
 
@@ -53,7 +60,8 @@ def scene(name, clock, lin=P.linear):
 # one rate there; here a lambda is traced and P.linear is known.
 CASES = (("nested Succession", None), ("scaled member, two members", "linear"),
          ("scaled member, two members", "lambda t: t"), ("scaled member, one member", "linear"),
-         ("scaled member, one member", "lambda t: t"), ("rigid carrier", None))
+         ("scaled member, one member", "lambda t: t"), ("rigid carrier", None), ("rigid carrier, lag 0.4", None),
+         ("Succession in a group under 0.5 t", None))
 for name, rate in CASES:
     label = name if rate is None else f"{name}, rate {rate}"
     for clock in ("exact", "manim"):
@@ -61,7 +69,7 @@ for name, rate in CASES:
         try:
             wire = s.to_wire()
         except Exception as e:
-            print(f"{label} [{clock}]: refused: {type(e).__name__}: {str(e).split(' at ')[0]}")
+            print(f"{label} [{clock}]: refused: {type(e).__name__}: {str(e).split(': ', 1)[-1]}")
             continue
         d = tempfile.mkdtemp(); pk = Path(d) / "s.pldn"
         (Path(d) / "s.wire").write_bytes(wire)
@@ -74,7 +82,7 @@ for name, rate in CASES:
         if name == "nested Succession":
             continue
         for k in range(end):
-            if name == "rigid carrier":
+            if name.startswith("rigid carrier"):
                 snap = json.loads(subprocess.run([exe, "snapshot", str(pk), "--frame", str(k)], capture_output=True,
                                                  text=True, check=True).stdout)
                 ops = [r6(f32(x["opacity"])) for c in snap["tier1"].get("cards", []) for x in c.get("draws", [])]
@@ -84,5 +92,8 @@ for name, rate in CASES:
             vals = []
             for n, col in keys.items():
                 got = [x for x in ds if x["colour"] == col and x["box"] is not None]
+                if name == "Succession in a group under 0.5 t":
+                    vals.append(f"{n} y {r6((got[0]['box'][1] + got[0]['box'][3]) / 2) if got else None}")
+                    continue
                 vals.append(f"{n} x {r6((got[0]['box'][0] + got[0]['box'][2]) / 2) if got else None}")
             print(f"  frame {k}: " + " ".join(vals))

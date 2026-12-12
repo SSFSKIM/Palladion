@@ -1,5 +1,5 @@
 nested Succession [exact]: marker start 111, root end 114
-nested Succession [manim]: marker start 111, root end 114
+nested Succession [manim]: refused: NotImplementedError: this build does not yet draw this nesting under Manim's frame clock (Scene(frame_clock="manim")). Use the default clock to build the scene today: drop frame_clock="manim".
 scaled member, two members, rate linear [exact]: marker start 10, root end 11
   frame 0: c x 0.0
   frame 1: c x 0.2
@@ -182,3 +182,40 @@ rigid carrier [manim]: marker start 10, root end 11
   frame 8: drawn opacities []
   frame 9: drawn opacities []
   frame 10: drawn opacities []
+rigid carrier, lag 0.4 [exact]: marker start 10, root end 11
+  frame 0: drawn opacities [1.0, 1.0]
+  frame 1: drawn opacities [0.72, 1.0]
+  frame 2: drawn opacities [0.44, 0.84]
+  frame 3: drawn opacities [0.16, 0.56]
+  frame 4: drawn opacities [0.28]
+  frame 5: drawn opacities []
+  frame 6: drawn opacities []
+  frame 7: drawn opacities []
+  frame 8: drawn opacities []
+  frame 9: drawn opacities []
+  frame 10: drawn opacities []
+rigid carrier, lag 0.4 [manim]: marker start 10, root end 11
+  frame 0: drawn opacities [1.0, 1.0]
+  frame 1: drawn opacities [0.72, 1.0]
+  frame 2: drawn opacities [0.44, 0.84]
+  frame 3: drawn opacities [0.16, 0.56]
+  frame 4: drawn opacities [0.28]
+  frame 5: drawn opacities []
+  frame 6: drawn opacities []
+  frame 7: drawn opacities []
+  frame 8: drawn opacities []
+  frame 9: drawn opacities []
+  frame 10: drawn opacities []
+Succession in a group under 0.5 t [exact]: marker start 10, root end 11
+  frame 0: a y 0.0
+  frame 1: a y 0.1
+  frame 2: a y 0.2
+  frame 3: a y 0.3
+  frame 4: a y 0.4
+  frame 5: a y 1.0
+  frame 6: a y 1.0
+  frame 7: a y 1.0
+  frame 8: a y 1.0
+  frame 9: a y 1.0
+  frame 10: a y 1.0
+Succession in a group under 0.5 t [manim]: refused: NotImplementedError: this build does not yet draw this nesting under Manim's frame clock (Scene(frame_clock="manim")). Use the default clock to build the scene today: drop frame_clock="manim".

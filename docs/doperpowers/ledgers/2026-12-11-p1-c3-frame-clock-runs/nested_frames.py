@@ -13,6 +13,10 @@ named. Squares of side 0.5, filled, no stroke.
   fifth read's form; rate_functions.linear clips its input to [0, 1], a lambda does not).
 - "rigid carrier": FadeOut(VGroup(a, b), run_time=0.5, lag_ratio=0.2, linear) beside Wait(1) at 10 fps (the
   release's equivalent of InWorld(a, b)); a (0, 0), b (0, 1). Per frame: on or off, each fill opacity.
+- "rigid carrier, lag 0.4": the same at lag_ratio 0.4 (the sixth read's finding 1).
+- "Succession in a group under 0.5 t": AnimationGroup(Succession(a.animate(run_time=0.5, linear).shift(UP),
+  rate_func=lambda t: 0.5 * t)) beside Wait(1) at 10 fps; a at (0, 0). Per frame: a's centre y (the sixth read's
+  trunk item).
 Run in the pinned release's venv (tests/parity/README.md), from this directory: python -I -B nested_frames.py
 (its first line names the release and the interpreter it ran)."""
 import os
@@ -53,12 +57,19 @@ def one(sc, lin=lin):
         lambda: f"a x {r6(a.get_center()[0])} b x {r6(b.get_center()[0])}"
 
 
-def carrier(sc):
+def carrier(sc, lag=0.2):
     a, b = sq(0, 0), sq(0, 1)
     sc.add(a, b)
-    return [FadeOut(VGroup(a, b), run_time=0.5, lag_ratio=0.2, rate_func=lin), Wait(1)], \
+    return [FadeOut(VGroup(a, b), run_time=0.5, lag_ratio=lag, rate_func=lin), Wait(1)], \
         lambda: " ".join(f"{n} {'on' if m in sc.get_mobject_family_members() else 'off'} {r6(m.get_fill_opacity())}"
                          for n, m in (("a", a), ("b", b)))
+
+
+def half(sc):
+    a = sq(0, 0)
+    sc.add(a)
+    return [AnimationGroup(Succession(a.animate(run_time=0.5, rate_func=lin).shift(UP), rate_func=lambda t: 0.5 * t)),
+            Wait(1)], lambda: f"a y {r6(a.get_center()[1])}"
 
 
 ident = lambda t: t
@@ -66,7 +77,8 @@ for name, make, fps in (("nested Succession", nested, 30), ("scaled member, two 
                         ("scaled member, one member", one, 30),
                         ("scaled member, two members, rate lambda t: t", lambda sc: two(sc, ident), 10),
                         ("scaled member, one member, rate lambda t: t", lambda sc: one(sc, ident), 30),
-                        ("rigid carrier", carrier, 10)):
+                        ("rigid carrier", carrier, 10), ("rigid carrier, lag 0.4", lambda sc: carrier(sc, 0.4), 10),
+                        ("Succession in a group under 0.5 t", half, 10)):
     rows, counts = [], []
 
     class S(Scene):

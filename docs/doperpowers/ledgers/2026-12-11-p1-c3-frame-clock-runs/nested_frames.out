@@ -92,3 +92,27 @@ rigid carrier: marker start 10, root end 11
   frame 8: a on 0.0 b on 0.0
   frame 9: a on 0.0 b on 0.0
   frame 10: a off 1.0 b off 1.0
+rigid carrier, lag 0.4: marker start 10, root end 11
+  frame 0: a on 1.0 b on 1.0
+  frame 1: a on 0.72 b on 1.0
+  frame 2: a on 0.44 b on 0.84
+  frame 3: a on 0.16 b on 0.56
+  frame 4: a on 0.0 b on 0.28
+  frame 5: a on 0.0 b on 0.0
+  frame 6: a on 0.0 b on 0.0
+  frame 7: a on 0.0 b on 0.0
+  frame 8: a on 0.0 b on 0.0
+  frame 9: a on 0.0 b on 0.0
+  frame 10: a off 1.0 b off 1.0
+Succession in a group under 0.5 t: marker start 10, root end 11
+  frame 0: a y 0.0
+  frame 1: a y 0.1
+  frame 2: a y 0.2
+  frame 3: a y 0.3
+  frame 4: a y 0.4
+  frame 5: a y 0.5
+  frame 6: a y 0.5
+  frame 7: a y 0.5
+  frame 8: a y 0.5
+  frame 9: a y 0.5
+  frame 10: a y 1.0
