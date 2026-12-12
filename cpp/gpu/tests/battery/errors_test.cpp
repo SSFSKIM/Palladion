@@ -90,6 +90,8 @@ TEST(Errors, AnErrorWithNothingInScopeFailsWhatIsOutstandingOrTheNextSubmission)
     auto cap = Captured::on(r, {w.RB});
     const Serial s = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 3));
     ASSERT_NE(s, 0u);
+    // Each is read before the error: the delayed workload may finish first (on a device whose delay is short).
+    const bool busyOutstanding = d->finished() < busy.serial;
     const bool outstanding = d->finished() < s;
     testkit::raise(*d, "an error with nothing in scope (the battery's)");
     const Outcome os = outcomeOf(*d, s);
@@ -97,7 +99,7 @@ TEST(Errors, AnErrorWithNothingInScopeFailsWhatIsOutstandingOrTheNextSubmission)
         EXPECT_EQ(os, Outcome::Failed);
         EXPECT_TRUE(cap->get()[0].empty()) << "a failed submission's readback was returned";
         EXPECT_TRUE(r->readback(w.RB).empty());
-        EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Failed) << "every outstanding submission";
+        if (busyOutstanding) EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Failed) << "every outstanding submission";
     }
     // Nothing outstanding: the next submission takes it.
     d->wait(d->mark());

@@ -47,7 +47,24 @@ std::unique_ptr<Device> open(DeviceOptions o = options(), std::string* why = nul
     if (!dev) {                                                                          \
         if (::palladion::gpu::testkit::required()) FAIL() << "no device: " << dev##Why_; \
         GTEST_SKIP() << "no device: " << dev##Why_;                                      \
+    }                                                                                    \
+    ::palladion::gpu::testkit::Drained dev##Drained_(dev)
+// Before the device it guards closes (declared after it, after the case's recordings went): waits for a mark, so a
+// case that ends early, at a failed assertion, closes as the contract asks (gpu.h, Device) and reports its own
+// failure.
+struct Drained {
+    explicit Drained(std::unique_ptr<Device>& d) : d_(d) {}
+    ~Drained() {
+        if (!d_) return;
+        try {
+            d_->wait(d_->mark());
+        } catch (const SubmissionFailed&) {
+        }
     }
+    Drained(const Drained&) = delete;
+    Drained& operator=(const Drained&) = delete;
+    std::unique_ptr<Device>& d_;
+};
 bool required();
 
 // The zero-error rule: no error counted on the device since it opened.

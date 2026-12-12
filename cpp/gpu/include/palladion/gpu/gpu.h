@@ -144,7 +144,11 @@ struct DeviceOptions {
 
 enum class Outcome : uint8_t {
     Completed,
-    Failed,       // the device refused or faulted this submission (or a segment's owner rejected it: SegmentEvent)
+    // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission
+    // carrying several frames' segments is Failed when any one of them is; a frame's own outcome is read from its
+    // segments, not from the submission. A submission's outcome is the worst of its segments' after their hooks:
+    // Failed over Invalidated over Completed.
+    Failed,
     Invalidated,  // it read a product, an upload or a carried slot whose last writer failed, was rejected or was
                   // invalidated; or an earlier segment of its own recording failed or was rejected
 };
@@ -227,9 +231,13 @@ public:
     // released. It only grows.
     virtual uint64_t roomEpoch() const = 0;
     // Waiting after a refusal. `since` is the epoch the refusal was decided at: Admission::roomEpoch, or roomEpoch()
-    // read before the attempt (a resident range's, a product's). `fn` is called once: at once, on the calling thread,
-    // when room has come back since then (so a release between the refusal and this call is never missed); else on
-    // the completion thread when room next comes back. The caller retries, and waits again if there is still none.
+    // read before the attempt (a resident range's, a product's). `fn` is called once: before this call returns, on the
+    // calling thread, when room has come back since then (so a release between the refusal and this call is never
+    // missed); else on the thread whose call next makes room (the completer's, or an owner's whose list end, drop,
+    // resize or release gave it back), before that call returns. Never under the layer's lock, so never under a mutex
+    // some other thread's caller holds. It is short and does not block; it may call back into the layer. The caller
+    // retries, and waits again if there is still no room. A closing device calls no waiter. A waiter, like every hook
+    // the layer calls (onSegment, onDone, onComplete, a growth's callback), does not throw: a throw terminates.
     virtual void whenRoom(uint64_t since, std::function<void()> fn) = 0;
 };
 
@@ -813,6 +821,10 @@ struct SegmentRef {
 
 class Device {
 public:
+    // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
+    // and no recording left (every handle let go). A submission not yet delivered, or a recording still alive, is fatal
+    // at the close, by name, in every build; a call still in flight on another thread is the caller's error, which no
+    // check sees. The close calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
@@ -857,8 +869,9 @@ public:
     // GPU work. What a readback and a close need.
     virtual Serial mark() = 0;
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
-    // produces frames calls it. The device holds what it answers with in fixed memory, so a long-lived device holds
-    // the same however many submissions it delivers:
+    // produces frames calls it. wait(mark()) always returns, a lost device's included: every submission outstanding
+    // on a lost device is delivered as Failed. The device holds what it answers with in fixed memory, so a long-lived
+    // device holds the same however many submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
     //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
     //    their outcome, error count and first error;

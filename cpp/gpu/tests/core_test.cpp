@@ -12,11 +12,13 @@
 #include <atomic>
 #include <cstdio>
 #include <chrono>
+#include <mutex>
 #include <random>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
 #include <deque>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,8 +34,12 @@ constexpr uint64_t KiB = 1024;
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
     ~Fixture() {
+        // What a case leaves undelivered, deliberately or at a failed assertion, completes cleanly here, so the device
+        // closes as the contract asks (gpu.h, Device). The case's recordings went before (declared after this).
+        t->completeAll();
         EXPECT_EQ(t->badFrees(), 0u) << "the core freed an allocation that was not alive";
         EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
+        EXPECT_EQ(detail::budgetUnderruns(t->device()), 0u) << "a budget was credited past what it had charged";
     }
     explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}) {
         if (!o.budgets.frame) o.budgets.frame = 64 * KiB;
@@ -1138,6 +1144,410 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     // From an owner's thread the same submit goes.
     auto third = f.record(frame, g);
     EXPECT_NE(f.submitAll(third), 0u);
+}
+
+// A budget's room waiter is called once memory comes back, by the time the layer call that gave it back returns, and
+// never under the device's lock: whichever call credits (a completion, a list's end, a drop, a resize, a destructor),
+// over seeded sequences of recording, submitting, completing, dropping, resizing, releasing and letting go. Sequence 0
+// is the case that stranded the wake: a two-segment producer whose first segment is in flight is dropped before its
+// final write, its failed product resized, and the completion frees and credits the old memory with no other call
+// after it. PLD_WAKE_SEEDS sets how many random sequences run. The threaded arm is below.
+TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
+    const char* env = std::getenv("PLD_WAKE_SEEDS");
+    const int seeds = env ? std::atoi(env) : 300;
+    Builder b;
+    const uint32_t a = b.scratch(256), q = b.product(true, 4 * KiB);
+    b.compute({{a, W, kStageCompute}});  // 0: list 0, segment 0
+    b.compute({{q, W, kStageCompute}});  // 1: list 1, segment 1: the product's final write
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    enum Kind { Admit, Record, Open, Close, End, Submit, Complete, Drop, Resize, Release, LetGo, Kinds };
+    struct Step {
+        Kind kind;
+        uint32_t arg = 0;
+    };
+    {
+        SCOPED_TRACE("sequence 0: the stranded wake");
+        Fixture f;
+        Budget& derived = f.d().derivedBudget();
+        int calls = 0;
+        auto qq = f.d().product(derived, {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+        auto frame = f.admit();
+        auto r = f.d().record(frame, g, Bindings{{{}, {qq, 0, nullptr, 0}}});
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->end();
+        ASSERT_TRUE(r->list(0)->end());
+        const Serial s0 = f.submit(r, 0);
+        ASSERT_NE(s0, 0u);
+        r->drop();  // before its final write
+        ASSERT_EQ(qq->state(), ProductState::Failed);
+        ASSERT_TRUE(qq->resize(0, 4 * KiB));
+        ASSERT_EQ(derived.used(), 8 * KiB) << "the old generation, held by the recording in flight, and the new";
+        derived.whenRoom(derived.roomEpoch(), [&] {
+            EXPECT_FALSE(detail::deviceLockHeld(f.d())) << "a room waiter ran under the device's lock";
+            ++calls;
+        });
+        ASSERT_TRUE(f.t->complete(s0));
+        EXPECT_EQ(calls, 1) << "the completion that freed the old generation woke its waiter, before it returned";
+        EXPECT_EQ(derived.used(), 4 * KiB);
+        r.reset();
+        frame->release();
+    }
+    for (int seed = 0; seed < seeds; ++seed) {
+        SCOPED_TRACE("sequence " + std::to_string(seed + 1));
+        std::vector<Step> steps;
+        std::mt19937 rng{uint32_t(seed)};
+        for (int i = 0; i < 24; ++i) steps.push_back({Kind(rng() % Kinds), uint32_t(rng() % 4)});
+        Fixture f;
+        struct Waiter {
+            Budget* budget;
+            uint64_t usedWhenRegistered = 0;
+            bool waiting = false;
+            int calls = 0;
+        };
+        std::array<Waiter, 2> waiters{{{&f.d().derivedBudget()}, {&f.d().frameBudget()}}};
+        auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+        std::shared_ptr<Frame> frame;
+        std::shared_ptr<Recording> r;
+        PassEncoder* open[2] = {nullptr, nullptr};
+        auto arm = [&] {
+            for (Waiter& w : waiters)
+                if (!w.waiting) {
+                    w.waiting = true, w.usedWhenRegistered = w.budget->used();
+                    w.budget->whenRoom(w.budget->roomEpoch(), [&w, &f] {
+                        EXPECT_FALSE(detail::deviceLockHeld(f.d())) << "a room waiter ran under the device's lock";
+                        w.waiting = false, ++w.calls;
+                    });
+                }
+        };
+        auto check = [&](const char* after) {
+            for (Waiter& w : waiters)
+                EXPECT_FALSE(w.waiting && w.budget->used() < w.usedWhenRegistered)
+                    << "budget '" << w.budget->name() << "' has room again after " << after << " (" << w.budget->used()
+                    << " used, " << w.usedWhenRegistered << " when its waiter waited), and its waiter was not called";
+        };
+        static const char* names[] = {"admit",  "record", "open", "close",   "end",   "submit",
+                                      "complete", "drop", "resize", "release", "let go"};
+        for (const Step& st : steps) {
+            arm();
+            switch (st.kind) {
+                case Admit:
+                    if (!frame) frame = f.admit();
+                    break;
+                case Record:
+                    if (frame && !r) r = f.d().record(frame, g, Bindings{{{}, {qq, 0, nullptr, 0}}});
+                    break;
+                case Open:
+                    if (r && !open[st.arg % 2]) open[st.arg % 2] = r->list(st.arg % 2)->compute(st.arg % 2);
+                    break;
+                case Close:
+                    if (open[st.arg % 2]) open[st.arg % 2]->end(), open[st.arg % 2] = nullptr;
+                    break;
+                case End:
+                    if (r && !open[st.arg % 2]) r->list(st.arg % 2)->end();
+                    break;
+                case Submit:
+                    if (r) f.submit(r, st.arg % 2);
+                    break;
+                case Complete: f.t->complete(0, st.arg == 0, "a fault"); break;
+                case Drop:
+                    if (r) r->drop();
+                    break;
+                case Resize: qq->resize(0, 4 * KiB); break;
+                case Release:
+                    if (frame) frame->release(), frame.reset();
+                    break;
+                case LetGo:
+                    r.reset(), open[0] = open[1] = nullptr;
+                    break;
+                case Kinds: break;
+            }
+            check(names[st.kind]);
+        }
+        // Everything goes: each release that makes room wakes what waits.
+        arm();
+        for (PassEncoder*& e : open)
+            if (e) e->end(), e = nullptr;
+        r.reset();
+        check("letting the recording go");
+        arm();
+        f.t->completeAll();
+        check("completing everything");
+        arm();
+        if (frame) frame->release(), frame.reset();
+        check("releasing the frame");
+        arm();
+        qq.reset();
+        check("dropping the product");
+    }
+}
+
+// The threaded arm: a waiter runs on the thread whose call made the room, before that call returns, never on another
+// thread leaving the layer. This thread arms one known waiter, then makes the room (a product's last handle); two
+// other threads only read the budget, leaving the layer all the while. Each waiter must have run exactly once, on this
+// thread, when the call returns. The observations outlive the device.
+TEST(Budget, ARoomWaiterRunsOnlyOnTheThreadWhoseCallMadeRoom) {
+    const char* env = std::getenv("PLD_WAKE_ROUNDS");
+    const int rounds = env ? std::atoi(env) : 2000;
+    std::mutex om;
+    std::vector<std::thread::id> ranOn(static_cast<size_t>(rounds));
+    std::vector<int> count(static_cast<size_t>(rounds));
+    int missing = 0, elsewhere = 0;
+    std::atomic<bool> stop{false};
+    {
+        Fixture f;
+        Budget& derived = f.d().derivedBudget();
+        std::vector<std::thread> readers;
+        for (int i = 0; i < 2; ++i)
+            readers.emplace_back([&] {
+                while (!stop) (void)derived.used();
+            });
+        const std::thread::id me = std::this_thread::get_id();
+        for (int i = 0; i < rounds; ++i) {
+            auto p = f.d().product(derived, {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
+            derived.whenRoom(derived.roomEpoch(), [&, i] {
+                std::lock_guard<std::mutex> l(om);
+                ranOn[size_t(i)] = std::this_thread::get_id(), ++count[size_t(i)];
+            });
+            p.reset();  // its memory goes, and its credit wakes the waiter: here, before this returns
+            std::lock_guard<std::mutex> l(om);
+            if (count[size_t(i)] != 1) ++missing;
+            else if (ranOn[size_t(i)] != me) ++elsewhere;
+        }
+        stop = true;
+        for (std::thread& t : readers) t.join();
+    }
+    EXPECT_EQ(missing, 0) << "of " << rounds << " waiters, these had not run once when the crediting call returned";
+    EXPECT_EQ(elsewhere, 0) << "of " << rounds << " waiters, these ran on a thread whose call made no room";
+}
+
+// A waiter that throws terminates the process, at the throw (gpu.h: a waiter or hook does not throw): here one woken
+// by a completion that frees a resized product's old memory, with no destructor around the call.
+void wakeAThrowingWaiterFromACompletion() {
+    Fixture f;
+    Builder b;
+    const uint32_t a = b.scratch(256), q = b.product(true, 4 * KiB);
+    b.compute({{a, W, kStageCompute}});
+    b.compute({{q, W, kStageCompute}});
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+    auto r = f.d().record(f.admit(), g, Bindings{{{}, {qq, 0, nullptr, 0}}});
+    PassEncoder* e = r->list(0)->compute(0);
+    e->end();
+    r->list(0)->end();
+    const Serial s0 = f.submit(r, 0);
+    r->drop();
+    qq->resize(0, 4 * KiB);  // the old generation, held by the segment in flight
+    Budget& derived = f.d().derivedBudget();
+    derived.whenRoom(derived.roomEpoch(), [] { throw std::runtime_error("a waiter threw"); });
+    f.t->complete(s0);
+}
+TEST(BudgetDeathTest, AThrowingWaiterTerminates) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(wakeAThrowingWaiterFromACompletion(), "a waiter threw");
+}
+
+// A surface whose later plane the device refuses frees each plane it made, once, and charges nothing.
+TEST(Surface, APlaneRefusedFreesTheEarlierPlanesOnce) {
+    Fixture f;
+    const uint64_t live = f.t->liveAllocations(), made = f.t->allocationsMade(), used = f.d().surfaceBudget().used();
+    f.t->refuseAllocationsAfter(1);
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    const PlaneDesc uv{SlotKind::Texture, 0, {Format::RG8Unorm, 8, 8, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    EXPECT_EQ(f.t->surface({y, uv}, "nv12"), nullptr);
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the first plane was made, the second refused";
+    EXPECT_EQ(f.t->badFrees(), 0u) << "a plane freed twice";
+    EXPECT_EQ(f.t->liveAllocations(), live);
+    EXPECT_EQ(f.d().surfaceBudget().used(), used);
+}
+
+// A closing device calls no waiter and destroys what waiters own: a waiter owning a product's last handle, whose
+// destruction credits the product's budget, with a second waiter on that budget (under another root, or the same).
+TEST(Device, AClosingDeviceDestroysWhatItsWaitersOwnAndCallsNone) {
+    for (bool sameRoot : {false, true}) {
+        SCOPED_TRACE(sameRoot ? "one root" : "two roots");
+        int calls = 0;  // outlives the device
+        auto t = TraceDevice::create(DeviceClass::VulkanCore);
+        Budget& home = t->device().residentBudget();
+        Budget& other = sameRoot ? home : t->device().derivedBudget();
+        auto p = t->device().product(other, {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+        home.whenRoom(home.roomEpoch(), [p, &calls] { ++calls; });
+        p.reset();  // the waiter owns its last handle
+        other.whenRoom(other.roomEpoch(), [&calls] { ++calls; });
+        t.reset();
+        EXPECT_EQ(calls, 0);
+    }
+}
+
+// A device closed with a submission not yet delivered, or with a recording still alive, ends the process by name (the
+// close's contract, gpu.h, Device), in every build.
+void closeWithASubmissionUndelivered() {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    {
+        auto r = d.record(frame, g);
+        Fixture::recordAll(*r, g);
+        const SegmentRef ref{r, 0};
+        d.submit({&ref, 1});
+    }
+    frame.reset();
+    t.reset();
+}
+void closeWithARecordingAlive() {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = d.record(d.admit(d.frameBudget(), d.need(g)).frame, g);
+    t.reset();
+}
+TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");
+    EXPECT_DEATH(closeWithARecordingAlive(), "closed with 1 recordings still alive");
+}
+
+// A submission's outcome is the worst of its segments' after their hooks, Failed over Invalidated: here one segment
+// Invalidated (it reads a product whose producer failed) and one rejected in its hook, in either order.
+TEST(Submit, ASubmissionIsFailedWhenAnySegmentFailsAndAnotherIsInvalidated) {
+    for (bool rejectedFirst : {false, true}) {
+        SCOPED_TRACE(rejectedFirst ? "the rejected segment first" : "the invalidated segment first");
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
+        Builder producer;
+        producer.compute({{producer.product(true, 256), W, kStageCompute}});
+        auto rp = f.record(frame, producer.build(), Bindings{{{p, 0, nullptr, 0}}});
+        Builder reader;
+        const uint32_t x = reader.product(false, 256);
+        reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+        auto ri = f.record(frame, reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
+        Builder plain;
+        plain.compute({{plain.scratch(), W, kStageCompute}});
+        auto rr = f.record(frame, plain.build());
+        rr->onSegment([](SegmentEvent& e) { e.reject("not wanted"); });
+        const Serial s1 = f.submit(rp, 0);
+        ASSERT_NE(s1, 0u);
+        const std::array<SegmentRef, 2> both = rejectedFirst ? std::array<SegmentRef, 2>{{{rr, 0}, {ri, 0}}}
+                                                             : std::array<SegmentRef, 2>{{{ri, 0}, {rr, 0}}};
+        const Serial s2 = f.d().submit(both);
+        ASSERT_NE(s2, 0u);
+        Outcome seen = Outcome::Completed;
+        f.d().onComplete(s2, [&](const Completion& c) { seen = c.outcome; });
+        ASSERT_TRUE(f.t->complete(s1, true, "a fault"));
+        ASSERT_TRUE(f.t->complete(s2));
+        EXPECT_EQ(seen, Outcome::Failed);
+        Outcome thrown = Outcome::Completed;
+        try {
+            f.d().wait(s2);
+        } catch (const SubmissionFailed& e) {
+            thrown = e.outcome;
+        }
+        EXPECT_EQ(thrown, Outcome::Failed);
+    }
+}
+
+// Segment 0 and then segment 1 of a one-segment recording in one batch: the second is refused before it is read.
+TEST(Submit, ASegmentPastTheRecordingsLastIsRefusedBeforeItIsRead) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    const std::array<SegmentRef, 2> refs{{{r, 0}, {r, 1}}};
+    EXPECT_EQ(f.d().submit(refs), 0u);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("segment 1 is past the recording's 1"), std::string::npos) << r->refusal();
+}
+
+// A clean segment its owner rejects in its hook fails its submission's completion, as onComplete and wait report it.
+TEST(Submit, ASegmentRejectedInItsHookFailsItsSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    r->onSegment([](SegmentEvent& e) { e.reject("not wanted"); });
+    const Serial s = f.submit(r, 0);
+    ASSERT_NE(s, 0u);
+    Outcome seen = Outcome::Completed;
+    f.d().onComplete(s, [&](const Completion& c) { seen = c.outcome; });
+    ASSERT_TRUE(f.t->complete(s));
+    EXPECT_EQ(seen, Outcome::Failed);
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+}
+
+// A closing device calls no waiter: a staged upload committed and not flushed, its handles dropped, keeps its range
+// until the device closes, and the range's credit then wakes no one.
+TEST(Device, AClosingDeviceCallsNoWaiter) {
+    bool called = false;
+    {
+        Fixture f;
+        auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+        auto staged = f.d().stage(range);
+        ASSERT_TRUE(staged && staged->commit());
+        staged.reset(), range.reset();  // the queued upload holds the range now
+        f.d().residentBudget().whenRoom(f.d().residentBudget().roomEpoch(), [&] {
+            called = true;
+            Builder b;
+            b.compute({{b.scratch(), W, kStageCompute}});
+            f.d().record(f.admit(), b.build());  // what a waiter does: retry, here on a device that is going
+        });
+    }
+    EXPECT_FALSE(called);
+}
+
+// Another device's budget, frame or recording is refused: their state is under that device's lock.
+TEST(Device, AnotherDevicesBudgetFrameOrRecordingIsRefused) {
+    Fixture f, other;
+    Reservation res;
+    res.scratch = 1 * KiB;
+    Admission a = f.d().admit(other.d().frameBudget(), res);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never);
+    EXPECT_NE(a.what.find("another device's"), std::string::npos) << a.what;
+    auto range = f.d().allocate(other.d().residentBudget(), 256, "r");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_NE(range->refusal().find("another device's"), std::string::npos) << range->refusal();
+    auto p = f.d().product(other.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.d().record(other.admit(), g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("the frame is another device's"), std::string::npos) << r->refusal();
+    auto theirs = other.record(other.admit(), g);
+    EXPECT_EQ(f.submit(theirs, 0), 0u) << "a recording of another device";
+    EXPECT_EQ(theirs->state(), RecordingState::Recording) << "and nothing of it changed";
+    EXPECT_NE(other.submit(theirs, 0), 0u);
+}
+
+
+// A product or surface of another device is refused by name: its state is guarded by that device's lock.
+TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
+    Fixture f, other;
+    auto frame = f.admit();
+    auto p = other.d().product(other.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "theirs");
+    Builder reader;
+    const uint32_t x = reader.product(false, 256);
+    reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+    auto r = f.d().record(frame, reader.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("product 'theirs' of another device"), std::string::npos) << r->refusal();
+    auto s = other.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    Builder writer;
+    const uint32_t y = writer.surface();
+    writer.compute({{y, W, kStageCompute}});
+    writer.handOff({y});
+    auto r2 = f.d().record(frame, writer.build(), Bindings{{{nullptr, 0, s, 0}}});
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("of another device"), std::string::npos) << r2->refusal();
 }
 
 TEST(Submit, WaitThrowsOnAFailedSubmission) {

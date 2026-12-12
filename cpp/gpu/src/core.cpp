@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <array>
@@ -55,7 +56,7 @@ void addMax(std::atomic<uint64_t>& sum, std::atomic<uint64_t>& max, uint64_t v) 
 }
 // A hook's call, timed.
 template <class F>
-void timedHook(F&& f) {
+void timedHook(F&& f) noexcept {
     const uint64_t t0 = nowNs();
     f();
     inst.hooks.fetch_add(1, std::memory_order_relaxed);
@@ -112,7 +113,6 @@ public:
 private:
     M& m_;
 };
-using DevLock = TimedLock<LayerMutex>;
 
 Instruments instruments() {
     Instruments o;
@@ -213,26 +213,135 @@ struct Growth {
 
 using Deferred = std::vector<std::function<void()>>;
 
-// Callbacks that a destructor made (memory came back to a budget): a destructor may run under the device's lock, where
-// no callback may run, so they wait here for the next runAll, which every call makes after unlocking.
-std::mutex orphansLock;
-Deferred orphans;
-void orphan(Deferred& d) {
-    if (d.empty()) return;
-    std::lock_guard<std::mutex> l(orphansLock);
-    for (auto& f : d) orphans.push_back(std::move(f));
+// A call's own callbacks, made under the lock and run by the call after unlocking. A callback does not throw (gpu.h):
+// a throw terminates here, at the throw.
+void runAll(Deferred& d) noexcept {
+    for (auto& f : d) f();
     d.clear();
 }
-
-void runAll(Deferred& d) {
-    for (;;) {
-        for (auto& f : d) f();
-        d.clear();
-        std::lock_guard<std::mutex> l(orphansLock);
-        if (orphans.empty()) return;
-        d.swap(orphans);
-    }
+// A hook or waiter called directly, under the same rule.
+template <class F, class... A>
+void callOut(F& f, A&... a) noexcept {
+    f(a...);
 }
+static_assert(noexcept(runAll(std::declval<Deferred&>())), "a callback's throw terminates at the throw");
+
+// The device's lock, and the callbacks a hold of it defers: a budget's room waiters, whatever credit made room for them
+// (a completion, a list's end, a drop, a resize, a destructor), and what a destructor made, since a destructor may run
+// under the lock, where no callback may run. Only the holder defers (under the lock), and its outermost release takes
+// what its hold deferred, so the list is empty whenever the lock is free and every callback runs on the thread whose
+// call deferred it, after that thread has released the lock: never on another thread's call, so never under a mutex
+// some other caller holds. No caller decides whether to run them.
+class DeviceMutex {
+public:
+    // Recursive. Whether a hold is the thread's outermost is a count only the holder touches, so no thread-local and no
+    // atomic is added to taking the lock.
+    // Uncontended, one try; else the wait is timed and counted by the waiting thread's role (Instruments::lockWaits).
+    void lock() {
+        if (!m_.try_lock()) {
+            const uint64_t t0 = nowNs();
+            m_.lock();
+            const size_t r = size_t(tlRole);
+            inst.lockWaits[r].fetch_add(1, std::memory_order_relaxed);
+            inst.lockWaitNs[r].fetch_add(nowNs() - t0, std::memory_order_relaxed);
+        }
+        ++depth_;
+    }
+    // Releases one hold; the outermost takes what its hold deferred into `taken`, for the caller to run once unlocked.
+    void unlock(Deferred& taken) {
+        if (--depth_ == 0) {
+            for (auto& f : pending_) taken.push_back(std::move(f));
+            pending_.clear();
+        }
+        m_.unlock();
+    }
+    // Under the lock. A closing device's are kept, never run, and destroyed outside the lock (destroyDiscarded).
+    void defer(std::function<void()> f) { (closing_ ? discarded_ : pending_).push_back(std::move(f)); }
+    // Under the lock, first of a closing device's steps (DeviceImpl::~DeviceImpl): from here nothing deferred runs.
+    void close() {
+        closing_ = true;
+        for (auto& f : pending_) discarded_.push_back(std::move(f));
+        pending_.clear();
+    }
+    bool closing() const { return closing_; }  // under the lock
+    // Not held: destroys what was discarded, and what that destruction discards in turn, outside the lock.
+    void destroyDiscarded() {
+        for (;;) {
+            Deferred d, taken;
+            lock();
+            d.swap(discarded_);
+            unlock(taken);
+            if (d.empty()) return;
+        }
+    }
+    void defer(Deferred& d) {
+        for (auto& f : d) defer(std::move(f));
+        d.clear();
+    }
+    // A destructor's callbacks, made under the lock it has released: run once the thread holds it no more.
+    void settle(Deferred& d) {
+        lock();
+        defer(d);
+        Deferred taken;
+        unlock(taken);
+        runAll(taken);
+    }
+    bool tryLockElsewhere() {  // testing (deviceLockHeld)
+        if (!m_.try_lock()) return false;
+        m_.unlock();
+        return true;
+    }
+
+private:
+    LayerMutex m_;
+    uint32_t depth_ = 0;
+    Deferred pending_;
+    bool closing_ = false;
+    Deferred discarded_;
+};
+
+class DeviceLock {
+public:
+    explicit DeviceLock(DeviceMutex& m) : m_(m) { m_.lock(); }
+    ~DeviceLock() {
+        Deferred taken;
+        m_.unlock(taken);
+        runAll(taken);
+    }
+    DeviceLock(const DeviceLock&) = delete;
+    DeviceLock& operator=(const DeviceLock&) = delete;
+
+private:
+    DeviceMutex& m_;
+};
+
+// For a call that unlocks on its way (a hook, a wait): unlock() takes what the hold deferred and runs nothing (the
+// condition variable's wait unlocks through it, holding its own mutex); runTaken() runs it, unlocked, where the call
+// can, and the end of the hold runs the rest.
+class DeviceUniqueLock {
+public:
+    explicit DeviceUniqueLock(DeviceMutex& m) : m_(m) { lock(); }
+    ~DeviceUniqueLock() {
+        if (owns_) unlock();
+        runAll(taken_);
+    }
+    void lock() {
+        m_.lock();
+        owns_ = true;
+    }
+    void unlock() {
+        owns_ = false;
+        m_.unlock(taken_);
+    }
+    void runTaken() { runAll(taken_); }  // unlocked
+    DeviceUniqueLock(const DeviceUniqueLock&) = delete;
+    DeviceUniqueLock& operator=(const DeviceUniqueLock&) = delete;
+
+private:
+    DeviceMutex& m_;
+    bool owns_ = false;
+    Deferred taken_;
+};
 
 enum class Verdict : uint8_t { Pending, Good, Bad };
 
@@ -305,19 +414,14 @@ public:
     }
     // Memory came back: every waiter under the same root is called, not only those on this budget's chain, since a
     // waiter on a sibling may wait for device memory (a device refusal) that this frees. A waiter retries; a call that
-    // finds no room for it is a spurious wake, and it waits again.
-    void credit(uint64_t bytes, Deferred& d) {
-        if (!bytes) return;
-        for (BudgetImpl* b = this; b; b = b->parent_) b->used_ -= std::min(bytes, b->used_);
-        roomCameBack(d);
-    }
+    // finds no room for it is a spurious wake, and it waits again. The waiters are deferred to the crediting hold
+    // (DeviceMutex) and run on the crediting thread once it releases the lock, before its call returns. A credit past
+    // what is charged is a core bug: it aborts a build with assertions, and is counted (budgetUnderruns) and clamped
+    // otherwise.
+    void credit(uint64_t bytes);
     // Room came back under the root (memory, or a surface its consumer released): the epoch moves and every waiter
-    // under the root is called.
-    void roomCameBack(Deferred& d) {
-        BudgetImpl* r = root();
-        ++r->epoch_;
-        r->wakeAll(d);
-    }
+    // under the root is called, deferred to the hold that made the room.
+    void roomCameBack();
     BudgetImpl* root() {
         BudgetImpl* b = this;
         while (b->parent_) b = b->parent_;
@@ -329,10 +433,11 @@ public:
         return b;
     }
     uint64_t epochLocked() const { return root()->epoch_; }
-    void wakeAll(Deferred& d) {
-        for (auto& f : room_) d.push_back(std::move(f));
+    bool of(const DeviceImpl* d) const { return dev_ == d; }
+    void wakeAll(DeviceMutex& m) {
+        for (auto& f : room_) m.defer(std::move(f));
         room_.clear();
-        for (auto& c : children_) c->wakeAll(d);
+        for (auto& c : children_) c->wakeAll(m);
     }
     // Whether this budget lies on `o`'s chain to the root or `o` on this one's.
     bool related(const BudgetImpl* o) const {
@@ -836,12 +941,14 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
+    uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
+    size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs) override;
     void noteEnded(Serial serial, uint64_t hostEndNs) override {
-        DevLock l(m_);
+        DeviceLock l(m_);
         if (auto it = subs_.find(serial); it != subs_.end()) it->second->endedAtNs = hostEndNs;
     }
     void backendLost(const std::string& what) override;
@@ -969,7 +1076,12 @@ public:
         if (count) ++errors_;
         if (s.errors++ == 0) s.what = what;
     }
-    BudgetImpl* ours(Budget& b) { return static_cast<BudgetImpl*>(&b); }
+    // This device's budget, or null for another device's.
+    BudgetImpl* ours(Budget& b) {
+        auto* bi = static_cast<BudgetImpl*>(&b);
+        return bi->of(this) ? bi : nullptr;
+    }
+    static std::string foreign(Budget& b) { return "budget '" + b.name() + "' is another device's"; }
     void pump();
     // The backend's queue submission of `rec`, outside the device's lock, with submitM_ held (NX3).
     void handToBackend(const std::shared_ptr<SubmissionRec>& rec);
@@ -977,7 +1089,7 @@ public:
 
     // Recursive: an object's destructor takes it, and the last reference to an object may be dropped by a call that
     // already holds it.
-    mutable LayerMutex m_;
+    mutable DeviceMutex m_;
     std::condition_variable_any cv_;
     std::unique_ptr<BackendImpl> backend_;
     DeviceOptions opts_;
@@ -1049,30 +1161,51 @@ public:
 // ---- Budget ---------------------------------------------------------------------------------------------------------
 
 uint64_t BudgetImpl::used() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return used_;
 }
 
+thread_local uint64_t tlCredits = 0;  // creditsOnThisThread (testing)
+
+void BudgetImpl::credit(uint64_t bytes) {
+    if (!bytes) return;
+    ++tlCredits;
+    for (BudgetImpl* b = this; b; b = b->parent_) {
+        if (bytes > b->used_) {
+            ++dev_->budgetUnderruns_;
+#ifndef NDEBUG
+            std::fprintf(stderr, "palladion gpu: budget '%s' credited %llu bytes with %llu charged\n", b->name_.c_str(),
+                         static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(b->used_));
+            std::abort();
+#endif
+        }
+        b->used_ -= std::min(bytes, b->used_);
+    }
+    roomCameBack();
+}
+
+void BudgetImpl::roomCameBack() {
+    BudgetImpl* r = root();
+    ++r->epoch_;
+    r->wakeAll(dev_->m_);
+}
+
 Budget* BudgetImpl::child(std::string name, uint64_t limit) {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     children_.push_back(std::make_unique<BudgetImpl>(dev_, std::move(name), limit, this));
     return children_.back().get();
 }
 
 uint64_t BudgetImpl::roomEpoch() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return epochLocked();
 }
 
 void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
-    {
-        DevLock l(dev_->m_);
-        if (epochLocked() == since) {
-            room_.push_back(std::move(fn));
-            return;
-        }
-    }
-    fn();  // room came back between the refusal and this call
+    DeviceLock l(dev_->m_);
+    if (dev_->m_.closing()) dev_->m_.defer(std::move(fn));  // discarded: a closing device calls no waiter
+    else if (epochLocked() == since) room_.push_back(std::move(fn));
+    else dev_->m_.defer(std::move(fn));  // room came back since the refusal: called once this call unlocks
 }
 
 // ---- Frames ---------------------------------------------------------------------------------------------------------
@@ -1080,20 +1213,20 @@ void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
 FrameImpl::~FrameImpl() {
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         released_ = true;
         maybeFinish(d);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 uint64_t FrameImpl::reserved() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return reserved_;
 }
 
 uint64_t FrameImpl::used() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return used_;
 }
 
@@ -1222,7 +1355,7 @@ void FrameImpl::maybeFinish(Deferred& d) {
         auto done = std::move(waitDone);
         if (done) d.push_back([done] { done(false, "the frame was released"); });
     }
-    budget_->credit(reserved_, d);
+    budget_->credit(reserved_);
     reserved_ = 0;
     dev_->serveGrowths(d);
 }
@@ -1238,7 +1371,7 @@ std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
 }
 
 std::span<std::byte> FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* need) {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (released_) return {};
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -1275,7 +1408,7 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     Deferred d;
     Grow result = Grow::Granted;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         const uint64_t size = alignUp(bytes);
         if (released_ || waiting) {
             result = Grow::Refused;
@@ -1303,7 +1436,7 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
                     if (auto self = granted ? nullptr : weak.lock()) {
                         Deferred dd;
                         {
-                            DevLock ll(self->dev_->m_);
+                            DeviceLock ll(self->dev_->m_);
                             self->refuseStreams(key, "growth refused: " + why, dd);
                         }
                         runAll(dd);
@@ -1339,7 +1472,7 @@ void FrameImpl::refuseStreams(uint32_t key, const std::string& why, Deferred& d)
 void FrameImpl::release() {
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (released_) return;
         released_ = true;
         maybeFinish(d);
@@ -1405,37 +1538,37 @@ void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
 RangeImpl::~RangeImpl() {
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         dev_->retire({alloc, 0, index_});
-        budget_->credit(charged, d);
+        budget_->credit(charged);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 RangeState RangeImpl::state() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 std::string RangeImpl::refusal() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return refusal_;
 }
 
 TableIndex RangeImpl::index() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
 
 bool RangeImpl::publish() {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (state_ != RangeState::Allocated) return false;
     state_ = RangeState::Published;
     return true;
 }
 
 void RangeImpl::retire() {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     retired = true;
     if (state_ != RangeState::Refused) state_ = RangeState::Retired;
 }
@@ -1444,13 +1577,13 @@ StagedImpl::~StagedImpl() {
     RoleScope role_(Role::Committing);
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (alloc.id) {
             dev_->giveStaging(alloc);  // never committed: back to the staging pool
-            dev_->resident_->credit(charged, d);
+            dev_->resident_->credit(charged);
         }
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 // On the caller's thread: the copy is recorded into a command buffer of its own here, outside the device's lock, and
@@ -1462,7 +1595,7 @@ bool StagedImpl::commit() {
     UploadRec up;
     bool transfer = false;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (!alloc.id || range_->state_ != RangeState::Allocated) return false;
         staging = alloc;
         alloc = {};  // a second commit finds nothing to commit
@@ -1484,7 +1617,7 @@ bool StagedImpl::commit() {
         std::shared_ptr<SubmissionRec> rec;
         std::unique_lock<LeafMutex> order(dev_->submitM_);
         {
-            DevLock l(dev_->m_);
+            DeviceLock l(dev_->m_);
             range_->state_ = RangeState::Uploading;
             rec = std::make_shared<SubmissionRec>();
             rec->queue = 1;
@@ -1497,7 +1630,7 @@ bool StagedImpl::commit() {
         dev_->handToBackend(rec);
         return true;
     }
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     range_->state_ = RangeState::Uploading;
     dev_->queuedUploads_.push_back({range_, staging, charged, up, std::move(native)});
     charged = 0;
@@ -1509,37 +1642,37 @@ bool StagedImpl::commit() {
 OwnedAlloc::~OwnedAlloc() {
     Deferred d;
     {
-        DevLock l(dev->m_);
+        DeviceLock l(dev->m_);
         dev->freeAlloc(a);  // to the retire list on a frame's path (the reclaim step frees it)
-        if (budget) budget->credit(charged, d);
+        if (budget) budget->credit(charged);
     }
-    orphan(d);
+    dev->m_.settle(d);
 }
 
 ProductImpl::~ProductImpl() {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     mem.clear();  // no recording binds it (each holds the product): its memory goes now, and its charge
 }
 
 ProductState ProductImpl::state() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 std::string ProductImpl::refusal() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return refusal_;
 }
 
 Location ProductImpl::location(size_t i) const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
 }
 
 bool ProductImpl::resize(size_t i, uint64_t bytes) {
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0) return false;
         if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
         // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
@@ -1572,25 +1705,25 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
 SurfaceImpl::~SurfaceImpl() {
     Deferred d;
     {
-        DevLock l(dev_->m_);
+        DeviceLock l(dev_->m_);
         for (const Allocation& a : allocs) dev_->freeAlloc(a);
-        dev_->surface_->credit(charged, d);
+        dev_->surface_->credit(charged);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 SurfaceState SurfaceImpl::state() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 Serial SurfaceImpl::finishedBy() const {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_ == SurfaceState::Finished ? finishSerial : 0;
 }
 
 bool SurfaceImpl::give() {
-    DevLock l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (state_ != SurfaceState::Finished || !finisher || finishSerial > dev_->delivered_) return false;
     if (finisher.verdict() != Verdict::Good) return false;
     state_ = SurfaceState::ConsumerHeld;
@@ -1604,22 +1737,18 @@ bool SurfaceImpl::give() {
 }
 
 bool SurfaceImpl::released() {
-    Deferred d;
-    {
-        DevLock l(dev_->m_);
-        if (state_ != SurfaceState::ConsumerHeld) return false;
-        state_ = SurfaceState::Free;
-        // An admission may wait for this surface alone: a frame budget's waiters are called.
-        dev_->frame_->roomCameBack(d);
-    }
-    runAll(d);
+    DeviceLock l(dev_->m_);
+    if (state_ != SurfaceState::ConsumerHeld) return false;
+    state_ = SurfaceState::Free;
+    // An admission may wait for this surface alone: a frame budget's waiters are called.
+    dev_->frame_->roomCameBack();
     return true;
 }
 
 // ---- Recordings -----------------------------------------------------------------------------------------------------
 
 bool RecordingImpl::settled(uint32_t segment) const {
-    DevLock l(dev->m_);
+    DeviceLock l(dev->m_);
     return segment < ledger->verdict.size() && ledger->verdict[segment] != Verdict::Pending;
 }
 
@@ -1628,7 +1757,7 @@ RecordingState RecordingImpl::state() const { return state_.load(std::memory_ord
 void RecordingImpl::refuseOnRecorder(std::string why, bool counted) {
     Deferred d;
     {
-        DevLock l(dev->m_);
+        DeviceLock l(dev->m_);
         if (counted) refuse(std::move(why), d);
         else refuseMemory(std::move(why), d);
     }
@@ -1636,7 +1765,7 @@ void RecordingImpl::refuseOnRecorder(std::string why, bool counted) {
 }
 
 std::string RecordingImpl::refusal() const {
-    DevLock l(dev->m_);
+    DeviceLock l(dev->m_);
     return refusal_;
 }
 
@@ -1767,14 +1896,14 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
 void RecordingImpl::onSegment(std::function<void(SegmentEvent&)> fn) {
     std::function<void(SegmentEvent&)> replaced;
     {
-        DevLock l(dev->m_);
+        DeviceLock l(dev->m_);
         replaced = std::exchange(segmentHook, std::move(fn));
     }
 }
 
 void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
     std::function<void(const Completion&)> replaced;
-    std::unique_lock<LayerMutex> l(dev->m_);
+    DeviceUniqueLock l(dev->m_);
     if (!doneFired) {
         replaced = std::exchange(doneHook, std::move(fn));
         l.unlock();
@@ -1782,11 +1911,11 @@ void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
     }
     const Completion c = doneCompletion;
     l.unlock();
-    fn(c);
+    callOut(fn, c);
 }
 
 std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
-    DevLock l(dev->m_);
+    DeviceLock l(dev->m_);
     if (slot >= slots.size() || !derived || !derived->invalid.empty()) return {};
     const SlotDecl& sd = graph->slots[slot];
     if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
@@ -1807,7 +1936,7 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
 }
 
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
-    DevLock l(dev->m_);
+    DeviceLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
     if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
     if (!timestamps[pass]) return std::nullopt;
@@ -1823,19 +1952,20 @@ RecordingImpl::~RecordingImpl() {
         if (l) l->discardNative();
     Deferred d;
     {
-        DevLock l(dev->m_);
+        DeviceLock l(dev->m_);
         listsRecording.store(0, std::memory_order_seq_cst);  // its lists go with it: none is recorded any more
         if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
         else maybeDone(d);
         releaseHeld(d);
+        --dev->recordingsAlive_;
     }
-    orphan(d);
+    dev->m_.settle(d);
 }
 
 void RecordingImpl::drop() {
     Deferred d;
     {
-        DevLock l(dev->m_);
+        DeviceLock l(dev->m_);
         if (!live()) return;
         stop(RecordingState::Dropped, "dropped by its owner", d);
     }
@@ -2280,7 +2410,7 @@ void ListImpl::finish() {
         return;
     Deferred d;
     {
-        DevLock l(rec->dev->m_);
+        DeviceLock l(rec->dev->m_);
         rec->releaseHeld(d);
     }
     runAll(d);
@@ -2335,22 +2465,44 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     if (opts_.reclaimThread) reclaimer_ = std::thread([this] { reclaimLoop(); });
 }
 
+// Closed by its owner after wait(mark()) has returned, with no call into it in flight and no recording left (gpu.h,
+// Device): an undelivered submission or a recording still alive is fatal, by name. Then, on this one thread:
+//  1. Under the lock, closing is set: from here no room waiter is called and nothing deferred runs; what a credit or
+//     a destructor defers is kept and destroyed outside the lock. The reclaim thread is told to stop.
+//  2. Still under the lock, the room waiters (into what is kept) and the queued uploads are detached.
+//  3. Outside the lock, the reclaim thread is joined; the uploads go (their ranges' last handles credit the resident
+//     budget, which wakes no one, and their copies give their command buffers back while the backend can take them),
+//     then what was kept, repeatedly until none is left: a capture owning a last handle credits from its destruction,
+//     never inside a list being iterated.
+//  4. The backend shuts down, and everything the device still holds is freed (the retire list, kept images, staging,
+//     the pools' idle chunks). Last, the backend stops naming the core.
 DeviceImpl::~DeviceImpl() {
+    std::vector<Upload> queued;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
+        const char* what = nullptr;
+        size_t n = 0;
+        if (!subs_.empty()) what = "submissions not yet delivered (wait for Device::mark() first)", n = subs_.size();
+        else if (recordingsAlive_) what = "recordings still alive (let every recording go first)", n = recordingsAlive_;
+        if (what) {
+            std::fprintf(stderr, "palladion gpu: a device closed with %zu %s\n", n, what);
+            std::abort();
+        }
+        m_.close();
         stopping_ = true;
         reclaimCv_.notify_all();
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
+        queued.swap(queuedUploads_);
     }
     if (reclaimer_.joinable()) reclaimer_.join();
-    // Copies recorded and never submitted give their command buffers back while the backend can take them.
-    for (Upload& u : queuedUploads_) u.native.reset();
+    // Copies recorded and never submitted give their command buffers back while the backend can take them; their
+    // staging is freed with the rest below.
+    std::vector<Allocation> queuedStaging;
+    for (Upload& u : queued) queuedStaging.push_back(u.staging);
+    queued.clear();
+    m_.destroyDiscarded();
     backend_->shutdown();
-    // What the device's records still hold goes first (a product's or range's last reference may be there), then
-    // everything the device holds is freed directly: nothing is in flight.
-    {
-        auto subs = std::move(subs_);
-        subs.clear();
-    }
+    // Everything the device holds is freed directly: nothing is in flight.
     std::vector<Retired> all;
     all.swap(retired_);
     for (auto& [chunk, v] : keptImages_)
@@ -2358,7 +2510,7 @@ DeviceImpl::~DeviceImpl() {
     keptImages_.clear();
     for (auto& [serial, a] : uploadsInFlight_)
         for (Upload& u : a) all.push_back({u.staging});
-    for (Upload& u : queuedUploads_) all.push_back({u.staging});
+    for (const Allocation& a : queuedStaging) all.push_back({a});
     for (auto& [k, a] : spare_) all.push_back({a});
     spare_.clear();
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
@@ -2412,7 +2564,7 @@ bool DeviceImpl::makeChunk(const Growth& g) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);
-    DevLock l(m_);
+    DeviceLock l(m_);
     FramePool& p = g.root->pool;
     if (!ok) {
         p.held -= g.size;
@@ -2537,7 +2689,7 @@ void DeviceImpl::reclaimStep(bool idle) {
     std::vector<Retired> todo;
     Deferred d;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         const bool pressure = std::exchange(pressure_, false);
         idle = idle && idleLocked();
         todo.swap(retired_);
@@ -2578,22 +2730,23 @@ void DeviceImpl::reclaimStep(bool idle) {
     // Images before the chunks they sit in, entries, then memory (freeNow's order), outside the lock.
     if (!todo.empty()) freeNow(todo);
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         ++reclaimRuns_;
         if (idle) idleStepDone_ = true;
         // Device memory came back: every waiter may retry (a refusal by the device or by the pool's bound).
         if (!todo.empty())
-            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->roomCameBack(d);
+            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->roomCameBack();
     }
     runAll(d);
 }
 
 void DeviceImpl::reclaimLoop() {
-    std::unique_lock<LayerMutex> l(m_);
+    DeviceUniqueLock l(m_);
     while (!stopping_) {
         if (pressure_) {
             const bool idle = idleLocked();
             l.unlock();
+            l.runTaken();
             reclaimStep(idle);
             l.lock();
             continue;
@@ -2602,6 +2755,7 @@ void DeviceImpl::reclaimLoop() {
             const auto due = idleSince_ + std::chrono::milliseconds(opts_.reclaimIdleMs);
             if (std::chrono::steady_clock::now() >= due) {
                 l.unlock();
+                l.runTaken();
                 reclaimStep(true);
                 l.lock();
                 continue;
@@ -2614,7 +2768,7 @@ void DeviceImpl::reclaimLoop() {
 }
 
 ReclaimStats DeviceImpl::reclaimStats() const {
-    DevLock l(m_);
+    DeviceLock l(m_);
     ReclaimStats st;
     st.runs = reclaimRuns_, st.pressureFrees = pressureFrees_, st.idleFrees = idleFrees_;
     st.retired = retired_.size(), st.keptImages = keptCount_;
@@ -2631,7 +2785,7 @@ bool DeviceImpl::reclaim() {
     }
     bool idle;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         idle = idleLocked();
     }
     reclaimStep(idle);
@@ -2639,7 +2793,7 @@ bool DeviceImpl::reclaim() {
 }
 
 FramePoolStats DeviceImpl::framePool() const {
-    DevLock l(m_);
+    DeviceLock l(m_);
     const FramePool& p = frame_->pool;
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
@@ -2649,12 +2803,12 @@ FramePoolStats DeviceImpl::framePool() const {
 }
 
 Serial DeviceImpl::finished() const {
-    DevLock l(m_);
+    DeviceLock l(m_);
     return delivered_;
 }
 
 CompletionStats DeviceImpl::completions() const {
-    DevLock l(m_);
+    DeviceLock l(m_);
     CompletionStats st;
     st.held = std::min<uint64_t>(delivered_, completions::kWindow);
     st.capacity = window_.capacity();
@@ -2718,6 +2872,12 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     RoleScope role_(Role::Admitting);
     BudgetImpl* b = ours(budget);
+    if (!b) {
+        Admission out;
+        out.never = true;
+        out.what = foreign(budget);
+        return out;
+    }
     inst.admissions.fetch_add(1, std::memory_order_relaxed);
     auto counted = [](Admission a) {
         if (!a.frame && !a.never) inst.admissionsWaited.fetch_add(1, std::memory_order_relaxed);
@@ -2728,7 +2888,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr);
         if (!need) return counted(out);
         if (!makeChunk(need)) {
-            DevLock l(m_);
+            DeviceLock l(m_);
             // What was made for it stays idle, and the reclaim step frees it under the pressure the refusal marked.
             out = {};
             out.roomEpoch = b->epochLocked();
@@ -2750,7 +2910,7 @@ bool DeviceImpl::canComeBack(BudgetImpl* b) const {
 }
 
 Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* need) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked();
     // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
@@ -2836,8 +2996,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
     Deferred d;
     auto r = std::make_shared<RecordingImpl>();
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         r->dev = this;
+        ++recordingsAlive_;
         r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
         r->graph = std::make_shared<const PassGraph>(graph);
@@ -2854,6 +3015,9 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         };
         if (!dv.invalid.empty()) {
             refuse(validate(g, labels));
+        } else if (r->frame && r->frame->dev_ != this) {  // its state is another device's, under that device's lock
+            refuse("the frame is another device's");
+            r->frame.reset();
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
         } else {
@@ -2896,6 +3060,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     auto p = std::static_pointer_cast<ProductImpl>(b.product);
                     if (!p || b.component >= p->comps_.size()) {
                         why = "slot " + r->slotName(s) + " is bound to no product component";
+                    } else if (p->dev_ != this) {  // its state is another device's, under that device's lock
+                        why = "slot " + r->slotName(s) + " is bound to product '" + p->label_ + "' of another device";
                     } else if (!bound.insert({p.get(), b.component}).second) {
                         why = "two slots are bound to component " + std::to_string(b.component) + " of product '" +
                               p->label_ + "'";
@@ -2914,6 +3080,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     auto sf = std::static_pointer_cast<SurfaceImpl>(b.surface);
                     if (!sf || b.plane >= sf->planes_.size()) {
                         why = "slot " + r->slotName(s) + " is bound to no surface plane";
+                        continue;
+                    }
+                    if (sf->dev_ != this) {
+                        why = "slot " + r->slotName(s) + " is bound to surface '" + sf->label_ + "' of another device";
                         continue;
                     }
                     if (!bound.insert({sf.get(), b.plane}).second) {
@@ -3034,6 +3204,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         sb.mem.reset(), sb.product.reset(), sb.surface.reset();
                     }
                     live_.erase(r->id_);
+                    --recordingsAlive_;  // never a recording: its destructor finds no device
                     r->dev = nullptr;
                     return nullptr;
                 }
@@ -3231,7 +3402,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     std::shared_ptr<SubmissionRec> rec;
     std::unique_lock<LeafMutex> order(submitM_);
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         bool refused = false;
         // Every segment first: in order, ready, and behind what it reads.
         std::map<RecordingImpl*, uint32_t> nextOf;
@@ -3241,7 +3412,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
         };
         for (const SegmentRef& ref : refs) {
             auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
-            if (!r) {
+            if (!r || r->dev != this) {  // another device's recording: its state is under that device's lock
                 refused = true;
                 break;
             }
@@ -3249,6 +3420,9 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             std::string why;
             const PassGraph& g = *r->graph;
             if (!r->live()) why = "the recording is no longer recording";
+            else if (ref.segment >= g.segments.size())
+                why = "segment " + std::to_string(ref.segment) + " is past the recording's " +
+                      std::to_string(g.segments.size());
             else if (waitsForItself)
                 why = "under SyncMode::Oracle a submit waits for its submission, and this one was made on the delivering "
                       "thread (in a segment hook or a completion waiter), which would have to complete it";
@@ -3414,7 +3588,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 }
 
 void DeviceImpl::pump() {
-    std::unique_lock<LayerMutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
     for (;;) {
@@ -3445,7 +3619,7 @@ void DeviceImpl::pump() {
         if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
             Deferred d;
             for (Upload& up : u->second) {
-                resident_->credit(up.charged, d);
+                resident_->credit(up.charged);
                 giveStaging(up.staging);  // back to the staging pool: nothing is freed per upload
             }
             uploadsInFlight_.erase(u);
@@ -3472,7 +3646,7 @@ void DeviceImpl::pump() {
             for (auto& r : st.uploads) settledUploads.push_back(std::move(r));
             st.uploads.clear();
             st.outcome = o;
-            if (o != Outcome::Completed && worst == Outcome::Completed) worst = o;
+            if (o == Outcome::Failed || (o == Outcome::Invalidated && worst == Outcome::Completed)) worst = o;
             SegmentEventImpl ev;
             ev.seg = seg;
             ev.c.serial = serial, ev.c.outcome = o, ev.c.errors = s.errors + st.errors;
@@ -3490,9 +3664,10 @@ void DeviceImpl::pump() {
             if (o != Outcome::Completed || ev.rejected) {
                 rec->ledger->verdict[seg] = Verdict::Bad;
                 rec->poisoned = true;  // its later segments are Invalidated
-                if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
-                // A rejected segment is as a Failed one, in its submission's outcome too (the worst of its segments).
-                if (worst == Outcome::Completed) worst = st.outcome;
+                if (ev.rejected && o == Outcome::Completed) {
+                    st.outcome = Outcome::Failed;
+                    worst = Outcome::Failed;  // its submission's too, over Invalidated (gpu.h, Outcome)
+                }
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
                                            ev.rejected ? "segment " + std::to_string(seg) + " rejected: " + ev.reason
@@ -3533,11 +3708,8 @@ void DeviceImpl::pump() {
         delivered_ = serial;
         cv_.notify_all();
         l.unlock();
-        if (!settledUploads.empty()) {
-            settledUploads.clear();
-            Deferred none;
-            runAll(none);  // the credits the ranges' release made
-        }
+        l.runTaken();  // what this delivery deferred (a credit's waiters, a destructor's callbacks) runs now
+        settledUploads.clear();  // the ranges' last handles: a destructor runs what its credit deferred as it unlocks
         for (auto& fn : waiters) timedHook([&] { fn(c); });
         l.lock();
         lastDeliveredAtNs_ = nowNs();
@@ -3546,7 +3718,7 @@ void DeviceImpl::pump() {
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
-    std::unique_lock<LayerMutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (serial <= delivered_) {
         Completion c;
         try {
@@ -3555,7 +3727,7 @@ void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)
             c.serial = serial, c.outcome = Outcome::Failed, c.what = e.what();
         }
         l.unlock();
-        fn(c);
+        callOut(fn, c);
         return;
     }
     auto it = subs_.find(serial);
@@ -3563,7 +3735,7 @@ void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)
         Completion c;
         c.serial = serial, c.outcome = Outcome::Failed, c.what = "no such submission";
         l.unlock();
-        fn(c);
+        callOut(fn, c);
         return;
     }
     it->second->waiters.push_back(std::move(fn));
@@ -3573,7 +3745,7 @@ Serial DeviceImpl::mark() {
     RoleScope role_(Role::Submitting);
     Serial serial;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         auto rec = std::make_shared<SubmissionRec>();
         rec->mark = true;
         SubmissionState& s = newSubmission(rec);
@@ -3585,8 +3757,11 @@ Serial DeviceImpl::mark() {
 }
 
 Completion DeviceImpl::wait(Serial serial) {
-    std::unique_lock<LayerMutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (serial >= nextSerial_) throw SubmissionFailed(serial, Outcome::Failed, "no such submission");
+    l.unlock();  // what this hold deferred runs before it waits
+    l.runTaken();
+    l.lock();
     cv_.wait(l, [&] { return delivered_ >= serial; });
     const Completion c = answer(serial);
     if (c.outcome != Outcome::Completed)
@@ -3596,11 +3771,14 @@ Completion DeviceImpl::wait(Serial serial) {
 }
 
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
-    auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), false);
+    auto r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false);
     const uint64_t size = alignUp(bytes);
-    if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
+    if (!b) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = foreign(budget);
+    } else if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
         r->state_ = RangeState::Refused;
         r->refusal_ = "range '" + r->label_ + "' has no bytes";
     } else if (!b->fits(size)) {
@@ -3618,13 +3796,16 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 }
 
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
     const uint64_t bytes = textureBytes(t);
-    auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), true);
+    auto r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), true);
     r->desc_ = t;
     const uint64_t size = alignUp(bytes);
-    if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
+    if (!b) {
+        r->state_ = RangeState::Refused;
+        r->refusal_ = foreign(budget);
+    } else if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
         r->state_ = RangeState::Refused;
         r->refusal_ = "texture '" + r->label_ + "' has no bytes";
     } else if (!b->fits(size)) {
@@ -3648,7 +3829,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     auto s = std::make_unique<StagedImpl>(this, r);
     uint64_t size = 0;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         if (!r || r->state_ != RangeState::Allocated) return s;
         // The budget counts the copy's bytes; the pool's memory is of a few sizes (stagingClass), its rounding no budget's.
         size = stagingClass(r->bytes_);
@@ -3663,14 +3844,14 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     const bool ok = backend_->allocate(MemKind::Staging, size, a);
     Deferred d;
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         if (ok) {
             a.kind = MemKind::Staging;
             s->alloc = a;
             stagingHeld_ += size, ++stagingMade_;
         } else {
             notePressure();
-            resident_->credit(s->charged, d);
+            resident_->credit(s->charged);
             s->charged = 0;
         }
     }
@@ -3684,7 +3865,7 @@ Serial DeviceImpl::flushUploads() {
     {
         std::unique_lock<LeafMutex> order(submitM_);
         {
-            DevLock l(m_);
+            DeviceLock l(m_);
             if (!queuedUploads_.empty()) {
                 rec = std::make_shared<SubmissionRec>();
                 SubmissionState& s = newSubmission(rec);
@@ -3706,14 +3887,19 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
 }
 
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
-    auto p = std::make_shared<ProductImpl>(this, b, std::move(comps), std::move(label));
+    auto p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
     uint64_t total = 0;
     for (const ComponentDesc& c : p->comps_) total += alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
+    if (!b) {
+        p->state_ = ProductState::Refused;
+        p->refusal_ = foreign(budget);
+        return p;
+    }
     // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
     for (const ComponentDesc& c : p->comps_)
         if ((c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture)) == 0) {
@@ -3747,17 +3933,14 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
 }
 
 std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     uint64_t total = 0;
     for (const PlaneDesc& p : sf->planes_) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
     if (!surface_->fits(total)) return nullptr;
     for (const PlaneDesc& p : sf->planes_) {
         Allocation a;
-        if (!allocOf(MemKind::Surface, p.kind, p.bytes, p.texture, a)) {
-            for (const Allocation& x : sf->allocs) freeAlloc(x);
-            return nullptr;
-        }
+        if (!allocOf(MemKind::Surface, p.kind, p.bytes, p.texture, a)) return nullptr;  // its destructor frees the rest
         sf->allocs.push_back(a);
         sf->memIds.push_back(nextMemId());
     }
@@ -3798,7 +3981,7 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
 }
 
 std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     auto& r = static_cast<RecordingImpl&>(rec);
     if (slot >= r.slots.size() || !r.slots[slot].cpu) return {};
     const SlotDecl& sd = r.graph->slots[slot];
@@ -3812,7 +3995,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
                                  uint64_t gpuEndNs) {
     RoleScope role_(Role::Delivering);
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         auto it = subs_.find(serial);
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
@@ -3827,7 +4010,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
 void DeviceImpl::backendLost(const std::string& what) {
     RoleScope role_(Role::Delivering);
     {
-        DevLock l(m_);
+        DeviceLock l(m_);
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;
@@ -3840,7 +4023,7 @@ void DeviceImpl::backendLost(const std::string& what) {
 }
 
 void DeviceImpl::raise(const std::string& what) {
-    DevLock l(m_);
+    DeviceLock l(m_);
     if (tlSubmitting) {  // inside the backend's submission of it, on this thread
         auto it = subs_.find(tlSubmitting);
         if (it != subs_.end()) {
@@ -3899,6 +4082,21 @@ size_t trackedByteWrites(Recording& r) {
     size_t n = 0;
     for (const auto& [slot, w] : ri.byteWrites) n += w.size();
     return n;
+}
+
+uint64_t budgetUnderruns(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    return di.budgetUnderruns_;
+}
+
+uint64_t creditsOnThisThread() { return tlCredits; }
+
+bool deviceLockHeld(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    bool free = false;
+    std::thread([&] { free = di.m_.tryLockElsewhere(); }).join();
+    return !free;
 }
 
 }  // namespace palladion::gpu::detail
