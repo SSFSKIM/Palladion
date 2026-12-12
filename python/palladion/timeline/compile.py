@@ -417,6 +417,7 @@ class Compiler(PresenceMixin):
         N, bounds = g.clock(f)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
         members = g._played()
+        self._seat(g, N, [(a, bounds[k], bounds[k + 1]) for k, a in enumerate(members)], ordered=True)
         # Members whose windows close on one frame (a lag of 0, a long member outlasting short
         # ones, those a rate never reaches) finish there in member order: their clips are
         # folded into one step per property (`_emit_folded`), as two simultaneous clips of one
@@ -509,6 +510,7 @@ class Compiler(PresenceMixin):
                 offset = float(start) / float(M) * float(R) if M else 0.0
                 flicks = T.to_flicks(offset)
                 wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                self._seat(g, N, [(played(a), (2 * flicks + f) // (2 * f), None)])
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
             b0, b1 = frame_at(start), frame_at(end)
@@ -1148,6 +1150,64 @@ class Compiler(PresenceMixin):
             self.core.constrain(iv.end, during.end, lo=0, label="suspension", site=site)
         return during
 
+    def _seat(self, g, frames: int, members, ordered: bool = False) -> None:
+        """Where each of `g`'s members starts in `g` (a Succession, `ordered`: each member
+        after the ones before it; or a lagged group's Succession branch from its lag, beside
+        the group's other members), in frames, and where it ends (None: not asked), and `g`'s
+        frames: read by `_deferred_restore`."""
+        seats = self.__dict__.setdefault("_seats", {})
+        self.__dict__.setdefault("_seat_frames", {})[id(g)] = frames
+        for a, b0, b1 in members:
+            seats[id(a)] = (g, b0, b1, ordered)
+
+    def _deferred_restore(self, interval, node):
+        """`(interval, scale)` for the clip of a Succession member that is a remover, where
+        its clean-up comes after its own end: Manim restores it (FadeOut's `interpolate(0)`,
+        ShowPassingFlash's whole paths, FadeTransform's source) inside `clean_up_from_scene`,
+        with its removal, at the clean-up of the outermost Succession or group that holds it
+        (presence's `_walk_presence`), and until then it shows its end. The clip then spans
+        from its own start to that clean-up, `scale` its frames over its own; else None, and
+        None too where an animation playing from its start to that clean-up (a later member,
+        a member of a group beside it) animates `node`, whose clip there the hold would
+        overlap: the restore then stays at its own end, as before."""
+        a = played(self.current) if self.current is not None else None
+        seats = self.__dict__.get("_seats", {})
+        if a is None or id(a) not in seats or not a.removes() or interval is not self.intervals.get(id(a)):
+            return None
+        g, b0, b1, _ = seats[id(a)]
+        own, offset, root = b1 - b0, b0, g
+        beside = []  # what plays in the group around it from its start on
+        x = a
+        while id(x) in seats:  # up to the outermost group or Succession that holds it
+            up, at, _, ordered = seats[id(x)]
+            members = up._played()
+            beside += members[next(i for i, m in enumerate(members) if m is x) + 1:] if ordered else \
+                [m for m in members if m is not x]
+            if x is not a:
+                offset += at
+            x, root = up, up
+        span = self.__dict__["_seat_frames"][id(root)] - offset
+        if span <= own or self._animates(beside, node):
+            return None  # its clean-up is its own end, or another clip may write the node there: as it was
+        # its frames to the clean-up, from its own start (every length here is whole frames)
+        during = self.core.beat(T.Flicks(span * self.core.frame), label="restore at clean-up", site=a.site)
+        self.core.constrain(interval.start, during.start, lo=0, hi=0, label="restore at clean-up", site=a.site)
+        return during, (span / own if own else float("inf"))
+
+    @staticmethod
+    def _animates(items, node) -> bool:
+        """Whether any of `items` (members at any depth) has `node` in its handles' families."""
+        from palladion.mobject.handle import family_nodes
+
+        stack = list(items)
+        while stack:
+            x = played(stack.pop())
+            if isinstance(x, AnimationGroup):
+                stack.extend(x._played())
+            elif isinstance(x, Animation) and any(n is node for n in family_nodes(x._handles(), type(x).__name__)):
+                return True
+        return False
+
     def change(self, c: Change, interval) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
@@ -1173,9 +1233,15 @@ class Compiler(PresenceMixin):
         n = prop.components
 
         finish = c.finish
+        # a remover's restore (its finish where that is not its end value) lands with its removal,
+        # the clean-up of the group holding it, where that is later than its own end
+        deferred = self._deferred_restore(interval, node) if finish is not None and \
+            not self.__dict__.get("_finish_is_end") else None
+        during, scale = (interval, None) if deferred is None else deferred
 
         def fn(p, *cur):
-            out = tuple(c.value(p, cur))
+            q = p if scale is None else _own_of(p, scale)  # its own progress, 1 from its own end on
+            out = tuple(c.value(q, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
             if len(out) != n:
@@ -1183,7 +1249,7 @@ class Compiler(PresenceMixin):
                                  f"{len(out)}")
             return out
 
-        self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
+        self._exprs(node.progress(c.prop, fn, during=during, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def tween(self, node: Node, prop: str, **kw):
@@ -1828,10 +1894,13 @@ class Compiler(PresenceMixin):
                 continue
             self.current = a
             for c in changes[id(a)]:
-                # it ends on its finish, not on the last sample of the group's clock
+                # it ends on its finish, not on the last sample of the group's clock (a restore only
+                # where the member has one: `_deferred_restore`)
+                self.__dict__["_finish_is_end"] = c.finish is None
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
                                    deepens=c.deepens, by=c.by), iv)
+            self.__dict__["_finish_is_end"] = False
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
@@ -1993,6 +2062,14 @@ def _followed(node: Node) -> list[str]:
 
     names = [k for cls in type(node).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)]
     return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
+
+
+def _own_of(p, scale: float):
+    """An animation's own progress at progress `p` of a clip `scale` times its length that
+    starts with it (`Compiler._deferred_restore`): 1 from its own end on."""
+    if isinstance(p, X.Expr):
+        return X.minimum(p * scale, 1.0)
+    return min(p * scale, 1.0)
 
 
 def _select_end(p, at_end, inside):

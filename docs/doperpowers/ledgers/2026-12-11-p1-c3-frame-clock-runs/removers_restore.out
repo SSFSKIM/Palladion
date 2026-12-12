@@ -1,0 +1,830 @@
+FadeOut [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: 1.0
+  frame 1: 1.0
+  frame 2: 1.0
+  frame 3: 1.0
+  frame 4: 0.971871131
+  frame 5: 0.845759124
+  frame 6: 0.5
+  frame 7: 0.154240876
+  frame 8: 0.028128869
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeOut [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeOut [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeOut [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeOut [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: 1.0
+  frame 1: 1.0
+  frame 2: 1.0
+  frame 3: 1.0
+  frame 4: 0.971871131
+  frame 5: 0.845759124
+  frame 6: 0.5
+  frame 7: 0.154240876
+  frame 8: 0.028128869
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+ShowPassingFlash [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: (-1.0, -0.938116487)
+  frame 5: (-0.860670072, -0.660670072)
+  frame 6: (-0.1, 0.1)
+  frame 7: (0.660670072, 0.860670072)
+  frame 8: (0.938116487, 1.0)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlash [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: (-1.0, -0.938116487)
+  frame 2: (-0.860670072, -0.660670072)
+  frame 3: (-0.1, 0.1)
+  frame 4: (0.660670072, 0.860670072)
+  frame 5: (0.938116487, 1.0)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlash [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: (-1.0, -0.938116487)
+  frame 2: (-0.860670072, -0.660670072)
+  frame 3: (-0.1, 0.1)
+  frame 4: (0.660670072, 0.860670072)
+  frame 5: (0.938116487, 1.0)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlash [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: (-1.0, -0.938116487)
+  frame 2: (-0.860670072, -0.660670072)
+  frame 3: (-0.1, 0.1)
+  frame 4: (0.660670072, 0.860670072)
+  frame 5: (0.938116487, 1.0)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlash [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: (-1.0, -0.938116487)
+  frame 5: (-0.860670072, -0.660670072)
+  frame 6: (-0.1, 0.1)
+  frame 7: (0.660670072, 0.860670072)
+  frame 8: (0.938116487, 1.0)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+FadeTransform [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: 1.0
+  frame 1: 1.0
+  frame 2: 1.0
+  frame 3: 1.0
+  frame 4: 0.971871131
+  frame 5: 0.845759124
+  frame 6: 0.5
+  frame 7: 0.154240876
+  frame 8: 0.028128869
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeTransform [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeTransform [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeTransform [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: 1.0
+  frame 1: 0.971871131
+  frame 2: 0.845759124
+  frame 3: 0.5
+  frame 4: 0.154240876
+  frame 5: 0.028128869
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FadeTransform [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: 1.0
+  frame 1: 1.0
+  frame 2: 1.0
+  frame 3: 1.0
+  frame 4: 0.971871131
+  frame 5: 0.845759124
+  frame 6: 0.5
+  frame 7: 0.154240876
+  frame 8: 0.028128869
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+Uncreate [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 0.943742261)
+  frame 5: (-1.0, 0.691518247)
+  frame 6: (-1.0, -0.0)
+  frame 7: (-1.0, -0.691518247)
+  frame 8: (-1.0, -0.943742261)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Uncreate [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 0.943742261)
+  frame 2: (-1.0, 0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, -0.691518247)
+  frame 5: (-1.0, -0.943742261)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Uncreate [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 0.943742261)
+  frame 2: (-1.0, 0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, -0.691518247)
+  frame 5: (-1.0, -0.943742261)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Uncreate [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 0.943742261)
+  frame 2: (-1.0, 0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, -0.691518247)
+  frame 5: (-1.0, -0.943742261)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Uncreate [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 0.943742261)
+  frame 5: (-1.0, 0.691518247)
+  frame 6: (-1.0, -0.0)
+  frame 7: (-1.0, -0.691518247)
+  frame 8: (-1.0, -0.943742261)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+Unwrite [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 1.0)
+  frame 5: (-1.0, 1.0)
+  frame 6: (-1.0, 1.0)
+  frame 7: (-1.0, 0.333333333)
+  frame 8: (-1.0, -0.333333333)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Unwrite [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 0.333333333)
+  frame 5: (-1.0, -0.333333333)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Unwrite [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 0.333333333)
+  frame 5: (-1.0, -0.333333333)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Unwrite [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 0.333333333)
+  frame 5: (-1.0, -0.333333333)
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Unwrite [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: (-1.0, 1.0)
+  frame 1: (-1.0, 1.0)
+  frame 2: (-1.0, 1.0)
+  frame 3: (-1.0, 1.0)
+  frame 4: (-1.0, 1.0)
+  frame 5: (-1.0, 1.0)
+  frame 6: (-1.0, 1.0)
+  frame 7: (-1.0, 0.333333333)
+  frame 8: (-1.0, -0.333333333)
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+Create(remover=True) [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: (-1.0, -0.943742261)
+  frame 5: (-1.0, -0.691518247)
+  frame 6: (-1.0, -0.0)
+  frame 7: (-1.0, 0.691518247)
+  frame 8: (-1.0, 0.943742261)
+  frame 9: (-1.0, 1.0)
+  frame 10: (-1.0, 1.0)
+  frame 11: (-1.0, 1.0)
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Create(remover=True) [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: (-1.0, -0.943742261)
+  frame 2: (-1.0, -0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, 0.691518247)
+  frame 5: (-1.0, 0.943742261)
+  frame 6: (-1.0, 1.0)
+  frame 7: (-1.0, 1.0)
+  frame 8: (-1.0, 1.0)
+  frame 9: (-1.0, 1.0)
+  frame 10: (-1.0, 1.0)
+  frame 11: (-1.0, 1.0)
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Create(remover=True) [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: (-1.0, -0.943742261)
+  frame 2: (-1.0, -0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, 0.691518247)
+  frame 5: (-1.0, 0.943742261)
+  frame 6: (-1.0, 1.0)
+  frame 7: (-1.0, 1.0)
+  frame 8: (-1.0, 1.0)
+  frame 9: (-1.0, 1.0)
+  frame 10: (-1.0, 1.0)
+  frame 11: (-1.0, 1.0)
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Create(remover=True) [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: (-1.0, -0.943742261)
+  frame 2: (-1.0, -0.691518247)
+  frame 3: (-1.0, -0.0)
+  frame 4: (-1.0, 0.691518247)
+  frame 5: (-1.0, 0.943742261)
+  frame 6: (-1.0, 1.0)
+  frame 7: (-1.0, 1.0)
+  frame 8: (-1.0, 1.0)
+  frame 9: (-1.0, 1.0)
+  frame 10: (-1.0, 1.0)
+  frame 11: (-1.0, 1.0)
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Create(remover=True) [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: (-1.0, -0.943742261)
+  frame 5: (-1.0, -0.691518247)
+  frame 6: (-1.0, -0.0)
+  frame 7: (-1.0, 0.691518247)
+  frame 8: (-1.0, 0.943742261)
+  frame 9: (-1.0, 1.0)
+  frame 10: (-1.0, 1.0)
+  frame 11: (-1.0, 1.0)
+  frame 12: (-1.0, 1.0)
+  frame 13: (-1.0, 1.0)
+  frame 14: (-1.0, 1.0)
+  frame 15: None
+  frame 16: None
+  frame 17: None
+FocusOn [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: 0.005625774
+  frame 5: 0.030848175
+  frame 6: 0.1
+  frame 7: 0.169151825
+  frame 8: 0.194374226
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FocusOn [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: 0.005625774
+  frame 2: 0.030848175
+  frame 3: 0.1
+  frame 4: 0.169151825
+  frame 5: 0.194374226
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FocusOn [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: 0.005625774
+  frame 2: 0.030848175
+  frame 3: 0.1
+  frame 4: 0.169151825
+  frame 5: 0.194374226
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FocusOn [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: 0.005625774
+  frame 2: 0.030848175
+  frame 3: 0.1
+  frame 4: 0.169151825
+  frame 5: 0.194374226
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+FocusOn [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: 0.005625774
+  frame 5: 0.030848175
+  frame 6: 0.1
+  frame 7: 0.169151825
+  frame 8: 0.194374226
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+Flash [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: True
+  frame 1: True
+  frame 2: True
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Flash [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Flash [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Flash [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Flash [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: True
+  frame 1: True
+  frame 2: True
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+Broadcast [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Broadcast [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Broadcast [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Broadcast [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+Broadcast [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
+ShowPassingFlashWithThinningStrokeWidth [P1 Succession(Wait(0.1), X(0.2), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlashWithThinningStrokeWidth [P2 Succession(X(0.2)) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlashWithThinningStrokeWidth [P3 X(0.2) beside a 0.4 s Indicate]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlashWithThinningStrokeWidth [P4 AnimationGroup(X(0.2), Wait(0.4))]:
+  frame 0: None
+  frame 1: True
+  frame 2: True
+  frame 3: True
+  frame 4: True
+  frame 5: True
+  frame 6: None
+  frame 7: None
+  frame 8: None
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+ShowPassingFlashWithThinningStrokeWidth [P5 Succession(Wait(0.1), Succession(X(0.2), Wait(0.1)), Wait(0.1))]:
+  frame 0: None
+  frame 1: None
+  frame 2: None
+  frame 3: None
+  frame 4: True
+  frame 5: True
+  frame 6: True
+  frame 7: True
+  frame 8: True
+  frame 9: None
+  frame 10: None
+  frame 11: None
+  frame 12: None
+  frame 13: None
+  frame 14: None
+  frame 15: None
+  frame 16: None
+  frame 17: None
