@@ -963,3 +963,24 @@ def test_pause_is_written_as_a_frozen_wait_of_its_own_length(monkeypatch, d) -> 
     """`pause(d)` is Manim's `wait(d, frozen_frame=True)`: `Wait(d, frozen_frame=True)` takes
     Manim's static count, `int(d / (1 / fps))` (a covered wait's, B2)."""
     assert _lone_wait_frames(monkeypatch, TL.Wait(d, frozen_frame=True)) == int(d / (1 / 30))
+
+
+def test_the_three_rows_name_the_form_under_the_option() -> None:
+    """compat/table.py's rows for `wait_until`, `pause` and the `Wait` row's `stop_condition`
+    say what a translation writes under the option, one remedy each (the Wait row keeps the
+    default clock's `Hold()` beside it, one per clock); `wait_until` and `pause` raise with it."""
+    from palladion.compat.table import ROWS
+
+    clock = "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), "
+    row = {(r.name, r.section): r.form for r in ROWS}
+    assert row["wait_until", "scenes"].endswith(
+        "For example: " + clock + "a `wait_until` that ran F frames is `Wait((F - 0.5) / fps, frozen_frame=False)`")
+    assert row["pause", "scenes"].endswith("For example: " + clock + "`pause(d)` is `Wait(d, frozen_frame=True)`")
+    assert row["Wait", "animations"].endswith(
+        "end an elastic `Hold()` at a cue; " + clock + "a wait with a `stop_condition` that ran F frames is "
+        "`Wait((F - 0.5) / fps, frozen_frame=False)`")
+    s = TL.Scene(fps=30, frame_clock="manim")
+    for name, form in (("wait_until", "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
+                       ("pause", "`Wait(d, frozen_frame=True)`")):
+        with pytest.raises(Exception, match=re.escape(form)):
+            getattr(s, name)(1)
