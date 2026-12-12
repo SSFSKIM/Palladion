@@ -337,6 +337,32 @@ Counts over the owner's reference set, measured to size rulings and ports. Nothi
 - **Opacity reads** (static, `opacity_scan.py` over the reference set): 22 of 12,393 resolved updater sites read opacity, in 16 files and 11 videos; 10 scenes hold one in their own class and 27 more name a helper that holds one (at most 37 of 4,983).
 - `boundary_toy.py` (`boundary_toy.out`): the toy the bake amendment cites, the boundary rule for calls before a body statement.
 
+### The exact Succession follow-up: hand-offs read from the release's own loop
+
+- **Record.** `succx.jsonl`, 7,374 lines, `f69cf015…`, written by the ordered pass's instrument (`playlist.py`, `ca514782…`, the same file as its rerun) with `SUCC_EXACT=1` through `drive.py`'s `playlist` mode, 8 wide on palladion-cpu, 04:34:32Z to 04:54:23Z on 2026-12-12. After each begin of a play holding a `Succession` at any depth, forked children play the release's loop at 15, 30 and 60 fps and log each member's begin and finish frames; the parent's records are untouched. The summary is `succx-summary.out` (`succx_summary.py`); the hashes are in `succx.record`.
+- **Population.** The 485 units of `pick-succx.json`: the 1,442 scenes the ordered pass's record shows with a `Succession` play, less the 407 play-count scenes (`playcount-diff.json`). Every unit exits 0; no play raises. 2,079 plays hold a `Succession` at any depth, in 1,325 scenes, 442 files and 254 videos: 2,428 `Succession`s, 2,196 at depth 0 and 232 deeper.
+- **The window rule.** The hand-off from member i is the first frame k whose time reaches i's end, and a member's window is its own when it starts exactly there and is `len(arange(0, r_i, T))` frames long (the last member's closes with the play's frames; a nested `Succession` is bounded by its own begin and finish). A dead end is a window not its own on a nested group with members or on a class of the provisional list (ReplacementTransform's kind: ReplacementTransform, TransformFromCopy, Clockwise/CounterclockwiseTransform, FadeTransform, FadeTransformPieces, TransformMatchingShapes, TransformMatchingTex).
+
+| fps | plays with a dead end | scenes | files | videos | dead-end members by class |
+|---|---|---|---|---|---|
+| 30 | 21 | 17 | 11 | 9 | AnimationGroup 51, TransformMatchingTex 1, Circumscribe 1, LaggedStart 1 |
+| 15 | 24 | 18 | 12 | 10 | AnimationGroup 54, TransformMatchingTex 1, Circumscribe 1, LaggedStart 1 |
+| 60 | 21 | 17 | 11 | 9 | AnimationGroup 51, TransformMatchingTex 1, Circumscribe 1, LaggedStart 1 |
+
+- **Every window not its own, unpruned, at 30 fps:** ShowPassingFlash 1,760, FadeOut 174, `_MethodAnimation` 156, Create 142, FadeIn 90, Wait 80, MoveAlongPath 58, AnimationGroup with members 51, GrowFromCenter 20, and one each of TransformMatchingTex (with members), Write, Circumscribe (with members) and LaggedStart (with members). At 15 and 60 fps the counts move by a few (`succx-summary.out`).
+- **Other shapes.** A top-level `Succession` shorter than its play (its alpha runs past 1, unclipped, as the release does): 4 plays in 4 videos. A zero-length member: 1 play. A `Succession` whose own rate is not linear: 1 play (`ease_in_sine`); an enclosing group's rate not linear: none.
+
+| chain of enclosing groups, outermost first | plays | scenes | files | videos |
+|---|---|---|---|---|
+| (none) | 2,032 | 1,301 | 433 | 250 |
+| LaggedStart > Succession | 43 | 41 | 29 | 25 |
+| AnimationGroup > Succession | 4 | 4 | 4 | 3 |
+| Succession > Succession | 1 | 1 | 1 | 1 |
+| Succession > AnimationGroup > Succession | 1 | 1 | 1 | 1 |
+
+  The rows sum to 2,081 plays against the base of 2,079 because two plays hold two shapes: each nested play counts its outer `Succession` in the first row as well (S08_LenzDirection play 14, S07_Inventory play 2). Two or more levels deep: 1 play, with no `LaggedStart` among its enclosing groups.
+- **Limit.** The lag ratios of the `AnimationGroup`s in a chain are not recorded.
+
 ## The scene-list model's rows head: its census, and the tree's paint order against Manim (`V3`, 2026-12-11)
 
 The rows head is the branch `c3/v3-model-table` (`.animate`, `Add` and `Remove` on the model's table; `Scene.remove` and `bring_to_back` before the timeline by identity). It is not on trunk at this writing: the figures are the branch's, at 807d9ee4a, and the tests named are trunk's. What it shows about trunk is the tree's side of the 17: in 13 of the 14 paint-order compiles and in 2 of the 3 presence compiles, what trunk draws today is not what the pinned Manim draws. Stage A computes the model's verdicts and does not read them, so these stand until the stage that reads the lists. Nothing here is registered for comparison with Palladion.

@@ -9,7 +9,7 @@ set, holds each start while the host's one-minute load is above it.
 
 MODE: census or full (instrument.py), track (track.py), lists or listsfull (lists.py, skipping or every frame),
 waits (waits.py), leaves (leaves.py), removes (removes.py), steps (steps.py, every frame), playlist (playlist.py; with
-DT0=1 in the environment its dt-0 rider is on, DT0_LIMIT bounding it). Budgets: 300 s of processor and 900 s by the clock
+DT0=1 in the environment its dt-0 rider is on, DT0_LIMIT bounding it; with SUCC_EXACT=1 the exact Succession follow-up's children run), steps2 (steps2.py, the bake amendment's counting pass, landed with that pass). DT0_DUMP and PREV_TEST pass through to the instrument. Budgets: 300 s of processor and 900 s by the clock
 a unit for census, lists, waits, leaves, removes and playlist (900 s and 2,700 s for playlist with the rider); 1,800 s
 and 3,600 s otherwise. Each unit runs with one numeric thread (OPENBLAS, OMP, MKL, VECLIB). PICK.json, if given, is a list of [video, file, [scene, ...]]: only those, one unit per
 entry. Writes the instrument's lines with video and unit added, one `unit` line per unit, and a progress log on
@@ -87,7 +87,7 @@ def run(u):
         res = box / "out.jsonl"
         env = {"PATH": os.environ.get("TEXBIN", "/Library/TeX/texbin") + ":/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(box / "home"),
                "TMPDIR": str(box / "tmp"), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
-               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"),
+               "DT0": os.environ.get("DT0", "0"), "DT0_LIMIT": os.environ.get("DT0_LIMIT", "60"), "DT0_DUMP": os.environ.get("DT0_DUMP", ""), "SUCC_EXACT": os.environ.get("SUCC_EXACT", "0"), "PREV_TEST": os.environ.get("PREV_TEST", "1"),
                **{k: "1" for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")}}
         for d in ("home", "tmp"):
             (box / d).mkdir(exist_ok=True)
@@ -101,6 +101,7 @@ def run(u):
                   else [str(HERE / "leaves.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "leaves"
                   else [str(HERE / "removes.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "removes"
                   else [str(HERE / "steps.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "steps"
+                  else [str(HERE / "steps2.py"), str(work), str(media), rel, str(res), "full", *only] if MODE == "steps2"
                   else [str(HERE / "playlist.py"), str(work), str(media), rel, str(res), "census", *only] if MODE == "playlist"
                   else [str(HERE / "instrument.py"), str(work), str(media), rel, str(res), MODE, *only])]
         budget = ({"processor": 900.0, "deadline": time.monotonic() + 2700} if MODE == "playlist" and os.environ.get("DT0") == "1"

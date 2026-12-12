@@ -1,0 +1,28 @@
+Succession plays (any depth): 2079 plays; 1325 scenes, 442 files, 254 videos; Successions 2428, at depth 0 2196, deeper 232; errors 0
+  top level shorter than its play (its alpha runs past 1, unclipped, as the release does): 4 plays; 4 scenes, 4 files, 4 videos
+  with a zero-length member: 1 plays; 1 scenes, 1 files, 1 videos
+  own rate function not linear: 1 plays; 1 scenes, 1 files, 1 videos {'ease_in_sine': 1}
+  an enclosing group's rate not linear: 0 plays; 0 scenes, 0 files, 0 videos
+
+at 30 fps: a dead end in 21 plays; 17 scenes, 11 files, 9 videos
+  dead-end members by class: {'AnimationGroup': 51, 'TransformMatchingTex': 1, 'Circumscribe': 1, 'LaggedStart': 1}
+  every member whose window is not its own, by class: [('ShowPassingFlash', 1760), ('FadeOut', 174), ('_MethodAnimation', 156), ('Create', 142), ('FadeIn', 90), ('Wait', 80), ('MoveAlongPath', 58), ('AnimationGroup (group with members)', 51), ('GrowFromCenter', 20), ('TransformMatchingTex (group with members)', 1), ('Write', 1), ('Circumscribe (group with members)', 1), ('LaggedStart (group with members)', 1)]
+
+at 15 fps: a dead end in 24 plays; 18 scenes, 12 files, 10 videos
+  dead-end members by class: {'AnimationGroup': 54, 'TransformMatchingTex': 1, 'Circumscribe': 1, 'LaggedStart': 1}
+  every member whose window is not its own, by class: [('ShowPassingFlash', 1760), ('FadeOut', 177), ('_MethodAnimation', 153), ('Create', 150), ('FadeIn', 89), ('Wait', 69), ('MoveAlongPath', 58), ('AnimationGroup (group with members)', 54), ('GrowFromCenter', 20), ('TransformMatchingTex (group with members)', 1), ('Write', 1), ('Circumscribe (group with members)', 1), ('LaggedStart (group with members)', 1)]
+
+at 60 fps: a dead end in 21 plays; 17 scenes, 11 files, 9 videos
+  dead-end members by class: {'AnimationGroup': 51, 'TransformMatchingTex': 1, 'Circumscribe': 1, 'LaggedStart': 1}
+  every member whose window is not its own, by class: [('ShowPassingFlash', 1760), ('FadeOut', 173), ('_MethodAnimation', 156), ('Create', 138), ('FadeIn', 91), ('Wait', 83), ('MoveAlongPath', 58), ('AnimationGroup (group with members)', 51), ('GrowFromCenter', 20), ('TransformMatchingTex (group with members)', 1), ('Write', 1), ('Circumscribe (group with members)', 1), ('LaggedStart (group with members)', 1)]
+
+The dead-end class list is provisional (C3, 2026-12-12): ReplacementTransform's kind; the table above is unpruned.
+
+Successions by their chain of enclosing groups (outermost first):
+  Succession: 2032 plays; 1301 scenes, 433 files, 250 videos
+  LaggedStart > Succession: 43 plays; 41 scenes, 29 files, 25 videos
+  AnimationGroup > Succession: 4 plays; 4 scenes, 4 files, 3 videos
+  Succession > Succession: 1 plays; 1 scenes, 1 files, 1 videos
+  Succession > AnimationGroup > Succession: 1 plays; 1 scenes, 1 files, 1 videos
+two or more levels deep with a LaggedStart among the enclosing groups: 0 plays; 0 scenes, 0 files, 0 videos
+two or more levels deep, any enclosing groups: 1 plays; 1 scenes, 1 files, 1 videos
