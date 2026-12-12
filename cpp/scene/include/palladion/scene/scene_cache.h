@@ -46,6 +46,9 @@ class SceneCache {
                                                                    const OpenOptions& options)>;
   explicit SceneCache(std::size_t entries = 8);
   SceneCache(std::size_t entries, Opener opener);
+  /// A test's: `published` runs on the caller that opened a key, once its scene is in the cache
+  /// and the key's opening has ended, before the callers waiting on the key are woken.
+  SceneCache(std::size_t entries, Opener opener, std::function<void()> published);
   ~SceneCache();
   SceneCache(const SceneCache&) = delete;
   SceneCache& operator=(const SceneCache&) = delete;
@@ -88,10 +91,13 @@ class SceneCache {
     std::exception_ptr error;     // what the opener threw
   };
   std::map<ir::Hash, std::shared_ptr<Opening>> opening_;
-  /// Ends a key's opening: its in-flight entry removed, its waiters given the result and woken.
-  void finish(const ir::Hash& key, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
-              std::exception_ptr error);
+  /// Ends a key's opening: its in-flight entry removed (mutex_ held) and returned, for wake().
+  std::shared_ptr<Opening> end_opening(const ir::Hash& key);
+  /// Gives an ended opening's waiters its result and wakes them (mutex_ not held).
+  static void wake(Opening& opening, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
+                   std::exception_ptr error);
   Opener opener_;
+  std::function<void()> published_;
   SceneCacheCounts counts_;
 };
 

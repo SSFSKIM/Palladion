@@ -38,7 +38,9 @@ SceneCache::SceneCache(std::size_t entries)
         return OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics,
                                        options);
       }) {}
-SceneCache::SceneCache(std::size_t entries, Opener opener) : bound_(entries), opener_(std::move(opener)) {}
+SceneCache::SceneCache(std::size_t entries, Opener opener) : SceneCache(entries, std::move(opener), {}) {}
+SceneCache::SceneCache(std::size_t entries, Opener opener, std::function<void()> published)
+    : bound_(entries), opener_(std::move(opener)), published_(std::move(published)) {}
 SceneCache::~SceneCache() = default;
 
 std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
@@ -100,53 +102,65 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
     return opening->scene;
   }
   // Opened outside the lock (it may take a second at 10^5 nodes), no other key held behind it.
-  // Whatever happens from here, the key's opening ends (finish) before this returns or throws.
+  // The scene goes into the cache, the bound evicts, and the key's opening ends in one critical
+  // section, so no clear() or eviction falls between them: a caller after a clear never joins an
+  // opening whose scene the clear dropped. Whatever happens, the opening ends before this returns
+  // or throws, and its waiters are woken outside the lock.
   std::shared_ptr<const OpenedScene> made;
   ir::Diagnostics own;
+  std::shared_ptr<Opening> mine;
   try {
     made = opener_(bytes, own, options);
-    if (made) {
+    {
       std::lock_guard lock(mutex_);
-      lru_.push_front(key);
-      try {
-        entries_.emplace(key, Entry{made, lru_.begin()});
-      } catch (...) {
-        lru_.pop_front();
-        throw;
+      if (made) {
+        lru_.push_front(key);
+        try {
+          entries_.emplace(key, Entry{made, lru_.begin()});
+        } catch (...) {
+          lru_.pop_front();
+          throw;
+        }
+        ++counts_.opened;
+        while (entries_.size() > bound_ && !lru_.empty()) {
+          entries_.erase(lru_.back());
+          lru_.pop_back();
+          ++counts_.evicted;
+        }
       }
-      ++counts_.opened;
-      while (entries_.size() > bound_ && !lru_.empty()) {
-        entries_.erase(lru_.back());
-        lru_.pop_back();
-        ++counts_.evicted;
-      }
+      mine = end_opening(key);
     }
     for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
   } catch (...) {
-    finish(key, nullptr, {}, std::current_exception());
+    if (!mine) {
+      std::lock_guard lock(mutex_);
+      mine = end_opening(key);
+    }
+    wake(*mine, nullptr, {}, std::current_exception());
     throw;
   }
-  finish(key, made, std::move(own), nullptr);
+  if (made && published_) published_();
+  wake(*mine, made, std::move(own), nullptr);
   return made;
 }
 
-void SceneCache::finish(const ir::Hash& key, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
-                        std::exception_ptr error) {
-  std::shared_ptr<Opening> mine;
+std::shared_ptr<SceneCache::Opening> SceneCache::end_opening(const ir::Hash& key) {
+  const auto it = opening_.find(key);
+  std::shared_ptr<Opening> mine = std::move(it->second);
+  opening_.erase(it);
+  return mine;
+}
+
+void SceneCache::wake(Opening& opening, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
+                      std::exception_ptr error) {
   {
-    std::lock_guard lock(mutex_);
-    const auto it = opening_.find(key);
-    mine = std::move(it->second);
-    opening_.erase(it);
+    std::lock_guard done(opening.m);
+    opening.scene = std::move(scene);
+    opening.diagnostics = std::move(diagnostics);
+    opening.error = std::move(error);
+    opening.done = true;
   }
-  {
-    std::lock_guard done(mine->m);
-    mine->scene = std::move(scene);
-    mine->diagnostics = std::move(diagnostics);
-    mine->error = std::move(error);
-    mine->done = true;
-  }
-  mine->done_cv.notify_all();
+  opening.done_cv.notify_all();
 }
 
 void SceneCache::clear() {

@@ -5,6 +5,7 @@
 // are exactly those of the draws the edit changed. And the cache of opened scenes: its key, its
 // bound and control, and a scene that outlives its first caller's buffer.
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -221,6 +222,54 @@ TEST(SceneOpening, AFailedOpenWakesItsWaiterAndTheKeyOpensAgain) {
   EXPECT_EQ(calls.load(), 2);
   EXPECT_EQ(cache.counts().opened, 1u);
   EXPECT_EQ(cache.counts().entries, 1u);
+}
+
+/// D8's creation count under a clear() at the moment an open ends: the caller that opened a key
+/// puts its scene in the cache and ends the key's opening at once, so a clear() just after leaves
+/// no opening for a later caller to join; the callers after the clear share one scene, opened once
+/// more. The clear and the late caller run where the opening caller publishes (the cache's test
+/// hook), before it wakes anyone.
+TEST(SceneOpening, ACallerAfterAClearAsAnOpenEndsSharesTheNextCallersScene) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;
+  std::atomic<int> calls{0};
+  std::atomic<bool> held{false}, late_done{false};
+  std::shared_ptr<const OpenedScene> late;
+  std::thread late_caller;
+  SceneCache* cache = nullptr;
+  SceneCache c(
+      8,
+      [&](std::span<const std::uint8_t> b, ir::Diagnostics& d, const OpenOptions& options) {
+        calls.fetch_add(1);
+        return OpenedScene::open(std::vector<std::uint8_t>(b.begin(), b.end()), d, options);
+      },
+      [&] {
+        if (held.exchange(true)) return;  // the first opening only
+        cache->clear();
+        const std::uint64_t hits = cache->counts().hits;
+        late_caller = std::thread([&] {
+          ir::Diagnostics d;
+          late = cache->open(bytes, d);
+          late_done = true;
+        });
+        // Until the late caller has joined a key's opening (a hit) or opened on its own (done).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!late_done && cache->counts().hits == hits && std::chrono::steady_clock::now() < until)
+          std::this_thread::yield();
+      });
+  cache = &c;
+  ir::Diagnostics d;
+  const auto first = c.open(bytes, d);
+  ASSERT_TRUE(first) << messages(d);
+  ASSERT_TRUE(late_caller.joinable());
+  late_caller.join();
+  const auto next = c.open(bytes, d);
+  ASSERT_TRUE(late);
+  EXPECT_NE(late, first);  // the clear dropped the first
+  EXPECT_EQ(late, next);
+  EXPECT_EQ(calls.load(), 2);
+  EXPECT_EQ(c.counts().opened, 2u);
+  EXPECT_EQ(c.counts().entries, 1u);
 }
 
 /// A package whose one square reads a constant tracker `reads` times (a balanced sum of the reads):
