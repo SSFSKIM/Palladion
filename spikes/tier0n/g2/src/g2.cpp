@@ -22,6 +22,8 @@ tier0n::gpu::Module tier0n_mod_g2_fine_prof();
 tier0n::gpu::Module tier0n_mod_g2_fine_lite();
 tier0n::gpu::Module tier0n_mod_g2_geom_float();
 tier0n::gpu::Module tier0n_mod_g2_fine_float();
+tier0n::gpu::Module tier0n_mod_g2_geom_fastdiv();
+tier0n::gpu::Module tier0n_mod_g2_fine_fastdiv();
 
 namespace tier0n::g2 {
 
@@ -102,8 +104,10 @@ struct Gpu::Impl {
   std::vector<uint32_t> rec;
 
   Impl(gpu::Device& d, const std::vector<curve::Path>& ps, const GpuOptions& o) : dev(d), opt(o), path_list(&ps) {
-    gpu::Module geom = o.fp ? tier0n_mod_g2_geom_float() : tier0n_mod_g2_geom(),
+    if (o.fp && o.fastdiv) throw std::invalid_argument("g2: --float and --fastdiv are two variants");
+    gpu::Module geom = o.fp ? tier0n_mod_g2_geom_float() : o.fastdiv ? tier0n_mod_g2_geom_fastdiv() : tier0n_mod_g2_geom(),
                 fine = o.fp        ? tier0n_mod_g2_fine_float()
+                       : o.fastdiv ? tier0n_mod_g2_fine_fastdiv()
                        : o.profile ? tier0n_mod_g2_fine_prof()
                        : o.lite    ? tier0n_mod_g2_fine_lite()
                                    : tier0n_mod_g2_fine();

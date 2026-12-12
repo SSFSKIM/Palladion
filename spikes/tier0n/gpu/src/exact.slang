@@ -58,6 +58,44 @@ float div_rn(float a, float b) {
   return pack_f32(sign, uint(Q64), ea - eb - int(sh), hc, r != 0u);
 }
 
+// div_rn's result, bit for bit, without its 64-bit division (Apple GPUs and NVIDIA have no hardware 64-bit integer
+// divide: it is a software loop). Only the quotient of the mantissas changes how it is found:
+//   - The operands of the quotient are always the mantissas ma, mb in [2^23, 2^24), whatever a and b are (exponents
+//     and subnormals are unpacked as in div_rn), so one bound covers every caller. Q = floor(N / mb), N = ma 2^sh,
+//     sh = 23 (ma >= mb) or 24 (ma < mb), so Q is in [2^23, 2^24) and t = ma / mb is in [1, 2) or [0.5, 1).
+//   - The estimate: t' = float(ma) / float(mb) natively (both conversions exact). Vulkan and Metal bound float
+//     division by 2.5 ulp of the exact quotient (normal operands), and ulp(t) 2^sh = 1 in both binades, so
+//     |t' 2^sh - t 2^sh| <= 2.5 (the scaling by 2^sh is exact), and q = floor(t' 2^sh) is within 3 of Q.
+//   - The remainder in 32 bits: r = N - q mb is computed modulo 2^32 (both products' low words). It is exact as an
+//     int32 because |r| <= 4 mb < 2^26 when |q - Q| <= 3 (it stays exact for any |q - Q| < 127).
+//   - Corrections: up to 4 steps each way (one more than the bound needs) bring r into [0, mb); then q = Q.
+// tools/fastdiv_check.cpp mirrors div_rn and this in C++ and compares them bit for bit, with the native quotient
+// perturbed by up to 4 ulp either way.
+float div_rn_fast(float a, float b) {
+  uint sign = (asuint(a) ^ asuint(b)) & 0x80000000u;
+  if (isnan(a) || isnan(b)) return asfloat(0x7fc00000u);
+  if (isinf(a)) return isinf(b) ? asfloat(0x7fc00000u) : asfloat(sign | 0x7f800000u);
+  if (isinf(b)) return asfloat(sign);
+  if (b == 0.0) return a == 0.0 ? asfloat(0x7fc00000u) : asfloat(sign | 0x7f800000u);
+  if (a == 0.0) return asfloat(sign);
+  uint ma, mb;
+  int ea, eb;
+  unpack_f32(a, ma, ea);
+  unpack_f32(b, mb, eb);
+  uint sh = ma >= mb ? 23u : 24u;
+  const float t = float(ma) / float(mb);
+  uint q = uint(floor(t * (sh == 23u ? 8388608.0f : 16777216.0f)));
+  int r = int((ma << sh) - q * mb);  // N - q mb modulo 2^32: exact (above)
+  [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
+    if (r < 0) { q -= 1u; r += int(mb); }
+  }
+  [ForceUnroll] for (uint i = 0u; i < 4u; ++i) {
+    if (r >= int(mb)) { q += 1u; r -= int(mb); }
+  }
+  const uint r2 = uint(r) * 2u;  // < 2^25
+  int hc = r2 > mb ? 1 : (r2 == mb ? 0 : -1);
+  return pack_f32(sign, q, ea - eb - int(sh), hc, r != 0);
+}
 float sqrt_rn(float x) {
   if (isnan(x) || x < 0.0) return x == 0.0 ? x : asfloat(0x7fc00000u);
   if (x == 0.0 || isinf(x)) return x;

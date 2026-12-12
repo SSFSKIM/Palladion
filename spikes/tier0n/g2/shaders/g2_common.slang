@@ -12,12 +12,20 @@
 #ifndef G2_FLOAT
 #define G2_FLOAT 0
 #endif
+// G2_FASTDIV: G2's function bit for bit, with div_rn's 64-bit division replaced by a native estimate corrected in
+// 32-bit integers (exact.slang div_rn_fast); Metal stays in safe math.
+#ifndef G2_FASTDIV
+#define G2_FASTDIV 0
+#endif
 #if G2_FLOAT
 typedef float gc;
 #define div_rn(a, b) ((a) / (b))
 #define sqrt_rn(a) sqrt(a)
 #else
 typedef int64_t gc;
+#if G2_FASTDIV
+#define div_rn(a, b) div_rn_fast(a, b)
+#endif
 #endif
 
 [[vk::binding(G2_B_CONST, 0)]] StructuredBuffer<uint> gConst;  // read only: the read-only data path
