@@ -422,7 +422,12 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-INSTANTIATE_TEST_SUITE_P(Sizes, GraphCost, ::testing::Values(std::pair{1920u, 1080u}, std::pair{3840u, 2160u}),
+// 2560 x 1440 tells apart what the L4's two sizes could not (1080p to 4K: 4 times the pixels, 12 to 28 times the time
+// in the texture cases, on the old machine of 2026-12-12): a cache-resident 1080p against a DRAM-bound 4K puts 1440p's
+// working set, past the L4's 48 MB L2, at 4K's rate per byte; what scales with the pixels puts it near 1080p's.
+INSTANTIATE_TEST_SUITE_P(Sizes, GraphCost,
+                         ::testing::Values(std::pair{1920u, 1080u}, std::pair{2560u, 1440u}, std::pair{3840u, 2160u}),
+
                          [](const auto& i) { return std::to_string(i.param.first) + "x" + std::to_string(i.param.second); });
 
 }  // namespace
