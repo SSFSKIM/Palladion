@@ -127,7 +127,13 @@ def solved(scene, exe: str) -> dict | None:
     grab: dict = {}
     last_reason[0] = how[0] = None
     real_table, real_refuse = O.table, O.refuse
-    O.refuse = lambda compiler: None  # the table runs (the compile's hand-over reads it); no stop refuses
+    def table(compiler):  # the table runs (the compile's hand-over reads it); an order it refuses leaves it empty
+        try:
+            return real_table(compiler)
+        except (SL.OrderRefused, SL.Unmodelled, SL.ManimRaises):
+            return O.Owners()
+
+    O.table, O.refuse = table, (lambda compiler: None)
     try:
         with _capture(grab):
             try:
