@@ -550,10 +550,29 @@ struct RenderPipelineDesc {
 // The layer keeps no pipeline alive. Its owner keeps one until every recording that drew or dispatched with it is done
 // (its onDone has run, or would have) and none of its lists is still being recorded (List, Recording); a recording
 // done with lists ended and never submitted holds no use of it (they never run). The sanitize and thread-sanitize
-// presets make a breach a named fatal of the layer.
+// presets make a breach a named fatal of the layer (PALLADION_GPU_PIPELINE_GUARD): a pipeline destroyed while a
+// recording that used it is not done, or while a list that used it is still being recorded, ends the process by name;
+// release carries none of it.
+// The pipeline guard: on in builds with an address or thread sanitizer (the sanitize and thread-sanitize presets).
+#if !defined(PALLADION_GPU_PIPELINE_GUARD)
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define PALLADION_GPU_PIPELINE_GUARD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define PALLADION_GPU_PIPELINE_GUARD 1
+#endif
+#endif
+#endif
+#if !defined(PALLADION_GPU_PIPELINE_GUARD)
+#define PALLADION_GPU_PIPELINE_GUARD 0
+#endif
 class Pipeline {
 public:
+#if PALLADION_GPU_PIPELINE_GUARD
+    virtual ~Pipeline();  // ends the process by name when a use is outstanding
+#else
     virtual ~Pipeline() = default;
+#endif
     virtual const std::string& label() const = 0;
     virtual const ShaderModule& module() const = 0;
     bool noContract() const { return module().noContract; }

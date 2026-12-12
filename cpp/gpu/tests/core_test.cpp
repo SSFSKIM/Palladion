@@ -1615,6 +1615,72 @@ TEST(DeviceDeathTest, AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimes
 #endif
 }
 
+#if PALLADION_GPU_PIPELINE_GUARD
+// The pipeline guard (gpu.h, Pipeline; the sanitize and thread-sanitize presets): a pipeline destroyed while a
+// recording that used it is not done, or while a list that used it is still being recorded, ends the process by name.
+// (a) with a submission of it undelivered (the shape the outstanding-work case had before its fix); (b) while another
+// thread has a list that used it open.
+struct GuardedUse {
+    std::unique_ptr<TraceDevice> t = TraceDevice::create(DeviceClass::VulkanCore);
+    std::shared_ptr<Frame> frame;
+    std::shared_ptr<Recording> r;
+    std::shared_ptr<Pipeline> p;
+    explicit GuardedUse(const char* label) {
+        Device& d = t->device();
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        frame = d.admit(d.frameBudget(), d.need(g)).frame;
+        r = d.record(frame, g);
+        p = d.computePipeline({trace::module("k"), "main", label});
+    }
+    void dispatch() {
+        PassEncoder* e = r->list(0)->compute(0);
+        e->dispatch(p.get(), nullptr, 0, 1);
+        e->end();
+    }
+};
+void destroyedInFlight() {
+    GuardedUse u("in flight");
+    u.dispatch();
+    u.r->list(0)->end();
+    const SegmentRef ref{u.r, 0};
+    u.t->device().submit({&ref, 1});
+    u.p.reset();  // the trace device has not completed it
+}
+void destroyedWhileRecorded() {
+    GuardedUse u("open list");
+    std::thread([&u] { u.dispatch(); }).join();  // that thread's list stays open: not ended
+    u.p.reset();
+}
+TEST(DeviceDeathTest, APipelineDestroyedWhileAUseIsOutstandingEndsTheProcessByName) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(destroyedInFlight(), "pipeline 'in flight' destroyed with 1 list\\(s\\) that used it outstanding");
+    EXPECT_DEATH(destroyedWhileRecorded(), "pipeline 'open list' destroyed with 1 list\\(s\\) that used it outstanding");
+}
+// What the rule allows stays quiet: destroyed once the recording is done (delivered), and after a dropped recording
+// whose ended list was never submitted.
+TEST(Pipelines, DestroyedOnceItsRecordingsAreDoneIsQuiet) {
+    {
+        GuardedUse u("delivered");
+        u.dispatch();
+        u.r->list(0)->end();
+        const SegmentRef ref{u.r, 0};
+        const Serial s = u.t->device().submit({&ref, 1});
+        u.t->completeAll();
+        u.t->device().wait(s);
+        u.p.reset();
+    }
+    {
+        GuardedUse u("dropped");
+        u.dispatch();
+        u.r->list(0)->end();
+        u.r->drop();
+        u.p.reset();
+    }
+}
+#endif
+
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");

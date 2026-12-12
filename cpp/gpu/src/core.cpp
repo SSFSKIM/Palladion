@@ -840,6 +840,9 @@ struct SegState {
 };
 
 class ListImpl;
+#if PALLADION_GPU_PIPELINE_GUARD
+void releasePipelineUses(std::vector<const Pipeline*>& uses);
+#endif
 
 class PassImpl final : public PassEncoder {
 public:
@@ -897,6 +900,13 @@ public:
     std::vector<Command> commands;
     PassImpl enc;
     std::shared_ptr<NativeList> nat;  // the backend's recording of it (null on the trace device), until submitted
+#if PALLADION_GPU_PIPELINE_GUARD
+    // The pipelines this list drew or dispatched with, each counted once (the pipeline guard; gpu.h, Pipeline). Written
+    // on the list's thread; given back by its recording's release (releaseHeld), after the list has finished.
+    const Pipeline* guardLast = nullptr;
+    std::vector<const Pipeline*> guardUses;
+    void noteUse(const Pipeline* p);
+#endif
 };
 
 class SegmentEventImpl final : public SegmentEvent {
@@ -2028,6 +2038,10 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         pins.clear();
         uploadingPins.clear();
     }
+#if PALLADION_GPU_PIPELINE_GUARD
+    for (auto& li : lists_)
+        if (li) releasePipelineUses(li->guardUses), li->guardLast = nullptr;
+#endif
     if (counted) {
         counted = false;
         --frame->liveRecordings;
@@ -2251,7 +2265,12 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         if (groups[i] > r.dev->facts_.limits.maxDispatch[i])
             why = std::to_string(groups[i]) + " groups in dimension " + std::to_string(i) + ", past the device's " +
                   std::to_string(r.dev->facts_.limits.maxDispatch[i]) + " (DeviceFacts::limits.maxDispatch)";
-    if (why.empty()) return true;
+    if (why.empty()) {
+#if PALLADION_GPU_PIPELINE_GUARD
+        list->noteUse(p);
+#endif
+        return true;
+    }
     r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": " + why, true);
     return false;
 }
@@ -2598,6 +2617,42 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
 
 bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
+
+#if PALLADION_GPU_PIPELINE_GUARD
+// The pipeline guard's registry: each pipeline's uses outstanding (a list that drew or dispatched with it, until its
+// recording is done and none of its lists is recorded) and its label. A lock of its own, a leaf; only in the guarded
+// presets.
+struct PipelineUses {
+    uint64_t count = 0;
+    std::string label;
+};
+std::mutex& guardM() {
+    static auto* m = new std::mutex;  // outlives every static pipeline
+    return *m;
+}
+std::unordered_map<const Pipeline*, PipelineUses>& pipelineRegistry() {
+    static auto* u = new std::unordered_map<const Pipeline*, PipelineUses>;
+    return *u;
+}
+
+void ListImpl::noteUse(const Pipeline* p) {
+    if (p == guardLast) return;
+    guardLast = p;
+    if (std::find(guardUses.begin(), guardUses.end(), p) != guardUses.end()) return;
+    guardUses.push_back(p);
+    std::lock_guard<std::mutex> l(guardM());
+    PipelineUses& u = pipelineRegistry()[p];
+    if (u.count++ == 0) u.label = p->label();
+}
+
+void releasePipelineUses(std::vector<const Pipeline*>& uses) {
+    if (uses.empty()) return;
+    std::lock_guard<std::mutex> l(guardM());
+    for (const Pipeline* p : uses)
+        if (auto it = pipelineRegistry().find(p); it != pipelineRegistry().end() && --it->second.count == 0) pipelineRegistry().erase(it);
+    uses.clear();
+}
+#endif
 
 void ListImpl::discardNative() {
     if (enc.open) {
@@ -4408,3 +4463,26 @@ bool deviceLockHeld(Device& d) {
 }
 
 }  // namespace palladion::gpu::detail
+
+#if PALLADION_GPU_PIPELINE_GUARD
+namespace palladion::gpu {
+// The pipeline guard (gpu.h, Pipeline): destroyed with a use outstanding, a pipeline ends the process by name, before a
+// driver could run a list that names it. The registry's entry goes either way.
+Pipeline::~Pipeline() {
+    uint64_t count = 0;
+    std::string label;
+    {
+        std::lock_guard<std::mutex> l(detail::guardM());
+        if (auto it = detail::pipelineRegistry().find(this); it != detail::pipelineRegistry().end()) {
+            count = it->second.count, label = std::move(it->second.label);
+            detail::pipelineRegistry().erase(it);
+        }
+    }
+    if (count)
+        detail::stallAbort("[gpu] pipeline '%s' destroyed with %llu list(s) that used it outstanding: a recording that "
+                           "used it is not done, or one of its lists is still being recorded (gpu.h, Pipeline): "
+                           "aborting\n",
+                           label.c_str(), (unsigned long long)count);
+}
+}  // namespace palladion::gpu
+#endif
