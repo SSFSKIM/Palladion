@@ -109,6 +109,7 @@ RunWaitSource runWaitSource() {
 }
 
 StallKind judgeStall(uint64_t wallNs, uint64_t cpuNs, uint64_t waitNs) {
+    if (wallNs == 0) return StallKind::LittleCpu;  // no interval yet (the bound met at the stall's first observation)
     const uint64_t quarter = wallNs / 4;
     if (waitNs == kNoRunWait) return cpuNs >= quarter ? StallKind::Working : StallKind::LittleCpu;
     if (cpuNs + waitNs < quarter) return StallKind::Blocked;

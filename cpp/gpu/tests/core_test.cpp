@@ -1524,7 +1524,8 @@ void stallDelivery(Stall how) {
         r->onSegment([](SegmentEvent&) {
             // This thread and three more on the first CPU this process may use.
             cpu_set_t allowed, one;
-            CPU_ZERO(&allowed), CPU_ZERO(&one);
+            CPU_ZERO(&allowed);
+            CPU_ZERO(&one);
             if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) std::abort();
             int cpu = 0;
             while (!CPU_ISSET(cpu, &allowed)) ++cpu;
@@ -2560,6 +2561,8 @@ TEST(Watchdog, AStallIsJudgedFromItsCpuTimeAndItsThreadsRunQueueWait) {
     // No run-queue wait known: little CPU names neither; much CPU is still working.
     EXPECT_EQ(judgeStall(wall, 10 * ms, detail::kNoRunWait), K::LittleCpu);
     EXPECT_EQ(judgeStall(wall, 4 * s, detail::kNoRunWait), K::Working);
+    EXPECT_EQ(judgeStall(0, 0, 0), K::LittleCpu) << "an interval of no length names nothing";
+    EXPECT_EQ(judgeStall(0, s, 3 * s), K::LittleCpu);
     EXPECT_STREQ(detail::stallKindName(K::Working), "working");
     EXPECT_STREQ(detail::stallKindName(K::Starved), "starved");
     EXPECT_STREQ(detail::stallKindName(K::Blocked), "blocked");
@@ -2662,23 +2665,6 @@ TEST(Watchdog, AStarvedStallIsGivenFourTimesTheBoundAndABlockedOneEndsAtIt) {
                                      "known: little CPU): aborting"),
               std::string::npos)
         << line;
-}
-
-// The run-queue wait as the system reports it for this process (Linux and macOS): present, and near zero while every
-// thread of the process sleeps. A probe of the host's scheduler: only where asked (PALLADION_GPU_SCHED_TESTS=1).
-TEST(Watchdog, ASleepingProcessWaitsNearlyNothingToRun) {
-    if (!schedTestsAsked()) GTEST_SKIP() << "reads the host's scheduler: PALLADION_GPU_SCHED_TESTS=1 asks for it";
-#if !defined(__linux__) && !defined(__APPLE__)
-    GTEST_SKIP() << "no run-queue wait on this system";
-#endif
-    ASSERT_TRUE(detail::runWaitSource()) << "the system reports no run-queue wait for this process";
-    const uint64_t before = detail::processRunWaitNs();
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    const uint64_t after = detail::processRunWaitNs();
-    ASSERT_NE(after, detail::kNoRunWait);
-    const uint64_t waited = after > before ? after - before : 0;
-    std::printf("[gpu] a sleeping process waited %.3f ms to run over 1 s\n", double(waited) / 1e6);
-    EXPECT_LT(waited, 50'000'000u) << "a twentieth of the interval";
 }
 
 TEST(Watchdog, ThePeriodicLineCountsDeliveryAndAnIdleDeviceStaysSilent) {

@@ -64,7 +64,8 @@ RunWaitSource runWaitSource();
 //   host's load and no defect of the layer (four threads on one CPU wait three quarters of it).
 // - Working: neither; it got most of what it wanted (a spin, or work that is too slow).
 // - LittleCpu: under a quarter of a thread's worth of CPU where the wait is not known (kNoRunWait): starved and
-//   blocked cannot be told apart, so neither is named. With more CPU than that it is Working.
+//   blocked cannot be told apart, so neither is named. With more CPU than that it is Working. An interval of no length
+//   (the bound met at the stall's first observation) names nothing either: LittleCpu, and no longer bound.
 enum class StallKind { Working, Starved, Blocked, LittleCpu };
 StallKind judgeStall(uint64_t wallNs, uint64_t cpuNs, uint64_t waitNs);
 const char* stallKindName(StallKind k);
