@@ -1546,7 +1546,9 @@ void stallDelivery(Stall how) {
     std::fprintf(stderr, "the watchdog did not fire\n");
 }
 // What a sleeping stall reads as: blocked where the system reports its run-queue wait (Linux, macOS), little CPU
-// where it does not.
+// where it does not. Decided here, in the test's own process, and judged in the death test's re-executed child: a
+// fresh parent and its child must judge the same sleeping stall the same way (on palladion-cpu they did not while
+// availability asked for a non-zero delay, which a young process truly reads as zero).
 std::string asleep() { return detail::runWaitSource() ? "blocked" : "little CPU"; }
 TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
@@ -2583,8 +2585,41 @@ TEST(Watchdog, AThreadThatExitsDoesNotTakeItsEarlierWaitBack) {
     EXPECT_EQ(w.add({{1, 150}, {3, 20}}), 670u) << "3 is new: counted in full";
     EXPECT_EQ(w.add({{1, 140}, {3, 30}}), 680u) << "a figure that went down adds nothing";
     EXPECT_EQ(w.add({}), detail::kNoRunWait) << "nothing read";
-    EXPECT_EQ(detail::TaskWaits().add({{9, 0}}), detail::kNoRunWait) << "a zero figure";
+    EXPECT_EQ(detail::TaskWaits().add({{9, 0}}), 0u) << "a zero figure is a figure: a task that never waited";
+    // Availability: a delay of zero beside slices run is counted ("0 0 1", "303255 0 1" in fresh processes on
+    // palladion-cpu); no slices, or no file read, is not.
+    EXPECT_TRUE(detail::runDelayCounted(1, 1));
+    EXPECT_FALSE(detail::runDelayCounted(3, 0));
+    EXPECT_FALSE(detail::runDelayCounted(0, 0));
+    // A real zero over a stall with little CPU names blocked, not little CPU.
+    EXPECT_EQ(detail::judgeStall(1'000'000'000, 0, 0), detail::StallKind::Blocked);
 }
+
+// Linux's witness that run delay is counted, read inside this test process: each task's schedstat (on-CPU ns, run
+// delay ns, timeslices run), the main task's and a thread's started just now. The kernel keeps the slice count and the
+// delay together (kernel/sched/stats.h, sched_info_arrive, v6.8), so a delay of zero beside slices is a real zero.
+// Where the kernel cannot count, the file is absent (v5.15 on: CONFIG_SCHED_INFO off) or reads "0 0 0" (v5.10:
+// neither CONFIG_SCHEDSTATS nor delay accounting on), and no source is relied on.
+#if defined(__linux__)
+TEST(Watchdog, LinuxShowsItCountsRunDelayByItsOwnTasksSlices) {
+    const auto read = [](const char* path) {
+        char text[128] = {};
+        FILE* f = std::fopen(path, "r");
+        if (!f) return std::string("(none)");
+        const bool got = std::fgets(text, sizeof text, f) != nullptr;
+        std::fclose(f);
+        std::string s = got ? text : "(empty)";
+        if (!s.empty() && s.back() == '\n') s.pop_back();
+        return s;
+    };
+    std::string fresh;
+    std::thread([&] { fresh = read("/proc/thread-self/schedstat"); }).join();
+    std::printf("[gpu] schedstat (on-CPU ns, run delay ns, slices) in this test: main task \"%s\", a fresh thread "
+                "\"%s\"\n",
+                read("/proc/thread-self/schedstat").c_str(), fresh.c_str());
+    EXPECT_TRUE(detail::runWaitSource()) << "this kernel was not shown to count run delay: the slice counts read zero";
+}
+#endif
 
 // macOS's run-queue wait from proc_pid_rusage: runnable time counts time on a core, so the wait is it less the CPU
 // time. The probe's readings (MacBook, a real load of 16-24): a thread spinning alone for 1 s read 999.8 ms runnable
@@ -2625,8 +2660,9 @@ TEST(Watchdog, AStarvedStallIsGivenFourTimesTheBoundAndABlockedOneEndsAtIt) {
     char line[1024] = {};
     // Each case: a second of steady delivery, then a stall in which the process uses `cpuPerS` of CPU and its threads
     // wait `waitPerS` to run, each per second (ms); the time it ends at, or -1.
+    bool noSource = false;  // a host not shown to count
     const auto stall = [&](uint64_t cpuPerS, uint64_t waitPerS, int failFromMs = 1'000'000) {
-        DeliveryWatch w(source);
+        DeliveryWatch w(noSource ? detail::RunWaitSource{} : source);
         detail::DeliveryProgress p;
         uint64_t serial = 0;
         for (int ms = 0; ms <= 1000; ms += 250) {
@@ -2662,6 +2698,18 @@ TEST(Watchdog, AStarvedStallIsGivenFourTimesTheBoundAndABlockedOneEndsAtIt) {
     reads = 0;
     EXPECT_EQ(stall(0, ~uint64_t(0)), 1000) << "the wait cannot be read: little CPU, the bound";
     EXPECT_NE(std::string(line).find("and no run-queue wait known: little CPU): aborting"), std::string::npos) << line;
+    // A host that cannot be shown to count (every slice count zero, or no task file: runDelayCounted false), so no
+    // source: the same starved figures give little CPU at the bound, which is not lengthened.
+    reads = 0;
+    EXPECT_FALSE(detail::runDelayCounted(4, 0));
+    noSource = true;
+    EXPECT_EQ(stall(100, 900), 1000) << "no source: little CPU, the bound";
+    noSource = false;
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.1 s of CPU over the stall and no run-queue wait "
+                                     "known: little CPU): aborting"),
+              std::string::npos)
+        << line;
+    EXPECT_EQ(reads.load(), 0u) << "no source is read";
     // A stall that read starved at the bound, then a read that failed: the wait is unknown for the rest of the stall,
     // so little CPU, and the longer bound ends there.
     reads = 0;

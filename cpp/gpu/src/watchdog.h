@@ -24,8 +24,8 @@ uint64_t processCpuNs();
 
 // The time this process's threads have spent runnable and not running, the run-queue wait the system reports (ns):
 // Linux, the second field of each of its tasks' /proc/self/task/<tid>/schedstat, summed (a thread that has exited takes
-// its figure with it); macOS, runWaitFromRusage. Only differences of it mean anything. kNoRunWait where the system
-// reports none, or the read fails or gives zero.
+// its figure with it), zero a figure (a young process on an idle host has never waited); macOS, runWaitFromRusage.
+// Only differences of it mean anything. kNoRunWait where the system reports none or the read fails.
 constexpr uint64_t kNoRunWait = ~uint64_t(0);
 uint64_t processRunWaitNs();
 // macOS's figure, from one proc_pid_rusage read (mach time units, converted by the timebase `numer`/`denom`): the task's
@@ -40,7 +40,7 @@ uint64_t runWaitFromRusage(uint64_t runnable, uint64_t onCpu, uint32_t numer, ui
 // (the plain sum, processRunWaitNs, falls by all of it). A task first seen counts in full.
 class TaskWaits {
 public:
-    // One read's (tid, wait) pairs; the accumulated figure, or kNoRunWait for none or a zero figure.
+    // One read's (tid, wait) pairs; the accumulated figure (zero included), or kNoRunWait where nothing was read.
     uint64_t add(const std::vector<std::pair<uint64_t, uint64_t>>& tidWaits);
     uint64_t read();  // /proc/self/task/*/schedstat
 
@@ -49,10 +49,13 @@ private:
     uint64_t sum_ = 0;
 };
 using RunWaitSource = std::function<uint64_t()>;
-// The source a watchdog relies on, decided once as it starts, where the system reports a wait and the process's own
-// figure is not zero (Linux, a TaskWaits of its own; macOS, processRunWaitNs); otherwise none, and no stall is named
-// starved or blocked.
+// The source a watchdog relies on, decided once as it starts, where the system is shown to report a wait: Linux, this
+// process's task files read and a non-zero slice count among them (runDelayCounted: the kernel keeps the count and
+// the delay together, so a delay of zero beside slices is a real zero), a TaskWaits of its own; macOS, a non-zero
+// runnable time, processRunWaitNs. Otherwise none, and no stall is named starved or blocked.
 RunWaitSource runWaitSource();
+// Linux's proof that run delay is counted: some task file was read, and the tasks have run (their slices).
+bool runDelayCounted(uint64_t taskFilesRead, uint64_t slices);
 
 // What a stalled process was doing over an interval of `wallNs`, from the CPU time it used and the time its threads
 // waited to run. Both are sums over the process's threads, so either can exceed the wall time (eight threads spinning

@@ -29,10 +29,11 @@ uint64_t processCpuNs() {
 }
 
 namespace {
-// Each of this process's tasks' run-queue wait (the second field of its schedstat), as (tid, ns); false where none
-// could be read.
-bool taskWaits(std::vector<std::pair<uint64_t, uint64_t>>& out) {
+// Each of this process's tasks' run-queue wait (the second field of its schedstat), as (tid, ns), and the sum of their
+// slice counts (the third: times run on a CPU); false where none could be read.
+bool taskWaits(std::vector<std::pair<uint64_t, uint64_t>>& out, uint64_t* slices = nullptr) {
     out.clear();
+    if (slices) *slices = 0;
 #if defined(__linux__)
     DIR* dir = opendir("/proc/self/task");
     if (!dir) return false;
@@ -46,9 +47,10 @@ bool taskWaits(std::vector<std::pair<uint64_t, uint64_t>>& out) {
         close(fd);
         if (n <= 0) continue;
         text[n] = 0;
-        unsigned long long onCpu = 0, waiting = 0;
-        if (std::sscanf(text, "%llu %llu", &onCpu, &waiting) != 2) continue;
+        unsigned long long onCpu = 0, waiting = 0, runs = 0;
+        if (std::sscanf(text, "%llu %llu %llu", &onCpu, &waiting, &runs) != 3) continue;
         out.emplace_back(std::strtoull(e->d_name, nullptr, 10), waiting);
+        if (slices) *slices += runs;
     }
     closedir(dir);
 #endif
@@ -57,7 +59,7 @@ bool taskWaits(std::vector<std::pair<uint64_t, uint64_t>>& out) {
 }  // namespace
 
 uint64_t TaskWaits::add(const std::vector<std::pair<uint64_t, uint64_t>>& tidWaits) {
-    if (tidWaits.empty()) return kNoRunWait;
+    if (tidWaits.empty()) return kNoRunWait;  // nothing read; zero is a figure (a task that never waited)
     std::unordered_map<uint64_t, uint64_t> now;
     now.reserve(tidWaits.size());
     for (const auto& [tid, wait] : tidWaits) {
@@ -66,7 +68,7 @@ uint64_t TaskWaits::add(const std::vector<std::pair<uint64_t, uint64_t>>& tidWai
         now.emplace(tid, wait);
     }
     last_ = std::move(now);
-    return sum_ ? sum_ : kNoRunWait;
+    return sum_;
 }
 
 uint64_t TaskWaits::read() {
@@ -80,6 +82,7 @@ uint64_t processRunWaitNs() {
     std::vector<std::pair<uint64_t, uint64_t>> w;
     if (!taskWaits(w)) return kNoRunWait;
     for (const auto& tw : w) sum += tw.second;
+    return sum;  // zero is a figure here: a young process on an idle host has never waited
 #elif defined(__APPLE__)
     rusage_info_v4 ri{};
     if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&ri)) != 0) return kNoRunWait;
@@ -99,11 +102,19 @@ uint64_t runWaitFromRusage(uint64_t runnable, uint64_t onCpu, uint32_t numer, ui
     return uint64_t(int64_t(kRunWaitOffset) + toNs(runnable) - toNs(onCpu));
 }
 
+
+bool runDelayCounted(uint64_t taskFilesRead, uint64_t slices) { return taskFilesRead > 0 && slices > 0; }
+
 RunWaitSource runWaitSource() {
-    if (processRunWaitNs() == kNoRunWait) return {};
 #if defined(__linux__)
-    return [w = std::make_shared<TaskWaits>()] { return w->read(); };
+    // The slice count and the run delay are kept together (sched_info): a task that has run with a delay of zero has
+    // truly not waited (a young process on an idle host), and one that shows slices proves the delay is counted.
+    std::vector<std::pair<uint64_t, uint64_t>> w;
+    uint64_t slices = 0;
+    if (!taskWaits(w, &slices) || !runDelayCounted(w.size(), slices)) return {};
+    return [t = std::make_shared<TaskWaits>()] { return t->read(); };
 #else
+    if (processRunWaitNs() == kNoRunWait) return {};
     return &processRunWaitNs;
 #endif
 }
