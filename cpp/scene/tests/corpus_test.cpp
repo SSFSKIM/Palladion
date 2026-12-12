@@ -296,7 +296,27 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   EXPECT_GT(o->counts().resident_nodes, 0u);
   Worker w(o);
   ASSERT_TRUE(w.describe(0, 1, d)) << messages(d);
-  EXPECT_GT(o->slot_counts().draws, 0u);
+  const SlotCounts first = o->slot_counts();
+  EXPECT_GT(first.draws, 0u);
+  EXPECT_EQ(first.held_draws, first.draws);
+  EXPECT_EQ(first.held_paths, first.paths);
+  // The control empties the generation: the counters over the scene's life stay, what is held is
+  // nothing; the frame described again realizes the same again.
+  o->empty_slots();
+  const SlotCounts emptied = o->slot_counts();
+  EXPECT_EQ(emptied.made, first.made);
+  EXPECT_EQ(emptied.draws, first.draws);
+  EXPECT_EQ(emptied.paths, first.paths);
+  EXPECT_EQ(emptied.held_draws, 0u);
+  EXPECT_EQ(emptied.held_paths, 0u);
+  EXPECT_EQ(emptied.emptied, 1u);
+  Worker w2(o);
+  ASSERT_TRUE(w2.describe(0, 1, d)) << messages(d);
+  const SlotCounts again = o->slot_counts();
+  EXPECT_EQ(again.made, 2 * first.made);
+  EXPECT_EQ(again.draws, 2 * first.draws);
+  EXPECT_EQ(again.held_draws, first.draws);
+  EXPECT_EQ(again.held_paths, first.paths);
 }
 
 TEST(SceneCorpus, AFixedWarp) {

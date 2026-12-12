@@ -287,6 +287,8 @@ struct OpenedScene::Impl {
   mutable std::shared_ptr<detail::Resident> resident_set;
   mutable std::atomic<std::uint64_t> resident_epoch{0};
   mutable std::atomic<std::uint64_t> resident_emptied{0};
+  /// SlotCounts over the scene's life (a generation's own counters are what it holds).
+  mutable std::atomic<std::uint64_t> slots_made{0}, slots_dropped{0}, slots_draws{0}, slots_paths{0};
   /// The generation now, and its epoch (a worker loads it again when the epoch moved).
   std::shared_ptr<detail::Resident> generation(std::uint64_t& epoch) const {
     std::lock_guard lock(resident_mutex);

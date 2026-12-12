@@ -79,11 +79,13 @@ struct OpenCounts {
 
 /// A once-realized slot's counters, over the opened scene's life: realizations published, lost
 /// races (made by two workers at once; the loser's copy dropped), records and generated paths in
-/// the realizations published, and how often the control emptied them all.
+/// the realizations published, and how often the control emptied them all. And what the current
+/// generation holds: records and generated paths in its realizations (0 after the control).
 struct SlotCounts {
   std::uint64_t made = 0, dropped = 0;
   std::uint64_t draws = 0, paths = 0;
   std::uint64_t emptied = 0;
+  std::uint64_t held_draws = 0, held_paths = 0;
 };
 
 /// The resident records and generated paths realized at one moment (D8's first count), by

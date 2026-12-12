@@ -289,11 +289,13 @@ SlotCounts OpenedScene::slot_counts() const {
   std::uint64_t epoch = 0;
   const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
   SlotCounts c;
-  c.made = r->made.load(std::memory_order_relaxed);
-  c.dropped = r->dropped.load(std::memory_order_relaxed);
-  c.draws = r->draws.load(std::memory_order_relaxed);
-  c.paths = r->paths.load(std::memory_order_relaxed);
+  c.made = impl_->slots_made.load(std::memory_order_relaxed);
+  c.dropped = impl_->slots_dropped.load(std::memory_order_relaxed);
+  c.draws = impl_->slots_draws.load(std::memory_order_relaxed);
+  c.paths = impl_->slots_paths.load(std::memory_order_relaxed);
   c.emptied = impl_->resident_emptied.load(std::memory_order_relaxed);
+  c.held_draws = r->draws.load(std::memory_order_relaxed);
+  c.held_paths = r->paths.load(std::memory_order_relaxed);
   return c;
 }
 

@@ -316,8 +316,12 @@ const T& Writer::realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t d
     r.made.fetch_add(1, std::memory_order_relaxed);
     r.draws.fetch_add(draws, std::memory_order_relaxed);
     r.paths.fetch_add(paths, std::memory_order_relaxed);
+    o_.slots_made.fetch_add(1, std::memory_order_relaxed);
+    o_.slots_draws.fetch_add(draws, std::memory_order_relaxed);
+    o_.slots_paths.fetch_add(paths, std::memory_order_relaxed);
   } else {
     r.dropped.fetch_add(1, std::memory_order_relaxed);
+    o_.slots_dropped.fetch_add(1, std::memory_order_relaxed);
   }
   return *out;
 }
