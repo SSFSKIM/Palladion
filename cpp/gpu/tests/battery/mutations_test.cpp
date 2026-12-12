@@ -95,6 +95,7 @@ void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, 
             ADD_FAILURE() << "no device";
             return;
         }
+        testkit::Drained drained(d);
         ::testing::TestPartResultArray caught;
         std::string why;
         {
@@ -138,6 +139,7 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
             ADD_FAILURE() << "no device";
             return {};
         }
+        testkit::Drained drained(d);
         auto out = runPacks(*d, graphs, po);
         if (sync == SyncMode::Oracle) EXPECT_TRUE(testkit::noErrors(*d));
         return out;
@@ -226,6 +228,7 @@ TEST(Mutations, InListAndEarlierListShow) {
             o.mutation = m;
             auto v = testkit::open(o);
             ASSERT_TRUE(v);
+            testkit::Drained drained(v);
             ::testing::TestPartResultArray caught;
             {
                 ::testing::ScopedFakeTestPartResultReporter intercept(

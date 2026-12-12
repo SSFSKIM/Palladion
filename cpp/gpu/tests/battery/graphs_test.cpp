@@ -12,6 +12,12 @@ void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint
     DeviceOptions opts;
     opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
     auto t = trace::TraceDevice::create(cls, opts);
+    // A seed that fails part-way leaves its submissions pending: they complete before the device closes (the close's
+    // contract, gpu.h, Device), after the seed's recording and frame went, so the failure reported is the seed's.
+    struct Drain {
+        trace::TraceDevice& t;
+        ~Drain() { t.completeAll(); }
+    } drain{*t};
     Device& d = t->device();
     GenPipelines P(d);
     uint64_t passes = 0, kinds[5] = {};

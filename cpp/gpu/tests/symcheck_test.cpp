@@ -110,7 +110,10 @@ public:
         t_ = TraceDevice::create(cls, facts, o);
         if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
     }
-    ~Harness() { EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive"; }
+    ~Harness() {
+        t_->completeAll();  // what a case left pending, at a failed assertion: the close's contract (gpu.h, Device)
+        EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive";
+    }
     Device& d() { return t_->device(); }
     TraceDevice& trace() { return *t_; }
 

@@ -49,18 +49,15 @@ std::unique_ptr<Device> open(DeviceOptions o = options(), std::string* why = nul
         GTEST_SKIP() << "no device: " << dev##Why_;                                      \
     }                                                                                    \
     ::palladion::gpu::testkit::Drained dev##Drained_(dev)
-// Before the device it guards closes (declared after it, after the case's recordings went): waits for a mark, so a
-// case that ends early, at a failed assertion, closes as the contract asks (gpu.h, Device) and reports its own
-// failure.
+// What a device opened by a test needs before it closes, after the case's recordings went: a wait for a mark, so a case
+// that ends early, at a failed assertion, closes as the contract asks (gpu.h, Device) and reports its own failure. A
+// failed mark is reported, unless the case has failed already (its own failure is the one to read).
+void drain(std::unique_ptr<Device>& d);
+// drain() as the guard's destructor runs it: declared after the device (PLD_GPU_OPEN declares one), or after any
+// `std::unique_ptr<Device>` a test opens itself.
 struct Drained {
     explicit Drained(std::unique_ptr<Device>& d) : d_(d) {}
-    ~Drained() {
-        if (!d_) return;
-        try {
-            d_->wait(d_->mark());
-        } catch (const SubmissionFailed&) {
-        }
-    }
+    ~Drained() { drain(d_); }
     Drained(const Drained&) = delete;
     Drained& operator=(const Drained&) = delete;
     std::unique_ptr<Device>& d_;

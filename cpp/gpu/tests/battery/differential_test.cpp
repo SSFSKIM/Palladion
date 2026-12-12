@@ -154,6 +154,7 @@ TEST(Differential, Triage) {
                 o.sync = mode == 0 ? SyncMode::Derived : SyncMode::Oracle;
                 auto d = testkit::open(o, &why);
                 ASSERT_TRUE(d) << why;
+                testkit::Drained drained(d);
                 Captures flat;
                 for (const auto& g : runPacks(*d, graphs, po)) flat.insert(flat.end(), g.begin(), g.end());
                 ASSERT_TRUE(testkit::noErrors(*d));
@@ -257,6 +258,7 @@ TEST(Differential, AProductsReadersGiveTheSameBytesInEachState) {
                 if (!values) continue;
                 auto d = testkit::open();
                 ASSERT_TRUE(d);
+                testkit::Drained drained(d);
                 const Captures c = run(*d);
                 ASSERT_TRUE(testkit::noErrors(*d));
                 if (when == Produced::Here) first = c;

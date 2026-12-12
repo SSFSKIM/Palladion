@@ -199,5 +199,22 @@ TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFligh
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A case run on the devices testkit opens itself (derivedEqualsOracle) that returns with its work outstanding, as one
+// that ends at a failed assertion does, is reported as that case's failure: each device is drained before it closes
+// (the close's contract, gpu.h, Device), so the process goes on.
+TEST(Errors, ACaseThatReturnsWithItsWorkOutstandingIsReportedNotFatal) {
+    PLD_GPU_OPEN(probe, testkit::options());  // skips where no device opens
+    probe.reset();
+    const testkit::Case leaves = [](Device& d) {
+        Kernels k(d);
+        auto write = k.compute(shaders::basics(), "csWrite");
+        if (write) (void)submitBusy(d, *write, 1u << 12, 64);  // its frame and recording go here, undelivered
+        return testkit::Captures{};
+    };
+    const ::testing::AssertionResult r = testkit::derivedEqualsOracle(leaves);
+    EXPECT_FALSE(r);
+    EXPECT_NE(std::string(r.message()).find("captured nothing"), std::string::npos) << r.message();
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

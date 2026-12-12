@@ -33,6 +33,7 @@ void load(List& l, uint32_t pass, Pipeline& write, uint32_t iters, uint32_t coun
 
 struct LongLoad {
     std::unique_ptr<Device> d;
+    testkit::Drained drained{d};  // before the device closes (the case's recordings are gone by then)
     std::shared_ptr<Pipeline> write;
     uint32_t iters = 0, count = 0;
     uint64_t each = 0;  // ns, one dispatch alone

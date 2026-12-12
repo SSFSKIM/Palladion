@@ -138,6 +138,15 @@ std::string difference(const Captures& a, const Captures& b) {
     return {};
 }
 
+void drain(std::unique_ptr<Device>& d) {
+    if (!d) return;
+    try {
+        d->wait(d->mark());
+    } catch (const SubmissionFailed& e) {
+        if (!::testing::Test::HasFailure()) ADD_FAILURE() << "the closing mark failed: " << e.what();
+    }
+}
+
 namespace {
 // A case that captured nothing, or a capture with no bytes, would make every comparison of it pass.
 std::string emptyCapture(const Captures& c) {
@@ -163,6 +172,7 @@ bool allZero(const Captures& c) {
         std::string why;
         auto d = open(o, &why);
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
+        Drained drained(d);  // the case may end early, at a failed assertion inside it
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
         if (const std::string e = emptyCapture(out[i]); !e.empty())
@@ -193,6 +203,7 @@ bool allZero(const Captures& c) {
         std::string why;
         auto d = open(o, &why);
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
+        Drained drained(d);  // the case may end early, at a failed assertion inside it
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
         if (const std::string e = emptyCapture(out[i]); !e.empty())
