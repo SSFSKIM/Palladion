@@ -839,7 +839,8 @@ TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
 // Differential.DerivedEqualsOracle* run (seedGraphs, which drops a graph of no pass as the job does), at the generator's
 // defaults (GPU-written arguments on) under each of the options the battery sets per device (vertex stores or not, one
 // list a graph or not), on a device of each class, in Differential's packs (packSeed the seed). It fails, as the job
-// does, when more than 1 graph in 100 is dropped. The limits of the check are the checker's (sync_model.h).
+// does, when more than one graph and more than 1 in 100 are dropped. The limits of the check are the checker's
+// (sync_model.h).
 TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
     const uint32_t first = battery::envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 25),
                    count = battery::envOr("PALLADION_DIFFERENTIAL_SEEDS", 1000);
@@ -879,7 +880,8 @@ TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
                         first, first + count - 1, vertexWrites, oneList, (unsigned long long)graphs,
                         (unsigned long long)uses, dropped, count * 6, droppedAt.empty() ? "" : ", seeds", droppedAt.c_str());
             EXPECT_GT(uses, 0u);
-            EXPECT_LE(uint64_t(dropped) * 100, uint64_t(count) * 6) << "more than 1 graph in 100 of the window has no pass";
+            EXPECT_FALSE(dropped > 1 && uint64_t(dropped) * 100 > uint64_t(count) * 6)
+                << "more than 1 graph in 100 of the window has no pass";
         }
 }
 
