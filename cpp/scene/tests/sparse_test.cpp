@@ -91,7 +91,7 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
     VerifyMode m{"sparse-715", steps, VerifyMode::Order::InOrder};
     const auto r = verify(b->file, m, 0, kFrames, d);
     ASSERT_TRUE(r) << messages(d);
-    EXPECT_TRUE(r->ok()) << summary(*r);
+    EXPECT_TRUE(clean(*r));
   }
 }
 
@@ -107,7 +107,7 @@ TEST(SceneSparse, AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison) {
   VerifyMode eight{"sparse-7143-s8", 8, VerifyMode::Order::InOrder};
   const auto r = verify(b->file, eight, 0, 2, d);
   ASSERT_TRUE(r) << messages(d);
-  EXPECT_TRUE(r->ok()) << summary(*r);
+  EXPECT_TRUE(clean(*r));
   EXPECT_EQ(r->frames, 2u) << summary(*r);
   EXPECT_EQ(r->refused_both, 0u) << summary(*r);
   // The public bridge reads production's own bytes of such a frame (past the FlatBuffers default

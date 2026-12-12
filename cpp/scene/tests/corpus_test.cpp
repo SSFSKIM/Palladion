@@ -131,16 +131,17 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 /// frame units (2,000 at the end) and a constant one that stays near. Frames below the switch are
 /// compared as ever; a frame past it is one trunk writes (its writer counts draws past the switch),
 /// and N1 refuses it by name, counted apart from refused_one_side.
-/// A fixture that crosses the switch: every mode's buckets 0 but the switch's (and the frames past
-/// the scene's end, refused by both), the switch's above 0.
-std::uint64_t past_switch_frames(const std::string& name, const Built& b) {
-  std::uint64_t past = 0;
-  for (const VerifyResult& r : expect_same(name, b, {}, true)) {
-    past += r.refused_past_switch;
-    EXPECT_LE(r.refused_both, 2u) << name << ": " << summary(r);  // the two frames past the end
+/// A fixture that crosses the switch: in every mode, frames past the switch, and every other
+/// bucket 0 (refused_both included: a frame past the scene's end is evaluated as the end holds it,
+/// so it is past the switch or compared like any other). Returns the results.
+std::vector<VerifyResult> past_switch_frames(const std::string& name, const Built& b) {
+  std::vector<VerifyResult> out = expect_same(name, b, {}, true);
+  for (const VerifyResult& r : out) {
+    EXPECT_GT(r.refused_past_switch, 0u) << name << ": " << summary(r);
+    EXPECT_EQ(r.refused_both, 0u) << name << ": " << summary(r);
   }
-  EXPECT_GT(past, 0u) << name;
-  return past;
+  EXPECT_FALSE(out.empty()) << name;
+  return out;
 }
 
 TEST(SceneCorpus, AFramePastKFiveDsSwitchIsRefusedByName) {
@@ -188,14 +189,8 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   s.t().root = s.frames(6);
   auto built = build(s);
   ASSERT_TRUE(built);
-  std::uint64_t past = 0, frames = 0;
-  for (const VerifyResult& r : expect_same("past-switch-resident", *built, {}, true)) {
-    past += r.refused_past_switch;
-    frames += r.frames - r.refused_both;
-    EXPECT_LE(r.refused_both, 2u) << summary(r);  // the two frames past the end
-  }
-  EXPECT_GT(past, 0u);
-  EXPECT_EQ(past, frames);
+  for (const VerifyResult& r : past_switch_frames("past-switch-resident", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
   // A contact sheet whose frames are all refused counts nothing realized against nothing
   // referenced; it is still no sheet, and it says why.
   ir::Diagnostics d;
@@ -233,14 +228,8 @@ TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) 
   s.t().root = s.frames(4);
   auto built = build(s);
   ASSERT_TRUE(built);
-  std::uint64_t past = 0, frames = 0;
-  for (const VerifyResult& r : expect_same("past-switch-and-not-finite", *built, {}, true)) {
-    past += r.refused_past_switch;
-    frames += r.frames - r.refused_both;
-    EXPECT_LE(r.refused_both, 2u) << summary(r);  // the two frames past the end
-  }
-  EXPECT_GT(past, 0u);
-  EXPECT_EQ(past, frames);
+  for (const VerifyResult& r : past_switch_frames("past-switch-and-not-finite", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
   ir::Diagnostics d;
   auto e = eval::SceneEvaluator::create(*built->container, d);
   ASSERT_TRUE(e) << messages(d);
@@ -359,7 +348,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
     ir::Diagnostics x;
     const auto r = verify(built->file, m, 0, 400, x);
     ASSERT_TRUE(r) << messages(x);
-    EXPECT_TRUE(r->ok()) << summary(*r);
+    EXPECT_TRUE(clean(*r));
   }
 }
 
@@ -381,7 +370,7 @@ TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
           ir::Diagnostics x;
           const auto r = verify(built->file, m, 0, 14, x);
           ASSERT_TRUE(r) << messages(x);
-          EXPECT_TRUE(r->ok()) << summary(*r);
+          EXPECT_TRUE(clean(*r));
         }
     ir::Diagnostics d;
     for (std::uint32_t steps : {1u, 8u}) {

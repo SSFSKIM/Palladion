@@ -51,7 +51,7 @@ void one_input(const std::string& name, const Built& b, const char* memo) {
       m.memo_cap = cap;
       const auto r = verify(b.file, m, 0, o->duration(), d);
       ASSERT_TRUE(r) << messages(d);
-      EXPECT_TRUE(r->ok()) << summary(*r);
+      EXPECT_TRUE(clean(*r));
       const MemoCounts& c = std::string(memo) == "geometry" ? r->geometry : std::string(memo) == "narrow" ? r->narrow
                                                                                                          : r->lattice;
       EXPECT_GT(c.misses, 0u) << name << ": the " << memo << " memo is never consulted";
@@ -309,7 +309,7 @@ TEST(SceneGenerators, AConstantPathThatMovesIsNarrowedOnce) {
   m.threads = 4;
   const auto r = verify(b->file, m, 0, o->duration(), d);
   ASSERT_TRUE(r) << messages(d);
-  EXPECT_TRUE(r->ok()) << summary(*r);
+  EXPECT_TRUE(clean(*r));
   // One realization for the four workers (each frame of each worker reads it).
   const SlotCounts c = o->slot_counts();
   Worker w1(o), w2(o);
@@ -380,7 +380,7 @@ TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
             ASSERT_TRUE(r) << messages(d);
             std::string why;
             for (const std::string& x : r->examples) why += "\n  " + x;
-            EXPECT_TRUE(r->ok()) << name << " threads " << threads << " memo " << memo << ": " << summary(*r) << why;
+            EXPECT_TRUE(clean(*r)) << name << " threads " << threads << " memo " << memo << why;
           }
   }
 }

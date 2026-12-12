@@ -63,6 +63,13 @@ inline void styled(Package& s, std::uint32_t n, double width = 0.05, double fill
   s.base(n, P::StrokeOpacity, constant({1}));
 }
 
+/// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged)
+/// and no frame past K5.d's switch, which ok() leaves to its caller.
+inline ::testing::AssertionResult clean(const VerifyResult& r) {
+  if (r.ok() && r.refused_past_switch == 0) return ::testing::AssertionSuccess();
+  return ::testing::AssertionFailure() << summary(r);
+}
+
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
 /// by one side only, no class split or merged, and no frame past K5.d's switch unless the fixture
 /// says it crosses the switch (`past_switch`). Returns the results, for a fixture's own checks.
