@@ -607,7 +607,7 @@ The packages, the measurement worktree and its builds on both machines are remov
   - Entry 15's digests, 22:18:45–22:20:38Z, load 24.2–40.1: `pld-ir keys --steps {1,8}` over `pkL24`, with landed main's `pld-ir` (a fresh build at `72bc1cdf6` in `c12-n1-main-keys`, rc 0 at 21:50:44Z) against the merged head's. 42 of 42 byte-equal, every exit 0.
   - Against the pre-merge build: the merged head's keys over `pkL24` equal `d8e126153`'s over `pk28` (`keys28`), 42 of 42, over the same bytes.
 - Long steps rerun: none. The rule: all-modes again if the merge changes a `cpp/scene/` file, resolves a hunk by hand, or moves any corpus package's keys against the pre-merge build; the deals and TSan again only if `cpp/scene/`'s own code changes. No condition applied: no `cpp/scene/` file changed, no hunk was resolved by hand, and no package's bytes or keys moved. All-modes, `W-math`, the deals, the sheets and TSan stand as run at `d8e126153`.
-- The gate run (`tools/gate run build unit unit-sanitize --host mac,linux`, at the pushed head): GATE_RESULT.
+- The gate run (`tools/gate run build unit unit-sanitize --host mac,linux`, at the pushed head) follows this commit, on a line from `C12`'s writer. The branch does not move after it is pushed, so the run's result is in the landing request and the landing's ledger entry, not here.
 
 **Reviews** (`doperpowers:review-code`):
 - **Round 1** (high) read `a6a8d34b9..f0804522c` and returned 12 findings.
