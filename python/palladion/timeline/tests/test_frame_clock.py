@@ -14,6 +14,7 @@ import pytest
 import palladion as P
 from palladion import timeline as TL
 from palladion.mobject.handle import Mobject
+from palladion.timeline.animation import Animation
 
 
 def _compiler(monkeypatch, scene, refused: str | None = None):
@@ -267,7 +268,9 @@ def test_the_pass_runs_before_any_interval_and_a_waits_count_is_known_when_its_i
 
     def declare(compiler) -> None:
         seen.append((dict(compiler.intervals), compiler.frames(s.timeline.items[0])))
-        with pytest.raises(RuntimeError, match="static is asked before the frame clock's declarations are closed"):
+        with pytest.raises(RuntimeError, match=re.escape(
+                "internal: frames of a wait is asked before the frame clock's declarations are closed (its count "
+                "depends on whether a declared span covers it; ask it from Animation._plan on)")):
             compiler.frames(w)
         compiler.declare_steps(d.node, (w, w))
 
@@ -768,7 +771,7 @@ def test_members_that_take_no_frame_and_fold_name_the_frame_and_the_property_to_
     the refusal states the property; the test applies its plainest instance."""
     _refused(_succession("manim", _fade(1), _swap(0), _fade(0), _fade(1)), re.escape(
         "Succession: members 2 (ReplacementTransform, run_time 0.0 s), 3 (FadeIn, run_time 0.0 s) take no frame of "
-        "their own under Manim's frame clock (Scene(frame_clock=\"manim\")), whose frames are 0.0333333 s, so they "
+        "their own under Manim's frame clock (Scene(frame_clock=\"manim\")), whose frames are 1/30 s, so they "
         "finish at one frame in member order, and ReplacementTransform is not a value of its progress, so its finish "
         "cannot be folded with the others into one step. Give ReplacementTransform a window of its own: its whole "
         "run time on frames of the play, from a frame on."))
@@ -930,6 +933,31 @@ def test_g3_on_a_succession_whose_wait_would_not_land_states_the_property(monkey
     s, succ = _short_succession(23 / 30, lambda x: (*_fade_pair(3 / 30, 5 / 30)(x), TL.Wait(0.5000000000000001)))
     c = _compiler(monkeypatch, s)
     assert c._own_frames(succ) == c.frames(c.root_child(succ)) == 24
+
+
+class _PlacesAtEnd(Animation):
+    """A clean-up's `scene.add` of a handle already on screen at its end, with no
+    introduction."""
+
+    def __init__(self, target, run_time):
+        super().__init__(target, run_time=run_time)
+
+    def places_at_end(self):
+        return [(self.mobjects[0], "front")]
+
+
+def test_g3_a_short_placement_at_its_end_is_refused_and_the_remedy_builds() -> None:
+    """G3's placement branch on its own. No shipped class reaches it alone: FadeTransform and
+    TransformMatchingShapes, the two that place at their end, also introduce the same target
+    there, and introductions are checked first (that wording is theirs)."""
+    for r in (0.5, 1.0):
+        x = P.Square()
+        s = _short(_PlacesAtEnd(x, r), mobjects=(x,))
+        if r == 1.0:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("_PlacesAtEnd", 0.5, "Square would take its paint order at _PlacesAtEnd's end",
+                                "Manim places Square in the paint order when the play ends"))
 
 
 def test_a_short_item_whose_end_changes_nothing_builds() -> None:

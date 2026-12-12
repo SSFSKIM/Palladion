@@ -682,6 +682,10 @@ class Compiler(PresenceMixin):
         if R == 0:
             raise ValueError(f"{what}: {type(child).__name__} at {_line(child)} has no length: a root child of zero "
                              "length takes no frame and has no count")
+        if self._is_wait(child) and not self.__dict__.get("_declared"):
+            raise RuntimeError("internal: frames of a wait is asked before the frame clock's declarations are closed "
+                               "(its count depends on whether a declared span covers it; ask it from "
+                               "Animation._plan on)")
         if self._is_wait(child) and self.static(child):
             return int(max(R, self._period()) / self._period())
         return self._count(R)
@@ -993,7 +997,7 @@ class Compiler(PresenceMixin):
                                       for i in run)
                     raise NotImplementedError(
                         f"{name}: members {names} take no frame of their own under Manim's frame clock "
-                        f"(Scene(frame_clock=\"manim\")), whose frames are {self._period():g} s, so they finish "
+                        f"(Scene(frame_clock=\"manim\")), whose frames are 1/{_fps_text(self.s.frame_rate)} s, so they finish "
                         "at one frame in member order, and " f"{type(a).__name__} is not a value of its progress, "
                         "so its finish cannot be folded with the others into one step. Give "
                         f"{type(a).__name__} a window of its own: its whole run time on frames of the play, "
@@ -2621,6 +2625,12 @@ def _rate_traces(a: Item) -> None:
                 "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
                 "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
                 f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _fps_text(fps) -> str:
+    """A frame rate as a message prints it: `30`, or `(30000/1001)` where it is not whole."""
+    f = Fraction(fps)
+    return str(f.numerator) if f.denominator == 1 else f"({f})"
 
 
 def _played_leaves(item) -> list:
