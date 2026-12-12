@@ -2822,6 +2822,18 @@ def _lines(lines: list) -> str:
     return ", ".join(dict.fromkeys(_where(x) for x in lines)) or "an unknown line"
 
 
+def _install() -> None:
+    """The compile's two updater hooks (`Compiler._updaters`), which the SDK leaves empty
+    (`mobject.handle`): `plan` and `emit`, filled once this module is imported, each read
+    from this module when called."""
+    from palladion.mobject.handle import Mobject
+
+    Mobject._plan_updaters = staticmethod(lambda compiler, handles: plan(compiler, handles))
+    Mobject._emit_updaters = staticmethod(lambda compiler, handles: emit(compiler, handles))
+
+
+_install()
+
 __all__ = ["ITEMS", "LATER_ITEMS", "WAITING", "Trace", "UpdaterRefused", "WaitsForV3", "Write", "add_updater",
            "clear_updaters", "emit", "plan", "remove_updater", "resume_updating", "suspend_updating",
            "suspenders", "suspension_spans", "trace", *ITEMS.values()]

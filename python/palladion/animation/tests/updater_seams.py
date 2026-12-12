@@ -31,19 +31,8 @@ def pending(seam: str, why: str = ""):
 
 
 @pytest.fixture
-def hooks(monkeypatch):
-    from palladion.mobject.membership import reachable
-    from palladion.timeline import compile as K
-
-    leaves = K.Compiler.emit_leaves
-
-    def emit_leaves(self):
-        handles = reachable(list(self.s._handles) + self.s._timeline_handles())
-        updaters.plan(self, handles)
-        leaves(self)
-        updaters.emit(self, handles)
-
-    monkeypatch.setattr(K.Compiler, "emit_leaves", emit_leaves)
+def hooks():
+    """The compile's two updater hooks, which the emitter fills on import (`_install`)."""
 
 
 def _covers(handles, h) -> bool:
@@ -135,34 +124,11 @@ def entering(monkeypatch, emitting):
     return answers
 
 
-def suspenders_as_v3(compiler, node, prop=None) -> list:
-    """V3's `Compiler.suspenders` on this base: the suspending leaves whose suspension holds
-    `node`, each with its interval (the leaves `emit_leaves` suspends, `compiler.suspending`)."""
-    pairs = [(a, iv) for a, iv in compiler.leaves] + [(a, iv) for *_, a, iv in compiler.remapped]
-    return [(a, iv) for a, iv in pairs if id(node) in compiler._suspended_ids(a)]
-
-
-def suspension_spans_as_v3(compiler, node, prop=None) -> list:
-    """V3's `Compiler.suspension_spans` where no two suspensions of `node` cluster."""
-    live = compiler.__dict__.get("_live_as_v3", set())
-    return [((a,), iv) for a, iv in suspenders_as_v3(compiler, node)
-            if (id(node), prop, id(a)) not in live and (prop is not None or not any(
-                n == id(node) and x == id(a) for n, _, x in live))]
-
-
-def live_as_v3(compiler, node, prop, item) -> None:
-    """V3's `Compiler.live`, recorded for the double of `suspension_spans`."""
-    compiler.__dict__.setdefault("_live_as_v3", set()).add((id(node), prop, id(item)))
+@pytest.fixture
+def classing(emitting):
+    """V3's `Compiler.suspenders`, read by `updaters.suspenders`."""
 
 
 @pytest.fixture
-def classing(monkeypatch, emitting):
-    monkeypatch.setattr(updaters, "suspenders", suspenders_as_v3)
-
-
-@pytest.fixture
-def suspending(monkeypatch, classing):
-    from palladion.timeline import compile as K
-
-    monkeypatch.setattr(K.Compiler, "live", live_as_v3, raising=False)
-    monkeypatch.setattr(updaters, "suspension_spans", suspension_spans_as_v3)
+def suspending(classing):
+    """V3's `Compiler.live` and `Compiler.suspension_spans`, read by `updaters`."""

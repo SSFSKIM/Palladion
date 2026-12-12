@@ -6,9 +6,8 @@ applied as worded and building.
 
 Two kinds of test: the clips the emitter writes (`Node.step`, recorded), and the built
 package evaluated frame by frame (`golden.Evaluated`, which needs `pld-ir`). Which items
-suspend an object is V3's read (`updaters.suspenders`): until it lands the tests that need
-it use its double (`suspending`), and the same scenes through the seam are strict expected
-failures (`pending("suspenders")`). The pictures a built scene is held to within a play are
+suspend an object, and where it is on Manim's scene lists, are V3's reads
+(`Compiler.suspenders`, `suspension_spans`, `live`, `on_lists`), which the seams call. The pictures a built scene is held to within a play are
 V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
@@ -1121,24 +1120,10 @@ def test_a_dt_updater_writing_a_second_property_of_a_touched_view_is_cut(suspend
     assert _clip(steps, d.node, placed) == (0, 2)
 
 
-@pending("on_lists")
-def test_where_the_object_is_on_the_scene_through_the_seam(hooks):
-    d = dot("d")
-    d.add_updater(mover())
-    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
-
-
-@pending("on_lists")
 def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
     """An empty animation group stops the model where Manim raises, and the scene builds;
     an object first faded in after it, with an updater set up at the start, is refused
     quoting the stop's own fact: a clause with no remedy of its own."""
-    from palladion.timeline import compile as K
-
-    from .updater_seams import suspenders_as_v3
-
-    if not hasattr(K.Compiler, "suspenders"):  # the read this test is not about
-        monkeypatch.setattr(updaters, "suspenders", suspenders_as_v3)
     seen = []
     real = updaters.on_lists
 
@@ -1174,11 +1159,6 @@ def test_live_copies_step_through_the_play_unsplit(suspending, steps, pld_ir, tm
         assert x(ev, "d", k) == pytest.approx(0.4 * k, abs=1e-12)
 
 
-@pending("suspenders")
-def test_live_copies_through_the_seam(emitting):
-    _fading(dot("d"))[0].to_wire()
-
-
 def test_a_group_member_is_frozen_and_split_around_the_groups_span(suspending, steps, pld_ir, tmp_path):
     """V3's read answers a lagged group's member as the group, over the group's span: the
     object's step clips stop at the group's start and resume from its end."""
@@ -1198,27 +1178,6 @@ def test_a_group_member_is_frozen_and_split_around_the_groups_span(suspending, s
     assert x(ev, "d", n) == pytest.approx(held + 2.0, abs=1e-12)
 
 
-@pending("suspenders")
-def test_a_group_member_through_the_seam(emitting):
-    d = dot("d")
-    d.add_updater(mover())
-    scene(d, timeline=Sequential(AnimationGroup(Indicate(d)))).to_wire()
-
-
-@pending("suspension_spans")
-def test_a_group_members_split_through_the_seam(classing):
-    d = dot("d")
-    d.add_updater(mover())
-    scene(d, timeline=Sequential(Wait(0.5), LaggedStart(Indicate(d), lag_ratio=0.5), Wait(0.5))).to_wire()
-
-
-@pending("suspension_spans")
-def test_a_captured_writes_split_through_the_seam(classing):
-    d = dot("d")
-    d.add_updater(lambda m, dt: d.shift(C.RIGHT * 4 * dt))
-    scene(d, timeline=Sequential(Wait(0.5), Indicate(d), Wait(0.5))).to_wire()
-
-
 def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, steps, pld_ir, tmp_path):
     """The golden's "incremental write through the captured name under Indicate": the
     interpolation overwrites what the updater writes of the suspended object, so it holds
@@ -1232,7 +1191,6 @@ def test_a_captured_write_of_the_object_is_frozen_under_live_copies(suspending, 
     assert x(ev, "d", 20) == pytest.approx(4.0, abs=1e-12)
 
 
-@pending("suspension_spans")
 def test_a_split_around_two_suspensions_comes_out_in_timeline_order(classing, pld_ir, tmp_path):
     """The split's gaps in timeline order (V3's `suspension_spans` orders them): a captured
     write of the object is frozen under each play on it, the first a remapped `Succession`
@@ -2015,19 +1973,16 @@ def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspen
     assert told == []
 
 
-@pending("suspension_spans")
-def test_a_carriers_split_of_another_objects_write_through_the_seam(classing):
-    e, inc = dot("e"), dot("inc", (0.0, -1.0, 0.0))
-    e.add_updater(lambda m, dt: inc.shift(C.RIGHT * dt))
-    scene(e, inc, timeline=Sequential(Wait(0.5), AnimationGroup(Indicate(e)), Wait(0.5))).to_wire()
-
-
-@pending("live", "the animation's own change of what the updater sets through its argument does not show (AD7)")
-def test_an_absolute_writer_under_an_animation_of_that_property(suspending):
+def test_an_absolute_writer_under_an_animation_of_that_property(suspending, pld_ir, tmp_path):
+    """The live rule (AD7, V3's `Compiler.live`): the animation's own change of what the
+    updater sets outright through its argument does not show; the dot stays where the
+    updater puts it through the play."""
     tr = ValueTracker(0.0)
     d = dot("d")
     d.add_updater(lambda m: m.move_to(C.RIGHT * tr.get_value()))
-    scene(tr, d, timeline=Sequential(d.animate.shift(C.UP))).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(tr, d, timeline=Sequential(d.animate.shift(C.UP))), tmp_path)
+    assert all(ev.prop("d", "translation", k)[:2] == pytest.approx((0.0, 0.0), abs=1e-12)
+               for k in range(len(ev.frames)))
 
 
 # -- V10's suspension golden: within a play, counting Manim's zero first step --------------
