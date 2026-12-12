@@ -1833,7 +1833,7 @@ TEST(Pipelines, DestroyedInsideOnDoneOrTheMomentWaitReturnsIsQuiet) {
 TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation) {
     Fixture f;
     Device& d = f.d();
-    testkit::park(d, testkit::Park::PipelineCreate);
+    detail::coreOf(d).armPark(detail::Core::ParkPoint::PipelineCreate);
     std::shared_ptr<Pipeline> first;
     std::thread creator([&] { first = d.computePipeline({trace::module("first"), "main", "first"}); });
     // Each job on a thread of its own, given 5 s: whether it finished in time.
@@ -1844,7 +1844,7 @@ TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation
         for (int i = 0; i < 500 && !*done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         return done->load();
     };
-    const bool held = testkit::parked(d, testkit::Park::PipelineCreate, 5000);
+    const bool held = detail::coreOf(d).waitParked(detail::Core::ParkPoint::PipelineCreate, 5000);
     bool frameInTime = false, otherInTime = false, lockFree = false;
     uint64_t builtBeside = 0;
     std::shared_ptr<Pipeline> second;
@@ -1865,11 +1865,11 @@ TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation
             d.wait(sr);
         });
         // A creation of another module beside it (the park holds only the first arrival): it reaches the backend.
-        const uint64_t before = testkit::pipelineCacheStats(d).missBuilds;
+        const uint64_t before = detail::backendOf(d).cacheStats().missBuilds;
         otherInTime = inTime([&d, &second] { second = d.computePipeline({trace::module("second"), "main", "second"}); });
-        builtBeside = testkit::pipelineCacheStats(d).missBuilds - before;
+        builtBeside = detail::backendOf(d).cacheStats().missBuilds - before;
     }
-    testkit::unpark(d, testkit::Park::PipelineCreate);
+    detail::coreOf(d).releasePark(detail::Core::ParkPoint::PipelineCreate);
     for (std::thread& t : beside) t.join();
     creator.join();
     ASSERT_TRUE(held) << "the first creation never reached the driver";
