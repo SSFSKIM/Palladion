@@ -299,7 +299,9 @@ public:
     virtual const ComponentDesc& component(size_t) const = 0;
     virtual Location location(size_t component) const = 0;
     // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry). New memory at
-    // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here.
+    // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here, and
+    // stays charged to the product's budget until then. So while a recording holds the old memory the new needs room
+    // of its own, else the difference; false, changing nothing, when the budget has no such room or the device refuses.
     virtual bool resize(size_t component, uint64_t bytes) = 0;
 };
 

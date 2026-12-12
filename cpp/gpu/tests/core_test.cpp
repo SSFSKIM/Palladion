@@ -981,6 +981,61 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
     }
 }
 
+// A resized component's old memory stays charged to its budget for as long as a recording binding it holds it, and is
+// credited when the last one lets it go, not at the resize: an owner that drops a producer whose list is still open,
+// keeps its handle and resizes the failed product, again and again, holds every generation it made, and the budget
+// says so. A resize that needs room for both generations and finds none is refused, as any resize that does not fit.
+TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
+    Fixture f;
+    auto frame = f.admit();
+    Budget& derived = f.d().derivedBudget();  // 64 KiB
+    Builder b;
+    const uint32_t x = b.product(true, 4 * KiB);
+    b.compute({{x, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto p = f.d().product(derived, {{SlotKind::Bytes, 4 * KiB, {}, "p"}}, "p");
+    ASSERT_EQ(derived.used(), 4 * KiB);
+    const uint64_t live0 = f.t->liveAllocations();
+    std::vector<std::shared_ptr<Recording>> held;
+    for (uint64_t gen = 1; gen <= 4; ++gen) {
+        auto r = f.d().record(frame, g, Bindings{{{p, 0, nullptr, 0}}});
+        ASSERT_EQ(r->refusal(), "");
+        ASSERT_TRUE(r->list(0)->compute(0));  // its list stays open
+        r->drop();
+        ASSERT_EQ(p->state(), ProductState::Failed);
+        ASSERT_TRUE(p->resize(0, 4 * KiB));
+        held.push_back(r);
+        EXPECT_EQ(f.t->liveAllocations(), live0 + gen) << "every generation a held recording binds is alive";
+        EXPECT_EQ(derived.used(), (gen + 1) * 4 * KiB) << "and charged: the held ones and the current one";
+    }
+    // The budget full: no room for another generation while the current one is held.
+    auto big = f.d().product(derived, {{SlotKind::Bytes, 44 * KiB, {}, "big"}}, "big");
+    ASSERT_EQ(derived.used(), 64 * KiB);
+    {
+        auto r = f.d().record(frame, g, Bindings{{{p, 0, nullptr, 0}}});
+        ASSERT_TRUE(r->list(0)->compute(0));
+        r->drop();
+        EXPECT_FALSE(p->resize(0, 4 * KiB)) << "the old generation is held: the new one needs room of its own";
+        EXPECT_EQ(derived.used(), 64 * KiB);
+        r->list(0)->end();  // the list goes: its generation, the current one, is held by nothing but the product
+        EXPECT_TRUE(p->resize(0, 4 * KiB)) << "an unheld old generation goes at the resize: room for the delta";
+        EXPECT_EQ(derived.used(), 64 * KiB);
+    }
+    big.reset();
+    ASSERT_EQ(derived.used(), 20 * KiB);
+    for (size_t i = 0; i < held.size(); ++i) {
+        held[i]->list(0)->end();  // its list ends: the generation it held goes, and its charge with it
+        EXPECT_EQ(derived.used(), (held.size() - i) * 4 * KiB);
+    }
+    // Credited at once; freed by the reclaim step (gpu.h, "Release": a list's thread frees nothing while a frame is in
+    // flight, so the generations wait on the retire list).
+    f.d().reclaim();
+    EXPECT_EQ(f.t->liveAllocations(), live0);
+    held.clear();
+    p.reset();
+    EXPECT_EQ(derived.used(), 0u);
+}
+
 TEST(Submit, WaitThrowsOnAFailedSubmission) {
     Fixture f;
     Builder b;
