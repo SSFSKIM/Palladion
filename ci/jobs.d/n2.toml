@@ -41,3 +41,23 @@ hosts = ["mac"]
 needs = ["build"]
 run = 'PALLADION_GPU_HANG_TESTS=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 10
+
+[[job]]
+# On demand (no group: `tools/gate run gpu-derivation-cpu`; request 3 of the plan). The battery's lavapipe arm on the
+# `linux` role, where no GPU is: Mesa 25.3.6's lavapipe with one patch (deps.d/n2.lock, the extra cpu-vulkan, built on
+# that machine by `tools/bootstrap --extra cpu-vulkan`), the Vulkan SDK's loader and validation layers from the install.
+# What it shows: the derivation check, Derived equal to Oracle on the differential generator's fixed seeds, under
+# synchronisation validation, with zero backend errors. It does not show that validation flags each mutated run: the
+# mutation cases' validated arm (PALLADION_MUTATION_VALIDATION=1) is a diagnostic whose counts the case never requires,
+# and its lines ("[gpu-battery] lavapipe, mutation <in-list|earlier-list>, generator under validation: R of N seeds
+# rejected, F flagged; E error(s) counted", and the pair's) are in the log for whoever reads them. No timing: the battery
+# makes no cost run on lavapipe. The driver is the one the extra built (PALLADION_LAVAPIPE_ICD from the install's
+# env.sh, its library by the ICD's absolute path, LLVM 20 the machine's own), never a system path; the first command
+# fails by name where it is not built. It joins premerge only once the whole battery has passed on lavapipe with no
+# failure three times running on palladion-cpu, and once in a hosted run with the hosted runner's cold time for LLVM 20
+# and Mesa recorded (request 3, condition 2).
+name = "gpu-derivation-cpu"
+hosts = ["linux"]
+needs = ["build"]
+run = 'tools/bootstrap --require-extra cpu-vulkan && PALLADION_MUTATION_VALIDATION=1 PALLADION_BATTERY_EXECUTORS=lavapipe cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 30
