@@ -636,22 +636,24 @@ class Compiler(PresenceMixin):
                         out.setdefault((id(n), None), n)
             return out
 
-        def units(x, entry, offset, place, end, out) -> None:
+        def units(x, entry, offset, place, end, out, lag=()) -> None:
             x = played(x)
             if isinstance(x, Succession):
                 b = bounds_of.get(id(x))
                 for k, m in enumerate(x.animations):
                     units(m, entry, offset + (b[k] if b is not None else 0),
                           "succ" if place in ("top", "succ") and x is played(entry) else "nested",
-                          offset + b[k + 1] if b is not None else None, out)
+                          offset + b[k + 1] if b is not None else None, out, lag)
                 return
             if isinstance(x, AnimationGroup):
-                for m in x.animations:
-                    units(m, entry, offset, "nested", None, out)
+                starts, ends, _, _ = _manim_timings(x)  # each member's window in the group's time
+                for k, m in enumerate(x.animations):
+                    units(m, entry, offset, "nested", None, out, lag + ((id(x), k, starts[k], ends[k]),))
                 return
             if isinstance(x, Wait):
                 return
-            out.append({"x": x, "entry": entry, "offset": offset, "place": place, "end": end, "props": props(x)})
+            out.append({"x": x, "entry": entry, "offset": offset, "place": place, "end": end, "props": props(x),
+                        "lag": lag})
 
         def ancestors(n):
             p = n.parent
@@ -676,7 +678,20 @@ class Compiler(PresenceMixin):
             play = f"the play at {_line(child)}"
 
             def apart(u, w) -> bool:
-                return self._before(u["x"], w["x"]) or self._before(w["x"], u["x"])
+                if self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
+                    return True
+                # members of one group whose windows in the group's time do not meet (handoff_paths.out,
+                # winner: a member finished is applied at its end, and the later one, listed after it and
+                # starting where it ends, is drawn), or the lagged group's members as the compile places them
+                for (gu, ku, su, eu), (gw, kw, sw, ew) in zip(u["lag"], w["lag"]):
+                    if gu != gw:
+                        break
+                    if ku != kw:
+                        return eu <= sw or ew <= su
+                mu, mw = self.member_span.get(id(u["x"])), self.member_span.get(id(w["x"]))
+                return mu is not None and mw is not None and \
+                    self.member_group.get(id(u["x"])) is self.member_group.get(id(w["x"])) and \
+                    (mu[1] <= mw[0] or mw[1] <= mu[0])
 
             builders = [u for u in us if isinstance(u["x"], AnimationBuilder)]
             for i, u in enumerate(builders):

@@ -1440,15 +1440,29 @@ def test_a_writer_of_its_own_clips_with_no_changes_counts_by_its_handles(first) 
     _refused(s, _cowrite(type(pair[0]).__name__, type(pair[1]).__name__, "Square"))
 
 
-def test_a_wait_beside_a_writer_and_succession_members_in_turn_build() -> None:
-    """A Wait writes nothing; members of one Succession hand off and never share a frame."""
+def test_a_wait_beside_a_writer_and_members_in_turn_build() -> None:
+    """A Wait writes nothing; members of one Succession, and of a group at lag_ratio 1, hand off
+    and never share a frame."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square()
     s.add(a)
     s.timeline = TL.Sequential(TL.Parallel(TL.Wait(1.0), a.animate.shift(P.RIGHT)),
                                P.Succession(a.animate(run_time=0.5).shift(P.UP), P.Rotate(a, 1.0, run_time=0.5),
-                                            P.FadeOut(a, run_time=0.5)))
+                                            P.FadeOut(a, run_time=0.5)),
+                               P.AnimationGroup(P.Rotate(a, 1.0, run_time=0.5),
+                                                P.MoveAlongPath(a, P.Line(P.ORIGIN, P.RIGHT), run_time=0.5), lag_ratio=1))
     s.to_wire()
+
+
+def test_members_of_a_group_whose_windows_meet_are_refused() -> None:
+    """At lag_ratio 0.5 the second member starts inside the first's window: one frame, two writers."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.AnimationGroup(P.Rotate(a, 1.0, run_time=0.5),
+                                                P.MoveAlongPath(a, P.Line(P.ORIGIN, P.RIGHT), run_time=0.5),
+                                                lag_ratio=0.5))
+    _refused(s, _cowrite("Rotate", "MoveAlongPath", "Square"))
 
 
 def _gap_pair_scene(leaf: str, member: str):
