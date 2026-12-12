@@ -37,6 +37,9 @@ target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_m
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
 
+# run_battery.sh's executor selection, with a stand-in binary (no GPU).
+add_test(NAME pld_gpu_run_battery_test COMMAND bash "${_t}/../testkit/run_battery_test.sh")
+
 # The battery's graphs on the CPU: every graph the differential generator makes is valid and records whole on the
 # trace device of each class (no GPU; a ctest in unit and unit-sanitize).
 pld_test(pld_gpu_battery_graphs_test SOURCES battery/graphs_test.cpp battery/differential.cpp

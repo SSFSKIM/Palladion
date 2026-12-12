@@ -34,20 +34,34 @@ if [ -f "$lock" ]; then
   fi
 fi
 
-only="${PALLADION_BATTERY_EXECUTORS:-}"
-for e in ${only//,/ }; do
-  case "$e" in metal|kosmickrisp|vulkan|lavapipe) ;;
-    *) echo "run_battery.sh: PALLADION_BATTERY_EXECUTORS names '$e', not an executor" >&2; exit 2 ;; esac
-done
-# want <executor>: whether this run includes it.
-want() { [ -z "$only" ] || [[ ",$only," == *",$1,"* ]]; }
-if want lavapipe && [ -n "$only" ] && [ -z "${PALLADION_LAVAPIPE_ICD:-}" ]; then
-  echo "run_battery.sh: lavapipe is asked for and PALLADION_LAVAPIPE_ICD is not set" >&2
-  exit 2
+# The executors this host can run, and the selection (a name the host cannot run, or a selection that names none,
+# fails by name: a job that ran nothing must not pass).
+if [ "$(uname -s)" = Darwin ]; then hostExecutors=" metal kosmickrisp lavapipe "; else hostExecutors=" vulkan lavapipe "; fi
+selected="${PALLADION_BATTERY_EXECUTORS-}"
+only=""
+if [ -n "${PALLADION_BATTERY_EXECUTORS+x}" ]; then
+  for e in ${selected//,/ }; do
+    case "$e" in metal|kosmickrisp|vulkan|lavapipe) ;;
+      *) echo "run_battery.sh: PALLADION_BATTERY_EXECUTORS names '$e', not an executor" >&2; exit 2 ;; esac
+    [[ "$hostExecutors" == *" $e "* ]] ||
+      { echo "run_battery.sh: PALLADION_BATTERY_EXECUTORS names '$e', which this host cannot run" >&2; exit 2; }
+    only="$only,$e"
+  done
+  [ -n "$only" ] || { echo "run_battery.sh: PALLADION_BATTERY_EXECUTORS='$selected' selects no executor" >&2; exit 2; }
 fi
+# want <executor>: whether this run includes it.
+want() { [ -z "$only" ] || [[ "$only," == *",$1,"* ]]; }
+for e in lavapipe kosmickrisp; do
+  icd="PALLADION_$(tr a-z A-Z <<<"$e")_ICD"
+  if [ -n "$only" ] && want "$e" && [ -z "${!icd:-}" ]; then
+    echo "run_battery.sh: $e is asked for and $icd is not set" >&2
+    exit 2
+  fi
+done
 
 export PALLADION_REQUIRE_GPU=1 PALLADION_GPU_MUTATIONS=1 PALLADION_GPU_ARTIFACTS="$out"
 rc=0
+runs=0
 # run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs.
 run() {
   local executor="$1"
@@ -56,6 +70,7 @@ run() {
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do vars+=("$1"); shift; done
   [ "$#" -gt 0 ] && shift
   echo "== $executor ${vars[*]:-}"
+  runs=$((runs + 1))
   env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" &
   local pid=$!
   echo "$pid" > "$lock"
@@ -113,4 +128,5 @@ if want lavapipe && [ -n "${PALLADION_LAVAPIPE_ICD:-}" ]; then
     run lavapipe "${lvp[@]}" -- "$@"
   fi
 fi
+[ "$runs" -gt 0 ] || { echo "run_battery.sh: no executor ran" >&2; exit 2; }
 exit "$rc"
