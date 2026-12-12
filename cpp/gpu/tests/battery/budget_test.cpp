@@ -90,6 +90,31 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     const Reservation need = d->need(F.g);
     Budget& budget = d->facts().executor == Executor::Cpu ? *d->frameBudget().child("cpu executor", kCpuFrameBudget)
                                                           : d->frameBudget();
+    // Delivery is held while frames are admitted, so the budget fills on any GPU: a fast one completes each frame as
+    // it is submitted, and a frame's memory returns when its recording is delivered (the L4 admitted 100,000 frames
+    // with none waiting). A small submission ahead of every frame holds the delivering thread in its hook until the
+    // budget says wait; delivery is in serial order, so every frame after it stays undelivered, its memory held.
+    std::atomic<bool> filled{false}, holding{false};
+    struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
+        std::atomic<bool>& f;
+        ~Let() { f = true; }
+    } let{filled};
+    {
+        Builder h;
+        h.fill(h.scratch(256));
+        const PassGraph hg = h.build();
+        Admission ha = d->admit(d->frameBudget(), d->need(hg));
+        ASSERT_TRUE(ha.frame) << ha.what;
+        auto hr = d->record(ha.frame, hg);
+        hr->onSegment([&](SegmentEvent&) {
+            holding = true;
+            while (!filled.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        ASSERT_NE(recordAndSubmit(*d, hr, hg, 0, *ha.frame, [](List& l, uint32_t p, Frame&) { return l.fill(p, 0, 256, 0); }),
+                  0u);
+        ha.frame->release();
+    }
+    while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     // Admit and submit until the budget says wait; none is waited for meanwhile.
     std::vector<Submitted> inFlight;
     std::vector<Outcome> outcomes;
@@ -103,6 +128,7 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
             refusedAt = a.roomEpoch;
             break;
         }
+        if (i + 1 == 100000u) filled = true;  // never filled: the hold goes before the assertion below fails
         inFlight.push_back(submit4K(*d, *write, F, a.frame, i));
         ASSERT_NE(inFlight.back().serial, 0u);
         d->onComplete(inFlight.back().serial, [&](const Completion& c) {
@@ -113,6 +139,7 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     }
     const uint64_t admitted = inFlight.size();
     const uint64_t used = budget.used(), limit = budget.limit();
+    filled = true;  // delivery goes on: the frames' memory returns
     // One more waits, and is admitted when memory returns.
     std::atomic<bool> room{false};
     budget.whenRoom(refusedAt, [&] { room = true; });
