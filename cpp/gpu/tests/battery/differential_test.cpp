@@ -33,6 +33,25 @@ GenOptions batteryOptions(Device& d) {
     return go;
 }
 
+// The graphs a case dropped over its window (seedGraphs): one line, and the case fails past 1 in 100, so that a change of
+// the generator cannot empty a window while the job stays green.
+struct Dropped {
+    uint32_t graphs = 0, dropped = 0;
+    std::string seeds;
+    std::vector<GenGraph> of(uint32_t seed, const GenOptions& go) {
+        const uint32_t before = dropped;
+        auto g = seedGraphs(seed, go, dropped);
+        graphs += 6;
+        if (dropped != before) seeds += " " + std::to_string(seed);
+        return g;
+    }
+    void report(const char* what) const {
+        std::printf("[gpu-battery] %s, %s: %u of %u generated graphs dropped (no pass)%s%s\n", testkit::executor().c_str(),
+                    what, dropped, graphs, seeds.empty() ? "" : ", seeds", seeds.c_str());
+        EXPECT_LE(uint64_t(dropped) * 100, uint64_t(graphs)) << "more than 1 graph in 100 of the window has no pass";
+    }
+};
+
 void differential(bool threads) {
     std::string why;
     auto probe = testkit::open(testkit::options(), &why);
@@ -43,9 +62,9 @@ void differential(bool threads) {
     }
     const GenOptions go = batteryOptions(*probe);
     probe.reset();
+    Dropped dropped;
     for (uint32_t seed : seeds()) {
-        std::vector<GenGraph> graphs;
-        for (uint32_t k = 0; k < 6; ++k) graphs.push_back(generate(seed * 8 + k, go));
+        const std::vector<GenGraph> graphs = dropped.of(seed, go);
         PackOptions po;
         po.threads = threads, po.packSeed = seed;
         const testkit::Case c = [&](Device& d) {
@@ -56,6 +75,7 @@ void differential(bool threads) {
         };
         ASSERT_TRUE(testkit::derivedEqualsOracle(c)) << "seed " << seed << (threads ? ", many threads" : ", one thread");
     }
+    dropped.report(threads ? "many threads" : "one thread");
 }
 
 // Triage of a seed that fails (PALLADION_DIFFERENTIAL_TRIAGE=1, with the seed variables above), in the battery's
@@ -115,9 +135,9 @@ TEST(Differential, Triage) {
     GenOptions go = batteryOptions(*probe);
     if (cuts && std::string(cuts) == "1") go.oneList = false, std::printf("[triage] the generator's own list cuts\n");
     probe.reset();
+    Dropped dropped;
     for (uint32_t seed : seeds()) {
-        std::vector<GenGraph> graphs;
-        for (uint32_t k = 0; k < 6; ++k) graphs.push_back(generate(seed * 8 + k, go));
+        std::vector<GenGraph> graphs = dropped.of(seed, go);
         uint32_t capture = 0;
         for (uint32_t gi = 0; gi < graphs.size(); ++gi) {
             std::printf("[triage] seed %u graph %u: %zu passes, %zu lists, %zu segments\n", seed, gi,
@@ -182,6 +202,7 @@ TEST(Differential, Triage) {
             }
         }
     }
+    dropped.report("triage");
 }
 
 TEST(Differential, DerivedEqualsOracleOnOneThread) { differential(false); }
