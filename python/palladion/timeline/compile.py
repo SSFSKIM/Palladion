@@ -282,6 +282,7 @@ class Compiler(PresenceMixin):
         owners.refuse(self)  # the one place the compile reads the owners' table
         self._check_frame_clock()
         self.present = self._present_now()
+        self._declare()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
@@ -343,6 +344,275 @@ class Compiler(PresenceMixin):
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
                                      "Set `Scene(frame_clock=\"manim\")`.")
+
+    # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
+    # through `Sequential`s from the root flattened into them (plays in sequence); a root that
+    # is not a `Sequential` is one child. Each as played.
+    def _root_children(self) -> tuple[list, set]:
+        """`(children, flattened)`: the root children in order, and the ids of the root and
+        of each `Sequential` flattened into them (as played)."""
+        got = self.__dict__.get("_root_kids")
+        if got is None:
+            kids: list = []
+            flat: set = set()
+
+            def walk(seq) -> None:
+                flat.add(id(seq))
+                for c in seq.items:
+                    c = played(c)
+                    if isinstance(c, Sequential):
+                        walk(c)
+                    else:
+                        kids.append(c)
+
+            if self.root_item is not None:
+                root = played(self.root_item)
+                if isinstance(root, Sequential):
+                    walk(root)
+                else:
+                    kids.append(root)
+            got = self.__dict__["_root_kids"] = (kids, flat)
+        return got
+
+    def root_child(self, item: Item) -> Item:
+        """The root child that holds `item` (as played): the root `Sequential`'s child, with a
+        `Sequential` reached only through `Sequential`s from the root flattened into its
+        children (B2); the root where it is not a `Sequential`. The root, or a flattened
+        `Sequential`, answers its first root child. It walks `places` upward, so it answers
+        from the compiler's construction on."""
+        kids, flat = self._root_children()
+        x = played(item)
+        if id(x) in flat:
+            while id(x) in flat and x.items:
+                x = played(x.items[0])
+            return x
+        while True:
+            place = self.places.get(id(x))
+            if place is None:
+                raise ValueError(f"{type(item).__name__} is not an item of this scene's timeline")
+            if place.parent is None or id(place.parent) in flat:
+                return x
+            x = place.parent
+
+    def _child_index(self, child, what: str) -> int:
+        kids, _ = self._root_children()
+        c = played(child)
+        for k, x in enumerate(kids):
+            if x is c:
+                return k
+        raise ValueError(f"{what}: {type(child).__name__} is not a root child of the scene's timeline (a child of "
+                         "the root Sequential, with a Sequential reached only through Sequentials flattened into its "
+                         "children)")
+
+    def _period(self) -> float:
+        """Manim's frame period: `1 / fps` with `fps` the float Manim's config holds."""
+        return 1.0 / float(self.s.frame_rate)
+
+    def _run_time(self, item) -> float | None:
+        """Manim's run time of a play (B2): an animation's own, a `Parallel`'s the largest of
+        its children's (Manim's `play` of them), a `Sequential`'s their sum; None where the
+        length is not fixed (an elastic one, a narration's)."""
+        item = played(item)
+        if isinstance(item, Parallel):
+            got = [self._run_time(c) for c in item.items]
+            return None if None in got else max(got, default=0.0)
+        if isinstance(item, Sequential):
+            got = [self._run_time(c) for c in item.items]
+            return None if None in got else sum(got, 0.0)
+        if isinstance(item, Animation) and item.length[0] == "fixed":
+            return float(item.length[1])
+        return None
+
+    def _positive(self, child) -> bool:
+        """Whether a root child has positive length (an unfixed one counts as positive)."""
+        return self._run_time(child) != 0
+
+    @staticmethod
+    def _is_wait(child) -> bool:
+        """A root child that is Manim's wait: a lone `Wait` (`Scene.wait` plays one alone)."""
+        return isinstance(played(child), Wait)
+
+    def _count(self, run_time: float) -> int:
+        """Manim's frames of a play of `run_time` seconds (B2): `len(np.arange(0, R, 1/fps))`,
+        R raised to one frame where shorter (`validate_run_time`); 0 for no length."""
+        import numpy as np
+
+        if run_time == 0:
+            return 0
+        T = self._period()
+        return len(np.arange(0, max(run_time, T), T))
+
+    def frames(self, child) -> int:
+        """Manim's frames of a root child of positive length (B2): `len(np.arange(0, R,
+        1/fps))` for a play, and for a wait a declared span covers (`static` false);
+        `int(d / (1/fps))` for a static wait. R is Manim's: a play's largest run time among
+        its animations, a wait's duration, each raised to one frame where shorter. A play's
+        count answers from the declaration pass on, a wait's once the declarations are
+        closed (from `Animation._plan` on). Under the option it is the child's length in
+        frames; under the default clock it is Manim's count beside the solve's length."""
+        what = "frames"
+        k = self._child_index(child, what)
+        child = self._root_children()[0][k]
+        R = self._run_time(child)
+        if R is None:
+            raise ValueError(f"{what}: {type(child).__name__} at {_line(child)} has no fixed length: its frames are "
+                             "the solve's")
+        if R == 0:
+            raise ValueError(f"{what}: {type(child).__name__} at {_line(child)} has no length: a root child of zero "
+                             "length takes no frame and has no count")
+        if self._is_wait(child) and self.static(child):
+            return int(max(R, self._period()) / self._period())
+        return self._count(R)
+
+    def first_frame(self, child) -> int:
+        """The frame a root child starts on under `Scene(frame_clock="manim")`: the sum of
+        `frames` over the root children before it (one of zero length takes none). It
+        answers under the option alone, where every child is a fixed length (F2); under the
+        default clock the solve places the children, and it raises."""
+        if self.frame_clock != "manim":
+            raise ValueError("first_frame answers under Scene(frame_clock=\"manim\") alone: under the default clock "
+                             "the solve places the root children")
+        kids, _ = self._root_children()
+        k = self._child_index(child, "first_frame")
+        return sum(self.frames(c) for c in kids[:k] if self._positive(c))
+
+    def static(self, wait) -> bool:
+        """Whether a root child that is a wait is Manim's static wait (`Scene.should_update_mobjects`
+        false, so no updater steps and its count is `int(d / (1/fps))`): the wait's
+        `frozen_frame` where that is not None (Manim's argument), else true iff no span
+        declared by `declare_steps` covers it. Asked once the declarations are closed (from
+        `Animation._plan` on)."""
+        if not self.__dict__.get("_declared"):
+            raise RuntimeError("internal: static is asked before the frame clock's declarations are closed (ask it "
+                               "from Animation._plan on)")
+        k = self._child_index(wait, "static")
+        child = self._root_children()[0][k]
+        if not self._is_wait(child):
+            raise ValueError(f"static: {type(child).__name__} at {_line(child)} is not a wait (a root child that is "
+                             "a lone Wait)")
+        if child.frozen_frame is not None:
+            return child.frozen_frame
+        return not any(i <= k <= j for _, spans in self.__dict__.get("_steps", {}).values() for i, j in spans)
+
+    def declare_steps(self, node, span) -> None:
+        """Declares that an updater with a parameter named `dt` steps `node` over `span`
+        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass, before any
+        interval is made (a call outside the pass is an internal error). `span` is
+        `(start, end)`, each a root child as `root_child` names it, both covered; `end`
+        None is the scene's end.
+
+        - Both ends are covered: the span is every root child from `start` to `end`.
+        - Q4's move is made here and nowhere else: a start on a child of zero length moves
+          to the next child of positive length, an end to the previous one. The caller
+          passes the root child `on_lists` gives it (an `AddUpdater`, a `RemoveUpdater`
+          included) and moves nothing.
+        - A span empty after the move (no child of positive length between its ends)
+          declares nothing and does not raise.
+        - One span has one form: an `end` of None and the same span ended at the last root
+          child are one span, wherever `static` and the guard compare spans.
+
+        A start after the end is refused (a caller's error)."""
+        if not self.__dict__.get("_declaring"):
+            raise RuntimeError("internal: declare_steps is called outside the frame clock's declaration pass (call it "
+                               "from a handle's _declare_steps(compiler), before any interval is made)")
+        start, end = span
+        kids, _ = self._root_children()
+        i = self._child_index(start, "declare_steps")
+        j = len(kids) - 1 if end is None else self._child_index(end, "declare_steps")
+        if i > j:
+            raise ValueError(f"declare_steps: the span starts at root child {i + 1} ({type(kids[i]).__name__}) after "
+                             f"it ends at root child {j + 1} ({type(kids[j]).__name__})")
+        while i < len(kids) and not self._positive(kids[i]):
+            i += 1
+        while j >= 0 and not self._positive(kids[j]):
+            j -= 1
+        if i > j:
+            return
+        self.__dict__.setdefault("_steps", {}).setdefault(id(node), (node, []))[1].append((i, j))
+
+    def _declared_over(self, node, child) -> bool:
+        """Whether a declared span on `node` covers the root child `child` (the guard's G2)."""
+        got = self.__dict__.get("_steps", {}).get(id(node))
+        if got is None:
+            return False
+        k = self._child_index(child, "the guard")
+        return any(i <= k <= j for i, j in got[1])
+
+    def _declare(self) -> None:
+        """The declaration pass (B3): asks each handle the scene reaches that declares steps
+        (`_declare_steps(compiler)`, which calls `declare_steps`), once per compile, in
+        `reachable` order, before any interval is made, so a wait's count (`frames`,
+        `static`) is known when its interval is. From its start `on_lists` answers; once it
+        ends no span is declared."""
+        self.__dict__["_declaration_begun"] = True  # on_lists' guard (and model_reached's, once on this branch)
+        self.__dict__["_declaring"] = True
+        try:
+            for h in self._declaring_handles():
+                declare = getattr(h, "_declare_steps", None)
+                if declare is not None:
+                    declare(self)
+        finally:
+            self.__dict__["_declaring"] = False
+        self.__dict__["_declared"] = True
+
+    def _declaring_handles(self) -> list:
+        """The declaration pass's one family read: every handle the scene and its timeline
+        reach, in Manim's update order. The lens's sixth use, `declare`, reads it through
+        `authoring(handle, "declare")` once the lens is on this branch, here and nowhere else."""
+        from palladion.mobject.membership import reachable
+
+        return reachable(list(self.s._handles) + self.s._timeline_handles())
+
+    def child_bound(self, edge) -> str | None:
+        """Whether an `on_lists` edge's instant is its root child's start ("begin") or end
+        ("end") in every solve, or None: inside the child, or not decidable before the
+        solve (V3's contract, the frame-clock plan's B3). A declared span's caller maps an
+        `on` at "end" to the next child and an `off` at "begin" to the previous one, and
+        otherwise covers `Edge.child`, so None costs at most one extra child: exact for
+        `static` (a wait has no edge inside it), and safe for a step while the guard's G2
+        refuses a declared step on what a short item suspends or writes. It reads the tree,
+        fixed lengths and the frame rate, never the solve, so it answers from the
+        declaration pass on. It follows the scene-list model as it stands, where a
+        `Parallel`'s leaves of different lengths are plays of their own.
+
+        - A root child of zero length: "begin" (Q4's move in `declare_steps` places it).
+        - The root's own begin: "begin".
+        - The begin or end of a play that is the whole child (a leaf, a group, a
+          `Succession`, a `Parallel` that `_together` returns): "begin" or "end".
+        - A play on a `Parallel` branch below the child, with no `.at` or `.until` on it or
+          its path: "begin" at its begin. Its end, under the option alone, is "end" exactly
+          when its frames equal the child's (every branch then a fixed length from the
+          child's start); else None.
+        - A `Succession` member's set-up: "begin" for member 0, None for a later one.
+        - Anything else: None."""
+        child, item, at = edge
+        if not self._positive(child):
+            return "begin"
+        x = played(item)
+        if at == "begin" and self.root_item is not None and x is played(self.root_item):
+            return "begin"
+        if at == "setup":
+            parent = self.places[id(x)].parent
+            return "begin" if isinstance(parent, Succession) and played(parent.animations[0]) is x else None
+        if x is played(child):
+            return at if at in ("begin", "end") else None
+        path, y = [x], x  # the play and every group between it and the child, all Parallels
+        while True:
+            parent = self.places[id(y)].parent
+            if parent is None or parent is played(child):
+                break
+            if not isinstance(parent, Parallel):
+                return None
+            path.append(parent)
+            y = parent
+        if parent is None or any(z._at is not None or z._until is not None for z in path):
+            return None
+        if at == "begin":
+            return "begin"
+        if at == "end" and self.frame_clock == "manim":
+            R = self._run_time(x)
+            return "end" if R is not None and self._count(R) == self.frames(child) else None
+        return None
 
     @staticmethod
     def at(item: Item, made):
@@ -826,7 +1096,12 @@ class Compiler(PresenceMixin):
         the timeline; it goes off at a play's "end" (the item whose clean-up it is: a
         remover's play, a `Succession`'s or a lagged group's play for a member, Manim
         cleaning members up at the group's end), where a replace edits it out of a listed
-        owner among them. `off` None: to the scene's end. Asked from `Animation._plan` on.
+        owner among them. `off` None: to the scene's end. Each `Edge.child` is the root
+        child as `root_child` names it (a `Sequential` reached only through `Sequential`s
+        from the root flattened), whose start or end the edge's instant is where
+        `child_bound` says so. Asked from the frame clock's declaration pass on (`_declare`):
+        the model reads the tree, the authored handles and flags and the scene's frame,
+        never an interval.
 
         Where the model stops (`stop`, a `listpresence.ModelStops` whose `fact` is the stop
         as a clause), the spans are right up to the stop and nothing after it is known: a
@@ -837,9 +1112,9 @@ class Compiler(PresenceMixin):
         makes the second run unneeded. The lens's `at` does not subsume it: `at` answers
         which nodes a handle stands for, this when Manim's lists hold the authored handle;
         a read needing both calls both."""
-        if "leaves" not in self.__dict__:
-            raise RuntimeError("internal: on_lists is asked before the timeline's intervals are made (ask it from "
-                               "Animation._plan on)")
+        if not self.__dict__.get("_declaration_begun"):
+            raise RuntimeError("internal: on_lists is asked before the frame clock's declaration pass (ask it from "
+                               "a handle's _declare_steps(compiler) on)")
         run = self.__dict__.get("_on_lists_run")
         if run is None:
             from . import listpresence as LP
@@ -857,30 +1132,12 @@ class Compiler(PresenceMixin):
 
         def entry(where):
             item, edge = where
-            return LP.Edge(self._root_child(item), item, edge)
+            return LP.Edge(self.root_child(item), item, edge)
 
         stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
         out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
                     for on, off in spans.get(id(handle), ()))
         return LP.OnLists(out, stop)
-
-    def _root_child(self, item: Item) -> Item:
-        """The child of the timeline's root `Sequential` that holds `item` (the root's first
-        child for the root itself); the root where it is not a `Sequential`. Each as played
-        (`played`: a wrapper's stand-in), as the model's events and `places` name items, so
-        one child has one identity in every `Edge`."""
-        root = self.root_item
-        if not isinstance(played(root), Sequential):
-            return played(root)
-        if item is root or item is played(root):
-            return played(played(root).items[0])
-        top = {id(root), id(played(root))}
-        x = item
-        while True:
-            place = self.places.get(id(x))
-            if place is None or place.parent is None or id(place.parent) in top:
-                return x
-            x = place.parent
 
     def _check_on_lists(self, run) -> None:
         """Every answer `on_lists` gave, against the same read on `presence`'s run of the
