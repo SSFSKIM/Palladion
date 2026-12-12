@@ -25,7 +25,9 @@
 //       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
 //       split (hash, list, walk) and its L2 groups hashed again; and the list hash's forms over the
 //       last frame's lists, interleaved: the flat form against L2 at group sizes 128, 512 and
-//       2,048, from scratch and with one group hashed again. Untimed.
+//       2,048, from scratch and with one group hashed again; and, for proposals and no form of
+//       the description, a leaf against BLAKE3 alone over its preimage, and a group hashed over its
+//       records' encodings with no leaf (every record remade, and one changed). Untimed.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +36,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+#include <blake3.h>
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -335,6 +339,9 @@ int cost(const Args& a) {
   std::uint64_t groups_hashed = 0, groups_all = 0;
   double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
   double flat_ms = 0, l2_ms[3] = {}, one_ms[3] = {};  // the list hash's forms, per overlay step
+  double leaf_ms = 0, bare_ms = 0, all_leaf_ms = 0, all_group_ms = 0, all_encode_ms = 0, one_leaf_ms = 0,
+         one_group_ms = 0, one_encode_ms = 0, preimage_bytes = 0;  // proposals measured (below)
+  std::size_t records = 0;
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
@@ -410,6 +417,98 @@ int cost(const Args& a) {
       const double per = hreps * double(desc->overlay.size());
       flat_ms /= per;
       for (std::size_t v = 0; v < 3; ++v) l2_ms[v] /= per, one_ms[v] /= per;
+
+      // Measurements for proposals, none of them a form of the description (warm, the same lists,
+      // the same run). The leaf: draw2_leaf against BLAKE3 alone over the same preimage bytes,
+      // made beforehand (what the encoder adds to the bare hash). And a group hashed over its
+      // records' encodings with no leaf (the encoding is draw2.v1's parts without the domain):
+      // every record remade, and one record changed, against leaf-then-L2 as built.
+      const auto& draws = desc->overlay[0]->draws;
+      const std::size_t n = draws.size();
+      std::vector<std::uint8_t> pre_all;
+      std::vector<std::size_t> pre_at;
+      for (const scene::Draw2* d : draws) {
+        scene::Bytes pre;
+        scene::draw2_leaf(*d, &pre);
+        pre_at.push_back(pre_all.size());
+        pre_all.insert(pre_all.end(), pre.begin(), pre.end());
+      }
+      pre_at.push_back(pre_all.size());
+      const auto encode = [](const scene::Draw2& d, std::vector<std::uint8_t>& out) {
+        const auto put = [&](const void* p, std::size_t k) {
+          out.insert(out.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + k);
+        };
+        const auto u8 = [&](std::uint8_t v) { out.push_back(v); };
+        u8(std::uint8_t(d.geometry.kind));
+        put(d.geometry.hash.bytes.data(), 32);
+        put(d.transform.data(), 24);
+        u8(d.scene_map ? 1 : 0);
+        if (d.scene_map) put(d.scene_map->data(), 24);
+        u8(std::uint8_t(d.fill_rule));
+        u8(d.stroke ? 1 : 0);
+        if (d.stroke) {
+          put(&d.stroke->width, 4);
+          u8(std::uint8_t(d.stroke->join));
+          u8(std::uint8_t(d.stroke->cap));
+          put(&d.stroke->miter_limit, 4);
+        }
+        u8(std::uint8_t(d.paint));
+        put(d.color.data(), 16);
+        put(&d.opacity, 4);
+      };
+      std::vector<scene::Hash> leaves(n);
+      std::vector<std::uint8_t> buf;
+      buf.reserve(scene::kLeafGroup * 160);
+      const std::size_t ng = scene::leaf_groups(n);
+      std::vector<scene::Hash> gh(ng);
+      const auto group_of_records = [&](std::size_t g, double& encode_ms) {
+        const auto t = Clock::now();
+        buf.clear();
+        for (std::size_t i = g * scene::kLeafGroup; i < std::min(n, (g + 1) * scene::kLeafGroup); ++i)
+          encode(*draws[i], buf);
+        encode_ms += ms(t);
+        return scene::Encoder("palladion.scene.draw2-group.measure").u64(buf.size()).raw(buf.data(), buf.size()).done();
+      };
+      const auto leaf_of = [&](std::size_t i) -> const scene::Hash& { return leaves[i]; };
+      for (int r = 0; r < hreps; ++r) {
+        auto t = Clock::now();
+        for (const scene::Draw2* d : draws) sink += scene::draw2_leaf(*d).bytes[0];
+        leaf_ms += ms(t);
+        t = Clock::now();
+        for (std::size_t i = 0; i < n; ++i) {
+          blake3_hasher h;
+          blake3_hasher_init(&h);
+          blake3_hasher_update(&h, pre_all.data() + pre_at[i], pre_at[i + 1] - pre_at[i]);
+          std::uint8_t out[32];
+          blake3_hasher_finalize(&h, out, 32);
+          sink += out[0];
+        }
+        bare_ms += ms(t);
+        // (a) every record remade.
+        t = Clock::now();
+        for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_leaf(*draws[i]);
+        sink += scene::list2_hash(scene::kOverlayStepDomain, n, leaf_of).bytes[0];
+        all_leaf_ms += ms(t);
+        t = Clock::now();
+        for (std::size_t g = 0; g < ng; ++g) gh[g] = group_of_records(g, all_encode_ms);
+        sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
+        all_group_ms += ms(t);
+        // (b) one record changed: record 0.
+        t = Clock::now();
+        leaves[0] = scene::draw2_leaf(*draws[0]);
+        gh[0] = scene::leaf_group_hash(0, std::min(n, scene::kLeafGroup), leaf_of);
+        sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
+        one_leaf_ms += ms(t);
+        t = Clock::now();
+        gh[0] = group_of_records(0, one_encode_ms);
+        sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
+        one_group_ms += ms(t);
+      }
+      for (double* v : {&leaf_ms, &bare_ms, &all_leaf_ms, &all_group_ms, &all_encode_ms, &one_leaf_ms, &one_group_ms,
+                        &one_encode_ms})
+        *v /= hreps;
+      records = n;
+      preimage_bytes = double(pre_all.size()) / double(n);
     }
   }
   std::printf(
@@ -420,7 +519,11 @@ int cost(const Args& a) {
       "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
       "\"walk\": %.4f, \"draws\": %.0f, \"groups_hashed\": %.1f, \"groups\": %.1f}, "
       "\"list_hash_ms\": {\"flat\": %.4f, \"l2_128\": %.4f, \"l2_512\": %.4f, \"l2_2048\": %.4f, "
-      "\"one_group_128\": %.4f, \"one_group_512\": %.4f, \"one_group_2048\": %.4f}, \"sink\": %llu}\n",
+      "\"one_group_128\": %.4f, \"one_group_512\": %.4f, \"one_group_2048\": %.4f}, "
+      "\"leaf_ns\": {\"draw2_leaf\": %.1f, \"blake3_alone\": %.1f, \"preimage_bytes\": %.1f}, "
+      "\"group_over_records_ms\": {\"records\": %zu, \"all_leaf_then_l2\": %.4f, \"all_groups_of_records\": %.4f, "
+      "\"all_of_which_encode\": %.4f, \"one_leaf_then_l2\": %.4f, \"one_group_of_records\": %.4f, "
+      "\"one_of_which_encode\": %.4f}, \"sink\": %llu}\n",
       a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
       frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0,
       double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
@@ -432,7 +535,9 @@ int cost(const Args& a) {
       overlay_steps ? double(draws) / double(overlay_steps) : 0.0,
       overlay_steps ? double(groups_hashed) / double(overlay_steps) : 0.0,
       overlay_steps ? double(groups_all) / double(overlay_steps) : 0.0, flat_ms, l2_ms[0], l2_ms[1], l2_ms[2],
-      one_ms[0], one_ms[1], one_ms[2], static_cast<unsigned long long>(sink % 7));
+      one_ms[0], one_ms[1], one_ms[2], records ? leaf_ms * 1e6 / double(records) : 0.0,
+      records ? bare_ms * 1e6 / double(records) : 0.0, preimage_bytes, records, all_leaf_ms, all_group_ms,
+      all_encode_ms, one_leaf_ms, one_group_ms, one_encode_ms, static_cast<unsigned long long>(sink % 7));
   return 0;
 }
 
