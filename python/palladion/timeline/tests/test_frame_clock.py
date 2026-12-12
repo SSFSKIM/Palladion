@@ -1623,3 +1623,124 @@ def test_a_members_read_under_the_default_clock_costs_the_same_at_any_group_size
             best = min(best, (time.perf_counter() - t0) / n)
         per[n] = best
     assert per[800] < 3 * per[100] and per[400] < 3 * per[100], per
+
+
+# -- Succession members whose window is not their own (V10's corpus classes): nonown_members.out --
+
+NONOWN_OUT = Path(__file__).resolve().parents[4] / "docs" / "doperpowers" / "ledgers" / \
+    "2026-12-11-p1-c3-frame-clock-runs" / "nonown_members.out"
+
+
+def _nonown_run() -> dict:
+    """nonown_members.out, read in place (absent is a failure): per case, per frame, (on, value)."""
+    import ast
+
+    assert NONOWN_OUT.is_file(), f"{NONOWN_OUT} is absent"
+    cases: dict = {}
+    for line in NONOWN_OUT.read_text().splitlines():
+        if not line.startswith(" "):
+            rows = cases[line.rstrip(":")] = []
+        else:
+            on, value = line.split(": ", 1)[1].split(" ", 1)
+            rows.append((on == "on", ast.literal_eval(value)))
+    return cases
+
+
+_LINE = lambda: P.Line(P.LEFT, P.RIGHT, color=R)  # noqa: E731
+_FILLED = lambda: P.Square(color=R, fill_opacity=1, stroke_width=0)  # noqa: E731
+_NONOWN = {  # name: (make, its animation, what is read, on the scene from the start)
+    "ShowPassingFlash": (_LINE, lambda m, r: P.ShowPassingFlash(m, run_time=r), "extent", False),
+    "FadeOut": (_FILLED, lambda m, r: P.FadeOut(m, run_time=r), "opacity", True),
+    ".animate": (_FILLED, lambda m, r: m.animate(run_time=r).shift(P.RIGHT), "centre", True),
+    "Create": (_LINE, lambda m, r: P.Create(m, run_time=r), "extent", False),
+    "FadeIn": (_FILLED, lambda m, r: P.FadeIn(m, run_time=r), "opacity", False),
+    "Wait": (lambda: _dot(R), None, "x", True),
+    "MoveAlongPath": (lambda: _dot(R), lambda m, r: P.MoveAlongPath(m, P.Line(P.LEFT, P.RIGHT), run_time=r), "centre",
+                      True),
+    "GrowFromCenter": (_FILLED, lambda m, r: P.GrowFromCenter(m, run_time=r), "width", False),
+    "Write": (_LINE, lambda m, r: P.Write(m, run_time=r), "extent", False),
+}
+_SHAPES = {"23/30, X(23/30), 23/30": (23 / 30, 23 / 30, 23 / 30), "0.1, X(0.2), 0.1": (0.1, 0.2, 0.1)}
+
+
+def _drawn(read: str, on: bool, value):
+    """What a frame shows of the property: None where nothing of it is seen (off the scene, a
+    trim window of no length, no opacity, no width)."""
+    if not on or value is None:
+        return None
+    if read == "extent":
+        return None if value[1] - value[0] < 1e-6 else value
+    if read in ("opacity", "width"):
+        return None if value < 1e-6 else value
+    return value
+
+
+def _built(pld_ir, scene, read: str, frames) -> list:
+    evaluated, _, _, _ = _parity()
+    p = pld_ir.build(scene)
+    assert p.returncode == 0, p.stderr
+    out = []
+    for k in frames:
+        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
+              if d["colour"] == "red" and d["box"] is not None and d["opacity"] > 0]
+        if not ds:
+            out.append(None)
+            continue
+        (x0, y0, x1, y1), op = ds[0]["box"], ds[0]["opacity"]
+        value = {"extent": (x0, x1), "opacity": op, "width": x1 - x0, "centre": ((x0 + x1) / 2, (y0 + y1) / 2),
+                 "x": (x0 + x1) / 2}[read]
+        out.append(_drawn(read, True, value))
+    return out
+
+
+def _compare(got, want, what) -> None:
+    for k, (g, w) in enumerate(zip(got, want, strict=True)):
+        assert (g is None) == (w is None), f"{what}: frame {k}: built {g}, the release {w}"
+        if w is not None:
+            np.testing.assert_allclose(g, w, atol=1e-5, err_msg=f"{what}: frame {k}")
+
+
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+@pytest.mark.parametrize("name", [n for n in _NONOWN if n not in ("ShowPassingFlash", "FadeOut")])
+def test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape) -> None:
+    """V10's priority check: each class counted as a Succession member with a window not its
+    own (.animate 156, Create 142, FadeIn 90, Wait 80, MoveAlongPath 58, GrowFromCenter 20, Write
+    1) runs on the group's clock under the option, and every frame of its drawn property is the
+    release's (nonown_members.out): the trim window, the opacity, the centre, the width; for a
+    Wait, the shift after it. The two removers (ShowPassingFlash 1,760, FadeOut 174) are not
+    here: their restore at the end shows between their own end and the Succession's clean-up,
+    under either clock, where the release keeps them at their end state (held for C3's route)."""
+    make, anim, read, on0 = _NONOWN[name]
+    a, x, b = _SHAPES[shape]
+    m, z = make(), _sq(B, (0.0, -2.0, 0.0))
+    members = (TL.Wait(a), TL.Wait(x), m.animate(run_time=0.1).shift(P.RIGHT), TL.Wait(b)) if anim is None else \
+        (TL.Wait(a), anim(m, x), TL.Wait(b))
+    s = _manim(P.Succession(*members), z.animate(run_time=0.1).shift(P.UP), mobjects=((m, z) if on0 else (z,)))
+    run = _nonown_run()[f"{name} [{shape}]"]
+    want = [_drawn(read, on, v) for on, v in run]
+    got = _built(pld_ir, s, read, range(len(run)))
+    if read == "x":
+        got = [None if g is None else g - got[0] for g in got]
+    _compare(got, want, f"{name} [{shape}]")
+
+
+def test_a_succession_member_of_no_length_shows_its_end_at_its_hand_off(pld_ir) -> None:
+    """V10's zero-length member (nonown_members.out): a dot to (1, 0) in 0.2 s, (1, 1) in 0,
+    (2, 1) in 0.2 s; the second shows at frame 6, where the first hands off."""
+    d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
+    g = P.Succession(d.animate(run_time=0.2).move_to([1.0, 0.0, 0.0]), d.animate(run_time=0).move_to([1.0, 1.0, 0.0]),
+                     d.animate(run_time=0.2).move_to([2.0, 1.0, 0.0]))
+    run = _nonown_run()["zero-length member [to (1, 0) in 0.2, to (1, 1) in 0, to (2, 1) in 0.2]"]
+    _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre", range(len(run))),
+             [v for _, v in run], "zero-length member")
+
+
+def test_a_succession_under_ease_in_sine_hands_off_as_the_release(pld_ir) -> None:
+    """V10's Succession with a non-linear rate of its own (nonown_members.out): ease_in_sine
+    over a dot to (1, 0) in 0.3 s, then (1, 1) in 0.4 s; every frame is the release's."""
+    d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
+    g = P.Succession(d.animate(run_time=0.3).move_to([1.0, 0.0, 0.0]), d.animate(run_time=0.4).move_to([1.0, 1.0, 0.0]),
+                     rate_func=P.ease_in_sine)
+    run = _nonown_run()["ease_in_sine [to (1, 0) in 0.3, to (1, 1) in 0.4]"]
+    _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre", range(len(run))),
+             [v for _, v in run], "ease_in_sine")
