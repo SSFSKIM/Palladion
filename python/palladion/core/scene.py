@@ -14,6 +14,7 @@ import os
 import struct
 import re
 import sys
+import unicodedata
 import weakref
 from collections.abc import Callable, Mapping
 from fractions import Fraction
@@ -30,6 +31,7 @@ from palladion.ir import schema_fb as fb
 
 from . import nodes as N
 from . import timing as T
+from .invocation import scene_script
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -558,12 +560,123 @@ class Scene:
         os.replace(tmp, path)
 
 
-@functools.cache
 def _site_path(file: str) -> str:
+    """A site's file, or the script Python started on, as the package names it: from its root,
+    so the same from every working directory and naming no directory above the root (#287).
+
+    The root is the nearest directory above the file's real path that is a repository's: one
+    holding `.git` (a checkout's directory or a worktree's file, the runner's project root and
+    where C6's project walk stops), or the tree this SDK runs from, which a copy without git
+    (`tools/on`'s synced checkouts) still is. A file given by its real path gets the name a build
+    started at its root always wrote, as `examples/<scene>/scene.py`; a link inside the root,
+    which that name kept, is now named as its target. Being the nearest, a nested checkout's or a
+    submodule's file is named from its own root, and a file under no repository but below a
+    directory kept in git (a home, say) from that directory. A file under no root is its name
+    alone. Names below the root are spelled as their directories list them; where a directory
+    can be searched but not listed, as given.
+
+    A relative name is the working directory's, read as the system reads it (a link followed
+    before a `..` after it). A name that is no regular file (a directory is none), or a relative
+    one when there is no working directory to read, is its last non-empty component exactly as
+    given, or the empty string when it has none: a label with no separator (`<string>`,
+    call_site's `<unknown>`, `-c`, one a test gives a site) is kept, and no directory, the
+    working directory's included, is written. What a name resolves to is kept for the life of
+    the process: a link retargeted, or a file made, after its first use is still read as then."""
+    here = "" if os.path.isabs(file) else _working_directory()
+    if not file or here is None:
+        return _last(file)
+    return _site_of(os.path.join(here, file)) or _last(file)
+
+
+def _last(name: str) -> str:
+    return next((part for part in reversed(name.split(os.sep)) if part), "")
+
+
+def _working_directory() -> str | None:
     try:
-        return os.path.relpath(file)
-    except ValueError:
-        return file
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+# The repository this SDK runs from, found as `palladion.ir` finds the schema's version.
+_TREE = FsPath(__file__).resolve().parents[3]
+
+
+@functools.cache
+def _site_of(file: str) -> str | None:
+    """The name of the regular file (links followed) at the absolute path `file`; None when
+    there is none there, a directory being none."""
+    if not os.path.isfile(file):
+        return None
+    # The real path, so a link names its target, and the root found on that path itself, so the
+    # two are resolved alike; the names below the root as their directories hold them, so another
+    # case (or normalisation) of a name on a file system that folds it names the file one way.
+    path = FsPath(os.path.realpath(file))
+    root = next((d for d in path.parents if _is_root(d)), path.parent)
+    names, d = [], root
+    for name in path.relative_to(root).parts:
+        names.append(_as_held(d, name))
+        d /= name
+    return "/".join(names)
+
+
+def _is_root(d: FsPath) -> bool:
+    try:
+        return (d / ".git").exists() or os.path.samefile(d, _TREE)
+    except OSError:
+        return False
+
+
+def _as_held(directory: FsPath, name: str) -> str:
+    """`name` as `directory` lists it: itself; else the entry that is the same file, one equal
+    to it under case folding and normalisation first (another hard link of it is the same file
+    too); else, as when the directory cannot be listed, `name`."""
+    try:
+        entries = os.listdir(directory)
+        if name in entries:
+            return name
+        st = os.lstat(directory / name)
+    except OSError:
+        return name
+    folded = _folded(name)
+    alike = [e for e in entries if _folded(e) == folded]
+    return next((e for e in alike + entries if _same(directory / e, st)), name)
+
+
+def _folded(name: str) -> str:
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _same(path: FsPath, st: os.stat_result) -> bool:
+    try:
+        return os.path.samestat(os.lstat(path), st)
+    except OSError:
+        return False
+
+
+def _script_name() -> str:
+    """BuildInfo's script. While `sys.argv[0]` is, as a string, the script as typed (`_typed`),
+    the scene script Python was started on (`scene_script`), so a later change of directory
+    changes nothing. Any other `sys.argv[0]` (a name a caller set: a driver handing over to
+    another script, a label that only ends the started file's path, another spelling), a process
+    started on no scene script, or an interpreter without `sys.orig_argv`, is named by the same
+    rule from `sys.argv[0]`."""
+    argv0 = sys.argv[0] if sys.argv else ""
+    if not argv0:
+        return ""
+    started = scene_script()
+    if started is not None and argv0 == _typed(sys.modules["__main__"].__file__):
+        return _site_path(str(started))
+    return _site_path(argv0)
+
+
+def _typed(main_file: str) -> str | None:
+    """The first argument Python was started with that names `main_file` as a string: equal to
+    it, or its tail after a separator (CPython writes `__main__.__file__` as the startup directory
+    joined to the name typed)."""
+    return next((a for a in getattr(sys, "orig_argv", [])[1:] if a == main_file or main_file.endswith(os.sep + a)),
+                None)
 
 
 class _Emitter:
@@ -578,6 +691,7 @@ class _Emitter:
         # Equal tables are written once and shared (a buffer may be a DAG): most
         # nodes repeat the same constants, provenance lines and property lists.
         self._shared: dict[tuple, int] = {}
+        self._site_names: dict[str, str] = {}  # a site's file -> its name, for this build
         self.nodes: list[N.Node] = []
         self.node_index: dict[int, int] = {}
         self.interval_index = {id(iv): i for i, iv in enumerate(scene._intervals)}
@@ -598,15 +712,21 @@ class _Emitter:
         return i
 
     def provenance(self, site) -> int:
-        off = self._shared.get(("prov", site))
+        # Shared by the name and line written: one file under two spellings is one table, and two
+        # files written alike at one line (two repositories' `helper.py`, say) share one, as meant.
+        file = self._site_names.get(site[0])
+        if file is None:
+            file = self._site_names[site[0]] = _site_path(site[0])
+        key = ("prov", file, site[1])
+        off = self._shared.get(key)
         if off is not None:
             return off
         b = self.b
-        f = self.string(_site_path(site[0]))
+        f = self.string(file)
         fb.ProvenanceStart(b)
         fb.ProvenanceAddFile(b, f)
         fb.ProvenanceAddLine(b, site[1])
-        off = self._shared[("prov", site)] = fb.ProvenanceEnd(b)
+        off = self._shared[key] = fb.ProvenanceEnd(b)
         return off
 
     def expr_index(self, e: Expr) -> int:
@@ -1111,7 +1231,7 @@ class _Emitter:
             if r_off is not None:
                 fb.BlobAddRole(b, r_off)
             blobs.append(fb.BlobEnd(b))
-        sdk, script = self.string(SDK), self.string(_site_path(sys.argv[0]) if sys.argv and sys.argv[0] else "")
+        sdk, script = self.string(SDK), self.string(_script_name())
         fb.BuildInfoStart(b)
         fb.BuildInfoAddSdk(b, sdk)
         fb.BuildInfoAddScript(b, script)
