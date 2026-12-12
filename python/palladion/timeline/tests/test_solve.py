@@ -763,6 +763,21 @@ def test_two_disjoint_pinned_suspenders_in_reverse_authored_order_give_two_spans
         ("trim_start", (early,)), ("trim_start", (late,)), ("trim_end", (early,)), ("trim_end", (late,))}
 
 
+def test_spans_the_tree_orders_need_no_solver_in_a_build(monkeypatch, windows_route) -> None:
+    """Two suspenders of `e` in a Sequential: the tree orders their spans, so a build with
+    no solver orders them without asking for the solve (it is not refused)."""
+    from .test_emitter_surface import _Asks
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    first, second = Fade(a), Fade(a)
+    probe = _Asks(b, "_check", lambda c: [items for items, _ in c.suspension_spans(a.node, "trim_end")])
+    s.timeline = TL.Sequential(first, second, probe)
+    s.to_wire(for_build=True)
+    assert probe.got == [(first,), (second,)]
+
+
 # -- no solver: the windows route, and a build that refuses it ------------------------------
 def _ordering_scene():
     s = TL.Scene(fps=30)

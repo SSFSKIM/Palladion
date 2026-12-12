@@ -1318,8 +1318,10 @@ class Compiler(PresenceMixin):
         # `_clustered` gives the clusters as they close and `suspending` lists a remapped
         # Succession's members last: neither is the timeline's order, which a split needs.
         # Where the solve was read, the runs come in solved chronological order (runs split
-        # across branches the tree leaves unordered are not ordered by `_before`).
-        got = self._frames(need=False) if len(spans) > 1 else None
+        # across branches the tree leaves unordered are not ordered by `_before`). Nothing
+        # here asks for a solve: leaves of two clusters are ordered by the tree (`_clusters`),
+        # and a cluster splits into several spans only where `_gap` read the solve.
+        got = self.__dict__.get("_solved") if len(spans) > 1 else None
         if got is not None:
             frames = [self._interval_frames(iv, got) for _, iv in spans]
             if None not in frames:
