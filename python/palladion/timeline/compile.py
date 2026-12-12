@@ -700,10 +700,12 @@ class Compiler(PresenceMixin):
         - G3: it introduces or places something at its end, or removes something it does
           not leave invisible (`Animation._ends_invisible`).
 
-        A `Succession`'s member is not refused for its own window: Manim's hand-off
-        finishes it (`Succession.next_animation`, `Animation.finish`), which resumes its
-        updating there, as its own interval ends; its clean-up is the `Succession`'s.
-        Each refusal states the facts and one remedy, the play's run time."""
+        A `Succession`, and a `Succession`'s member at any depth, is not refused by G1 or G2:
+        the release finishes each member at its hand-off and the last where the time reaches
+        its end, and finish resumes its updating there (resume.out: frame 12 of 30 for a
+        0.4 s Succession, inside an AnimationGroup too), which is its own end here; its
+        clean-up is still the play's (G3). Each refusal states the facts and one remedy
+        (`_short_remedy`)."""
         from .presence import _subtree
 
         f = self.core.frame
@@ -714,8 +716,12 @@ class Compiler(PresenceMixin):
             child = self.root_child(a)
             if not self._positive(child) or own >= self.frames(child):
                 continue
-            nodes: dict[int, Node] = {id(n): n for n in self.suspended(a)}
-            mine = {id(x) for x in _played_leaves(a)}
+            # a Succession's members are finished at its hand-offs and its last one where the time
+            # reaches its end, its own end here, and finish resumes updating (resume.out): G1 and
+            # G2 read only what the item suspends outside every Succession
+            nodes: dict[int, Node] = {} if isinstance(played(a), Succession) else \
+                {id(n): n for n in self.suspended(a)}
+            mine = {id(x) for x in _suspending_leaves(a)}
             for (nid, _prop), ws in self.leaf_writers.items():
                 if any(id(w) in mine for w in ws) and nid in self.touched:
                     nodes.setdefault(nid, self.touched[nid][0])
@@ -754,9 +760,10 @@ class Compiler(PresenceMixin):
             + self._short_remedy(a, child, at_end))
 
     def _short_remedy(self, a, child, at_end: bool) -> str:
-        """The guard's one remedy, its text in this one place. A leaf or a group, and every
-        G1 and G2 refusal: the play's run time, which changes the item's length. A `Succession`
-        refused for its end (G3): a `Wait` appended, so that it ends with its play and its
+        """The guard's one remedy, its text in this one place. A leaf or a group: the play's
+        run time, which changes the item's length. A `Succession` (refused for its end, G3),
+        or a lagged group around one (whose run time of its own the build refuses): a `Wait`
+        appended, so that it ends with its play and its
         members keep their lengths (its own `run_time` dropped first where it is its members'
         and so changes nothing), printed only where the `Succession` it makes ends with the
         play in the compile's arithmetic: the release's float timings (`_manim_timings`), the
@@ -766,7 +773,11 @@ class Compiler(PresenceMixin):
 
         name, R, N = type(a).__name__, self._run_time(child), self.frames(child)
         g = played(a)
-        if not (at_end and isinstance(g, Succession)):
+        # a run time of its own would rescale a Succession, or a lagged group around one, which
+        # the build refuses: a Wait appended lengthens it at its members' pace instead
+        branched = isinstance(g, AnimationGroup) and not isinstance(g, Succession) and \
+            any(isinstance(x, Succession) for x, _, _ in g._branches())
+        if not (isinstance(g, Succession) or branched):
             return (f"Taking the remedy changes {name}'s length, so its frames move. "
                     f"Give `{name}` its play's run time, `run_time={R!r}`.")
         _, _, M, Rg = _manim_timings(g)
@@ -782,11 +793,14 @@ class Compiler(PresenceMixin):
                 ends = [float(x) for x in starts + rts]
                 M2 = max(ends)
                 T_ = self._period()
-                finish = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
-                if self._count(max(M2, R)) == N and finish == N:
+                if isinstance(g, Succession):
+                    end = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
+                else:  # a lagged group's own frames
+                    end = self._count(M2)
+                if self._count(max(M2, R)) == N and end == N:
                     drop = f"Drop its `run_time={g.run_time!r}` and append" if given else "Append"
-                    return f"{drop} `Wait({w!r})` to the Succession, so that it ends with its play."
-        return (f"End the Succession with its play: give it a last member, a Wait, that makes its run time "
+                    return f"{drop} `Wait({w!r})` to the {name}, so that it ends with its play."
+        return (f"End the {name} with its play: give it a last member, a Wait, that makes its run time "
                 f"take the play's {N} frames.")
 
     def _f1_of(self, during):
@@ -2875,6 +2889,21 @@ def _played_leaves(item) -> list:
         x = played(stack.pop(0))
         out.append(x)
         if isinstance(x, (AnimationGroup, Succession)):
+            stack[:0] = list(x.animations)
+    return out
+
+
+def _suspending_leaves(item) -> list:
+    """`item` and its members as they play, through groups but not into a `Succession` (whose
+    members the release finishes, and so resumes, at its own hand-offs and end); none for a
+    `Succession` itself."""
+    out, stack = [], [item]
+    while stack:
+        x = played(stack.pop(0))
+        if isinstance(x, Succession):
+            continue
+        out.append(x)
+        if isinstance(x, AnimationGroup):
             stack[:0] = list(x.animations)
     return out
 

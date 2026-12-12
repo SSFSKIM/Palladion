@@ -1401,3 +1401,56 @@ def test_a_gap_before_the_writer_listed_after_under_a_rate_past_1_is_refused() -
         "draws AnimationBuilder's rate function past 1, so its translation moves on, and this build holds its end "
         "value there. Give `AnimationBuilder` a rate function that holds at 1 past its end, as smooth does."))
     scene(None).to_wire()
+
+
+# -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------
+
+def _resume_scene(item, extra=()):
+    """`item(a, ...)` beside a 1 s Indicate, `a` following `b` (`always`)."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a, b, z = P.Square(), P.Circle().shift(2 * P.RIGHT), P.Triangle()
+    a.always.next_to(b, P.UP)
+    s.add(a, b, z)
+    s.timeline = TL.Sequential(TL.Parallel(item(a), P.Indicate(z, run_time=1)))
+    return s
+
+
+def test_a_short_succession_on_an_object_that_follows_builds() -> None:
+    """The release resumes the object at the Succession's hand-offs and at its own end, inside
+    an AnimationGroup too (resume.out: frame 12 of 30), where this build's freezes end: G1
+    does not refuse it."""
+    _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2))).to_wire()
+    _resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2)),
+                                             P.FadeIn(P.Dot(), run_time=0.4))).to_wire()
+
+
+def test_the_reviews_succession_is_g3s_and_its_wait_builds() -> None:
+    """The review's repro, Succession(Indicate(a, 0.2), ReplacementTransform(a, Circle(), 0.2)),
+    is refused for its end (G3: the target comes on at the play's end), not by G1, and the
+    remedy as worded builds."""
+    def make(wait):
+        return lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.ReplacementTransform(a, P.Circle(), run_time=0.2),
+                                      *((TL.Wait(0.6),) if wait else ()))
+
+    _refused(_resume_scene(make(False)), r"Succession at .* under " + re.escape(
+        f"{CLOCK}: Circle would come on screen at Succession's end. Succession lasts 0.4 s and its play 1.0 s (30 "
+        "frames); Manim puts Circle on screen when the play ends. Append `Wait(0.6)` to the Succession, so that it "
+        "ends with its play."))
+    _resume_scene(make(True)).to_wire()
+
+
+def test_a_lagged_group_around_a_succession_takes_a_wait_for_its_plain_members() -> None:
+    """A plain member of a short group around a Succession keeps its object frozen to the play's
+    end (the group finishes it in the clean-up), so G1 refuses; the group's own run time would
+    rescale the Succession, which is refused, so the remedy is a Wait appended, and it builds."""
+    def make(wait):
+        return lambda a: P.AnimationGroup(P.Succession(P.FadeIn(P.Dot(), run_time=0.2),
+                                                       P.FadeIn(P.Dot(), run_time=0.2)),
+                                          P.Indicate(a, run_time=0.4), *((TL.Wait(1.0),) if wait else ()))
+
+    _refused(_resume_scene(make(False)), r"AnimationGroup at .* under " + re.escape(
+        f"{CLOCK}: what Square follows and AnimationGroup does not write would follow again from AnimationGroup's "
+        "end, while what it writes holds. AnimationGroup lasts 0.4 s and its play 1.0 s (30 frames); Manim keeps "
+        "Square, rebuilt by always_redraw or written through a captured name, frozen until the play ends. Append "
+        "`Wait(1.0)` to the AnimationGroup, so that it ends with its play."))
+    _resume_scene(make(True)).to_wire()
