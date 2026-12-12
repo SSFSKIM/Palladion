@@ -76,6 +76,7 @@ function(pld_gpu_shader_library target)
     get_filename_component(name "${src}" NAME_WE)
     set(gen "${out}/${name}.gen.cpp")
     add_custom_command(OUTPUT "${gen}"
+      BYPRODUCTS "${out}/${name}.push.json"
       COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu --src "${abs}" --out-dir "${out}"
               --namespace "${A_NAMESPACE}" -I "${PLD_SHADERS_GPU}" ${flags}
               --slangc "${PLD_SLANGC}" --spirv-val "${PLD_SPIRV_VAL}" --depfile "${out}/${name}.d"
@@ -88,8 +89,9 @@ function(pld_gpu_shader_library target)
   endforeach()
   set(header "${out}/include/palladion/shaders/${target}.h")
   add_custom_command(OUTPUT "${header}"
-    COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu-header --out "${header}" --namespace "${A_NAMESPACE}" ${names}
-    DEPENDS "${PLD_SHADERC}"
+    COMMAND "${PLD_PYTHON}" "${PLD_SHADERC}" gpu-header --out "${header}" --namespace "${A_NAMESPACE}"
+            --layouts "${out}" ${names}
+    DEPENDS "${PLD_SHADERC}" ${gen_sources}
     COMMENT "pld_shaderc gpu-header ${target}.h"
     VERBATIM)
   add_library(${target} STATIC ${gen_sources} "${header}")

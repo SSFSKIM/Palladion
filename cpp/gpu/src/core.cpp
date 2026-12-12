@@ -2258,6 +2258,10 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     if (!open) why = "the pass is not open";
     else if (!p) why = "no pipeline";
     else if (pushBytes > kPushBytes) why = "a pushed block of " + std::to_string(pushBytes) + " bytes (at most 128)";
+    else if (p->pushBytes() != kPushBytesUnknown && pushBytes != p->pushBytes())
+        why = "a pushed block of " + std::to_string(pushBytes) + " bytes to pipeline '" + p->label() + "', whose entry " +
+              (p->pushBytes() ? "reads one of " + std::to_string(p->pushBytes()) + " (its padded size)"
+                              : std::string("reads none (push 0 bytes)"));
     else if (indirectUse >= 0 && (uint32_t(indirectUse) >= pd.useCount ||
                                   !(r.graph->uses[pd.firstUse + uint32_t(indirectUse)].stages & kStageIndirect)))
         why = "its arguments' use is not declared at kStageIndirect";
@@ -4321,6 +4325,7 @@ std::shared_ptr<Pipeline> DeviceImpl::computePipeline(const ComputePipelineDesc&
         p = backend_->computePipeline(desc, error);
     }
     if (!p) raise(error);
+    else detail::setPushBytes(*p, pushBytesOf(*desc.module, desc.entry));
     return p;
 }
 
@@ -4332,8 +4337,17 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
     } else if (opts_.mutation != Mutation::None && facts_.appleGpu && !desc.module->mutationSafe) {
         error = "render pipeline '" + desc.label + "': module '" + desc.module->id +
                 "' is not mutation-safe, and this device runs a mutation on an Apple GPU";
+    } else if (const uint32_t v = pushBytesOf(*desc.module, desc.vertex),
+               f = desc.fragment.empty() ? 0 : pushBytesOf(*desc.module, desc.fragment);
+               v != kPushBytesUnknown && f != kPushBytesUnknown && v && f && v != f) {
+        // A draw pushes one block: two stages that read blocks of different sizes cannot both be given theirs.
+        error = "render pipeline '" + desc.label + "': its vertex entry " + desc.vertex + " reads a pushed block of " +
+                std::to_string(v) + " bytes and its fragment entry " + desc.fragment + " one of " + std::to_string(f) +
+                "; a draw pushes one block";
     } else {
         p = backend_->renderPipeline(desc, error);
+        if (p)
+            detail::setPushBytes(*p, v == kPushBytesUnknown || f == kPushBytesUnknown ? kPushBytesUnknown : std::max(v, f));
     }
     if (!p) raise(error);
     return p;
@@ -4461,6 +4475,8 @@ bool deviceLockHeld(Device& d) {
     std::thread([&] { free = di.m_.tryLockElsewhere(); }).join();
     return !free;
 }
+
+void setPushBytes(Pipeline& p, uint32_t bytes) { p.pushBytes_ = bytes; }
 
 }  // namespace palladion::gpu::detail
 

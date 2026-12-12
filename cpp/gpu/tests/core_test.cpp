@@ -439,6 +439,83 @@ TEST(Recording, APushedBlockIsAtMost128Bytes) {
     EXPECT_EQ(r->state(), RecordingState::Refused);
 }
 
+// The pushed block's size, where the module records it (ShaderEntry::pushBytes): exactly the padded size of the block
+// the entry reads, refused by name otherwise; 0 for an entry that reads none; unchecked where the module records none.
+std::shared_ptr<const ShaderModule> sized(std::vector<ShaderEntry> entries) {
+    auto m = std::make_shared<ShaderModule>(*trace::module("sized"));
+    m->entries = std::move(entries);
+    return m;
+}
+
+TEST(Recording, APushedBlockIsExactlyTheSizeTheEntryReadsWhereTheModuleRecordsIt) {
+    Fixture f;
+    auto frame = f.admit();
+    auto m = sized({{"reads", EntryStage::Compute, {64, 1, 1}, 0, 0, 80}, {"none", EntryStage::Compute, {64, 1, 1}, 0, 0, 0},
+                    {"older", EntryStage::Compute, {64, 1, 1}, 0, 0}});
+    auto reads = f.d().computePipeline({m, "reads", "reads"}), none = f.d().computePipeline({m, "none", "none"}),
+         older = f.d().computePipeline({m, "older", "older"}), hand = f.d().computePipeline({trace::module("k"), "main", "k"});
+    ASSERT_TRUE(reads && none && older && hand);
+    EXPECT_EQ(reads->pushBytes(), 80u);
+    EXPECT_EQ(none->pushBytes(), 0u);
+    EXPECT_EQ(older->pushBytes(), kPushBytesUnknown);
+    EXPECT_EQ(hand->pushBytes(), kPushBytesUnknown);
+    const auto run = [&](Pipeline* p, uint32_t bytes) {
+        Builder b;
+        const uint32_t s = b.scratch();
+        b.compute({{s, W, kStageCompute}});
+        auto r = f.d().record(frame, b.build());
+        PassEncoder* e = r->list(0)->compute(0);
+        uint8_t push[kPushBytes] = {};
+        e->dispatch(p, push, bytes, 1);
+        const std::string why = r->refusal();
+        if (r->state() == RecordingState::Recording) e->end(), r->list(0)->end();
+        return why;
+    };
+    EXPECT_EQ(run(reads.get(), 80), "");
+    // The padded size: a C++ mirror 8 bytes short of the block's tail padding is refused, by name.
+    EXPECT_NE(run(reads.get(), 72).find("a pushed block of 72 bytes to pipeline 'reads', whose entry reads one of 80"),
+              std::string::npos);
+    EXPECT_EQ(run(none.get(), 0), "");
+    EXPECT_NE(run(none.get(), 16).find("reads none (push 0 bytes)"), std::string::npos);
+    EXPECT_EQ(run(older.get(), 24), "");  // unknown: not checked
+    EXPECT_EQ(run(hand.get(), 24), "");
+}
+
+TEST(Pipelines, ARenderPipelinesSizeIsItsStagesNonZeroOneAndTwoDifferentSizesAreRefused) {
+    Fixture f;
+    auto m = sized({{"vsNone", EntryStage::Vertex, {1, 1, 1}, 0, 0, 0}, {"vs16", EntryStage::Vertex, {1, 1, 1}, 0, 0, 16},
+                    {"fs16", EntryStage::Fragment, {1, 1, 1}, 0, 0, 16}, {"fs32", EntryStage::Fragment, {1, 1, 1}, 1, 0, 32},
+                    {"fsNone", EntryStage::Fragment, {1, 1, 1}, 0, 0, 0}});
+    const auto make = [&](const char* vs, const char* fs) {
+        RenderPipelineDesc r;
+        r.module = m, r.vertex = vs, r.fragment = fs, r.label = std::string(vs) + "/" + fs;
+        r.colors.push_back({Format::RGBA8Unorm});
+        return f.d().renderPipeline(r);
+    };
+    auto a = make("vsNone", "fs32"), b = make("vs16", "fsNone"), c = make("vs16", "fs16"), d = make("vsNone", "fsNone"),
+         depthOnly = make("vs16", "");
+    ASSERT_TRUE(a && b && c && d && depthOnly);
+    EXPECT_EQ(a->pushBytes(), 32u);  // a stage that reads no block beside one that does
+    EXPECT_EQ(b->pushBytes(), 16u);
+    EXPECT_EQ(c->pushBytes(), 16u);
+    EXPECT_EQ(d->pushBytes(), 0u);
+    EXPECT_EQ(depthOnly->pushBytes(), 16u);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    EXPECT_FALSE(make("vs16", "fs32"));  // two different non-zero sizes: a draw pushes one block
+    EXPECT_EQ(f.d().errorCount(), 1u);
+    // The refusal, raised with nothing in scope, goes with the next submission.
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    const Serial next = f.submitAll(r);
+    Completion done;
+    f.d().onComplete(next, [&](const Completion& c) { done = c; });
+    f.t->completeAll();
+    EXPECT_NE(done.what.find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
+              std::string::npos)
+        << done.what;
+}
+
 // A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
 // trace device's is 65535, lavapipe's too), on any backend, where the API alone would leave it undefined.
 TEST(Recording, ADispatchPastTheDevicesGroupLimitIsRefused) {

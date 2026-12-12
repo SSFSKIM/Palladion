@@ -478,9 +478,16 @@ uint64_t textureBytes(const TextureDesc&);
 // maxPushConstantsSize), whose first field is by convention the pass's root pointer. A kPassNoAddress pass has all 128
 // bytes for its parameter values and its textures' handles; the layer reserves none. Draws pull vertices through
 // pointers: there are no vertex buffers, bind groups or layouts. At record time the layer checks that a block is at
-// most kPushBytes; neither the layer nor the shader tool checks its size or its fields' offsets against the shader's
-// block, which its user keeps in step (byte for byte with the Slang declaration).
+// most kPushBytes and, where the module records it (ShaderEntry::pushBytes), exactly the size of the block the
+// pipeline's entry reads: its padded size, a multiple of its alignment, DescriptorHandle fields included, the same
+// number on both targets. A caller pushes the padded block, the trailing padding included. The shader tool emits each
+// block's size, alignment and top-level field offsets (palladion/shaders/<library>.h, push::<module>::<block>), and
+// refuses a module whose two targets lay a block out differently, so one C++ struct mirrors it on both backends.
 constexpr uint32_t kPushBytes = 128;
+// A ShaderEntry's pushBytes when the module does not record it (built by a shader tool older than the record, or made
+// by hand, such as trace::module): the push is then NOT checked against the shader's block. It does not mean "none":
+// an entry that reads no block records 0, and only a 0-byte push passes it.
+constexpr uint32_t kPushBytesUnknown = ~0u;
 
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
 // the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
@@ -495,6 +502,11 @@ struct ShaderEntry {
     // entry function every pushed block of its module, at the block's place in declaration order). The backend binds
     // the pushed block's bytes at each, so the block the entry reads is bound whichever it is. Zero: pushIndex alone.
     uint32_t pushMask = 0;
+    // The bytes a caller pushes to it: the padded size of the one block its code reads (the tool reads which from the
+    // entry's SPIR-V interface, which lists every global the entry uses, and refuses an entry that reads two; Metal's
+    // function takes every block of the module, pushMask, and the backend binds the same bytes at each, so the block
+    // read is the same one); 0 when it reads none; kPushBytesUnknown when the module does not record it.
+    uint32_t pushBytes = kPushBytesUnknown;
 };
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
@@ -512,6 +524,13 @@ struct ShaderModule {
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
 };
+
+// An entry's pushBytes; kPushBytesUnknown when the module does not describe the entry.
+inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
+    for (const ShaderEntry& e : m.entries)
+        if (e.name == entry) return e.pushBytes;
+    return kPushBytesUnknown;
+}
 
 // A compute entry's threads per group, from the module's reflection; 0 when the module does not describe the entry.
 inline uint32_t groupThreadsOf(const ShaderModule& m, std::string_view entry) {
@@ -566,6 +585,11 @@ struct RenderPipelineDesc {
 #if !defined(PALLADION_GPU_PIPELINE_GUARD)
 #define PALLADION_GPU_PIPELINE_GUARD 0
 #endif
+class Pipeline;
+namespace detail {
+void setPushBytes(Pipeline&, uint32_t);  // the device that made it
+}
+
 class Pipeline {
 public:
 #if PALLADION_GPU_PIPELINE_GUARD
@@ -580,6 +604,15 @@ public:
     // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the
     // module does not describe.
     virtual uint32_t groupThreads() const = 0;
+    // The bytes a dispatch or draw with it pushes (pushBytesOf its entry; a render pipeline's is the non-zero one of
+    // its two entries', or 0 when neither reads a block, and one whose entries read blocks of two different non-zero
+    // sizes is refused when made); kPushBytesUnknown, unchecked, when its module does not record it. Set by the device
+    // that made it.
+    uint32_t pushBytes() const { return pushBytes_; }
+
+private:
+    friend void detail::setPushBytes(Pipeline&, uint32_t);
+    uint32_t pushBytes_ = kPushBytesUnknown;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
