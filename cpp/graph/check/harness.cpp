@@ -172,10 +172,15 @@ Outcome execute(const Exec& ex, const Run& run) {
     gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
     if (!adm.frame) return fail("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
     std::shared_ptr<gpu::Frame> frame = adm.frame;
-    // Every exit below lets the frame and the recording go, after whatever was submitted has completed.
+    // Every exit below lets the frame and the recording go, after whatever was submitted has completed: the instance and
+    // the Pipelines set (ctx.pipelines, held by `ex`) outlive the wait on every submission made from them (N2's rule).
+    // An exception between the recording and its wait (an allocation, a thread not started) takes the same path, through
+    // `settled` below.
     std::shared_ptr<gpu::Recording> rec;
     gpu::Serial last = 0;
+    bool finished = false;
     const auto finish = [&](std::string m) {
+      finished = true;
       if (rec && rec->state() == gpu::RecordingState::Recording) rec->drop();
       if (ex.settle) ex.settle();
       else if (last) {
@@ -189,6 +194,12 @@ Outcome execute(const Exec& ex, const Run& run) {
       frame.reset();
       return m.empty() ? std::string() : "unit " + std::to_string(ui) + ": " + m;
     };
+    struct Settled {
+      std::function<void()> run;
+      ~Settled() { run(); }
+    } settled{[&] {
+      if (!finished) finish({});
+    }};
     if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
     rec = dev.record(frame, u.graph, u.bindings, u.labels);
     if (rec->state() != gpu::RecordingState::Recording) return fail(finish("refused: " + rec->refusal()));

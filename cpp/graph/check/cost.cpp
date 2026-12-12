@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -140,18 +141,29 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
   return ns;
 }
 
+std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
+
+/// The case's pipelines, each with its entry's threads per group (kinds.h's `threads`: the module's reflection).
 struct Pipes {
   gpu::Device& d;
   std::vector<std::shared_ptr<gpu::Pipeline>> made;
+  std::map<const gpu::Pipeline*, Threads> threads_of;
   gpu::Pipeline* get(const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
     gpu::ComputePipelineDesc desc{m, entry, m->id + "." + entry};
     made.push_back(d.computePipeline(desc));
     EXPECT_TRUE(made.back()) << desc.label;
+    threads_of[made.back().get()] = threads(m, entry);
     return made.back().get();
   }
+  /// Groups covering w (x) or h (y) with the entry's own counts.
+  std::uint32_t gx(const gpu::Pipeline* p, std::uint32_t w) const { return groups(w, threads_of.at(p)[0]); }
+  std::uint32_t gy(const gpu::Pipeline* p, std::uint32_t h) const { return groups(h, threads_of.at(p)[1]); }
+  /// Groups covering n records along x alone: the pipeline's product (groupThreads) where the entry is one-dimensional.
+  std::uint32_t line(const gpu::Pipeline* p, std::uint32_t n) const {
+    const Threads& t = threads_of.at(p);
+    return groups(n, t[1] == 1 && t[2] == 1 && p->groupThreads() == t[0] ? t[0] : 0);
+  }
 };
-
-std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return (n + s - 1) / s; }
 
 /// A graph: source -> A (RGBA32F); timestamp; `kReps` passes of `body` (which declares its own uses); timestamp.
 struct Bench {
@@ -186,7 +198,6 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
 double one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
                   std::uint32_t h, const std::function<std::vector<std::uint8_t>(std::uint64_t in, std::uint64_t out)>& push,
                   std::uint32_t flags = 0) {
-  (void)pipes;
   Bench b(w, h);
   const std::uint32_t o = b.g.texture(fmt, w, h);
   b.t0 = b.g.pass(gpu::PassKind::Timestamp, {});
@@ -197,11 +208,11 @@ double one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipe
   return time_graph(d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
     if (p == 0) {
       SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
-      e->dispatch(source, &s, sizeof s, groups(w, 8), groups(h, 8));
+      e->dispatch(source, &s, sizeof s, pipes.gx(source, w), pipes.gy(source, h));
       return;
     }
     const std::vector<std::uint8_t> bytes = push(e->handle(0), e->handle(1));
-    e->dispatch(k, bytes.data(), std::uint32_t(bytes.size()), groups(w, 8), groups(h, 8));
+    e->dispatch(k, bytes.data(), std::uint32_t(bytes.size()), pipes.gx(k, w), pipes.gy(k, h));
   });
 }
 
@@ -229,7 +240,7 @@ class GraphCost : public ::testing::TestWithParam<std::pair<std::uint32_t, std::
 TEST_P(GraphCost, ContractionPin) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}};
+    Pipes pp{*d, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* pinned = pp.get(sh::fused(), "csF3");
     gpu::Pipeline* free = pp.get(palladion::graph::control::fused(), "csF3");
@@ -249,7 +260,7 @@ TEST_P(GraphCost, ContractionPin) {
 TEST_P(GraphCost, RoundingInTheKernel) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}};
+    Pipes pp{*d, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     const auto push = [&](std::uint64_t in, std::uint64_t out) {
       const auto v = link_params("g.mad.h16", 9);
@@ -275,7 +286,7 @@ TEST_P(GraphCost, RoundingInTheKernel) {
 TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}};
+    Pipes pp{*d, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* pushed = pp.get(sh::pkg_effect(), "csFrameEffect");
     gpu::Pipeline* textured = pp.get(sh::cost(), "csTintFromTexture");
@@ -308,11 +319,11 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
             }
             if (p == 0) {
               SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
-              e->dispatch(src, &s, sizeof s, groups(w, 8), groups(h, 8));
+              e->dispatch(src, &s, sizeof s, pp.gx(src, w), pp.gy(src, h));
               return;
             }
             TexParamsPush q{{0, 0}, {w, h}, e->handle(0), e->handle(1), e->handle(2)};
-            e->dispatch(textured, &q, sizeof q, groups(w, 8), groups(h, 8));
+            e->dispatch(textured, &q, sizeof q, pp.gx(textured, w), pp.gy(textured, h));
           },
           [&](gpu::Frame& f) {
             auto s = f.stream(g.slots[stream].key, 32);
@@ -327,7 +338,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
 TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}};
+    Pipes pp{*d, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* effect = pp.get(sh::pkg_effect(), "csFrameEffect");
     gpu::Pipeline* encode = pp.get(sh::kinds(), "csToBytes");
@@ -354,20 +365,20 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
       return time_graph(*d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
         if (p == 0) {
           SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
-          e->dispatch(src, &s, sizeof s, groups(w, 8), groups(h, 8));
+          e->dispatch(src, &s, sizeof s, pp.gx(src, w), pp.gy(src, h));
           return;
         }
         const gpu::PassDecl& pd = g.passes[p];
         if (!separate && pd.useCount == 1) return;  // the unused texture's pass (rule 3): opened, nothing dispatched
         if (separate && (pd.flags & gpu::kPassNoAddress)) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
-          e->dispatch(effect, &q, sizeof q, groups(w, 8), groups(h, 8));
+          e->dispatch(effect, &q, sizeof q, pp.gx(effect, w), pp.gy(effect, h));
         } else if (separate) {
           RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
-          e->dispatch(encode, &q, sizeof q, groups(n, 64));
+          e->dispatch(encode, &q, sizeof q, pp.line(encode, n));
         } else {
           EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0), 0};
-          e->dispatch(fused, &q, sizeof q, groups(n, 64));
+          e->dispatch(fused, &q, sizeof q, pp.line(fused, n));
         }
       });
     };

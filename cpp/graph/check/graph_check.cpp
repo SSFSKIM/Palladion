@@ -7,6 +7,7 @@
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 
@@ -23,7 +24,6 @@ Exec exec(gpu::Device& d) {
   std::optional<Exec> x = make_exec(d, true, {}, &e);
   EXPECT_TRUE(x) << e;
   if (!x) return {};
-  x->control_binds = testkit::executor() != "lavapipe";
   return *x;
 }
 

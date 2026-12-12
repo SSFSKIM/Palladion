@@ -4,7 +4,8 @@
 // checked against the CPU's values.
 //
 //   fusion     fused equals unfused bit for bit, per chain and seed, with the elided products in binary16 and 8-bit;
-//              the control (the same kernels without the pin) differs from the unfused chain on at least one word
+//              the control (the fused form with the last multiply operand one ulp off: exact.h) differs from the
+//              unfused chain on every executor, by construction
 //   insertion  a package-style data texel (stage 1), frame effect and frame filter (stage 6), each a kPassNoAddress
 //              pass inserted into a graph that rendered without it; the effect separate and specialised, equal bits
 //   identity   g.field's GPU and CPU members: equal bytes under every pick of the chooser, and the CPU's values

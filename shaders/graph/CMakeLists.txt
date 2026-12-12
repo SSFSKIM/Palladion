@@ -13,10 +13,10 @@ pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_
   SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_effect.slang pkg_filter.slang effect_encode.slang
           cost.slang)
 
-# The fusion control: the same fused kernels built WITHOUT the pin, test-only (the kinds g.ctl.F1 to F4, which the
-# registry takes as plain implementations and never as a fused form). It must differ from the unfused chain on at least
-# one input on each GPU. Safe on a GPU: an unmutated device, derived synchronisation, straight-line kernels with no loop
-# and no index taken from data (fused.slang).
+# The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
+# the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).
+# The fusion arm's control is not this build: it is the pinned fused form on an operand one ulp off (cpp/graph/check/
+# exact.h), which differs by construction where a driver's contraction would differ only by its choice.
 pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::control SOURCES fused.slang)
 
 # The recorded hardware-rounding cases (graph-check's HardwareRoundingRecorded, graph-cost's pair): the fused kernels and
@@ -24,3 +24,4 @@ pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::con
 # library of their own, outside the required set: the required cases keep roundUnorm8 and roundHalf.
 pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT
   SOURCES fused_hw8.slang fused_hw16.slang cost_hw.slang)
+

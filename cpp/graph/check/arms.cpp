@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "exact.h"
+#include "palladion/shaders/pld_graph_shaders.h"
 #include "palladion/graph/registry.h"
 
 namespace palladion::graph::check {
@@ -64,18 +65,23 @@ Builder source_graph(std::uint32_t seed) {
   };
 }
 
-Builder chain_graph(const Chain& ch, std::uint32_t seed) {
-  return [ch, seed](const RegistrySnapshot& r) {
+/// A fusion chain over g.source; for the control, its last link's multiply operand moved one unit in the last place
+/// (exact.h's ulp_moved), so the registered fused form runs on an input that differs by construction.
+Builder chain_graph(const Chain& ch, std::uint32_t seed, bool control = false) {
+  return [ch, seed, control](const RegistrySnapshot& r) {
     GraphBuilder b(r);
     NodeRef last = b.add("g.source", {Value::u32(seed)});
-    for (std::size_t l = 0; l < ch.links.size(); ++l)
-      last = b.add(ch.links[l], floats8(link_params(ch.links[l], seed * 16 + std::uint32_t(l))), {{Input::of(last)}});
+    for (std::size_t l = 0; l < ch.links.size(); ++l) {
+      std::array<float, 8> p = link_params(ch.links[l], seed * 16 + std::uint32_t(l));
+      if (control && l + 1 == ch.links.size()) p = ulp_moved(ch.links[l], p);
+      last = b.add(ch.links[l], floats8(p), {{Input::of(last)}});
+    }
     encode(b, last);
     return b.build();
   };
 }
 
-/// The chain computed by one node of kind `kind` (the control, or a recorded hardware-rounding kind).
+/// The chain computed by one node of kind `kind` (a recorded hardware-rounding kind).
 Builder whole_chain_graph(const Chain& ch, const std::string& kind, std::uint32_t seed) {
   return [ch, kind, seed](const RegistrySnapshot& r) {
     GraphBuilder b(r);
@@ -238,17 +244,20 @@ void fusion_arm(const Exec& ex) {
   const Outcome src = go(ex, run("fusion.source", source_graph(1)));
   if (ex.kernels)
     EXPECT_EQ(picture_differs(output(src), [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 1); }), 0u);
-  std::uint64_t control_total = 0;
+  // The control: the fused form on the chain whose last multiply operand is one unit in the last place off. It differs
+  // from the unfused chain by construction, not by a driver's choice (exact.h; the CPU test shows it on every chain and
+  // seed), so it is required to differ on every executor: the arm can see a one-unit difference in what it guards.
   for (const Chain& ch : chains()) {
-    std::uint64_t control_chain = 0, words = 0;
+    std::uint64_t control_chain = 0, predicted = 0, words = 0;
     for (std::uint32_t seed : {1u, 2u, 3u}) {
       const std::string n = "fusion." + ch.fused + ".seed" + std::to_string(seed);
       const Outcome u = go(ex, run(n + ".unfused", chain_graph(ch, seed), {{"unfused", 1}}));
       const Outcome f = go(ex, run(n + ".fused", chain_graph(ch, seed)));
-      const Outcome c = go(ex, run(n + ".control", whole_chain_graph(ch, ch.control, seed)));
+      const Outcome c = go(ex, run(n + ".control", chain_graph(ch, seed, true)));
       EXPECT_TRUE(u.chains.empty()) << n;
       EXPECT_EQ(f.chains, std::vector<std::string>{ch.fused}) << n << ": the fused form was not taken";
       EXPECT_TRUE(f.uses(ch.fused)) << n;
+      EXPECT_EQ(c.chains, std::vector<std::string>{ch.fused}) << n << ": the control did not take the fused form";
       EXPECT_EQ(u.count(".op"), ch.links.size()) << n << ": the unfused chain runs one pass per link";
       if (!ex.kernels) continue;
       const std::uint64_t d = differing(output(u), output(f));
@@ -260,17 +269,16 @@ void fusion_arm(const Exec& ex) {
                                 return chain_texel(ch, chain_params(ch, seed), x, y, seed);
                               });
       control_chain += differing(output(u), output(c));
+      predicted += control_differs(ch, seed, kW, kH);
       words += output(u).size() / 4;
     }
-    if (ex.kernels)
-      std::printf("graph-check fusion %s: fused equals unfused on 3 seeds; the control (no pin) differs in %llu of %llu "
-                  "words (%s)\n", ch.fused.c_str(), (unsigned long long)control_chain, (unsigned long long)words,
-                  ex.control_binds ? "required to differ" : "recorded, not required, on this executor");
-    control_total += control_chain;
+    if (!ex.kernels) continue;
+    std::printf("graph-check fusion %s: fused equals unfused on 3 seeds; the control (the last multiply operand one ulp "
+                "off) differs in %llu of %llu words, the CPU's chain in %llu (required to differ)\n", ch.fused.c_str(),
+                (unsigned long long)control_chain, (unsigned long long)words, (unsigned long long)predicted);
+    EXPECT_GT(control_chain, 0u) << ch.fused << ": the fusion control did not differ from the unfused chain: the arm "
+                                                "cannot see a one-unit difference on this executor";
   }
-  if (ex.kernels && ex.control_binds)
-    EXPECT_GT(control_total, 0u) << "the fusion control did not differ from the unfused chain: the arm cannot see what "
-                                    "it guards on this executor";
 }
 
 void insertion_arm(const Exec& ex) {
@@ -417,7 +425,10 @@ void tuning_arm(const Exec& ex) {
         EXPECT_EQ(copies ? copies : o.count("g.encode#"), parts) << n << ": the band split";
       }
       if (field->name == "dispatch_limit") {
-        const std::uint64_t gx = kW / 8, gy = kH / 8, rows = std::max<std::uint64_t>(1, v / gx);
+        // g.source's tiles are rows of its groups, at its entry's own threads per group (kinds.h's `threads`).
+        const Threads t = threads(palladion::graph::shaders::kinds(), "csSource");
+        const std::uint64_t gx = (kW + t[0] - 1) / t[0], gy = (kH + t[1] - 1) / t[1],
+                            rows = std::max<std::uint64_t>(1, v / gx);
         EXPECT_EQ(o.count("g.source#"), std::size_t((gy + rows - 1) / rows)) << n << ": the dispatch split";
       }
       if (field->name == "lists_per_frame") EXPECT_EQ(o.lists, std::uint32_t(v)) << n << ": the cut into lists";
@@ -429,7 +440,7 @@ void tuning_arm(const Exec& ex) {
                    output(base), "default", output(o), n.c_str(),
                    [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 11); },
                    [](std::uint32_t x, std::uint32_t y) {
-                     static const Chain tuned{"tuning", "", {"g.mad.h16", "g.over.f32"}, "", ""};
+                     static const Chain tuned{"tuning", {"g.mad.h16", "g.over.f32"}, "", ""};
                      const std::array<std::array<float, 8>, 2> p{link_params("g.mad.h16", 51), link_params("g.over.f32", 52)};
                      return chain_texel(tuned, p, x, y, 11);
                    });
@@ -510,7 +521,7 @@ std::vector<Run> job_runs() {
   for (const Chain& ch : chains()) {
     out.push_back(run("job." + ch.fused + ".unfused", chain_graph(ch, 1), {{"unfused", 1}}));
     out.push_back(run("job." + ch.fused + ".fused", chain_graph(ch, 1)));
-    out.push_back(run("job." + ch.fused + ".control", whole_chain_graph(ch, ch.control, 1)));
+    out.push_back(run("job." + ch.fused + ".control", chain_graph(ch, 1, true)));
   }
   out.push_back(run("job.texel", tag_graph(false, true)));
   out.push_back(run("job.effect.separate", effect_graph(), {{"unfused", 1}}));

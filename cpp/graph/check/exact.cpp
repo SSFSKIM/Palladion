@@ -129,4 +129,23 @@ std::array<float, 4> effect_texel(std::uint32_t x, std::uint32_t y, Half half) {
   return o;
 }
 
+std::array<float, 8> ulp_moved(const std::string& kind, std::array<float, 8> p) {
+  const int first = op_of(kind) == Op::Lerp ? 4 : 0;
+  for (int i = first; i < first + 4; ++i) p[i] = from(bits(p[i]) + 1u);
+  return p;
+}
+
+std::uint64_t control_differs(const Chain& ch, std::uint32_t seed, std::uint32_t width, std::uint32_t height) {
+  const std::vector<std::array<float, 8>> p = chain_params(ch, seed);
+  std::vector<std::array<float, 8>> q = p;
+  q.back() = ulp_moved(ch.links.back(), q.back());
+  std::uint64_t n = 0;
+  for (std::uint32_t y = 0; y < height; ++y)
+    for (std::uint32_t x = 0; x < width; ++x) {
+      const std::array<float, 4> a = chain_texel(ch, p, x, y, seed), b = chain_texel(ch, q, x, y, seed);
+      for (int i = 0; i < 4; ++i) n += bits(a[i]) != bits(b[i]);
+    }
+  return n;
+}
+
 }  // namespace palladion::graph::check

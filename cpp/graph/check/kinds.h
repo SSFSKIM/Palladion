@@ -16,7 +16,6 @@
 //   stage 6   g.source {seed}: hashed values, written in tiles (the dispatch split, `dispatch_limit`)
 //             g.shapes {seed, cell}: flat cells with entity ids (an ids port)
 //             g.<op>.<form> {p: 8 floats}, op mad (a*b+c), over (c+(1-a)*b), lerp; form h16, u8, f32: pointwise
-//             g.ctl.F1..F4 {p0, p1, p2}: the fusion control (the fused kernels built without the pin)
 //             g.hw8.F<n>, g.hw16.F<n> {p0, p1, p2}: recorded, the fused kernels with the targets' own 8-bit or binary16
 //             pack and unpack in place of the forms' rounding (never a fused form; failing nothing)
 //             g.blur {radius} keep, identity at 0;  g.warp {k: 4 floats} remap;  both with an ids port
@@ -61,6 +60,17 @@ struct CheckFrame {
   std::uint32_t width = 0, height = 0;  // the frame's extent (CPU work has no raster of its own: CpuContext)
 };
 
+// ---- Threads per group -------------------------------------------------------------------------------------------
+
+/// An entry's threads per group along x, y and z: its [numthreads], as the module's reflection gives them
+/// (ShaderEntry.threads). Nothing here assumes 8x8 or 64: a dispatch covers its extent with the entry's own counts, and
+/// a one-dimensional dispatch takes the pipeline's product (Pipeline::groupThreads) when it equals the entry's x.
+/// Throws when the module describes no compute entry of that name: an error of registration, never of a record callback.
+using Threads = std::array<std::uint32_t, 3>;
+Threads threads(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry);
+/// The same, for an entry dispatched along x alone: throws unless its y and z counts are 1.
+Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry);
+
 // ---- Registration ------------------------------------------------------------------------------------------------
 
 /// The forms, kinds, implementations (each declaring its pipelines, Executable::pipelines), fused forms, preset lines
@@ -70,7 +80,6 @@ void register_check(Registry& r);
 /// The fused forms of the fusion arm, each with its chain's kinds, in link order.
 struct Chain {
   std::string fused;                  // g.fuse.F<n>
-  std::string control;                // g.ctl.F<n>
   std::vector<std::string> links;     // the kinds
   /// The recorded hardware-rounding kinds (fused_hw8.slang, fused_hw16.slang): the fused kernel with the 8-bit, or the
   /// binary16, products rounded by the target's own pack and unpack. Empty where the chain elides no product of that

@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "arms.h"
 #include "exact.h"
@@ -137,7 +138,7 @@ TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
   }
   EXPECT_EQ(hw8_texels, 51420u) << "KosmicKrisp's hardware 8-bit record";
   std::uint64_t effect = 0, tuning = 0;
-  const Chain tuned{"tuning", "", {"g.mad.h16", "g.over.f32"}, "", ""};
+  const Chain tuned{"tuning", {"g.mad.h16", "g.over.f32"}, "", ""};
   const std::array<std::array<float, 8>, 2> tp{link_params("g.mad.h16", 51), link_params("g.over.f32", 52)};
   for (std::uint32_t y = 0; y < 128; ++y)
     for (std::uint32_t x = 0; x < 128; ++x) {
@@ -147,6 +148,21 @@ TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
     }
   EXPECT_EQ(effect, 65524u) << "insertion: the effect separate (stored to binary16) against specialised";
   EXPECT_EQ(tuning, 65504u) << "tuning: unfused=1 against the default";
+}
+
+// ---- The fusion control's proof: it differs by construction ---------------------------------------------------------
+
+// On every chain and seed the fusion arm runs, the chain with its last multiply operand one ulp off stores at least one
+// word that the chain does not, computed with every binary32 operation rounded on its own (exact.cpp): so the control
+// can never reach a GPU unable to differ. The counts are printed for the record.
+TEST(Control, DiffersByConstructionOnEveryChainAndSeed) {
+  for (const Chain& ch : chains())
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+      const std::uint64_t n = control_differs(ch, seed, 128, 128);
+      std::printf("control %s seed %u: %llu of %u words differ\n", ch.fused.c_str(), seed, (unsigned long long)n,
+                  128u * 128u * 4u);
+      EXPECT_GT(n, 0u) << ch.fused << " seed " << seed;
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

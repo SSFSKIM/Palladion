@@ -9,7 +9,6 @@
 
 #include "../tests/test_kinds.h"
 #include "palladion/graph/graph.h"
-#include "palladion/shaders/pld_graph_control_shaders.h"
 #include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 
@@ -80,6 +79,20 @@ bool warp_source(std::uint32_t x, std::uint32_t y, const std::array<float, 4>& k
   return true;
 }
 
+Threads threads(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry) {
+  for (const gpu::ShaderEntry& e : m->entries)
+    if (e.name == entry && e.stage == gpu::EntryStage::Compute && e.threads[0] && e.threads[1] && e.threads[2])
+      return {e.threads[0], e.threads[1], e.threads[2]};
+  throw std::runtime_error("graph-check: module '" + m->id + "' describes no compute entry '" + std::string(entry) + "'");
+}
+
+Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::string_view entry) {
+  const Threads t = threads(m, entry);
+  if (t[1] != 1 || t[2] != 1)
+    throw std::runtime_error("graph-check: entry '" + std::string(entry) + "' of '" + m->id + "' is not one-dimensional");
+  return t;
+}
+
 namespace {
 
 // ---- Recording helpers -----------------------------------------------------------------------------------------
@@ -119,7 +132,8 @@ std::pair<std::uint32_t, std::uint32_t> band_records(std::uint64_t part_bytes, s
   return {std::uint32_t(per * rep), std::uint32_t(n)};
 }
 
-std::uint32_t groups(std::uint32_t n, std::uint32_t size) { return (n + size - 1) / size; }
+/// Groups covering n threads at `size` a group (none when the size is 0: an entry the module does not describe).
+std::uint32_t groups(std::uint32_t n, std::uint32_t size) { return size ? (n + size - 1) / size : 0; }
 
 UseTemplate use(SlotRef s, Access a, std::uint32_t stages, std::uint16_t parts = 0) {
   UseTemplate u;
@@ -282,10 +296,10 @@ std::uint32_t record_bands(const SizeContext& c) {
 
 const std::vector<Chain>& chains() {
   static const std::vector<Chain> c = {
-      {"g.fuse.F1", "g.ctl.F1", {"g.mad.h16", "g.over.f32"}, "", "g.hw16.F1"},
-      {"g.fuse.F2", "g.ctl.F2", {"g.over.u8", "g.lerp.f32"}, "g.hw8.F2", ""},
-      {"g.fuse.F3", "g.ctl.F3", {"g.lerp.h16", "g.mad.u8", "g.over.f32"}, "g.hw8.F3", "g.hw16.F3"},
-      {"g.fuse.F4", "g.ctl.F4", {"g.mad.u8", "g.lerp.h16", "g.mad.f32"}, "g.hw8.F4", "g.hw16.F4"},
+      {"g.fuse.F1", {"g.mad.h16", "g.over.f32"}, "", "g.hw16.F1"},
+      {"g.fuse.F2", {"g.over.u8", "g.lerp.f32"}, "g.hw8.F2", ""},
+      {"g.fuse.F3", {"g.lerp.h16", "g.mad.u8", "g.over.f32"}, "g.hw8.F3", "g.hw16.F3"},
+      {"g.fuse.F4", {"g.mad.u8", "g.lerp.h16", "g.mad.f32"}, "g.hw8.F4", "g.hw16.F4"},
   };
   return c;
 }
@@ -323,20 +337,20 @@ void register_check(Registry& r) {
       return one(pass("source", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC, UseTemplate::kPerRepetition)},
                       Axis::Tile));
     };
-    i.exec.sizes = [](const SizeContext& c) {
+    i.exec.sizes = [t = threads(kinds, "csSource")](const SizeContext& c) {
       Sizes s;
-      const std::uint32_t gx = groups(c.width, 8), gy = groups(c.height, 8);
+      const std::uint32_t gx = groups(c.width, t[0]), gy = groups(c.height, t[1]);
       const std::uint64_t rows = c.dispatch_limit ? std::max<std::uint64_t>(1, c.dispatch_limit / gx) : gy;
       s.tiles = std::uint32_t((gy + rows - 1) / rows);
       return s;
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(kinds, "csSource")](RecordContext& c) {
       with_pass(c, pipe(c, 0), [&](Pass& p) {
-        const std::uint32_t gy = groups(c.height, 8), rows = (gy + c.count - 1) / c.count;
+        const std::uint32_t gy = groups(c.height, t[1]), rows = (gy + c.count - 1) / c.count;
         const std::uint32_t y0 = std::min(gy, c.repetition * rows), y1 = std::min(gy, y0 + rows);
-        SourcePush push{{0, y0 * 8}, {c.width, std::min(c.height, y1 * 8) - std::min(c.height, y0 * 8)}, c.nodes[0]->params[0].u, 0,
-                        p.handle(0)};
-        dispatch(p, pipe(c, 0), push, groups(c.width, 8), y1 - y0);
+        SourcePush push{{0, y0 * t[1]}, {c.width, std::min(c.height, y1 * t[1]) - std::min(c.height, y0 * t[1])},
+                        c.nodes[0]->params[0].u, 0, p.handle(0)};
+        dispatch(p, pipe(c, 0), push, groups(c.width, t[0]), y1 - y0);
       });
     };
     g.impl(std::move(i), {{kinds, "csSource"}});
@@ -356,12 +370,12 @@ void register_check(Registry& r) {
       if (s[0].ids) u.push_back(use(SlotRef::output(Port::Ids), W, kC));
       return one(pass("shapes", gpu::PassKind::Compute, std::move(u)));
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(kinds, "csShapes")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         ShapesPush push{p.address(1), {c.width, c.height}, c.nodes[0]->params[0].u, std::max(1u, c.nodes[0]->params[1].u),
                         p.has(1) ? 1u : 0u, 0, p.handle(0)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{kinds, "csShapes"}});
@@ -377,13 +391,13 @@ void register_check(Registry& r) {
       i.kind = i.id = id;
       i.forms = {std::string("g.") + fm.form, "", {}};
       i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "op"); };
-      i.exec.record = [](RecordContext& c) {
+      i.exec.record = [t = threads(sh::ops(), std::string(op.entry) + "_" + fm.form)](RecordContext& c) {
         gpu::Pipeline* pl = pipe(c, 0);
         with_pass(c, pl, [&](Pass& p) {
           const Value& v = c.nodes[0]->params[0];
           OpPush push{{v.f[0], v.f[1], v.f[2], v.f[3]}, {v.f[4], v.f[5], v.f[6], v.f[7]}, {0, 0}, {c.width, c.height},
                       p.handle(0), p.handle(1)};
-          dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+          dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
         });
       };
       i.exec.pointwise = Pointwise{op.fn, fm.rounding};
@@ -392,14 +406,14 @@ void register_check(Registry& r) {
     }
 
   // One node per chain computing the whole chain with one of the fused kernels, registered as a plain implementation
-  // (never a fused form): the fusion control (the kernels without the pin), and the recorded hardware-rounding kinds.
+  // (never a fused form): the recorded hardware-rounding kinds.
   const auto whole_chain = [&](const std::string& id, std::shared_ptr<const gpu::ShaderModule> module, std::size_t n) {
     g.kind(stage6(id, {port("in", display())}, {f32("p0", 8), f32("p1", 8), f32("p2", 8)}));
     Implementation i;
     i.kind = i.id = id;
     i.forms = {"g.f32", "", {}};
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "chain"); };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(module, "csF" + std::to_string(n + 1))](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         FusedPush push{};
@@ -407,7 +421,7 @@ void register_check(Registry& r) {
           for (int q = 0; q < 8; ++q) push.p[l * 2 + q / 4][q % 4] = c.nodes[0]->params[l].f[q];
         push.extent[0] = c.width, push.extent[1] = c.height;
         push.input = p.handle(0), push.output = p.handle(1);
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{std::move(module), "csF" + std::to_string(n + 1)}});
@@ -415,7 +429,6 @@ void register_check(Registry& r) {
   };
   for (std::size_t n = 0; n < chains().size(); ++n) {
     const Chain& ch = chains()[n];
-    whole_chain(ch.control, palladion::graph::control::fused(), n);
     if (!ch.hw8.empty()) whole_chain(ch.hw8, palladion::graph::hw::fused_hw8(), n);
     if (!ch.hw16.empty()) whole_chain(ch.hw16, palladion::graph::hw::fused_hw16(), n);
   }
@@ -432,12 +445,12 @@ void register_check(Registry& r) {
     i.kind = i.id = "g.blur";
     i.forms = {"g.f32", "g.ids", {}};
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "blur", 0, true); };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(kinds, "csBlur")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         BlurPush push{p.address(2), p.address(3), {c.width, c.height}, std::int32_t(std::fabs(c.nodes[0]->params[0].f[0])),
                       p.has(3) ? 1u : 0u, p.handle(0), p.handle(1)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{kinds, "csBlur"}});
@@ -456,13 +469,13 @@ void register_check(Registry& r) {
     i.kind = i.id = "g.warp";
     i.forms = {"g.f32", "g.ids", {}};
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "warp", 0, true); };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(kinds, "csWarp")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const Value& v = c.nodes[0]->params[0];
         WarpPush push{p.address(2), p.address(3), {v.f[0], v.f[1], v.f[2], v.f[3]}, {c.width, c.height},
                       p.has(3) ? 1u : 0u, 0, p.handle(0), p.handle(1)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{kinds, "csWarp"}});
@@ -482,11 +495,11 @@ void register_check(Registry& r) {
       if (present(s[0], 1)) u.push_back(use(SlotRef::input(1), R, kC));
       return one(pass("tag", gpu::PassKind::Compute, std::move(u)));
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(kinds, "csTag")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         TagPush push{{c.width, c.height}, p.has(2) ? 1u : 0u, 0, p.handle(0), p.handle(2), p.handle(1)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{kinds, "csTag"}});
@@ -509,11 +522,11 @@ void register_check(Registry& r) {
     gpu_member.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
       return one(pass("field", gpu::PassKind::Compute, {use(SlotRef::output(), W, kC)}));
     };
-    gpu_member.exec.record = [](RecordContext& c) {
+    gpu_member.exec.record = [t = threads(kinds, "csField")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         FieldPush push{{c.width, c.height}, c.nodes[0]->params[0].u, 0, p.handle(0)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(gpu_member), {{kinds, "csField"}});
@@ -572,12 +585,12 @@ void register_check(Registry& r) {
       s.bands = record_bands(c);
       return s;
     };
-    to.exec.record = [](RecordContext& c) {
+    to.exec.record = [t = threads_1d(kinds, "csToBytes")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
         RecordsPush push{p.address(1), c.width, first, n, 0, p.handle(0), 0};
-        dispatch(p, pl, push, groups(n, 64));
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
       });
     };
     g.impl(std::move(to), {{kinds, "csToBytes"}});
@@ -597,12 +610,12 @@ void register_check(Registry& r) {
       s.bands = record_bands(c);
       return s;
     };
-    from.exec.record = [](RecordContext& c) {
+    from.exec.record = [t = threads_1d(kinds, "csFromBytes")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [first, n] = band_records(p.bytes(0), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
         RecordsPush push{p.address(0), c.width, first, n, 0, 0, p.handle(1)};
-        dispatch(p, pl, push, groups(n, 64));
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
       });
     };
     g.impl(std::move(from), {{kinds, "csFromBytes"}});
@@ -645,7 +658,7 @@ void register_check(Registry& r) {
       s.bands = record_bands(c);
       return s;
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads_1d(kinds, "csToBytes")](RecordContext& c) {
       const std::uint64_t total = std::uint64_t(c.width) * c.height;
       if (c.tmpl.kind == gpu::PassKind::Copy) {
         Pass p{c};
@@ -659,7 +672,7 @@ void register_check(Registry& r) {
         const auto [first, n] = whole ? std::pair<std::uint32_t, std::uint32_t>{0, std::uint32_t(total)}
                                       : band_records(p.bytes(1), c.repetition, c.count, total, 16);
         RecordsPush push{p.address(1), c.width, first, n, 0, p.handle(0), 0};
-        dispatch(p, pl, push, groups(n, 64));
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
       });
     };
     g.impl(std::move(i), {{kinds, "csToBytes"}});
@@ -680,12 +693,12 @@ void register_check(Registry& r) {
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
       return texture_pass(s[0], "data_texel", gpu::kPassNoAddress);
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(sh::pkg_texel(), "csDataTexel")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         PackagePush<HashTexelParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, 0,
                                           {c.nodes[0]->params[1].u, c.nodes[0]->params[2].u}, p.handle(0), 0};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{sh::pkg_texel(), "csDataTexel"}});
@@ -699,14 +712,14 @@ void register_check(Registry& r) {
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
       return texture_pass(s[0], "frame_effect", gpu::kPassNoAddress);
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(sh::pkg_effect(), "csFrameEffect")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
         PackagePush<TintParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, 0,
                                      {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}},
                                      p.handle(1), p.handle(0)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     i.exec.pointwise = Pointwise{"Tint.eval", "roundHalf"};
@@ -724,13 +737,13 @@ void register_check(Registry& r) {
     i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
       return texture_pass(s[0], "frame_filter", gpu::kPassNoAddress);
     };
-    i.exec.record = [](RecordContext& c) {
+    i.exec.record = [t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const std::uint32_t radius = c.nodes[0]->params[1].u;
         PackagePush<MaxFilterParams> push{{0, 0}, {c.width, c.height}, {c.width, c.height}, 0, radius,
                                           {std::int32_t(radius), 0}, p.handle(1), p.handle(0)};
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.impl(std::move(i), {{sh::pkg_filter(), "csFrameFilter"}});
@@ -749,7 +762,7 @@ void register_check(Registry& r) {
                       {use(SlotRef::input(0, 0, SlotRef::kAll, Port::Main, 0), R, kC),
                        use(SlotRef::output(Port::Main, SlotRef::kAll, last), W, kC)}));
     };
-    f.exec.record = [](RecordContext& c) {
+    f.exec.record = [t = threads(sh::fused(), "csF" + std::to_string(n + 1))](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         FusedPush push{};
@@ -757,7 +770,7 @@ void register_check(Registry& r) {
           for (int q = 0; q < 8; ++q) push.p[l * 2 + q / 4][q % 4] = c.nodes[l]->params[0].f[q];
         push.extent[0] = c.width, push.extent[1] = c.height;
         push.input = p.handle(0), push.output = p.handle(1);
-        dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
+        dispatch(p, pl, push, groups(c.width, t[0]), groups(c.height, t[1]));
       });
     };
     g.fused(std::move(f), {{sh::fused(), "csF" + std::to_string(n + 1)}});
@@ -779,14 +792,14 @@ void register_check(Registry& r) {
       s.bands = record_bands(c);
       return s;
     };
-    f.exec.record = [](RecordContext& c) {
+    f.exec.record = [t = threads_1d(sh::effect_encode(), "csEffectEncode")](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
         const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
         const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
         EffectEncodePush push{p.address(1), c.width, first, n, 0, 0, 0,
                               {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}}, p.handle(0), 0};
-        dispatch(p, pl, push, groups(n, 64));
+        dispatch(p, pl, push, groups(n, pl->groupThreads() == t[0] ? t[0] : 0));
       });
     };
     g.fused(std::move(f), {{sh::effect_encode(), "csEffectEncode"}});

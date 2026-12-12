@@ -34,9 +34,6 @@ struct Exec {
   /// The trace device's: completes every pending submission (the test plays the GPU). Empty on a GPU: the runner waits.
   std::function<void()> settle;
   bool kernels = false;  // the device runs kernels, so the bytes mean something
-  /// The fusion control must differ from the unfused chain (each GPU); on a CPU driver it is recorded only, since whether
-  /// a CPU driver contracts unpinned arithmetic says nothing of a GPU's.
-  bool control_binds = true;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);
