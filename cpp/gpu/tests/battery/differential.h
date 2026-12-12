@@ -58,4 +58,10 @@ std::vector<Captures> runPacks(Device&, const std::vector<GenGraph>&, const Pack
 bool vertexStores(Device&);
 uint32_t envOr(const char* name, uint32_t fallback);
 
+// Of graphs run twice, per graph its captures: how many of `got` differ from `want`, comparing only complete ones (as
+// many captures as `want`'s, each of its size); the rest are counted in `incomplete` and never as a difference (a run
+// that captured nothing shows nothing).
+uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
+                           uint32_t& incomplete);
+
 }  // namespace palladion::gpu::battery

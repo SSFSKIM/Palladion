@@ -424,6 +424,19 @@ std::vector<Captures> runPacks(Device& d, const std::vector<GenGraph>& graphs, c
     return out;
 }
 
+uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
+                           uint32_t& incomplete) {
+    uint32_t differ = 0;
+    incomplete = 0;
+    for (size_t i = 0; i < want.size(); ++i) {
+        bool complete = i < got.size() && got[i].size() == want[i].size();
+        for (size_t k = 0; complete && k < want[i].size(); ++k) complete = got[i][k].size() == want[i][k].size();
+        if (!complete) ++incomplete;
+        else differ += !testkit::difference(want[i], got[i]).empty();
+    }
+    return differ;
+}
+
 uint32_t envOr(const char* name, uint32_t fallback) {
     const char* v = std::getenv(name);
     return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : fallback;

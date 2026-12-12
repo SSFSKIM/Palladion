@@ -59,6 +59,21 @@ TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {
 
 // A row measured without validation refuses a device that validates, by what the device reports it set up, not by
 // the options asked for (design section 17); its tag names what was read.
+// A mutated run that captured nothing, or less, is incomplete and never a difference; a complete one that differs is.
+TEST(BatteryGraphs, OnlyCompleteCapturesCountAsADifference) {
+    const testkit::Captures one = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+    testkit::Captures changed = one;
+    changed[1][2] = 9;
+    testkit::Captures shortCapture = one;
+    shortCapture[0].pop_back();
+    const std::vector<testkit::Captures> want = {one, one, one, one};
+    uint32_t incomplete = 9;
+    EXPECT_EQ(differingCaptures(want, {one, changed, {}, shortCapture}, incomplete), 1u);
+    EXPECT_EQ(incomplete, 2u) << "an empty capture set and a short capture";
+    EXPECT_EQ(differingCaptures(want, {one}, incomplete), 0u);
+    EXPECT_EQ(incomplete, 3u) << "graphs the run did not return";
+}
+
 TEST(TimedRows, ADeviceThatValidatesIsRefusedByWhatItReports) {
     auto t = trace::TraceDevice::create(DeviceClass::VulkanCore);
     Device& d = t->device();

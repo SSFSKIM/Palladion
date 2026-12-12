@@ -18,9 +18,10 @@ namespace {
 
 namespace shaders = palladion::gpu::battery;
 
-// PALLADION_MUTATION_VALIDATION=1: the mutated and unmutated Derived devices of InListAndEarlierListShow validate
-// (they do not by default: a mutated device's hazards are what it is for), and each mutated run prints the errors
-// its device counted, so whether synchronisation validation flags a dropped dependency is recorded. Never required.
+// PALLADION_MUTATION_VALIDATION=1: beside InListAndEarlierListShow's runs, which stay unvalidated and alone decide
+// its counts, a diagnostic reruns the pair and each generator seed on validated Derived devices (mutated, and the
+// generator's unmutated too) and prints what validation rejected and counted, so whether synchronisation validation
+// flags a dropped dependency is recorded. Never required.
 bool mutationValidation() {
     const char* v = std::getenv("PALLADION_MUTATION_VALIDATION");
     return v && std::string(v) == "1";
@@ -78,6 +79,45 @@ bool writerThenReaderRight(const Captures& c, uint32_t n, uint32_t iters) {
     return true;
 }
 
+// PALLADION_MUTATION_VALIDATION's diagnostic for the generator: each seed alone on a validated Derived device of its
+// own, mutated by `mm` (a reported hazard fails its submission and invalidates the recording's later segments): how
+// many seeds validation rejected or counted an error against, and the errors, printed. Its captures are not compared:
+// the counts the case requires come from the unvalidated run alone.
+void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, Mutation mm) {
+    DeviceOptions o = testkit::options();
+    o.sync = SyncMode::Derived, o.mutation = mm;
+    uint32_t rejected = 0, flagged = 0;
+    uint64_t errors = 0;
+    std::string first;
+    for (const GenGraph& g : graphs) {
+        auto d = testkit::open(o);
+        if (!d) {
+            ADD_FAILURE() << "no device";
+            return;
+        }
+        ::testing::TestPartResultArray caught;
+        std::string why;
+        {
+            ::testing::ScopedFakeTestPartResultReporter intercept(
+                ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &caught);
+            try {
+                (void)runPacks(*d, {g}, po);
+            } catch (const std::exception& e) {
+                why = e.what();
+            }
+        }
+        if (why.empty() && caught.size()) why = caught.GetTestPartResult(0).message();
+        errors += d->errorCount();
+        rejected += !why.empty();
+        if (!why.empty() || d->errorCount())
+            if (!flagged++) first = why;
+    }
+    std::printf("[gpu-battery] %s, mutation %s, generator under validation: %u of %zu seeds rejected, %u flagged; %llu "
+                "error(s) counted%s%.300s\n",
+                testkit::executor().c_str(), mutationName(mm), rejected, graphs.size(), flagged,
+                (unsigned long long)errors, first.empty() ? "" : "; the first: ", first.c_str());
+}
+
 // Fixed seeds of the generator, heavier than the differential's own. The unmutated Derived device must equal Oracle on
 // every seed (else a difference on the mutated one says nothing about the mutation); then the number of seeds whose
 // captures on the mutated device differ from Oracle's.
@@ -92,57 +132,14 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
     auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
         DeviceOptions o = testkit::options();
         o.sync = sync, o.mutation = mm;
-        if (sync == SyncMode::Derived && !mutationValidation()) o.validation = false;
+        if (sync == SyncMode::Derived) o.validation = false;
         auto d = testkit::open(o);
         if (!d) {
             ADD_FAILURE() << "no device";
             return {};
         }
-        if (sync == SyncMode::Derived && mm != Mutation::None && mutationValidation()) {
-            // Validated, a hazard the layer reports fails its submission (and invalidates the recording's later
-            // segments, whose passes are then refused): each seed alone, on a device of its own, its failures
-            // intercepted and counted rather than failing the case (the knob records; it requires nothing).
-            d.reset();
-            std::vector<Captures> out;
-            uint32_t flagged = 0;
-            uint64_t errors = 0;
-            std::string first;
-            for (const GenGraph& g : graphs) {
-                auto dd = testkit::open(o);
-                if (!dd) {
-                    ADD_FAILURE() << "no device";
-                    return {};
-                }
-                ::testing::TestPartResultArray caught;
-                std::vector<Captures> one;
-                std::string why;
-                {
-                    ::testing::ScopedFakeTestPartResultReporter intercept(
-                        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &caught);
-                    try {
-                        one = runPacks(*dd, {g}, po);
-                    } catch (const std::exception& e) {
-                        why = e.what();
-                    }
-                }
-                if (why.empty() && caught.size()) why = caught.GetTestPartResult(0).message();
-                errors += dd->errorCount();
-                if (!why.empty() || dd->errorCount()) {
-                    if (!flagged++) first = why;
-                }
-                out.push_back(one.empty() ? Captures{} : one[0]);
-            }
-            std::printf("[gpu-battery] %s, mutation %s, generator: %u of %zu seeds flagged under validation; %llu "
-                        "error(s) counted; the first: %.300s\n",
-                        testkit::executor().c_str(), mutationName(mm), flagged, graphs.size(),
-                        (unsigned long long)errors, first.c_str());
-            return out;
-        }
         auto out = runPacks(*d, graphs, po);
         if (sync == SyncMode::Oracle) EXPECT_TRUE(testkit::noErrors(*d));
-        if (sync == SyncMode::Derived && mutationValidation())
-            std::printf("[gpu-battery] %s, mutation %s, generator: %llu error(s) counted under validation\n",
-                        testkit::executor().c_str(), mutationName(mm), (unsigned long long)d->errorCount());
         return out;
     };
     const auto want = run(SyncMode::Oracle, Mutation::None);
@@ -157,9 +154,13 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
             return 0;
         }
     const auto got = run(SyncMode::Derived, m);
-    uint32_t differ = 0;
-    for (size_t i = 0; i < graphs.size() && i < got.size(); ++i)
-        differ += !testkit::difference(want[i], got[i]).empty();
+    uint32_t incomplete = 0;
+    const uint32_t differ = differingCaptures(want, got, incomplete);
+    if (incomplete)
+        std::printf("[gpu-battery] %s, mutation %s: %u of %zu seeds captured incompletely (not counted)\n",
+                    testkit::executor().c_str(), mutationName(m), incomplete, graphs.size());
+    if (mutationValidation())
+        for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, mm);
     return differ;
 }
 
@@ -216,12 +217,26 @@ TEST(Mutations, InListAndEarlierListShow) {
         {
             DeviceOptions o = testkit::options();
             o.mutation = m;
-            o.validation = mutationValidation() && o.validation;
+            o.validation = false;
             PLD_GPU_OPEN(d, o);
             pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
-            if (mutationValidation())
-                std::printf("[gpu-battery] %s, mutation %s, pair: %llu error(s) counted under validation in %u runs\n",
-                            testkit::executor().c_str(), mutationName(m), (unsigned long long)d->errorCount(), runs);
+        }
+        if (mutationValidation()) {  // the diagnostic beside it, on a validated mutated device; its result not counted
+            DeviceOptions o = testkit::options();
+            o.mutation = m;
+            auto v = testkit::open(o);
+            ASSERT_TRUE(v);
+            ::testing::TestPartResultArray caught;
+            {
+                ::testing::ScopedFakeTestPartResultReporter intercept(
+                    ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &caught);
+                try {
+                    (void)pairDiffers(*v, twoLists, n, iters, runs, baseline);
+                } catch (const std::exception&) {  // a rejected submission: its errors are counted below
+                }
+            }
+            std::printf("[gpu-battery] %s, mutation %s, pair under validation: %llu error(s) counted in %u runs\n",
+                        testkit::executor().c_str(), mutationName(m), (unsigned long long)v->errorCount(), runs);
         }
         const uint32_t differ = generatorShows(m, seeds, !oneList.empty());
         generatorDiffer += differ;
