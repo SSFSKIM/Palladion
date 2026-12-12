@@ -460,9 +460,9 @@ class PresenceMixin:
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         # A remover whose end draws nothing leaves at its own end, not at its clean-up, where
-        # the compile's gate (`Compiler._leaves_at_own_end`) finds every fact it needs, this
-        # table of every write of `visible` among them: all decided on the whole table, then
-        # its removals move, and nothing else does.
+        # the compile's gate (`Compiler._leaves_at_own_end`) proves that changes nothing else.
+        # It reads this table of every write of `visible`: so every member is decided on the
+        # whole table before any removal moves, and only the taken members' removals move.
         taken = [(item, end_iv) for item, _, end_iv, _, _ in self.presence_items
                  if self._leaves_at_own_end(item, end_iv, events, nodes)]
         if taken:
