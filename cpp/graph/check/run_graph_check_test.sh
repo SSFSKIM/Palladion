@@ -29,6 +29,7 @@ cat > "$tmp/bin" <<'R'
 tests=()
 for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
+[ "$(basename "$0")" = graph-cost-coldcache ] && tests=(GraphCostColdCache.A)
 tests+=(GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
@@ -58,6 +59,11 @@ echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALID
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
 [ -z "$lc" ] || : > "$lc/pipelines.bin"
+aid="${PALLADION_GRAPH_COST_APPLE_IDENTIFIER-}"
+if [ -n "$aid" ]; then
+  echo "apple $aid held=$(find "$STUB_CACHE/$aid" -type f 2>/dev/null | wc -l | tr -d ' ')"
+  [ "${STUB_APPLE-}" = none ] || { mkdir -p "$STUB_CACHE/$aid/com.apple.metal" && : > "$STUB_CACHE/$aid/com.apple.metal/functions.data"; }
+fi
 if [ "${__GL_SHADER_DISK_CACHE-}" = 1 ] || [ "${STUB_DRIVER-}" = ignores ]; then : > "${__GL_SHADER_DISK_CACHE_PATH:?}/glcache-$$"; fi
 while read -r t; do
   [ -n "$t" ] || continue
@@ -107,14 +113,18 @@ cat > "$tmp/lacks" <<'R'
 #!/usr/bin/env bash
 echo "bootstrap: the extra 'cpu-vulkan' is not installed on this machine" >&2; exit 1
 R
-chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin"
+cp "$tmp/bin" "$tmp/graph-cost-coldcache"  # the archive arm's binary, beside the binary as the build puts it
+# getconf's stand-in: the user's cache directory is the test's own.
+printf '#!/usr/bin/env bash\n[ "$1" = DARWIN_USER_CACHE_DIR ] && echo "%s/cache/"\n' "$tmp" > "$tmp/getconf"
+mkdir -p "$tmp/cache"
+chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin" "$tmp/graph-cost-coldcache" "$tmp/getconf"
 
 # Every run starts from an environment with none of the variables the script reads or clears.
 clean=(env -u PALLADION_GATE_HOST -u PALLADION_GRAPH_COST -u PALLADION_GPU_NO_VALIDATION -u PALLADION_GPU_API_VALIDATION_ONLY
        -u PALLADION_GPU_HANG_TESTS -u PALLADION_BATTERY_EXECUTORS -u PALLADION_LAVAPIPE_ICD -u VK_DRIVER_FILES
        -u MTL_DEBUG_LAYER)
 for v in $(compgen -e); do case "$v" in GTEST_*|VK_*) clean+=(-u "$v") ;; esac; done
-clean+=(PLD_RUN_BATTERY="$tmp/runner")  # after every -u: env reads the first assignment's end as its options' end
+clean+=(PLD_RUN_BATTERY="$tmp/runner" PLD_GETCONF="$tmp/getconf" STUB_CACHE="$tmp/cache")  # after every -u: env reads the first assignment's end as its options' end
 check() { rm -rf "$tmp/out"; "${clean[@]}" "$@" bash "$script" check "$tmp/bin" "$tmp/out" 2>&1; }
 cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1; }
 
@@ -332,6 +342,8 @@ want_launches+='warming on 4 threads, caches off, salted|warming on 8 threads, c
 want_launches+='warming, layer cache on, first process, salted|warming, layer cache on, second process, salted|'
 want_launches+='warming, layer cache on, third process, salted|warming, caches off, unsalted|'
 want_launches+='warming, caches off, unsalted again|'
+[ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache empty, salted|"
+[ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache full, salted|"
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
@@ -341,6 +353,7 @@ nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
+[ "$gpu" = metal ] && want_ran+="GraphCostColdCache.A GraphCostColdCache.A "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
@@ -349,7 +362,8 @@ for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=se
             "launch=third layer=graph-cost-layer-cache layerfiles=1 "; do
   [[ "$o" == *"$want"* ]] || fail "the layer cache's launches, no '$want': $o"
 done
-[ "$(grep -c 'layer=unset layerfiles=-' <<<"$o")" = "$((nl - 3))" ] || fail "the layer cache elsewhere: $o"
+[ "$(grep -c 'layer=unset layerfiles=-' <<<"$o")" = "$((nl - 3 - $([ "$gpu" = metal ] && echo 2 || echo 0)))" ] \
+  || fail "the layer cache elsewhere: $o"
 #    A second run starts the layer's cache empty again (the directory is the run's, not left over).
 o2="$(cost)" || fail "cost again: $o2"
 [[ "$o2" == *"launch=first layer=graph-cost-layer-cache layerfiles=0 "* ]] || fail "a second run's first launch: $o2"
@@ -396,11 +410,16 @@ if [ "$gpu" = vulkan ]; then
   [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
 #     Every arm's salt is new to the run: as many distinct salts as arms.
-[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = vulkan ] && echo 6 || echo 5)" ] \
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = 6 ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
   || fail "a second run drew the same salt"
+if [ "$gpu" = metal ]; then
+  a="$(sed -n '10p;11p' <<<"$salts")"
+  [[ "$(awk '{print $1, $3}' <<<"$a" | tr '\n' ,)" = "first new,second again," && \
+     "$(awk '{print $2}' <<<"$a" | sort -u | wc -l | tr -d ' ')" = 1 ]] || fail "the archive arm's salt: $salts"
+fi
 pass
 
 # 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
@@ -416,5 +435,32 @@ if o4="$(STUB_NODIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fa
 if o4="$(STUB_DIGEST=none cost)"; then fail "no digest passed: $o4"; fi
 [[ "$o4" == *"no warming launch gave the digest of its dispatches"* ]] || fail "no digest: $o4"
 pass
+
+# 12. The archive arm (macOS): graph-cost-coldcache, told the job's identifier, under a folder of Apple's cache that is
+#     removed before each of its two processes (each finds it empty) and after the arm; the folder's state after each
+#     read back. The delete is checked: anything in the folder but com.apple.metal, or a link, or a folder Apple's
+#     cache did not use, refuses by name and deletes nothing; the shared com.apple.metal at the top is never touched.
+if [ "$gpu" = metal ]; then
+  af="$tmp/cache/org.palladion.graph-cost-cold"
+  mkdir -p "$tmp/cache/com.apple.metal" "$af/com.apple.metal"; : > "$tmp/cache/com.apple.metal/shared"
+  : > "$af/com.apple.metal/stale"
+  o="$(cost)" || fail "the archive arm: $o"
+  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "the arm's folder not emptied first: $o"
+  [[ "$o" == *"after the archive arm's first process: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal holds 1 files"* ]] \
+    || fail "the arm's folder line: $o"
+  [ ! -e "$af" ] || fail "the arm's folder was left"
+  [ -e "$tmp/cache/com.apple.metal/shared" ] || fail "the shared com.apple.metal was touched"
+  mkdir -p "$af"; : > "$af/mine"
+  if o="$(cost)"; then fail "a folder holding something else was removed: $o"; fi
+  [[ "$o" == *"holds something other than Apple's com.apple.metal folder; nothing removed"* && -e "$af/mine" ]] \
+    || fail "a foreign entry: $o"
+  rm -rf "$af"; mkdir -p "$tmp/elsewhere/com.apple.metal"; ln -s "$tmp/elsewhere" "$af"
+  if o="$(cost)"; then fail "a link was followed: $o"; fi
+  [[ "$o" == *"is not a real directory; nothing removed"* && -e "$tmp/elsewhere/com.apple.metal" ]] || fail "a link: $o"
+  rm -f "$af"
+  if o="$(STUB_APPLE=none cost)"; then fail "an arm whose folder Apple's cache never used passed: $o"; fi
+  [[ "$o" == *"does not exist: Apple's cache did not use the arm's folder"* ]] || fail "an unused folder: $o"
+  pass
+fi
 
 echo "run_graph_check.sh: $n cases pass"

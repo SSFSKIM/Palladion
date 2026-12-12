@@ -33,8 +33,10 @@
 #   warming with the caches off; the class created on 1, 4 and 8 threads, a salt each; the layer's persistent cache in
 #   a first process with an empty directory, a second, and a fresh third after both exited, on one salt; then the
 #   shipped code unsalted, twice (the second finding it where the first left it); on Linux, NVIDIA's driver disk cache
-#   on, salted into an empty directory and again from what that filled, then unsalted twice; and last the kernels'
-#   cases. Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be
+#   on, salted into an empty directory and again from what that filled, then unsalted twice; on macOS, the archive arm
+#   (graph-cost-coldcache, beside the binary: Apple's cache in a folder of its own bundle identifier, removed by a
+#   checked delete before each of its two processes and after them, the layer's cache empty then full, one salt); and
+#   last the kernels' cases. Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be
 #   one across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
 #      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
@@ -184,7 +186,7 @@ if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
 # The listing counts only if it exited cleanly.
 families() {
   local listing
-  listing="$("$bin" --gtest_list_tests --gtest_filter="$1" 2>/dev/null)" || return 1
+  listing="$("${launch_bin:-$bin}" --gtest_list_tests --gtest_filter="$1" 2>/dev/null)" || return 1
   awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++}
        END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
 }
@@ -193,6 +195,13 @@ families "$every" > "$private/families" || { echo "run_graph_check.sh: the binar
 for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
+# On macOS the archive arm's binary, graph-cost-coldcache, built beside graph-check (cpp/graph/check/CMakeLists.txt).
+coldbin="$(dirname "$bin")/graph-cost-coldcache"
+if [ "$executor" = metal ]; then
+  [ -x "$coldbin" ] || { echo "run_graph_check.sh: no graph-cost-coldcache beside the graph-check binary (build it)" >&2; exit 2; }
+  launch_bin="$coldbin" families 'GraphCostColdCache.*' > "$private/cold-families" && grep -q '^GraphCostColdCache 1$' "$private/cold-families" ||
+    { echo "run_graph_check.sh: graph-cost-coldcache lists no GraphCostColdCache test" >&2; exit 1; }
+fi
 
 # The lock: flock(2) on a descriptor this shell holds, which every launch's GPU process inherits (the filter's processes
 # close it); taken without waiting.
@@ -262,12 +271,12 @@ launch() {
   (
     echo "== $executor no-validation"
     echo "graph-cost launch: $name"
-    env "${costenv[@]}" sh -c "$launch_line" sh "$pidfile" "$private/pid" "$bin" --gtest_filter="$filt" || exit "$?"
+    env "${costenv[@]}" sh -c "$launch_line" sh "$pidfile" "$private/pid" "${launch_bin:-$bin}" --gtest_filter="$filt" || exit "$?"
   ) 2>&1 | tee "$private/launch-raw" 9>&- | filter 9>&- | tee -a "$out/graph-cost.log" 9>&- || lrc=$?
   cat "$private/launch-raw" >> "$raw"
   # A warming launch's one test gives exactly one digest of what its dispatches wrote; the comparison below reads these.
   case "$filt" in
-    *Warm*)
+    *Warm*|*ColdCache*)
       local dg
       dg="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$private/launch-raw" | grep -Eo '[0-9a-f]{16}$' || true)"
       if [ "$(grep -c . <<<"$dg" || true)" != 1 ]; then
@@ -299,6 +308,54 @@ launch() {
            "$files files after it$([ "$driver" = off ] && echo ": the driver did not honour its switch off")" |
         tee -a "$out/graph-cost.log"
     fi
+  fi
+}
+
+# The archive arm's folder of Apple's shader cache: the user's cache directory as getconf gives it (PLD_GETCONF names a
+# stand-in for this script's own test, run_graph_check_test.sh, as PLD_RUN_BATTERY does the battery) joined with the
+# bundle identifier graph-cost-coldcache carries, and nothing else. The shared com.apple.metal folder at the top of the
+# cache directory is never touched.
+apple_id=org.palladion.graph-cost-cold
+apple_cache=""
+if [ "$executor" = metal ]; then
+  apple_cache="$("${PLD_GETCONF:-getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
+  apple_cache="${apple_cache%/}"
+fi
+# The checked delete: the identifier is the job's fixed one; the cache directory is an absolute path that exists; the
+# folder is exactly that directory joined with the identifier; it is a real directory, not a link; and it holds
+# nothing but Apple's com.apple.metal folder (itself a real directory). Anything else refuses by name and deletes
+# nothing. Absent: nothing to do.
+remove_apple_folder() {
+  local f="$apple_cache/$apple_id" other
+  if [[ ! "$apple_id" =~ ^org\.palladion\.graph-cost-cold$ ]]; then
+    echo "run_graph_check.sh: the archive arm's identifier is not the job's own; nothing removed" >&2; return 1
+  fi
+  if [[ "$apple_cache" != /* || ! -d "$apple_cache" || -L "$apple_cache" ]]; then
+    echo "run_graph_check.sh: the user's cache directory could not be read as a real absolute directory; nothing removed" >&2
+    return 1
+  fi
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  if [ -L "$f" ] || [ ! -d "$f" ]; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id is not a real directory; nothing removed" >&2; return 1
+  fi
+  other="$(find "$f" -mindepth 1 -maxdepth 1 ! -name com.apple.metal | head -1)"
+  if [ -n "$other" ] || [ -L "$f/com.apple.metal" ] || { [ -e "$f/com.apple.metal" ] && [ ! -d "$f/com.apple.metal" ]; }; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id holds something other than Apple's com.apple.metal folder;" \
+         "nothing removed" >&2
+    return 1
+  fi
+  rm -rf -- "$f"
+}
+# What Apple's cache left in the arm's folder after a process, read back from the disk.
+apple_folder_line() {
+  local f="$apple_cache/$apple_id/com.apple.metal"
+  if [ -d "$f" ]; then
+    echo "graph-cost $executor after $1: <cache dir>/$apple_id/com.apple.metal holds $(find "$f" -type f | wc -l |
+      tr -d ' ') files, $(du -sk "$f" | awk '{print $1}') KB" | tee -a "$out/graph-cost.log"
+  else
+    echo "run_graph_check.sh: after $1, <cache dir>/$apple_id/com.apple.metal does not exist: Apple's cache did not" \
+         "use the arm's folder, so the arm's lines are unproven" | tee -a "$out/graph-cost.log" >&2
+    return 1
   fi
 }
 
@@ -335,6 +392,24 @@ done
 # machine, the second finds it there from the first.
 launch "warming, caches off, unsalted" 'GraphCostWarm.*' off
 launch "warming, caches off, unsalted again" 'GraphCostWarm.*' off
+if [ "$executor" = metal ]; then
+  # The archive arm: Apple's cache empty, by a folder of graph-cost-coldcache's own (its bundle identifier) that is
+  # emptied before each of its two processes, both on one salt: the layer's cache empty, then full.
+  archive="$(salt)"; drawn+="$archive "
+  archive_layer="$out/graph-cost-archive-layer-cache"
+  rm -rf "$archive_layer"; mkdir -p "$archive_layer"
+  echo "graph-cost $executor archive arm: Apple's cache folder <cache dir>/$apple_id (removed before each of its" \
+       "processes and after the arm, each removal checked)" | tee -a "$out/graph-cost.log"
+  for half in first second; do
+    if ! remove_apple_folder; then rc=1; break; fi
+    launch_bin="$coldbin" launch "warming, Apple's cache empty, layer cache $([ $half = first ] && echo empty || echo full), salted" \
+      'GraphCostColdCache.*' off PALLADION_GRAPH_COST_PIPELINE_CACHE="$archive_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
+      PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_SALT="$archive" \
+      PALLADION_GRAPH_COST_SALT_USE="$([ $half = first ] && echo new || echo again)"
+    apple_folder_line "the archive arm's $half process" || rc=1
+  done
+  remove_apple_folder || rc=1
+fi
 if [ "$executor" = vulkan ]; then
   # NVIDIA's disk cache on, in the job's own directory: salted code into the empty directory and again from what that
   # filled, then the shipped code twice the same way; each launch's line says whether the directory holds anything.

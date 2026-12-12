@@ -35,23 +35,37 @@ timeout = 30
 # created on 1, 4 and 8 threads, a salt each (Threads/GraphCostWarmThreads.*); the layer's persistent cache in a first
 # process with an empty directory, a second, and a fresh third after both exited, the three on one salt
 # (GraphCostWarmCache.*); the shipped code unsalted, twice, which the system's or driver's cache may hold; on the L4,
-# NVIDIA's driver disk cache on, salted twice on one salt (empty directory, then what it filled) and unsalted twice.
-# Every warming launch then dispatches each pipeline it holds through the job's runs and the coverage runs and prints
-# the digest of what they wrote, one across all launches or the run fails. Then the kernels (Sizes/GraphCost.*, at
-# 1920x1080, 2560x1440 and 3840x2160: the contraction pin, rounding in the kernel against the store's conversion and the
-# target's own pack, the 80-byte parameter block, a separate package kernel against its specialised form), on the
-# shipped modules only: a salted module fails a kernel case, and each case prints the modules it used. Every warming
-# line gives modules, pipelines, the time, its salt and the caches in play; the driver's cache is switched by the
-# variables NVIDIA's README documents, pointed at a directory of the job's own, and after each L4 launch the job says
-# whether that directory stayed empty, so the label is the run's; Metal's system shader cache has no switch and its
-# lines say so. One cost lock (flock(2), inherited by every launch, taken without waiting) and the battery's pid file
-# naming each launch's GPU process; failing by name unless the listing succeeded and each launch completed every test
-# its filter lists OK. Until N2 has one shared primitive in both runners, a cost run is serialised by C12's writer's
-# word per run: the battery takes no flock and checks its pid file before writing it. Unvalidated is guaranteed by the
-# script, not by the binary: it clears Vulkan's layer switches (VK_LOADER_LAYERS_ALLOW among them) and sets
-# VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because an implicit layer is one the backend cannot
-# see, so the binary's assertion of an unvalidated device cannot catch it. Indicative, not a timed row: not under
-# tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device reports.
+# NVIDIA's driver disk cache on, salted twice on one salt (empty directory, then what it filled) and unsalted twice; on
+# the mini, the archive arm: graph-cost-coldcache, a second binary of the same cost cases built beside graph-check on
+# macOS and signed ad hoc with an embedded Info.plist whose bundle identifier org.palladion.graph-cost-cold gives
+# Apple's shader cache a folder of its own, in two processes on one salt (GraphCostColdCache.*: Apple's cache empty with
+# the layer's cache empty, then Apple's empty with the layer's cache full, which is what an archive alone buys; it skips
+# only the pipeline step). THE JOB DELETES A DIRECTORY there: before each of the arm's two processes and after the arm
+# it removes <user cache dir>/org.palladion.graph-cost-cold, where <user cache dir> is what `getconf
+# DARWIN_USER_CACHE_DIR` gives, and nothing else; it names that folder in its log before the arm. Before removing it
+# checks, and otherwise refuses by name and removes nothing: the identifier is the job's fixed one; the cache directory
+# is a real absolute directory; the folder is exactly that directory joined with the identifier, a real directory and
+# not a link; and it holds nothing but Apple's com.apple.metal folder, itself a real directory. The shared
+# com.apple.metal folder at the top of the user's cache directory is never touched. After each process the job reads
+# back what Apple's cache wrote in the arm's folder (files and size), and fails by name if it wrote nothing there; the
+# process itself prints the bundle identifier it runs under (refusing any other) and the Apple cache files it holds
+# open, relative to the cache directory. Every warming launch then dispatches each pipeline it holds through the job's
+# runs and the coverage runs and prints the digest of what they wrote, one across all launches or the run fails. Then
+# the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin, rounding in the kernel
+# against the store's conversion and the target's own pack, the 80-byte parameter block, a separate package kernel
+# against its specialised form), on the shipped modules only: a salted module fails a kernel case, and each case prints
+# the modules it used. Every warming line gives modules, pipelines, the time, its salt and the caches in play; the
+# driver's cache is switched by the variables NVIDIA's README documents, pointed at a directory of the job's own, and
+# after each L4 launch the job says whether that directory stayed empty, so the label is the run's; Metal's system
+# shader cache has no switch and its lines say so. One cost lock (flock(2), inherited by every launch, taken without
+# waiting) and the battery's pid file naming each launch's GPU process; failing by name unless the listing succeeded and
+# each launch completed every test its filter lists OK. Until N2 has one shared primitive in both runners, a cost run is
+# serialised by C12's writer's word per run: the battery takes no flock and checks its pid file before writing it.
+# Unvalidated is guaranteed by the script, not by the binary: it clears Vulkan's layer switches (VK_LOADER_LAYERS_ALLOW
+# among them) and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because an implicit layer is one
+# the backend cannot see, so the binary's assertion of an unvalidated device cannot catch it. Indicative, not a timed
+# row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device
+# reports.
 name = "graph-cost"
 hosts = ["mac", "l4"]
 needs = ["build"]

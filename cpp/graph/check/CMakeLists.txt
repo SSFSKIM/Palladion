@@ -20,5 +20,38 @@ target_compile_options(graph-check PRIVATE -Wall -Wextra ${_pld_graph_prefix_map
 target_link_libraries(graph-check PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(graph-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# graph-cost-coldcache (macOS): graph-cost's cases linked once more, with an Info.plist section whose bundle identifier
+# gives Apple's shader cache a folder of the binary's own, which run_graph_check.sh empties (a checked delete) before
+# each process of the archive arm (GraphCostColdCache, compiled into this binary alone). In no job but graph-cost.
+if(APPLE)
+  set(_pld_cold_plist "${CMAKE_CURRENT_BINARY_DIR}/graph-cost-coldcache.plist")
+  file(WRITE "${_pld_cold_plist}" [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>org.palladion.graph-cost-cold</string>
+  <key>CFBundleName</key>
+  <string>graph-cost-coldcache</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+</dict>
+</plist>
+]=])
+  add_executable(graph-cost-coldcache cost.cpp)
+  target_compile_definitions(graph-cost-coldcache PRIVATE PLD_GRAPH_COST_COLD=1)
+  target_compile_options(graph-cost-coldcache PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+  target_link_libraries(graph-cost-coldcache PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard
+    "-framework CoreFoundation")
+  target_link_options(graph-cost-coldcache PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${_pld_cold_plist}")
+  set_target_properties(graph-cost-coldcache PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    LINK_DEPENDS "${_pld_cold_plist}")
+  # Signed again (ad hoc) under the same identifier, so the signature binds the embedded Info.plist and names the
+  # identifier too: the linker's own ad hoc signature takes the file name and binds no plist.
+  add_custom_command(TARGET graph-cost-coldcache POST_BUILD
+    COMMAND codesign --force --sign - --identifier org.palladion.graph-cost-cold "$<TARGET_FILE:graph-cost-coldcache>"
+    VERBATIM)
+endif()
+
 # The job script's choice of executors and its condition on the cpu-vulkan extra, with stand-ins (no GPU).
 add_test(NAME pld_graph_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run_graph_check_test.sh")

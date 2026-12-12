@@ -22,6 +22,13 @@
 //   judge     no kind of part 1 is judged (no GPU-sized work before N2's M5), so there is no judge time to count here;
 //             M4's pool kind brings it
 #include <gtest/gtest.h>
+#ifdef PLD_GRAPH_COST_COLD
+#include <CoreFoundation/CoreFoundation.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/param.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -268,7 +275,7 @@ class GraphCost : public ::testing::TestWithParam<std::pair<std::uint32_t, std::
 TEST_P(GraphCost, ContractionPin) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}, {}};
+    Pipes pp{*d, {}, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* pinned = pp.get(sh::fused(), "csF3");
     gpu::Pipeline* free = pp.get(palladion::graph::control::fused(), "csF3");
@@ -288,7 +295,7 @@ TEST_P(GraphCost, ContractionPin) {
 TEST_P(GraphCost, RoundingInTheKernel) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}, {}};
+    Pipes pp{*d, {}, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     const auto push = [&](std::uint64_t in, std::uint64_t out) {
       const auto v = link_params("g.mad.h16", 9);
@@ -314,7 +321,7 @@ TEST_P(GraphCost, RoundingInTheKernel) {
 TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}, {}};
+    Pipes pp{*d, {}, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* pushed = pp.get(sh::pkg_effect(), "csFrameEffect");
     gpu::Pipeline* textured = pp.get(sh::cost(), "csTintFromTexture");
@@ -366,7 +373,7 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
 TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
   PLD_COST_OPEN(d);
   {
-    Pipes pp{*d, {}, {}};
+    Pipes pp{*d, {}, {}, {}};
     gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
     gpu::Pipeline* effect = pp.get(sh::pkg_effect(), "csFrameEffect");
     gpu::Pipeline* encode = pp.get(sh::kinds(), "csToBytes");
@@ -444,9 +451,58 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
 // dispatched with no error; its line gives the digest of what they wrote, which the script requires equal across arms.
 
 /// What the script says of the driver's cache for this process.
+#ifdef PLD_GRAPH_COST_COLD
+// graph-cost-coldcache, the archive arm's binary: graph-cost's cases linked once more with an Info.plist section whose
+// bundle identifier gives Apple's shader cache a folder of this binary's own under the user's cache directory, which
+// the script empties (its checked delete) before each process of the arm. Read back here, not assumed: the identifier
+// the process runs under, and the files under a com.apple.metal directory it holds open, each printed relative to the
+// cache directory (no path naming the user reaches a log).
+std::string cache_dir() {
+  char b[PATH_MAX];
+  const std::size_t n = confstr(_CS_DARWIN_USER_CACHE_DIR, b, sizeof b);
+  std::string d = n && n <= sizeof b ? std::string(b) : "";
+  while (!d.empty() && d.back() == '/') d.pop_back();
+  return d;
+}
+std::string bundle_identifier() {
+  CFBundleRef b = CFBundleGetMainBundle();
+  CFStringRef id = b ? CFBundleGetIdentifier(b) : nullptr;
+  char out[256];
+  return id && CFStringGetCString(id, out, sizeof out, kCFStringEncodingUTF8) ? std::string(out) : std::string();
+}
+/// Apple's cache files this process holds open (F_GETPATH over its descriptors), relative to the cache directory.
+std::string apple_cache_open() {
+  const std::string dir = cache_dir();
+  std::set<std::string> seen;
+  for (int fd = 0; fd < getdtablesize(); ++fd) {
+    char p[MAXPATHLEN];
+    if (fcntl(fd, F_GETPATH, p) == -1) continue;
+    const std::string path = p;
+    const std::size_t at = path.find("/com.apple.metal/");
+    if (at == std::string::npos) continue;
+    seen.insert(!dir.empty() && path.compare(0, dir.size() + 1, dir + "/") == 0
+                    ? "<cache dir>/" + path.substr(dir.size() + 1)
+                    : "<outside the cache dir>" + path.substr(at));
+  }
+  std::string out;
+  for (const std::string& f : seen) out += (out.empty() ? "" : ", ") + f;
+  return out.empty() ? "no file under a com.apple.metal directory open in this process" : "open: " + out;
+}
+#endif
+
 std::string driver_cache() {
   const char* v = std::getenv("PALLADION_GRAPH_COST_DRIVER_CACHE");
   const std::string s = v ? v : "";
+#ifdef PLD_GRAPH_COST_COLD
+  if (testkit::executor() == "metal") {
+    const char* size = std::getenv("MTL_SHADER_CACHE_SIZE");
+    return "Apple's shader cache in this binary's own folder (bundle identifier " + bundle_identifier() +
+           "), emptied by the script before this process; " + apple_cache_open() +
+           (size && *size ? std::string("; MTL_SHADER_CACHE_SIZE ") + size +
+                                " (undocumented: known from strings in the system's binaries and one third-party report)"
+                          : std::string());
+  }
+#endif
   if (testkit::executor() == "metal")
     return "Apple's system shader cache not switched off (it has no switch; it persists across processes)";
   if (s == "off") return "driver's disk cache switched off (its directory's state after the run: the script's line)";
@@ -464,12 +520,12 @@ struct ArmWorld {
 ArmWorld arm_world() {
   const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
   const char* use = std::getenv("PALLADION_GRAPH_COST_SALT_USE");
-  if ((!v || !*v) && use && *use) return {nullptr, "", "PALLADION_GRAPH_COST_SALT_USE names a salted arm with no salt"};
+  if ((!v || !*v) && use && *use) return {nullptr, "", "PALLADION_GRAPH_COST_SALT_USE names a salted arm with no salt", ""};
   if (!v || !*v)
-    return {world(), "unsalted: the shipped modules' code, which an earlier process on this machine may have compiled", ""};
+    return {world(), "unsalted: the shipped modules' code, which an earlier process on this machine may have compiled", "", ""};
   char* end = nullptr;
   const unsigned long salt = std::strtoul(v, &end, 16);
-  if (*end || salt > 0xFFFFFFFFul) return {nullptr, "", "PALLADION_GRAPH_COST_SALT is not a 32-bit hexadecimal salt"};
+  if (*end || salt > 0xFFFFFFFFul) return {nullptr, "", "PALLADION_GRAPH_COST_SALT is not a 32-bit hexadecimal salt", ""};
   ArmWorld a;
   a.registry = salted_world(std::uint32_t(salt), &a.error);
   char line[256];
@@ -595,6 +651,46 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
+
+#ifdef PLD_GRAPH_COST_COLD
+// The archive arm (graph-cost-coldcache only): Apple's cache empty, in two processes on one salt. The first with the
+// layer's cache empty too (true cold); the second with the layer's cache the first filled and Apple's emptied again
+// (what a kept or shipped archive alone buys on a first run after an OS update or on a fresh machine). An archive skips
+// only the pipeline step: both halves still compile text to library (N2's timers will split the two). The process must
+// run under the identifier the script expects, or the redirect did not happen and the case fails.
+TEST(GraphCostColdCache, AppleCacheEmpty) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_PIPELINE_CACHE");
+  const char* launch = std::getenv("PALLADION_GRAPH_COST_LAUNCH");
+  const char* expect = std::getenv("PALLADION_GRAPH_COST_APPLE_IDENTIFIER");
+  ASSERT_TRUE(dir && *dir && launch && *launch && expect && *expect)
+      << "the archive arm runs only as run_graph_check.sh launches it (its directories, which half, the identifier)";
+  ASSERT_EQ(bundle_identifier(), expect) << "this process does not run under the arm's own bundle identifier";
+  ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
+  gpu::DeviceOptions o = testkit::options();
+  o.pipelineCache = dir;
+  PLD_GPU_OPEN(d, o);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
+    const double ms = ms_since(t0);
+    ASSERT_TRUE(all) << e;
+    const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
+    const std::string which = std::string(launch) == "first"
+                                  ? "Apple's cache empty, layer cache empty (true cold)"
+                                  : "Apple's cache empty again, layer cache full (what the archive alone buys; it "
+                                    "skips only the pipeline step, the text-to-library step is paid here too)";
+    warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")",
+                 dispatched(*d, all, w));
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+#endif
 
 // The threaded arm: the same set as Pipelines::warm makes, each pipeline created from its declaration through the
 // device's public calls, by a pool of threads taking the next declaration in turn, the layer's cache off. A
