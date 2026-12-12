@@ -2,6 +2,7 @@
 // cpp/rhi (src/common.h, StallClock and stallAbort; written again here, since cpp/gpu links nothing of cpp/rhi).
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -104,6 +105,35 @@ bool deliveryLinesAsked();
 // A watchdog's line on stderr, written only where the write cannot wait on a reader (a regular file, or fd 2 made
 // non-blocking for the write): the watchdog's thread never blocks on a full pipe.
 void watchdogWrite(const char* text, size_t n);
+
+// The stamps a backend's observer of device ends writes (BackendImpl::observeDeviceEnds: a wait-only thread that takes no
+// lock of the layer's and calls nothing of the core) and its delivering thread reads, by serial. The last `N` serials'
+// stamps are kept. A stamp is read only if its slot names the serial on both sides of the read (the writer clears the
+// slot's serial first), so a stamp overwritten by a serial N later, never written (the observer started late, or lost
+// the race to the reader), or being written reads as none (0), never as a wrong time. More than N serials outstanding
+// at once lose the oldest ones' stamps that way.
+template <size_t N>
+class EndStamps {
+public:
+    void put(uint64_t serial, uint64_t ns) {
+        Slot& e = slots_[serial % N];
+        e.serial.store(0);  // being written: a reader in between finds none
+        e.ns.store(ns);
+        e.serial.store(serial);
+    }
+    uint64_t get(uint64_t serial) const {
+        const Slot& e = slots_[serial % N];
+        if (e.serial.load() != serial) return 0;
+        const uint64_t ns = e.ns.load();
+        return e.serial.load() == serial ? ns : 0;
+    }
+
+private:
+    struct Slot {
+        std::atomic<uint64_t> serial{0}, ns{0};
+    };
+    std::array<Slot, N> slots_;
+};
 
 // The delivery watchdog's line (`api`: "vulkan", "metal" or "trace"), into `out` (snprintf's return).
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,

@@ -226,6 +226,8 @@ std::string validationTag(const Device& d) {
                                          << ": refused";
 }
 
+void observeDeviceEnds(Device& d) { detail::backendOf(d).observeDeviceEnds(); }
+
 bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;
     return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission

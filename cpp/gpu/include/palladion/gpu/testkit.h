@@ -107,6 +107,10 @@ std::string validationTag(const Device&);
 // loss (Vulkan and the trace device; the device stays lost: a test opens its own).
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
+// The instrumented arm: the device reports when each submission ended on it, in the host's clock, while a hook runs too
+// (Vulkan: a thread of its own that waits on the completion signal and stamps the clock; Metal and the trace device
+// report it always). Off by default, so a timed arm carries no observer.
+void observeDeviceEnds(Device&);
 // A point in the layer where a thread is held while the test watches the others (NX3: nothing a recording thread does
 // waits on another thread's submission, admission or completion): inside the backend's queue submission, and inside
 // the device allocation of a new pool chunk (an admission or a slot that grows the pool). Every backend has them.

@@ -120,6 +120,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
 // earlier one).
 TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasured) {
     PLD_GPU_OPEN(d, testkit::options());
+    testkit::observeDeviceEnds(*d);  // the instrumented arm: each submission's end on the device, in the host's clock
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
@@ -155,15 +156,15 @@ TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasur
                 (unsigned long long)in.delivered, double(in.heldBehindEarlierMaxNs) / 1e6,
                 double(in.finishToDeliveryMaxNs) / 1e6);
     EXPECT_GE(in.hookMaxNs, uint64_t(kHoldMs) * 1000000);
-    // The hold is measured from the host time the device ended each submission. A backend that does not report it
-    // (Vulkan: delivery runs on its completion thread, which sees a later submission end only after the hook returns)
-    // shows no hold; there the figure is printed and not asserted.
-    if (in.endedOnHost < in.delivered) {
-        std::printf("[gpu-battery] %s: the backend reports no host end time for %llu of %llu deliveries: the hold "
-                    "behind a slow hook is not measured here\n",
-                    testkit::executor().c_str(), (unsigned long long)(in.delivered - in.endedOnHost),
-                    (unsigned long long)in.delivered);
-        EXPECT_TRUE(testkit::noErrors(*d));
+    // The hold is measured from the host time the device ended each submission, which every backend reports on this
+    // arm (Vulkan through its observer, whose stamp is its wake time: late by the wake latency, so the hold it shows
+    // is a lower bound, far above half the hook). The first submission's stamp may lose the race to the completion
+    // thread, which then delivers it with no host end; the later ones end during the hook. A backend that reported
+    // none (delivery runs on Vulkan's completion thread, which sees a later submission end only after the hook
+    // returns) would show no hold, and the case fails by name.
+    if (in.endedOnHost == 0) {
+        ADD_FAILURE() << "the backend reported no host end time for " << in.delivered - in.endedOnHost << " of "
+                      << in.delivered << " deliveries: the hold behind a slow hook is not measured";
         return;
     }
     EXPECT_GE(in.delayedBehindEarlier, 1u) << "the later submissions ended during the hook";

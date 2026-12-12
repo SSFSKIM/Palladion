@@ -352,6 +352,10 @@ public:
         LoseDevice,            // the device is lost as the next submission completes (Vulkan, trace): the loss path
     };
     virtual bool armNext(Hook) { return false; }
+    // The instrumented arm's: from now on, report the host time the device ended each submission (backendFinished's
+    // hostEndNs) from an observer that is not the delivering thread, so the time is right while a hook runs. A backend
+    // that reports it always (Metal's commit feedback, a running trace device) does nothing here.
+    virtual void observeDeviceEnds() {}
     virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)

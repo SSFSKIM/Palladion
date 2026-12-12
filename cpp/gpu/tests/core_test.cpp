@@ -2528,6 +2528,38 @@ TEST(Watchdog, ThePeriodicLineIsAskedForTakesNoLayerLockAndIsSilentWhenIdle) {
     EXPECT_NE(held.substr(last).find("3 delivered"), std::string::npos) << held;
 }
 
+// An observer's stamps (EndStamps): a stamp never written, overwritten by a serial N later, or being written reads as
+// none, never as a wrong time; a reader racing a writer over the same slots reads either the right time or none.
+TEST(Watchdog, AnObserversStampIsRightOrNoneNeverAWrongTime) {
+    detail::EndStamps<8> st;
+    EXPECT_EQ(st.get(5), 0u) << "never written";
+    st.put(5, 500);
+    EXPECT_EQ(st.get(5), 500u);
+    st.put(13, 1300);  // 8 later: the same slot
+    EXPECT_EQ(st.get(5), 0u) << "overwritten";
+    EXPECT_EQ(st.get(13), 1300u);
+    // A writer that stamps every serial with ten times itself, and readers that must never see another value.
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> wrong{0}, right{0};
+    std::thread writer([&] {
+        for (uint64_t s = 1; s < 200000; ++s) st.put(s, s * 10);
+        stop = true;
+    });
+    std::vector<std::thread> readers;
+    for (int r = 0; r < 3; ++r)
+        readers.emplace_back([&] {
+            uint64_t s = 1;
+            while (!stop.load()) {
+                if (const uint64_t ns = st.get(s); ns) (ns == s * 10 ? right : wrong)++;
+                s = s % 200000 + 1;
+            }
+        });
+    writer.join();
+    for (auto& t : readers) t.join();
+    EXPECT_EQ(wrong.load(), 0u);
+    EXPECT_GT(right.load(), 0u);
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.
