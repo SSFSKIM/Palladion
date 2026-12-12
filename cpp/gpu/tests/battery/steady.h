@@ -9,6 +9,9 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
+#include <unordered_map>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -36,10 +39,47 @@ inline PassGraph frameGraph(const Shape& s) {
     return b.build();
 }
 
+// The untimed arms' check of what a frame computed: each frame's readback, read in its segment's hook, reduced to a
+// digest kept by its salt, which the case compares with the CPU model's (expected()) once the arm is over, off the
+// completion thread. A frame's bytes are a function of its salt alone (its upload holds the salt's low byte), so frames
+// of one salt are the same frames in every arm.
+struct FrameCheck {
+    std::mutex m;
+    std::vector<std::pair<uint32_t, uint64_t>> seen;  // (salt, digest), in delivery order
+    static uint64_t digest(std::span<const uint32_t> w) {
+        uint64_t h = 0;
+        for (size_t i = 0; i < w.size(); ++i) h += (uint64_t(w[i]) + 1) * (0x9E3779B97F4A7C15ull ^ uint64_t(i));
+        return h ^ w.size();
+    }
+    // What csMix writes for a frame of `salt` (kReadSrc0, no second source, no texture read, no busy iterations).
+    static uint64_t expected(uint32_t salt, uint64_t words) {
+        const uint32_t a = (salt & 0xFF) * 0x01010101u;
+        std::vector<uint32_t> w(words);
+        for (uint64_t i = 0; i < words; ++i) w[i] = mix(a, 0, salt, uint32_t(i));
+        return digest(w);
+    }
+    // The frames of salts the model disagrees with, and how many were seen (it clears what it read). Words 0: nothing
+    // ran kernels, so nothing is compared.
+    std::pair<uint64_t, uint64_t> wrong(uint64_t words) {
+        std::lock_guard<std::mutex> l(m);
+        std::unordered_map<uint32_t, uint64_t> model;
+        uint64_t bad = 0;
+        for (auto [salt, h] : words ? seen : decltype(seen){}) {
+            auto it = model.find(salt);
+            if (it == model.end()) it = model.emplace(salt, expected(salt, words)).first;
+            bad += h != it->second;
+        }
+        const uint64_t n = seen.size();
+        seen.clear();
+        return {bad, n};
+    }
+};
+
 struct Loop {
     Loop(Device& d, Pipeline& mix) : d(d), mix(mix) {}
     Device& d;
     Pipeline& mix;
+    FrameCheck* check = nullptr;  // the untimed arms only: a timed arm reads nothing back
     std::deque<Serial> inFlight;
     std::atomic<uint32_t> salt{1};
     std::atomic<bool> failed{false};
@@ -57,6 +97,7 @@ struct Loop {
         Admission a;
         std::shared_ptr<ResidentRange> range;
         std::shared_ptr<Staged> staged;
+        uint32_t salt = 0;  // its upload holds the salt's low byte
     };
     bool prepare(const Shape& s, Pending& f) {
         f.g = frameGraph(s);
@@ -66,7 +107,8 @@ struct Loop {
         f.range = d.allocate(d.residentBudget(), kN * 4, "upload");
         f.staged = d.stage(f.range);
         if (!f.staged || f.staged->bytes().empty()) return fail("no staging memory"), false;
-        std::memset(f.staged->bytes().data(), int(salt.load() & 0xFF), f.staged->bytes().size());
+        f.salt = salt.fetch_add(1);
+        std::memset(f.staged->bytes().data(), int(f.salt & 0xFF), f.staged->bytes().size());
         return true;
     }
     // Its copy committed, its graph recorded and submitted.
@@ -78,12 +120,22 @@ struct Loop {
         PassEncoder* e = l ? l->compute(0) : nullptr;
         if (!e) return fail("the pass did not open: " + rec->refusal()), 0;
         DiffPush p;
-        p.n = uint32_t(s.scratchWords), p.width = s.width, p.salt = salt.fetch_add(1);
+        p.n = uint32_t(s.scratchWords), p.width = s.width, p.salt = f.salt;
         p.src0 = pin.address, p.dst = e->address(0), p.texOut = e->handle(1);
         p.flags = kReadSrc0 | kWriteDst | kWriteTex;
         e->dispatch(&mix, &p, sizeof p, (p.n + 63) / 64);
         e->end();
         if (!l->copy(1, 0, 0, s.scratchWords * 4) || !l->end()) return fail("the copy failed: " + rec->refusal()), 0;
+        if (check) {
+            // The submission holds the recording while its hook runs, so the hook holds no reference of its own.
+            Recording* r = rec.get();
+            rec->onSegment([this, r, salt = f.salt](SegmentEvent&) {
+                const auto b = r->readback(2);
+                const uint64_t h = b.empty() ? 0 : FrameCheck::digest({reinterpret_cast<const uint32_t*>(b.data()), b.size() / 4});
+                std::lock_guard<std::mutex> l(check->m);
+                check->seen.emplace_back(salt, h);
+            });
+        }
         const SegmentRef ref{rec, 0};
         const Serial serial = d.submit({&ref, 1});
         if (!serial) return fail("not submitted: " + rec->refusal()), 0;

@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace palladion::gpu::battery {
@@ -114,6 +115,50 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
         EXPECT_EQ(in.submits, frames) << "depth " << depth;
     }
     EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The row's untimed pass (synthetic workload, untimed): every arm of the row, on a device with the observer of submission
+// ends off and on another with it on, every frame's readback checked against the CPU model, so every arm computed the
+// same frames whatever its depth, its recording threads and the observer. Each arm prints its figures beside the
+// observer's state: whether the observer moves delivery shows here first, and the timed row (a quiet host) measures it.
+// On a trace device the frames are counted, not checked.
+TEST(PipelinedRate, EveryArmsFramesAreTheModelsWithTheObserverOffAndOn) {
+    const uint32_t frames = framesPerPoint();
+    for (const bool observer : {false, true}) {
+        DeviceOptions o = testkit::options();
+        o.reclaimIdleMs = 2000;
+        PLD_GPU_OPEN(d, o);
+        if (observer) testkit::observeDeviceEnds(*d);
+        Kernels k(*d);
+        auto mix = k.compute(shaders::differential(), "csMix");
+        ASSERT_TRUE(mix);
+        Loop L(*d, *mix);
+        FrameCheck check;
+        L.check = &check;
+        const Shape A;
+        const uint64_t words = testkit::runsKernels(*d) ? A.scratchWords : 0;
+        L.burst(A, 8);
+        ASSERT_FALSE(L.failed) << L.why;
+        EXPECT_EQ(check.wrong(words), (std::pair<uint64_t, uint64_t>{0, 8})) << "the burst";
+        for (uint32_t workers : workerArms())
+        for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
+            testkit::resetInstruments();
+            L.runWorkers({A}, frames, depth, workers);
+            ASSERT_FALSE(L.failed) << L.why;
+            const testkit::Instruments in = testkit::instruments();
+            const auto [bad, seen] = check.wrong(words);
+            std::printf("[gpu-battery] %s: synthetic workload, untimed: observer %s, workers %u, depth %u: %llu frames "
+                        "%s, %llu wrong; end-to-delivery %.1f/%.1f us, %llu held; hooks %.1f/%.1f us\n",
+                        testkit::executor().c_str(), observer ? "on" : "off", workers, depth, (unsigned long long)seen,
+                        testkit::runsKernels(*d) ? "checked" : "counted (no kernels)", (unsigned long long)bad,
+                        in.delivered ? double(in.finishToDeliveryNs) / 1e3 / double(in.delivered) : 0.0,
+                        double(in.finishToDeliveryMaxNs) / 1e3, (unsigned long long)in.delayedBehindEarlier,
+                        in.hooks ? double(in.hookNs) / 1e3 / double(in.hooks) : 0.0, double(in.hookMaxNs) / 1e3);
+            EXPECT_EQ(seen, uint64_t(frames)) << "observer " << observer << ", workers " << workers << ", depth " << depth;
+            EXPECT_EQ(bad, 0u) << "observer " << observer << ", workers " << workers << ", depth " << depth;
+        }
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
 }
 
 // Delivery is in serial order (unchanged; P3 measures it): a slow hook on an earlier submission holds the delivery of
