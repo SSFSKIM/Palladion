@@ -70,6 +70,11 @@ std::vector<std::int64_t> new_frames(const Keyed& base, const Keyed& edited,
   return out;
 }
 
+EditPairFn& edit_pair_observer() {
+  static EditPairFn fn;
+  return fn;
+}
+
 /// The judgement of an edit at 1 and 8 shutter steps: the frames re-keyed are production's. Returns
 /// those at 1 step, for the case's own checks.
 std::vector<std::int64_t> judge(const std::string& what, Package& base, Package& edited, const KeyFn& key) {
@@ -78,6 +83,7 @@ std::vector<std::int64_t> judge(const std::string& what, Package& base, Package&
     ADD_FAILURE() << what << ": a package did not build";
     return {};
   }
+  if (edit_pair_observer()) edit_pair_observer()(what, bb->file, be->file);
   std::vector<std::int64_t> at1;
   for (std::uint32_t steps : {1u, 8u}) {
     const Keyed kb = keyed(*bb, key, steps), ke = keyed(*be, key, steps);
@@ -290,6 +296,8 @@ void resident_and_every_step_give_one_key(const KeyFn& key) {
 }
 
 }  // namespace
+
+void set_edit_pair_observer(EditPairFn fn) { edit_pair_observer() = std::move(fn); }
 
 std::vector<KeyCase> package_key_cases() {
   return {

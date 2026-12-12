@@ -240,6 +240,10 @@ void seal(Draw3& d);
 /// An overlay step over `draws` (pointers into `blocks`), with its hash.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks);
+/// The same with its hash already made (a worker's writer, which rehashes only the groups that
+/// changed): `hash` is overlay_step_hash(draws).
+std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
+                                                     std::vector<std::shared_ptr<const void>> blocks, const Hash& hash);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

@@ -8,10 +8,14 @@
 // take `rebased_draws` (the switch on overlay_magnitude against kRebaseM0, the cull, the fill's cut
 // first with its `refused`, the stroke's cut, the clamped anchor). The arguments it takes (the
 // fill's and stroke's alphas when they show, the width, the opacity, the overlay scene) are
-// computed there already, so the re-based form drops in where trunk's does.
+// computed there already, so the re-based form drops in where trunk's does. Its cut is then a
+// generator of the narrowing memo's kind, keyed by the source's identity, the world's bits, the
+// box's bits and whether it is the fill's or the stroke's cut, its value holding the cut's
+// `refused` count with its output (D11); and its inputs join `Kept`'s list (writer.h).
 #include "writer.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +24,7 @@
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 
 namespace palladion::scene::detail {
@@ -92,11 +97,67 @@ float miter_of(const eval::NodePrep& p) {
                                       : S::StrokeT{}.miter_limit;
 }
 
+bool finite(std::span<const float> v) {
+  return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); });
+}
+
+std::size_t bytes_of(const std::optional<GeometryRef>& g) {
+  return sizeof(GeometryRef) + (g && g->path ? g->path->verbs.size() + g->path->points.size() * sizeof(Vec2) : 0);
+}
+
+/// Whether a memo's output equals the one made again without it (the self-check of D4): by the
+/// generated path's bytes and hash.
+bool same_geometry(const std::optional<GeometryRef>& a, const std::optional<GeometryRef>& b) {
+  if (!a || !b) return !a == !b;
+  if (a->kind != b->kind || a->hash != b->hash || !a->path != !b->path) return false;
+  return !a->path || (a->path->verbs == b->path->verbs && a->path->points == b->path->points);
+}
+
+[[noreturn]] void memo_defect(const FrameContext& c, const char* memo, std::uint32_t node) {
+  std::fprintf(stderr,
+               "palladion: N1 frame %lld at %u shutter steps: the %s memo's hit for node %u differs from its "
+               "output made again without the memo (a missing input in its key)\n",
+               static_cast<long long>(c.frame), c.steps, memo, node);
+  std::abort();
+}
+
+/// The narrowing memo's identity of a constant path (a node whose geometry never varies) and of
+/// a resource's points (drawn inline): values, as the geometry memo's key is for a path it made.
+ir::Hash constant_identity(std::uint32_t node) {
+  return Encoder("palladion.scene.memo.constant-path.v1").u32(node).done();
+}
+ir::Hash resource_identity(const ir::Hash& resource) {
+  return Encoder("palladion.scene.memo.resource-points.v1").hash(resource).done();
+}
+
 }  // namespace
 
-Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times,
-               bool published)
-    : o_(o), e_(*o.e), scenes_(scenes), times_(times), published_(published) {
+namespace {
+
+/// The finite points' bounds of a drawn path, as trunk's writer takes a clipped plot's cut's for
+/// K5.d's switch (RebaseInput::bounds).
+eval::Bounds finite_point_bounds(const eval::EvaluatedPath& p) {
+  eval::Bounds b;
+  for (std::size_t k = 0; k + 1 < p.points.size(); k += 2) {
+    const double x = p.points[k], y = p.points[k + 1];
+    if (!std::isfinite(x) || !std::isfinite(y)) continue;
+    b.min = {std::min(b.min[0], x), std::min(b.min[1], y), 0};
+    b.max = {std::max(b.max[0], x), std::max(b.max[1], y), 0};
+  }
+  return b;
+}
+
+}  // namespace
+
+bool finite_draws(std::span<const Draw2> draws) {
+  for (const Draw2& d : draws)
+    if (!finite(d.transform) || (d.scene_map && !finite(*d.scene_map))) return false;
+  return true;
+}
+
+Writer::Writer(const OpenedScene::Impl& o, std::span<const Scene* const> scenes, std::span<const std::int64_t> times,
+               FrameContext& ctx)
+    : o_(o), e_(*o.e), scenes_(scenes), times_(times), ctx_(ctx) {
   if (e_.camera >= 0) {
     const eval::Mat4& cam = node(*scenes_[0], std::uint32_t(e_.camera)).world;
     origin_ = {cam[12], cam[13], cam[14]};
@@ -105,7 +166,7 @@ Writer::Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scen
   // with one scene, each draw is that scene's own route.
   if (scenes_.size() > 1)
     for (std::uint32_t i : e_.ops_on_resources)
-      if (std::any_of(scenes_.begin(), scenes_.end(), [&](const EvaluatedScene* sc) {
+      if (std::any_of(scenes_.begin(), scenes_.end(), [&](const Scene* sc) {
             return node(*sc, i).geometry.kind == NodeGeometry::Kind::Path;
           }))
         inline_.push_back(i);
@@ -116,12 +177,13 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   d->scene3 = tier1();
   d->view = view(d->scene3->draws.empty() && d->scene3->cards.empty());
   d->overlay = overlay();
-  if (!unresolved_.empty()) return nullptr;
+  if (!unresolved_.empty() || !switched_.empty()) return nullptr;
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
   d->digest = sections_digest(d->view->hash, d->scene3->hash, steps);
   if (pin) d->pins.push_back(std::move(pin));
+  if (ctx_.resident_pin) d->pins.push_back(ctx_.resident_pin);
   return d;
 }
 
@@ -135,7 +197,7 @@ eval::Mat4 Writer::relative(const eval::Mat4& m) const {
 
 std::vector<Mat4> Writer::per_step(std::uint32_t i) const {
   std::vector<Mat4> out;
-  for (const EvaluatedScene* sc : scenes_) out.push_back(mat4f(relative(node(*sc, i).world)));
+  for (const Scene* sc : scenes_) out.push_back(mat4f(relative(node(*sc, i).world)));
   collapse(out);
   return out;
 }
@@ -143,7 +205,7 @@ std::vector<Mat4> Writer::per_step(std::uint32_t i) const {
 // -- 2D (Realizer::paint, drawn_once, geometry, lattice, draws, overlay) ----------------------------
 
 template <class Emit>
-void Writer::paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
+void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const {
   std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
   const auto key = [&](std::uint32_t i) {
     const EvaluatedNode& n = node(sc, i);
@@ -171,20 +233,171 @@ std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const EvaluatedNod
   return c.drawn;
 }
 
-std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_t i) {
-  const std::shared_ptr<const eval::EvaluatedPath> drawn =
-      n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i) : nullptr;  // a plot cut to the view
-  const eval::EvaluatedPath* path = drawn.get();
-  if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
-    if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i))
-      return GeometryRef::resource(n.geometry.resource);
-    path = prep(i).ops_source_at(n).get();  // another step of the frame draws it cut: inline here too
-  }
-  if (!path) return std::nullopt;
-  return generated(*path);
+bool Writer::drawn_inline(std::uint32_t i) const {
+  return !inline_.empty() && std::binary_search(inline_.begin(), inline_.end(), i);
 }
 
-void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, EvaluatedScene* scene) {
+std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k) {
+  const bool overlay = k < scenes_.size();  // a frame's scene: the memos and the constant slots serve it
+  Memos* memos = overlay ? ctx_.memos : nullptr;
+  if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
+    if (!drawn_inline(i)) return GeometryRef::resource(n.geometry.resource);
+    // Another step of the frame draws it cut: inline here too.
+    const std::shared_ptr<const eval::EvaluatedPath>& source = prep(i).ops_source_at(n);
+    if (!source) return std::nullopt;
+    if (memos && memos->narrow.on()) return narrowed(n, i, resource_identity(n.geometry.resource), false);
+    return generated(*source);
+  }
+  if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
+  const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
+  if (overlay && o_.constant_geometry[i]) {
+    if (!clipped) return constant_geometry(n, i).ref;
+    if (memos && memos->narrow.on()) return narrowed(n, i, constant_identity(i), true);
+  } else if (memos && memos->narrow.on()) {
+    const std::int32_t g = o_.geometry_slot[i];
+    if (g >= 0 && k < ctx_.kept.size() && !ctx_.kept[k]->identity[std::size_t(g)].is_zero())
+      return narrowed(n, i, ctx_.kept[k]->identity[std::size_t(g)], clipped);
+  }
+  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(n, i);
+  if (!drawn) return std::nullopt;
+  return generated(*drawn);
+}
+
+std::optional<GeometryRef> Writer::narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
+                                            bool clipped) {
+  // The narrowing to float32, with the cut to the view where the writer cuts (drawn_path): keyed by
+  // the source's identity (the geometry memo's key of the step that made it, a constant node's, or a
+  // resource's hash) and, for a cut, everything drawn_path reads besides the path: the world, the
+  // local bounds and the box's half extents, by their bits.
+  Encoder h("palladion.scene.memo.narrow.v1");
+  h.hash(identity).u8(clipped ? 1 : 0);
+  if (clipped) {
+    const std::array<double, 2> half = eval::drawn_half_extents(e_, n, i);
+    h.raw(n.world.data(), sizeof(eval::Mat4))
+        .raw(n.local_bounds.min.data(), sizeof(double) * 3)
+        .raw(n.local_bounds.max.data(), sizeof(double) * 3)
+        .raw(half.data(), sizeof half);
+  }
+  const ir::Hash key = h.done();
+  auto make = [&]() -> std::optional<GeometryRef> {
+    std::shared_ptr<const eval::EvaluatedPath> drawn =
+        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(n, i);
+    if (!drawn) return std::nullopt;
+    return generated(*drawn);
+  };
+  Memo<std::optional<GeometryRef>>& memo = ctx_.memos->narrow;
+  if (const auto* hit = memo.find(key)) {
+    if (ctx_.check && !same_geometry(*hit, make())) memo_defect(ctx_, "narrowing", i);
+    return *hit;
+  }
+  std::optional<GeometryRef> out = make();
+  memo.put(key, out, bytes_of(out));
+  return out;
+}
+
+const ConstantGeometry& Writer::constant_geometry(const EvaluatedNode& n, std::uint32_t i) {
+  Slot<ConstantGeometry>& slot = ctx_.resident->geometry[i];
+  if (const ConstantGeometry* g = slot.get()) {
+    ++ctx_.counts->resident_reads;
+    return *g;
+  }
+  auto made = std::make_unique<ConstantGeometry>();
+  made->ref = generated(*n.geometry.path);
+  const std::uint64_t paths = made->ref ? 1 : 0;
+  return realize(slot, std::move(made), 0, paths);
+}
+
+template <class T>
+const T& Writer::realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths) {
+  bool won = false;
+  const T* out = slot.publish(std::move(made), won);
+  Resident& r = *ctx_.resident;
+  if (won) {
+    r.made.fetch_add(1, std::memory_order_relaxed);
+    r.draws.fetch_add(draws, std::memory_order_relaxed);
+    r.paths.fetch_add(paths, std::memory_order_relaxed);
+    o_.slots_made.fetch_add(1, std::memory_order_relaxed);
+    o_.slots_draws.fetch_add(draws, std::memory_order_relaxed);
+    o_.slots_paths.fetch_add(paths, std::memory_order_relaxed);
+  } else {
+    r.dropped.fetch_add(1, std::memory_order_relaxed);
+    o_.slots_dropped.fetch_add(1, std::memory_order_relaxed);
+  }
+  return *out;
+}
+
+const NodeRecords& Writer::resident_records(std::uint32_t i) {
+  Slot<NodeRecords>& slot = ctx_.resident->records[i];
+  if (const NodeRecords* r = slot.get()) {
+    ++ctx_.counts->resident_reads;
+    return *r;
+  }
+  // From the shared resident scene, read only: its scene map was made at open.
+  auto made = std::make_unique<NodeRecords>();
+  const Scene& rs = *ctx_.resident_view;
+  const std::size_t u = unresolved_.size(), sw = switched_.size();
+  draws(node(rs, i), i, rs.time, node(rs, i).world, made->draws, &rs, kResident);
+  made->unresolved = unresolved_.size() > u;
+  unresolved_.resize(u);
+  made->switched = switched_.size() > sw;
+  switched_.resize(sw);
+  made->finite = finite_draws(made->draws);
+  std::uint64_t paths = 0;
+  for (const Draw2& d : made->draws) paths += d.geometry.path ? 1 : 0;
+  const std::uint64_t count = made->draws.size();
+  return realize(slot, std::move(made), count, paths);
+}
+
+const RunRecords& Writer::resident_run(std::uint32_t run) {
+  Slot<RunRecords>& slot = ctx_.resident->runs[run];
+  if (const RunRecords* r = slot.get()) {
+    ++ctx_.counts->resident_reads;
+    return *r;
+  }
+  auto made = std::make_unique<RunRecords>();
+  for (std::uint32_t at = o_.run_starts[run]; at < o_.run_starts[run + 1]; ++at) {
+    const std::uint32_t i = o_.run_nodes[at];
+    const NodeRecords& r = resident_records(i);
+    if (r.unresolved) made->unresolved.push_back(i);
+    if (r.switched) made->switched.push_back(i);
+    made->finite = made->finite && r.finite;
+    for (const Draw2& d : r.draws) made->draws.push_back(&d);
+  }
+  return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
+}
+
+const ResidentOverlay& Writer::resident_overlay() {
+  Slot<ResidentOverlay>& slot = ctx_.resident->overlay;
+  if (const ResidentOverlay* r = slot.get()) {
+    ++ctx_.counts->resident_reads;
+    return *r;
+  }
+  // Every visible node's resident records in the static paint order, at the resident instant
+  // (nothing of the overlay varies, visibility included).
+  auto made = std::make_unique<ResidentOverlay>();
+  std::vector<const Draw2*> draws;
+  const auto& list = o_.paint_list;
+  for (std::size_t k = 0; k < list.size();) {
+    const std::uint32_t i = list[k].node;
+    if (!o_.resident.nodes[i].visible) {  // the resident scene, whole
+      k = list[k].end;
+      continue;
+    }
+    ++k;
+    const eval::NodePrep& p = prep(i);
+    if (!p.draws_2d() || p.embedding != S::Embedding::Screen) continue;
+    const NodeRecords& r = resident_records(i);
+    if (r.unresolved) made->unresolved.push_back(i);
+    if (r.switched) made->switched.push_back(i);
+    made->finite = made->finite && r.finite;
+    for (const Draw2& d : r.draws) draws.push_back(&d);
+  }
+  made->step = *make_overlay_step(std::move(draws), {});  // its draws live in the generation that owns it
+  return realize(slot, std::move(made), 0, 0);
+}
+
+void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene,
+                     std::size_t k) {
   if (!scene) return;  // a card's draws: preparation refuses a lattice on a card
   std::vector<std::uint32_t> chain;
   for (std::int32_t x = std::int32_t(i); x >= 0; x = prep(std::uint32_t(x)).parent) chain.push_back(std::uint32_t(x));
@@ -202,15 +415,46 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
   const eval::Mat4& world = n.world;
   const std::array<double, 2> q0 = anchor(world);
   std::optional<std::array<double, 6>> to_scene;
-  if (prep(i).in_view) to_scene = eval::affine2(to_view_group(*scene, i));
-  for (const eval::LatticeDraw& ld : eval::lattice_draws(*prep(i).lattice, world, z, e_.frame_size)) {
-    const double w = width * ld.weight, a = alpha * ld.weight;
+  if (prep(i).in_view) to_scene = eval::affine2(view_map(*scene, i, k));
+  // The lines for this view: a generator of the node's constants, its world and the zoom (the
+  // frame's size is the scene's), each re-based about the anchor of its world and narrowed.
+  auto make = [&] {
+    std::vector<LatticeLine> lines;
+    for (const eval::LatticeDraw& ld : eval::lattice_draws(*prep(i).lattice, world, z, e_.frame_size))
+      lines.push_back({ld.weight, generated(rebase(ld.path, q0))});
+    return lines;
+  };
+  std::vector<LatticeLine> own;
+  const std::vector<LatticeLine>* lines = &own;
+  Memos* memos = k < scenes_.size() ? ctx_.memos : nullptr;
+  if (memos && memos->lattice.on()) {
+    const ir::Hash key =
+        Encoder("palladion.scene.memo.lattice.v1").u32(i).raw(world.data(), sizeof(eval::Mat4)).raw(&z, sizeof z).done();
+    if (const auto* hit = memos->lattice.find(key)) {
+      if (ctx_.check) {
+        const std::vector<LatticeLine> again = make();
+        bool same = again.size() == hit->size();
+        for (std::size_t x = 0; same && x < again.size(); ++x)
+          same = same_bits(again[x].weight, (*hit)[x].weight) && same_geometry(again[x].geometry, (*hit)[x].geometry);
+        if (!same) memo_defect(ctx_, "lattice", i);
+      }
+      lines = hit;
+    } else {
+      own = make();
+      std::size_t bytes = 0;
+      for (const LatticeLine& l : own) bytes += bytes_of(l.geometry);
+      memos->lattice.put(key, own, bytes);
+    }
+  } else {
+    own = make();
+  }
+  for (const LatticeLine& line : *lines) {
+    const double w = width * line.weight, a = alpha * line.weight;
     if (!eval::stroke_shows(w, a)) continue;
-    auto g = generated(rebase(ld.path, q0));
-    if (!g) continue;
+    if (!line.geometry) continue;
     Draw2 d;
     d.entity = prep(i).entity;
-    d.geometry = std::move(*g);
+    d.geometry = *line.geometry;
     d.transform = affine2f(rebased(eval::affine2(world), q0));
     if (to_scene) d.scene_map = affine2f(rebased(*to_scene, q0));
     const auto& c = n[P::StrokeColor];
@@ -221,14 +465,13 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
     d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
     seal(d);
     out.push_back(std::move(d));
-    ++records_made_;
   }
 }
 
 void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
-                   std::vector<Draw2>& out, EvaluatedScene* scene) {
+                   std::vector<Draw2>& out, const Scene* scene, std::size_t k) {
   if (!eval::opacity_shows(n.opacity)) return;
-  if (prep(i).lattice) return lattice(n, i, out, scene);
+  if (prep(i).lattice) return lattice(n, i, out, scene, k);
   const float opacity = f32(clamp01(n.opacity));
   const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
   const bool strokes = eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]);
@@ -242,13 +485,20 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
   // K5.d's re-based form enters here (the header), as `rebased_draws(n, i, transform, out, *scene,
   // fills ? fill : nullopt, strokes ? stroke : nullopt, width, opacity)` under `scene && in_view`.
-  const auto geom = geometry(n, i);
+  // Until M3b carries it, a draw trunk's writer takes past the switch is not written and refuses
+  // its frame by name (past_switch), never written in the plain form. M3b's carry removes this
+  // guard.
+  if (scene && prep(i).in_view && past_switch(n, i, transform)) {
+    switched_.push_back(i);
+    return;
+  }
+  const auto geom = geometry(n, i, k);
   if (!geom) return;
   const Affine2 m = affine2f(eval::affine2(transform));
   // Under the view group, by structure: the locals below it composed in double as the world
   // transform composes them (relative), narrowed once; the identity included.
   std::optional<Affine2> to_scene;
-  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(to_view_group(*scene, i)));
+  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(view_map(*scene, i, k)));
   auto make = [&](P color, float alpha) {
     Draw2 d;
     d.entity = prep(i).entity;
@@ -266,7 +516,6 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
     d.fill_rule = prep(i).fill_rule;
     seal(d);
     out.push_back(std::move(d));
-    ++records_made_;
   }
   if (strokes) {
     Draw2 d = make(P::StrokeColor, stroke);
@@ -274,77 +523,211 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
     d.stroke = Stroke{width, prep(i).join, prep(i).cap, miter_of(prep(i))};
     seal(d);
     out.push_back(std::move(d));
-    ++records_made_;
   }
 }
 
-const eval::Mat4& Writer::to_view_group(EvaluatedScene& sc, std::uint32_t i) {
-  if (published_ && &sc == &o_.resident) {
-    std::fprintf(stderr, "palladion: N1 wrote into the shared resident scene (node %u)\n", i);
-    std::abort();
+bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) {
+  // Realizer::draws' order: the form (read once a frame there; the tests alone change it), the
+  // kinds keeps_plain draws, the bounds decide_rebase reads, then trunk's own switch, before any
+  // validation: a world past it that is not finite (an infinite scale) is past the switch here,
+  // where trunk writes it plain and refuses it; one NaN keeps plain, as there, and the frame's
+  // validation names it.
+  const eval::RebaseForm form = e_.rebase.form.load(std::memory_order_relaxed);
+  if (form == eval::RebaseForm::Plain) return false;
+  eval::Bounds bounds = n.local_bounds;
+  if (n.geometry.kind == NodeGeometry::Kind::Path) {
+    if (!n.geometry.path) return false;
+    if (prep(i).clipped_curve) {  // its cut's bounds, which drawn_once keeps for the frame
+      const std::shared_ptr<const eval::EvaluatedPath> cut = drawn_once(n, i);
+      if (!cut) return false;
+      if (cut.get() != n.geometry.path.get()) bounds = finite_point_bounds(*cut);
+    }
+  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource) {
+    return false;
+  }
+  const std::array<double, 6> world = eval::affine2(transform);
+  return form == eval::RebaseForm::Rebased || !eval::overlay_keeps_plain(world, bounds);
+}
+
+eval::Mat4 Writer::to_view_group(const Scene& sc, std::uint32_t i) {
+  if (is_resident(sc)) {
+    const std::int32_t at = o_.scene_map_at[i];
+    if (at < 0) {
+      std::fprintf(stderr, "palladion: N1 would write into the shared resident scene (node %u)\n", i);
+      std::abort();
+    }
+    return o_.scene_maps[std::size_t(at)];
   }
   return e_.relative(sc, i, e_.view_group, eval::Activation{});
 }
 
-void Writer::overlay_draws(EvaluatedScene& sc, std::uint32_t i, std::vector<Draw2>& out) {
-  draws(node(sc, i), i, sc.time, node(sc, i).world, out, &sc);
+eval::Mat4 Writer::view_map(const Scene& sc, std::uint32_t i, std::size_t k) {
+  const std::int32_t slot = o_.draw_slot[i];
+  if (is_resident(sc) || k >= scenes_.size() || k >= ctx_.kept.size() || slot < 0 ||
+      ctx_.kept[k]->local_at.empty())
+    return to_view_group(sc, i);
+  Kept& kept = *ctx_.kept[k];
+  Kept::Node& kn = kept.nodes[std::size_t(slot)];
+  bool holds = kn.has_map;
+  // Every local the map multiplies: the node's and its ancestors' below the view group.
+  for (std::int32_t m = std::int32_t(i); holds && m >= 0 && std::uint32_t(m) != e_.view_group;
+       m = prep(std::uint32_t(m)).parent) {
+    const eval::NodePrep& p = prep(std::uint32_t(m));
+    const std::int32_t at = o_.place[std::size_t(m)];  // a node no step of which can vary holds
+    holds = (at < 0 || kept.local_at[std::size_t(at)] <= kn.map_at) && p.layout.empty() && p.travels.empty();
+  }
+  if (holds) {
+    ++ctx_.counts->scene_maps_kept;
+    if (ctx_.check && !same_bits(kn.map, to_view_group(sc, i))) {
+      std::fprintf(stderr,
+                   "palladion: N1 frame %lld at %u shutter steps: node %u's kept scene map differs from one made "
+                   "again\n",
+                   static_cast<long long>(ctx_.frame), ctx_.steps, i);
+      std::abort();
+    }
+    return kn.map;
+  }
+  kn.map = to_view_group(sc, i);
+  kn.map_at = kept.advance;
+  kn.has_map = true;
+  return kn.map;
 }
 
-std::shared_ptr<const OverlayStep> Writer::overlay_step(EvaluatedScene& sc) {
-  // Each draw by reference: a resident node's into the resident block, any other's into this
-  // step's own block, by its index there (the block does not move once filled).
-  struct Ref {
-    bool resident;
-    std::uint32_t index;
-  };
-  std::vector<Ref> refs;
-  auto local = std::make_shared<std::vector<Draw2>>();
+std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const Scene& sc = *scenes_[k];
+  Kept& kept = *ctx_.kept[k];
+  std::vector<const Draw2*> list;
+  std::vector<std::shared_ptr<const void>> blocks;
+  bool resident = false;
+  // The list's pieces in order (Kept::pieces), and where records were written again.
+  std::vector<std::uint64_t> pieces;
+  std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
+  auto piece = [&](std::uint64_t id, std::size_t size) { pieces.push_back(id << 32 | std::uint64_t(size)); };
   auto emit = [&](std::uint32_t i) {
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
     if (o_.record_resident[i]) {
-      const OpenedScene::Impl::NodeRecords& r = o_.node_records[i];
-      if (r.unresolved) unresolved_.emplace_back(i, sc.time);
-      for (std::uint32_t k = 0; k < r.count; ++k) refs.push_back({true, r.first + k});
+      const NodeRecords& r = resident_records(i);
+      if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
+      if (r.switched) switched_.push_back(i);
+      finite_ = finite_ && r.finite;
+      piece(i, r.draws.size());
+      for (const Draw2& d : r.draws) list.push_back(&d);
+      resident = true;
       return;
     }
-    const std::size_t before = local->size();
-    overlay_draws(sc, i, *local);
-    for (std::size_t k = before; k < local->size(); ++k) refs.push_back({false, std::uint32_t(k)});
+    // A varying node: its records from this scene's previous instant unless a step of it ran
+    // since, or something else they read changed (Kept); else written again into a block of its own.
+    const std::size_t slot = std::size_t(o_.draw_slot[i]);
+    Kept::Node& kn = kept.nodes[slot];
+    const bool cut = drawn_inline(i);
+    if (kn.written && !kept.dirty[slot] && kn.inline_ == cut) {
+      ctx_.counts->records_kept += kn.block ? kn.block->size() : 0;
+    } else {
+      auto block = std::make_shared<std::vector<Draw2>>();
+      const std::size_t u = unresolved_.size(), sw = switched_.size();
+      draws(node(sc, i), i, times_[k], node(sc, i).world, *block, &sc, k);
+      kn.unresolved = unresolved_.size() > u;
+      unresolved_.resize(u);
+      kn.switched = switched_.size() > sw;
+      switched_.resize(sw);
+      kn.finite = finite_draws(*block);
+      kn.inline_ = cut;
+      kn.written = true;
+      kept.dirty[slot] = 0;
+      ctx_.counts->records_made += block->size();
+      if (!block->empty()) written.emplace_back(list.size(), block->size());
+      kn.block = block->empty() ? nullptr : std::move(block);
+    }
+    if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
+    if (kn.switched) switched_.push_back(i);
+    finite_ = finite_ && kn.finite;
+    piece(i, kn.block ? kn.block->size() : 0);
+    if (kn.block) {
+      for (const Draw2& d : *kn.block) list.push_back(&d);
+      blocks.push_back(kn.block);
+    }
   };
   if (o_.order_static) {
-    const auto& list = o_.paint_list;
-    for (std::size_t k = 0; k < list.size();) {
-      const std::uint32_t i = list[k].node;
-      if (!node(sc, i).visible) {
-        k = list[k].end;
+    // The static walk: a run of resident nodes appended whole; the scene read only where
+    // visibility can vary.
+    using W = OpenedScene::Impl::Walk::Kind;
+    const auto& walk = o_.walk;
+    for (std::size_t w = 0; w < walk.size();) {
+      const auto& item = walk[w];
+      if (item.kind == W::Run) {
+        const RunRecords& r = resident_run(item.index);
+        for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
+        switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
+        finite_ = finite_ && r.finite;
+        piece(std::uint64_t(1) << 31 | item.index, r.draws.size());
+        list.insert(list.end(), r.draws.begin(), r.draws.end());
+        resident = true;
+      } else if (item.kind == W::Check && !node(sc, item.index).visible) {
+        w = item.end;
         continue;
+      } else {
+        emit(item.index);
       }
-      emit(i);
-      ++k;
+      ++w;
     }
   } else {
     paint(sc, e_.roots, emit);
   }
-  std::vector<const Draw2*> draws;
-  draws.reserve(refs.size());
-  for (const Ref& r : refs) draws.push_back(r.resident ? &(*o_.resident_block)[r.index] : &(*local)[r.index]);
-  std::vector<std::shared_ptr<const void>> blocks;
-  if (o_.resident_block) blocks.push_back(o_.resident_block);
-  if (!local->empty()) blocks.push_back(std::shared_ptr<const void>(std::move(local)));
-  return make_overlay_step(std::move(draws), std::move(blocks));
+  if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
+  const auto t1 = std::chrono::steady_clock::now();
+  // L2 over the list: when its pieces are the previous instant's, only the groups holding a record
+  // written again are hashed again (a position holds the same node's record as then, and a record
+  // kept or resident is the same bytes); else every group.
+  const std::size_t groups = leaf_groups(list.size());
+  const auto leaf = [&](std::size_t i) -> const Hash& { return list[i]->leaf; };
+  const auto group_at = [&](std::size_t g) {
+    return leaf_group_hash(g * kLeafGroup, std::min(kLeafGroup, list.size() - g * kLeafGroup), leaf);
+  };
+  ctx_.counts->overlay_groups += groups;
+  if (kept.has_list && pieces == kept.pieces) {
+    std::size_t done = 0;  // groups below this one are hashed already
+    for (const auto& [at, n] : written)
+      for (std::size_t g = std::max(done, at / kLeafGroup); g <= (at + n - 1) / kLeafGroup; ++g, done = g) {
+        kept.groups[g] = group_at(g);
+        ++ctx_.counts->overlay_groups_hashed;
+      }
+  } else {
+    kept.groups.resize(groups);
+    for (std::size_t g = 0; g < groups; ++g) kept.groups[g] = group_at(g);
+    ctx_.counts->overlay_groups_hashed += groups;
+    kept.pieces = std::move(pieces);
+    kept.has_list = true;
+  }
+  const Hash hash = list_root(kOverlayStepDomain, list.size(), kept.groups);
+  if (ctx_.check && hash != overlay_step_hash(list)) {
+    std::fprintf(stderr,
+                 "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's hash differs from the one made "
+                 "from scratch (a group not hashed again)\n",
+                 static_cast<long long>(ctx_.frame), ctx_.steps, k);
+    std::abort();
+  }
+  auto out = make_overlay_step(std::move(list), std::move(blocks), hash);
+  const auto t2 = std::chrono::steady_clock::now();
+  ctx_.counts->overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
+  ctx_.counts->overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
+  return out;
 }
 
 std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
   std::vector<std::shared_ptr<const OverlayStep>> steps;
   const std::size_t first = unresolved_.size();
-  if (o_.resident_overlay) {
-    // By the frame's instants: the scene may be the resident one, which holds the first instant's.
+  if (o_.overlay_resident) {
+    // One realization whatever the instant; its curves named unresolved at the frame's instants.
+    const ResidentOverlay& r = resident_overlay();
     for (std::size_t k = 0; k < scenes_.size(); ++k)
-      for (std::uint32_t i : o_.resident_overlay_unresolved) unresolved_.emplace_back(i, times_[k]);
-    steps.push_back(o_.resident_overlay);
+      for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
+    switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
+    finite_ = finite_ && r.finite;
+    steps.push_back(std::shared_ptr<const OverlayStep>(ctx_.resident_pin, &r.step));
   } else {
-    for (EvaluatedScene* sc : scenes_) steps.push_back(overlay_step(*sc));
+    for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(overlay_step(k));
     if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& s) { return s->hash == steps[0]->hash; }))
       steps.resize(1);
   }
@@ -363,7 +746,7 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
 
 std::shared_ptr<const Scene3> Writer::tier1() {
   auto t = std::make_shared<Scene3>();
-  const EvaluatedScene& s0 = *scenes_[0];
+  const Scene& s0 = *scenes_[0];
   for (std::uint32_t i : o_.tier1_nodes) {  // node order: a Surface, a card's root, or both
     const eval::NodePrep& p = prep(i);
     if (!node(s0, i).visible) continue;
@@ -414,7 +797,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
     d.kernel.outputs.assign(k.outputs.begin(), k.outputs.end());
     d.kernel.leaf_count = std::uint32_t(k.leaves.size());
     std::vector<std::vector<float>> slices;
-    for (const EvaluatedScene* sc : scenes_) {
+    for (const Scene* sc : scenes_) {
       std::vector<float> slice;
       for (std::uint32_t leaf : k.leaves)
         slice.push_back(f32(leaf == eval::kTimeLeaf            ? eval::FrameGrid::seconds(sc->time)
@@ -451,7 +834,7 @@ std::optional<Draw3> Writer::draw3d(std::uint32_t i) {
 }
 
 std::optional<Card> Writer::card(std::uint32_t root) {
-  EvaluatedScene& s0 = *scenes_[0];
+  const Scene& s0 = *scenes_[0];
   // Node i's transform in the frame of `root`: the locals from just below the root down to i,
   // composed (the identity for the root), never an inverse.
   auto in_card_frame = [&](std::uint32_t i) {
@@ -463,8 +846,9 @@ std::optional<Card> Writer::card(std::uint32_t root) {
   const std::uint32_t self[1] = {root};
   paint(s0, self, [&](std::uint32_t i) {
     if (prep(i).draws_2d() && prep(i).card == std::int32_t(root))
-      draws(node(s0, i), i, times_[0], in_card_frame(i), content->draws, nullptr);  // the frame's instant: s0 may be the resident scene
+      draws(node(s0, i), i, times_[0], in_card_frame(i), content->draws, nullptr, kCard);  // the frame's instant: s0 may be the resident scene
   });
+  ctx_.counts->records_made += content->draws.size();  // a card's content is written in every frame (D3)
   if (content->draws.empty()) return std::nullopt;
   content->hash = card_content_hash(content->draws);
   Card c;
@@ -494,7 +878,7 @@ std::shared_ptr<const View> Writer::view(bool tier1_empty) const {
   const std::uint32_t cam = std::uint32_t(e_.camera);
   const eval::NodePrep& p = prep(cam);
   v->exposure_ev100 = f32(node(*scenes_[0], cam)[P::ExposureEv100][0]);
-  for (const EvaluatedScene* sc : scenes_) {
+  for (const Scene* sc : scenes_) {
     const EvaluatedNode& n = node(*sc, cam);
     CameraStep step;
     step.view_from_world = mat4f(eval::inverse(relative(n.world)));

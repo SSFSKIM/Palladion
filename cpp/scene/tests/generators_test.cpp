@@ -1,0 +1,558 @@
+// Generators and their memos (the plan's D7, M3's "Generators"): for each memoized source and each
+// input on its list, a fixture in which only that input changes between instants, so the output
+// must change (the input is used) and a key that lacked it would hand a later instant an earlier
+// output, which the self-check (D4) and the comparison with the oracle both catch; the same bytes
+// from any number of workers in any order, the memos capped at one entry, off, or emptied between
+// frames; and the same Path32 bytes for one input from two workers.
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <set>
+#include <thread>
+
+#include "corpus.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
+#include "hand_glyphs.h"
+#include "view_group_scene.h"
+
+namespace palladion::scene::test {
+namespace {
+
+using V = S::PathVerb;
+
+/// The generated geometry hashes of a frame's overlay (empty when it is refused).
+std::set<ir::Hash> generated(const std::shared_ptr<const OpenedScene>& o, std::int64_t frame, std::uint32_t steps = 1) {
+  Worker w(o);
+  ir::Diagnostics d;
+  std::set<ir::Hash> out;
+  if (const auto desc = w.describe(frame, steps, d))
+    for (const auto& step : desc->overlay)
+      for (const Draw2* x : step->draws)
+        if (x->geometry.kind == GeometryRef::Kind::Generated) out.insert(x->geometry.hash);
+  return out;
+}
+
+/// The input is used: some two frames of the run draw different generated outputs; the run is the
+/// oracle's bytes in every mode; and in order with every memo capped at one entry (each frame's
+/// lookup meets the previous instant's entry) and at its default, the memo the source goes
+/// through is consulted.
+void one_input(const std::string& name, const Built& b, const char* memo) {
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b.file, d);
+  ASSERT_TRUE(o) << messages(d);
+  std::set<std::set<ir::Hash>> outputs;
+  for (std::int64_t f = 0; f < o->duration(); ++f) outputs.insert(generated(o, f));
+  EXPECT_GT(outputs.size(), 1u) << name << ": the input never changes the output";
+  expect_same(name, b);
+  for (std::uint32_t cap : {1u, 0u})
+    for (std::uint32_t steps : {1u, 8u}) {
+      VerifyMode m{name + "-cap" + std::to_string(cap), steps, VerifyMode::Order::InOrder};
+      m.memo_cap = cap;
+      const auto r = verify(b.file, m, 0, o->duration(), d);
+      ASSERT_TRUE(r) << messages(d);
+      EXPECT_TRUE(clean(*r));
+      const MemoCounts& c = std::string(memo) == "geometry" ? r->geometry : std::string(memo) == "narrow" ? r->narrow
+                                                                                                         : r->lattice;
+      EXPECT_GT(c.misses, 0u) << name << ": the " << memo << " memo is never consulted";
+    }
+}
+
+E time(Package& s) { return s.b.time(); }
+
+TEST(SceneGenerators, ACurveReadingTime) {
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 3.0 + time(s) * 2.0), -2, 2), 0.03, 1);  // filled: not cut to the view
+  s.t().root = s.frames(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("curve-time", *b, "geometry");
+}
+
+TEST(SceneGenerators, ACurveReadingATracker) {
+  Package s;
+  Spans span{s, {}};
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  s.tween(t, P::Value, span(4, 12), from_current(), constant({2, 0}));
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, read(s, t, C::Property, 0, P::Value) * x * x, 0, 2), 0.03, 1);
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("curve-read", *b, "geometry");
+}
+
+TEST(SceneGenerators, ACurveWhoseToleranceExponentChanges) {
+  // A constant curve under a parent that scales by 16: its world changes at every frame, its
+  // sampling only where the tolerance's power of two does.
+  Package s;
+  Spans span{s, {}};
+  const auto g = s.group();
+  s.tween(g, P::Scale, span(2, 18), constant({0.25, 0.25, 1}), constant({4, 4, 1}));
+  const E x = s.b.param(0);
+  styled(s, s.curve(g, x, sin(x * 4.0) * 0.5, -1, 1), 0.01, 1);
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("curve-exponent", *b, "geometry");
+}
+
+TEST(SceneGenerators, TwoCurvesReadingOneTrackerAreTwoSources) {
+  // The same reads, the same instant, the same exponent: only the node tells them apart.
+  Package s;
+  Spans span{s, {}};
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  s.tween(t, P::Value, span(2, 12), from_current(), constant({2, 0}));
+  const E x = s.b.param(0), r = read(s, t, C::Property, 0, P::Value);
+  styled(s, s.curve(0, x, r * x * x, 0, 1), 0.03, 1);
+  styled(s, s.curve(0, x, r * x, 0, 1), 0.03, 1);
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("two-curves-one-read", *b, "geometry");
+}
+
+TEST(SceneGenerators, AnExprPathReadingTimeAndOneReadingATracker) {
+  for (bool reads : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto t = tracker(s);
+    s.base(t, P::Value, constant({0, 0}));
+    s.tween(t, P::Value, span(3, 10), from_current(), constant({1, 0}));
+    const E v = reads ? read(s, t, C::Property, 0, P::Value) : time(s);
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    styled(s, s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                          {zero, zero, cos(v), zero, one, sin(v)}));
+    span.finish(24);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    one_input(reads ? "expr-path-read" : "expr-path-time", *b, "geometry");
+  }
+}
+
+TEST(SceneGenerators, AMorphsProgress) {
+  Package s;
+  const auto i = s.frames(20);
+  s.t().root = s.seq({i, s.frames(4)});
+  const auto from = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                                    {1, 1, 2, 1, 2, 2, 1, 2}));
+  const auto to = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {2.5, 1.5, 3.5, 1.2, 3, 2.4}));
+  s.base(from, P::Visible, constant({0}));
+  s.base(to, P::Visible, constant({0}));
+  S::MorphT m;
+  m.source = from;
+  m.target = to;
+  m.interval = i;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto morph = s.add(std::move(k), 0, "Morph");
+  styled(s, morph);
+  s.tween(morph, P::MorphProgress, i, constant({0}), constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("morph-progress", *b, "geometry");
+}
+
+/// A resource under a trim or a dash, only `moving` of TrimStart, TrimEnd and DashOffset moving.
+std::unique_ptr<Built> cut(P moving) {
+  Package s;
+  Spans span{s, {}};
+  S::PathResourceT res;
+  res.data = std::make_unique<S::ResourceRef>(
+      s.ref(eval::test::path_data({V::MoveTo, V::LineTo, V::QuadTo}, {-2, -1, 0, -1.5, 1, -1.6, 2, 0.5})));
+  S::Path2DT p;
+  p.source.Set(std::move(res));
+  if (moving == P::DashOffset) {
+    p.dash = std::make_unique<S::DashT>();
+    p.dash->count = 7;
+    p.dash->ratio = 0.4;
+  }
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto n = s.add(std::move(k), 0, "Cut");
+  styled(s, n, 0.03, 0);
+  s.base(n, P::TrimStart, constant({0.1}));
+  s.base(n, P::TrimEnd, constant({0.8}));
+  if (moving == P::TrimStart) s.tween(n, P::TrimStart, span(2, 12), constant({0.1}), constant({0.5}));
+  if (moving == P::TrimEnd) s.tween(n, P::TrimEnd, span(2, 12), constant({0.8}), constant({0.55}));
+  if (moving == P::DashOffset) s.tween(n, P::DashOffset, span(2, 12), constant({0}), constant({0.5}));
+  span.finish(24);
+  return build(s);
+}
+
+TEST(SceneGenerators, ATrimsStartAndEndAndADashsOffset) {
+  for (P moving : {P::TrimStart, P::TrimEnd, P::DashOffset}) {
+    auto b = cut(moving);
+    ASSERT_TRUE(b);
+    one_input("cut-" + std::to_string(int(moving)), *b, "geometry");
+  }
+}
+
+TEST(SceneGenerators, AGlyphThatChoosesUnderATrim) {
+  Package s;
+  auto outlines = std::vector<std::vector<std::uint8_t>>{
+      unit_square(), eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo}, {-1, -1, 0, 1, 0.5, 1.5, 1, 0.5, 1, -1}),
+      eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 0, 1})};
+  std::vector<std::array<double, 6>> placements = {{0.5, 0, 0, 0.5, -2, 0}, {0.5, 0, 0, 0.5, 0, 0}, {0.5, 0, 0, 0.5, 2, 0}};
+  HandEquation h = hand_equation(s, outlines, placements, false);
+  S::GlyphT g;
+  g.source_start = 0;
+  g.source_end = 1;
+  g.alternates = {S::GlyphAlt(1, 2, 0, 0xFFFFFFFFu), S::GlyphAlt(2, 3, 0, 0xFFFFFFFFu)};
+  S::NodeKindUnion gu;
+  gu.Set(std::move(g));
+  const auto glyph = s.add(std::move(gu), h.node, "Glyph");
+  s.pkg->composition->nodes[glyph]->key = "g0";
+  styled(s, glyph);
+  h.glyphs = {glyph};
+  s.base(glyph, P::Choice, expr({floor(time(s) * 6.0).id}));  // its own choices only: a cut at each
+  s.base(glyph, P::TrimEnd, constant({0.6}));
+  s.t().root = s.frames(20);
+  auto b = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(b);
+  one_input("glyph-choice-trim", *b, "geometry");
+}
+
+TEST(SceneGenerators, ACurveCutToTheViewAsItsWorldMoves) {
+  // A constant long curve, stroked only (cut to a box about the view), under a parent that moves:
+  // its sampling holds, its cut follows the world (the narrowing memo's input).
+  Package s;
+  Spans span{s, {}};
+  const auto g = s.group();
+  s.tween(g, P::Translation, span(0, 20), constant({0, 0, 0}), constant({-3000, 1, 0}));
+  const E x = s.b.param(0);
+  styled(s, s.curve(g, x * 5000.0, sin(x * 9.0), -1, 1), 0.04, 0);  // beyond the box of 2^7 frames each way
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("cut-world", *b, "narrow");
+}
+
+TEST(SceneGenerators, ACurveCutToTheViewAsItsStrokeWidens) {
+  // A constant long curve cut to the view whose stroke widens: only the cut's box grows.
+  Package s;
+  Spans span{s, {}};
+  const E x = s.b.param(0);
+  const auto c = s.curve(0, x * 5000.0, sin(x * 9.0) * 6.0, -1, 1);
+  styled(s, c, 0.04, 0);
+  // Its reach passes the box of 2^7 frames each way (about 1,820 units across x) past frame 9.
+  s.tween(c, P::StrokeWidth, span(2, 16), constant({0.04}), constant({8000}));
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  one_input("cut-half-extents", *b, "narrow");
+}
+
+/// A lattice that moves under a still view group (`zoom` false), or holds under a view group that
+/// zooms (true). A lattice lies under the view group, so its world carries the zoom it measures:
+/// the zoom alone cannot change, and the second fixture moves both inputs of its key.
+std::unique_ptr<Built> lattice(bool zoom) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  if (zoom) s.tween(view, P::Scale, span(2, 16), constant({1, 1, 1}), constant({6, 6, 1}));
+  S::LatticeLinesT l;
+  l.origin = std::make_unique<S::Vec2>(0, 0);
+  l.step = std::make_unique<S::Vec2>(1, 1);
+  l.x_first = -7;
+  l.x_last = 7;
+  l.y_first = -3;
+  l.y_last = 3;
+  l.domain_min = std::make_unique<S::Vec2>(-64.0 / 9, -4);
+  l.domain_max = std::make_unique<S::Vec2>(64.0 / 9, 4);
+  l.follows_view = true;
+  l.ratios = {2, 5};
+  S::Path2DT p;
+  p.source.Set(std::move(l));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto n = s.add(std::move(k), view, "LatticeLines");
+  s.base(n, P::StrokeWidth, constant({0.02}));
+  s.base(n, P::StrokeOpacity, constant({0.8}));
+  if (!zoom) s.tween(n, P::Translation, span(2, 16), constant({0, 0, 0}), constant({0.75, 0.5, 0}));
+  span.finish(24);
+  return build(s);
+}
+
+TEST(SceneGenerators, ALatticeThatMovesAndOneUnderAZoom) {
+  for (bool zoom : {false, true}) {
+    auto b = lattice(zoom);
+    ASSERT_TRUE(b);
+    one_input(zoom ? "lattice-zoom" : "lattice-world", *b, "lattice");
+  }
+}
+
+TEST(SceneGenerators, AConstantPathThatMovesIsNarrowedOnce) {
+  // An ExprPath of constant points under a moving parent: its geometry never varies, so it is a
+  // resident realization, made by one worker for all.
+  Package s;
+  Spans span{s, {}};
+  const auto g = s.group();
+  s.tween(g, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2, 1, 0}));
+  const E zero = s.b.constant(0), one = s.b.constant(1), half = s.b.constant(0.5);
+  styled(s, s.expr_path(g, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                        {zero, zero, one, zero, half, one}));
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  expect_same("constant-path", *b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  VerifyMode m{"constant-path-threads", 1, VerifyMode::Order::InOrder};
+  m.threads = 4;
+  const auto r = verify(b->file, m, 0, o->duration(), d);
+  ASSERT_TRUE(r) << messages(d);
+  EXPECT_TRUE(clean(*r));
+  // One realization for the four workers (each frame of each worker reads it).
+  const SlotCounts c = o->slot_counts();
+  Worker w1(o), w2(o);
+  ASSERT_TRUE(w1.describe(3, 1, d));
+  ASSERT_TRUE(w2.describe(5, 1, d));
+  EXPECT_EQ(o->slot_counts().paths, c.paths + 1);
+  EXPECT_GT(w2.counts().resident_reads, 0u);
+}
+
+// -- any number of workers, in any order ------------------------------------------------------------
+
+/// The richest fixtures: the view group's content (a moving path, a trimmed and dashed path, a curve
+/// cut to the view, a moving warp, a morph, glyphs, a box read) under a zooming view group with a
+/// lattice; curves of every kind; a glyph that chooses.
+std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
+  std::vector<std::pair<std::string, std::unique_ptr<Built>>> out;
+  {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    ViewContent c = view_content(s, view, view);
+    s.tween(view, P::Scale, c.a, constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+    s.tween(view, P::Translation, c.b, constant({0, 0, 0}), constant({-1.5, 0.75, 0}));
+    out.emplace_back("view-group", build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); }));
+  }
+  {
+    Package s;
+    Spans span{s, {}};
+    const auto t = tracker(s);
+    s.base(t, P::Value, constant({1, 0}));
+    s.tween(t, P::Value, span(14, 6), from_current(), constant({1.5, 0}));
+    const E x = s.b.param(0);
+    styled(s, s.curve(0, x, x * x * 0.5, -1, 1), 0.03, 0);
+    styled(s, s.curve(0, x, sin(x * 3.0 + time(s) * 2.0), -2, 2), 0.03, 0);
+    styled(s, s.curve(0, x, read(s, t, C::Property, 0, P::Value) * x * x, 0, 2), 0.03, 1);
+    const auto mover = s.group();
+    s.tween(mover, P::Translation, span(0, 10), constant({0, 0, 0}), constant({3, 1, 0}));
+    styled(s, s.curve(mover, x * 40.0, sin(x * 9.0), -1, 1), 0.04, 0);
+    span.finish(24);
+    out.emplace_back("curves", build(s));
+  }
+  out.emplace_back("lattice-zoom", lattice(true));
+  out.emplace_back("trim", cut(P::TrimEnd));
+  return out;
+}
+
+TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
+  const std::uint32_t cores = std::max(2u, std::thread::hardware_concurrency());
+  using O = VerifyMode::Order;
+  using D = VerifyMode::Deal;
+  const std::pair<O, D> dealt[] = {{O::InOrder, D::Blocks}, {O::Shuffled, D::Interleaved}, {O::Random, D::Claimed}};
+  for (auto& [name, b] : rich()) {
+    ASSERT_TRUE(b) << name;
+    ir::Diagnostics d;
+    const auto e = eval::SceneEvaluator::create(*b->container, d);
+    ASSERT_TRUE(e) << messages(d);
+    for (std::uint32_t threads : {1u, 4u, cores})
+      for (const auto& [order, deal] : dealt)
+        for (int memo = 0; memo < 4; ++memo)  // default, one entry, off, emptied between frames
+          for (std::uint32_t steps : {1u, 8u}) {
+            VerifyMode m{name, steps, order};
+            m.threads = threads;
+            m.deal = deal;
+            m.memo_cap = memo == 1 ? 1 : 0;
+            m.memos = memo != 2;
+            m.empty_memos = memo == 3;
+            const auto r = verify(b->file, m, 0, e->duration() + 1, d);
+            ASSERT_TRUE(r) << messages(d);
+            std::string why;
+            for (const std::string& x : r->examples) why += "\n  " + x;
+            EXPECT_TRUE(clean(*r)) << name << " threads " << threads << " memo " << memo << why;
+          }
+  }
+}
+
+TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
+  auto all = rich();
+  for (auto& [name, b] : all) {
+    ASSERT_TRUE(b) << name;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    // Two workers on two threads, the frames in opposite orders, so each makes its own outputs.
+    std::vector<std::shared_ptr<const FrameDescription>> got[2];
+    std::thread t[2];
+    for (int w = 0; w < 2; ++w)
+      t[w] = std::thread([&, w] {
+        Worker worker(o);
+        got[w].resize(std::size_t(o->duration()));
+        for (std::int64_t k = 0; k < o->duration(); ++k) {
+          const std::int64_t f = w == 0 ? k : o->duration() - 1 - k;
+          ir::Diagnostics x;
+          got[w][std::size_t(f)] = worker.describe(f, 8, x);
+        }
+      });
+    for (auto& x : t) x.join();
+    std::size_t generated = 0;
+    for (std::size_t f = 0; f < got[0].size(); ++f) {
+      ASSERT_EQ(!got[0][f], !got[1][f]) << name << " frame " << f;
+      if (!got[0][f]) continue;
+      const auto &a = *got[0][f], &c = *got[1][f];
+      ASSERT_EQ(a.overlay.size(), c.overlay.size());
+      for (std::size_t s = 0; s < a.overlay.size(); ++s) {
+        ASSERT_EQ(a.overlay[s]->draws.size(), c.overlay[s]->draws.size());
+        for (std::size_t k = 0; k < a.overlay[s]->draws.size(); ++k) {
+          const GeometryRef &x = a.overlay[s]->draws[k]->geometry, &y = c.overlay[s]->draws[k]->geometry;
+          ASSERT_EQ(x.hash, y.hash) << name << " frame " << f;
+          if (!x.path) continue;
+          ++generated;
+          EXPECT_EQ(x.path->verbs, y.path->verbs);
+          EXPECT_TRUE(x.path->points.size() == y.path->points.size() &&
+                      std::memcmp(x.path->points.data(), y.path->points.data(), x.path->points.size() * sizeof(Vec2)) == 0)
+              << name << " frame " << f;
+        }
+      }
+    }
+    if (name != "trim") EXPECT_GT(generated, 0u) << name;
+  }
+}
+
+// -- the resident slots under their control -----------------------------------------------------------
+
+/// L2's incremental path (the plan's Contracts, Hashes): 701 still paths (1,402 records, three
+/// groups), one in the middle blinking, so that a draw enters and leaves the middle of the list and
+/// every later group shifts, and one near the end whose colour moves in every frame, so that its
+/// group is hashed again in place. Each frame's overlay hash is the one made from scratch; a frame
+/// whose list keeps its pieces hashes again only the groups holding records written again, a frame
+/// where the blinker enters or leaves hashes every group; and every mode is the oracle's bytes, with the self-check comparing each
+/// incremental hash with one made from scratch.
+TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup) {
+  Package s;
+  Spans span{s, {}};
+  std::uint32_t late = 0;
+  for (int k = 0; k < 701; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({(k % 40) * 0.2 - 4, (k / 40) * 0.2 - 2, 0}));
+    if (k == 300) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+    if (k == 690) late = n;
+  }
+  s.tween(late, P::FillColor, span(0, 24), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
+  span.finish(24);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::size_t previous = 0, in_place = 0, shifted = 0;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const WorkerCounts before = w.counts();
+    const auto desc = w.describe(f, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const OverlayStep& step = *desc->overlay[0];
+    EXPECT_EQ(step.hash, overlay_step_hash(step.draws)) << "frame " << f;
+    const std::uint64_t hashed = w.counts().overlay_groups_hashed - before.overlay_groups_hashed;
+    const std::size_t size = step.draws.size();
+    ASSERT_GT(size, 1024u);
+    if (f > 0 && size == previous) {
+      // The coloured path's group, and the blinker's while it shows (its paint step reads time, so
+      // its records are written again in every frame).
+      EXPECT_EQ(hashed, size == 1402 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      ++in_place;
+    } else {
+      EXPECT_EQ(hashed, leaf_groups(size)) << "frame " << f;
+      shifted += f > 0;
+    }
+    previous = size;
+  }
+  EXPECT_GT(in_place, 0u);
+  EXPECT_GT(shifted, 0u) << "the blinker never entered or left";
+  expect_same("draw-enters-the-middle", *b);
+}
+
+TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {
+  // Resident records (the still content), a resident overlay (a package in which nothing varies),
+  // and a constant path that moves: emptied again and again while four workers describe, every
+  // description held to the end and then compared with the oracle (B13: under the sanitizers a
+  // freed record read here is a failure).
+  std::vector<std::pair<std::string, std::unique_ptr<Built>>> cases;
+  {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+    ViewContent c = view_content(s, view, view, false);
+    cases.emplace_back("still-view-group", build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); }));
+  }
+  {
+    Package s;
+    for (int k = 0; k < 6; ++k) {
+      const auto n = s.path(0, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k - 3.0, 0, 0}));
+    }
+    s.t().root = s.frames(12);
+    cases.emplace_back("still", build(s));
+  }
+  cases.emplace_back("lattice-world", lattice(false));
+  for (auto& [name, b] : cases) {
+    ASSERT_TRUE(b) << name;
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    const auto oracle = eval::SceneEvaluator::create(*b->container, d);
+    ASSERT_TRUE(oracle) << messages(d);
+    const std::int64_t n = o->duration();
+    std::vector<std::vector<std::pair<std::int64_t, std::shared_ptr<const FrameDescription>>>> held(4);
+    std::atomic<bool> done{false};
+    std::vector<std::thread> workers;
+    for (int w = 0; w < 4; ++w)
+      workers.emplace_back([&, w] {
+        Worker worker(o);
+        for (int round = 0; round < 6; ++round)
+          for (std::int64_t f = 0; f < n; ++f) {
+            ir::Diagnostics x;
+            held[std::size_t(w)].emplace_back(f, worker.describe((f * (w + 1)) % n, round % 2 ? 8 : 1, x));
+            held[std::size_t(w)].back().first = (f * (w + 1)) % n + (round % 2 ? 1000000 : 0);
+          }
+      });
+    std::thread control([&] {
+      while (!done.load()) {
+        o->empty_slots();
+        std::this_thread::yield();
+      }
+    });
+    for (auto& t : workers) t.join();
+    done = true;
+    control.join();
+    o->empty_slots();
+    EXPECT_GT(o->slot_counts().emptied, 1u);
+    for (const auto& lane : held)
+      for (const auto& [tag, desc] : lane) {
+        const std::int64_t f = tag % 1000000;
+        const std::uint32_t steps = tag >= 1000000 ? 8 : 1;
+        ASSERT_TRUE(desc) << name << " frame " << f;
+        ir::Diagnostics x;
+        const auto want = oracle->snapshot(f, steps, x);
+        ASSERT_TRUE(want);
+        EXPECT_EQ(to_snapshot(*desc), *want) << name << " frame " << f << " at " << steps << " steps";
+      }
+  }
+}
+
+}  // namespace
+}  // namespace palladion::scene::test
