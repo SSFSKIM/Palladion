@@ -498,6 +498,7 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
   });
   std::vector<std::thread> builds;
   std::vector<std::string> errors(2);
+  int finished = 0;
   for (int i = 0; i < 2; ++i) {
     builds.emplace_back([&, i] {
       JobRun run{{}, {scene_wire(i == 0 ? 30 : 45)}, request(dest)};
@@ -508,9 +509,18 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
       } catch (const std::exception& e) {
         errors[i] = e.what();
       }
+      std::lock_guard lock(m);
+      ++finished;
+      cv.notify_all();
     });
-    std::unique_lock lock(m);  // the second builds only once the first waits at its commit
-    cv.wait(lock, [&] { return at_commit == i + 1; });
+    // The second builds only once the first waits at its commit; a build that ends without
+    // reaching it fails the test here, not by a hang.
+    std::unique_lock lock(m);
+    cv.wait(lock, [&] { return at_commit == i + 1 || finished > 0; });  // earlier builds hold, unfinished
+    if (at_commit != i + 1) {
+      ADD_FAILURE() << "build " << i << " ended without reaching its commit point";
+      break;
+    }
   }
   {
     std::lock_guard lock(m);
@@ -518,7 +528,7 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
   }
   cv.notify_all();
   for (auto& t : builds) t.join();
-  while (seen.load() == 0) std::this_thread::yield();
+  for (int spins = 0; seen.load() == 0 && fs::exists(dest) && spins < 100000; ++spins) std::this_thread::yield();
   stop = true;
   reader.join();
   EXPECT_EQ(errors, std::vector<std::string>(2));
