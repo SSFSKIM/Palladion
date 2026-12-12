@@ -146,23 +146,33 @@ be taken once, at the compile, and held for every frame, where Manim's call take
 one each frame. So wherever the capture meets one, the updater is refused by name at the
 capture, whether or not a step would advance it (`_unsteppable`: a generator, an iterator of
 `builtins`, `itertools` or `collections`, an io object that can be read (a closed one, or one
-whose `readable()` raises, counts), an object whose author's class defines `__next__`, and a
-builtin method bound to any of these, such as `f.readline` or `it.__next__`; a write-only
-file or `stderr`, written to, consumes nothing and traces). The capture meets what it rebinds: a closure's cells, the globals the code
-names, the defaults, a bound `self`, the attributes of an author's object or a
-`SimpleNamespace`, the attributes of a handle (underscore ones included), and the items of a
-list, a tuple and a dict's values among these. The check comes before anything copies,
-walks or probes the value. The values put before the timeline into a `SampledTable`, read
-at the seconds the updater counts, step as Manim's calls do. Not seen, so that a value
-taken there is held for every frame and the author's iterator moves:
+whose `readable()` raises, counts), an object whose class's `__next__` is a function of the
+author's code, whatever its module (a notebook's class included) and a handle among them, and
+a builtin method bound to any of these, such as `f.readline` or `it.__next__`; a write-only
+file or `stderr`, written to, consumes nothing and traces). The capture meets what it
+rebinds: a closure's cells, the globals the code names, the defaults, a bound `self`, the
+attributes of an author's object or a `SimpleNamespace`, every handle whose view the trace
+makes, the attributes of a handle (underscore and double-underscore ones included; Python's
+special names, such as `__dict__`, and the view's own are not the author's), and the items of
+a list, a tuple and a dict's values among these. Before the check, the code may read the
+value's type, or an attribute of a function that holds it; nothing iterates or calls the
+value, and the check itself calls nothing on it but an io object's `readable()`. The values
+put before the timeline into a `SampledTable`, read at the seconds the updater counts, step
+as Manim's calls do. Not seen, so that a value taken there is held for every frame and the
+author's iterator moves:
 - an iterator of another library: numpy's (`array.flat`, `np.nditer`) pass through as
   constants, as before, and so do `csv.reader`'s and `os.scandir`'s;
-- an iterator held as a dict's key or a set's member, or inside a named tuple, a frozenset,
-  an object array, a library's object, or an author's object or a `SimpleNamespace` kept on
-  a handle's attribute, which the capture does not walk;
+- an iterator held as a dict's key, or inside an object array, a library's object, or an
+  author's object or a `SimpleNamespace` kept on a handle's attribute, which no walk checks;
+- an iterator held as a set's member, or inside a named tuple or a frozenset: the capture's
+  walk of a closure's or a stand-in's values does not enter these, and the walk of a
+  handle's attributes before its view is made enters them but checks only the containers
+  it would iterate, passing over a plain iterator among their members;
 - an iterator a property of an author's object advances when read: `_Stand.__getattr__`
   runs the property on the author's object itself, during the trace, so the property has
-  advanced it before any check runs.
+  advanced it before any check runs;
+- an object that lies about its class (a custom `__class__`) can be misclassified by the
+  check's `isinstance(v, io.IOBase)`, which comes before the test of its `__next__`.
 A container on a handle's attribute that is its own iterator (its class defines `__next__`
 and its `__iter__` returns it) is refused before the handle's view is made, as an iterator
 the capture meets: the view's making iterates the containers on a handle's attributes
@@ -742,8 +752,8 @@ def _logged_class(cls):
 
         def __getattribute__(self, name):
             val = object.__getattribute__(self, name)
-            if name[:1] == "_" and (name[:2] == "__" or name in VIEW_BOOKKEEPING):  # the view's own
-                return val
+            if name[:1] == "_" and (name in VIEW_BOOKKEEPING or len(name) > 4 and name[:2] == name[-2:] == "__"):
+                return val  # the view's own, and Python's special names (`__xs` is the author's: checked)
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
                 fam = object.__getattribute__(self, "__dict__").get("_vs")
@@ -782,7 +792,9 @@ def _family_views():
             self.forks = False  # a play copies the object: what is kept on these views is the play's clone's
 
         def _make(self, real):
-            if self.capture is not None:  # the view's making iterates the containers on its attributes
+            if self.capture is not None:  # on every path to a view: the handle itself (the view inherits
+                if _unsteppable(real) is not None:  # its class's `__next__`), the containers its making iterates
+                    self.capture.check(real, repr(real))
                 self.capture.before_view(real)
             v = super()._make(real)
             if self.capture is not None:  # a number kept on the handle, as the trace runs again on its read
@@ -1410,13 +1422,13 @@ class _Capture:
         if fam.forks:
             self.forked.add(place)
 
-    # An iterator the capture meets is refused by name, before anything copies, walks or
-    # probes it (the module's Limits): `value` checks first whatever it rebinds (a cell, a
-    # global, a default, a partial's or a bound method's parts, a stand-in's attribute, the
-    # items of a list, a tuple and a dict's values it copies), `_bound` a bound `self`,
-    # `attribute` a handle's attribute the author's code reads and the items value would
-    # walk there, `before_view` the containers on a handle's attributes the view's making
-    # iterates.
+    # An iterator the capture meets is refused by name, before anything iterates or calls it
+    # (the module's Limits): `value` checks first whatever it rebinds (a cell, a global, a
+    # default, a partial's or a bound method's parts, a stand-in's attribute, the items of a
+    # list, a tuple and a dict's values it copies), `_bound` a bound `self`, `attribute` a
+    # handle's attribute the author's code reads and the items value would walk there,
+    # `Family._make` every handle whose view is made and, through `before_view`, the
+    # containers on its attributes the view's making iterates.
 
     def check(self, v, label: str, site=None) -> None:
         """Refuses `v` where a step would advance it (`_unsteppable`), named as `label`, held
@@ -1673,11 +1685,11 @@ _ITERATING = frozenset({"builtins", "itertools", "_collections"})  # their types
 def _unsteppable(v) -> str | None:
     """What `v` is, as a refusal names it, where a step would advance it: a generator, an
     iterator of `builtins`, `itertools` or `collections`, an io object that can be read (a
-    closed one, or one whose `readable()` raises, counted so), an object whose author's class
-    defines `__next__`, or a builtin method bound to one of these (`f.readline`,
-    `it.__next__`); None for anything else (a write-only file, `stderr`, and their methods).
-    Reads the type, a bound method's `__self__` and an io object's `readable()` only:
-    nothing it does moves `v`."""
+    closed one, or one whose `readable()` raises, counted so), an object whose class's
+    `__next__` is a function of the author's code (a handle's included), or a builtin method
+    bound to one of these (`f.readline`, `it.__next__`); None for anything else (a write-only
+    file, `stderr`, and their methods). Reads the type, the class's `__next__`, a bound
+    method's `__self__` and an io object's `readable()` only: nothing it does moves `v`."""
     cls = type(v)
     if cls is types.BuiltinMethodType or cls is types.MethodWrapperType:
         own = v.__self__
@@ -1693,7 +1705,11 @@ def _unsteppable(v) -> str | None:
         return None
     if cls is types.GeneratorType or cls.__module__ in _ITERATING:
         return f"a {cls.__name__}"
-    if _author_class(cls):
+    # The author's by its `__next__`, not its module: a class made in a notebook, `python -c`
+    # or exec'd source has a module without a file.
+    nxt = inspect.getattr_static(cls, "__next__", None)
+    nxt = getattr(nxt, "__func__", nxt)  # a staticmethod's or classmethod's function
+    if isinstance(nxt, types.FunctionType) and _author_file(nxt.__code__.co_filename):
         return f"a {cls.__name__}, whose class defines __next__"
     return None
 

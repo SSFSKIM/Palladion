@@ -18,6 +18,7 @@ import inspect
 import itertools
 import random
 import re
+import types
 from collections import defaultdict, deque
 from fractions import Fraction
 from types import SimpleNamespace
@@ -548,6 +549,33 @@ def _held_routes():
 
         return step, "table['a']", "a generator", _marked(step), lambda: next(d.table["a"])
 
+    def handle_dunder(d, tmp_path, files):
+        d.__xs = _ones()  # set outside a class: not mangled, `__xs` itself
+
+        def step(m, dt):
+            m.set_x(next(m.__xs))  # <-
+
+        return step, "__xs", "a generator", _marked(step), lambda: next(d.__xs)
+
+    def fileless_iterator(d, tmp_path, files):
+        """An author's class made where its module has no file (a notebook's cell, `python
+        -c`, exec'd source): the author's by its `__next__`."""
+        module = types.ModuleType("fileless")
+        exec(compile("class Ticker:\n"
+                     "    def __init__(self):\n"
+                     "        self.i = 0\n"
+                     "\n"
+                     "    def __next__(self):\n"
+                     "        self.i += 1\n"
+                     "        return float(self.i)\n", "<notebook-cell>", "exec"), module.__dict__)
+        assert not hasattr(module, "__file__")
+        t = module.Ticker()
+
+        def step(m, dt):
+            m.set_x(next(t))  # <-
+
+        return step, "t", "a Ticker, whose class defines __next__", _marked(step), lambda: next(t)
+
     def handle_own_iterator_list(d, tmp_path, files):
         """Refused before the handle's view is made, which would iterate it: at the
         updater's own line."""
@@ -577,6 +605,49 @@ def test_an_iterator_the_updater_holds_is_refused_by_name_at_the_capture_before_
     finally:
         for f in files:
             f.close()
+
+
+def _next_dot(key, values):
+    """A handle that is itself an author's iterator: its `__next__` takes from `values`."""
+
+    class NextDot(Dot):
+        def __next__(self):
+            return next(values)
+
+    d = NextDot((0.0, 0.0, 0.0))
+    d.node.key = key
+    return d
+
+
+class _Follower:
+    def __init__(self, other):
+        self.other = other
+
+    def step(self, m, dt):  # <-
+        m.set_x(next(self.other))
+
+
+@pytest.mark.parametrize("path", ["argument", "through_self"])
+def test_a_handle_that_is_an_iterator_is_refused_where_its_view_is_made(emitting, path):
+    """A handle whose class defines `__next__` is refused where its view is made, which
+    every path to it passes (the argument's, a bound `self`'s attribute, a capture), before
+    the view, which inherits the `__next__`, is stepped; the author's object does not move."""
+    values = iter([1.0, 2.0])
+    if path == "argument":
+        held = d = _next_dot("d", values)
+
+        def step(m, dt):  # <-
+            m.set_x(next(m))
+
+        fn, line = step, _marked(step)
+    else:
+        held, d = _next_dot("o", values), dot("d")
+        fn, line = _Follower(held).step, _marked(_Follower.step)
+    d.add_updater(fn)
+    with pytest.raises(UpdaterRefused, match=_held_refusal(fn, repr(held), "a NextDot, whose class defines __next__",
+                                                           line)):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert next(held) == 1.0
 
 
 def test_the_updater_named_is_the_one_holding_the_iterator(emitting):
