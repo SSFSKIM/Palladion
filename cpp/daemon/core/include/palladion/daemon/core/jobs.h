@@ -5,7 +5,9 @@
 // on its worker thread in arrival order, and sends the function's reply (or its
 // failure) back to the client that submitted it. A job reads and writes only through
 // the roots its request carries: the daemon holds no project state between jobs, so
-// clients from different worktrees can share it (FD14).
+// clients from different worktrees can share it (FD14). A job registered Calls::Yes (the
+// session of the Python stepped bake, C3) may call its client and wait for the answer; it
+// gives up the worker at its first call and runs on beside it (Calls, Session below).
 //
 // A job runs only after its Started is on its client's socket, so a client that loses
 // the daemon before reading Started knows the job ran nothing and sends it again. A job
