@@ -377,7 +377,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
           e->dispatch(encode, &q, sizeof q, pp.line(encode, n));
         } else {
-          EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0), 0};
+          EffectEncodePush<TintParams> q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0)};
           e->dispatch(fused, &q, sizeof q, pp.line(fused, n));
         }
       });
@@ -404,7 +404,7 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
     ex.device = d.get();
     ex.pipelines = all;
     ex.kernels = true;
-    for (const check::Run& r : job_runs()) {
+    for (const check::Run& r : acceptance_runs()) {
       const Outcome o = execute(ex, r);
       EXPECT_EQ(o.error, "");
       for (std::size_t k = 0; k < o.implementations.size(); ++k) used.insert({o.kinds[k], o.implementations[k]});

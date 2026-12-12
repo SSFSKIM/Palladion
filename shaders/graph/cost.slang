@@ -52,5 +52,5 @@ void csTintFromTexture(uint3 t : SV_DispatchThreadID) {
     TintParams p;
     p.gain = gTex.params.Load(int3(0, 0, 0));
     p.bias = gTex.params.Load(int3(1, 0, 0));
-    gTex.output[xy] = roundHalf4(Tint.eval(p, float2(xy) + 0.5, gTex.input.Load(int3(int2(xy), 0))));
+    gTex.output[xy] = roundHalf4(Tint.eval(p, float2(xy) + 0.5, gTex.input.Load(int3(int2(xy), 0)), 0u));
 }
