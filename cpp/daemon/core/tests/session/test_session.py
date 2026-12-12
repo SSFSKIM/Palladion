@@ -297,15 +297,20 @@ def test_session_timeout_is_cumulative(rt):
     assert transcript(reply.payload) == ["call 1 answer 31 queries 3", "outcome built"]
 
     # The reader stalled past the deadline, the turn already written whole: read, and on time.
+    # The turn is a query, so the call goes on after it: the loop's lateness must not have been
+    # charged to the client, or the answer after the value would be late.
     release = rt.dir / "release-1"
-    raw, c1 = session(rt, script("timeout_ms 1000", "call 01"))
+    raw, c1 = session(rt, script("timeout_ms 1000", STATES, *serve_lines((R1, A)), "call 01"))
     staller = stall_the_reader(rt, release)
-    raw.send(answer(1, c1, writes(b"x")))
+    raw.send(query(1, c1, 0, R1, A))
     time.sleep(1.5)  # past the deadline, with the loop not reading
     release.write_text("go")
+    v = raw.recv()
+    assert isinstance(v, protocol.Value), v
+    raw.send(answer(1, v, writes(b"x")))
     done = raw.recv()
     assert isinstance(done, protocol.Result) and done.status == 0, done
-    assert transcript(done.payload)[0] == "call 1 answer 78 queries 0"
+    assert transcript(done.payload)[0] == "call 1 answer 78 queries 1"
     staller.close()
 
     # The same, with only part of the turn arrived: late.
