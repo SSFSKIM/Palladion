@@ -181,6 +181,20 @@ struct Scene {
     return clip(node, property, interval, std::move(u), S::ClipMode::Absolute, line);
   }
 
+  /// A StepClip (C3 AD13): `step`'s outputs, Param 0 progress, 1..n the previous sample,
+  /// n+1 elapsed seconds, n+2 the frame period.
+  std::uint32_t step(std::uint32_t node, S::PropertyId property, std::uint32_t interval,
+                     std::vector<std::uint32_t> outputs, std::uint32_t order = 0,
+                     S::ClipMode mode = S::ClipMode::Absolute, std::uint32_t line = 0) {
+    S::ClipContentUnion u;
+    S::StepClipT st;
+    st.step = std::make_unique<S::ExprRefT>();
+    st.step->outputs = std::move(outputs);
+    st.order = order;
+    u.Set(std::move(st));
+    return clip(node, property, interval, std::move(u), mode, line);
+  }
+
   /// The packed IR (the graph built so far included).
   const S::ScenePackage& pack() {
     pkg->composition->expr = to_schema(b.graph);

@@ -24,6 +24,10 @@ class's name) and the first 16 hex digits of the sha256 of its message. Nothing 
 message is normalised: the base's messages name only the case's own lines
 (`<case>:<line>`, the source's), no file path, address or line of the SDK, and they were
 the same at the base and the head, on linux and on macOS.
+
+A built row is `sha256:<digest>` of its wire with `schema_version`'s four bytes zeroed
+(`versionless`): a bump of the schema's version moves no row and asks no regeneration
+in any lane; a change of the wire beyond its version moves the row, as before.
 """
 
 from __future__ import annotations
@@ -72,8 +76,22 @@ def sources() -> dict:
     return out
 
 
+def versionless(wire: bytes) -> bytes:
+    """`wire` with `schema_version`'s four bytes zeroed (in the ScenePackage table, as
+    `core/tests/test_dash_bytes.versionless` locates them), read by the running SDK."""
+    import struct
+
+    from palladion.ir import container, schema_fb as fb
+
+    ir_offset = struct.unpack_from("<4sIIIQQQQ", wire, 0)[4]
+    pkg = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0)
+    at = ir_offset + pkg._tab.Pos + pkg._tab.Offset(4)
+    assert struct.unpack_from("<I", wire, at)[0] == pkg.SchemaVersion()
+    return wire[:at] + bytes(4) + wire[at + 4:]
+
+
 def outcome(name: str, row: dict) -> str:
-    """The default compile's outcome: `sha256:<wire digest>`, or `refused:<code>`."""
+    """The default compile's outcome: `sha256:<versionless wire digest>`, or `refused:<code>`."""
     ns: dict = {"_leaves": row["leaves"]}
     # keyed and written from the source's own lines: a wire's sites name its caller's line,
     # which is then the same wherever this runs
@@ -86,7 +104,7 @@ def outcome(name: str, row: dict) -> str:
     except Exception as e:  # noqa: BLE001 - a refusal is an outcome
         digest = hashlib.sha256(str(e).encode()).hexdigest()[:16]
         return f"refused:{getattr(e, 'code', None) or type(e).__name__}:{digest}"
-    return "sha256:" + hashlib.sha256(wire).hexdigest()
+    return "sha256:" + hashlib.sha256(versionless(wire)).hexdigest()
 
 
 def outcomes(rows: dict) -> dict:

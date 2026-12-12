@@ -7,6 +7,7 @@ import re
 import subprocess
 import time
 
+import pytest
 from conftest import REPO
 
 ON_MAIN = "github.ref == 'refs/heads/main'"
@@ -100,3 +101,36 @@ def test_the_trim_keeps_what_the_run_read_or_wrote_and_drops_the_rest(tmp_path):
 def test_only_a_pull_requests_superseded_run_is_cancelled():
     text = (REPO / ".github/workflows/gate.yml").read_text()
     assert "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n" in text
+
+
+def gate_module():
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate
+    return gate
+
+
+def config_with(gate, linux_extra: str):
+    """The real configuration, with `linux_extra` added to the `linux` role's table."""
+    text = (REPO / "ci/hosts.toml").read_text()
+    assert text.count("[host.linux]\n") == 1
+    sources = {"ci/hosts.toml": text.replace("[host.linux]\n", "[host.linux]\n" + linux_extra)}
+    for p in sorted((REPO / "ci/jobs.d").glob("*.toml")):
+        sources[f"ci/jobs.d/{p.name}"] = p.read_text()
+    return gate.load_config(REPO, sources)
+
+
+def test_a_role_bootstrapped_with_extras_passes_them_and_no_role_does_yet():
+    gate = gate_module()
+    assert not any(spec.get("bootstrap_extras") for spec in gate.load_config(REPO).hosts.values())
+    assert [s["run"] for s in steps() if s["id"] == "bootstrap"] == ["tools/bootstrap"]
+    text = gate.render_workflow(config_with(gate, 'bootstrap_extras = ["cpu-vulkan", "other"]\n'))
+    assert "        run: tools/bootstrap --extra cpu-vulkan --extra other\n" in text
+    assert text.count("tools/bootstrap --extra") == 1
+
+
+@pytest.mark.parametrize("value", ['"cpu-vulkan"', '["CPU Vulkan"]', "[1]", '["x", "x"]'])
+def test_a_malformed_bootstrap_extras_is_refused(value):
+    gate = gate_module()
+    with pytest.raises(SystemExit, match="linux: bootstrap_extras"):
+        config_with(gate, f"bootstrap_extras = {value}\n")
