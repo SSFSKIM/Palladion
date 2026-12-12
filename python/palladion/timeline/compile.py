@@ -628,8 +628,9 @@ class Compiler(PresenceMixin):
         return out
 
     def _f1_cowrites(self) -> None:
-        """Part 1's co-written objects (the frame-clock plan's section 10; page v4): under
-        Manim's frame clock the build draws no object two leaves of one play write. Each root
+        """Part 1's co-written objects (the frame-clock plan's section 10; page v5): under
+        Manim's frame clock the build draws no object one leaf of a play writes while another
+        writes or reads it. Each root
         play is read on its own (never through `_f1_items`, which holds only a play's own
         leaves and lagged groups: f1_items_path.out), before any clip is written. Refused by
         name, each with the facts and no remedy (none keeps the release's frames):
