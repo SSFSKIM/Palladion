@@ -1,19 +1,29 @@
-"""Golden: several animations of one play writing one property of one object, as the pinned release plays them
-(C3 V10, for the frame-clock plan's part 1, whose composition of writers on one object must equal Manim's frames).
-Runs under the pinned release's venv, never in a test:
+"""Golden: two animations of one play writing one object, as the pinned release plays them (C3 V10, for the
+frame-clock plan's part 1 and its partition of writers; grammar from V1's page). Runs under the pinned release's
+venv, never in a test:
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/writers.py
 
-Each case is one play through a real `Scene` in the release's full loop with the raster stubbed. Its writers are
-all built from the object's state before the play, as authors write them, and change one property of one
-`Square`: its translation (the centre) or its fill opacity (its first family member's fill alpha). They sit as
-top-level leaves, inside a `Succession` with `Wait`s around a writer, as `AnimationGroup` or `LaggedStart` members,
-or one level deeper. Per case and fps: `frames`, the play's frame count; `values`, the property at every frame the
-release renders (after that frame's `update_to_time`), rows in frame order; and `after`, the property once the
-play has returned (its clean-up done), which is what the first frame after the play shows.
+Each case is one play through a real `Scene` in the release's full loop with the raster stubbed. The object is a
+`Square(1.0, fill_opacity=0.5)` inside a `VGroup` with a dot (the parent, for the parent/child pair); its writers
+are built from its state before the play, as authors write them. Per case and fps: `frames`, the play's frame
+count N, and `values`, N + 1 rows of the object's two keys, [centre x, y, z, fill opacity] (the centre from its
+points, the opacity its first family member's fill alpha): rows 0 .. N - 1 at every frame the release renders,
+each after that frame's update, and row N once the play has returned (its finish and clean-up done), which is
+what the next play's first frame shows.
 
-Cases come from `cases()`: the grammar V1's page gives for part 1 (see `GRAMMAR`), each at 30 fps and a subset at
-15 and 60.
+The cases (`cases()`): the class pairs with five or more owner plays in the writers census (`.animate` written
+`animate`; the parent/child pair is an `.animate` on the parent with one on the square), each in both list orders
+and four placements: (i) both top-level, X (0.35 s) shorter than the play (Y 0.7 s); (ii) X top-level, Y a
+`Succession` member after a 0.2 s `Wait`; (iii) the reverse; (iv) X top-level, Y a member of a lag-1
+`AnimationGroup` after a 0.2 s `Wait`. Rates smooth, off the 30 fps grid; on placement (i) also on the grid
+(0.3 s, 0.6 s) and under an unclamped linear rate. Plus one `ChangeSpeed` around an `.animate`, shorter than its
+play. All at 30 fps; every fourth case also at 15 and 60.
+
+Two behaviours of the release decide what these frames show: two top-level `.animate` writers of one object, where
+the later-listed one sets the whole object every frame, so the earlier one's change never shows; and several
+`.animate` builders on one object sharing its one `target` (each builder replaces it when written), so all of them
+end at the last builder's target. A builder on a parent writes the child's whole state as well.
 """
 
 from __future__ import annotations
@@ -43,58 +53,55 @@ RATES = {"linear": RF.linear, "smooth": RF.smooth, "rush_from": RF.rush_from, "u
 KINDS = {"Succession": Succession, "AnimationGroup": AnimationGroup, "LaggedStart": LaggedStart}
 
 # ---- the release's loop, read as it renders
-STATE = {"values": [], "obj": None, "prop": None}
+STATE = {"values": [], "obj": None}
 
 
-def read(obj, prop):
-    if prop == "translation":
-        return [float(v) for v in obj.get_center()]
-    return [float(obj.get_family()[0].fill_rgbas[0][3])]
+def read(obj):
+    """Both keys of the case's object: its centre (points) and its fill opacity (its first family member's fill alpha)."""
+    c = obj.get_center()
+    return [float(c[0]), float(c[1]), float(c[2]), float(obj.get_family()[0].fill_rgbas[0][3])]
 
 
 def render(self, scene, time, moving_mobjects=None):
-    STATE["values"].append(read(STATE["obj"], STATE["prop"]))
+    STATE["values"].append(read(STATE["obj"]))
 
 
 CairoRenderer.render = render
 CairoRenderer.update_frame = lambda self, *a, **k: None
 CairoRenderer.save_static_frame_data = lambda self, scene, static_mobjects: setattr(self, "static_image", None)
 manim.Scene.add_sound = lambda self, *a, **k: None
+RIGHT, UP = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])
 
 
-def writer(sq, w):
-    """A writer leaf from its spec, built from the object's state now."""
+def writer(objs, w):
+    """A writer leaf from its spec, built from the objects' state now (as authors write it)."""
+    sq, parent = objs["sq"], objs["parent"]
     kw = {"run_time": w["run_time"], "rate_func": RATES[w["rate"]]}
-    arg = w["arg"]
-    if w["w"] == "shift":
-        return sq.animate(**kw).shift(np.array([*arg, 0.0]))
-    if w["w"] == "move_to":
-        return sq.animate(**kw).move_to(np.array([*arg, 0.0]))
-    if w["w"] == "set_fill":
-        return sq.animate(**kw).set_fill(opacity=arg)
-    if w["w"] == "set_opacity":
-        return sq.animate(**kw).set_opacity(arg)
-    if w["w"] == "Transform":  # the whole object toward a copy changed in the property alone
-        target = sq.copy()
-        if isinstance(arg, list):
-            target.shift(np.array([*arg, 0.0]))
-        else:
-            target.set_fill(opacity=arg)
-        return manim.Transform(sq, target, **kw)
-    raise ValueError(w["w"])
+    k = w["w"]
+    if k in ("animate", "animate on a child"):
+        if w["second"]:
+            return sq.animate(**kw).shift(0.5 * UP).set_fill(opacity=0.2)
+        return sq.animate(**kw).shift(0.5 * RIGHT).set_fill(opacity=0.9)
+    if k == "animate on the parent":
+        return parent.animate(**kw).shift(0.5 * RIGHT).set_fill(opacity=0.9)
+    if k == "MoveAlongPath":
+        return manim.MoveAlongPath(sq, manim.Line(sq.get_center(), sq.get_center() + RIGHT + UP), **kw)
+    if k == "Rotate":
+        return manim.Rotate(sq, np.pi / 3, **kw)
+    if k == "ChangeSpeed":
+        return manim.ChangeSpeed(sq.animate(**kw).shift(RIGHT), speedinfo={0.5: 2.0})
+    return getattr(manim, k)(sq, **kw)  # Create, Write, FadeIn, FadeOut, Indicate
 
 
-def build(sq, node):
+def build(objs, node):
     if "wait" in node:
         return manim.Wait(node["wait"])
     if "w" in node:
-        return writer(sq, node)
-    kw = {"rate_func": RATES[node.get("rate", "linear")]}
+        return writer(objs, node)
+    kw = {}
     if node.get("lag") is not None:
         kw["lag_ratio"] = node["lag"]
-    if node.get("run_time") is not None:
-        kw["run_time"] = node["run_time"]
-    return KINDS[node["kind"]](*[build(sq, m) for m in node["members"]], **kw)
+    return KINDS[node["kind"]](*[build(objs, m) for m in node["members"]], **kw)
 
 
 class Case(manim.Scene):
@@ -102,78 +109,67 @@ class Case(manim.Scene):
 
     def construct(self):
         sq = manim.Square(1.0, fill_opacity=0.5)
-        self.add(sq)
-        STATE.update(obj=sq, prop=self.SPEC["prop"], values=[])
-        anims = [build(sq, n) for n in self.SPEC["top"]]
+        parent = manim.VGroup(sq, manim.Dot(2 * RIGHT))
+        self.add(parent)
+        STATE.update(obj=sq, values=[])
+        anims = [build({"sq": sq, "parent": parent}, n) for n in self.SPEC["top"]]
         self.play(*anims)
-        STATE["after"] = read(sq, self.SPEC["prop"])
+        STATE["after"] = read(sq)
 
 
 def play(spec, fps):
     config.frame_rate = fps
     Case.SPEC = spec
     Case().render()
-    return {"frames": len(STATE["values"]), "values": f64(STATE["values"]), "after": f64(STATE["after"])}
+    n = len(STATE["values"])
+    return {"frames": n, "values": f64(STATE["values"] + [STATE["after"]])}
 
 
-# ---- the case grammar (provisional until V1's page gives it: GRAMMAR names the source)
-GRAMMAR = "provisional (V10), awaiting V1's grammar"
-ON_GRID = (9 / 30, 12 / 30, 0.5, 1.0)  # whole frames at 30 fps
-OFF_GRID = (0.31, 0.437, 0.7777)
-WRITERS = {"translation": (("shift", [1.0, 0.0]), ("shift", [0.0, 0.5]), ("move_to", [-1.0, 1.0]),
-                           ("Transform", [0.5, 0.5])),
-           "fill_opacity": (("set_fill", 1.0), ("set_fill", 0.1), ("set_opacity", 0.8), ("Transform", 0.25))}
+# ---- the case grammar: V1's, from part 1's page (2026-12-12), over the class pairs with five or more owner plays
+GRAMMAR = "V1, part 1's page, 2026-12-12"
+X_RT, Y_RT, WAIT, GRID = 0.35, 0.7, 0.2, (0.3, 0.6)  # default timing off the 30 fps grid; the grid variant
+PAIRS = (("Create", "FadeOut"), ("FadeIn", "animate"), ("FadeOut", "animate"), ("FadeIn", "FadeOut"),
+         ("animate", "animate"), ("animate on the parent", "animate on a child"), ("FadeIn", "MoveAlongPath"),
+         ("FadeOut", "MoveAlongPath"), ("Rotate", "animate"), ("FadeOut", "FadeOut"), ("Indicate", "animate"),
+         ("FadeIn", "Indicate"), ("Write", "animate"))
 
 
-def leaf(prop, i, rt, rate):
-    w, arg = WRITERS[prop][i % len(WRITERS[prop])]
-    return {"w": w, "arg": arg, "run_time": rt, "rate": rate}
+def leaf(kind, rt, rate, second=False):
+    """One writer on the case's object (`sq`, or its child `dot` for "on a child"), as a spec."""
+    return {"w": kind, "run_time": rt, "rate": rate, "second": second}
 
 
-def layouts(prop, rts, rate, n):
-    """(label, top-level list) for one property, run-time pool, rate of the first writer and writer count."""
-    ws = [leaf(prop, i, rts[i % len(rts)], rate if i == 0 else "smooth") for i in range(n)]
-    gap = rts[0] / 2
-    out = [("top-level leaves", ws)]
-    out.append(("Succession: Wait, writer, Wait | writer",
-                [{"kind": "Succession", "members": [{"wait": gap}, ws[0], {"wait": gap}]}, *ws[1:]]))
-    out.append(("Succession, a gap", [{"kind": "Succession", "members": [ws[0], {"wait": gap}, *ws[1:]]}]))
-    out.append(("Succession, no gap", [{"kind": "Succession", "members": ws}]))
-    out.append(("Succession lag 0.5, an overlap", [{"kind": "Succession", "members": ws, "lag": 0.5}]))
-    for lag, what in ((0.0, "an overlap"), (1.0, "no gap"), (1.5, "a gap")):
-        out.append((f"AnimationGroup lag {lag}, {what}", [{"kind": "AnimationGroup", "members": ws, "lag": lag}]))
-    for lag, what in ((0.5, "an overlap"), (1.0, "no gap"), (1.5, "a gap")):
-        out.append((f"LaggedStart lag {lag}, {what}", [{"kind": "LaggedStart", "members": ws, "lag": lag}]))
-    out.append(("nested: AnimationGroup(Succession(Wait, writer), writer...)",
-                [{"kind": "AnimationGroup", "members": [{"kind": "Succession", "members": [{"wait": gap}, ws[0]]}, *ws[1:]]}]))
-    out.append(("nested: LaggedStart(AnimationGroup(writer, Wait), writer...) lag 1",
-                [{"kind": "LaggedStart", "lag": 1.0, "members": [{"kind": "AnimationGroup", "members": [ws[0], {"wait": gap}]}, *ws[1:]]}]))
-    out.append(("writer beside Succession(Wait, writer, Wait)",
-                [ws[0], {"kind": "Succession", "members": [{"wait": gap}, *ws[1:], {"wait": gap}]}]))
-    return out
+def placements(x, y):
+    """V1's four placements of writers X and Y on one object."""
+    return {"(i) both top-level, X shorter than the play": [x, y],
+            "(ii) X top-level, Y a Succession member after a Wait":
+                [x, {"kind": "Succession", "members": [{"wait": WAIT}, y]}],
+            "(iii) Y top-level, X a Succession member after a Wait":
+                [y, {"kind": "Succession", "members": [{"wait": WAIT}, x]}],
+            "(iv) X top-level, Y a member of a lag-1 AnimationGroup after a Wait":
+                [x, {"kind": "AnimationGroup", "lag": 1.0, "members": [{"wait": WAIT}, y]}]}
 
 
 def cases():
     out = []
-    for prop, (grid, rts_all), rate, n, order in itertools.product(
-            ("translation", "fill_opacity"), (("on", ON_GRID), ("off", OFF_GRID)),
-            ("linear", "smooth", "unclamped linear"), (2, 3), ("as built", "reversed")):
-        rts = list(rts_all[:n]) if n <= len(rts_all) else list(rts_all) + [rts_all[0]]
-        for label, top in layouts(prop, rts, rate, n):
-            if order == "reversed":
-                top = reverse(top)
-            out.append({"name": f"{prop} | {label} | {n} writers | grid {grid} | first rate {rate} | {order}",
-                        "spec": {"prop": prop, "top": top}})
+    for a, b in PAIRS:
+        for order in ("as listed", "reversed"):
+            variants = [("off the grid, smooth", X_RT, Y_RT, "smooth")]
+            variants += [("on the grid, smooth", GRID[0], GRID[1], "smooth"),
+                         ("off the grid, unclamped linear", X_RT, Y_RT, "unclamped linear")]
+            for vname, xr, yr, rate in variants:
+                x, y = leaf(a, xr, rate), leaf(b, yr, rate, second=True)
+                for pname, top in placements(x, y).items():
+                    if vname != variants[0][0] and not pname.startswith("(i)"):
+                        continue  # the variants are on placement (i) only
+                    if order == "reversed":
+                        top = list(reversed(top))
+                    out.append({"name": f"{a} + {b} | {pname} | {vname} | {order}",
+                                "spec": {"top": top}})
+    out.append({"name": "ChangeSpeed around an .animate writer, shorter than its play (a Wait makes the play 1 s)",
+                "spec": {"top": [{"w": "ChangeSpeed", "run_time": X_RT, "rate": "smooth", "second": False},
+                                 {"wait": 1.0}]}})
     return out
-
-
-def reverse(top):
-    """Both list orders: the writers' order reversed at every level (Waits move with them)."""
-    def rev(node):
-        if "members" in node:
-            return {**node, "members": [rev(m) for m in reversed(node["members"])]}
-        return node
-    return [rev(n) for n in reversed(top)]
 
 
 def main():
