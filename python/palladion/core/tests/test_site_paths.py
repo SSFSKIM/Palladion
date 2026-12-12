@@ -1,10 +1,10 @@
 """A package's site paths depend on neither the working directory nor the machine (#287).
 
 A site's file is named from the root of the repository holding it (the nearest directory
-above it holding `.git`), which is what a build from that root always wrote; a file outside
-every repository is named by its name alone. Each build runs as its own process, as an
-author's does: the script Python starts on and every site's file are as that process
-spells them."""
+above it holding `.git`, or the tree the SDK runs from), which is what a build from that root
+always wrote; a file outside every repository is named by its name alone. Each build runs as
+its own process, as an author's does: the script Python starts on and every site's file are
+as that process spells them."""
 
 from __future__ import annotations
 
@@ -114,5 +114,5 @@ def test_the_tree_the_sdk_runs_from_is_a_root_without_git(tmp_path, monkeypatch)
     assert S._site_path(str(copy / "examples" / "x" / "scene.py")) == "examples/x/scene.py"
 
 
-if __name__ == "__main__":  # the scene of the test above, compiled as this file: <out>
+if __name__ == "__main__":  # the scene of the in-repository test, compiled as this file: <out>
     exec(compile(SCENE, __file__, "exec"), {"__name__": "scene"})  # noqa: S102
