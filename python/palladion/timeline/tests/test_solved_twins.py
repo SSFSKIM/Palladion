@@ -182,7 +182,7 @@ def test_the_solve_refuses_pins_it_cannot_meet_with_the_builds_own_conflict(need
     s.timeline = Sequential(Parallel(Sequential(tm, sg), w), ReplacementTransform(src, star))
     with pytest.raises(solve.SolveRefused) as e:
         s.to_wire()
-    assert e.value.code == "TIMING_CONFLICT"
+    assert e.value.code == "TIMING_CONFLICT" and needs_solver[-1].order_route == "refused"
     text = str(e.value)
     wait, match = (f"{os.path.relpath(x.site[0])}:{x.site[1]}" for x in (w, tm))  # sites as a wire names them
     assert text.startswith(f"{wait}: TIMING_CONFLICT: these timing requirements contradict each other:")

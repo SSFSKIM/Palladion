@@ -703,13 +703,15 @@ def test_a_runner_build_with_no_solver_is_refused(monkeypatch, windows_route, tm
 
 
 @pytest.mark.parametrize("route", ["windows", "none"])
-def test_under_the_job_a_solver_test_whose_compile_took_the_windows_route_fails(monkeypatch, needs_solver,
-                                                                                route) -> None:
+def test_under_the_job_a_solver_test_whose_compile_took_the_windows_route_fails(monkeypatch, route) -> None:
     """`needs_solver` under PALLADION_REQUIRE_PLD_IR=1 (`conftest.solver_required`, driven by
-    hand): a compile whose route is "windows" fails the test; one whose route is "none"
-    passes."""
+    hand, so the test takes no `needs_solver` of its own, which would fail on the windows
+    compile it makes): a compile whose route is "windows" fails the test; one whose route is
+    "none" passes."""
     from . import conftest as CF
 
+    if solve.tool() is None:
+        pytest.skip("no pld-ir to solve with (build the release preset, or set PALLADION_PLD_IR)")
     body = CF.solver_required(monkeypatch, require=True)
     seen = next(body)
     a = P.Square()

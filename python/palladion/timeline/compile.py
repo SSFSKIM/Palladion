@@ -214,6 +214,7 @@ class Compiler(PresenceMixin):
         except solve.SolveRefused as e:
             if self.for_build and e.code == "PACKAGE_INVALID":  # a solver that cannot read the wire answers nothing
                 raise solve.NoSolverAnswered(solve.why_missing(refused=e.code)) from e
+            self.__dict__["_solve_refused"] = e.code
             raise
         if got is not None:
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
@@ -225,10 +226,13 @@ class Compiler(PresenceMixin):
         """How the scene-list model orders this compile's `Parallel`s: "solved" (the solver
         answered at step 3), "windows" (an order needed the solve and no solver was found,
         so the model answered from the tree's proved windows, as before the solve was
-        asked), or "none" (no `Parallel` asked an order, or the compile has not reached
-        step 3)."""
+        asked), "refused" (the solver answered with a refusal, `solve.SolveRefused`, which
+        the compile raises), or "none" (no `Parallel` asked an order, or the compile has not
+        reached step 3)."""
         if self.model_frames() is not None:
             return "solved"
+        if "_solve_refused" in self.__dict__:
+            return "refused"
         return "windows" if self.__dict__.get("_asked_solve") else "none"
 
     def _interval_indices(self) -> dict:
