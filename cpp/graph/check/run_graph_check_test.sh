@@ -29,7 +29,7 @@ cat > "$tmp/bin" <<'R'
 tests=()
 for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
-[ "$(basename "$0")" = graph-cost-coldcache ] && tests=(GraphCostColdCache.A)
+[ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A)
 tests+=(GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
@@ -55,14 +55,25 @@ if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else
 exec 8>&-
 name() { [ -n "${1-}" ] && basename "$1" || echo unset; }
 lc="${PALLADION_GRAPH_COST_PIPELINE_CACHE-}"
-echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) driver=${PALLADION_GRAPH_COST_DRIVER_CACHE-unset} gl=${__GL_SHADER_DISK_CACHE-unset} glpath=$(name "${__GL_SHADER_DISK_CACHE_PATH-}") xdg=$(name "${XDG_CACHE_HOME-}") glsize=${__GL_SHADER_DISK_CACHE_SIZE-unset} launch=${PALLADION_GRAPH_COST_LAUNCH-unset} layer=$(name "$lc") layerfiles=$([ -n "$lc" ] && find "$lc" -type f | wc -l | tr -d ' ' || echo -) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other) salt=${PALLADION_GRAPH_COST_SALT-unset} use=${PALLADION_GRAPH_COST_SALT_USE-unset}"
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) driver=${PALLADION_GRAPH_COST_DRIVER_CACHE-unset} gl=${__GL_SHADER_DISK_CACHE-unset} glpath=$(name "${__GL_SHADER_DISK_CACHE_PATH-}") xdg=$(name "${XDG_CACHE_HOME-}") glsize=${__GL_SHADER_DISK_CACHE_SIZE-unset} launch=${PALLADION_GRAPH_COST_LAUNCH-unset} layer=$(name "$lc") layerfiles=$([ -n "$lc" ] && find "$lc" -type f | wc -l | tr -d ' ' || echo -) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other) salt=${PALLADION_GRAPH_COST_SALT-unset} use=${PALLADION_GRAPH_COST_SALT_USE-unset} mtlsize=${MTL_SHADER_CACHE_SIZE-unset}"
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
 [ -z "$lc" ] || : > "$lc/pipelines.bin"
 aid="${PALLADION_GRAPH_COST_APPLE_IDENTIFIER-}"
 if [ -n "$aid" ]; then
   echo "apple $aid held=$(find "$STUB_CACHE/$aid" -type f 2>/dev/null | wc -l | tr -d ' ')"
-  [ "${STUB_APPLE-}" = none ] || { mkdir -p "$STUB_CACHE/$aid/com.apple.metal" && : > "$STUB_CACHE/$aid/com.apple.metal/functions.data"; }
+  [ "${STUB_APPLE-}" = none ] || { mkdir -p "$STUB_CACHE/$aid/com.apple.metal" &&
+    head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data"; }
+fi
+# The cold binary plays Apple's cache in its folder: a salt it holds is warm (1 ms), any other cold (100 ms); under
+# STUB_EVICT=1 a set MTL_SHADER_CACHE_SIZE evicts every other salt first.
+ms=100
+if [ "$(basename "$0")" = graph-cost-coldcache ] && [ -z "$aid" ]; then
+  af="$STUB_CACHE/org.palladion.graph-cost-cold/com.apple.metal"; mkdir -p "$af"
+  sv="${PALLADION_GRAPH_COST_SALT-unsalted}"
+  [ -e "$af/$sv" ] && ms=1
+  [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = 1 ] && find "$af" -type f ! -name "$sv" -delete
+  head -c 8192 /dev/zero > "$af/$sv"
 fi
 if [ "${__GL_SHADER_DISK_CACHE-}" = 1 ] || [ "${STUB_DRIVER-}" = ignores ]; then : > "${__GL_SHADER_DISK_CACHE_PATH:?}/glcache-$$"; fi
 while read -r t; do
@@ -74,7 +85,7 @@ while read -r t; do
     Sizes/*) ;;
     *) d=0123456789abcdef
        [ "$filt" = "${STUB_DIGEST_FILTER-}" ] && d=fedcba9876543210
-       [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines; digest $d" ;;
+       [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines created in $ms ms; digest $d" ;;
   esac
   echo "[$r] $t (3 ms)"
 done < <(matching "$filt")
@@ -238,13 +249,13 @@ o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADIO
      VK_LAYER_SETTINGS_PATH=/x/vk_layer_settings.txt VK_ADD_LAYER_PATH=layers.d __GL_SHADER_DISK_CACHE=1 \
      __GL_SHADER_DISK_CACHE_SIZE=9 __GL_SHADER_DISK_CACHE_PATH=/x/gl XDG_CACHE_HOME=/x/xdg \
      PALLADION_GRAPH_COST_PIPELINE_CACHE=/x/layer PALLADION_GRAPH_COST_LAUNCH=third PALLADION_GRAPH_COST_DRIVER_CACHE=on \
-     PALLADION_GRAPH_COST_SALT=0badc0de PALLADION_GRAPH_COST_SALT_USE=again)" \
+     PALLADION_GRAPH_COST_SALT=0badc0de PALLADION_GRAPH_COST_SALT_USE=again MTL_SHADER_CACHE_SIZE=77)" \
   || fail "cost: $o"
 #    (The same keep-list clearing as check's runs first: of the inherited VK_* only the layer search path survives. Then
 #    cost mode's own switch: vkdisable is ~implicit~, every implicit layer off, over the inherited '*MESA*'; the
 #    check-mode case 4 shows check mode leaves it unset. What a launch is told, and the driver's cache switches, are
 #    the script's: none of the inherited ones reaches it.)
-[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off glsize=unset launch=unset layer=unset layerfiles=- lockheld=yes pidfile=self salt=f"* && "$o" != *0badc0de* ]] \
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off glsize=unset launch=unset layer=unset layerfiles=- lockheld=yes pidfile=self salt=f"* && "$o" != *0badc0de* && "$o" != *mtlsize=77* ]] \
   || fail "cost: $o"
 [ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
 #    A held cost lock refuses the run by name, without waiting and before the binary starts.
@@ -344,6 +355,7 @@ want_launches+='warming, layer cache on, third process, salted|warming, caches o
 want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache empty, salted|"
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache full, salted|"
+[ "$gpu" = metal ] && want_launches+="eviction probe, salt A|eviction probe, salt B|eviction probe, salt A again|"
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
@@ -353,7 +365,7 @@ nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
-[ "$gpu" = metal ] && want_ran+="GraphCostColdCache.A GraphCostColdCache.A "
+[ "$gpu" = metal ] && want_ran+="GraphCostColdCache.A GraphCostColdCache.A GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
@@ -410,7 +422,7 @@ if [ "$gpu" = vulkan ]; then
   [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
 #     Every arm's salt is new to the run: as many distinct salts as arms.
-[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = 6 ] \
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 8 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
@@ -460,6 +472,21 @@ if [ "$gpu" = metal ]; then
   rm -f "$af"
   if o="$(STUB_APPLE=none cost)"; then fail "an arm whose folder Apple's cache never used passed: $o"; fi
   [[ "$o" == *"does not exist: Apple's cache did not use the arm's folder"* ]] || fail "an unused folder: $o"
+  pass
+#     The eviction probe: three processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone (to what the
+#     archive arm's first process left), salts A, B, A again; A warm again reads as uninformative, A cold again as
+#     eviction shown.
+  o="$(cost)" || fail "the eviction probe: $o"
+  [ "$(grep -c 'mtlsize=8192$' <<<"$o")" = 3 ] || fail "the probe's size reached other launches, or not its own: $o"
+  [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 3))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
+  p="$(awk '/^cost executor=/ && /mtlsize=8192$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+                                                     print f["salt"], f["use"] }' <<<"$o" | tr '\n' ,)"
+  [[ "$p" =~ ^(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,$ && "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" &&
+     "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]] || fail "the probe's salts: $p"
+  [[ "$o" == *"salt A 100 ms, salt B 100 ms, salt A again 1 ms: A still warm: uninformative"* ]] || fail "the probe's verdict: $o"
+  [ ! -e "$af" ] || fail "the probe left the arm's folder"
+  o="$(STUB_EVICT=1 cost)" || fail "the eviction probe, evicting: $o"
+  [[ "$o" == *"salt A again 100 ms: A cold again: eviction exists and the variable is honoured"* ]] || fail "an eviction: $o"
   pass
 fi
 

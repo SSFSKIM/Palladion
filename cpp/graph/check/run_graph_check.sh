@@ -35,8 +35,9 @@
 #   shipped code unsalted, twice (the second finding it where the first left it); on Linux, NVIDIA's driver disk cache
 #   on, salted into an empty directory and again from what that filled, then unsalted twice; on macOS, the archive arm
 #   (graph-cost-coldcache, beside the binary: Apple's cache in a folder of its own bundle identifier, removed by a
-#   checked delete before each of its two processes and after them, the layer's cache empty then full, one salt); and
-#   last the kernels' cases. Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be
+#   checked delete before each of its two processes and after them, the layer's cache empty then full, one salt), then
+#   the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE set for its three processes only: salt A, B, A
+#   again); and last the kernels' cases. Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be
 #   one across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
 #      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
@@ -91,7 +92,7 @@ unset PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GP
 for v in $(compgen -e); do
   case "$v" in
     VK_LAYER_PATH|VK_ADD_LAYER_PATH) ;;
-    GTEST_*|VK_*) unset "$v" ;;
+    GTEST_*|VK_*|MTL_SHADER_CACHE_SIZE) unset "$v" ;;
   esac
 done
 private="$(mktemp -d)"
@@ -406,9 +407,45 @@ if [ "$executor" = metal ]; then
       'GraphCostColdCache.*' off PALLADION_GRAPH_COST_PIPELINE_CACHE="$archive_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
       PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_SALT="$archive" \
       PALLADION_GRAPH_COST_SALT_USE="$([ $half = first ] && echo new || echo again)"
-    apple_folder_line "the archive arm's $half process" || rc=1
+    apple_folder_line "the archive arm's $half process" || { rc=1; break; }
+    if [ "$half" = first ]; then
+      archive_bytes=$(( $(du -sk "$apple_cache/$apple_id/com.apple.metal" | awk '{print $1}') * 1024 ))
+    fi
   done
   remove_apple_folder || rc=1
+fi
+if [ "$executor" = metal ] && [ "${archive_bytes:-0}" -gt 0 ] && [ "$rc" = 0 ]; then
+  # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
+  # checked delete), with MTL_SHADER_CACHE_SIZE, an undocumented variable known from strings in the system's binaries
+  # and one third-party report, set for these three processes alone to what one salt's set left in the folder: salt A,
+  # then salt B, then A again. Honoured, B alone pushes A out and A is cold again; A still warm is uninformative (the
+  # variable not honoured, or no eviction at that size), never "no eviction".
+  ea="$(salt)"; drawn+="$ea "; eb="$(salt)"; drawn+="$eb "
+  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $archive_bytes (the size the archive arm's first" \
+       "process left in its folder; the variable and its unit are undocumented, known from strings in the system's" \
+       "binaries and one third-party report), in <cache dir>/$apple_id only" | tee -a "$out/graph-cost.log"
+  probe_ms=()
+  if remove_apple_folder; then
+    for step in "A $ea new" "B $eb new" "A $ea again"; do
+      read -r which sv use <<<"$step"
+      launch_bin="$coldbin" launch "eviction probe, salt $which$([ "$use" = again ] && echo " again")" 'GraphCostWarm.*' off \
+        PALLADION_GRAPH_COST_SALT="$sv" PALLADION_GRAPH_COST_SALT_USE="$use" MTL_SHADER_CACHE_SIZE="$archive_bytes"
+      probe_ms+=("$(grep -Eo 'pipelines created in [0-9.]+ ms' "$private/launch-raw" | grep -Eo '[0-9.]+ ms' | tr -d ' ms')")
+      apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" || { rc=1; break; }
+    done
+    remove_apple_folder || rc=1
+  else
+    rc=1
+  fi
+  if [ "${#probe_ms[@]}" = 3 ] && [ -n "${probe_ms[0]}" ] && [ -n "${probe_ms[2]}" ]; then
+    verdict="$(awk -v a="${probe_ms[0]}" -v c="${probe_ms[2]}" 'BEGIN{
+      if (a <= 0) print "no reading (the first process made its set in no time)";
+      else if (c >= 0.5 * a) print "A cold again: eviction exists and the variable is honoured";
+      else if (c <= 0.2 * a) print "A still warm: uninformative (the variable not honoured, or no eviction at that size), not \"no eviction\"";
+      else print "A between cold and warm: ambiguous; the folder sizes above say whether the cap bit"}')"
+    echo "graph-cost $executor eviction probe: salt A ${probe_ms[0]} ms, salt B ${probe_ms[1]} ms, salt A again" \
+         "${probe_ms[2]} ms: $verdict" | tee -a "$out/graph-cost.log"
+  fi
 fi
 if [ "$executor" = vulkan ]; then
   # NVIDIA's disk cache on, in the job's own directory: salted code into the empty directory and again from what that
