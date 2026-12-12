@@ -11,8 +11,11 @@
 //             with more than 80 bytes of values does)
 //   package   the frame effect separate (its pass, then the encode reading its product), against its specialised form
 //             (the encode compiled over its type)
-//   warming   Pipelines::warm of the whole snapshot on a fresh device: pipelines created and the time, against the
-//             pipelines the job's plans use (the implementations its instances ran)
+//   warming   the class's whole set on a fresh device, each arm in a process of its own (the script's launches): (a)
+//             Pipelines::warm with the layer's cache off, against the pipelines the job's plans use; (b) to (d) the
+//             layer's persistent cache on, in a first process with an empty directory, a second, and a fresh one after
+//             both exited (GraphCostWarmCache); on the
+//             L4, (a) again with the driver's disk cache on. Each line: modules, pipelines, the time, the caches
 //   judge     no kind of part 1 is judged (no GPU-sized work before N2's M5), so there is no judge time to count here;
 //             M4's pool kind brings it
 #include <gtest/gtest.h>
@@ -388,16 +391,56 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// What warming costs: every pipeline of the class made once, timed, against what the whole job's instances use.
+// ---- Warming --------------------------------------------------------------------------------------------------------
+// Each arm runs in a process of its own (run_graph_check.sh launches it, under the same lock and pid rules), so no arm
+// inherits another's compiled state inside a process; what can still carry over between processes is a cache on disk,
+// and each line names the ones in play:
+//  - the layer's persistent cache (DeviceOptions::pipelineCache): a directory the script makes empty and names in
+//    PALLADION_GRAPH_COST_PIPELINE_CACHE, for the three launches of GraphCostWarmCache; off in every other arm;
+//  - the driver's: NVIDIA's shader disk cache, switched off or on by the script in PALLADION_GRAPH_COST_DRIVER_CACHE
+//    (with its directory pointed at one of the job's own, which the script reports empty or not after each launch, so
+//    the label comes from the run); Apple's system-wide Metal shader cache, which persists across processes and has no
+//    switch (Apple's "Build GPU binaries with Metal", WWDC20), so on Metal no arm is colder than what this machine has
+//    not compiled before.
+
+/// What the script says of the driver's cache for this process.
+std::string driver_cache() {
+  const char* v = std::getenv("PALLADION_GRAPH_COST_DRIVER_CACHE");
+  const std::string s = v ? v : "";
+  if (testkit::executor() == "metal")
+    return "Apple's system shader cache not switched off (it has no switch; it persists across processes)";
+  if (s == "off") return "driver's disk cache switched off (its directory's state after the run: the script's line)";
+  if (s == "on") return "driver's disk cache ON, in the job's own directory (the script's line: whether it was filled)";
+  return "driver's cache state unknown";
+}
+
+/// One warming line, every arm's (N2's M3 adds its compile and pipeline-state timers here, with every arm at once).
+void warming_line(const char* arm, gpu::Device& d, std::size_t modules, std::size_t pipelines, double ms,
+                  const std::string& layer_cache, const std::string& note = {}) {
+  std::printf("graph-cost %s warming, %s: %zu modules, %zu pipelines created in %.1f ms (%.2f ms each); layer cache "
+              "%s; %s;%s %s\n",
+              testkit::executor().c_str(), arm, modules, pipelines, ms, pipelines ? ms / pipelines : 0.0,
+              layer_cache.c_str(), driver_cache().c_str(), note.empty() ? "" : (" " + note + ";").c_str(),
+              testkit::validationTag(d).c_str());
+  std::fflush(stdout);
+}
+
+double ms_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+// Arm (a): every pipeline of the class made once by Pipelines::warm, the layer's cache off, against what the whole
+// job's instances use.
 TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   PLD_GPU_OPEN(d, testkit::options());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
+    const std::size_t modules = distinct_modules(warm_declarations(*world(), *d));
     const auto t0 = std::chrono::steady_clock::now();
     std::string e;
     std::shared_ptr<const Pipelines> all = Pipelines::warm(*world(), *d, nullptr, &e);
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
     std::set<std::pair<std::string, std::string>> used;
     Exec ex;
@@ -414,10 +457,40 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
       const std::vector<gpu::Pipeline*>* p = all->of(kind, id);
       used_pipelines += p ? p->size() : 0;
     }
-    std::printf("graph-cost %s warming: %zu pipelines created in %.1f ms (%.2f ms each; pipeline cache off); the job's "
-                "instances use %zu of them, over %zu implementations; %s\n",
-                testkit::executor().c_str(), all->created(), ms, all->created() ? ms / all->created() : 0.0,
-                used_pipelines, used.size(), testkit::validationTag(*d).c_str());
+    warming_line("Pipelines::warm of the class", *d, modules, all->created(), ms, "off",
+                 "the job's instances use " + std::to_string(used_pipelines) + " of them, over " +
+                     std::to_string(used.size()) + " implementations");
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Arms (b) to (d): Pipelines::warm with the layer's persistent cache on, in a directory the script made empty before
+// the first of three processes; PALLADION_GRAPH_COST_LAUNCH says which this is (the script's order, not this case's
+// guess). Found and missing are the device's own count of pipelines in and absent from the cache it opened with.
+TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_PIPELINE_CACHE");
+  const char* launch = std::getenv("PALLADION_GRAPH_COST_LAUNCH");
+  ASSERT_TRUE(dir && *dir && launch && *launch)
+      << "the persistent-cache arm runs only as run_graph_check.sh launches it (its directory and which launch)";
+  gpu::DeviceOptions o = testkit::options();
+  o.pipelineCache = dir;
+  PLD_GPU_OPEN(d, o);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    const std::size_t modules = distinct_modules(warm_declarations(*world(), *d));
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*world(), *d, nullptr, &e);
+    const double ms = ms_since(t0);
+    ASSERT_TRUE(all) << e;
+    const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
+    const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
+                              : std::string(launch) == "second" ? "layer cache on, second process"
+                              : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
+                                                                : "layer cache on, launch unnamed";
+    warming_line(which.c_str(), *d, modules, all->created(), ms,
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -427,7 +500,6 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
 // working set, past the L4's 48 MB L2, at 4K's rate per byte; what scales with the pixels puts it near 1080p's.
 INSTANTIATE_TEST_SUITE_P(Sizes, GraphCost,
                          ::testing::Values(std::pair{1920u, 1080u}, std::pair{2560u, 1440u}, std::pair{3840u, 2160u}),
-
                          [](const auto& i) { return std::to_string(i.param.first) + "x" + std::to_string(i.param.second); });
 
 }  // namespace

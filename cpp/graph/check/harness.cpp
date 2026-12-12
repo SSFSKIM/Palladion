@@ -5,6 +5,7 @@
 #include <exception>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "palladion/graph/instance.h"
@@ -30,6 +31,26 @@ std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<v
   e.pipelines = Pipelines::warm(*world(), device, nullptr, error);
   if (!e.pipelines) return std::nullopt;
   return e;
+}
+
+std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device) {
+  std::vector<PipelineDecl> out;
+  const gpu::DeviceClass cls = device.deviceClass();
+  for (const auto& ip : registry.implementations()) {
+    const Implementation& i = *ip;
+    if (!i.runs_on(cls)) continue;
+    if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
+    out.insert(out.end(), i.exec.pipelines.begin(), i.exec.pipelines.end());
+  }
+  for (const FusedForm* f : registry.fused_forms())
+    if (f->runs_on(cls)) out.insert(out.end(), f->exec.pipelines.begin(), f->exec.pipelines.end());
+  return out;
+}
+
+std::size_t distinct_modules(const std::vector<PipelineDecl>& decls) {
+  std::set<const gpu::ShaderModule*> m;
+  for (const PipelineDecl& d : decls) std::visit([&](const auto& x) { m.insert(x.module.get()); }, d);
+  return m.size();
 }
 
 const std::vector<std::uint8_t>* Outcome::find(RootKind kind, const std::string& node) const {

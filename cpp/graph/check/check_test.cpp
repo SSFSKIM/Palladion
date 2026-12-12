@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 
 #include "arms.h"
@@ -40,6 +41,28 @@ class Trace : public ::testing::TestWithParam<gpu::DeviceClass> {
   std::unique_ptr<gpu::trace::TraceDevice> td_;
   Exec ex_;
 };
+
+// graph-cost's threaded warming creates the set from declarations of its own: they are exactly what Pipelines::warm
+// makes (count, and the same modules and entries in the same order as the warmed set holds them), on each class.
+TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
+  const std::vector<PipelineDecl> decls = warm_declarations(*world(), td_->device());
+  ASSERT_EQ(decls.size(), ex_.pipelines->created());
+  std::vector<std::pair<const gpu::ShaderModule*, std::string>> warmed, declared;
+  const auto add = [](auto& to, const std::vector<gpu::Pipeline*>& ps) {
+    for (const gpu::Pipeline* p : ps) to.push_back({&p->module(), p->label()});
+  };
+  for (const auto& i : world()->implementations())
+    if (const auto* ps = ex_.pipelines->of(*i)) add(warmed, *ps);
+  for (const FusedForm* f : world()->fused_forms())
+    if (const auto* ps = ex_.pipelines->of(*f)) add(warmed, *ps);
+  for (const PipelineDecl& d : decls)
+    std::visit([&](const auto& x) { declared.push_back({x.module.get(), x.label}); }, d);
+  EXPECT_EQ(declared, warmed);
+  std::set<const gpu::ShaderModule*> modules;
+  for (const auto& [m, label] : warmed) modules.insert(m);
+  EXPECT_EQ(distinct_modules(decls), modules.size());
+  EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
+}
 
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }

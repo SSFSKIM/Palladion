@@ -25,19 +25,29 @@
 #      becomes its name and its validation mode, and no absolute path and no NAME=value assignment passes. The
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
 #
-# cost: Sizes/GraphCost.* and GraphCostWarm.* on the host's GPU executor alone (metal on macOS, vulkan on Linux; never
-#   on the linux role's CPU driver), WITHOUT validation, one process run directly (not through the battery).
-#    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken without waiting on an inherited
-#      descriptor (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by the GPU process itself for its whole
-#      life, by anything it leaves running too; a held lock refuses the run by name. The battery's pid file names the
-#      GPU process (it is written by the process that then execs the binary), so a battery started behind it refuses;
-#      a live pid already in it refuses this run, and a pid that cannot be written keeps the binary from starting.
-#      The battery itself checks then writes its pid file and takes no flock: until N2 has one shared primitive in
-#      both runners, a cost run beside a battery is kept apart by C12's writer's word per run, not by this lock.
-#    - It fails by name unless every family the binary lists for the filter (Sizes/GraphCost, GraphCostWarm)
-#      completed with each of its listed tests OK: a skip (no timestamps on the device, the cost switch unread) fails.
+# cost: the cost cases (Sizes/GraphCost.*, and the warming arms GraphCostWarm.* and GraphCostWarmCache.*) on the host's
+#   GPU executor alone (metal on macOS, vulkan on Linux; never on the linux role's CPU driver), WITHOUT validation, run
+#   directly (not through the battery), as a sequence of launches, each a process of its own so no arm inherits
+#   another's compiled state: warming with the caches off; the layer's persistent cache in a first process with an
+#   empty directory, a second, and a fresh third after both exited; on Linux, warming twice more with NVIDIA's driver disk cache on (filling its directory,
+#   then reading it); and last the kernels' cases.
+#    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
+#      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
+#      by anything it leaves running too; a held lock refuses the run by name. The battery's pid file names the GPU
+#      process of the launch running (it is written by the process that then execs the binary) and this script between
+#      launches, so a battery started behind it refuses; a live pid of another owner in it refuses the launch, and a pid
+#      that cannot be written keeps the binary from starting. The battery itself checks then writes its pid file and
+#      takes no flock: until N2 has one shared primitive in both runners, a cost run beside a battery is kept apart by
+#      C12's writer's word per run, not by this lock.
+#    - It fails by name unless the binary's listing succeeded and lists every family, and each launch completed with
+#      every test its own filter lists OK: a skip (no timestamps on the device, the cost switch unread) fails.
 #    - The same clearing block as check's runs first; after it, cost mode alone sets VK_LOADER_LAYERS_DISABLE=~implicit~
-#      (every implicit Vulkan layer off), whatever value was inherited.
+#      (every implicit Vulkan layer off), whatever value was inherited, and clears what it sets per launch: the cost
+#      cases' own variables and NVIDIA's shader disk cache switches.
+#    - The directories the launches use are the job's own, made empty under <out>: the layer's cache, and the driver's
+#      cache directories (one for the launches with the driver's cache off, one for those with it on). After each launch
+#      on Linux it prints whether the driver's directory holds anything, so whether the switch was honoured is the run's
+#      own line, not an assumption.
 #    - Its output and <out>/graph-cost.log are filtered as check's are, the launching shell's report of a signal
 #      death included.
 set -euo pipefail
@@ -159,19 +169,28 @@ fi
 # locked Vulkan SDK's, 1.4.363, is), unless VK_LOADER_LAYERS_ALLOW names the layer, which the clearing removed. Cost
 # mode only: check mode deliberately leaves implicit layers as the battery has them.
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
+# What a launch is told, and NVIDIA's shader disk cache: the script sets them per launch, and nothing inherited does.
+for v in $(compgen -e); do
+  case "$v" in PALLADION_GRAPH_COST_*|__GL_SHADER_DISK_CACHE*|XDG_CACHE_HOME) unset "$v" ;; esac
+done
 [ "$role" = linux ] && { echo "run_graph_check.sh: no cost run on the linux role's CPU driver" >&2; exit 2; }
 if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
-filter_expr='Sizes/GraphCost.*:GraphCostWarm.*'
-# The families and their tests, as the binary lists them (no device opened): "<family> <count>" per line.
-"$bin" --gtest_list_tests --gtest_filter="$filter_expr" 2>/dev/null |
-  awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++} END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' \
-  > "$private/families"
-for want in Sizes/GraphCost GraphCostWarm; do
+# The families and their tests, as the binary lists them for a filter (no device opened): "<family> <count>" per line.
+# The listing counts only if it exited cleanly.
+families() {
+  local listing
+  listing="$("$bin" --gtest_list_tests --gtest_filter="$1" 2>/dev/null)" || return 1
+  awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++}
+       END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
+}
+every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*'
+families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
+for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
 
-# The lock: flock(2) on a descriptor this shell holds, which the GPU process inherits (the filter's processes close it);
-# taken without waiting.
+# The lock: flock(2) on a descriptor this shell holds, which every launch's GPU process inherits (the filter's processes
+# close it); taken without waiting.
 gpulock="${TMPDIR:-/tmp}/palladion-graph-cost-$(id -u).lock"
 pidfile="${TMPDIR:-/tmp}/palladion-gpu-battery-$(id -u).pid"
 exec 9>>"$gpulock"
@@ -188,29 +207,93 @@ if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then
   exit 3
 fi
 mkdir -p "$out/$executor"
+# The job's own cache directories, made empty here (each a path under this job's artifacts; their names alone are
+# printed).
+layer_cache="$out/graph-cost-layer-cache"
+driver_off="$out/graph-cost-driver-cache-off" driver_on="$out/graph-cost-driver-cache-on"
+rm -rf "$layer_cache" "$driver_off" "$driver_on"
+mkdir -p "$layer_cache" "$driver_off" "$driver_on"
+: > "$out/graph-cost.log"
+: > "$raw"
 rc=0
 # No assignment is written literally in the launching lines: a shell that reports a process killed by a signal quotes
 # the command's unexpanded text, and that report must carry no value either.
-costenv=(PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1
-         PALLADION_GRAPH_COST=1 PALLADION_GPU_ARTIFACTS="$out")
 # The process that writes the pid file execs the binary, so the file names the GPU process itself; both writes must
 # succeed before the exec (a failure is reported without its path, and the binary does not start).
-launch='{ echo "$$" > "$1" && echo "$$" > "$2"; } 2>/dev/null ||
+launch_line='{ echo "$$" > "$1" && echo "$$" > "$2"; } 2>/dev/null ||
   { echo "run_graph_check.sh: the GPU process could not publish its pid; not started" >&2; exit 4; }
 shift 2; exec "$@"'
-# The subshell's stderr joins the pipe, so the binary's stderr and the subshell's own report of a signal death both
-# pass the filter; `|| exit` keeps the subshell from becoming the binary, so it is the one to report.
-(
-  echo "== $executor no-validation"
-  env "${costenv[@]}" sh -c "$launch" sh "$pidfile" "$private/pid" "$bin" --gtest_filter="$filter_expr" || exit "$?"
-) 2>&1 | tee "$raw" 9>&- | filter 9>&- | tee "$out/graph-cost.log" 9>&- || rc=$?
-mine="$(cat "$private/pid" 2>/dev/null || true)"
-if [ -n "$mine" ] && [ "$(cat "$pidfile" 2>/dev/null || true)" = "$mine" ]; then rm -f "$pidfile"; fi
-while read -r family count; do
-  ok="$(grep -c "^\[       OK \] $family\." "$raw" || true)"
-  if [ "$ok" != "$count" ]; then
-    echo "run_graph_check.sh: the cost family $family completed $ok of its $count tests" >&2
-    rc=1
+# launch <name> <filter> <driver cache: off|on> [NAME=value...]: one process of the binary on the filter, under the lock
+# and the pid rule; fails the run by name unless every test the filter lists completed OK in it.
+launch() {
+  local name="$1" filt="$2" driver="$3" dir mine fam count ok lrc=0 owner
+  shift 3
+  if ! families "$filt" > "$private/launch-families" || ! grep -q ' [1-9]' "$private/launch-families"; then
+    echo "run_graph_check.sh: launch '$name': the binary lists no test for it" >&2; rc=1; return
   fi
-done < "$private/families"
+  owner="$(cat "$pidfile" 2>/dev/null || true)"
+  if [ -n "$owner" ] && [ "$owner" != "$$" ] && kill -0 "$owner" 2>/dev/null; then
+    echo "run_graph_check.sh: launch '$name': a battery process (pid $owner) holds the GPU; not started" >&2
+    rc=1; return
+  fi
+  if [ "$driver" = on ]; then dir="$driver_on"; else dir="$driver_off"; fi
+  # NVIDIA's shader disk cache, by the switches its driver README documents (Chapter 11, "Specifying OpenGL
+  # Environment Variable Settings", 615 series: https://download.nvidia.com/XFree86/Linux-x86_64/615.71.09/README/
+  # openglenvvariables.html): "__GL_SHADER_DISK_CACHE (boolean) | Enables or disables the shader cache for direct
+  # rendering." and "__GL_SHADER_DISK_CACHE_PATH (string) | Enables configuration of where shader caches are stored on
+  # disk.", and "If __GL_SHADER_DISK_CACHE_PATH is unset, caches will be stored in $XDG_CACHE_HOME/nvidia/GLCache/ if
+  # XDG_CACHE_HOME is set". That chapter documents them for the OpenGL driver and says nothing of Vulkan, whose driver
+  # keeps a shader disk cache of its own beside an application's pipeline cache (NVIDIA's Vulkan driver notes,
+  # 515.49.10: "Restored old shader disk cache behavior to remain enabled even if the app uses its own pipeline cache").
+  # So both the path and XDG_CACHE_HOME name the job's own directory, and the line after the launch says whether
+  # anything was written there: that, not this comment, is what labels a line "off". Metal reads none of them.
+  local costenv=(PALLADION_GPU_EXECUTOR="$executor" PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1
+                 PALLADION_GRAPH_COST=1 PALLADION_GPU_ARTIFACTS="$out" PALLADION_GRAPH_COST_DRIVER_CACHE="$driver"
+                 __GL_SHADER_DISK_CACHE="$([ "$driver" = on ] && echo 1 || echo 0)" __GL_SHADER_DISK_CACHE_PATH="$dir"
+                 XDG_CACHE_HOME="$dir" "$@")
+  # The subshell's stderr joins the pipe, so the binary's stderr and the subshell's own report of a signal death both
+  # pass the filter; `|| exit` keeps the subshell from becoming the binary, so it is the one to report.
+  rm -f "$private/pid"
+  (
+    echo "== $executor no-validation"
+    echo "graph-cost launch: $name"
+    env "${costenv[@]}" sh -c "$launch_line" sh "$pidfile" "$private/pid" "$bin" --gtest_filter="$filt" || exit "$?"
+  ) 2>&1 | tee "$private/launch-raw" 9>&- | filter 9>&- | tee -a "$out/graph-cost.log" 9>&- || lrc=$?
+  cat "$private/launch-raw" >> "$raw"
+  [ "$lrc" = 0 ] || rc=1
+  # Between launches the pid file names this script, so a battery started in the gap refuses too.
+  mine="$(cat "$private/pid" 2>/dev/null || true)"
+  if [ -n "$mine" ] && [ "$(cat "$pidfile" 2>/dev/null || true)" = "$mine" ]; then echo "$$" > "$pidfile"; fi
+  while read -r fam count; do
+    ok="$(grep -c "^\[       OK \] $fam\." "$private/launch-raw" || true)"
+    if [ "$ok" != "$count" ]; then
+      echo "run_graph_check.sh: launch '$name': the cost family $fam completed $ok of its $count tests" >&2
+      rc=1
+    fi
+  done < "$private/launch-families"
+  if [ "$executor" = vulkan ]; then
+    local files
+    files="$(find "$dir" -type f | wc -l | tr -d ' ')"
+    if [ "$files" = 0 ]; then
+      echo "graph-cost $executor launch '$name': the driver's cache directory (artifacts' $(basename "$dir")/) is" \
+           "empty after it" | tee -a "$out/graph-cost.log"
+    else
+      echo "graph-cost $executor launch '$name': the driver's cache directory (artifacts' $(basename "$dir")/) holds" \
+           "$files files after it$([ "$driver" = off ] && echo ": the driver did not honour its switch off")" |
+        tee -a "$out/graph-cost.log"
+    fi
+  fi
+}
+
+launch "warming, caches off" 'GraphCostWarm.*' off
+for n in first second third; do
+  launch "warming, layer cache on, $n process" 'GraphCostWarmCache.*' off \
+    PALLADION_GRAPH_COST_PIPELINE_CACHE="$layer_cache" PALLADION_GRAPH_COST_LAUNCH="$n"
+done
+if [ "$executor" = vulkan ]; then
+  launch "warming, driver cache on, empty directory" 'GraphCostWarm.*' on
+  launch "warming, driver cache on, the directory the previous launch filled" 'GraphCostWarm.*' on
+fi
+launch "the kernels" 'Sizes/GraphCost.*' off
+if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
 exit "$rc"

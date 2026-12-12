@@ -12,37 +12,61 @@ n=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { n=$((n + 1)); }
 
-# The binary stand-in. Listing (no device): nine GraphCheck tests, or for the cost filter the two cost families (eight
-# and one test; STUB_LIST=nowarm drops the second). A cost run: a line of what it was handed and whether it holds the
-# cost lock and is the process the battery's pid file names, then gtest's lines as STUB_COST asks: ok, skipall,
-# skipone, linger (a child left running, its pid in $TMPDIR/linger), steal (the pid file rewritten to pid 1), sigterm
-# and sigkill (the process kills itself after its first lines).
+# The binary stand-in. Listing (no device): nine GraphCheck tests, or for a cost filter the cost tests it matches
+# (gtest's patterns as globs), by family: Sizes/GraphCost (twelve), GraphCostWarm (one; STUB_LIST=nowarm drops it),
+# and GraphCostWarmCache (one). A cost run: a line of what it
+# was handed (its filter, the switches, the cache directories by name and the files the layer's held when it started)
+# and whether it holds the cost lock and is the process the battery's pid file names; then it plays the caches (a file
+# in the layer's directory when it names one; one in the driver's when its switch is on, or always under
+# STUB_DRIVER=ignores) and prints gtest's lines for the tests its filter matches, as STUB_COST asks: ok, skipall, skipone
+# (Sizes/GraphCost.C/1 skipped), linger (a child left running, its pid added to $TMPDIR/linger), steal (the pid file
+# rewritten to STUB_THIEF, a live process), sigterm and sigkill (the process kills itself after its first lines); STUB_SKIP_FILTER skips
+# every test of the launch whose filter it equals.
 cat > "$tmp/bin" <<'R'
 #!/usr/bin/env bash
+tests=()
+for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
+[ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
+tests+=(GraphCostWarmCache.P)
+matching() {  # the tests a gtest filter selects
+  local IFS=: p t
+  for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
+}
 case "${1-}" in
   --gtest_list_tests)
     if [ -z "${2-}" ]; then echo "GraphCheck."; for t in A B C D E F G H I; do echo "  $t"; done; exit "${STUB_LIST_RC:-0}"; fi
-    echo "Sizes/GraphCost."; for t in A B C D; do for i in 0 1; do echo "  $t/$i  # GetParam() = (1920, 1080)"; done; done
-    [ "${STUB_LIST-}" = nowarm ] || { echo "GraphCostWarm."; echo "  W"; }
+    f=""
+    while read -r t; do
+      [ -n "$t" ] || continue
+      [ "${t%%.*}" = "$f" ] || { f="${t%%.*}"; echo "$f."; }
+      echo "  ${t#*.}"
+    done < <(matching "${2#--gtest_filter=}")
     exit "${STUB_LIST_RC:-0}" ;;
   --gtest_filter=*) ;;
   *) echo "the binary ran outside the battery: $*" >&2; exit 3 ;;
 esac
+filt="${1#--gtest_filter=}"
 lockfile="$TMPDIR/palladion-graph-cost-$(id -u).lock"
 exec 8>>"$lockfile"
 if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else flock -n 8 && held=no || held=yes; fi
 exec 8>&-
-echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
+name() { [ -n "${1-}" ] && basename "$1" || echo unset; }
+lc="${PALLADION_GRAPH_COST_PIPELINE_CACHE-}"
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) driver=${PALLADION_GRAPH_COST_DRIVER_CACHE-unset} gl=${__GL_SHADER_DISK_CACHE-unset} glpath=$(name "${__GL_SHADER_DISK_CACHE_PATH-}") xdg=$(name "${XDG_CACHE_HOME-}") glsize=${__GL_SHADER_DISK_CACHE_SIZE-unset} launch=${PALLADION_GRAPH_COST_LAUNCH-unset} layer=$(name "$lc") layerfiles=$([ -n "$lc" ] && find "$lc" -type f | wc -l | tr -d ' ' || echo -) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
-for t in A/0 A/1 B/0 B/1 C/0 C/1 D/0 D/1; do
-  case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = C/1 ] && r=" SKIPPED " || r="       OK " ;; *) r="       OK " ;; esac
-  echo "[$r] Sizes/GraphCost.$t (3 ms)"
-done
-[ "${STUB_COST:-ok}" = skipall ] && echo "[  SKIPPED ] GraphCostWarm.W (0 ms)" || echo "[       OK ] GraphCostWarm.W (1 ms)"
+[ -z "$lc" ] || : > "$lc/pipelines.bin"
+if [ "${__GL_SHADER_DISK_CACHE-}" = 1 ] || [ "${STUB_DRIVER-}" = ignores ]; then : > "${__GL_SHADER_DISK_CACHE_PATH:?}/glcache-$$"; fi
+while read -r t; do
+  [ -n "$t" ] || continue
+  r="       OK "
+  case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = Sizes/GraphCost.C/1 ] && r=" SKIPPED " ;; esac
+  [ "$filt" = "${STUB_SKIP_FILTER-}" ] && r=" SKIPPED "
+  echo "[$r] $t (3 ms)"
+done < <(matching "$filt")
 case "${STUB_COST:-ok}" in
-  linger) sleep 30 >/dev/null 2>&1 & echo $! > "$TMPDIR/linger" ;;
-  steal) echo 1 > "$TMPDIR/palladion-gpu-battery-$(id -u).pid" ;;
+  linger) sleep 30 >/dev/null 2>&1 & echo $! >> "$TMPDIR/linger" ;;
+  steal) echo "$STUB_THIEF" > "$TMPDIR/palladion-gpu-battery-$(id -u).pid" ;;
 esac
 exit "${STUB_RC:-0}"
 R
@@ -185,19 +209,23 @@ o="$("${clean[@]}" bash "$script" check "$tmp/nothing" "$tmp/out" 2>&1 || true)"
 [[ "$o" != *"$tmp"* ]] || fail "a line named a path: $o"; pass
 
 # 7. Cost: the host's GPU executor, without validation, the cost switch read, every inherited switch cleared; the GPU
-#    process holds the cost lock and is what the battery's pid file names, and the file goes when it is done.
+#    process holds the cost lock and is what the battery's pid file names, and the file goes when it is done. The
+#    first launch is warming with the caches off.
 if [ "$(uname -s)" = Darwin ]; then gpu=metal; else gpu=vulkan; fi
 lockfile="$tmp/palladion-graph-cost-$(id -u).lock"
 pidfile="$tmp/palladion-gpu-battery-$(id -u).pid"
 o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADION_GPU_EXECUTOR=lavapipe MTL_DEBUG_LAYER=1 \
      PALLADION_GPU_NO_VALIDATION=0 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation' \
      VK_LOADER_LAYERS_DISABLE='*MESA*' VK_LOADER_LAYERS_ALLOW='*validation' VK_KHRONOS_VALIDATION_VALIDATE_CORE=true \
-     VK_LAYER_SETTINGS_PATH=/x/vk_layer_settings.txt VK_ADD_LAYER_PATH=layers.d)" \
+     VK_LAYER_SETTINGS_PATH=/x/vk_layer_settings.txt VK_ADD_LAYER_PATH=layers.d __GL_SHADER_DISK_CACHE=1 \
+     __GL_SHADER_DISK_CACHE_SIZE=9 __GL_SHADER_DISK_CACHE_PATH=/x/gl XDG_CACHE_HOME=/x/xdg \
+     PALLADION_GRAPH_COST_PIPELINE_CACHE=/x/layer PALLADION_GRAPH_COST_LAUNCH=third PALLADION_GRAPH_COST_DRIVER_CACHE=on)" \
   || fail "cost: $o"
 #    (The same keep-list clearing as check's runs first: of the inherited VK_* only the layer search path survives. Then
 #    cost mode's own switch: vkdisable is ~implicit~, every implicit layer off, over the inherited '*MESA*'; the
-#    check-mode case 4 shows check mode leaves it unset.)
-[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= lockheld=yes pidfile=self"* ]] \
+#    check-mode case 4 shows check mode leaves it unset. What a launch is told, and the driver's cache switches, are
+#    the script's: none of the inherited ones reaches it.)
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off glsize=unset launch=unset layer=unset layerfiles=- lockheld=yes pidfile=self"* ]] \
   || fail "cost: $o"
 [ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
 #    A held cost lock refuses the run by name, without waiting and before the binary starts.
@@ -216,7 +244,7 @@ kill "$h"; wait "$h" 2>/dev/null || true; trap 'rm -rf "$tmp"' EXIT; pass
 o="$(STUB_COST=linger cost)" || fail "linger: $o"
 if o="$(cost)"; then fail "a run behind a lingering child of the GPU process started: $o"; fi
 [[ "$o" == *"holds the GPU cost lock"* ]] || fail "a lingering child: $o"
-kill "$(cat "$tmp/linger")"; sleep 0.2
+kill $(cat "$tmp/linger"); rm -f "$tmp/linger"; sleep 0.2
 o="$(cost)" || fail "the lock was not free once the child went: $o"; pass
 #    A live pid in the battery's pid file refuses the run; a dead one is replaced; one another owner wrote is left.
 sleep 30 & live=$!
@@ -227,18 +255,34 @@ if o="$(cost)"; then fail "a cost run behind a live battery started: $o"; fi
 kill "$live"; wait "$live" 2>/dev/null || true
 o="$(cost)" || fail "a dead battery's pid was not replaced: $o"
 [[ "$o" == *pidfile=self* && ! -e "$pidfile" ]] || fail "a dead battery's pid: $o"
-o="$(STUB_COST=steal cost)" || fail "steal: $o"
-[ "$(cat "$pidfile")" = 1 ] || fail "a pid file another owner wrote was removed"; rm -f "$pidfile"; pass
+#    A pid file another owner rewrote during a launch is left, and the next launch refuses behind it, by name.
+sleep 30 & thief=$!
+if o="$(STUB_COST=steal STUB_THIEF=$thief cost)"; then fail "a run whose pid file another owner took passed: $o"; fi
+[[ "$o" == *"launch 'warming, layer cache on, first process': a battery process (pid $thief) holds the GPU; not started"* ]] \
+  || fail "steal: $o"
+[ "$(cat "$pidfile")" = "$thief" ] || fail "a pid file another owner wrote was removed"
+kill "$thief"; wait "$thief" 2>/dev/null || true; rm -f "$pidfile"; pass
 
-# 8. Cost fails by name unless every listed family completed with each test OK: all skipped, one skipped, a family
-#    the binary does not list, the binary's own failure, and the linux role.
+# 8. Cost fails by name unless every launch completed each test its filter lists OK: all skipped, one skipped, one
+#    launch skipped, a family the binary does not list, a listing that fails, the binary's own failure, and the linux
+#    role.
 if o="$(STUB_COST=skipall cost)"; then fail "an all-skipped cost run passed: $o"; fi
-[[ "$o" == *"family Sizes/GraphCost completed 0 of its 8 tests"* && "$o" == *"family GraphCostWarm completed 0 of its 1 tests"* ]] \
-  || fail "all skipped: $o"; pass
+for want in "launch 'the kernels': the cost family Sizes/GraphCost completed 0 of its 12 tests" \
+            "launch 'warming, caches off': the cost family GraphCostWarm completed 0 of its 1 tests" \
+            "launch 'warming, layer cache on, third process': the cost family GraphCostWarmCache completed 0 of its 1 tests"; do
+  [[ "$o" == *"$want"* ]] || fail "all skipped, no line '$want': $o"
+done; pass
 if o="$(STUB_COST=skipone cost)"; then fail "a cost run with a skip passed: $o"; fi
-[[ "$o" == *"family Sizes/GraphCost completed 7 of its 8 tests"* && "$o" != *"family GraphCostWarm"* ]] || fail "one skipped: $o"; pass
+[[ "$o" == *"launch 'the kernels': the cost family Sizes/GraphCost completed 11 of its 12 tests"* && "$o" != *"family GraphCostWarm"* ]] \
+  || fail "one skipped: $o"; pass
+if o="$(STUB_SKIP_FILTER='Sizes/GraphCost.*' cost)"; then fail "a launch whose test skipped passed: $o"; fi
+[[ "$o" == *"launch 'the kernels': the cost family Sizes/GraphCost completed 0 of its 12 tests"* ]] || fail "one launch skipped: $o"
+[[ "$(grep -c 'completed 0 of its' <<<"$o")" = 1 && "$o" == *"args=--gtest_filter=GraphCostWarmCache.*"* ]] \
+  || fail "a launch's failure stopped the others, or failed them: $o"; pass
 if o="$(STUB_LIST=nowarm cost)"; then fail "a listing without GraphCostWarm passed: $o"; fi
 [[ "$o" == *"lists no GraphCostWarm test"* && "$o" != *"cost executor"* ]] || fail "a missing family: $o"; pass
+if o="$(STUB_LIST_RC=1 cost)"; then fail "a failed cost listing passed: $o"; fi
+[[ "$o" == *"the binary's test listing failed"* && "$o" != *"cost executor"* ]] || fail "a failed cost listing: $o"; pass
 if o="$(STUB_RC=1 cost)"; then fail "the binary's failure passed: $o"; fi
 [ ! -e "$pidfile" ] || fail "a failed run left the battery's pid file"; pass
 if o="$(cost PALLADION_GATE_HOST=linux)"; then fail "a cost run on linux passed: $o"; fi
@@ -261,8 +305,55 @@ for sig in sigterm sigkill; do
 done; pass
 #    What it prints and writes carries no path and no assignment.
 o="$(cost)" || fail "cost: $o"
+o_all="$o"
 log="$(cat "$tmp/out/graph-cost.log")"
 [[ "$o" != *SENTINEL* && "$log" != *SENTINEL* && "$o" != *"$tmp"* && "$log" != *"$tmp"* ]] || fail "a path passed: $o"
 ! grep -Eq '[A-Z][A-Z0-9_]+=' <<<"$o$log" || fail "an assignment passed: $o"; pass
+
+# 9. The launches: each arm a process of its own, in order, each told what it is and nothing inherited; the layer's
+#    cache one directory, made empty before the first of its three launches and kept between them; the driver's
+#    cache switched per launch, its directory the job's own, and its state after each launch the run's own line.
+o="$o_all"
+#    (By the launches' own lines, and the tests each ran: a filter's "*/1" reads as a path to the output's filter.)
+launches="$(sed -n 's/^graph-cost launch: //p' <<<"$o" | tr '\n' '|')"
+want_launches='warming, caches off|warming, layer cache on, first process|'
+want_launches+='warming, layer cache on, second process|warming, layer cache on, third process|'
+[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory|'
+[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled|'
+want_launches+='the kernels|'
+[ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
+nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
+ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
+want_ran="GraphCostWarm.W "
+want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P "
+[ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W "
+for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
+[ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
+#    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
+for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=second layer=graph-cost-layer-cache layerfiles=1 " \
+            "launch=third layer=graph-cost-layer-cache layerfiles=1 "; do
+  [[ "$o" == *"$want"* ]] || fail "the layer cache's launches, no '$want': $o"
+done
+[ "$(grep -c 'layer=unset layerfiles=-' <<<"$o")" = "$((nl - 3))" ] || fail "the layer cache elsewhere: $o"
+#    A second run starts the layer's cache empty again (the directory is the run's, not left over).
+o2="$(cost)" || fail "cost again: $o2"
+[[ "$o2" == *"launch=first layer=graph-cost-layer-cache layerfiles=0 "* ]] || fail "a second run's first launch: $o2"
+#    The driver's cache: off (0) in every launch but the two that turn it on, each kind in a directory of its own.
+[ "$(grep -c 'driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off ' <<<"$o")" = \
+  "$((nl - $([ "$gpu" = vulkan ] && echo 2 || echo 0)))" ] || fail "the driver cache off: $o"
+if [ "$gpu" = vulkan ]; then
+  [ "$(grep -c 'driver=on gl=1 glpath=graph-cost-driver-cache-on xdg=graph-cost-driver-cache-on ' <<<"$o")" = 2 ] \
+    || fail "the driver cache on: $o"
+  [[ "$o" == *"launch 'warming, caches off': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) is empty after it"* \
+     && "$o" == *"launch 'warming, driver cache on, empty directory': the driver's cache directory (artifacts' graph-cost-driver-cache-on/) holds 1 files after it"* ]] \
+    || fail "the driver cache's lines: $o"
+  #  A driver that ignores its switch fills the off directory, and the run says so, by launch.
+  o3="$(STUB_DRIVER=ignores cost)" || fail "a driver ignoring its switch: $o3"
+  [[ "$o3" == *"launch 'warming, caches off': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) holds 1 files after it: the driver did not honour its switch off"* ]] \
+    || fail "a driver ignoring its switch: $o3"
+else
+  [[ "$o" != *"the driver's cache directory"* ]] || fail "a driver cache line on Metal: $o"
+fi
+pass
 
 echo "run_graph_check.sh: $n cases pass"
