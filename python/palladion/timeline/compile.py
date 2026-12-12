@@ -828,6 +828,48 @@ class Compiler(PresenceMixin):
         self.__dict__.setdefault("_on_lists_asked", {})[id(handle)] = (handle, got)
         return got
 
+    def model_reached(self, item: Item, at: str = "begin") -> bool:
+        """Whether the scene-list model's run applied the instant `at` ("begin", "setup" or
+        "end", `listpresence.Edge`'s) of the timeline item `item` (as played: a wrapper's
+        stand-in), in the model's own order: True where the model played the whole timeline
+        (no stop), or where its run applied that instant before it stopped, an event that
+        changed no list included (a `Remove` of what the lists do not hold). False at the
+        stop's own instant and past it, and where it stopped before the timeline (an unported
+        class, an owner edit, a `Remove`'s place, the frame limit, two edits with no proven
+        order: nothing is applied). While it
+        stopped, False also means "the model keys no event to this item": the instants it
+        keys are a play's "begin" and "end" at the play's own item, the items of the play's
+        direct animations and the item `on_lists`' edges sit on (every `(item, at)` an
+        `on_lists` `Edge` can name), a `Succession` member set up mid-play (at a frame) at
+        "setup", and the timeline's root at "begin" (where the root is a play itself, that
+        play's begin); not a `Succession`'s first member's or a finish-only member's
+        "setup", not a member nested deeper in a group (an
+        `AnimationGroup`'s members' own begins), a call between plays or a narration. V5's
+        `Remove` is always keyed where the model plays it (its own play, a child of the
+        root `Sequential`); anywhere else the model stops before the timeline. A read of
+        `on_lists` that must tell a stop before an item from one after it asks this, never
+        orders items itself. The run is `on_lists`', and every answer is checked against
+        `presence`'s as `on_lists`' are (`_check_on_lists`). Asked from `Animation._plan`
+        on."""
+        from . import listpresence as LP
+
+        if at not in ("begin", "setup", "end"):
+            raise ValueError(f"model_reached: `at` is 'begin', 'setup' or 'end', not {at!r}")
+        if "leaves" not in self.__dict__:
+            raise RuntimeError("internal: model_reached is asked before the timeline's intervals are made (ask it "
+                               "from Animation._plan on)")
+        run = self.__dict__.get("_on_lists_run")
+        if run is None:
+            run = self.__dict__["_on_lists_run"] = LP.entries(self)
+        got = self._reached_of(run, item, at)
+        self.__dict__.setdefault("_reached_asked", {})[(id(item), at)] = (item, at, got)
+        return got
+
+    @staticmethod
+    def _reached_of(run, item, at: str) -> bool:
+        verdicts, _ = run
+        return verdicts.stop is None or (id(played(item)), at) in verdicts.reached
+
     def _on_lists_of(self, run, handle):
         """`on_lists`' answer for `handle` from one run of the model (`listpresence.entries`)."""
         from . import listpresence as LP
@@ -878,6 +920,12 @@ class Compiler(PresenceMixin):
                 name = _name(handle.node) if hasattr(handle, "node") else repr(handle)
                 raise RuntimeError(f"internal: on_lists({name}) answered {early!r} while planning and {late!r} at "
                                    "presence: the scene-list model read something planning changed")
+        for item, at, early in self.__dict__.get("_reached_asked", {}).values():
+            late = self._reached_of(run, item, at)
+            if early != late:
+                raise RuntimeError(f"internal: model_reached({type(item).__name__}, {at!r}) answered {early} while "
+                                   f"planning and {late} at presence: the scene-list model read something planning "
+                                   "changed")
 
     def _suspending(self) -> list:
         """`(id(item), (item, interval))` for every leaf whose clips may suspend a node:
