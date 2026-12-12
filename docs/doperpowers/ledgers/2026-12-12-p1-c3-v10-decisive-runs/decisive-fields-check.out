@@ -1,0 +1,9 @@
+records made under the pinned Manim CE 0.20.1: decisive-part1.jsonl 8266 lines sha256 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d; decisive2.jsonl 13695 lines sha256 c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+bake lines 2509; with probe_errors 0 (0 scenes); with ref_mismatch 0 (0 scenes)
+shared entries by timing: {'before': 20275, 'within': 12523, 'after': 7089, 'between': 78, 'straddles': 244}
+overwrite: {'not probed': 17848, 'recorded': 11781, 'not recorded': 10580}
+  not recorded: more than 32 objects: 10559
+  not probed: after_gap fails before O is written: 9834
+  not probed: no call writes O after A: 8014
+  not recorded: fork cap reached: 21
+notes: {'boxes': 41, 'shared': 24}

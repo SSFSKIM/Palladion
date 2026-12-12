@@ -1,0 +1,37 @@
+records made under the pinned Manim CE 0.20.1: decisive-part1.jsonl 8266 lines sha256 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d; decisive2.jsonl 13695 lines sha256 c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+## core
+  scenes counted: 557
+  fails M: 230
+  fails T1 strict: 277
+  fails T3: 420
+  BUILDABLE strict: 81
+  BUILDABLE lenient: 82
+  fails T2: 115
+  count 1 shape match: a baked and a traced updater on one class over a common frame: 64
+  lenient unknown (an entry not probed or not recorded): 14
+  fails T1 lenient: 100
+  T4 (reads a traced updater's write): 121
+    T4 among lenient-buildable: 9
+    count 1 among lenient-buildable: 5
+## sample
+  scenes counted: 291
+  fails M: 105
+  fails T1 strict: 218
+  fails T3: 251
+  count 1 shape match: a baked and a traced updater on one class over a common frame: 52
+  fails T1 lenient: 52
+  fails T2: 68
+  T4 (reads a traced updater's write): 64
+  BUILDABLE strict: 24
+  BUILDABLE lenient: 26
+    count 1 among lenient-buildable: 4
+  lenient unknown (an entry not probed or not recorded): 8
+    T4 among lenient-buildable: 4
+  unit raised or late: 3
+## control
+  scenes counted: 1
+  fails M: 1
+  fails T1 strict: 1
+  fails T2: 1
+  fails T3: 1
+## count 2: schedule verbs inside a baked step (calls by unit of verbs; scenes)
