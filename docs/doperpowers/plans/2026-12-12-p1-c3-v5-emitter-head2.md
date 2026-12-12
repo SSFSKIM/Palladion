@@ -27,17 +27,14 @@ All of the following hold under the option, across plays. They are checked in ev
 3. **A3, Manim's dt, bit for bit.** A `dt` accumulator across play/wait/play equals Manim's doubles at every frame. Two consequences:
    - a whole-second threshold fires on Manim's frame;
    - the last sample of each child carries a zero step.
-4. **A4, boundary call counts** for a stateful updater without `dt`:
-   - 2 calls at an ordinary boundary;
-   - 3 before a non-static wait;
-   - at a static wait, one call at the play's end and one on the next item's first frame, and none between.
+4. **A4, boundary calls.** The calls at every boundary are the release's order, executed (C0b's producer), and equal the updater-calls golden (`tests/parity/goldens/updater_calls.json`, V10, 43 cases from the pinned release's loop) call for call: each call's frame, item, phase, handle, role and `dt`. That covers what a count rule stated before and what it missed: a finish's resume calls a holder's subtree once per level above each member, so an updater at depth k runs k + 1 times; a remover's object leaves the list at its clean-up and gets no after-loop call; a non-static wait's entry call; and at a static wait, no call between the play's end and the next item's first frame.
 
    A `dt` updater takes no step in a static wait.
 5. **A5, the first call.**
    - At the scene's start, and on the first child after an `AddUpdater`, the first drawn frame shows `fn` applied once with `dt` = 0. That is `(0, 1, 1)`, and mid-scene `(5, 1, 0)` then `(6, 1, 1)`.
    - This removes head 1's named difference "the first write appears one frame after attachment".
    - Where form (3) is forced, frame f0 shows the value before the first call. That is the frame-clock plan's §10 named difference, stated where the author meets it.
-6. **A6, live copies, k-fold.** Under a play with live copies, state outside the copies is advanced k times a frame. k comes from the table of live copies, summed over the play's animations and taken in the animation phase's order. Suspension cases 18–20, 26, 27 and 29 hold across their plays, not only within one.
+6. **A6, live copies.** Under a play with live copies, state outside the copies is advanced once per call the executed order gives on each frame, in that order. A count per frame is not a fixed sum over the play's animations: an `AnimationGroup` calls no copy on its first frame (its masks are the previous frame's), never calls a member's starting copy (copied from an object the group already suspended), and a `Succession` member's copies are first called on the frame after its hand-off, at a full `dt` (the golden's `resume_counts` cases). Suspension cases 18–20, 26, 27 and 29 hold across their plays, not only within one.
 7. **A7, membership across plays.** These hold over the whole run, not only within one play:
    - entry by add (case 34) and entry by FadeIn (case 35);
    - a captured write while its carrier is off (case 38).
@@ -116,7 +113,9 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
 - **C0b, the schedule module (C3, 2026-12-12)** [C0].
   - **What moves:** head 1's plan, out of `animation/updaters.py` into `python/palladion/animation/schedule.py`, behind the read interface of M1's page (`2026-12-12-p1-c3-v5-m1-stepped-bake.md`, section 3.1). Which symbols move and which stay with the tracer is that page's section 3.2. This cut moves them and changes no behaviour.
   - **Acceptance:** every supported scene, the 779 base outcomes (`test_supported_bytes`) and head 1's tests build to the same bytes as before the cut. The cross-cutting files under `python/palladion/tests/` (`test_core_privates.py` and its kind) pass, and are run before the gate.
-  - **After it:** C2 to C5 write their rows (pieces per root child, Manim's `dt`, the boundary calls and their side of the body, the first-call forms, the calls on live copies) into the module, not inline in the emitter. *Why:* the module is the one schedule the stepped bake (M1) also reads (AD18's seventh condition: one order, not two).
+  - **The golden becomes the module's tests.** The 43 cases of `tests/parity/goldens/updater_calls.json` become the schedule module's tests: each case's call list (object, frame, dt, order) is what `Schedule.calls` gives. Each is a strict expected failure from this cut until the cut that computes its calls lifts it (C2, C3, C4, C5, C7), and all pass at head 2's end.
+  - **After it:** C2 to C5 and C7 build the module's producer of calls (next bullet) and the rows it feeds (pieces per root child, Manim's `dt`, the first-call forms), not inline in the emitter. *Why:* the module is the one schedule the stepped bake (M1) also reads (AD18's seventh condition: one order, not two).
+  - **`[binding]` The calls are the release's order, executed, not a stated count.** The module computes `Schedule.calls` by running the control half of the play lifecycle's steps (`2026-12-12-p1-c3-play-lifecycle.md`, section 3.1, steps 0 to 5) on concrete numbers: the add pass and each begin (which copies are made, and the suspended flag they inherit), each frame's pass (each item's copies of the members begun and not finished, by the release's masks and `Succession`'s hand-off loop, then the scene's pass over its list), each finish with `resume_updating`'s recursion, each clean-up's removals, the after-loop call, the body's items (a resume's recursion, `call_updater`), and a non-static wait's entry call. Values are not computed here; the tracer and the bake supply them. Its inputs are the scene's lists (`V3`'s model), the solved frames or the grid, and the table of live copies (which copies each class makes, and whether at construction or at begin, so whether a copy is born suspended); none of them is a rule about counts. A count per piece is the compression of its output. *Why:* each count rule head 2 stated was a consequence of that loop's state, and V10's golden found three it missed (a resume's recursion, a remover's clean-up before the after-loop call, a group's masks). When `AD18`'s stage 5 lands, the lifecycle run becomes this producer and the interface does not move.
 - **C1, declarations** [part 1's pass; P1 and P2, settled].
   - `_declare_steps` on the handle declares each attachment of an updater with a parameter named `dt`. It declares by signature, not body.
   - The window runs from the scene's start or an `AddUpdater` item to a removal item or the scene's end. `_declare_steps` cuts it against `on_lists`, which answers from the declaration pass on (P1). It declares `declare_steps(node, (start, end))`, each end a root child as B2 flattens the root, both covered, and `end=None` for the scene's end.
@@ -144,7 +143,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - A `dt` updater gets no clip over a static wait: the gap holds v[N].
   - Proves A3, and A2 for `TimeStepAcrossPlays`.
 - **C3, boundary calls without `dt`, and the removal order** [C2].
-  - k = 2 at an ordinary boundary and 3 before a non-static wait, traced in sequence in the boundary's last step.
+  - The boundary's calls are the executed order's (C0b): each item's finish with its resume, its clean-up, the after-loop call, the body's items, and a non-static wait's entry call. They are traced in that order in the boundary's last step. A remover's object, taken off the list at its clean-up, gets its finish's calls and not the after-loop call.
   - **The order across handles (C3, 2026-12-12; binding):** the boundary's calls interleave across handles, in the scene's list order per call round: round 1 calls every handle's updaters in list order, then round 2 does, and so on. A handle's k calls are not traced as one block. *Why:* the pinned release runs each round as one `update_mobjects` pass over the scene's list, so a stateful updater that reads what an earlier handle writes takes that handle's value of the same round (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-m1-runs/follower_boundary.out`: across a play's end, a wait's entry and its first frame, a counter and its accumulating follower interleave, and the follower adds 2 + 3 + 4, where a handle's calls traced in sequence would add one value three times). The schedule's per-frame calls (`Schedule.calls`, M1's page section 3.1) carry this order; a count per piece is its compression.
   - At a static wait, the clip before it ends with `fn` once. A clip over the wait has identity steps and a final `fn`, visible on the next item's first frame.
   - **The removal order**, from V10's `boundary_toy.py` and the pinned `scene.py`:
@@ -261,9 +260,9 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - **Bound on main at 9e5139177:** the frame-clock plan's §5, "Form (2) where the first play suspends the object", and §7's row for it (`animation.py:206`, `:226-227`; `mobject.py:933`; `scene.py:1376-1380`). The evidence is `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/suspend_first.out:1-8`.
   - Removes head 1's "a frame late" difference from the docstring and the diagnostics.
   - Proves A5.
-- **C5, the k-fold under live copies** [C2; the table].
-  - The table of live copies is data in `animation/`, derived from `live_copies.json` with `is_sq` (true on scene self-calls and on `TransformFromCopy`'s target calls). k is the copies' calls per frame, summed over the play's animations.
-  - Case 2's piece inside the play is `fn` traced k times in the animation phase's order. Cases 1 and 3 are unchanged.
+- **C5, calls under live copies** [C2; C0b's producer; the table].
+  - The table of live copies is data in `animation/`, derived from `live_copies.json` with `is_sq` (true on scene self-calls and on `TransformFromCopy`'s target calls). It is an input of C0b's producer (which copies, made when), not a count: the calls on copies per frame are the executed order's.
+  - Case 2's piece inside the play is `fn` traced once per call the producer gives on that frame, in its order; where that number changes inside the play, the piece splits there. Cases 1 and 3 are unchanged.
   - The Python stepped bake, when it lands, reads the same table.
   - Proves A6, within part 1's guard.
 - **C6, `frozen_frame` under the default clock** [part 1's B8; V3 reads the hunk].
@@ -272,10 +271,10 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - Proves A8.
 - **C7, the attach surface's rest** [C3; V10's golden of suspension between plays, which C3 is requesting].
   - `SuspendUpdating(mob)` and `ResumeUpdating(mob)` items: root-only, zero length, named mechanically. They split nothing that `declare_steps` declares, because suspension leaves Manim's list intact.
-  - **C3's ruling, from the pinned 0.20.1:** after `m.suspend_updating()` between plays, `m` gets no call through the next wait. `m.resume_updating()` makes exactly one call, at `dt` 0, at its own instant, before the next child's calls. So the step clip holds from the suspension, and the resumption is one `dt` 0 call at the item's instant.
+  - **From the pinned 0.20.1:** after `m.suspend_updating()` between plays, `m` gets no call through the next wait. `m.resume_updating()` calls as the release's method does, recursively: each child resumes and updates first, then the holder updates its whole subtree, so an updater at depth k below `m` runs k + 1 times at `dt` 0 at the item's instant, before the next child's calls (the golden's "suspend and resume a two-level holder" cases: C, P, C). The step clip holds from the suspension to the resume, or to the finish of a play that animates the suspended holder, since that finish resumes it (the same cases' "the holder animated while suspended": no call during the play, whose copies are born suspended, then C, P, C at the finish; a later `ResumeUpdating` calls again). C3's earlier ruling, "exactly one call", held only for a holder with no members.
   - A `dt` updater on a suspended object still makes a wait non-static, because Manim's test ignores suspension (the plan's §7).
   - **Bound on main at 9e5139177:** the frame-clock plan's §5, "`SuspendUpdating` and `ResumeUpdating`", and §7's row for it (`mobject.py:1166-1186`, `:1192-1215`, `:933`). The evidence is `suspend_first.out:9-11`.
-  - `AddUpdater(..., call_updater=True)` mid-scene: one more `dt` = 0 call at the item's instant, before the next child's first-frame call.
+  - `AddUpdater(..., call_updater=True)` mid-scene: one call of `fn` at the item's instant, `fn(m, 0)` if it takes `dt` and `fn(m)` if not, before the next child's calls. Whether the next wait is static is Manim's test of the scene's time-based updaters; the call changes nothing there, so after an updater without `dt` at a static boundary the wait stays static and that one write holds through it (the golden's "call_updater=True between plays").
 
 Order: C0 → C1 → C2 → {C3, C4, C5, C6 in any order} → C7. C6 needs only C0 and can land first. C3b follows C3 and C4. C3c follows C3 and lands with V3's compile half.
 
@@ -287,14 +286,14 @@ Order: C0 → C1 → C2 → {C3, C4, C5, C6 in any order} → C7. C6 needs only 
 
 | Cut | Pinned by | Gaps (nothing pins them) |
 |---|---|---|
-| C1 | `v10_composed.json` counts (main); `clock.out:158,164` | `dt-off-scene` and `dt-faded-out` are ledger runs (`2026-12-11-p1-c3-frame-clock-runs/clock.py`), not a registered golden. §8 says they are compared; **V10 to register them** |
+| C1 | `v10_composed.json` counts (main); `clock.out:158,164`; `tests/parity/goldens/updater_calls.json`: "dt-off-scene", "control", "dt-faded-out" | — |
 | C2 | `v10_composed.json` pictures; V1's three engine fixtures; suspension 16–20, 30, 31 across plays | — |
-| C3 | suspension 37 (a counter without `dt`, across plays) | **The k = 2 / 3 counts and the static-wait split rest on `boundary.out`. The removal order rests on V10's `boundary_toy.py`, which lands with its pass, unregistered. V10 to register both, including a `RemoveUpdater`, `ClearUpdaters` and `AddUpdater` at a static and a non-static boundary** |
-| C4 | every suspension case's frame 0 (form 2); V1's first-child fixtures | **Form (1) mid-scene and form (3)'s conflict case rest on V5's probe `attach_first_frame.out` alone. V10 to register an `AddUpdater` between plays, and one at a boundary where the ending play animates the property** |
-| C5 | `live_copies.json` (95 cases, `is_sq`); suspension 18–20, 26, 27, 29 | k-fold across a short member waits for part 2 (G2) |
+| C3 | suspension 37 (a counter without `dt`, across plays); `tests/parity/goldens/updater_calls.json`: "boundary counts", "body op" (remove, clear and add, with and without a keeper, before a wait and a play), "follower" | — |
+| C4 | every suspension case's frame 0 (form 2); V1's first-child fixtures; `tests/parity/goldens/updater_calls.json`: "attach" (before the first play; between plays, then a play, a non-static and a static wait; `set_x` where the ending play shifts x) | — |
+| C5 | `live_copies.json` (95 cases, `is_sq`); suspension 18–20, 26, 27, 29; `tests/parity/goldens/updater_calls.json`: "resume_counts" (two and three levels, `AnimationGroup` over a parent and its child, a `Succession` hand-off, `suspend_mobject_updating=False`) | calls across a short member wait for part 2 (G2) |
 | C6 | none possible: Palladion's meaning under the default clock | tests only (B8) |
-| C7 | V10's golden of suspension between plays, requested by C3 | **No golden for `call_updater=True` mid-scene. V10 to register before C7** |
-| Follow-up head | 36, 37, 38 (re-entry) | **The forked number: no case. V10 to register one, for example `m.n += dt` under a `FadeOut` with 3 copies** |
+| C7 | `tests/parity/goldens/updater_calls.json`: "suspend and resume a two-level holder" (four cases, the holder animated while suspended among them), "call_updater=True between plays" (four cases) | — |
+| Follow-up head | 36, 37, 38 (re-entry); `tests/parity/goldens/updater_calls.json`: "forked number" (under `FadeOut` and under `.animate.shift`) | — |
 
 ## 5. Binding check
 

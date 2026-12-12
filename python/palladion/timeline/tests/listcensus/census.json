@@ -8,14 +8,14 @@
    "the model stops": 25,
    "a Succession holds a Succession under a member": 2
   },
-  "differing_boundaries": 505,
+  "differing_boundaries": 504,
   "record_agrees_with": {
-   "model": 505
+   "model": 504
   },
   "classes": {
-   "order: held once [record agrees with: model]": 172,
-   "Manim draws: another entry [record agrees with: model]": 140,
-   "Manim draws: own entry [record agrees with: model]": 102,
+   "order: held once [record agrees with: model]": 174,
+   "Manim draws: another entry [record agrees with: model]": 138,
+   "Manim draws: own entry [record agrees with: model]": 101,
    "order: held several [record agrees with: model]": 61,
    "Manim draws: foreground [record agrees with: model]": 37,
    "SDK draws [record agrees with: model]": 1

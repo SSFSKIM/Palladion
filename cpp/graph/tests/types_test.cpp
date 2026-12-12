@@ -319,27 +319,72 @@ TEST_F(Types, T9ANodeAtItsIdentityWithNothingToReadIsRefused) {
 }
 
 TEST_F(Types, T10ANodeReadingItselfThroughOtherFramesIsRefused) {
-  const OtherProduct elsewhere{ir::Hash{}, display()};
+  const auto fill_at = [](GraphBuilder& b, std::int32_t frame) { return b.add("t.fill", {Value::u32(1)}, {}, {}, frame); };
   {
-    GraphBuilder b(r);  // N reads its own output at -1
+    GraphBuilder b(r);  // N reads its own output at -1, outside the scene's frames: refused by its place all the same
     const NodeRef n = b.add("t.temporal", {Value::f32(1)},
-                            {{Input::of(fill(b))}, {Input::frame(-1, "N", elsewhere)}, {Input::absent()}}, "N");
+                            {{Input::of(fill(b))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "N");
+    expect(b, n, {"T10"});
+  }
+  {
+    GraphBuilder b(r);  // N reads its own output at -1 through the previous frame's N, which reads the one before it
+    const NodeRef older = b.add("t.temporal", {Value::f32(2)},
+                                {{Input::of(fill_at(b, -1))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "N", -1);
+    const NodeRef n = b.add("t.temporal", {Value::f32(1)},
+                            {{Input::of(fill(b))}, {Input::frame(-1, "N", older)}, {Input::absent()}}, "N");
     expect(b, n, {"T10"});
   }
   {
     GraphBuilder b(r);  // N reads M at -1, M reads P, P reads N at -1
     const NodeRef p = b.add("t.temporal", {Value::f32(1)},
-                            {{Input::of(fill(b))}, {Input::frame(-1, "N", elsewhere)}, {Input::absent()}}, "P");
+                            {{Input::of(fill(b))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "P");
     b.add("t.blur", {Value::f32(1)}, {{Input::of(p)}}, "M");  // M reads P
     const NodeRef n = b.add("t.temporal", {Value::f32(1)},
-                            {{Input::of(fill(b))}, {Input::frame(-1, "M", elsewhere)}, {Input::absent()}}, "N");
+                            {{Input::of(fill(b))}, {Input::frame(-1, "M", std::nullopt)}, {Input::absent()}}, "N");
     expect(b, n, {"T10"});
   }
   {
-    GraphBuilder b(r);  // reading another place's earlier product is no cycle
+    GraphBuilder b(r);  // reading another place's earlier product, through that frame's node, is no cycle
+    const NodeRef earlier = b.add("t.blur", {Value::f32(2)}, {{Input::of(fill_at(b, -1))}}, "M", -1);
     const NodeRef m = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}}, "M");
-    expect(b, b.add("t.temporal", {Value::f32(1)}, {{Input::of(m)}, {Input::frame(-1, "M", elsewhere)}, {Input::absent()}}, "N"),
+    expect(b, b.add("t.temporal", {Value::f32(1)}, {{Input::of(m)}, {Input::frame(-1, "M", earlier)}, {Input::absent()}}, "N"),
            {});
+  }
+}
+
+TEST_F(Types, AnotherFramesNodeIsWiredAtItsPlaceAndFrame) {
+  const auto blur_at = [&](GraphBuilder& b, std::int32_t frame, std::string place) {
+    return b.add("t.blur", {Value::f32(float(2 - frame))}, {{Input::of(b.add("t.fill", {Value::u32(1)}, {}, {}, frame))}},
+                 std::move(place), frame);
+  };
+  const auto reading = [&](GraphBuilder& b, NodeRef prev) {
+    return b.add("t.temporal", {Value::f32(1)}, {{Input::of(fill(b))}, {Input::frame(-1, "M", prev)}, {Input::absent()}}, "N");
+  };
+  {
+    GraphBuilder b(r);  // at its place, at frame -1
+    expect(b, reading(b, blur_at(b, -1, "M")), {});
+  }
+  {
+    GraphBuilder b(r);  // another place
+    expect(b, reading(b, blur_at(b, -1, "Q")), {"wiring"});
+  }
+  {
+    GraphBuilder b(r);  // another frame
+    expect(b, reading(b, blur_at(b, -2, "M")), {"wiring"});
+  }
+  {
+    GraphBuilder b(r);  // a node of frame -1 read as a node of this frame
+    const NodeRef old = blur_at(b, -1, "M");
+    expect(b, b.add("t.blur", {Value::f32(1)}, {{Input::of(old)}}), {"wiring"});
+  }
+  {
+    GraphBuilder b(r);  // one place twice in one frame is refused; in two frames it is two nodes
+    blur_at(b, -1, "M");
+    expect(b, reading(b, blur_at(b, -1, "M")), {"wiring"});
+  }
+  {
+    GraphBuilder b(r);  // the picture is the host's
+    expect(b, blur_at(b, -1, "M"), {"wiring"});
   }
 }
 

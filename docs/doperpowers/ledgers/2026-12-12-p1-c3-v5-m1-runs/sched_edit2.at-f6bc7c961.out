@@ -1,0 +1,12 @@
+# sched_edit2.py at f6bc7c961 on palladion-cpu (2026-12-12), run in this directory: ../../../../tools/env python3 -B -s sched_edit2.py (a built package records its source locations, so a byte count holds for this path only)
+s_none: BUILT, 2304 bytes; real handle's record ['add:s_none'] -> ['add:s_none']
+s_add: UpdaterRefused: the updater s_add at sched_edit2.py:11 calls add_updater on <Dot key='d'> while it steps; the updaters' schedule is fixed when the scene is built, and Manim honours such a call from the next call.; record ['add:s_add'] -> ['add:s_add']
+   last frames: [('sched_edit2.py', 's_add', 11), ('handle.py', 'add_updater', 465), ('updaters.py', 'add_updater', 591), ('updaters.py', '_refuse_in_step', 578)]
+s_remove: UpdaterRefused: the updater s_remove at sched_edit2.py:12 calls remove_updater on <Dot key='d'> while it steps; the updaters' schedule is fixed when the scene is built, and Manim honours such a call from the next call.; record ['add:other', 'add:s_remove'] -> ['add:other', 'add:s_remove']
+   last frames: [('sched_edit2.py', 's_remove', 12), ('handle.py', 'remove_updater', 471), ('updaters.py', 'remove_updater', 603), ('updaters.py', '_refuse_in_step', 578)]
+s_clear: UpdaterRefused: the updater s_clear at sched_edit2.py:13 calls clear_updaters on <Dot key='d'> while it steps; the updaters' schedule is fixed when the scene is built, and Manim honours such a call from the next call.; record ['add:s_clear'] -> ['add:s_clear']
+   last frames: [('sched_edit2.py', 's_clear', 13), ('handle.py', 'clear_updaters', 477), ('updaters.py', 'clear_updaters', 612), ('updaters.py', '_refuse_in_step', 578)]
+s_suspend: UpdaterRefused: the updater s_suspend at sched_edit2.py:14 calls suspend_updating on <Dot key='d'> while it steps; the updaters' schedule is fixed when the scene is built, and Manim honours such a call from the next call.; record ['add:s_suspend'] -> ['add:s_suspend']
+   last frames: [('sched_edit2.py', 's_suspend', 14), ('handle.py', 'suspend_updating', 483), ('updaters.py', 'suspend_updating', 623), ('updaters.py', '_refuse_in_step', 578)]
+s_resume: UpdaterRefused: the updater s_resume at sched_edit2.py:15 calls resume_updating on <Dot key='d'> while it steps; the updaters' schedule is fixed when the scene is built, and Manim honours such a call from the next call.; record ['add:s_resume'] -> ['add:s_resume']
+   last frames: [('sched_edit2.py', 's_resume', 15), ('handle.py', 'resume_updating', 489), ('updaters.py', 'resume_updating', 634), ('updaters.py', '_refuse_in_step', 578)]

@@ -1,0 +1,857 @@
+ShowPassingFlash [23/30, X(23/30), 23/30]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: off (-1.0, 1.0)
+  frame 4: off (-1.0, 1.0)
+  frame 5: off (-1.0, 1.0)
+  frame 6: off (-1.0, 1.0)
+  frame 7: off (-1.0, 1.0)
+  frame 8: off (-1.0, 1.0)
+  frame 9: off (-1.0, 1.0)
+  frame 10: off (-1.0, 1.0)
+  frame 11: off (-1.0, 1.0)
+  frame 12: off (-1.0, 1.0)
+  frame 13: off (-1.0, 1.0)
+  frame 14: off (-1.0, 1.0)
+  frame 15: off (-1.0, 1.0)
+  frame 16: off (-1.0, 1.0)
+  frame 17: off (-1.0, 1.0)
+  frame 18: off (-1.0, 1.0)
+  frame 19: off (-1.0, 1.0)
+  frame 20: off (-1.0, 1.0)
+  frame 21: off (-1.0, 1.0)
+  frame 22: off (-1.0, 1.0)
+  frame 23: off (-1.0, 1.0)
+  frame 24: on (-1.0, -0.991955683)
+  frame 25: on (-1.0, -0.979644405)
+  frame 26: on (-1.0, -0.960895708)
+  frame 27: on (-1.0, -0.932557326)
+  frame 28: on (-1.0, -0.890207172)
+  frame 29: on (-1.0, -0.827977611)
+  frame 30: on (-0.938770805, -0.738770805)
+  frame 31: on (-0.815322852, -0.615322852)
+  frame 32: on (-0.652574599, -0.452574599)
+  frame 33: on (-0.451201478, -0.251201478)
+  frame 34: on (-0.220712374, -0.020712374)
+  frame 35: on (0.020712374, 0.220712374)
+  frame 36: on (0.251201478, 0.451201478)
+  frame 37: on (0.452574599, 0.652574599)
+  frame 38: on (0.615322852, 0.815322852)
+  frame 39: on (0.738770805, 0.938770805)
+  frame 40: on (0.827977611, 1.0)
+  frame 41: on (0.890207172, 1.0)
+  frame 42: on (0.932557326, 1.0)
+  frame 43: on (0.960895708, 1.0)
+  frame 44: on (0.979644405, 1.0)
+  frame 45: on (0.991955683, 1.0)
+  frame 46: on (1.0, 1.0)
+  frame 47: on (1.0, 1.0)
+  frame 48: on (1.0, 1.0)
+  frame 49: on (1.0, 1.0)
+  frame 50: on (1.0, 1.0)
+  frame 51: on (1.0, 1.0)
+  frame 52: on (1.0, 1.0)
+  frame 53: on (1.0, 1.0)
+  frame 54: on (1.0, 1.0)
+  frame 55: on (1.0, 1.0)
+  frame 56: on (1.0, 1.0)
+  frame 57: on (1.0, 1.0)
+  frame 58: on (1.0, 1.0)
+  frame 59: on (1.0, 1.0)
+  frame 60: on (1.0, 1.0)
+  frame 61: on (1.0, 1.0)
+  frame 62: on (1.0, 1.0)
+  frame 63: on (1.0, 1.0)
+  frame 64: on (1.0, 1.0)
+  frame 65: on (1.0, 1.0)
+  frame 66: on (1.0, 1.0)
+  frame 67: on (1.0, 1.0)
+  frame 68: on (1.0, 1.0)
+  frame 69: on (1.0, 1.0)
+  frame 70: off (-1.0, 1.0)
+  frame 71: off (-1.0, 1.0)
+  frame 72: off (-1.0, 1.0)
+ShowPassingFlash [0.1, X(0.2), 0.1]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: on (-1.0, -1.0)
+  frame 4: on (-1.0, -0.938116487)
+  frame 5: on (-0.860670072, -0.660670072)
+  frame 6: on (-0.1, 0.1)
+  frame 7: on (0.660670072, 0.860670072)
+  frame 8: on (0.938116487, 1.0)
+  frame 9: on (1.0, 1.0)
+  frame 10: on (1.0, 1.0)
+  frame 11: on (1.0, 1.0)
+  frame 12: off (-1.0, 1.0)
+  frame 13: off (-1.0, 1.0)
+  frame 14: off (-1.0, 1.0)
+FadeOut [23/30, X(23/30), 23/30]:
+  frame 0: on 1.0
+  frame 1: on 1.0
+  frame 2: on 1.0
+  frame 3: on 1.0
+  frame 4: on 1.0
+  frame 5: on 1.0
+  frame 6: on 1.0
+  frame 7: on 1.0
+  frame 8: on 1.0
+  frame 9: on 1.0
+  frame 10: on 1.0
+  frame 11: on 1.0
+  frame 12: on 1.0
+  frame 13: on 1.0
+  frame 14: on 1.0
+  frame 15: on 1.0
+  frame 16: on 1.0
+  frame 17: on 1.0
+  frame 18: on 1.0
+  frame 19: on 1.0
+  frame 20: on 1.0
+  frame 21: on 1.0
+  frame 22: on 1.0
+  frame 23: on 1.0
+  frame 24: on 0.996343492
+  frame 25: on 0.990747457
+  frame 26: on 0.982225322
+  frame 27: on 0.969344239
+  frame 28: on 0.950094169
+  frame 29: on 0.921808005
+  frame 30: on 0.881259457
+  frame 31: on 0.825146751
+  frame 32: on 0.751170272
+  frame 33: on 0.659637035
+  frame 34: on 0.554869261
+  frame 35: on 0.445130739
+  frame 36: on 0.340362965
+  frame 37: on 0.248829728
+  frame 38: on 0.174853249
+  frame 39: on 0.118740543
+  frame 40: on 0.078191995
+  frame 41: on 0.049905831
+  frame 42: on 0.030655761
+  frame 43: on 0.017774678
+  frame 44: on 0.009252543
+  frame 45: on 0.003656508
+  frame 46: on 0.0
+  frame 47: on 0.0
+  frame 48: on 0.0
+  frame 49: on 0.0
+  frame 50: on 0.0
+  frame 51: on 0.0
+  frame 52: on 0.0
+  frame 53: on 0.0
+  frame 54: on 0.0
+  frame 55: on 0.0
+  frame 56: on 0.0
+  frame 57: on 0.0
+  frame 58: on 0.0
+  frame 59: on 0.0
+  frame 60: on 0.0
+  frame 61: on 0.0
+  frame 62: on 0.0
+  frame 63: on 0.0
+  frame 64: on 0.0
+  frame 65: on 0.0
+  frame 66: on 0.0
+  frame 67: on 0.0
+  frame 68: on 0.0
+  frame 69: on 0.0
+  frame 70: off 1.0
+  frame 71: off 1.0
+  frame 72: off 1.0
+FadeOut [0.1, X(0.2), 0.1]:
+  frame 0: on 1.0
+  frame 1: on 1.0
+  frame 2: on 1.0
+  frame 3: on 1.0
+  frame 4: on 0.971871131
+  frame 5: on 0.845759124
+  frame 6: on 0.5
+  frame 7: on 0.154240876
+  frame 8: on 0.028128869
+  frame 9: on 0.0
+  frame 10: on 0.0
+  frame 11: on 0.0
+  frame 12: off 1.0
+  frame 13: off 1.0
+  frame 14: off 1.0
+.animate [23/30, X(23/30), 23/30]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.0, 0.0)
+  frame 2: on (0.0, 0.0)
+  frame 3: on (0.0, 0.0)
+  frame 4: on (0.0, 0.0)
+  frame 5: on (0.0, 0.0)
+  frame 6: on (0.0, 0.0)
+  frame 7: on (0.0, 0.0)
+  frame 8: on (0.0, 0.0)
+  frame 9: on (0.0, 0.0)
+  frame 10: on (0.0, 0.0)
+  frame 11: on (0.0, 0.0)
+  frame 12: on (0.0, 0.0)
+  frame 13: on (0.0, 0.0)
+  frame 14: on (0.0, 0.0)
+  frame 15: on (0.0, 0.0)
+  frame 16: on (0.0, 0.0)
+  frame 17: on (0.0, 0.0)
+  frame 18: on (0.0, 0.0)
+  frame 19: on (0.0, 0.0)
+  frame 20: on (0.0, 0.0)
+  frame 21: on (0.0, 0.0)
+  frame 22: on (0.0, 0.0)
+  frame 23: on (0.0, 0.0)
+  frame 24: on (0.003656508, 0.0)
+  frame 25: on (0.009252543, 0.0)
+  frame 26: on (0.017774678, 0.0)
+  frame 27: on (0.030655761, 0.0)
+  frame 28: on (0.049905831, 0.0)
+  frame 29: on (0.078191995, 0.0)
+  frame 30: on (0.118740543, 0.0)
+  frame 31: on (0.174853249, 0.0)
+  frame 32: on (0.248829728, 0.0)
+  frame 33: on (0.340362965, 0.0)
+  frame 34: on (0.445130739, 0.0)
+  frame 35: on (0.554869261, 0.0)
+  frame 36: on (0.659637035, 0.0)
+  frame 37: on (0.751170272, 0.0)
+  frame 38: on (0.825146751, 0.0)
+  frame 39: on (0.881259457, 0.0)
+  frame 40: on (0.921808005, 0.0)
+  frame 41: on (0.950094169, 0.0)
+  frame 42: on (0.969344239, 0.0)
+  frame 43: on (0.982225322, 0.0)
+  frame 44: on (0.990747457, 0.0)
+  frame 45: on (0.996343492, 0.0)
+  frame 46: on (1.0, 0.0)
+  frame 47: on (1.0, 0.0)
+  frame 48: on (1.0, 0.0)
+  frame 49: on (1.0, 0.0)
+  frame 50: on (1.0, 0.0)
+  frame 51: on (1.0, 0.0)
+  frame 52: on (1.0, 0.0)
+  frame 53: on (1.0, 0.0)
+  frame 54: on (1.0, 0.0)
+  frame 55: on (1.0, 0.0)
+  frame 56: on (1.0, 0.0)
+  frame 57: on (1.0, 0.0)
+  frame 58: on (1.0, 0.0)
+  frame 59: on (1.0, 0.0)
+  frame 60: on (1.0, 0.0)
+  frame 61: on (1.0, 0.0)
+  frame 62: on (1.0, 0.0)
+  frame 63: on (1.0, 0.0)
+  frame 64: on (1.0, 0.0)
+  frame 65: on (1.0, 0.0)
+  frame 66: on (1.0, 0.0)
+  frame 67: on (1.0, 0.0)
+  frame 68: on (1.0, 0.0)
+  frame 69: on (1.0, 0.0)
+  frame 70: on (1.0, 0.0)
+  frame 71: on (1.0, 0.0)
+  frame 72: on (1.0, 0.0)
+.animate [0.1, X(0.2), 0.1]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.0, 0.0)
+  frame 2: on (0.0, 0.0)
+  frame 3: on (0.0, 0.0)
+  frame 4: on (0.028128869, 0.0)
+  frame 5: on (0.154240876, 0.0)
+  frame 6: on (0.5, 0.0)
+  frame 7: on (0.845759124, 0.0)
+  frame 8: on (0.971871131, 0.0)
+  frame 9: on (1.0, 0.0)
+  frame 10: on (1.0, 0.0)
+  frame 11: on (1.0, 0.0)
+  frame 12: on (1.0, 0.0)
+  frame 13: on (1.0, 0.0)
+  frame 14: on (1.0, 0.0)
+Create [23/30, X(23/30), 23/30]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: off (-1.0, 1.0)
+  frame 4: off (-1.0, 1.0)
+  frame 5: off (-1.0, 1.0)
+  frame 6: off (-1.0, 1.0)
+  frame 7: off (-1.0, 1.0)
+  frame 8: off (-1.0, 1.0)
+  frame 9: off (-1.0, 1.0)
+  frame 10: off (-1.0, 1.0)
+  frame 11: off (-1.0, 1.0)
+  frame 12: off (-1.0, 1.0)
+  frame 13: off (-1.0, 1.0)
+  frame 14: off (-1.0, 1.0)
+  frame 15: off (-1.0, 1.0)
+  frame 16: off (-1.0, 1.0)
+  frame 17: off (-1.0, 1.0)
+  frame 18: off (-1.0, 1.0)
+  frame 19: off (-1.0, 1.0)
+  frame 20: off (-1.0, 1.0)
+  frame 21: off (-1.0, 1.0)
+  frame 22: off (-1.0, 1.0)
+  frame 23: off (-1.0, 1.0)
+  frame 24: on (-1.0, -0.992686985)
+  frame 25: on (-1.0, -0.981494913)
+  frame 26: on (-1.0, -0.964450643)
+  frame 27: on (-1.0, -0.938688478)
+  frame 28: on (-1.0, -0.900188338)
+  frame 29: on (-1.0, -0.84361601)
+  frame 30: on (-1.0, -0.762518914)
+  frame 31: on (-1.0, -0.650293502)
+  frame 32: on (-1.0, -0.502340544)
+  frame 33: on (-1.0, -0.319274071)
+  frame 34: on (-1.0, -0.109738522)
+  frame 35: on (-1.0, 0.109738522)
+  frame 36: on (-1.0, 0.319274071)
+  frame 37: on (-1.0, 0.502340544)
+  frame 38: on (-1.0, 0.650293502)
+  frame 39: on (-1.0, 0.762518914)
+  frame 40: on (-1.0, 0.84361601)
+  frame 41: on (-1.0, 0.900188338)
+  frame 42: on (-1.0, 0.938688478)
+  frame 43: on (-1.0, 0.964450643)
+  frame 44: on (-1.0, 0.981494913)
+  frame 45: on (-1.0, 0.992686985)
+  frame 46: on (-1.0, 1.0)
+  frame 47: on (-1.0, 1.0)
+  frame 48: on (-1.0, 1.0)
+  frame 49: on (-1.0, 1.0)
+  frame 50: on (-1.0, 1.0)
+  frame 51: on (-1.0, 1.0)
+  frame 52: on (-1.0, 1.0)
+  frame 53: on (-1.0, 1.0)
+  frame 54: on (-1.0, 1.0)
+  frame 55: on (-1.0, 1.0)
+  frame 56: on (-1.0, 1.0)
+  frame 57: on (-1.0, 1.0)
+  frame 58: on (-1.0, 1.0)
+  frame 59: on (-1.0, 1.0)
+  frame 60: on (-1.0, 1.0)
+  frame 61: on (-1.0, 1.0)
+  frame 62: on (-1.0, 1.0)
+  frame 63: on (-1.0, 1.0)
+  frame 64: on (-1.0, 1.0)
+  frame 65: on (-1.0, 1.0)
+  frame 66: on (-1.0, 1.0)
+  frame 67: on (-1.0, 1.0)
+  frame 68: on (-1.0, 1.0)
+  frame 69: on (-1.0, 1.0)
+  frame 70: on (-1.0, 1.0)
+  frame 71: on (-1.0, 1.0)
+  frame 72: on (-1.0, 1.0)
+Create [0.1, X(0.2), 0.1]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: on (-1.0, -1.0)
+  frame 4: on (-1.0, -0.943742261)
+  frame 5: on (-1.0, -0.691518247)
+  frame 6: on (-1.0, -0.0)
+  frame 7: on (-1.0, 0.691518247)
+  frame 8: on (-1.0, 0.943742261)
+  frame 9: on (-1.0, 1.0)
+  frame 10: on (-1.0, 1.0)
+  frame 11: on (-1.0, 1.0)
+  frame 12: on (-1.0, 1.0)
+  frame 13: on (-1.0, 1.0)
+  frame 14: on (-1.0, 1.0)
+FadeIn [23/30, X(23/30), 23/30]:
+  frame 0: off 1.0
+  frame 1: off 1.0
+  frame 2: off 1.0
+  frame 3: off 1.0
+  frame 4: off 1.0
+  frame 5: off 1.0
+  frame 6: off 1.0
+  frame 7: off 1.0
+  frame 8: off 1.0
+  frame 9: off 1.0
+  frame 10: off 1.0
+  frame 11: off 1.0
+  frame 12: off 1.0
+  frame 13: off 1.0
+  frame 14: off 1.0
+  frame 15: off 1.0
+  frame 16: off 1.0
+  frame 17: off 1.0
+  frame 18: off 1.0
+  frame 19: off 1.0
+  frame 20: off 1.0
+  frame 21: off 1.0
+  frame 22: off 1.0
+  frame 23: off 1.0
+  frame 24: on 0.003656508
+  frame 25: on 0.009252543
+  frame 26: on 0.017774678
+  frame 27: on 0.030655761
+  frame 28: on 0.049905831
+  frame 29: on 0.078191995
+  frame 30: on 0.118740543
+  frame 31: on 0.174853249
+  frame 32: on 0.248829728
+  frame 33: on 0.340362965
+  frame 34: on 0.445130739
+  frame 35: on 0.554869261
+  frame 36: on 0.659637035
+  frame 37: on 0.751170272
+  frame 38: on 0.825146751
+  frame 39: on 0.881259457
+  frame 40: on 0.921808005
+  frame 41: on 0.950094169
+  frame 42: on 0.969344239
+  frame 43: on 0.982225322
+  frame 44: on 0.990747457
+  frame 45: on 0.996343492
+  frame 46: on 1.0
+  frame 47: on 1.0
+  frame 48: on 1.0
+  frame 49: on 1.0
+  frame 50: on 1.0
+  frame 51: on 1.0
+  frame 52: on 1.0
+  frame 53: on 1.0
+  frame 54: on 1.0
+  frame 55: on 1.0
+  frame 56: on 1.0
+  frame 57: on 1.0
+  frame 58: on 1.0
+  frame 59: on 1.0
+  frame 60: on 1.0
+  frame 61: on 1.0
+  frame 62: on 1.0
+  frame 63: on 1.0
+  frame 64: on 1.0
+  frame 65: on 1.0
+  frame 66: on 1.0
+  frame 67: on 1.0
+  frame 68: on 1.0
+  frame 69: on 1.0
+  frame 70: on 1.0
+  frame 71: on 1.0
+  frame 72: on 1.0
+FadeIn [0.1, X(0.2), 0.1]:
+  frame 0: off 1.0
+  frame 1: off 1.0
+  frame 2: off 1.0
+  frame 3: on 0.0
+  frame 4: on 0.028128869
+  frame 5: on 0.154240876
+  frame 6: on 0.5
+  frame 7: on 0.845759124
+  frame 8: on 0.971871131
+  frame 9: on 1.0
+  frame 10: on 1.0
+  frame 11: on 1.0
+  frame 12: on 1.0
+  frame 13: on 1.0
+  frame 14: on 1.0
+Wait [23/30, X(23/30), 23/30]:
+  frame 0: on 0.0
+  frame 1: on 0.0
+  frame 2: on 0.0
+  frame 3: on 0.0
+  frame 4: on 0.0
+  frame 5: on 0.0
+  frame 6: on 0.0
+  frame 7: on 0.0
+  frame 8: on 0.0
+  frame 9: on 0.0
+  frame 10: on 0.0
+  frame 11: on 0.0
+  frame 12: on 0.0
+  frame 13: on 0.0
+  frame 14: on 0.0
+  frame 15: on 0.0
+  frame 16: on 0.0
+  frame 17: on 0.0
+  frame 18: on 0.0
+  frame 19: on 0.0
+  frame 20: on 0.0
+  frame 21: on 0.0
+  frame 22: on 0.0
+  frame 23: on 0.0
+  frame 24: on 0.0
+  frame 25: on 0.0
+  frame 26: on 0.0
+  frame 27: on 0.0
+  frame 28: on 0.0
+  frame 29: on 0.0
+  frame 30: on 0.0
+  frame 31: on 0.0
+  frame 32: on 0.0
+  frame 33: on 0.0
+  frame 34: on 0.0
+  frame 35: on 0.0
+  frame 36: on 0.0
+  frame 37: on 0.0
+  frame 38: on 0.0
+  frame 39: on 0.0
+  frame 40: on 0.0
+  frame 41: on 0.0
+  frame 42: on 0.0
+  frame 43: on 0.0
+  frame 44: on 0.0
+  frame 45: on 0.0
+  frame 46: on 0.0
+  frame 47: on 0.154240876
+  frame 48: on 0.845759124
+  frame 49: on 1.0
+  frame 50: on 1.0
+  frame 51: on 1.0
+  frame 52: on 1.0
+  frame 53: on 1.0
+  frame 54: on 1.0
+  frame 55: on 1.0
+  frame 56: on 1.0
+  frame 57: on 1.0
+  frame 58: on 1.0
+  frame 59: on 1.0
+  frame 60: on 1.0
+  frame 61: on 1.0
+  frame 62: on 1.0
+  frame 63: on 1.0
+  frame 64: on 1.0
+  frame 65: on 1.0
+  frame 66: on 1.0
+  frame 67: on 1.0
+  frame 68: on 1.0
+  frame 69: on 1.0
+  frame 70: on 1.0
+  frame 71: on 1.0
+  frame 72: on 1.0
+  frame 73: on 1.0
+  frame 74: on 1.0
+  frame 75: on 1.0
+Wait [0.1, X(0.2), 0.1]:
+  frame 0: on 0.0
+  frame 1: on 0.0
+  frame 2: on 0.0
+  frame 3: on 0.0
+  frame 4: on 0.0
+  frame 5: on 0.0
+  frame 6: on 0.0
+  frame 7: on 0.0
+  frame 8: on 0.0
+  frame 9: on 0.0
+  frame 10: on 0.154240876
+  frame 11: on 0.845759124
+  frame 12: on 1.0
+  frame 13: on 1.0
+  frame 14: on 1.0
+  frame 15: on 1.0
+  frame 16: on 1.0
+  frame 17: on 1.0
+MoveAlongPath [23/30, X(23/30), 23/30]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.0, 0.0)
+  frame 2: on (0.0, 0.0)
+  frame 3: on (0.0, 0.0)
+  frame 4: on (0.0, 0.0)
+  frame 5: on (0.0, 0.0)
+  frame 6: on (0.0, 0.0)
+  frame 7: on (0.0, 0.0)
+  frame 8: on (0.0, 0.0)
+  frame 9: on (0.0, 0.0)
+  frame 10: on (0.0, 0.0)
+  frame 11: on (0.0, 0.0)
+  frame 12: on (0.0, 0.0)
+  frame 13: on (0.0, 0.0)
+  frame 14: on (0.0, 0.0)
+  frame 15: on (0.0, 0.0)
+  frame 16: on (0.0, 0.0)
+  frame 17: on (0.0, 0.0)
+  frame 18: on (0.0, 0.0)
+  frame 19: on (0.0, 0.0)
+  frame 20: on (0.0, 0.0)
+  frame 21: on (0.0, 0.0)
+  frame 22: on (0.0, 0.0)
+  frame 23: on (0.0, 0.0)
+  frame 24: on (-0.992686985, 0.0)
+  frame 25: on (-0.981494913, 0.0)
+  frame 26: on (-0.964450643, 0.0)
+  frame 27: on (-0.938688478, 0.0)
+  frame 28: on (-0.900188338, 0.0)
+  frame 29: on (-0.84361601, 0.0)
+  frame 30: on (-0.762518914, 0.0)
+  frame 31: on (-0.650293502, 0.0)
+  frame 32: on (-0.502340544, 0.0)
+  frame 33: on (-0.319274071, 0.0)
+  frame 34: on (-0.109738522, 0.0)
+  frame 35: on (0.109738522, 0.0)
+  frame 36: on (0.319274071, 0.0)
+  frame 37: on (0.502340544, 0.0)
+  frame 38: on (0.650293502, 0.0)
+  frame 39: on (0.762518914, 0.0)
+  frame 40: on (0.84361601, 0.0)
+  frame 41: on (0.900188338, 0.0)
+  frame 42: on (0.938688478, 0.0)
+  frame 43: on (0.964450643, 0.0)
+  frame 44: on (0.981494913, 0.0)
+  frame 45: on (0.992686985, 0.0)
+  frame 46: on (1.0, 0.0)
+  frame 47: on (1.0, 0.0)
+  frame 48: on (1.0, 0.0)
+  frame 49: on (1.0, 0.0)
+  frame 50: on (1.0, 0.0)
+  frame 51: on (1.0, 0.0)
+  frame 52: on (1.0, 0.0)
+  frame 53: on (1.0, 0.0)
+  frame 54: on (1.0, 0.0)
+  frame 55: on (1.0, 0.0)
+  frame 56: on (1.0, 0.0)
+  frame 57: on (1.0, 0.0)
+  frame 58: on (1.0, 0.0)
+  frame 59: on (1.0, 0.0)
+  frame 60: on (1.0, 0.0)
+  frame 61: on (1.0, 0.0)
+  frame 62: on (1.0, 0.0)
+  frame 63: on (1.0, 0.0)
+  frame 64: on (1.0, 0.0)
+  frame 65: on (1.0, 0.0)
+  frame 66: on (1.0, 0.0)
+  frame 67: on (1.0, 0.0)
+  frame 68: on (1.0, 0.0)
+  frame 69: on (1.0, 0.0)
+  frame 70: on (1.0, 0.0)
+  frame 71: on (1.0, 0.0)
+  frame 72: on (1.0, 0.0)
+MoveAlongPath [0.1, X(0.2), 0.1]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.0, 0.0)
+  frame 2: on (0.0, 0.0)
+  frame 3: on (-1.0, 0.0)
+  frame 4: on (-0.943742261, 0.0)
+  frame 5: on (-0.691518247, 0.0)
+  frame 6: on (0.0, 0.0)
+  frame 7: on (0.691518247, 0.0)
+  frame 8: on (0.943742261, 0.0)
+  frame 9: on (1.0, 0.0)
+  frame 10: on (1.0, 0.0)
+  frame 11: on (1.0, 0.0)
+  frame 12: on (1.0, 0.0)
+  frame 13: on (1.0, 0.0)
+  frame 14: on (1.0, 0.0)
+GrowFromCenter [23/30, X(23/30), 23/30]:
+  frame 0: off 2.0
+  frame 1: off 2.0
+  frame 2: off 2.0
+  frame 3: off 2.0
+  frame 4: off 2.0
+  frame 5: off 2.0
+  frame 6: off 2.0
+  frame 7: off 2.0
+  frame 8: off 2.0
+  frame 9: off 2.0
+  frame 10: off 2.0
+  frame 11: off 2.0
+  frame 12: off 2.0
+  frame 13: off 2.0
+  frame 14: off 2.0
+  frame 15: off 2.0
+  frame 16: off 2.0
+  frame 17: off 2.0
+  frame 18: off 2.0
+  frame 19: off 2.0
+  frame 20: off 2.0
+  frame 21: off 2.0
+  frame 22: off 2.0
+  frame 23: off 2.0
+  frame 24: on 0.007313015
+  frame 25: on 0.018505087
+  frame 26: on 0.035549357
+  frame 27: on 0.061311522
+  frame 28: on 0.099811662
+  frame 29: on 0.15638399
+  frame 30: on 0.237481086
+  frame 31: on 0.349706498
+  frame 32: on 0.497659456
+  frame 33: on 0.680725929
+  frame 34: on 0.890261478
+  frame 35: on 1.109738522
+  frame 36: on 1.319274071
+  frame 37: on 1.502340544
+  frame 38: on 1.650293502
+  frame 39: on 1.762518914
+  frame 40: on 1.84361601
+  frame 41: on 1.900188338
+  frame 42: on 1.938688478
+  frame 43: on 1.964450643
+  frame 44: on 1.981494913
+  frame 45: on 1.992686985
+  frame 46: on 2.0
+  frame 47: on 2.0
+  frame 48: on 2.0
+  frame 49: on 2.0
+  frame 50: on 2.0
+  frame 51: on 2.0
+  frame 52: on 2.0
+  frame 53: on 2.0
+  frame 54: on 2.0
+  frame 55: on 2.0
+  frame 56: on 2.0
+  frame 57: on 2.0
+  frame 58: on 2.0
+  frame 59: on 2.0
+  frame 60: on 2.0
+  frame 61: on 2.0
+  frame 62: on 2.0
+  frame 63: on 2.0
+  frame 64: on 2.0
+  frame 65: on 2.0
+  frame 66: on 2.0
+  frame 67: on 2.0
+  frame 68: on 2.0
+  frame 69: on 2.0
+  frame 70: on 2.0
+  frame 71: on 2.0
+  frame 72: on 2.0
+GrowFromCenter [0.1, X(0.2), 0.1]:
+  frame 0: off 2.0
+  frame 1: off 2.0
+  frame 2: off 2.0
+  frame 3: on 0.0
+  frame 4: on 0.056257739
+  frame 5: on 0.308481753
+  frame 6: on 1.0
+  frame 7: on 1.691518247
+  frame 8: on 1.943742261
+  frame 9: on 2.0
+  frame 10: on 2.0
+  frame 11: on 2.0
+  frame 12: on 2.0
+  frame 13: on 2.0
+  frame 14: on 2.0
+Write [23/30, X(23/30), 23/30]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: off (-1.0, 1.0)
+  frame 4: off (-1.0, 1.0)
+  frame 5: off (-1.0, 1.0)
+  frame 6: off (-1.0, 1.0)
+  frame 7: off (-1.0, 1.0)
+  frame 8: off (-1.0, 1.0)
+  frame 9: off (-1.0, 1.0)
+  frame 10: off (-1.0, 1.0)
+  frame 11: off (-1.0, 1.0)
+  frame 12: off (-1.0, 1.0)
+  frame 13: off (-1.0, 1.0)
+  frame 14: off (-1.0, 1.0)
+  frame 15: off (-1.0, 1.0)
+  frame 16: off (-1.0, 1.0)
+  frame 17: off (-1.0, 1.0)
+  frame 18: off (-1.0, 1.0)
+  frame 19: off (-1.0, 1.0)
+  frame 20: off (-1.0, 1.0)
+  frame 21: off (-1.0, 1.0)
+  frame 22: off (-1.0, 1.0)
+  frame 23: off (-1.0, 1.0)
+  frame 24: on (-1.0, -0.826086957)
+  frame 25: on (-1.0, -0.652173913)
+  frame 26: on (-1.0, -0.47826087)
+  frame 27: on (-1.0, -0.304347826)
+  frame 28: on (-1.0, -0.130434783)
+  frame 29: on (-1.0, 0.043478261)
+  frame 30: on (-1.0, 0.217391304)
+  frame 31: on (-1.0, 0.391304348)
+  frame 32: on (-1.0, 0.565217391)
+  frame 33: on (-1.0, 0.739130435)
+  frame 34: on (-1.0, 0.913043478)
+  frame 35: on (-1.0, 1.0)
+  frame 36: on (-1.0, 1.0)
+  frame 37: on (-1.0, 1.0)
+  frame 38: on (-1.0, 1.0)
+  frame 39: on (-1.0, 1.0)
+  frame 40: on (-1.0, 1.0)
+  frame 41: on (-1.0, 1.0)
+  frame 42: on (-1.0, 1.0)
+  frame 43: on (-1.0, 1.0)
+  frame 44: on (-1.0, 1.0)
+  frame 45: on (-1.0, 1.0)
+  frame 46: on (-1.0, 1.0)
+  frame 47: on (-1.0, 1.0)
+  frame 48: on (-1.0, 1.0)
+  frame 49: on (-1.0, 1.0)
+  frame 50: on (-1.0, 1.0)
+  frame 51: on (-1.0, 1.0)
+  frame 52: on (-1.0, 1.0)
+  frame 53: on (-1.0, 1.0)
+  frame 54: on (-1.0, 1.0)
+  frame 55: on (-1.0, 1.0)
+  frame 56: on (-1.0, 1.0)
+  frame 57: on (-1.0, 1.0)
+  frame 58: on (-1.0, 1.0)
+  frame 59: on (-1.0, 1.0)
+  frame 60: on (-1.0, 1.0)
+  frame 61: on (-1.0, 1.0)
+  frame 62: on (-1.0, 1.0)
+  frame 63: on (-1.0, 1.0)
+  frame 64: on (-1.0, 1.0)
+  frame 65: on (-1.0, 1.0)
+  frame 66: on (-1.0, 1.0)
+  frame 67: on (-1.0, 1.0)
+  frame 68: on (-1.0, 1.0)
+  frame 69: on (-1.0, 1.0)
+  frame 70: on (-1.0, 1.0)
+  frame 71: on (-1.0, 1.0)
+  frame 72: on (-1.0, 1.0)
+Write [0.1, X(0.2), 0.1]:
+  frame 0: off (-1.0, 1.0)
+  frame 1: off (-1.0, 1.0)
+  frame 2: off (-1.0, 1.0)
+  frame 3: on (-1.0, -1.0)
+  frame 4: on (-1.0, -0.333333333)
+  frame 5: on (-1.0, 0.333333333)
+  frame 6: on (-1.0, 1.0)
+  frame 7: on (-1.0, 1.0)
+  frame 8: on (-1.0, 1.0)
+  frame 9: on (-1.0, 1.0)
+  frame 10: on (-1.0, 1.0)
+  frame 11: on (-1.0, 1.0)
+  frame 12: on (-1.0, 1.0)
+  frame 13: on (-1.0, 1.0)
+  frame 14: on (-1.0, 1.0)
+zero-length member [to (1, 0) in 0.2, to (1, 1) in 0, to (2, 1) in 0.2]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.028128869, 0.0)
+  frame 2: on (0.154240876, 0.0)
+  frame 3: on (0.5, 0.0)
+  frame 4: on (0.845759124, 0.0)
+  frame 5: on (0.971871131, 0.0)
+  frame 6: on (1.0, 1.0)
+  frame 7: on (1.028128869, 1.0)
+  frame 8: on (1.154240876, 1.0)
+  frame 9: on (1.5, 1.0)
+  frame 10: on (1.845759124, 1.0)
+  frame 11: on (1.971871131, 1.0)
+  frame 12: on (2.0, 1.0)
+  frame 13: on (2.0, 1.0)
+  frame 14: on (2.0, 1.0)
+ease_in_sine [to (1, 0) in 0.3, to (1, 1) in 0.4]:
+  frame 0: on (0.0, 0.0)
+  frame 1: on (0.00045409, 0.0)
+  frame 2: on (0.002002168, 0.0)
+  frame 3: on (0.005328683, 0.0)
+  frame 4: on (0.012114137, 0.0)
+  frame 5: on (0.026362544, 0.0)
+  frame 6: on (0.057688624, 0.0)
+  frame 7: on (0.128110087, 0.0)
+  frame 8: on (0.276788478, 0.0)
+  frame 9: on (0.522941291, 0.0)
+  frame 10: on (0.777318772, 0.0)
+  frame 11: on (0.927198967, 0.0)
+  frame 12: on (0.984283013, 0.0)
+  frame 13: on (1.0, 0.001026268)
+  frame 14: on (1.0, 0.016505456)
+  frame 15: on (1.0, 0.063753056)
+  frame 16: on (1.0, 0.194768968)
+  frame 17: on (1.0, 0.459992893)
+  frame 18: on (1.0, 0.754771193)
+  frame 19: on (1.0, 0.921843498)
+  frame 20: on (1.0, 0.982143022)
+  frame 21: on (1.0, 1.0)
+  frame 22: on (1.0, 1.0)
+  frame 23: on (1.0, 1.0)
