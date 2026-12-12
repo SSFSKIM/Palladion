@@ -6,6 +6,7 @@ from palladion.timeline.tests.lens_audit import record
 
 if __name__ == "__main__":
     record.install()
+    record.watch_lines()
     from palladion.timeline.tests.listcensus import corpus
 
     got = corpus.main()

@@ -172,6 +172,8 @@ def install() -> None:
             return real_wire(*args, **kwargs)
         finally:
             _STATE["compiling"] -= 1
+            if not _STATE["compiling"]:
+                _WRITTEN.clear()  # no compiler outlives its compile through the recorder
 
     C.wire = wire
     for mod_name, mod in list(sys.modules.items()):
@@ -186,7 +188,43 @@ def dump() -> None:
     rows = [{"kind": k, "caller": c, "item": i, "phase": p, "sub": s, "n": n}
             for (k, c, i, p, s), n in _COUNTS.items()]
     (out / f"reads.{os.getpid()}.json").write_text(json.dumps(rows))
+    if _LINES:
+        lines = [{"file": f, "line": n, "inside": i, "outside": o} for (f, n), (i, o) in _LINES.items() if i or o]
+        (out / f"lines.{os.getpid()}.json").write_text(json.dumps(lines))
+
+
+_LINES: dict = {}  # (abs file, line) -> [run inside a compile, run outside one], for the watched sites
+
+
+def watch_lines() -> None:
+    """Line coverage of the crude grep's sites (`$LENS_AUDIT_LINES`: a JSON list of
+    `palladion/...:line`), split by whether a compile was running: what tells a site no
+    compile reached from one the run never ran. `sys.monitoring`'s LINE events, each other
+    location disabled at its first event."""
+    spec = os.environ.get("LENS_AUDIT_LINES")
+    if not spec:
+        return
+    import palladion
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(palladion.__file__)))
+    for site in json.loads(Path(spec).read_text()):
+        path, line = site.rsplit(":", 1)
+        _LINES[(os.path.join(root, path), int(line))] = [False, False]
+    mon = sys.monitoring
+    tool = mon.COVERAGE_ID
+    mon.use_tool_id(tool, "lens_audit")
+
+    def on_line(code, line):
+        got = _LINES.get((code.co_filename, line))
+        if got is None:
+            return mon.DISABLE
+        got[0 if _STATE["compiling"] else 1] = True
+        return mon.DISABLE if got[0] and got[1] else None
+
+    mon.register_callback(tool, mon.events.LINE, on_line)
+    mon.set_events(tool, mon.events.LINE)
 
 
 def pytest_configure(config):  # the pytest plugin's hook
     install()
+    watch_lines()
