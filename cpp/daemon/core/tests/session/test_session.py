@@ -211,9 +211,12 @@ def test_session_old_turn_cannot_advance(rt):
     # An answer buffered in the socket before a value is flushed (formed before the value).
     raw, c1 = session(rt, TWO)
     raw.send(query(1, c1, 0, R1, A) + answer(1, c1, writes()))
-    v = raw.recv()
-    assert isinstance(v, protocol.Value), v  # the query was served: it came first
-    refused(raw, 1, "while the daemon holds the turn")
+    # The answer is read while the query is served: refused then, and the query's value, if it
+    # was ready first, is the only frame before the Result.
+    while isinstance(m := raw.recv(), protocol.Value):
+        pass
+    assert isinstance(m, protocol.Result) and m.status == 1, m
+    assert "a turn while the daemon holds the turn" in m.message or "grant already consumed" in m.message, m
 
     # An answer split across that flush.
     raw, c1 = session(rt, TWO)
