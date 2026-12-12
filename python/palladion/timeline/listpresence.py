@@ -478,17 +478,20 @@ def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
 def _together(play, compiler, at: str = "begin"):
     """The item whose edges a play of a `Parallel`'s leaves ending together sits on: the
     `Parallel` itself where the play is all of it (so its end is the instant the tree names
-    for what follows it), else its first leaf. Where the compile read solved frames, the
-    clean-up ("end") sits on the `Parallel` only where the `Parallel`'s solved end is the
-    play's (the solve page's B6): one held past its leaves' ends (a later pin's hold bought
-    on it) leaves the clean-up on the first leaf, the frame the edit ran."""
-    from .animation import played
+    for what follows it), else its first leaf. It reads the tree (the model never reads an
+    interval, so it answers from the frame clock's declaration pass on): a timeline group,
+    which the compile always makes an interval of. Where the compile read solved frames
+    (never under Manim's frame clock), the clean-up ("end") sits on the `Parallel` only
+    where the `Parallel`'s solved end is the play's (the solve page's B6): one held past its
+    leaves' ends (a later pin's hold bought on it) leaves the clean-up on the first leaf, the
+    frame the edit ran."""
+    from .animation import Parallel, Sequential, played
 
     first = play.animations[0].item
     place = compiler.places.get(id(first)) if first is not None else None
     parent = place.parent if place is not None else None
     ids = {id(a.item) for a in play.animations}
-    if parent is not None and id(parent) in compiler.intervals and parent._at is None and parent._until is None \
+    if isinstance(parent, (Parallel, Sequential)) and parent._at is None and parent._until is None \
             and {id(played(c)) for c in parent.items} == ids:
         solved = compiler.model_frames() if at == "end" else None
         if solved is not None:

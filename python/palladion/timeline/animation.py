@@ -345,6 +345,14 @@ class Animation(Item):
         """The handles this animation takes off screen at its end."""
         return ()
 
+    def _ends_invisible(self) -> bool:
+        """Whether this animation draws nothing of what it removes at its end, by
+        construction and under this instance's rate function (the frame-clock guard's G3
+        exemption: a remover invisible at its end may leave before its play does). False
+        by default; a fade-out class overrides it where its rate function ends at 1 and
+        is not reversed."""
+        return False
+
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
         `handle` comes on in its paint slot (a morph node, which draws its source from then
@@ -539,6 +547,8 @@ def _stand_in(item, held):
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
         stand.rate_func = item._stand_in_rate(item.rate_func)
+        if hasattr(stand, "_run_time_given"):  # a group's run time is now the wrapper's (`_manim_timings`)
+            stand._run_time_given = True
     stand._at, stand._until = item._at, item._until
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site
@@ -561,10 +571,21 @@ idioms.install(Animation, "Animation")
 
 
 class Wait(Animation):
-    """Manim's fixed hold: nothing changes for `run_time` seconds."""
+    """Manim's fixed hold: nothing changes for `run_time` seconds.
 
-    def __init__(self, run_time=1.0, *, key: str | None = None):
+    `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
+    `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
+    updater in the scene's family), True and False override it. It takes effect under
+    `Scene(frame_clock="manim")` alone, and there on a wait played alone (a root child),
+    where a static wait takes `int(d / (1/fps))` frames and steps no updater
+    (`Compiler.static`); beside other animations it has none, as in Manim. Under the
+    default clock the compile refuses it, naming the option."""
+
+    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None):
+        if frozen_frame is not None and not isinstance(frozen_frame, bool):
+            raise TypeError(f"Wait(frozen_frame={frozen_frame!r}): True, False or None")
         super().__init__(run_time=run_time, rate_func=linear, key=key)
+        self.frozen_frame = frozen_frame
 
 
 class Hold(Animation):
