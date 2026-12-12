@@ -778,9 +778,10 @@ uint32_t failedIn(Device& d, SubmitSerial after) {
 // in an error, MTL4CommandQueueErrorDomain) suffices. A failed submission is seen only here: the rig tolerates it in
 // this case alone (Rig::tolerateFailures), and anywhere else in the battery it fails its case. The run goes on after
 // one (the device stays usable: rhi.h, SubmitOutcome). Failed submissions are counted exactly, every one of the run's
-// serials asked, waited on or not. A case whose readback submission failed has no words: counted as lost. A case hit
-// by an earlier failed submission (one not waited on, or another case's, whose buffer it reads) reads stale words and
-// counts as wrong; either way the run was seen.
+// serials asked, waited on or not. A case that read no words is counted as lost: its readback's own submission
+// failed, or an earlier failed one wrote that readback (mapRead refuses it). Stale words that an earlier failed
+// submission left in a buffer reach "wrong" only where mapRead does not refuse them (a buffer the case copied from,
+// not its readback); either way the run was seen.
 TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::vector<std::string> errors;
     DeviceOptions o;
@@ -833,9 +834,7 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
                       std::to_string(validationErrors) + (firstValidation.empty() ? "" : ": " + firstValidation));
     recordObservation("hazard.dropped-barriers.failed-submissions",
                       std::to_string(failedSubmissions) + (failures.empty() ? "" : ": " + failures.front()) +
-                          (lostCases ? "; " + std::to_string(lostCases) + " cases whose readback submission failed: " +
-                                           lost
-                                     : ""));
+                          (lostCases ? "; " + std::to_string(lostCases) + " cases that read no words: " + lost : ""));
     std::string seen = wrongCases ? "wrong words" : "";
     if (validationErrors) seen += std::string(seen.empty() ? "" : ", ") + "validation errors";
     if (failedSubmissions) seen += std::string(seen.empty() ? "" : ", ") + "a failed submission";
@@ -892,6 +891,8 @@ TEST_F(Hazards, TheNegativeControlsRigToleratesAFailedSubmission) {
         enc->copyBufferToBuffer(x, 0, rb2, 0, kWords * 4);
         EXPECT_EQ(r.finish(enc, rb2).size(), size_t(kWords));
     }
+    // Two, because every encoder here is on the main queue: a refusal ahead of a copy-queue encoder fails two serials
+    // (its uploads' submission and its own).
     EXPECT_EQ(failedIn(d, before), 2u) << "the exact count: the two forced failures";
     if (const SubmitSerial last = d.lastSubmitted()) d.settle(last);
     d.destroy(large);
