@@ -20,6 +20,19 @@ std::vector<uint32_t> seeds() {
     return s;
 }
 
+// The generator's options on this device, as the battery runs it: vertex stores where the device has them, and one list
+// a graph under the manifest's exclusion leadingBarrier.
+GenOptions batteryOptions(Device& d) {
+    GenOptions go;
+    go.vertexWrites = vertexStores(d);
+    if (const std::string excluded = testkit::exclusion(d, "leadingBarrier"); !excluded.empty()) {
+        go.oneList = true;
+        std::printf("[gpu-battery] %s: each graph runs as one list (the manifest's exclusion leadingBarrier: %s)\n",
+                    testkit::executor().c_str(), excluded.c_str());
+    }
+    return go;
+}
+
 void differential(bool threads) {
     std::string why;
     auto probe = testkit::open(testkit::options(), &why);
@@ -27,13 +40,7 @@ void differential(bool threads) {
         if (testkit::required()) FAIL() << "no device: " << why;
         GTEST_SKIP() << "no device: " << why;
     }
-    GenOptions go;
-    go.vertexWrites = vertexStores(*probe);
-    if (const std::string excluded = testkit::exclusion(*probe, "leadingBarrier"); !excluded.empty()) {
-        go.oneList = true;
-        std::printf("[gpu-battery] %s: each graph runs as one list (the manifest's exclusion leadingBarrier: %s)\n",
-                    testkit::executor().c_str(), excluded.c_str());
-    }
+    const GenOptions go = batteryOptions(*probe);
     probe.reset();
     for (uint32_t seed : seeds()) {
         std::vector<GenGraph> graphs;
@@ -50,11 +57,14 @@ void differential(bool threads) {
     }
 }
 
-// Triage of a seed that fails (PALLADION_DIFFERENTIAL_TRIAGE=1, with the seed variables above): each graph's ops with
-// the slot every capture copies, then Derived and Oracle each run `PALLADION_DIFFERENTIAL_RUNS` times (default 4), on
-// one thread, and every run compared with the first of its mode and with the other mode's first. A capture that
-// differs between runs of one mode is nondeterminism in the graph or the executor, not a dependency the derivation
-// left out; one that differs only between the modes is the derivation's.
+// Triage of a seed that fails (PALLADION_DIFFERENTIAL_TRIAGE=1, with the seed variables above), in the battery's
+// configuration (batteryOptions; one thread): each graph's ops with the slot every capture copies, then Derived and
+// Oracle each run `PALLADION_DIFFERENTIAL_RUNS` times (default 4), and every run compared with the first of its mode
+// and with the other mode's first. A capture that differs between runs of one mode is evidence of nondeterminism, in
+// the graph, the executor or the synchronisation; it does not rule out a dependency the derivation left out, which can
+// make Derived alternate while Oracle stays stable. Overrides: PALLADION_DIFFERENTIAL_ORIGINAL_CUTS=1 (the generator's
+// own list cuts even under leadingBarrier), PALLADION_DIFFERENTIAL_THREADS=1 (each list on a thread of its own),
+// PALLADION_DIFFERENTIAL_PACK, _IN_FLIGHT, _GRAPH and _SHOW (below). A count that is not a number, or is 0, is refused.
 std::string describe(const Op& op) {
     static const char* kinds[] = {"compute", "render", "copy", "fill", "args"};
     std::string s = std::string(kinds[op.kind]) + " pass " + std::to_string(op.pass);
@@ -78,12 +88,30 @@ std::string describe(const Op& op) {
 TEST(Differential, Triage) {
     const char* v = std::getenv("PALLADION_DIFFERENTIAL_TRIAGE");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "triage of a failing seed: PALLADION_DIFFERENTIAL_TRIAGE=1";
-    const uint32_t runs = envOr("PALLADION_DIFFERENTIAL_RUNS", 4);
+    // A count from the environment, at least 1: refused by name otherwise (a pack of 0 would divide by it).
+    auto count = [](const char* name, uint32_t fallback, uint32_t& out) -> std::string {
+        out = fallback;
+        const char* v = std::getenv(name);
+        if (!v || !*v) return {};
+        char* end = nullptr;
+        const unsigned long n = std::strtoul(v, &end, 10);
+        if (*end || n == 0 || n > 0xFFFFFFFFul) return std::string(name) + "='" + v + "' is not a count of at least 1";
+        out = uint32_t(n);
+        return {};
+    };
+    PackOptions base;
+    uint32_t runs = 0, maxPack = 0, inFlight = 0;
+    for (const std::string& bad : {count("PALLADION_DIFFERENTIAL_RUNS", 4, runs),
+                                   count("PALLADION_DIFFERENTIAL_PACK", base.maxPack, maxPack),
+                                   count("PALLADION_DIFFERENTIAL_IN_FLIGHT", base.inFlight, inFlight)})
+        ASSERT_EQ(bad, "");
+    const char* cuts = std::getenv("PALLADION_DIFFERENTIAL_ORIGINAL_CUTS");
+    const char* threads = std::getenv("PALLADION_DIFFERENTIAL_THREADS");
     std::string why;
     auto probe = testkit::open(testkit::options(), &why);
     ASSERT_TRUE(probe) << why;
-    GenOptions go;
-    go.vertexWrites = vertexStores(*probe);
+    GenOptions go = batteryOptions(*probe);
+    if (cuts && std::string(cuts) == "1") go.oneList = false, std::printf("[triage] the generator's own list cuts\n");
     probe.reset();
     for (uint32_t seed : seeds()) {
         std::vector<GenGraph> graphs;
@@ -108,16 +136,16 @@ TEST(Differential, Triage) {
         }
         PackOptions po;
         po.packSeed = seed;
-        po.maxPack = envOr("PALLADION_DIFFERENTIAL_PACK", po.maxPack);
-        po.inFlight = envOr("PALLADION_DIFFERENTIAL_IN_FLIGHT", po.inFlight);
+        po.maxPack = maxPack, po.inFlight = inFlight;
+        po.threads = threads && std::string(threads) == "1";
         if (const uint32_t only = envOr("PALLADION_DIFFERENTIAL_GRAPH", ~0u); only < graphs.size()) {
             GenGraph keep = std::move(graphs[only]);
             graphs.clear();
             graphs.push_back(std::move(keep));
             std::printf("[triage] seed %u: graph %u alone (its captures from 0)\n", seed, only);
         }
-        std::printf("[triage] seed %u: packs of at most %u graphs, %u submissions in flight\n", seed, po.maxPack,
-                    po.inFlight);
+        std::printf("[triage] seed %u: packs of at most %u graphs, %u submissions in flight, %s\n", seed, po.maxPack,
+                    po.inFlight, po.threads ? "a thread a list" : "one thread");
         Captures first[2];
         for (int mode = 0; mode < 2; ++mode) {
             for (uint32_t r = 0; r < runs; ++r) {
