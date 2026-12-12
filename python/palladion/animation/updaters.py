@@ -1001,6 +1001,10 @@ def _state_step(now, node):
 
 
 def _run(fns, handle, dt, split, inject) -> tuple:
+    if not hasattr(sys, "monitoring"):  # before the capture: its refusals name a line by 3.11's positions
+        v = sys.version_info
+        raise RuntimeError("tracing an updater needs Python 3.12 or later (sys.monitoring); "
+                           f"this is {v.major}.{v.minor}")
     arg_family = _new_family()
     cap_family = _new_family() if split else arg_family
     cap_family.log = arg_family.log  # one log, in call order (`_parted` compares the order)

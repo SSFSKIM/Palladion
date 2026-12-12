@@ -900,6 +900,17 @@ def test_with_no_monitoring_tool_id_free_the_build_fails_by_name(emitting):
             mon.free_tool_id(i)
 
 
+def test_on_an_interpreter_without_sys_monitoring_the_trace_is_refused_by_name(emitting, monkeypatch):
+    import sys
+
+    d = dot("d")
+    d.add_updater(mover())
+    monkeypatch.delattr(sys, "monitoring")
+    with pytest.raises(RuntimeError, match=r"^tracing an updater needs Python 3\.12 or later \(sys\.monitoring\); "
+                                           r"this is \d+\.\d+$"):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
 def _upd(fn) -> str:
     return re.escape(updaters._updater_name(fn))
 
