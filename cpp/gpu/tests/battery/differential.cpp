@@ -335,6 +335,7 @@ std::vector<Captures> runPacks(Device& d, const std::vector<GenGraph>& graphs, c
     struct Live {
         std::shared_ptr<Frame> frame;
         std::shared_ptr<Recording> rec;
+        std::shared_ptr<Captured> captured;  // its Readback slots, copied in its hooks
     };
     std::vector<Live> live(graphs.size());
     std::deque<Serial> inFlight;
@@ -355,6 +356,7 @@ std::vector<Captures> runPacks(Device& d, const std::vector<GenGraph>& graphs, c
                 ADD_FAILURE() << "seed graph " << i << ": " << live[i].rec->refusal();
                 return {};
             }
+            live[i].captured = Captured::on(live[i].rec, G.captures);
             segments = std::max(segments, uint32_t(G.g.segments.size()));
         }
         for (uint32_t s = 0; s < segments; ++s) {
@@ -407,11 +409,12 @@ std::vector<Captures> runPacks(Device& d, const std::vector<GenGraph>& graphs, c
         inFlight.pop_front();
     }
     for (size_t i = 0; i < graphs.size(); ++i) {
-        for (uint32_t slot : graphs[i].captures) {
-            auto b = live[i].rec->readback(slot);
-            Captures& c = out[i];
-            c.emplace_back(reinterpret_cast<const uint8_t*>(b.data()), reinterpret_cast<const uint8_t*>(b.data()) + b.size());
-        }
+        out[i] = live[i].captured->get();
+        // A capture never readable would make Derived equal Oracle vacuously: each must hold its slot's bytes.
+        for (size_t c = 0; c < out[i].size(); ++c)
+            if (out[i][c].size() != graphs[i].g.slots[graphs[i].captures[c]].bytes)
+                ADD_FAILURE() << "graph " << i << ", capture " << c << ": " << out[i][c].size() << " bytes, the slot has "
+                              << graphs[i].g.slots[graphs[i].captures[c]].bytes;
         live[i].frame->release();
     }
     return out;

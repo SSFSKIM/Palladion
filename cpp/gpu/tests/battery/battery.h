@@ -13,6 +13,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -92,6 +93,46 @@ struct Kernels {
     }
 };
 
+// The bytes of a recording's Readback slots, copied in its onSegment hooks. A Readback slot is readable in the hook of
+// the segment holding its last write and after, while its recording is not done (gpu.h, Recording::readback); once the
+// recording is done its memory is the frame's again and readback() gives nothing, so a case that waits and then reads
+// reads nothing. Each hook copies every slot not yet copied that is readable, then runs `also` (an owner's verdict).
+// The hook holds the recording by pointer: the device holds it while a segment of it is in flight.
+class Captured {
+public:
+    static std::shared_ptr<Captured> on(const std::shared_ptr<Recording>& r, std::vector<uint32_t> slots,
+                                        std::function<void(SegmentEvent&)> also = {}) {
+        auto c = std::make_shared<Captured>();
+        c->slots_ = std::move(slots);
+        c->bytes_.resize(c->slots_.size());
+        Recording* rec = r.get();
+        r->onSegment([c, rec, also](SegmentEvent& e) {
+            c->take(*rec);
+            if (also) also(e);
+        });
+        return c;
+    }
+    // Copies what is readable now (a case may also call it itself, inside a hook of its own).
+    void take(Recording& r) {
+        std::lock_guard<std::mutex> l(m_);
+        for (size_t i = 0; i < slots_.size(); ++i) {
+            if (!bytes_[i].empty()) continue;
+            auto b = r.readback(slots_[i]);
+            bytes_[i].assign(reinterpret_cast<const uint8_t*>(b.data()), reinterpret_cast<const uint8_t*>(b.data()) + b.size());
+        }
+    }
+    // What was copied, in the order of `slots` (an empty capture: never readable).
+    Captures get() const {
+        std::lock_guard<std::mutex> l(m_);
+        return bytes_;
+    }
+
+private:
+    mutable std::mutex m_;
+    std::vector<uint32_t> slots_;
+    Captures bytes_;
+};
+
 // Records one pass of a list: the case's own calls. False refuses.
 using RecordFn = std::function<bool(List&, uint32_t pass, Frame&)>;
 
@@ -113,6 +154,7 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
         ADD_FAILURE() << "record refused: " << r->refusal();
         return {};
     }
+    auto captured = Captured::on(r, slots);
     Serial last = 0;
     for (uint32_t s = 0; s < g.segments.size(); ++s) {
         const SegmentDecl& sd = g.segments[s];
@@ -152,12 +194,13 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
         ADD_FAILURE() << "submission " << e.serial << " " << outcomeName(e.outcome) << ": " << e.what();
         return {};
     }
-    Captures out;
-    for (uint32_t s : slots) {
-        auto b = r->readback(s);
-        out.emplace_back(reinterpret_cast<const uint8_t*>(b.data()), reinterpret_cast<const uint8_t*>(b.data()) + b.size());
-    }
     f->release();
+    Captures out = captured->get();
+    // A capture never readable would make every comparison of it pass: each must hold its slot's bytes.
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (out[i].size() != g.slots[slots[i]].bytes)
+            ADD_FAILURE() << "capture of slot " << slots[i] << ": " << out[i].size() << " bytes, the slot has "
+                          << g.slots[slots[i]].bytes;
     return out;
 }
 

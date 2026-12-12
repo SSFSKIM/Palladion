@@ -114,6 +114,7 @@ TEST(PointerForms, EveryFormAgainstCpuValues) {
     ASSERT_EQ(s.size(), n * sizeof(Node));
     auto r = d->record(f, g);
     ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    auto captured = Captured::on(r, {out});  // readable in the hook, not once the recording is done
     const Pin pin = r->pin(tex);
     ASSERT_TRUE(pin.ok());
     List* l = r->list(0);
@@ -134,7 +135,8 @@ TEST(PointerForms, EveryFormAgainstCpuValues) {
     const Serial serial = d->submit({&ref, 1});
     ASSERT_NE(serial, 0u) << r->refusal();
     d->wait(serial);
-    const auto got = r->readback(out);
+    const auto bytes = captured->get()[0];
+    const std::span<const uint8_t> got(bytes);
     ASSERT_EQ(got.size(), n * 4u);
     const auto* w = reinterpret_cast<const uint32_t*>(got.data());
     for (uint32_t i = 0; i < n; ++i) ASSERT_EQ(w[i], (i * 5 + 2) * 3 + 1000 + i) << "word " << i;
@@ -170,6 +172,7 @@ TEST(Location, ResidentRangesMappedAndStaged) {
     std::shared_ptr<Frame> f = testkit::admit(*d, g);
     ASSERT_TRUE(f);
     auto r = d->record(f, g);
+    auto captured = Captured::on(r, {o1, o2});  // readable in the hook, not once the recording is done
     const Pin pm = r->pin(mapped), ps = r->pin(staged);
     ASSERT_TRUE(pm.ok() && ps.ok());
     for (const auto& range : {mapped, staged}) {
@@ -191,7 +194,8 @@ TEST(Location, ResidentRangesMappedAndStaged) {
     const Serial serial = d->submit({&ref, 1});
     ASSERT_NE(serial, 0u) << r->refusal();
     d->wait(serial);
-    const auto a = r->readback(o1), c = r->readback(o2);
+    const auto both = captured->get();
+    const std::span<const uint8_t> a(both[0]), c(both[1]);
     ASSERT_EQ(a.size(), n * 4u);
     for (uint32_t i = 0; i < n; ++i) {
         ASSERT_EQ(reinterpret_cast<const uint32_t*>(a.data())[i], (i + 3) * 2 + 0) << i;
