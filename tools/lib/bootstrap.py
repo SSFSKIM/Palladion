@@ -28,15 +28,16 @@ import sys
 import tempfile
 import time
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ("macos-arm64", "linux-x86_64")
 KNOWN_KEYS = {
     "name", "version", "kind", "platforms", "url", "sha256", "strip", "subdir", "exclude",
     "bin", "path", "prefix_path", "env", "env_prepend", "args", "extra_args", "source_subdir",
-    "after", "python", "packages", "prefix_dirs", *PLATFORMS,
+    "after", "python", "packages", "prefix_dirs", "patches", "native", *PLATFORMS,
 }
+SOURCE_KINDS = {"cmake", "configure", "make", "meson"}  # the kinds that build from a source tree
 EXTRA_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
@@ -147,11 +148,56 @@ def resolve(dep: dict, platform: str) -> dict | None:
     return out
 
 
-def recipe_hashes(deps: list[dict], platform: str) -> dict[str, str]:
-    """A recipe's hash covers its own table and the hashes of what it builds against."""
+def check_recipe(d: dict, root: Path) -> None:
+    """A resolved recipe's source keys: `patches` (each `{ path, sha256 }`, a file of the checkout
+    whose bytes match the hash the lock gives) on a kind that builds from source, `native` on meson."""
+    name = d["name"]
+    if "native" in d and d.get("kind") != "meson":
+        raise SystemExit(f"bootstrap: {name}: native is for the meson kind (its native file's [binaries])")
+    if "native" in d and not (isinstance(d["native"], dict) and all(isinstance(v, str) and v for v in d["native"].values())):
+        raise SystemExit(f"bootstrap: {name}: native is a table of {{ <meson binary> = <program or path> }}")
+    for key, value in d.get("native", {}).items():
+        # a package a native program comes from is an input: in the key and built first
+        for ref in re.findall(r"\{dep:([^}]*)\}", value):
+            if ref not in d.get("after", []):
+                raise SystemExit(f"bootstrap: {name}: native {key} names {{dep:{ref}}}, which is not in its after")
+    if "patches" not in d:
+        return
+    if d.get("kind") not in SOURCE_KINDS:
+        raise SystemExit(f"bootstrap: {name}: patches is for a recipe that builds from source "
+                         f"({', '.join(sorted(SOURCE_KINDS))}), not {d.get('kind')!r}")
+    if not isinstance(d["patches"], list):
+        raise SystemExit(f"bootstrap: {name}: patches is a list of {{ path = <file>, sha256 = <hex> }}")
+    for p in d["patches"]:
+        if not isinstance(p, dict) or set(p) != {"path", "sha256"} or not all(isinstance(v, str) for v in p.values()):
+            raise SystemExit(f"bootstrap: {name}: each patch is {{ path = <file>, sha256 = <hex> }}, not {p!r}")
+        rel = PurePosixPath(p["path"])
+        if rel.is_absolute() or ".." in rel.parts:
+            raise SystemExit(f"bootstrap: {name}: a patch's path is relative, inside the checkout, not {p['path']!r}")
+        verify_patch(name, p, root)
+
+
+def verify_patch(name: str, p: dict, root: Path) -> bytes:
+    """The patch's bytes, read once and checked against the lock's hash."""
+    f = root / p["path"]
+    if not f.is_file():
+        raise SystemExit(f"bootstrap: {name}: the patch {p['path']} is missing")
+    data = f.read_bytes()
+    got = hashlib.sha256(data).hexdigest()
+    if got != p["sha256"]:
+        raise SystemExit(f"bootstrap: {name}: the patch {p['path']} has sha256 {got}, the lock says {p['sha256']}")
+    return data
+
+
+def recipe_hashes(deps: list[dict], platform: str, root: Path | None = None) -> dict[str, str]:
+    """A recipe's hash covers its own table and the hashes of what it builds against. A patch is
+    in its table by hash, checked here against the file's bytes: a recipe whose patch changed
+    without its hash is refused, and one whose hash changed with it is another recipe."""
+    root = root or ROOT
     by_name = {d["name"]: d for d in deps}
     hashes: dict[str, str] = {}
     for d in deps:  # lock order: a dependency precedes what builds against it
+        check_recipe(d, root)
         inputs = [*d.get("after", [])] + ([d["python"]] if "python" in d else [])
         for i in inputs:
             if i not in hashes:
@@ -183,20 +229,25 @@ class Ctx:
             s = s.replace("{dep:%s}" % name, str(p))
         return s
 
+    def lent_bins(self, dep: dict) -> list[str]:
+        """The program directories the packages built so far lend to `dep`'s build: those of
+        build tools (prefix_path = false) and of its declared inputs only (CMake also searches
+        <dir>/.. of every PATH entry for packages)."""
+        bins = []
+        for name, p in self.pkg_dirs.items():
+            spec = self.specs[name]
+            if spec.get("prefix_path", True) and name not in dep.get("after", []):
+                continue
+            dirs = {p / "bin"} | {(p / b).parent for b in spec.get("bin", [])}
+            bins += [str(x) for x in sorted(dirs) if x.is_dir()]
+        return bins
+
     def build_env(self, dep: dict) -> dict:
         """Environment for building `dep`. Every package built so far lends its programs
         (build tools); only the packages `dep` names in `after` are visible as libraries,
         so a recipe's hash covers everything its output can link."""
         env = dict(os.environ)
-        bins = []
-        for name, p in self.pkg_dirs.items():
-            spec = self.specs[name]
-            # Programs of build tools (prefix_path = false) and of declared inputs only:
-            # CMake also searches <dir>/.. of every PATH entry for packages.
-            if spec.get("prefix_path", True) and name not in dep.get("after", []):
-                continue
-            dirs = {p / "bin"} | {(p / b).parent for b in spec.get("bin", [])}
-            bins += [str(x) for x in sorted(dirs) if x.is_dir()]
+        bins = self.lent_bins(dep)
         pcs, prefixes = [], []
         for name in dep.get("after", []):
             p = self.pkg_dirs[name]
@@ -311,9 +362,29 @@ def build_lunarg_macos(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
     return tree
 
 
-def build_cmake(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+def apply_patches(dep: dict, src: Path) -> None:
+    """Apply the recipe's patches in order (`patch -p1`, no fuzz), each read now, checked against
+    its hash, and applied from the bytes checked (on stdin), not from the file read again."""
+    for p in dep.get("patches", []):
+        data = verify_patch(dep["name"], p, ROOT)
+        cmd = ["patch", "-p1", "--forward", "--batch", "--fuzz=0", "-d", str(src)]
+        log("$ " + " ".join(cmd) + f" < {p['path']}")
+        r = subprocess.run(cmd, input=data, capture_output=True)
+        if r.returncode:
+            raise SystemExit(f"bootstrap: {dep['name']}: the patch {p['path']} does not apply:\n"
+                             f"{r.stdout.decode(errors='replace')}{r.stderr.decode(errors='replace')}")
+
+
+def source(ctx: Ctx, dep: dict, work: Path) -> Path:
+    """The recipe's source tree, unpacked under work/src and patched."""
     arc = download(ctx, dep["url"], dep["sha256"])
     src = extract(arc, work / "src", dep.get("strip", 1))
+    apply_patches(dep, src)
+    return src
+
+
+def build_cmake(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    src = source(ctx, dep, work)
     if dep.get("source_subdir"):
         src = src / dep["source_subdir"]
     env = ctx.build_env(dep)
@@ -328,8 +399,7 @@ def build_cmake(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
 
 
 def build_configure(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
-    arc = download(ctx, dep["url"], dep["sha256"])
-    src = extract(arc, work / "src", dep.get("strip", 1))
+    src = source(ctx, dep, work)
     env = ctx.build_env(dep)
     b = work / "build"
     b.mkdir(parents=True)
@@ -341,10 +411,40 @@ def build_configure(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
 
 
 def build_make(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
-    arc = download(ctx, dep["url"], dep["sha256"])
-    src = extract(arc, work / "src", dep.get("strip", 1))
+    src = source(ctx, dep, work)
     run(["make", *[ctx.template(a, prefix) for a in dep.get("args", [])], f"DESTDIR={work / 'dest'}"],
         cwd=src, env=ctx.build_env(dep))
+    return staged(work, prefix)
+
+
+def build_meson(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
+    """Meson and ninja come from the lock's build tools (a package with prefix_path = false lends
+    its programs). Subprojects are never downloaded: every byte comes from the lock. `native`
+    names the programs the build takes from elsewhere (a meson native file's [binaries]), each
+    found before anything runs and the recipe refused by name on a machine without one."""
+    env = ctx.build_env(dep)
+    meson = shutil.which("meson", path=os.pathsep.join(ctx.lent_bins(dep)))  # never the machine's own
+    if not meson:
+        raise SystemExit(f"bootstrap: {dep['name']} is built with meson, which no package of the lock lends "
+                         "(a venv holding meson, with prefix_path = false, earlier in the lock)")
+    binaries = []
+    for key, value in dep.get("native", {}).items():
+        v = ctx.template(value, prefix)
+        found = (v if os.access(v, os.X_OK) else None) if "/" in v else shutil.which(v, path=env["PATH"])
+        if not found:
+            raise SystemExit(f"bootstrap: {dep['name']} needs the program {v} ({key} in its native file), "
+                             "which this machine does not have")
+        binaries.append(f"{key} = '{found}'")
+    native = work / "native.ini"
+    native.write_text("\n".join(["[binaries]", *binaries]) + "\n")
+    src = source(ctx, dep, work)
+    b = work / "build"
+    run([meson, "setup", b, src, f"--prefix={prefix}", "--libdir=lib", "--buildtype=release",
+         "--wrap-mode=nodownload", f"--native-file={native}",
+         *[ctx.template(a, prefix) for a in dep.get("args", [])]], env=env)
+    load = os.environ.get("PALLADION_BUILD_LOAD", "")
+    run(["ninja", "-C", b, "-j", str(ctx.jobs), *(["-l", load] if load.isdigit() and int(load) > 0 else [])], env=env)
+    run([meson, "install", "-C", b, "--no-rebuild", "--destdir", work / "dest"], env=env)
     return staged(work, prefix)
 
 
@@ -373,7 +473,8 @@ def build_venv(ctx: Ctx, dep: dict, prefix: Path, work: Path) -> Path:
 
 RECIPES = {
     "archive": build_archive, "lunarg-macos": build_lunarg_macos, "cmake": build_cmake,
-    "configure": build_configure, "make": build_make, "python": build_python, "venv": build_venv,
+    "configure": build_configure, "make": build_make, "meson": build_meson, "python": build_python,
+    "venv": build_venv,
 }
 
 

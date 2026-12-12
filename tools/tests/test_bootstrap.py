@@ -2,7 +2,9 @@
 tools/env and the bootstrap, and recipe hashes that move only with their inputs."""
 
 import importlib.util
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import REPO, write
@@ -414,3 +416,257 @@ def test_require_extra_passes_only_where_every_package_is_installed_now(tmp_path
     rc, out = b("--require-extra", "cpu-vulkan")
     assert rc == 0 and out.splitlines() == ["extra cpu-vulkan: apt:mesa-vulkan-drivers 1.0",
                                             "extra cpu-vulkan: apt:vulkan-tools 1.0"]
+
+
+# ------------------------------------------------------------------ patches and the meson kind
+
+PATCH = """A header: what this patch fixes, where it was reported, its licence.
+
+--- a/hello.txt
++++ b/hello.txt
+@@ -1 +1 @@
+-hello
++hello, patched
+"""
+
+
+def patched_lock(root, patch=PATCH, sha=None, version="1", url="https://example.invalid/m-1.tar.xz"):
+    """A checkout holding one patch and a meson recipe that names it; returns its lock files."""
+    (root / "deps.d" / "n2" / "m").mkdir(parents=True, exist_ok=True)
+    p = root / "deps.d" / "n2" / "m" / "fix.patch"
+    p.write_text(patch)
+    sha = sha or bootstrap.sha256_file(p)
+    frag = (f'[[dep]]\nname = "m"\nversion = "{version}"\nkind = "meson"\nurl = "{url}"\nsha256 = "0"\n'
+            f'patches = [{{ path = "deps.d/n2/m/fix.patch", sha256 = "{sha}" }}]\n')
+    (root / "deps.d" / "n2.lock").write_text(frag)
+    return [("deps.lock", b"schema = 1\n"), ("deps.d/n2.lock", frag.encode())]
+
+
+def keys(root, files):
+    """The two keys an install is found by: the lock's hash (the view) and the recipe's (the package)."""
+    deps = [bootstrap.resolve(d, "linux-x86_64") for d in bootstrap.load_lock(files)["deps"]]
+    return bootstrap.lock_hash_of(files), bootstrap.recipe_hashes(deps, "linux-x86_64", root)["m"]
+
+
+def test_a_changed_patch_byte_gives_another_install_key(tmp_path):
+    view, pkg = keys(tmp_path, patched_lock(tmp_path))
+    view2, pkg2 = keys(tmp_path, patched_lock(tmp_path, PATCH.replace("patched", "patched!")))
+    assert view2 != view and pkg2 != pkg
+    # the header is part of the file the lock pins: a byte changed there moves the keys too
+    view3, pkg3 = keys(tmp_path, patched_lock(tmp_path, PATCH.replace("A header", "a header")))
+    assert len({view, view2, view3}) == 3 and len({pkg, pkg2, pkg3}) == 3
+
+
+def test_a_changed_tag_gives_another_install_key(tmp_path):
+    view, pkg = keys(tmp_path, patched_lock(tmp_path))
+    view2, pkg2 = keys(tmp_path, patched_lock(tmp_path, version="2", url="https://example.invalid/m-2.tar.xz"))
+    assert view2 != view and pkg2 != pkg
+
+
+def test_a_patch_whose_bytes_differ_from_the_locks_hash_is_refused_by_name(tmp_path):
+    files = patched_lock(tmp_path)
+    (tmp_path / "deps.d/n2/m/fix.patch").write_text(PATCH.replace("patched", "patched!"))
+    with pytest.raises(SystemExit, match=r"m: the patch deps.d/n2/m/fix.patch has sha256 [0-9a-f]{64}, "
+                                         r"the lock says [0-9a-f]{64}"):
+        keys(tmp_path, files)
+
+
+def test_a_missing_patch_is_refused_by_name(tmp_path):
+    files = patched_lock(tmp_path)
+    (tmp_path / "deps.d/n2/m/fix.patch").unlink()
+    with pytest.raises(SystemExit, match=r"m: the patch deps.d/n2/m/fix.patch is missing"):
+        keys(tmp_path, files)
+
+
+@pytest.mark.parametrize("patches, message", [
+    ('"deps.d/n2/m/fix.patch"', "patches is a list"),
+    ('[{ path = "deps.d/n2/m/fix.patch" }]', "each patch is"),
+    ('[{ path = "deps.d/n2/m/fix.patch", sha256 = "x", strip = 1 }]', "each patch is"),
+    ('[{ path = "/abs/fix.patch", sha256 = "x" }]', "a patch's path is relative, inside the checkout"),
+    ('[{ path = "deps.d/../../fix.patch", sha256 = "x" }]', "a patch's path is relative, inside the checkout"),
+])
+def test_a_malformed_patch_list_is_refused_by_name(tmp_path, patches, message):
+    frag = f'[[dep]]\nname = "m"\nversion = "1"\nkind = "meson"\npatches = {patches}\n'
+    with pytest.raises(SystemExit, match=f"m: {message}"):
+        keys(tmp_path, [("deps.lock", b"schema = 1\n"), ("deps.d/n2.lock", frag.encode())])
+
+
+def test_patches_and_native_programs_are_refused_on_a_kind_that_cannot_take_them(tmp_path):
+    for key, value in (("patches", "[]"), ("native", "{ llvm-config = \"llvm-config-20\" }")):
+        frag = f'[[dep]]\nname = "m"\nversion = "1"\nkind = "archive"\n{key} = {value}\n'
+        with pytest.raises(SystemExit, match=f"m: {key} is for a recipe that builds from source"
+                                             if key == "patches" else f"m: native is for the meson kind"):
+            keys(tmp_path, [("deps.lock", b"schema = 1\n"), ("deps.d/n2.lock", frag.encode())])
+
+
+class MesonFixture:
+    """A real archive and a real `patch`, behind a fake `meson` and `ninja` that record their
+    arguments; the fake meson's install copies the source's hello.txt into the destination."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.tmp = tmp_path
+        self.root = tmp_path / "wt"
+        files = patched_lock(self.root)
+        tree = tmp_path / "srcpkg" / "m-1"
+        tree.mkdir(parents=True)
+        (tree / "hello.txt").write_text("hello\n")
+        (tree / "meson.build").write_text("project('m')\n")
+        arc = tmp_path / "m-1.tar.gz"
+        subprocess.run(["tar", "-czf", arc, "-C", tmp_path / "srcpkg", "m-1"], check=True)
+        self.ctx = bootstrap.Ctx(tmp_path / "deps", "linux-x86_64", 3)
+        self.ctx.pkgs.mkdir(parents=True)
+        # meson and ninja as a build tool of the lock lends them; llvm-config-20 as the machine has it
+        lender = self.ctx.pkgs / "mesonpy-1-0abc"
+        self.ctx.pkg_dirs["mesonpy"], self.ctx.specs["mesonpy"] = lender, {"prefix_path": False}
+        self.tools = lender / "bin"
+        self.tools.mkdir(parents=True)
+        self.host = tmp_path / "host"
+        self.host.mkdir()
+        self.calls = tmp_path / "calls.txt"
+        fake = (f'#!/bin/sh\necho "$(basename "$0") $*" >> {self.calls}\n'
+                'if [ "$1" = setup ]; then mkdir -p "$2"; echo "$3" > "$2.src"; fi\n'
+                'if [ "$1" = install ]; then d="$6$(cat "$3.prefix")"; mkdir -p "$d/share";'
+                ' cp "$(cat "$3.src")/hello.txt" "$d/share/"; fi\n')
+        for name in ("meson", "ninja"):
+            (self.tools / name).write_text(fake)
+            (self.tools / name).chmod(0o755)
+        (self.host / "llvm-config-20").write_text("#!/bin/sh\necho 20.1.8\n")
+        (self.host / "llvm-config-20").chmod(0o755)
+        self.dep = bootstrap.resolve(bootstrap.load_lock(files)["deps"][0], "linux-x86_64")
+        self.dep.update(url=arc.as_uri(), sha256=bootstrap.sha256_file(arc), strip=1,
+                        native={"llvm-config": "llvm-config-20"}, args=["-Dvulkan-drivers=swrast"])
+        self.prefix = self.ctx.pkgs / "m-1-0123"
+        self.work = self.ctx.pkgs / ".build" / "w"
+        self.work.mkdir(parents=True)
+        monkeypatch.setattr(bootstrap, "ROOT", self.root)
+        # the machine's PATH holds only the programs these steps use, so a host whose own LLVM 20 is
+        # installed (/usr/bin/llvm-config-20) still shows the refusal
+        system = tmp_path / "system"
+        system.mkdir()
+        for tool in ("sh", "basename", "cat", "mkdir", "cp", "curl", "tar", "gzip", "patch"):
+            (system / tool).symlink_to(shutil.which(tool))
+        monkeypatch.setenv("PATH", f"{self.host}:{system}")
+        monkeypatch.delenv("PALLADION_BUILD_LOAD", raising=False)
+
+    def build(self):
+        # the fake meson's install learns the prefix from a file the test leaves beside the build directory
+        (self.work / "build.prefix").write_text(str(self.prefix))
+        return bootstrap.build_meson(self.ctx, self.dep, self.prefix, self.work)
+
+    def lines(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+
+def test_the_meson_kind_patches_configures_builds_and_installs_for_the_final_prefix(tmp_path, monkeypatch):
+    m = MesonFixture(tmp_path, monkeypatch)
+    tree = m.build()
+    assert tree == bootstrap.staged(m.work, m.prefix)
+    assert (tree / "share" / "hello.txt").read_text() == "hello, patched\n"  # the source as patched
+    setup, build, install = m.lines()
+    b = m.work / "build"
+    assert setup.startswith(f"meson setup {b} ") and f"--prefix={m.prefix}" in setup
+    for flag in ("--libdir=lib", "--buildtype=release", "--wrap-mode=nodownload", "-Dvulkan-drivers=swrast"):
+        assert flag in setup.split()
+    native = next(a for a in setup.split() if a.startswith("--native-file=")).split("=", 1)[1]
+    assert f"llvm-config = '{m.host / 'llvm-config-20'}'" in Path(native).read_text()
+    assert build == f"ninja -C {b} -j 3"
+    assert install == f"meson install -C {b} --no-rebuild --destdir {m.work / 'dest'}"
+
+
+def test_the_meson_kind_keeps_to_the_machines_build_load(tmp_path, monkeypatch):
+    m = MesonFixture(tmp_path, monkeypatch)
+    monkeypatch.setenv("PALLADION_BUILD_LOAD", "32")
+    m.build()
+    assert m.lines()[1] == f"ninja -C {m.work / 'build'} -j 3 -l 32"
+
+
+def test_a_host_without_a_native_program_is_refused_by_name_before_anything_runs(tmp_path, monkeypatch):
+    """A host without LLVM 20: no llvm-config-20 on the build's PATH."""
+    m = MesonFixture(tmp_path, monkeypatch)
+    (m.host / "llvm-config-20").unlink()
+    with pytest.raises(SystemExit, match=r"m needs the program llvm-config-20 \(llvm-config in its native file\), "
+                                         r"which this machine does not have"):
+        m.build()
+    assert m.lines() == []
+
+
+def test_a_native_program_enters_the_package_key_as_written_not_as_the_machine_resolves_it(tmp_path, monkeypatch):
+    """Two machines with the same lock, whose LLVM 20 and install root are in different places,
+    agree on the package's address: the key holds the native table as the lock writes it (a
+    program's name, a path relative to an install's package), each build's native file the
+    machine's own absolute paths."""
+    hashes, natives = [], []
+    for machine in ("one", "two"):
+        m = MesonFixture(tmp_path / machine, monkeypatch)
+        m.dep["native"] = {"llvm-config": "llvm-config-20", "python3": "{dep:mesonpy}/bin/python3"}
+        m.dep["after"] = ["mesonpy"]
+        (m.tools / "python3").write_text("#!/bin/sh\n")
+        (m.tools / "python3").chmod(0o755)
+        llvm = tmp_path / machine / f"llvm-in-{machine}" / "bin"
+        llvm.mkdir(parents=True)
+        (m.host / "llvm-config-20").rename(llvm / "llvm-config-20")
+        monkeypatch.setenv("PATH", f"{llvm}:{tmp_path / machine / 'system'}")
+        m.build()
+        natives.append((m.work / "native.ini").read_text())
+        assert f"llvm-config = '{llvm / 'llvm-config-20'}'" in natives[-1]
+        assert f"python3 = '{m.tools / 'python3'}'" in natives[-1]
+        # the archive's address and bytes are the fixture's own; the same lock names one archive
+        same_archive = {**m.dep, "url": "https://example.invalid/m-1.tar.gz", "sha256": "0" * 64}
+        lender = {"name": "mesonpy", "version": "1", "kind": "venv", "prefix_path": False}
+        hashes.append(bootstrap.recipe_hashes([lender, same_archive], "linux-x86_64", m.root)["m"])
+    assert natives[0] != natives[1] and hashes[0] == hashes[1]
+
+
+def test_a_package_a_native_program_comes_from_must_be_an_input(tmp_path):
+    """Else a new version of that package would leave this one's key as it was."""
+    frag = ('[[dep]]\nname = "py"\nversion = "1"\nkind = "archive"\n'
+            '[[dep]]\nname = "m"\nversion = "1"\nkind = "meson"\nnative = { python3 = "{dep:py}/bin/python3" }\n')
+    files = [("deps.lock", b"schema = 1\n"), ("deps.d/n2.lock", frag.encode())]
+    deps = [bootstrap.resolve(d, "linux-x86_64") for d in bootstrap.load_lock(files)["deps"]]
+    with pytest.raises(SystemExit, match=r"m: native python3 names \{dep:py\}, which is not in its after"):
+        bootstrap.recipe_hashes(deps, "linux-x86_64", tmp_path)
+    deps[1]["after"] = ["py"]
+    h1 = bootstrap.recipe_hashes(deps, "linux-x86_64", tmp_path)["m"]
+    deps[0]["version"] = "2"
+    assert bootstrap.recipe_hashes(deps, "linux-x86_64", tmp_path)["m"] != h1
+
+
+def test_the_patch_applied_is_the_bytes_whose_hash_was_checked(tmp_path, monkeypatch):
+    """A file changed between the check and the apply cannot reach the build."""
+    m = MesonFixture(tmp_path, monkeypatch)
+    real = bootstrap.verify_patch
+
+    def then_change(name, p, root):
+        data = real(name, p, root)
+        (root / p["path"]).write_text(PATCH.replace("hello, patched", "something else"))
+        return data
+
+    monkeypatch.setattr(bootstrap, "verify_patch", then_change)
+    tree = m.build()
+    assert (tree / "share" / "hello.txt").read_text() == "hello, patched\n"
+
+
+def test_without_a_meson_the_lock_lends_the_kind_is_refused_by_name(tmp_path, monkeypatch):
+    m = MesonFixture(tmp_path, monkeypatch)
+    (m.tools / "meson").rename(m.host / "meson")  # the machine's own meson is not the lock's
+    with pytest.raises(SystemExit, match=r"m is built with meson, which no package of the lock lends"):
+        m.build()
+    assert m.lines() == []
+
+
+def test_a_patch_that_does_not_apply_stops_the_build_naming_it(tmp_path, monkeypatch):
+    m = MesonFixture(tmp_path, monkeypatch)
+    bad = PATCH.replace("-hello\n", "-goodbye\n")
+    (m.root / "deps.d/n2/m/fix.patch").write_text(bad)
+    m.dep["patches"] = [{"path": "deps.d/n2/m/fix.patch", "sha256": bootstrap.sha256_file(m.root / "deps.d/n2/m/fix.patch")}]
+    with pytest.raises(SystemExit, match=r"m: the patch deps.d/n2/m/fix.patch does not apply"):
+        m.build()
+    assert m.lines() == []
+
+
+def test_a_patch_changed_after_the_lock_was_read_is_refused_when_applied(tmp_path, monkeypatch):
+    m = MesonFixture(tmp_path, monkeypatch)
+    (m.root / "deps.d/n2/m/fix.patch").write_text(PATCH.replace("patched", "patched!"))
+    with pytest.raises(SystemExit, match=r"m: the patch deps.d/n2/m/fix.patch has sha256 .*, the lock says"):
+        m.build()
+    assert m.lines() == []
