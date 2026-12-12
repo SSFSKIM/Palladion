@@ -1,8 +1,10 @@
 // What a SceneEvaluator derives from its package at creation (scene.h), shared by
 // evaluation (scene.cpp) and snapshot realization (frame_snapshot.cpp).
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -559,7 +561,77 @@ inline constexpr double kRebaseM0 = 0x1p10;
 /// The q0 a re-based draw is written about (frame_snapshot.cpp): the local point `world` draws at
 /// the frame's centre, clamped axis by axis into `b`, the cut geometry's bounds (b not empty).
 std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b);
-double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b);
+inline double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
+  if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
+  const double px = std::max(std::abs(b.min[0]), std::abs(b.max[0]));
+  const double py = std::max(std::abs(b.min[1]), std::abs(b.max[1]));
+  const double mx = std::abs(a[0]) * px + std::abs(a[2]) * py + std::abs(a[4]);
+  const double my = std::abs(a[1]) * px + std::abs(a[3]) * py + std::abs(a[5]);
+  return std::isnan(mx) || std::isnan(my) ? std::numeric_limits<double>::quiet_NaN() : std::max(mx, my);
+}
+
+/// K5.d's switch, its cheap half: true where a 2D overlay draw under the view group keeps its plain
+/// form, from its world's 2D affine (affine2's order) and the bounds of what the plain form writes
+/// (RebaseInput::bounds' contract). NaN keeps plain. It knows no form: a caller uses it under
+/// RebaseForm::Switch only, before looking up any geometry, and asks decide_rebase where it is false.
+inline bool overlay_keeps_plain(const std::array<double, 6>& world, const Bounds& bounds) {
+  return !(overlay_magnitude(world, bounds) > kRebaseM0);
+}
+
+/// Everything decide_rebase reads, all of it the caller's.
+struct RebaseInput {
+  /// The draw's transform's 2D affine, in affine2's order (m0, m1, m4, m5, m12, m13): whichever
+  /// product the caller composes (the snapshot: the node's world). Nothing else of a Mat4 is read.
+  std::array<double, 6> world{};
+  /// The bounds of the geometry the plain form writes: for a clipped plot, its cut's, the finite
+  /// points' bounds as a pass over the cut takes them; otherwise the node's local bounds. A cut
+  /// plot's local bounds in their place would flip the form at exactly kRebaseM0.
+  Bounds bounds;
+  /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
+  /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
+  /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
+  const EvaluatedPath* path = nullptr;
+  const S::PathData* data = nullptr;
+  bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
+  double reach = 0;                   // the stroke's: stroke_reach's value
+  std::array<double, 2> frame_size{};
+  RebaseForm form = RebaseForm::Switch;  // the tests force the other two; Plain answers Plain, no work
+};
+
+/// What K5.d writes for one node's draws at one step. Its counts are the caller's to take: the draws
+/// past the switch (Impl::rebase.switched) are fill + stroke unless the form is Plain; the culled,
+/// the parts Culled; the re-based, the parts Written.
+struct RebaseDecision {
+  enum class Form : std::uint8_t {
+    Plain,            // below the switch (NaN included), a world with an entry that is not finite, no
+                      // source, or RebaseForm::Plain: the plain form, no part
+    PlainPastSwitch,  // past the switch but refused (a stroke's reach past float32's, or the fill's
+                      // cut refusing a subpath): the plain form for the whole draw, its stroke too
+    Rebased,          // past the switch: each draw that shows is Culled, Empty or Written
+  } form = Form::Plain;
+  /// The outcomes that occur (the struct can hold others; decide_rebase returns none of them): no
+  /// part under Plain and PlainPastSwitch; under Rebased: Absent where that draw does not show;
+  /// Culled where its bounds miss its box (a stroke's box holds the fill's, so a culled stroke has
+  /// its fill culled or absent); Empty where its cut, or the cut narrowed, holds nothing (written
+  /// nowhere, counted neither culled nor re-based); Written otherwise. Any other pair can occur,
+  /// both Culled (the draw absent from the frame) and both Empty included.
+  enum class Part : std::uint8_t { Absent, Culled, Empty, Written };
+  struct Draw {
+    Part part = Part::Absent;
+    S::InlinePathT points;        // Written: the cut less q0, narrowed (narrowed_path), not empty
+    std::array<double, 2> q0{};   // its anchor: the frame centre's local point clamped into the cut
+  } fill, stroke;
+};
+
+/// K5.d's whole order for one node at one step, pure (values in, values out; no state; any thread):
+/// the form; the source; the magnitude test (Switch only); a world entry that is not finite; the
+/// stroke's reach; the cull, on `bounds`, against the fill's box and the stroke's (2H, and 2H + r,
+/// about the frame's centre); the fill's cut, whose refusal makes the whole draw PlainPastSwitch;
+/// the stroke's cut; each cut's anchor, its points re-based and narrowed. A writer composes a
+/// Written draw's `transform` = world T(q0) and `scene_map` = relative T(q0) with rebased_affine.
+RebaseDecision decide_rebase(const RebaseInput& in);
+/// `a` (affine2's order) composed with T(q0), in double.
+std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::array<double, 2>& q0);
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,

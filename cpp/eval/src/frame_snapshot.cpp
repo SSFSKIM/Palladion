@@ -41,8 +41,20 @@
 //   resource's PathData or path operations' result) are cut to a box about the view
 //   (curve_clip.h view_cut, the fill and the stroke apart), written inline through the
 //   anchor step as a lattice's are, q0 clamped into the cut's bounds; a draw whose bounds
-//   miss its box is left out (rebased_draws). A draw whose fill cut refuses anything (a
-//   crossing it does not place, curve_clip.h) keeps the plain form whole, its stroke too.
+//   miss its box is left out. A draw whose fill cut refuses anything (a crossing it does not
+//   place, curve_clip.h) keeps the plain form whole, its stroke too. The decision and its whole
+//   order are decide_rebase's (scene_impl.h), a pure function a second writer calls as this one
+//   does; rebased_draws writes what it decides, after keeps_plain's inline overlay_keeps_plain.
+//   Against the plain form, which refuses a frame whose draw holds a transform or scene map
+//   float32 cannot hold: a re-based draw left out writes no map, so it does not refuse its frame,
+//   as for any draw that cannot show; and a re-based fill's maps are composed about q0, so it
+//   refuses its frame only where those maps do not fit float32 either. A draw whose maps overflow
+//   only in their translation has local points float32 cannot hold, and a stroke's cut keeps the
+//   plain form's float32 test on the points as written, before re-basing (curve_clip.h): such a
+//   stroke is cut to nothing, so past the switch such a draw can be written with its fill and
+//   without its stroke, and its frame is accepted (a named limit). A draw past the switch that
+//   keeps the plain form (a stroke's reach past float32's, a refused fill), and every draw below
+//   the switch, refuses as the plain form does.
 //   So a draw past the switch is written inline, cut and re-based at every shutter step, with
 //   no reuse within the frame (view_cut runs on every call; only a clipped plot's own cut is
 //   reused, drawn_once, as in the plain form): it no longer draws by its resource's hash, and
@@ -409,100 +421,94 @@ class Realizer {
     }
   }
 
-  /// K5.d: node i's draws in the re-based form, when the switch takes it (or a test forces it):
-  /// true when it has written them, or left them out as off the view; false for the plain form.
-  /// `fill` and `stroke`: the alphas of the draws that show.
+  /// K5.d's writer half for node i's draws at one step (decide_rebase decides): the geometry the
+  /// plain form would write and its bounds (a clipped plot's cut's, by a pass over the cut), the
+  /// decision, the census, and each Written draw's record, its maps composed with T(q0) in double
+  /// and narrowed once. True when the decision is Rebased (the draws written, culled or empty);
+  /// false for the plain form. `fill` and `stroke`: the alphas of the draws that show.
   bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const Mat4& transform,
                      std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene& scene, std::optional<float> fill,
                      std::optional<float> stroke, float width, float opacity) const {
-    // The geometry the plain form would write: its doubles and its bounds.
-    std::shared_ptr<const EvaluatedPath> path;
-    const S::PathData* data = nullptr;
-    Bounds b = n.local_bounds;
+    RebaseInput in;
+    std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
-      path = drawn_once(n, i);
-      if (!path) return false;
-      if (path.get() != n.geometry.path.get()) b = bounds_of(*path);  // a clipped plot's cut
+      if (prep(i).clipped_curve) {
+        cut = drawn_once(n, i);
+        if (!cut) return false;
+        in.path = cut.get();
+        in.bounds = cut.get() != n.geometry.path.get() ? bounds_of(*cut) : n.local_bounds;
+      } else {
+        in.path = n.geometry.path.get();  // drawn as it is (drawn_path): no copy of its pointer
+        if (!in.path) return false;
+        in.bounds = n.local_bounds;
+      }
     } else if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       if (!inline_.empty() && std::binary_search(inline_.begin(), inline_.end(), i))
-        path = prep(i).ops_source_at(n);
+        in.path = prep(i).ops_source_at(n).get();
       else
-        data = prep(i).path_data_at(n);
-      if (!path && !data) return false;
+        in.data = prep(i).path_data_at(n);
+      if (!in.path && !in.data) return false;
+      in.bounds = n.local_bounds;
     } else {
       return false;
     }
-    const std::array<double, 6> a = affine2(transform);
-    if (form_ == RebaseForm::Switch && !(overlay_magnitude(a, b) > kRebaseM0)) return false;  // NaN: plain
-    // A world with an entry that is not finite (an overflowing product of scales) is the plain
-    // form's to refuse, as it refused before: in either form, the forced one included.
-    for (double v : a)
-      if (!std::isfinite(v)) return false;
-    // Past the switch: counted here, at the decision, whatever is then written (none, culled,
-    // re-based, or the plain form again below), for the census (Impl::rebase).
-    switched_ += std::uint64_t(fill.has_value()) + std::uint64_t(stroke.has_value());
-    const std::array<double, 2> h = frame_half(e_.frame_size);
-    const double r = stroke ? stroke_reach(e_, n, i) : 0;
-    const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
-    if (stroke && !(stroke_box[0] <= 0x1p100 && stroke_box[1] <= 0x1p100)) return false;  // a reach past float32's: plain
-    // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel.
-    const bool fill_in = fill && !misses(a, b, fill_box), stroke_in = stroke && !misses(a, b, stroke_box);
-    const std::uint64_t culled = std::uint64_t(fill && !fill_in) + std::uint64_t(stroke && !stroke_in);
-    if (!fill_in && !stroke_in) {
-      culled_ += culled;
-      return true;
-    }
-    EvaluatedPath owned;
-    const EvaluatedPath* src = path.get();
-    if (!src) {  // a resource's PathData, its doubles as the package holds them
-      if (const auto* v = data->verbs()) owned.verbs.assign(v->begin(), v->end());
-      if (const auto* q = data->points()) owned.points.assign(q->begin(), q->end());
-      src = &owned;
-    }
-    // The fill's cut first, before anything of the draw is written: where it refuses a subpath (a
-    // crossing it does not place, curve_clip.h), the whole draw keeps the plain form, today's bytes.
-    EvaluatedPath fill_cut;
-    if (fill_in) {
-      std::size_t refused = 0;
-      fill_cut = view_cut(*src, transform, fill_box, ViewCut::Fill, nullptr, &refused);
-      if (refused) return false;
-    }
-    culled_ += culled;
+    in.world = affine2(transform);
+    in.fill = fill.has_value();
+    in.stroke = stroke.has_value();
+    in.reach = stroke ? stroke_reach(e_, n, i) : 0;
+    in.frame_size = e_.frame_size;
+    in.form = form_;
+    RebaseDecision d = decide_rebase(in);
+    if (d.form == RebaseDecision::Form::Plain) return false;
+    switched_ += std::uint64_t(in.fill) + std::uint64_t(in.stroke);  // at the decision, whatever is written
+    if (d.form == RebaseDecision::Form::PlainPastSwitch) return false;
+    using Part = RebaseDecision::Part;
+    culled_ += std::uint64_t(d.fill.part == Part::Culled) + std::uint64_t(d.stroke.part == Part::Culled);
+    if (d.fill.part != Part::Written && d.stroke.part != Part::Written) return true;
     const std::array<double, 6> to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));
-    auto write = [&](ViewCut what, const std::array<double, 2>& box, S::PropertyId color, float alpha) {
-      const EvaluatedPath cut = what == ViewCut::Fill ? std::move(fill_cut) : view_cut(*src, transform, box, what);
-      const Bounds cb = bounds_of(cut);
-      if (cb.empty()) return;
-      const std::array<double, 2> q0 = clamped_anchor(transform, cb);
-      S::InlinePathT g = narrowed_path(rebase(cut, q0));
-      if (g.verbs.empty()) return;
-      auto d = std::make_unique<S::Draw2DT>();
-      d->entity = prep(i).entity;
-      d->geometry.Set(std::move(g));
-      d->transform = affine2f(rebased(a, q0));
-      d->scene_map = affine2f(rebased(to_scene, q0));
+    auto write = [&](RebaseDecision::Draw draw, S::PropertyId color, float alpha, bool is_fill) {
+      auto r = std::make_unique<S::Draw2DT>();
+      r->entity = prep(i).entity;
+      r->geometry.Set(std::move(draw.points));
+      r->transform = affine2f(rebased_affine(in.world, draw.q0));
+      r->scene_map = affine2f(rebased_affine(to_scene, draw.q0));
       S::SolidPaintT paint;
       const auto& c = n[color];
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), alpha);
-      d->paint.Set(std::move(paint));
-      d->opacity = opacity;
-      if (what == ViewCut::Fill) {
-        d->fill_rule = prep(i).fill_rule;
+      r->paint.Set(std::move(paint));
+      r->opacity = opacity;
+      if (is_fill) {
+        r->fill_rule = prep(i).fill_rule;
       } else {
-        d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-        d->stroke = std::make_unique<S::StrokeT>();
-        d->stroke->width = width;
-        d->stroke->join = prep(i).join;
-        d->stroke->cap = prep(i).cap;
+        r->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
+        r->stroke = std::make_unique<S::StrokeT>();
+        r->stroke->width = width;
+        r->stroke->join = prep(i).join;
+        r->stroke->cap = prep(i).cap;
         if (prep(i).join == S::LineJoin::Miter)
-          d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+          r->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
       }
-      out.push_back(std::move(d));
+      out.push_back(std::move(r));
       ++rebased_;
     };
-    if (fill_in) write(ViewCut::Fill, fill_box, S::PropertyId::FillColor, *fill);
-    if (stroke_in) write(ViewCut::Stroke, stroke_box, S::PropertyId::StrokeColor, *stroke);
+    if (d.fill.part == Part::Written) write(std::move(d.fill), S::PropertyId::FillColor, *fill, true);
+    if (d.stroke.part == Part::Written) write(std::move(d.stroke), S::PropertyId::StrokeColor, *stroke, false);
     return true;
+  }
+
+  /// Whether node i's draw keeps its plain form by K5.d's cheap test, decided before
+  /// rebased_draws looks anything up (RebaseForm::Switch only): for a resource and for a Path that
+  /// is not a clipped curve, the bounds decide_rebase would read are the node's own; a kind it
+  /// does not draw is plain. A clipped curve's bounds are its cut's: rebased_draws decides it.
+  bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const Mat4& t) const {
+    switch (n.geometry.kind) {
+      case NodeGeometry::Kind::Path:
+        if (prep(i).clipped_curve) return false;
+        break;
+      case NodeGeometry::Kind::PathResource: break;
+      default: return true;
+    }
+    return overlay_keeps_plain({t[0], t[1], t[4], t[5], t[12], t[13]}, n.local_bounds);  // affine2's
   }
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
@@ -524,6 +530,7 @@ class Realizer {
       return;
     }
     if (scene && prep(i).in_view && form_ != RebaseForm::Plain &&
+        !(form_ == RebaseForm::Switch && keeps_plain(n, i, transform)) &&
         rebased_draws(n, i, transform, out, *scene, fills ? std::optional<float>(fill) : std::nullopt,
                       strokes ? std::optional<float>(stroke) : std::nullopt, width, opacity))
       return;
@@ -1005,13 +1012,63 @@ std::uint64_t clip_entries() { return g_clip_entries.load(std::memory_order_rela
 
 std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b) { return clamped_anchor(world, b); }
 
-double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
-  if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
-  const double px = std::max(std::abs(b.min[0]), std::abs(b.max[0]));
-  const double py = std::max(std::abs(b.min[1]), std::abs(b.max[1]));
-  const double mx = std::abs(a[0]) * px + std::abs(a[2]) * py + std::abs(a[4]);
-  const double my = std::abs(a[1]) * px + std::abs(a[3]) * py + std::abs(a[5]);
-  return std::isnan(mx) || std::isnan(my) ? std::numeric_limits<double>::quiet_NaN() : std::max(mx, my);
+RebaseDecision decide_rebase(const RebaseInput& in) {
+  RebaseDecision d;
+  using Form = RebaseDecision::Form;
+  using Part = RebaseDecision::Part;
+  if (in.form == RebaseForm::Plain || (!in.path && !in.data) || (in.path && !in.path->complete)) return d;
+  const std::array<double, 6>& a = in.world;
+  if (in.form == RebaseForm::Switch && !(overlay_magnitude(a, in.bounds) > kRebaseM0)) return d;  // NaN: plain
+  // A world with an entry that is not finite (an overflowing product of scales) is the plain
+  // form's to refuse, as it refused before: in either form, the forced one included.
+  for (double v : a)
+    if (!std::isfinite(v)) return d;
+  d.form = Form::PlainPastSwitch;  // past the switch: counted by the caller, whatever is then written
+  Mat4 w{};  // the 2D affine as the cut and the anchor read it (curve_clip.cpp Affine, anchor)
+  w[0] = a[0], w[1] = a[1], w[4] = a[2], w[5] = a[3], w[12] = a[4], w[13] = a[5], w[10] = w[15] = 1;
+  const std::array<double, 2> h = frame_half(in.frame_size);
+  const double r = in.stroke ? in.reach : 0;
+  const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
+  if (in.stroke && !(stroke_box[0] <= 0x1p100 && stroke_box[1] <= 0x1p100)) return d;  // a reach past float32's
+  // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel.
+  const bool fill_in = in.fill && !misses(a, in.bounds, fill_box);
+  const bool stroke_in = in.stroke && !misses(a, in.bounds, stroke_box);
+  EvaluatedPath owned;
+  const EvaluatedPath* src = in.path;
+  if ((fill_in || stroke_in) && !src) {  // a resource's PathData, its doubles as the package holds them
+    if (const auto* v = in.data->verbs()) owned.verbs.assign(v->begin(), v->end());
+    if (const auto* q = in.data->points()) owned.points.assign(q->begin(), q->end());
+    src = &owned;
+  }
+  // The fill's cut first, before anything of the draw is decided: where it refuses a subpath (a
+  // crossing it does not place, curve_clip.h), the whole draw keeps the plain form.
+  EvaluatedPath fill_cut;
+  if (fill_in) {
+    std::size_t refused = 0;
+    fill_cut = view_cut(*src, w, fill_box, ViewCut::Fill, nullptr, &refused);
+    if (refused) return d;
+  }
+  d.form = Form::Rebased;
+  d.fill.part = in.fill ? Part::Culled : Part::Absent;
+  d.stroke.part = in.stroke ? Part::Culled : Part::Absent;
+  // Each cut about its anchor, narrowed; a cut that holds nothing, or narrows to nothing (a point
+  // float32 cannot hold, as with a world of tiny scale), is Empty.
+  auto finish = [&](RebaseDecision::Draw& draw, const EvaluatedPath& cut) {
+    draw.part = Part::Empty;
+    const Bounds cb = bounds_of(cut);
+    if (cb.empty()) return;
+    const std::array<double, 2> q0 = clamped_anchor(w, cb);
+    S::InlinePathT g = narrowed_path(rebase(cut, q0));
+    if (g.verbs.empty()) return;
+    draw = {Part::Written, std::move(g), q0};
+  };
+  if (fill_in) finish(d.fill, fill_cut);
+  if (stroke_in) finish(d.stroke, view_cut(*src, w, stroke_box, ViewCut::Stroke));
+  return d;
+}
+
+std::array<double, 6> rebased_affine(const std::array<double, 6>& a, const std::array<double, 2>& q0) {
+  return rebased(a, q0);
 }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,

@@ -4683,6 +4683,124 @@ bool same_draws(const std::vector<std::uint8_t>& a, const std::vector<std::uint8
   return only(a, {ent}) == only(b, {ent});
 }
 
+TEST(K5dWriter, AMapFloat32CannotHoldRefusesBelowTheSwitchAndPastItTheFillAloneIsWritten) {
+  // A node 2^130 scene units out (a group's translation, past float32's 2^128), its points near
+  // -2^130 so the scene holds them near the origin: its scene map's translation, narrowed, is
+  // infinite, so the plain form refuses the frame. Below the switch that holds as before; past it,
+  // a culled draw writes no map, and a written fill composes its maps about q0, both finite. Its
+  // stroke is cut to nothing: the stroke's cut keeps the plain form's float32 test on the points as
+  // written, before re-basing (curve_clip.cpp cut_line), and these points are past float32's range,
+  // outside K5.d's stated domain. That is a named limit; a cut that tests p - q0 would write it.
+  constexpr double kFar = 0x1p130, kStep = 0x1p80;  // 2^80 apart: distinct doubles at 2^130
+  struct Case {
+    const char* what;
+    double z;
+    std::array<double, 2> c;
+    bool accepted;
+    std::uint64_t rebased, culled;  // past the switch: the fill and the stroke, both counted switched
+  };
+  for (const Case& k : {Case{"below the switch (m = 64)", 0x1p-125, {0, 0}, false, 0, 0},
+                        Case{"past it and culled (2^20 frame units off)", 0x1p-80, {0x1p100, 0}, true, 0, 2},
+                        Case{"past it and written (in view): the fill alone", 0x1p-80, {0, 0}, true, 1, 0}}) {
+    Still st(k.z, k.c);
+    const std::uint32_t g = st.s.group(st.view);
+    st.s.base(g, P::Translation, constant({kFar, 0, 0}));
+    const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close},
+                                    {-kFar, 0, -kFar + kStep, 0, -kFar, kStep}, true, true, g);
+    Evaluated ev = evaluate(st.s);
+    ASSERT_TRUE(ev.e) << k.what;
+    const std::uint64_t switched = switched_draws(*ev.e), rebased = rebased_draws(*ev.e), culled = culled_draws(*ev.e);
+    ir::Diagnostics dg;
+    const auto snap = ev.e->snapshot(0, 1, dg);
+    EXPECT_EQ(bool(snap), k.accepted) << k.what << ": " << messages(dg);
+    if (!snap) {
+      EXPECT_NE(messages(dg).find("scene_map"), std::string::npos) << k.what << ": " << messages(dg);
+      EXPECT_EQ(switched_draws(*ev.e) - switched, 0u) << k.what << ": plain, the switch not passed";
+      continue;
+    }
+    EXPECT_EQ(switched_draws(*ev.e) - switched, 2u) << k.what;
+    EXPECT_EQ(rebased_draws(*ev.e) - rebased, k.rebased) << k.what;
+    EXPECT_EQ(culled_draws(*ev.e) - culled, k.culled) << k.what;
+    const auto drawn = draws_of(*snap, ev.entity.at(n));
+    ASSERT_EQ(drawn.size(), k.rebased) << k.what;
+    for (const S::Draw2D* d : drawn) {
+      EXPECT_EQ(d->stroke(), nullptr) << k.what << ": the fill; the stroke is cut to nothing (the limit above)";
+      ASSERT_NE(d->scene_map(), nullptr);
+      for (int j = 0; j < 6; ++j) {
+        EXPECT_TRUE(std::isfinite(d->scene_map()->m()->Get(j))) << k.what;
+        EXPECT_TRUE(std::isfinite(d->transform()->m()->Get(j))) << k.what;
+      }
+    }
+    // The same frame in the plain form forced is refused: the change is the re-based form's.
+    set_rebase_form(*ev.e, RebaseForm::Plain);
+    ir::Diagnostics d2;
+    EXPECT_FALSE(ev.e->snapshot(0, 1, d2)) << k.what << ": the plain form refuses it";
+    EXPECT_NE(messages(d2).find("scene_map"), std::string::npos) << k.what << ": " << messages(d2);
+    set_rebase_form(*ev.e, RebaseForm::Switch);
+  }
+}
+
+TEST(K5dWriter, DecideRebaseAnswersEachOutcomeAndThePlainFormNoPart) {
+  // A small square under a world of zoom 10^4: 10^6 frame units off (past the switch: both parts
+  // culled) and at the origin (below it under the switch's form; written, fill and stroke, forced
+  // re-based). The plain form answers Plain with no part, as a caller that does not call it
+  // writes; so does a source that is not given, and a path that is not complete. A stroke's reach
+  // past float32's makes the draw PlainPastSwitch, no part.
+  using Form = RebaseDecision::Form;
+  using Part = RebaseDecision::Part;
+  EvaluatedPath sq;
+  sq.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::Close)};
+  sq.points = {0, 0, 1e-3, 0, 0, 1e-3};
+  auto input = [&](double tx) {
+    RebaseInput in;
+    in.world = {1e4, 0, 0, 1e4, tx, 0};
+    in.bounds = {{0, 0, 0}, {1e-3, 1e-3, 0}};
+    in.path = &sq;
+    in.fill = in.stroke = true;
+    in.reach = 0.01;
+    in.frame_size = {8.0 * 16 / 9, 8};
+    return in;
+  };
+  auto plain = [](const RebaseDecision& d, Form f, const char* what) {
+    EXPECT_EQ(d.form, f) << what;
+    EXPECT_EQ(d.fill.part, Part::Absent) << what;
+    EXPECT_EQ(d.stroke.part, Part::Absent) << what;
+    EXPECT_TRUE(d.fill.points.verbs.empty() && d.stroke.points.verbs.empty()) << what;
+  };
+  for (const RebaseForm form : {RebaseForm::Switch, RebaseForm::Rebased, RebaseForm::Plain}) {
+    RebaseInput far = input(1e6), near = input(0);
+    far.form = near.form = form;
+    const RebaseDecision f = decide_rebase(far), n = decide_rebase(near);
+    if (form == RebaseForm::Plain) {
+      plain(f, Form::Plain, "far, plain form");
+      plain(n, Form::Plain, "near, plain form");
+      continue;
+    }
+    EXPECT_EQ(f.form, Form::Rebased) << int(form);
+    EXPECT_EQ(f.fill.part, Part::Culled) << int(form);
+    EXPECT_EQ(f.stroke.part, Part::Culled) << int(form);
+    if (form == RebaseForm::Switch) {
+      plain(n, Form::Plain, "near, below the switch");
+    } else {
+      EXPECT_EQ(n.form, Form::Rebased);
+      EXPECT_EQ(n.fill.part, Part::Written);
+      EXPECT_EQ(n.stroke.part, Part::Written);
+      EXPECT_FALSE(n.fill.points.verbs.empty() || n.stroke.points.verbs.empty());
+    }
+  }
+  RebaseInput none = input(1e6);
+  none.path = nullptr;
+  plain(decide_rebase(none), Form::Plain, "no source");
+  EvaluatedPath unresolved = sq;
+  unresolved.complete = false;
+  RebaseInput incomplete = input(1e6);
+  incomplete.path = &unresolved;
+  plain(decide_rebase(incomplete), Form::Plain, "a path that is not complete");
+  RebaseInput reach = input(1e6);
+  reach.reach = 0x1p101;
+  plain(decide_rebase(reach), Form::PlainPastSwitch, "a stroke's reach past float32's");
+}
+
 TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
   // C3's ruling on the bounded read (finding 1): a square of half side R frame units, turned by an
   // angle, placed about the view (it covers the frame) or beside it (it misses the frame by 1.5 R),
