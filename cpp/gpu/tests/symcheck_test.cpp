@@ -832,6 +832,56 @@ TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
     }
 }
 
+// gpu-fuzz's precheck (ci/jobs.d/n2.toml): the graphs the job runs, ordered by the derivation before a GPU runs them, since
+// a fault on an edge into indirect arguments shows on a GPU as a dispatch sized by stale words (on an Apple GPU, a GPU
+// held long after the process ends), not as a differing capture. The job's window by the job's own variables
+// (PALLADION_DIFFERENTIAL_FIRST_SEED, default 25, and PALLADION_DIFFERENTIAL_SEEDS, default 1000); per seed the six
+// graphs Differential.DerivedEqualsOracle* generate, at the generator's defaults (GPU-written arguments on) under each
+// of the options the battery sets per device (vertex stores or not, one list a graph or not), on a device of each class,
+// in Differential's packs (packSeed the seed). The limits of the check are the checker's (sync_model.h).
+TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
+    const uint32_t first = battery::envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 25),
+                   count = battery::envOr("PALLADION_DIFFERENTIAL_SEEDS", 1000);
+    uint64_t graphs = 0, uses = 0;
+    std::set<uint32_t> empty;  // seeds with a graph of no pass, which a device refuses to record (the job fails there)
+    for (const Config& c : {kVulkan, kMetal})
+        for (bool vertexWrites : {false, true})
+            for (bool oneList : {false, true}) {
+                battery::GenOptions go;
+                go.vertexWrites = vertexWrites, go.oneList = oneList;
+                for (uint32_t seed = first; seed < first + count; ++seed) {
+                    SCOPED_TRACE(std::string(nameOf(c)) + ", seed " + std::to_string(seed) + ", vertexWrites " +
+                                 std::to_string(vertexWrites) + ", oneList " + std::to_string(oneList));
+                    std::vector<battery::GenGraph> all;
+                    for (uint32_t k = 0; k < 6; ++k) all.push_back(battery::generate(seed * 8 + k, go));
+                    if (std::any_of(all.begin(), all.end(), [](const battery::GenGraph& G) { return G.g.passes.empty(); })) {
+                        empty.insert(seed);
+                        continue;
+                    }
+                    Harness h(c, seed, true);
+                    std::mt19937 rng(seed);  // runPacks' packing, PackOptions::packSeed = seed, maxPack 4
+                    for (size_t next = 0; next < all.size();) {
+                        const size_t n = std::min<size_t>(1 + rng() % 4, all.size() - next);
+                        std::vector<battery::GenGraph> pack;
+                        for (size_t i = next; i < next + n; ++i) pack.push_back(all[i]), uses += gpuWrittenIndirectUses(all[i]);
+                        next += n, graphs += n;
+                        runPack(h, pack);
+                    }
+                    const sc::Program p = h.program();
+                    const auto v = sc::check(p);
+                    ASSERT_TRUE(v.empty()) << "seed " << seed << ", vertexWrites " << vertexWrites << ", oneList "
+                                           << oneList << ": " << firstFindings(c, seed, p, v);
+                }
+            }
+    std::printf("[symcheck] seeds %u to %u: %llu graphs ordered, %llu GPU-written indirect uses among them\n", first,
+                first + count - 1, (unsigned long long)graphs, (unsigned long long)uses);
+    EXPECT_GT(uses, 0u);
+    std::string seeds;
+    for (uint32_t s : empty) seeds += " " + std::to_string(s);
+    EXPECT_TRUE(empty.empty()) << "the generator made a graph of no pass at seed(s)" << seeds
+                               << ": the job's recording of it is refused, whatever the derivation";
+}
+
 // ---- The mutations ----------------------------------------------------------------------------------------------------
 
 Config mutated(Config c, Mutation m) {
