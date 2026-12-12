@@ -19,6 +19,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/verify.h"
 #include "program.h"
 #include "writer.h"
 
@@ -254,6 +255,38 @@ struct Worker::State {
     memos.geometry.put(key, std::move(effect), size);
   }
 
+  /// The frame written from scenes evaluated in full at its instants, with nothing kept and no
+  /// memo (D15's check of a frame beyond the oracle): `m` scenes, as describe used.
+  std::shared_ptr<FrameDescription> written_whole(std::span<const std::int64_t> times, std::size_t m) {
+    std::vector<EvaluatedScene> full;
+    full.reserve(m);
+    for (std::size_t k = 0; k < m; ++k) full.push_back(o.e->evaluate(times[k]));
+    std::vector<std::unique_ptr<Scene>> views;
+    std::vector<const Scene*> scenes;
+    std::vector<detail::Kept> kept(m);
+    std::vector<detail::Kept*> kept_at;
+    for (std::size_t k = 0; k < m; ++k) {
+      views.push_back(std::make_unique<Scene>(full[k]));
+      scenes.push_back(views.back().get());
+      kept[k].nodes.assign(o.draw_slots, {});
+      kept[k].dirty.assign(o.draw_slots, 1);
+      kept[k].identity.assign(o.geometry_slots, {});
+      kept_at.push_back(&kept[k]);
+    }
+    WorkerCounts scratch_counts;
+    detail::FrameContext ctx;
+    ctx.frame = frame;
+    ctx.steps = steps;
+    ctx.resident = resident.get();
+    ctx.resident_pin = resident;
+    ctx.kept = kept_at;
+    ctx.memos = nullptr;
+    ctx.counts = &scratch_counts;
+    ctx.check = false;
+    detail::Writer w(o, scenes, times, ctx);
+    return w.run(scene);
+  }
+
   /// The one maker of a worker's scene (D6): exactly the owned nodes (OpenedScene::Impl::owned),
   /// each the resident scene's copy, with the resident scene's time and reads, and its view over
   /// the resident scene's nodes through the shared place index (checked at open).
@@ -432,6 +465,16 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
     const auto want = ev.snapshot(frame, shutter_steps, want_d);
+    if (out && !want && beyond_the_oracle(want_d, *out)) {
+      // D15: beyond the oracle. Each scene was compared with Impl::evaluate above; the description
+      // must be the one written again from the full evaluation with nothing kept and no memo.
+      const auto whole = s.written_whole(times, scenes.size());
+      if (!whole || to_snapshot(*whole) != to_snapshot(*out))
+        defect(frame, shutter_steps,
+               "beyond the oracle, and the description differs from the one written from the full evaluation");
+      for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+      return out;
+    }
     if (!want != !out || messages(want_d) != messages(own))
       defect(frame, shutter_steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +

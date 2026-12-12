@@ -139,7 +139,8 @@ int verify(const Args& a) {
   }
   const auto [first, last] = frames_of(a);
   bool ok = true;
-  for (const scene::VerifyMode& m : modes) {
+  for (std::size_t k = 0; k < modes.size(); ++k) {
+    const scene::VerifyMode m = modes[k];
     ir::Diagnostics d;
     const auto r = scene::verify(*bytes, m, first, last, d);
     if (!r) {
@@ -150,6 +151,16 @@ int verify(const Args& a) {
     for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
     std::fflush(stdout);
     ok = ok && r->ok();
+    // D15: a mode of --all-modes whose frames production refuses for its table limit stays, as a
+    // run beyond the oracle; the same mode at 3 and 2 distinct steps, which production writes,
+    // shows the writer's equality with it.
+    if (a.has("--all-modes") && r->beyond_oracle > 0 && m.steps > 3)
+      for (std::uint32_t fewer : {3u, 2u}) {
+        scene::VerifyMode x = m;
+        x.steps = fewer;
+        x.name = m.name + "-as-s" + std::to_string(fewer);
+        modes.insert(modes.begin() + std::ptrdiff_t(k + (fewer == 3 ? 1 : 2)), x);
+      }
   }
   std::fflush(stdout);
   return ok ? 0 : 1;
@@ -317,19 +328,29 @@ int cost(const Args& a) {
   if (!c) return 1;
   auto prod = eval::SceneEvaluator::create(*c, d);
   if (!prod) return 1;
-  std::uint64_t sink = 0;
+  std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0;
   auto t = Clock::now();
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const auto s = prod->snapshot(f, steps, x);
     sink += s ? s->size() : 0;
+    snapshot_refused += s ? 0 : 1;  // past the verifier's table limit, say: after doing the work
   }
   const double snapshot_ms = ms(t);
   t = Clock::now();
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const auto s = prod->snapshot(f, steps, x);
-    if (s) sink += ir::frame_key(std::span<const std::uint8_t>(*s))->bytes[0];
+    if (!s) continue;
+    // The verified form refuses a snapshot past the FlatBuffers verifier's table limit (about a
+    // million tables: 100,002 draws at 8 steps), a trunk limit; such a frame is keyed from its
+    // root unverified, and counted.
+    if (const auto k = ir::frame_key(std::span<const std::uint8_t>(*s))) {
+      sink += k->bytes[0];
+    } else {
+      ++key_refused;
+      sink += ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(s->data())).bytes[0];
+    }
   }
   const double keyed_ms = ms(t);
   scene::Worker w(opened);
@@ -514,6 +535,7 @@ int cost(const Args& a) {
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
+      "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, "
       "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f, "
       "\"scene_maps_kept\": %.1f}, \"n1_scene_copies\": %llu, "
       "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
@@ -525,7 +547,8 @@ int cost(const Args& a) {
       "\"all_of_which_encode\": %.4f, \"one_leaf_then_l2\": %.4f, \"one_group_of_records\": %.4f, "
       "\"one_of_which_encode\": %.4f}, \"sink\": %llu}\n",
       a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
-      frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0,
+      frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0, static_cast<unsigned long long>(snapshot_refused),
+      static_cast<unsigned long long>(key_refused),
       double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
       double(w.counts().scene_maps_kept) / frames,
       static_cast<unsigned long long>(w.counts().scene_copies), w.state_bytes(),

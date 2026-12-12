@@ -10,6 +10,8 @@
 #include <utility>
 
 #include "corpus.h"
+#include "palladion/ir/keys.h"
+#include "palladion/scene/bridge.h"
 #include "glyph_tiling.h"
 
 namespace palladion::scene::test {
@@ -89,6 +91,41 @@ TEST(SceneSparse, AFrameWritesTheMovingGlyphsRecordsAndNoOther) {
     ASSERT_TRUE(r) << messages(d);
     EXPECT_TRUE(r->ok()) << summary(*r);
   }
+}
+
+/// D15: at 7,143 copies and 8 distinct shutter steps a frame holds 800,016 draws, over the
+/// FlatBuffers verifier's table limit, so production refuses it; N1 describes it and counts it
+/// beyond the oracle, and at 3 steps production writes it and the bytes are equal. The test is
+/// tied to its cause: it fails once the limit is lifted (the oracle then writes the frame, and
+/// nothing is beyond it) while the rule still exists.
+TEST(SceneSparse, FramesPastTheVerifiersTableLimitAreBeyondTheOracleAndOnlyThose) {
+  const Typeset ts(kTilingTex);
+  std::uint32_t moving = 0;
+  const auto b = sparse(7143, ts, moving);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  {
+    Worker w(o);
+    const auto desc = w.describe(1, 8, d);
+    ASSERT_TRUE(desc) << messages(d);
+    const std::vector<std::uint8_t> bytes = to_snapshot(*desc);
+    flatbuffers::Verifier by_default(bytes.data(), bytes.size());
+    EXPECT_FALSE(by_default.VerifyBuffer<schema::FrameSnapshot>(nullptr))
+        << "cpp/ir lifted the table limit: remove D15's beyond-the-oracle rule";
+  }
+  VerifyMode eight{"sparse-7143-s8", 8, VerifyMode::Order::InOrder};
+  const auto r8 = verify(b->file, eight, 0, 2, d);
+  ASSERT_TRUE(r8) << messages(d);
+  EXPECT_TRUE(r8->ok()) << summary(*r8);
+  EXPECT_EQ(r8->beyond_oracle, r8->frames)
+      << "cpp/ir lifted the table limit: remove D15's beyond-the-oracle rule\n" << summary(*r8);
+  VerifyMode three{"sparse-7143-s3", 3, VerifyMode::Order::InOrder};
+  const auto r3 = verify(b->file, three, 0, 2, d);
+  ASSERT_TRUE(r3) << messages(d);
+  EXPECT_TRUE(r3->ok()) << summary(*r3);
+  EXPECT_EQ(r3->beyond_oracle, 0u) << summary(*r3);
 }
 
 TEST(SceneSparse, DISABLED_WriteSparsePackages) {
