@@ -1,0 +1,21 @@
+# core: 557 scenes with a bake (557 with an updater V5 names, 0 with only a step V5 does not name)
+  R4 flag (at most refusal 4): 126; left: 431
+  bound on what X refuses and Y builds: 233 of 431; without the fade-only: 138
+    non-fade animation or BB: 73 (BB 16)
+    traceable writer only: 52
+    fade (no non-fade, no BB): 108, of them also a traceable writer: 13
+  none of the record's classes: 198 (not a count of 'both build': mixed containers, a moved span, a layout pose and refusal 1 are not in the record)
+# sample: 294 scenes with a bake (294 with an updater V5 names, 0 with only a step V5 does not name)
+  R4 flag (at most refusal 4): 10; left: 284
+  bound on what X refuses and Y builds: 206 of 284; without the fade-only: 104
+    non-fade animation or BB: 72 (BB 0)
+    traceable writer only: 11
+    fade (no non-fade, no BB): 123, of them also a traceable writer: 21
+  none of the record's classes: 78 (not a count of 'both build': mixed containers, a moved span, a layout pose and refusal 1 are not in the record)
+# control: 1 scenes with a bake (0 with an updater V5 names, 1 with only a step V5 does not name)
+  R4 flag (at most refusal 4): 1; left: 0
+  bound on what X refuses and Y builds: 0 of 0; without the fade-only: 0
+    non-fade animation or BB: 0 (BB 0)
+    traceable writer only: 0
+    fade (no non-fade, no BB): 0, of them also a traceable writer: 0
+  none of the record's classes: 0 (not a count of 'both build': mixed containers, a moved span, a layout pose and refusal 1 are not in the record)

@@ -8,6 +8,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
+#include "palladion/ir/verifier.h"
 
 namespace palladion::ir {
 
@@ -348,11 +349,13 @@ Diagnostics validate_snapshot(const S::FrameSnapshot& snapshot, std::uint32_t sh
 
 Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps,
                               SnapshotChecks checks) {
-  // A buffer its producer built verifies, unless it holds more tables than the
-  // verifier admits (a million): each takes at least 4 bytes, so only a buffer of
-  // 4 MB or more can, and that one is verified under either checks.
-  if (checks == SnapshotChecks::Full || buffer.size() >= 4'000'000) {
-    flatbuffers::Verifier verifier(buffer.data(), buffer.size());
+  // A buffer its producer built (by the object API's Pack, which shares no table) verifies,
+  // unless it holds more tables than the verifier admits (kVerifierMaxTables): each takes at
+  // least 4 bytes, so only a buffer with room for one more than that can, and that one is
+  // verified under either checks. At the limit verifier.h sets, no FlatBuffer (under 2 GiB)
+  // has that room, so `Producer` verifies none.
+  if (checks == SnapshotChecks::Full || buffer.size() >= 4 * (std::uint64_t(kVerifierMaxTables) + 1)) {
+    flatbuffers::Verifier verifier(buffer.data(), buffer.size(), verifier_options());
     if (!verifier.VerifyBuffer<S::FrameSnapshot>(nullptr)) {
       Diagnostics out;
       out.add(code("SNAPSHOT_INVALID"), "buffer: not a FrameSnapshot FlatBuffer");

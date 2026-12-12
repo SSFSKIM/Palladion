@@ -24,6 +24,15 @@ requirements and never relaxes a plan.
   turns it off (it is off under `CI`).
 - A new dependency goes in your own fragment, `deps.d/<child>.lock`, in `deps.lock`'s
   format. Never edit `deps.lock` itself.
+- A system package only some machines need (a CPU Vulkan driver for the machines without a GPU)
+  is an extra, never a base `apt` entry, which every Linux host would install: in your fragment,
+  `[system.linux-x86_64] apt_extras = { <name> = ["<apt package>", ...] }`. Only
+  `tools/bootstrap --extra <name>` installs it, on the machine it runs on, and prints the
+  versions it installed. A job that needs it starts its line with
+  `tools/bootstrap --require-extra <name> &&`: that checks the machine's own packages, prints
+  their versions into the job's log, and otherwise fails naming the fix. A role whose hosted
+  runner needs it lists it in its `bootstrap_extras` (`ci/hosts.toml`); its other machines get
+  it by hand (`tools/on <machine> tools/bootstrap --extra <name>`).
 - `tools/bootstrap --list` shows installs and packages with their sizes.
   `tools/bootstrap --gc` removes the ones no current checkout's lock uses.
 - Remote machines need it too: `tools/on mini tools/bootstrap`, `tools/on l4 tools/bootstrap`.

@@ -1,0 +1,5 @@
+playlist.jsonl (palladion-cpu, 8 wide, 02:22:22Z-03:02:55Z)  42,967 lines  4ae08d91b80c3315fb2ec62eafe8cc82b3f3db33b9f6ec4792f1704d664b8025
+dt0-rerun.jsonl (macOS host, 59 scenes, fixed rider)            916 lines  55e14277f9f4d153cce8fe35cc400a2db6c9cda59877d65b3411b238b850bf29
+playlist-merged.jsonl (the host record with those scenes' rider lines replaced)  9fd817857539c4289b276a1f3399ac6e8bffa4f8cc7f98065286ebcf3d7ab57a
+playlist.py (as run on the host)   ae81cf77de3781a33a2c3b8b04ee43c228aab244cbff3ce6d78d327fce6243c5
+playlist-rerun.py (the rerun's)    ca5147825672c48791918cfcdda755165aa7bb8fb70365fefb009f3a9720e723

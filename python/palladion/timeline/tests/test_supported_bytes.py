@@ -36,7 +36,9 @@ ROOT = Path(__file__).resolve().parents[4]
 NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUPPORTED").read_text().splitlines()
                            if line.strip() and not line.startswith("#")))
 # sha256 of each scene's wire at the base f5d13d3a0, compiled from the repository's root;
-# None: compared with its tree-only wire alone. expr_surface's wire depends on the host's CPU:
+# None: compared with its tree-only wire alone. Each digest is of the wire with schema_version's
+# four bytes zeroed (`base_outcomes.versionless`): a bump of the version moves no digest.
+# expr_surface's wire depends on the host's CPU:
 # the hosted unit runs 48851809391 (at 796e15bd) and 48875346196 (at a6d5d2c5), with no change
 # between the two under python/, examples/, rust/, deps.lock, tools/env or tools/bootstrap,
 # wrote 1a347eee… and d8fd8ada… for it; on one host its wire is 1a347eee… under OpenBLAS's
@@ -44,11 +46,11 @@ NAMES = list(dict.fromkeys(line.split()[0] for line in (ROOT / "examples" / "SUP
 # (OPENBLAS_CORETYPE), and the other four examples' wires do not move.
 TRUNK = {
     "linux": {
-        "foundation_seams": "f46b5332500a8f6f164ec1168ffeecc9f141d56c36db293eb622be2ce89717ba",
+        "foundation_seams": "b0a4784a24710e1941c2d449154ea69113d0cd70ff93dbb319be4f7555b17f1b",
         "expr_surface": None,  # its wire follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "e49120bf183a26b40f142dec27231e2f8cc029b8b90ee3e013f707dddfccd641",
-        "circle_area": "05f88055e0fda1f3b9cef780cea99ae2e03b09850b04e110e05391d23881893d",
-        "camera_pixels": "e1433341e80fae43e6ddb995152f7f30f58979be2758577e2f7fc341a5ea71c9",
+        "vertex_form": "79286ebe3bf819973c54d9c741fde84a927687661cd528813858c215cab07144",
+        "circle_area": "f82fcaa82b602ea68a6c02a5e69d3ce990e77d5a87f86f701706413aa80a93f0",
+        "camera_pixels": "1b191fa008d84f75f0efe3561d396dbc22df8dbb753c4c29f1ad13210208780d",
     },
 }
 
@@ -98,4 +100,6 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
     platform = "linux" if sys.platform.startswith("linux") else sys.platform
     want = TRUNK.get(platform, {}).get(name)
     if want is not None:
-        assert hashlib.sha256(default).hexdigest() == want, f"{name}: not trunk's wire"
+        from .base_outcomes import versionless
+
+        assert hashlib.sha256(versionless(default)).hexdigest() == want, f"{name}: not trunk's wire"

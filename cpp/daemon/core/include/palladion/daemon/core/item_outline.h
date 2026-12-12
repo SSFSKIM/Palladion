@@ -5,10 +5,12 @@
 // The bytes are a PathData of the library's outline exactly as returned: its verbs, and its
 // points in the outline's own units (em, y up). No item transform and no font size are
 // applied, since size and placement belong to TypesetItem.transform. One outline therefore
-// gives one byte string, so equal glyphs share one resource in a package. The library shares
-// a glyph's outline across a batch and keeps it free of position. A rule (PLD_TS_ITEM_RULE)
-// gets an outline of its own, which Y6 version 5 emits already placed in its content, with
-// an identity transform; gate K3.h makes the library emit a shape in its own frame.
+// gives one byte string. At Y6 version 6 (PLD_TS_ABI_VERSION, palladion_typeset.h, Drawing)
+// every outline the library returns is free of position: a glyph's in its own em, a shape's (a
+// rule, PLD_TS_ITEM_RULE, a stroke, a frame) and a glyph assembly's in the frame the layout
+// drew it in, at its own size, with its position in the item's transform; and equal outlines
+// are one entry of the batch's table. So equal glyphs, and equal shapes, share one resource in
+// a package.
 #pragma once
 #include <cstdint>
 #include <span>
