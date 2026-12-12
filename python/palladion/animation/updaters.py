@@ -241,7 +241,7 @@ what span, for classing them (`suspenders`); the spans over which Manim's suspen
 holds an object, clustered as the freeze clusters, which a step clip is split around
 (`suspension_spans`); the nodes a suspending item animates (`suspended`, which this base
 already answers); where an object is on Manim's scene lists (`on_lists`, V3's read of its
-scene-list model, whose result types `Edge`, `Span`, `OnLists` and `STOPPED` are this
+scene-list model, whose result types `Edge`, `Span`, `OnLists` and `STOPPED` are `schedule`'s
 module's until V3's land); the live rule that drops an animation's own change of a property an
 updater writes through its argument (`live`). An animation beside an updater on another
 object that writes what the updater writes waits for the compile too (`beside`). The
