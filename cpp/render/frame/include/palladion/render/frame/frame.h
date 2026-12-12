@@ -206,8 +206,9 @@ struct FrameStats {
   // records Tier0 only in its first recording, so there it has neither a time nor a missing bracket.
   std::array<PassTime, kPassCount> passes{};
   // The expression pre-pass's evaluation passes over every recording of the frame, by evaluator
-  // (expr::PrepassStats: tape_dispatches, kernel_dispatches). The two evaluators' frames are
-  // bit-identical, so this is how a caller tells which one ran; both 0 without KernelGeometry draws.
+  // (expr::PrepassStats: tape_dispatches, kernel_dispatches). The two evaluators' frames agree within
+  // S5's tolerance and not bit for bit (render/expr/prepass.h), so a picture need not show which one
+  // ran: these counts tell a caller. Both 0 without KernelGeometry draws.
   std::uint64_t prepass_tape = 0;
   std::uint64_t prepass_kernel = 0;
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)

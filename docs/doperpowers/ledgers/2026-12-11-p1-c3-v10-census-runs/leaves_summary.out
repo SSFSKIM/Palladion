@@ -1,0 +1,31 @@
+# leaves pass, under the release's skipping play
+population: 1021 units, 333 videos, 4983 scenes; import failures 4; scenes raised 163; units exiting with status 1 23
+play-count check against the census: 407 scenes differ and are left out (their plays with an .animate leaf: 1672)
+counted: 4576 scenes, 128752 plays; plays with an .animate leaf 14910
+
+## plays with two or more .animate leaves on one mobject
+  all: 11 plays, 10 scenes, 9 files, 8 videos
+  of those, two or more holding one target object (the shared target): 8 plays, 7 scenes, 6 files, 5 videos
+  of those, two or more holding separate targets (built where written): 3 plays, 3 scenes, 3 files, 3 videos
+  shared target, builder calls differ: 6 plays, 6 scenes, 5 files, 4 videos
+  shared target, every builder call the same: 2 plays, 1 scenes, 1 files, 1 videos
+    of those, with an incremental verb (shift, scale, rotate, ...: a repeat would have added, the shared target applies it once): 0
+  shared target by where the pair stands: {'top level of the play': 7, 'Succession': 1}
+  shared target and calls differ, by where: {'top level of the play': 5, 'Succession': 1}
+  shared target and calls differ, by the calls: {'set_fill / set_stroke': 76, 'set_opacity': 32, 'set_color': 1}
+   e.g. ranal-u1c01-counting-infinity/source/repair/scenes.py:1269 S12_Payoff (play 15, top level of the play): set_stroke; set_fill
+   e.g. osc-fr/source/scenes.py:763 S10_FR2_SeriesIdea (play 1, top level of the play): set_stroke; set_fill
+   e.g. osc-fr/source/scenes.py:946 S12_FR2_Parallel (play 1, top level of the play): set_stroke; set_fill
+   e.g. ranal-u1c01-counting-infinity/source/scenes.py:1262 S12_Payoff (play 15, top level of the play): set_stroke; set_fill
+   e.g. geminival-u1c01-moles-mass-spectra/source/scenes.py:716 S06_MassSpectrometer (play 16, Succession): set_opacity; set_opacity
+   e.g. amc10-u4c02-step-by-step/source/scenes.py:127 S02_Journey (play 22, top level of the play): set_color; set_color
+
+## Succession or lagged members after the first that are .animate leaves (any object)
+  plays: 149 plays, 91 scenes, 67 files, 47 videos
+  leaves: 1315; in a Succession 102, lagged 1213
+   e.g. calcab-u2c01-defining-derivative/source/scenes.py:1654 S11_Payoff (play 6): 3 members, LaggedStart lag 0.28
+   e.g. apchem-u9c01-entropy/source/scenes.py:1543 S14_Payoff (play 16): 4 members, LaggedStart lag 0.25
+   e.g. local-lucmp1-u1c03-lu/source/S08_LDU.py:94 S08_LDU (play 23): 2 members, LaggedStart lag 0.5
+   e.g. amc10-u6c02-right-triangles/source/scenes.py:310 S03_Triples (play 5): 8 members, LaggedStart lag 0.15
+   e.g. amc10-u6c02-right-triangles/source/scenes.py:314 S03_Triples (play 7): 15 members, LaggedStart lag 0.1
+   e.g. amc10-u6c02-right-triangles/source/scenes.py:318 S03_Triples (play 9): 24 members, LaggedStart lag 0.05

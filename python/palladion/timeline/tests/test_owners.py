@@ -2717,6 +2717,7 @@ def _compiled_as_in_manim(case, tmp_path, fps: int = 30) -> int:
         plays += 1
         if case.get("copies"):
             want = {**want, "members": {g: [x for x in m if x != "?"] for g, m in want["members"].items()}}
+        want = {k: v for k, v in want.items() if k != "made"}  # TransformMatchingShapes' groups: the replay's
         assert seen == want, (case["name"], plays, seen, want)
     return plays
 
@@ -2953,7 +2954,7 @@ def _copy_edited(case) -> bool:
     return False
 
 
-def _stops_or_matches(case, states, refused: bool = False, lists: bool = True) -> str:
+def _stops_or_matches(case, states, refused: bool = False, lists: bool = True, counts: dict | None = None) -> str:
     """The guards' property on one case (`guarded.json`): with the guards on, at every play
     the model has stopped (`Unported`), or its lists and members are the record's, a member
     list's faded copies (Manim's "?") left out; and a play in which Manim edits a member
@@ -2964,7 +2965,10 @@ def _stops_or_matches(case, states, refused: bool = False, lists: bool = True) -
     not know (a `TransformMatchingShapes`' keys). Without `lists`, only that the model stops
     at or before every play in which Manim edits a member list holding a copy or puts one
     on a scene list (a Parallel whose leaves end apart: its lists are the model's
-    overlapping plays', each set up and cleaned up apart, which Manim's one play is not)."""
+    overlapping plays', each set up and cleaned up apart, which Manim's one play is not).
+    The members of TransformMatchingShapes' groups the record holds (its `made`, copies
+    stripped as from `members`) are compared where the states carry them (the replay's,
+    `Replay.states`); `counts["made"]`, when given, counts the plays where they were."""
     authored = {n: list(m) for n, _, m in case.get("parents", ())} | {n: list(m) for n, m in case["groups"]}
     before = dict(authored)
     states = iter(states)
@@ -2991,6 +2995,13 @@ def _stops_or_matches(case, states, refused: bool = False, lists: bool = True) -
         assert not edited and not on_lists, (case["name"], i, "Manim edited a list holding a copy "
                                              "and the model did not stop", edited, want)
         stripped = {**want, "members": {g: _strip(m) for g, m in want["members"].items()}}
+        if "made" in want:
+            if "made" in got:
+                stripped["made"] = {g: None if m is None else _strip(m) for g, m in want["made"].items()}
+                if counts is not None:
+                    counts["made"] = counts.get("made", 0) + 1
+            else:  # the compile's states (`_compiled_states`) carry no TransformMatchingShapes groups: the replay's
+                del stripped["made"]
         assert got == stripped or not lists, (case["name"], i, got, stripped)
         before.update(want["members"])
     return "matched"
@@ -3048,8 +3059,9 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
     outcomes: dict = {}
     compiled = apart = 0
     par: dict = {}
+    made: dict = {}  # plays where the replay's TransformMatchingShapes groups were compared with the record's
     for case in GUARDED["cases"]:
-        got = _stops_or_matches(case, Replay(case).states(guard=True))
+        got = _stops_or_matches(case, Replay(case).states(guard=True), counts=made)
         outcomes.setdefault(got, []).append(case["name"])
         if _writable(case) and (_plays_as_in_manim(case) or _ends_as_given(case)):
             # a Parallel whose leaves end apart: the model's overlapping plays, its copies checked after the last
@@ -3065,6 +3077,7 @@ def test_with_the_guards_on_the_model_stops_or_leaves_manims_lists(tmp_path):
     # the population holds the shapes the record's cut turns on: a kind that never changes a member list
     # beside an alignment in its play, meeting its families, and a later write into the partner's family
     # of an alignment met in its play
+    assert made.get("made", 0) > 0, "no play compared a TransformMatchingShapes group with the record's `made`"
     shapes = [_met_shapes(case) for case in GUARDED["cases"]]
     assert sum(a for a, _ in shapes) >= 150 and sum(b for _, b in shapes) >= 60, \
         (sum(a for a, _ in shapes), sum(b for _, b in shapes))
@@ -3177,8 +3190,8 @@ def test_a_reversed_write_stops_the_model_where_a_replace_or_a_split_comes_betwe
         "Manim's scene lists does not port while those lists are reversed. " in str(e), str(e)
     first = _record("unwrite_first")
     assert [a["a"] for a in first["steps"][1][1]] == ["Unwrite", "ReplacementTransform"] and \
-        {k: v for k, v in first.items() if k not in ("name", "steps", "after")} == \
-        {k: v for k, v in stop.items() if k not in ("name", "steps", "after")}  # the nearest neighbour: the order alone
+        {k: v for k, v in first.items() if k not in ("name", "steps", "after", "start")} == \
+        {k: v for k, v in stop.items() if k not in ("name", "steps", "after", "start")}  # the nearest neighbour: the order alone
     for name in ("unwrite_first", "unwrite_alone", "unwrite_kept", "unwrite_unreversed", "unwrite_beside_quiet",
                  "unwrite_beside_add"):
         Replay(_record(name)).run(guard=True)
