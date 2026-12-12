@@ -1,0 +1,193 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+FadeIn target_position: covered play(b.animate.shift(RIGHT), FadeIn(a, target_position=b)); a at (-2, 0) not on
+  frame 0: red on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 0.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 0.01144658; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 0.04128566; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 0.11403653; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 0.265806578; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 0.5; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 0.734193422; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 0.88596347; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 0.95871434; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 0.98855342; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+FadeOut target_position: covered play(b.animate.shift(RIGHT), FadeOut(a, target_position=b)); a at (-2, 0)
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 0.98855342; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 0.95871434; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 0.88596347; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 0.734193422; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 0.5; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 0.265806578; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 0.11403653; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 0.04128566; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 0.01144658; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red off centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+GrowFromPoint: covered play(b.animate.shift(RIGHT), GrowFromPoint(a, b)); a at (-2, 0) not on
+  frame 0: red on centre (0.0, 1.0) box (0.0, 1.0, 0.0, 1.0) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-0.022893159, 0.98855342) box (-0.025754804, 0.985691776, -0.020031514, 0.991415065) opacity 1.0; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-0.08257132, 0.95871434) box (-0.092892735, 0.948392925, -0.072249905, 0.969035755) opacity 1.0; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-0.22807306, 0.88596347) box (-0.256582193, 0.857454337, -0.199563928, 0.914472602) opacity 1.0; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-0.531613156, 0.734193422) box (-0.598064801, 0.667741777, -0.465161512, 0.800645066) opacity 1.0; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.125, 0.375, -0.875, 0.625) opacity 1.0; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-1.468386844, 0.265806578) box (-1.651935199, 0.082258223, -1.284838488, 0.449354934) opacity 1.0; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-1.77192694, 0.11403653) box (-1.993417807, -0.107454337, -1.550436072, 0.335527398) opacity 1.0; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-1.91742868, 0.04128566) box (-2.157107265, -0.198392925, -1.677750095, 0.280964245) opacity 1.0; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-1.977106841, 0.01144658) box (-2.224245196, -0.235691776, -1.729968486, 0.258584935) opacity 1.0; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+builder next_to: covered play(b.animate.shift(RIGHT), a.animate.next_to(b, DOWN)); a at (-2, 0)
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.002861645) box (-2.227106841, -0.247138355, -1.727106841, 0.252861645) opacity 1.0; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.010321415) box (-2.16742868, -0.239678585, -1.66742868, 0.260321415) opacity 1.0; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.028509133) box (-2.02192694, -0.221490867, -1.52192694, 0.278509133) opacity 1.0; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.066451645) box (-1.718386844, -0.183548355, -1.218386844, 0.316451645) opacity 1.0; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.125) box (-1.25, -0.125, -0.75, 0.375) opacity 1.0; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.183548355) box (-0.781613156, -0.066451645, -0.281613156, 0.433548355) opacity 1.0; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.221490867) box (-0.47807306, -0.028509133, 0.02192694, 0.471490867) opacity 1.0; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.239678585) box (-0.33257132, -0.010321415, 0.16742868, 0.489678585) opacity 1.0; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.247138355) box (-0.272893159, -0.002861645, 0.227106841, 0.497138355) opacity 1.0; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (0.0, 0.25) box (-0.25, 0.0, 0.25, 0.5) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+builder move_to: covered play(b.animate.shift(RIGHT), a.animate.move_to(b)); a at (-2, 0)
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 1.0; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 1.0; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 1.0; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 1.0; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 1.0; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 1.0; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 1.0; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 1.0; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 1.0; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+builder align_to: covered play(b.animate.shift(RIGHT), a.animate.align_to(b, LEFT)); a at (-2, 0)
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.0) box (-2.227106841, -0.25, -1.727106841, 0.25) opacity 1.0; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.0) box (-2.16742868, -0.25, -1.66742868, 0.25) opacity 1.0; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.0) box (-2.02192694, -0.25, -1.52192694, 0.25) opacity 1.0; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.0) box (-1.718386844, -0.25, -1.218386844, 0.25) opacity 1.0; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.0) box (-1.25, -0.25, -0.75, 0.25) opacity 1.0; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.0) box (-0.781613156, -0.25, -0.281613156, 0.25) opacity 1.0; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.0) box (-0.47807306, -0.25, 0.02192694, 0.25) opacity 1.0; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.0) box (-0.33257132, -0.25, 0.16742868, 0.25) opacity 1.0; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.0) box (-0.272893159, -0.25, 0.227106841, 0.25) opacity 1.0; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+FocusOn: covered play(b.animate.shift(RIGHT), FocusOn(b, color=RED, run_time=1)); its dot red
+  frame 0: red on centre (0.0, 0.0) box (-11.111111111, -11.111111111, 11.111111111, 11.111111111) opacity 0.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (0.000131024, 0.01144658) box (-10.98379587, -10.972480314, 10.984057918, 10.995373474) opacity 0.002289316; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (0.001704506, 0.04128566) box (-10.650677052, -10.611095898, 10.654086064, 10.693667218) opacity 0.008257132; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (0.01300433, 0.11403653) box (-9.831034224, -9.730002024, 9.857042885, 9.958075085) opacity 0.022807306; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (0.070653137, 0.265806578) box (-8.087051551, -7.89189811, 8.228357825, 8.423511266) opacity 0.053161316; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (0.25, 0.5) box (-5.305555556, -5.055555556, 5.805555556, 6.055555556) opacity 0.1; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (0.539039981, 0.734193422) box (-2.414366442, -2.219213001, 3.492446404, 3.687599845) opacity 0.146838684; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (0.78493127, 0.88596347) box (-0.482141287, -0.381109087, 2.052003827, 2.153036026) opacity 0.177192694; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (0.919133186, 0.95871434) box (0.460403633, 0.499984787, 1.377862739, 1.417443893) opacity 0.191742868; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (0.977237865, 0.98855342) box (0.850053648, 0.861369203, 1.104422082, 1.115737638) opacity 0.197710684; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red off centre (0.98855342, 1.0) box (0.98855342, 1.0, 0.98855342, 1.0) opacity 0.2; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+MoveAlongPath: covered play(path.animate.shift(UP), MoveAlongPath(a, path)); path the Line (-1, 0)->(1, 0) on the scene
+  frame 0: red on centre (-1.0, 0.0) box (-1.25, -0.25, -0.75, 0.25) opacity 1.0
+  frame 1: red on centre (-0.977106841, 0.01144658) box (-1.227106841, -0.23855342, -0.727106841, 0.26144658) opacity 1.0
+  frame 2: red on centre (-0.91742868, 0.04128566) box (-1.16742868, -0.20871434, -0.66742868, 0.29128566) opacity 1.0
+  frame 3: red on centre (-0.77192694, 0.11403653) box (-1.02192694, -0.13596347, -0.52192694, 0.36403653) opacity 1.0
+  frame 4: red on centre (-0.468386844, 0.265806578) box (-0.718386844, 0.015806578, -0.218386844, 0.515806578) opacity 1.0
+  frame 5: red on centre (-0.0, 0.5) box (-0.25, 0.25, 0.25, 0.75) opacity 1.0
+  frame 6: red on centre (0.468386844, 0.734193422) box (0.218386844, 0.484193422, 0.718386844, 0.984193422) opacity 1.0
+  frame 7: red on centre (0.77192694, 0.88596347) box (0.52192694, 0.63596347, 1.02192694, 1.13596347) opacity 1.0
+  frame 8: red on centre (0.91742868, 0.95871434) box (0.66742868, 0.70871434, 1.16742868, 1.20871434) opacity 1.0
+  frame 9: red on centre (0.977106841, 0.98855342) box (0.727106841, 0.73855342, 1.227106841, 1.23855342) opacity 1.0
+  frame 10: red on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+TransformFromCopy source: covered play(b.animate.shift(RIGHT), TransformFromCopy(b, a)); a the target at (-2, 0) not on
+  frame 0: red on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0; blue on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0
+  frame 1: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 1.0; blue on centre (0.01144658, 1.0) box (-0.23855342, 0.75, 0.26144658, 1.25) opacity 1.0
+  frame 2: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 1.0; blue on centre (0.04128566, 1.0) box (-0.20871434, 0.75, 0.29128566, 1.25) opacity 1.0
+  frame 3: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 1.0; blue on centre (0.11403653, 1.0) box (-0.13596347, 0.75, 0.36403653, 1.25) opacity 1.0
+  frame 4: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 1.0; blue on centre (0.265806578, 1.0) box (0.015806578, 0.75, 0.515806578, 1.25) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 1.0; blue on centre (0.5, 1.0) box (0.25, 0.75, 0.75, 1.25) opacity 1.0
+  frame 6: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 1.0; blue on centre (0.734193422, 1.0) box (0.484193422, 0.75, 0.984193422, 1.25) opacity 1.0
+  frame 7: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 1.0; blue on centre (0.88596347, 1.0) box (0.63596347, 0.75, 1.13596347, 1.25) opacity 1.0
+  frame 8: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 1.0; blue on centre (0.95871434, 1.0) box (0.70871434, 0.75, 1.20871434, 1.25) opacity 1.0
+  frame 9: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 1.0; blue on centre (0.98855342, 1.0) box (0.73855342, 0.75, 1.23855342, 1.25) opacity 1.0
+  frame 10: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, 1.0) box (0.75, 0.75, 1.25, 1.25) opacity 1.0
+FadeOut target_position beside a move: covered play(MoveAlongPath(b, ...), FadeOut(a, target_position=b))
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 0.98855342; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 0.95871434; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 0.88596347; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 0.734193422; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 0.5; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 0.265806578; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 0.11403653; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 0.04128566; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 0.01144658; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red off centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+GrowFromPoint beside a move: covered play(MoveAlongPath(b, ...), GrowFromPoint(a, b)); a not on
+  frame 0: red on centre (-1.0, -1.0) box (-1.0, -1.0, -1.0, -1.0) opacity 1.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-1.01144658, -0.98855342) box (-1.014308224, -0.991415065, -1.008584935, -0.985691776) opacity 1.0; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-1.04128566, -0.95871434) box (-1.051607075, -0.969035755, -1.030964245, -0.948392925) opacity 1.0; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-1.11403653, -0.88596347) box (-1.142545663, -0.914472602, -1.085527398, -0.857454337) opacity 1.0; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-1.265806578, -0.734193422) box (-1.332258223, -0.800645066, -1.199354934, -0.667741777) opacity 1.0; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (-1.5, -0.5) box (-1.625, -0.625, -1.375, -0.375) opacity 1.0; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (-1.734193422, -0.265806578) box (-1.917741777, -0.449354934, -1.550645066, -0.082258223) opacity 1.0; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (-1.88596347, -0.11403653) box (-2.107454337, -0.335527398, -1.664472602, 0.107454337) opacity 1.0; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (-1.95871434, -0.04128566) box (-2.198392925, -0.280964245, -1.719035755, 0.198392925) opacity 1.0; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (-1.98855342, -0.01144658) box (-2.235691776, -0.258584935, -1.741415065, 0.235691776) opacity 1.0; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+builder next_to beside a move: covered play(MoveAlongPath(b, ...), a.animate.next_to(b, DOWN))
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.002861645) box (-2.227106841, -0.247138355, -1.727106841, 0.252861645) opacity 1.0; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.010321415) box (-2.16742868, -0.239678585, -1.66742868, 0.260321415) opacity 1.0; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.028509133) box (-2.02192694, -0.221490867, -1.52192694, 0.278509133) opacity 1.0; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.066451645) box (-1.718386844, -0.183548355, -1.218386844, 0.316451645) opacity 1.0; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (-1.0, 0.125) box (-1.25, -0.125, -0.75, 0.375) opacity 1.0; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.183548355) box (-0.781613156, -0.066451645, -0.281613156, 0.433548355) opacity 1.0; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.221490867) box (-0.47807306, -0.028509133, 0.02192694, 0.471490867) opacity 1.0; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.239678585) box (-0.33257132, -0.010321415, 0.16742868, 0.489678585) opacity 1.0; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.247138355) box (-0.272893159, -0.002861645, 0.227106841, 0.497138355) opacity 1.0; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red on centre (0.0, 0.25) box (-0.25, 0.0, 0.25, 0.5) opacity 1.0; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+builder move_to beside a move: covered play(MoveAlongPath(b, ...), a.animate.move_to(b))
+  frame 0: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-1.977106841, 0.01144658) box (-2.227106841, -0.23855342, -1.727106841, 0.26144658) opacity 1.0; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-1.91742868, 0.04128566) box (-2.16742868, -0.20871434, -1.66742868, 0.29128566) opacity 1.0; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-1.77192694, 0.11403653) box (-2.02192694, -0.13596347, -1.52192694, 0.36403653) opacity 1.0; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-1.468386844, 0.265806578) box (-1.718386844, 0.015806578, -1.218386844, 0.515806578) opacity 1.0; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (-1.0, 0.5) box (-1.25, 0.25, -0.75, 0.75) opacity 1.0; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (-0.531613156, 0.734193422) box (-0.781613156, 0.484193422, -0.281613156, 0.984193422) opacity 1.0; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (-0.22807306, 0.88596347) box (-0.47807306, 0.63596347, 0.02192694, 1.13596347) opacity 1.0; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (-0.08257132, 0.95871434) box (-0.33257132, 0.70871434, 0.16742868, 1.20871434) opacity 1.0; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (-0.022893159, 0.98855342) box (-0.272893159, 0.73855342, 0.227106841, 1.23855342) opacity 1.0; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red on centre (0.0, 1.0) box (-0.25, 0.75, 0.25, 1.25) opacity 1.0; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+FocusOn beside a move: covered play(MoveAlongPath(b, ...), FocusOn(b, color=RED, run_time=1)); its dot red
+  frame 0: red on centre (0.0, 0.0) box (-11.111111111, -11.111111111, 11.111111111, 11.111111111) opacity 0.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-0.009157264, -0.01144658) box (-10.993084158, -10.995373474, 10.97476963, 10.972480314) opacity 0.002289316; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-0.024771396, -0.04128566) box (-10.677152954, -10.693667218, 10.627610162, 10.611095898) opacity 0.008257132; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-0.045614612, -0.11403653) box (-9.889653167, -9.958075085, 9.798423943, 9.730002024) opacity 0.022807306; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-0.053161316, -0.265806578) box (-8.210866004, -8.423511266, 8.104543373, 7.89189811) opacity 0.053161316; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (0.0, -0.5) box (-5.555555556, -6.055555556, 5.555555556, 5.055555556) opacity 0.1; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (0.146838684, -0.734193422) box (-2.806567738, -3.687599845, 3.100245107, 2.219213001) opacity 0.146838684; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (0.354385388, -0.88596347) box (-0.912687169, -2.153036026, 1.621457945, 0.381109087) opacity 0.177192694; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (0.575228604, -0.95871434) box (0.116499051, -1.417443893, 1.033958157, -0.499984787) opacity 0.191742868; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (0.790842736, -0.98855342) box (0.663658519, -1.115737638, 0.918026953, -0.861369203) opacity 0.197710684; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red off centre (0.8, -1.0) box (0.8, -1.0, 0.8, -1.0) opacity 0.2; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+TransformFromCopy source beside a move: covered play(MoveAlongPath(b, ...), TransformFromCopy(b, a)); a not on
+  frame 0: red on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0; blue on centre (-1.0, -1.0) box (-1.25, -1.25, -0.75, -0.75) opacity 1.0
+  frame 1: red on centre (-1.01144658, -0.98855342) box (-1.26144658, -1.23855342, -0.76144658, -0.73855342) opacity 1.0; blue on centre (-0.8, -1.0) box (-1.05, -1.25, -0.55, -0.75) opacity 1.0
+  frame 2: red on centre (-1.04128566, -0.95871434) box (-1.29128566, -1.20871434, -0.79128566, -0.70871434) opacity 1.0; blue on centre (-0.6, -1.0) box (-0.85, -1.25, -0.35, -0.75) opacity 1.0
+  frame 3: red on centre (-1.11403653, -0.88596347) box (-1.36403653, -1.13596347, -0.86403653, -0.63596347) opacity 1.0; blue on centre (-0.4, -1.0) box (-0.65, -1.25, -0.15, -0.75) opacity 1.0
+  frame 4: red on centre (-1.265806578, -0.734193422) box (-1.515806578, -0.984193422, -1.015806578, -0.484193422) opacity 1.0; blue on centre (-0.2, -1.0) box (-0.45, -1.25, 0.05, -0.75) opacity 1.0
+  frame 5: red on centre (-1.5, -0.5) box (-1.75, -0.75, -1.25, -0.25) opacity 1.0; blue on centre (-0.0, -1.0) box (-0.25, -1.25, 0.25, -0.75) opacity 1.0
+  frame 6: red on centre (-1.734193422, -0.265806578) box (-1.984193422, -0.515806578, -1.484193422, -0.015806578) opacity 1.0; blue on centre (0.2, -1.0) box (-0.05, -1.25, 0.45, -0.75) opacity 1.0
+  frame 7: red on centre (-1.88596347, -0.11403653) box (-2.13596347, -0.36403653, -1.63596347, 0.13596347) opacity 1.0; blue on centre (0.4, -1.0) box (0.15, -1.25, 0.65, -0.75) opacity 1.0
+  frame 8: red on centre (-1.95871434, -0.04128566) box (-2.20871434, -0.29128566, -1.70871434, 0.20871434) opacity 1.0; blue on centre (0.6, -1.0) box (0.35, -1.25, 0.85, -0.75) opacity 1.0
+  frame 9: red on centre (-1.98855342, -0.01144658) box (-2.23855342, -0.26144658, -1.73855342, 0.23855342) opacity 1.0; blue on centre (0.8, -1.0) box (0.55, -1.25, 1.05, -0.75) opacity 1.0
+  frame 10: red on centre (-2.0, 0.0) box (-2.25, -0.25, -1.75, 0.25) opacity 1.0; blue on centre (1.0, -1.0) box (0.75, -1.25, 1.25, -0.75) opacity 1.0
+MoveAlongPath beside Create(path): covered play(Create(path), MoveAlongPath(a, path)); path (-1, 0)->(1, 0) not on
+  frame 0: red on centre (-1.0, 0.0) box (-1.25, -0.25, -0.75, 0.25) opacity 1.0
+  frame 1: red on centre (-0.999737952, 0.0) box (-1.249737952, -0.25, -0.749737952, 0.25) opacity 1.0
+  frame 2: red on centre (-0.996590989, 0.0) box (-1.246590989, -0.25, -0.746590989, 0.25) opacity 1.0
+  frame 3: red on centre (-0.97399134, 0.0) box (-1.22399134, -0.25, -0.72399134, 0.25) opacity 1.0
+  frame 4: red on centre (-0.858693726, 0.0) box (-1.108693726, -0.25, -0.608693726, 0.25) opacity 1.0
+  frame 5: red on centre (-0.5, 0.0) box (-0.75, -0.25, -0.25, 0.25) opacity 1.0
+  frame 6: red on centre (0.078079962, 0.0) box (-0.171920038, -0.25, 0.328079962, 0.25) opacity 1.0
+  frame 7: red on centre (0.56986254, 0.0) box (0.31986254, -0.25, 0.81986254, 0.25) opacity 1.0
+  frame 8: red on centre (0.838266372, 0.0) box (0.588266372, -0.25, 1.088266372, 0.25) opacity 1.0
+  frame 9: red on centre (0.95447573, 0.0) box (0.70447573, -0.25, 1.20447573, 0.25) opacity 1.0
+  frame 10: red on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0

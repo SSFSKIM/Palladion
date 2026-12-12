@@ -1,0 +1,361 @@
+manim.__version__ = 0.20.1
+
+### a single .animate on P; P and its child C each have a dt updater (two levels)
+
+--- self.play starts
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [P itself holding C itself]; a 0.1 s play of an unrelated triangle follows
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P at update_to_time, on a copy: _MethodAnimation.starting_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.starting_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_copy: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 3
+    in the play: C at finish, on C itself: 2
+    in the play: P at finish, on P itself: 1
+    in the play: P at play_internal, on P itself: 1
+    in the play: C at play_internal, on C itself: 1
+    in the triangle's play after it: P at update_to_time, on P itself: 3
+    in the triangle's play after it: C at update_to_time, on C itself: 3
+    in the triangle's play after it: P at play_internal, on P itself: 1
+    in the triangle's play after it: C at play_internal, on C itself: 1
+
+### the same with three levels (P > C > G)
+
+--- self.play starts
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  G        dt=0         finish                 on G itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  G        dt=0         finish                 on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  G        dt=0         finish                 on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  G        dt=0         play_internal          on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [P itself holding C itself]; a 0.1 s play of an unrelated triangle follows
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  G        dt=0.0       update_to_time         on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  G        dt=0.033333  update_to_time         on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  G        dt=0.033333  update_to_time         on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  G        dt=0         play_internal          on G itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P at update_to_time, on a copy: _MethodAnimation.starting_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.starting_mobject (a member of it): 3
+    in the play: G at update_to_time, on a copy: _MethodAnimation.starting_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 3
+    in the play: G at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_copy: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 3
+    in the play: G at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 3
+    in the play: G at finish, on G itself: 3
+    in the play: C at finish, on C itself: 2
+    in the play: P at finish, on P itself: 1
+    in the play: P at play_internal, on P itself: 1
+    in the play: C at play_internal, on C itself: 1
+    in the play: G at play_internal, on G itself: 1
+    in the triangle's play after it: P at update_to_time, on P itself: 3
+    in the triangle's play after it: C at update_to_time, on C itself: 3
+    in the triangle's play after it: G at update_to_time, on G itself: 3
+    in the triangle's play after it: P at play_internal, on P itself: 1
+    in the triangle's play after it: C at play_internal, on C itself: 1
+    in the triangle's play after it: G at play_internal, on G itself: 1
+
+### AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C
+
+--- self.play starts
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:121 < update_to_time@scene/scene.py:1692
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < resume_updating@mobject/mobject.py:1214 < finish@animation/composition.py:108
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/composition.py:108
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/composition.py:108
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/composition.py:108
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/composition.py:108
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/composition.py:108
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/composition.py:108
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [Group (not an original) holding P itself, C itself]; a 0.1 s play of an unrelated triangle follows
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_mobject: 2
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 2
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_copy: 2
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 2
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject: 2
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy: 2
+    in the play: C at finish, on C itself: 8
+    in the play: P at finish, on P itself: 3
+    in the play: P at play_internal, on P itself: 1
+    in the play: C at play_internal, on C itself: 2
+    in the triangle's play after it: P at update_to_time, on P itself: 3
+    in the triangle's play after it: C at update_to_time, on C itself: 6
+    in the triangle's play after it: P at play_internal, on P itself: 1
+    in the triangle's play after it: C at play_internal, on C itself: 2
+
+### Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s
+
+--- self.play starts
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_mobjects@animation/composition.py:252 < update_to_time@scene/scene.py:1692
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < resume_updating@mobject/mobject.py:1214 < finish@animation/animation.py:227
+  P        dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  C        dt=0         finish                 on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [Group (not an original) holding P itself]; a 0.1 s play of an unrelated triangle follows
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P at update_to_time, on a copy: _MethodAnimation.starting_mobject: 6
+    in the play: C at update_to_time, on a copy: _MethodAnimation.starting_mobject (a member of it): 6
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_mobject: 6
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 6
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_copy: 6
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 6
+    in the play: C at finish, on C itself: 4
+    in the play: P at finish, on P itself: 2
+    in the play: P at play_internal, on P itself: 1
+    in the play: C at play_internal, on C itself: 1
+    in the triangle's play after it: P at update_to_time, on P itself: 3
+    in the triangle's play after it: C at update_to_time, on C itself: 3
+    in the triangle's play after it: P at play_internal, on P itself: 1
+    in the triangle's play after it: C at play_internal, on C itself: 1
+
+### a single .animate on P with suspend_mobject_updating=False (two levels)
+
+--- self.play starts
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  C        dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy (a member of it) update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [P itself holding C itself]; a 0.1 s play of an unrelated triangle follows
+  P        dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.0       update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  C        dt=0.033333  update_to_time         on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P        dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  C        dt=0         play_internal          on C itself                                     update@mobject/mobject.py:936 < update@mobject/mobject.py:941 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P at update_to_time, on a copy: _MethodAnimation.starting_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.starting_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_mobject: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_mobject (a member of it): 3
+    in the play: P at update_to_time, on a copy: _MethodAnimation.target_copy: 3
+    in the play: C at update_to_time, on a copy: _MethodAnimation.target_copy (a member of it): 3
+    in the play: P at update_to_time, on P itself: 3
+    in the play: C at update_to_time, on C itself: 3
+    in the play: P at play_internal, on P itself: 1
+    in the play: C at play_internal, on C itself: 1
+    in the triangle's play after it: P at update_to_time, on P itself: 3
+    in the triangle's play after it: C at update_to_time, on C itself: 3
+    in the triangle's play after it: P at play_internal, on P itself: 1
+    in the triangle's play after it: C at play_internal, on C itself: 1
+
+### a non-dt updater listed before a dt updater on one mobject P (no child)
+
+--- self.play starts
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.0       update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.0       update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.0       update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.starting_mobject    update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_mobject      update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:938 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P dt     dt=0.033333  update_to_time         on a copy: _MethodAnimation.target_copy         update@mobject/mobject.py:936 < update_mobjects@animation/animation.py:298 < update_to_time@scene/scene.py:1692
+  P plain  dt=None      finish                 on P itself                                     update@mobject/mobject.py:938 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P dt     dt=0         finish                 on P itself                                     update@mobject/mobject.py:936 < resume_updating@mobject/mobject.py:1215 < finish@animation/animation.py:227
+  P plain  dt=None      play_internal          on P itself                                     update@mobject/mobject.py:938 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  P dt     dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+--- self.play returned; scene.mobjects is now [P itself]; a 0.1 s play of an unrelated triangle follows
+  P plain  dt=None      update_to_time         on P itself                                     update@mobject/mobject.py:938 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P dt     dt=0.0       update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P plain  dt=None      update_to_time         on P itself                                     update@mobject/mobject.py:938 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P dt     dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P plain  dt=None      update_to_time         on P itself                                     update@mobject/mobject.py:938 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P dt     dt=0.033333  update_to_time         on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < update_to_time@scene/scene.py:1695
+  P plain  dt=None      play_internal          on P itself                                     update@mobject/mobject.py:938 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  P dt     dt=0         play_internal          on P itself                                     update@mobject/mobject.py:936 < update_mobjects@scene/scene.py:381 < play_internal@scene/scene.py:1380
+  counts:
+    in the play: P plain at update_to_time, on a copy: _MethodAnimation.starting_mobject: 3
+    in the play: P dt at update_to_time, on a copy: _MethodAnimation.starting_mobject: 3
+    in the play: P plain at update_to_time, on a copy: _MethodAnimation.target_mobject: 3
+    in the play: P dt at update_to_time, on a copy: _MethodAnimation.target_mobject: 3
+    in the play: P plain at update_to_time, on a copy: _MethodAnimation.target_copy: 3
+    in the play: P dt at update_to_time, on a copy: _MethodAnimation.target_copy: 3
+    in the play: P plain at finish, on P itself: 1
+    in the play: P dt at finish, on P itself: 1
+    in the play: P plain at play_internal, on P itself: 1
+    in the play: P dt at play_internal, on P itself: 1
+    in the triangle's play after it: P plain at update_to_time, on P itself: 3
+    in the triangle's play after it: P dt at update_to_time, on P itself: 3
+    in the triangle's play after it: P plain at play_internal, on P itself: 1
+    in the triangle's play after it: P dt at play_internal, on P itself: 1

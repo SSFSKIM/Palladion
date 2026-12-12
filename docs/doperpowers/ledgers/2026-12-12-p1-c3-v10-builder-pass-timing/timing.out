@@ -1,0 +1,73 @@
+# The Python side's one pass of a scene, split in three, beside the build of its wire (V10 for C3, 2026-12-12).
+# A RUN, on trunk's supported examples, none of which has a bake: a proxy for the owner's bake scenes, not a measurement of them.
+# Host: palladion-cpu (64 vCPU, shared), through tools/on. Head: 5914173c39f62280e93f3130806f352792a8a29a. Started 2026-12-12T18:27:52Z, ended 2026-12-12T18:28:04Z.
+# One-minute/five/fifteen load at start 11.10 14.16 13.36, at end 23.18 16.64 14.18 (other sessions' work; not idle).
+# Population: examples/SUPPORTED's 5 scenes; outside the list, in their own table: walking_skeleton (the only other example with a script; no registered parity scene is a runnable script).
+# Each part a median of 3 fresh interpreters, one scene at a time, not niced, after one untimed warm-up pass per scene
+# (it starts this checkout's palladiond, under its own PALLADION_RUNTIME_DIR; a second builder process would meet it warm).
+# Parts, in ms, from the parent's CLOCK_MONOTONIC just before it spawns the process:
+#   imports   = interpreter start + the script's leading imports and sys.path lines, as it runs them;
+#   construct = the rest of its top level (no __main__ block), then palladion.run's argument (scene or build());
+#   to_wire   = scene.to_wire(), the compile;  sum = the three.
+# daemon build = the build job's seconds from the report of `python3 scene.py --out DIR` (the gate's command, no artifact
+#   flag: a build through the warm daemon, typesetting included); pld-ir build = the daemon-free `pld-ir build`, which
+#   refuses a scene whose package needs typesetting (PACKAGE_INVALID: the daemon typesets), so it is given where it builds.
+# Python's interpreter runs without -I, as the gate runs the scripts (tools/env's PYTHONPATH carries palladion_materializer).
+# `python3 -c "import palladion"` alone, median of 3: 212.5 ms (runs 136.8, 215.9, 212.5; spread above 20%), timed from spawn to exit.
+# Of the imports part, the interpreter's own start (spawn to the harness's first line): median 6.7 ms over all runs.
+# A * after a median: its three runs spread by more than 20% of it.
+
+## Supported scenes (examples/SUPPORTED)
+scene                imports  construct   to_wire       sum  daemon build  pld-ir build  sum/build   wire B
+foundation_seams      182.4      39.6       47.0     274.6           2.4*          2.8        114x    31232
+expr_surface          181.5       2.6*      43.1     227.2           1.4           2.4        162x     6360
+vertex_form           164.5      77.7       46.4     285.1           7.5*          7.8         38x   134976
+circle_area           180.8*     10.5       43.8     238.5           1.4*          2.1        170x     6088
+camera_pixels         203.1*     44.1       11.4*    263.3           2.3*      refused        114x    11072
+
+## Outside the supported list
+scene                imports  construct   to_wire       sum  daemon build  pld-ir build  sum/build   wire B
+walking_skeleton      179.7       0.8        1.3     181.8           1.8           1.9        101x     2752
+
+## Over the 5 supported scenes (each scene's median; p90 interpolated, so with 5 scenes it lies between the two largest)
+                          median       p90       max
+imports                   181.5    194.8    203.1   ms
+construct                  39.6     64.2     77.7   ms
+to_wire                    43.8     46.8     47.0   ms
+sum                       263.3    280.9    285.1   ms
+daemon_build                2.3      5.5      7.5   ms
+runner_wall               290.6    362.9    399.3   ms
+sum / daemon build          114x      167x      170x
+imports / sum                76%       79%       80%
+
+# runner_wall: the whole `python3 scene.py --out DIR` process (pass, build through the daemon, report), for scale.
+
+## Modules each part newly imports (top-level names; the interpreter's own at start left out)
+# Outside the standard library, the imports part brings in numpy, flatbuffers and palladion in every scene; the
+# construction brings in palladion_materializer where the scene narrates (foundation_seams, circle_area).
+foundation_seams: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+                  construct: base64, binascii, hmac, palladion_materializer, secrets
+                  to_wire: array, socket
+expr_surface: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+              construct: -
+              to_wire: array, socket
+vertex_form: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+             construct: array, socket
+             to_wire: -
+circle_area: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+             construct: base64, binascii, hmac, palladion_materializer, secrets
+             to_wire: array, socket
+camera_pixels: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+               construct: array, socket
+               to_wire: -
+walking_skeleton: imports: argparse, bisect, bz2, colorsys, contextvars, copy, ctypes, dataclasses, datetime, decimal, dis, errno, fcntl, flatbuffers, fnmatch, fractions, gettext, hashlib, heapq, importlib, inspect, ipaddress, linecache, locale, lzma, math, ntpath, numbers, numpy, opcode, palladion, pathlib, pickle, platform, random, select, selectors, shutil, signal, string, struct, subprocess, tempfile, textwrap, threading, token, tokenize, tomllib, typing, urllib, warnings, weakref, zlib
+                  construct: -
+                  to_wire: -
+
+## pld-ir build outcomes (rc, seconds, message) per scene
+foundation_seams: rc 0 2.8 ms; rc 0 2.7 ms; rc 0 2.9 ms
+expr_surface: rc 0 2.7 ms; rc 0 2.4 ms; rc 0 2.3 ms
+vertex_form: rc 0 7.7 ms; rc 0 7.8 ms; rc 0 8.0 ms
+circle_area: rc 0 2.1 ms; rc 0 2.3 ms; rc 0 2.1 ms
+camera_pixels: rc 1 2.7 ms {"code":"PACKAGE_INVALID","severity":"error","message":"MathTex[glyphs] (node 9): no types; rc 1 2.6 ms {"code":"PACKAGE_INVALID","severity":"error","message":"MathTex[glyphs] (node 9): no types; rc 1 2.7 ms {"code":"PACKAGE_INVALID","severity":"error","message":"MathTex[glyphs] (node 9): no types
+walking_skeleton: rc 0 1.9 ms; rc 0 2.2 ms; rc 0 1.9 ms

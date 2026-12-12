@@ -1,0 +1,40 @@
+manim.__version__ = 0.20.1 (the pinned release, read from the run's environment)
+amc10-S15-play18: scene S15_P3_Solve, scenes.py:1536, play 18 (0-based; every renderer play, self.play and self.wait alike)
+the play: FadeIn, Indicate; {'run_time': '1.0'}; N = 30 frames at 30 fps, scene time 31.8667 s to 32.8667 s
+the fourth frame: next play's frozen (wait) frame (play 19, scenes.py:1537, ['Wait'])
+  its pixels against the state drawn the moment the play returned, largest channel difference: release 0, perprop 0
+release: the play as written. perprop: only this play replaced by ad18_play.py's hand-written equivalent (each animation's own rate on the properties it changes, nothing else reset).
+columns: the writers golden's (tests/parity/generators/writers.py): centre and box over the object's whole family; paint from its first member with points, Manim's stored sRGB-encoded components before Cairo clamps; in_family = in scene.get_mobject_family_members().
+
+frame           scene t object   meaning         cx        cy        cz     width    height    fill_r    fill_g    fill_b    fill_a  stroke_r  stroke_g  stroke_b  stroke_a stroke_width in_family
+1-first k=0     31.8667 holes    release    -2.9000    0.1000    0.0000    2.0933    0.1600    0.0000    0.0000    0.0000    0.0000    0.9569    0.8275    0.3686    0.0000    3.0000    1.0000
+1-first k=0     31.8667 holes    perprop    -2.9000    0.1000    0.0000    2.0933    0.1600    0.0000    0.0000    0.0000    0.0000    0.9569    0.8275    0.3686    0.0000    3.0000    1.0000
+2-middle k=15   32.3667 holes    release    -2.9000    0.1000    0.0000    3.7680    0.2880    1.0000    1.0000    1.0000    0.0000    1.0000    1.0000    1.0000    0.0000    3.0000    1.0000
+2-middle k=15   32.3667 holes    perprop    -2.9000    0.1000    0.0000    3.7680    0.2880    1.0000    1.0000    1.0000    0.5000    1.0000    1.0000    1.0000    0.5000    3.0000    1.0000
+3-last k=29     32.8333 holes    release    -2.9000    0.1000    0.0000    2.1040    0.1608    0.0063    0.0063    0.0063    0.0000    0.9571    0.8285    0.3726    0.0000    3.0000    1.0000
+3-last k=29     32.8333 holes    perprop    -2.9000    0.1000    0.0000    2.1040    0.1608    0.0063    0.0063    0.0063    0.9973    0.9571    0.8285    0.3726    0.9973    3.0000    1.0000
+4-after         32.8667 holes    release    -2.9000    0.1000    0.0000    2.0933    0.1600    0.0000    0.0000    0.0000    0.0000    0.9569    0.8275    0.3686    0.0000    3.0000    1.0000
+4-after         32.8667 holes    perprop    -2.9000    0.1000    0.0000    2.0933    0.1600    0.0000    0.0000    0.0000    1.0000    0.9569    0.8275    0.3686    1.0000    3.0000    1.0000
+
+the scene's plays up to the one after, as counted in the release run (index, source line, what, kwargs, scene time at its start):
+    0  scenes.py:1467  Wait    t=0.0000
+    1  scenes.py:1468  Circumscribe  {'run_time': '1.3'}  t=0.3000
+    2  scenes.py:1483  FadeOut, FadeOut, ReplacementTransform  {'run_time': '1.5'}  t=1.6000
+    3  scenes.py:1489  Wait    t=3.1000
+    4  scenes.py:1493  Wait    t=4.2667
+    5  scenes.py:1494  Create  {'run_time': '1.0'}  t=5.0333
+    6  scenes.py:1497  FadeIn, FadeIn, Create  {'run_time': '1.0'}  t=6.0333
+    7  scenes.py:1502  Wait    t=7.0333
+    8  scenes.py:1504  Write  {'run_time': '1.2'}  t=10.6667
+    9  scenes.py:1505  Wait    t=11.8667
+   10  scenes.py:1512  GrowFromCenter, FadeIn, Write  {'run_time': '1.2'}  t=14.3667
+   11  scenes.py:1514  Wait    t=15.5667
+   12  scenes.py:1518  ValueTracker.animate.set_value  {'run_time': '7.673102493074811', 'rate_func': '<function linear at 0x7d58ed3268e0>'}  t=19.0000
+   13  scenes.py:1524  Wait    t=26.7000
+   14  scenes.py:1528  FadeIn, Circle.animate.scale  {'run_time': '2.2'}  t=26.8667
+   15  scenes.py:1529  FadeOut  {'run_time': '0.5'}  t=29.0667
+   16  scenes.py:1531  FadeIn  {'run_time': '0.8'}  t=29.5667
+   17  scenes.py:1532  Wait    t=30.3667
+   18  scenes.py:1536  FadeIn, Indicate  {'run_time': '1.0'}  t=31.8667
+   19  scenes.py:1537  Wait    t=32.8667
+the perprop run counted the same plays at the same lines: True

@@ -1,0 +1,39 @@
+records made under the pinned Manim CE 0.20.1: decisive-part1.jsonl 8266 lines sha256 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d; decisive2.jsonl 13695 lines sha256 c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+core, lenient-buildable scenes in: first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window)
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S01_Hook ['TickPool._age@style.py:116']
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S03_AverageForce ['TickPool._age@style.py:116']
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S08_GasLawFallsOut ['TickPool._age@style.py:116']
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S12_Payoff ['TickPool._age@style.py:116']
+    apchem-u5c05-multistep-profiles-catalysis repair/scenes.py S03_Receipt ['Bubbler._tick@repair/style.py:244']
+    apchem-u5c05-multistep-profiles-catalysis repair/scenes.py S11_Payoff ['Bubbler._tick@repair/style.py:244']
+    apchem-u5c05-multistep-profiles-catalysis scenes.py S03_Receipt ['Bubbler._tick@style.py:244']
+    apchem-u5c05-multistep-profiles-catalysis scenes.py S11_Payoff ['Bubbler._tick@style.py:244']
+    c46val-higgs-mass-d0 S06_WiggleMagnet.py S06_WiggleMagnet ['S06_WiggleMagnet.construct.<locals>.<lambda>@S06_WiggleMagnet.py:16']
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S03_HowOften ['S03_HowOften.construct.<locals>.<lambda>@scenes.py:282']
+sample, lenient-buildable scenes in: first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window)
+    ap2-u14c01-waves-sound-doppler repair/scenes.py S14_DopplerMovingSource ['S14_DopplerMovingSource.construct.<locals>.<lambda>@repair/scenes.py:1275', 'S14_DopplerMovingSource.construct.<locals>.<lambda>@repair/scenes.py:1357']
+    apchem-u3c05-separations-solubility scenes.py S02_FilterFails ['S02_FilterFails.construct.<locals>.flow_upd@scenes.py:197']
+    pilot-spot55g-u3c01-kinetic-energy-work-k2 scenes.py S02_CartPush ['S02_CartPush.construct.<locals>.advance@scenes.py:273']
+## core: 2159 windows
+  first call changes what it finds: 209 scenes, 102 files, 64 videos, 295 baked handles; among M1's lenient-buildable: 10 scenes
+  first call changes what it finds / at dt 0: 209 scenes, 102 files, 64 videos, 295 baked handles; among M1's lenient-buildable: 10 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0: 159 scenes, 81 files, 55 videos, 205 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0 / U's first window: 126 scenes, 65 files, 44 videos, 154 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0 / a later window: 90 scenes, 59 files, 42 videos, 108 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window): 102 scenes, 56 files, 38 videos, 124 baked handles; among M1's lenient-buildable: 10 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window) / U's first window: 102 scenes, 56 files, 38 videos, 124 baked handles; among M1's lenient-buildable: 10 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window) / a later window: 1 scenes, 1 files, 1 videos, 1 baked handles; among M1's lenient-buildable: 0 scenes
+## sample: 1105 windows
+  first call changes what it finds: 202 scenes, 126 files, 103 videos, 284 baked handles; among M1's lenient-buildable: 4 scenes
+  first call changes what it finds / at dt 0: 202 scenes, 126 files, 103 videos, 284 baked handles; among M1's lenient-buildable: 4 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0: 149 scenes, 102 files, 83 videos, 190 baked handles; among M1's lenient-buildable: 1 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0 / U's first window: 120 scenes, 90 files, 74 videos, 153 baked handles; among M1's lenient-buildable: 1 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0 / a later window: 79 scenes, 50 files, 44 videos, 89 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window): 86 scenes, 62 files, 52 videos, 119 baked handles; among M1's lenient-buildable: 3 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window) / U's first window: 85 scenes, 61 files, 51 videos, 118 baked handles; among M1's lenient-buildable: 3 scenes
+  first call changes what it finds / at dt 0 / not left by an animation (body, construction, another updater, or U's earlier window) / a later window: 2 scenes, 2 files, 2 videos, 2 baked handles; among M1's lenient-buildable: 0 scenes
+## control: 1 windows
+  first call changes what it finds: 1 scenes, 1 files, 1 videos, 1 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0: 1 scenes, 1 files, 1 videos, 1 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0: 1 scenes, 1 files, 1 videos, 1 baked handles; among M1's lenient-buildable: 0 scenes
+  first call changes what it finds / at dt 0 / an animation of the object ends at f0 - 1 or runs at f0 / U's first window: 1 scenes, 1 files, 1 videos, 1 baked handles; among M1's lenient-buildable: 0 scenes

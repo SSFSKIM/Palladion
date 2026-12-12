@@ -336,6 +336,11 @@ Counts over the owner's reference set, measured to size rulings and ports. Nothi
 - **Reach** (an upper bound, not a measured difference): plays where a live updater can reach an animated mobject or its target, by class, with dt updaters and the others apart, and an earlier ReplacementTransform's source off the scene (251 plays with a dt updater, 32 without; wait-only plays not looked at). The table is in `dt0-summary.out`.
 - **Opacity reads** (static, `opacity_scan.py` over the reference set): 22 of 12,393 resolved updater sites read opacity, in 16 files and 11 videos; 10 scenes hold one in their own class and 27 more name a helper that holds one (at most 37 of 4,983).
 - `boundary_toy.py` (`boundary_toy.out`): the toy the bake amendment cites, the boundary rule for calls before a body statement.
+- `boundary_ops_toy.py` (`boundary_ops_toy.out`) extends `boundary_toy.py`, for V5 head 2's removal order. Between two 0.1 s plays, the scene's body removes, clears or adds a dot's step updater. The first play is `d.animate.shift(UP)`; the second is a `wait` or a `FadeIn` of another object. Each case runs with and without a keeper object that has its own updater, so the boundary is static or not. Each case prints whether the boundary is static (the test of the release's `should_update_mobjects`, read after the operation), each play's `render` calls, and every call of the step and the keeper with the place in the loop that makes it. It shows:
+  - A removal or a clear in the body takes effect at once. The step's last calls are play 0's resume and after-loop calls at dt 0. It is never called in play 1, whatever play 1 is.
+  - Without the keeper, a removal or a clear makes the boundary static. A following wait then renders no frame and calls nothing; a following `FadeIn` renders its 3 frames.
+  - An addition in the body makes the boundary non-static. The step's first call is the wait's entry call at dt 0, or, before a `FadeIn`, play 1's first frame call. Each play ends with one after-loop call at dt 0.
+  - With the keeper, the keeper runs through both plays in every case: 3 frame calls and one after-loop call each, plus the wait's entry call. Its calls do not depend on the operation on the dot.
 
 ### The exact Succession follow-up: hand-offs read from the release's own loop
 

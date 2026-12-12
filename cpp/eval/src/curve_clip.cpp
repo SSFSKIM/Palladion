@@ -229,7 +229,9 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
-                                                const std::array<double, 2>& half, std::size_t* grown_box_drops) {
+                                                const std::array<double, 2>& half, std::size_t* grown_box_drops,
+                                                Bounds* cut_bounds) {
+  if (cut_bounds) *cut_bounds = local_bounds;  // until a cut is made
   if (!path || !path->complete || local_bounds.empty()) return path;
   const Affine m(world);
   // Wholly inside, in constant time (a static plot in view, every frame): an affine map
@@ -246,16 +248,25 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   auto out = std::make_shared<EvaluatedPath>();
   const auto& pts = path->points;
   bool pen = false;  // the last point written ends the run being drawn
-  auto put = [&](S::PathVerb verb, double x, double y) {
+  // The cut's bounds, in the order its points are written, as a pass over the cut would take them
+  // (std::min and std::max: minsd and maxsd, which keep the first on a tie as the pass does). put is
+  // inlined: left to the compiler, the accumulation outlined it, a call a point.
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  double lo_x = kInf, lo_y = kInf, hi_x = -kInf, hi_y = -kInf;
+  auto put = [&](S::PathVerb verb, double x, double y) __attribute__((always_inline)) {
     out->verbs.push_back(std::uint8_t(verb));
     out->points.push_back(x);
     out->points.push_back(y);
+    lo_x = std::min(lo_x, x);
+    lo_y = std::min(lo_y, y);
+    hi_x = std::max(hi_x, x);
+    hi_y = std::max(hi_y, y);
   };
   // Each point's outcode, taken once and carried to the segment it starts. A segment wholly beyond
   // one edge, or wholly in a finite box, is decided here as cut_line decides it (an outcode of 0
   // in a finite box is a finite image in it, so neither end is far or extreme); any other segment
   // is passed to cut_line, so the loop's common case is no call.
-  const bool box_finite = finite(half[0], half[1]);
+  const int box_bit = finite(half[0], half[1]) ? 0 : 16;  // folded into the outcodes' test: one branch
   int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
     const double x1 = pts[2 * i], y1 = pts[2 * i + 1];
@@ -271,7 +282,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     // Each segment decided alone: a segment not drawn ends the run, and the next starts after it.
     const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
     std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code)
-    if (!(code0 | code) && box_finite) {
+    if (!(code0 | code | box_bit)) {
       if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
         c = LineCut{{x0, y0}, {x1, y1}, false, false};
     } else if (!(code0 & code)) {
@@ -285,6 +296,13 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     if (!pen || c0) put(S::PathVerb::MoveTo, p0[0], p0[1]);
     put(S::PathVerb::LineTo, p1[0], p1[1]);
     pen = !c1;
+  }
+  if (cut_bounds) {
+    *cut_bounds = Bounds{};
+    if (!out->points.empty()) {
+      cut_bounds->min = {lo_x, lo_y, 0};
+      cut_bounds->max = {hi_x, hi_y, 0};
+    }
   }
   return out;
 }
