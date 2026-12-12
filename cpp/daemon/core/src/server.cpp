@@ -29,6 +29,13 @@ namespace {
 namespace wire = palladion::daemon::wire;
 using Clock = std::chrono::steady_clock;
 
+// The per-call clock's sampling (Server::run's poll): the longest single wait while a client
+// holds a turn, and how late past its timeout a wait may end before its wakeup counts as
+// delayed. A turn arriving while the daemon is descheduled for less than their sum may be
+// charged that much; never more.
+constexpr auto kSessionSample = std::chrono::milliseconds(10);
+constexpr auto kWakeSlack = std::chrono::milliseconds(2);
+
 int g_signal_pipe = -1;
 
 void on_signal(int) {
@@ -75,9 +82,10 @@ struct Conn {
   // The channel of this connection's request when its job calls its client (Calls::Yes),
   // from its Submit until its Result is queued.
   std::shared_ptr<SessionChannel> session;
-  // The last moment the loop knew the socket held nothing more to read: a turn read whole
-  // later arrived after it, and the client's interval is charged only up to it, so the
-  // loop's own lateness in reading is never charged (Y8's per-call clock).
+  // The moment from which what the socket holds unread is credited as arrived: the last
+  // moment it was seen empty, or the prompt wakeup that found it readable (Server::run's
+  // poll). A turn read whole later is charged up to it: the loop's own lateness in reading
+  // at most kSessionSample + kWakeSlack, and a builder's own time whole (Y8's per-call clock).
   Clock::time_point seen_empty = Clock::now();
   Clock::time_point read_from{};  // seen_empty as the current read began
 };
@@ -454,9 +462,8 @@ void Server::judge_sessions() {
 }
 
 int Server::poll_timeout_ms() const {
-  // While a client holds a turn, the loop looks at least every kSessionSample, so that a
-  // socket's last confirmed-empty moment trails its turn's arrival by no more than that.
-  constexpr auto kSessionSample = std::chrono::milliseconds(20);
+  // While a client holds a turn, the loop waits at most kSessionSample at once, so that a
+  // delayed wakeup longer than that shows (see the poll in run()).
   auto until = Clock::now() + std::chrono::seconds(1);
   for (const auto& [id, c] : conns_) {
     if (!c.session) continue;
@@ -604,19 +611,27 @@ int Server::run() {
       fds.push_back({c.fd, events, 0});
       ids.push_back(id);
     }
-    // When a connection last held nothing to read is what bounds a client's turn from below
-    // (Y8's per-call clock: the daemon's lateness in reading is never charged). Only an
-    // observation the loop is sure of counts: a poll that finds a socket unreadable proves it
-    // empty no earlier than the moment before that poll was called, since the loop may be
-    // descheduled between the kernel's check and its own clock. So a snapshot poll that takes
-    // no time comes first, and the wait after it is cut to kSessionSample while a client holds
-    // a turn: each turn's charge then ends at most that much before its arrival.
+    // When a connection's unread bytes are credited as arrived is what ends a client's
+    // interval (Y8's per-call clock): late by at most kSessionSample + kWakeSlack, so the
+    // daemon's lateness in reading is not charged beyond that, and never earlier than the
+    // loop can tell, so a builder's own time is. A poll that finds a socket unreadable proves it empty no earlier than the
+    // moment before that poll was called (the loop may be descheduled between the kernel's
+    // check and its own clock). So a snapshot poll that takes no time comes first; then a
+    // wait, cut to kSessionSample while a client holds a turn. A wait that ends on readiness
+    // within its timeout (plus kWakeSlack) woke for the bytes as they came: they are credited
+    // at the wakeup. One that ends later overslept, its wakeup delayed: they are credited at
+    // the snapshot, the last moment the socket was seen empty. Bytes already there at the
+    // snapshot keep the credit of the last moment seen before.
     const auto snapshot = Clock::now();
     int r = ::poll(fds.data(), fds.size(), 0);
-    Clock::time_point confirmed = snapshot;
+    Clock::time_point confirmed = snapshot;  // every socket found unreadable was empty at or after this
+    Clock::time_point arrived = snapshot;    // the credit of what a wait found readable
     if (r == 0) {
       confirmed = Clock::now();
-      r = ::poll(fds.data(), fds.size(), poll_timeout_ms());
+      const int wait_ms = poll_timeout_ms();
+      r = ::poll(fds.data(), fds.size(), wait_ms);
+      const auto woke = Clock::now();
+      if (r > 0 && woke - confirmed <= std::chrono::milliseconds(wait_ms) + kWakeSlack) arrived = woke;
     }
     if (r < 0 && errno != EINTR) {
       say("poll: %s", std::strerror(errno));
@@ -626,12 +641,10 @@ int Server::run() {
     for (std::size_t i = first_conn; r >= 0 && i < fds.size(); ++i) {  // an interrupted poll proves nothing
       const auto it = conns_.find(ids[i - first_conn]);
       if (it == conns_.end()) continue;
-      // Readable now: it was empty when the snapshot found nothing ready (r was 0 then),
-      // else at the last moment seen before.
       if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
         it->second.seen_empty = confirmed;
-      } else if (confirmed != snapshot) {
-        it->second.seen_empty = snapshot;
+      } else if (confirmed != snapshot) {  // empty at the snapshot, readable after the wait
+        it->second.seen_empty = arrived;
       }
     }
     if (fds[1].revents) {

@@ -374,6 +374,26 @@ def test_session_late_wakeup_is_not_charged(rt):
     assert transcript(done.payload)[0] == "call 1 answer 79 queries 1"
 
 
+def test_session_short_turns_add_up(rt):
+    """Session.TimeoutIsCumulative, many short turns: a builder that takes 10 ms before each of
+    30 queries spends 300 ms of a 100 ms budget, each turn far shorter than the daemon's
+    sampling of its sockets; the call times out. The same queries asked at once build."""
+    reads = [bytes([i + 1]) * 15 for i in range(30)]
+    body = script("timeout_ms 100", STATES, *serve_lines(*[(r, A) for r in reads]), "call 01")
+    c = rt.client()
+
+    def paced(call):
+        for r in reads:
+            time.sleep(0.01)
+            call.query(r, A)
+        return writes()
+
+    with pytest.raises(JobFailed, match="past the per-call timeout of 0.100 s"):
+        c.call("test.session", body, deadline=60.0, on_call=paced)
+    reply = c.call("test.session", body, deadline=60.0, on_call=answering(queries={1: [(r, A) for r in reads]}))
+    assert transcript(reply.payload)[0] == "call 1 answer 31 queries 30"
+
+
 # --------------------------------------------------------------------- 6
 
 
@@ -647,12 +667,15 @@ def test_session_result_outlives_the_idle_limit(rt):
                     return
 
         noisy = threading.Thread(target=spam, daemon=True)
+        quiet = threading.Timer(0.5, stop.set)  # the traffic ends on its own, whatever the Result does
         noisy.start()
+        quiet.start()
         try:
-            go.write_text("go")
+            go.write_text("go")  # the job polls for it every 5 ms: it ends inside the traffic
             done = holder.recv()
         finally:
             stop.set()
+            quiet.cancel()
             noisy.join(WAIT)
         assert isinstance(done, protocol.Result) and done.status == 0, (round_, done)
         assert alive(pid)
