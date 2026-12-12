@@ -644,10 +644,7 @@ class Compiler(PresenceMixin):
                     "of their own (a lag_ratio of 1)")
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
-                    raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
-                                              "or remaps time, or whose members are not whole frames, is left to "
-                                              "Manim's frame sampling, which V5 registers: write the Succession as "
-                                              "a Sequential, or give it a linear rate and its members' run time")
+                    raise NotImplementedError(_sampled_group(g, k, a, exact, f))
                 parts.append(self.item(a))
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
@@ -2089,6 +2086,36 @@ def _timing_wire(core) -> bytes:
     t.timeline, t._intervals, t._grouped = core.timeline, core._intervals, core._grouped
     t._constraints, t._cues = core._constraints, core._cues
     return t.to_wire()
+
+
+def _seconds(x) -> str:
+    return f"{round(float(x), 6):g}"
+
+
+def _sampled_group(g: Succession, k: int, a, exact: bool, f: int) -> str:
+    """The refusal of member k of `g`, a group with intervals of its own that cannot be its
+    own leaf: the measured facts of each cause that holds (the group's rate or run time maps
+    its members' time; the member's window is not whole frames), then the one remedy."""
+    s, e = g.timings[k]
+    fps = Fraction(T.FLICKS_PER_SECOND, f)
+    facts = []
+    if not exact:
+        rate = None if g._linear() else getattr(g.rate_func, "__name__", None)
+        mapped = [] if g._linear() else ["a rate other than linear" if rate in (None, "<lambda>") else f"the rate {rate}"]
+        if T.to_flicks(g.run_time) != T.to_flicks(g.max_end_time):
+            mapped.append(f"a run time of {_seconds(g.run_time)} s where its members total "
+                          f"{_seconds(g.max_end_time)} s")
+        facts.append(f"in a Succession whose rate or run time maps its members' time ({' and '.join(mapped)})")
+    length, start = T.to_flicks(e) - T.to_flicks(s), T.to_flicks(s)
+    if length % f or start % f:
+        n = f"{_seconds(Fraction(length, f))} frames"
+        at = f" from frame {_seconds(Fraction(start, f))}" if start % f else ""
+        window = f"not whole frames ({n}{at} at {_seconds(fps)} fps)"
+        facts.append(f"and its window there is {window}" if facts else f"whose window in the Succession is {window}")
+    assert facts, f"member {k + 1} of {g.key or 'Succession'} is refused with no cause"
+    where = f" at {a.site[0]}:{a.site[1]}" if getattr(a, "site", None) and a.site[1] > 0 else ""
+    return (f"{g.key or 'Succession'}: {type(a).__name__}{where} is a group with intervals of its own "
+            f"{', '.join(facts)}, which Manim samples frame by frame: write the Succession as a Sequential.")
 
 
 def _proved_frames(root, frame: int) -> dict:
