@@ -217,6 +217,15 @@ GenGraph generate(uint32_t seed, const GenOptions& o) {
         }
         G.ops.push_back(op);
     }
+    // Every step can find nothing live to use (gpu-fuzz's window meets three such graphs), and a graph of no pass is
+    // refused at record: such a graph gets one fill, which draws nothing, so every graph that had a pass is unchanged.
+    if (G.ops.empty()) {
+        Op f;
+        f.kind = Op::Fill;
+        f.dst = bytes[0];
+        live[f.dst] = true;
+        G.ops.push_back(f);
+    }
     // The captures: every slot written, copied to a Readback slot of its own.
     for (uint32_t s = 0; s < live.size(); ++s) {
         if (!live[s]) continue;
@@ -569,6 +578,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
         return true;
     };
     std::deque<Serial> inFlight;
+    Serial lastSerial = 0;
     size_t next = 0;
     while (next < units.size()) {
         const size_t packSize = std::min<size_t>(1 + rng() % o.maxPack, units.size() - next);
@@ -604,6 +614,12 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
             for (size_t k = 0; k < nParts; ++k)
                 for (uint32_t sg = 0; sg < graphOf(G, k).segments.size(); ++sg) L.segs.push_back({uint32_t(k), sg});
             steps = std::max(steps, L.segs.size());
+        }
+        if (!o.log.empty()) {
+            std::printf("[gpu-battery] %s: the pack of seeds %u to %u, after submission %llu\n", o.log.c_str(),
+                        o.firstSeed + uint32_t(pack.front()), o.firstSeed + uint32_t(pack.back()),
+                        (unsigned long long)lastSerial);
+            std::fflush(stdout);
         }
         for (size_t step = 0; step < steps; ++step) {
             // A unit's next graph is recorded when its first segment is due; then every list of this step's segment of
@@ -652,6 +668,7 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                 return {};
             }
             inFlight.push_back(serial);
+            lastSerial = serial;
             while (inFlight.size() > o.inFlight) {
                 d.wait(inFlight.front());
                 inFlight.pop_front();
@@ -739,14 +756,18 @@ std::vector<Captures> runProductScenario(Device& d, const ProductScenario& sc, P
 }
 
 uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
-                           uint32_t& incomplete) {
+                           uint32_t& incomplete, std::vector<uint32_t>* which) {
     uint32_t differ = 0;
     incomplete = 0;
     for (size_t i = 0; i < want.size(); ++i) {
         bool complete = i < got.size() && got[i].size() == want[i].size();
         for (size_t k = 0; complete && k < want[i].size(); ++k) complete = got[i][k].size() == want[i][k].size();
-        if (!complete) ++incomplete;
-        else differ += !testkit::difference(want[i], got[i]).empty();
+        if (!complete) {
+            ++incomplete;
+        } else if (!testkit::difference(want[i], got[i]).empty()) {
+            ++differ;
+            if (which) which->push_back(uint32_t(i));
+        }
     }
     return differ;
 }

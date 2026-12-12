@@ -58,9 +58,9 @@ TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {
         GenOptions o;
         o.vertexWrites = true;
         recordsWhole(c, o, 1, 300);
-        // The negative controls' graphs (mutations_test.cpp): larger, and without GPU-written arguments on Apple GPUs.
+        // The negative controls' graphs (mutations_test.cpp): larger, and without GPU-written arguments (the hang rule).
         GenOptions m;
-        m.width = 64, m.maxIters = 64, m.gpuArgs = c != DeviceClass::AppleTile;
+        m.width = 64, m.maxIters = 64, m.gpuArgs = false;
         recordsWhole(c, m, 1000, 64);
     }
 }
@@ -144,6 +144,23 @@ TEST(BatteryGraphs, SuccessiveGraphsAndProductScenariosAreValidAndRunWhole) {
                 ASSERT_EQ(d->errorCount(), 0u) << "seed " << seed;
                 ASSERT_EQ(d->frameBudget().used(), 0u) << "seed " << seed;
             }
+}
+
+// A graph whose generation steps all found nothing live (gpu-fuzz's window meets three, Differential's graphs
+// seed * 8 + k at seeds 399, 727 and 794) gets one fill and its capture, at each option the battery sets.
+TEST(BatteryGraphs, AGraphWhoseStepsFoundNothingLiveGetsOneFill) {
+    for (bool vertexWrites : {false, true})
+        for (bool oneList : {false, true}) {
+            GenOptions o;
+            o.vertexWrites = vertexWrites, o.oneList = oneList;
+            for (uint32_t s : {399u * 8, 727u * 8, 794u * 8 + 2}) {
+                const GenGraph G = generate(s, o);
+                ASSERT_EQ(G.ops.size(), 2u) << "graph " << s;
+                EXPECT_EQ(G.ops[0].kind, Op::Fill);
+                EXPECT_TRUE(G.ops[1].kind == Op::Copy && G.ops[1].capture && G.ops[1].src0 == G.ops[0].dst);
+                EXPECT_EQ(G.g.passes.size(), 2u);
+            }
+        }
 }
 
 // A row measured without validation refuses a device that validates, by what the device reports it set up, not by

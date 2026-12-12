@@ -32,7 +32,7 @@ struct GenOptions {
     uint32_t width = 16;     // of a texture; a byte slot holds width * width words
     uint32_t maxPasses = 14;
     uint32_t maxIters = 8;   // the kernels' work per thread, at most
-    bool gpuArgs = true;     // indirect arguments a kernel writes (not on a mutated Apple device: the hang rule)
+    bool gpuArgs = true;     // indirect arguments a kernel writes (not on a mutated device: the hang rule)
     bool vertexWrites = false;
     bool oneList = false;    // every graph one list (the same passes as without): the manifest's leadingBarrier
     // The products the graph reads, as read-only slots its passes read beside its own. With produceHere, the graph
@@ -73,7 +73,8 @@ GenGraph generateProducer(const std::vector<GenProduct>& products, uint32_t widt
 // Cuts G into two to four successive graphs at its segment boundaries, at random (a graph of one segment stays whole).
 void cutIntoGraphs(GenGraph& G, uint32_t seed);
 // Differential's graphs for one seed: generate(seed * 8 + k) for k < 6, less any graph of no pass, counted in `dropped`
-// (each of the generator's steps can find nothing live to use, and a device refuses to record a graph of no pass).
+// (a device refuses to record a graph of no pass). generate() makes none since M3 (a graph whose steps all found
+// nothing live gets one fill); the count stays as the guard it was.
 std::vector<GenGraph> seedGraphs(uint32_t seed, const GenOptions&, uint32_t& dropped);
 
 struct GenPipelines {
@@ -92,6 +93,11 @@ struct PackOptions {
     uint32_t packSeed = 1;
     uint32_t maxPack = 4;   // graphs a submission
     uint32_t inFlight = 3;  // submissions
+    // Non-empty: before a pack's first submission, a line names this label and the pack's units as seeds (unit i is
+    // seed firstSeed + i) and the device's last submission so far, flushed, so that a run the watchdog ends (abort
+    // flushes nothing) still says where it was.
+    std::string log;
+    uint32_t firstSeed = 0;
 };
 // Each graph in a frame of its own, in packs of one to maxPack graphs a submission (segment by segment), up to
 // inFlight submissions outstanding; per graph, its captures.
@@ -132,7 +138,8 @@ uint32_t envOr(const char* name, uint32_t fallback);
 // Of graphs run twice, per graph its captures: how many of `got` differ from `want`, comparing only complete ones (as
 // many captures as `want`'s, each of its size); the rest are counted in `incomplete` and never as a difference (a run
 // that captured nothing shows nothing).
+// `which`, when given, receives the indices of the graphs that differ.
 uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std::vector<testkit::Captures>& got,
-                           uint32_t& incomplete);
+                           uint32_t& incomplete, std::vector<uint32_t>* which = nullptr);
 
 }  // namespace palladion::gpu::battery

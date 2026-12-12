@@ -122,19 +122,26 @@ void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, 
 
 // Fixed seeds of the generator, heavier than the differential's own. The unmutated Derived device must equal Oracle on
 // every seed (else a difference on the mutated one says nothing about the mutation); then the number of seeds whose
-// captures on the mutated device differ from Oracle's.
-uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
+// captures on the mutated device differ from Oracle's, and which (`which`). Each device is named before it opens, and
+// each pack before its first submission (PackOptions::log).
+uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList, std::vector<uint32_t>& which) {
     GenOptions go;
     go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
+    po.firstSeed = 1000;
     // The unmutated Derived baseline runs under the mutated run's options (validation off: a mutated device's hazards
     // are what it is for), so the two differ only in the mutation; Oracle under the battery's own.
     auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
         DeviceOptions o = testkit::options();
         o.sync = sync, o.mutation = mm;
         if (sync == SyncMode::Derived) o.validation = false;
+        po.log = testkit::executor() + ", mutation " + mutationName(m) + "'s generator, the " +
+                 (sync == SyncMode::Oracle ? "Oracle" : "Derived") + " device" +
+                 (mm == Mutation::None ? "" : std::string(" mutated ") + mutationName(mm));
+        std::printf("[gpu-battery] %s: opens, seeds 1000 to %u\n", po.log.c_str(), 999 + seeds);
+        std::fflush(stdout);
         auto d = testkit::open(o);
         testkit::Drained drained(d);
         if (!d) {
@@ -158,10 +165,13 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
         }
     const auto got = run(SyncMode::Derived, m);
     uint32_t incomplete = 0;
-    const uint32_t differ = differingCaptures(want, got, incomplete);
+    std::vector<uint32_t> at;
+    const uint32_t differ = differingCaptures(want, got, incomplete, &at);
+    for (uint32_t i : at) which.push_back(1000 + i);
     if (incomplete)
         std::printf("[gpu-battery] %s, mutation %s: %u of %zu seeds captured incompletely (not counted)\n",
                     testkit::executor().c_str(), mutationName(m), incomplete, graphs.size());
+    po.log.clear();
     if (mutationValidation())
         for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, mm);
     return differ;
@@ -182,8 +192,9 @@ uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint3
 }
 
 // Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
-// the generator's fixed seeds against Oracle. The plan: each mutation that can show on a GPU changes at least one
-// fixed-seed graph on the mini's Metal and on the L4; so one of InList and EarlierList must change one there. On an
+// the generator's fixed seeds against Oracle, the seeds that differ named. The plan: each mutation that can show on a
+// GPU changes at least one fixed-seed graph on the mini's Metal and on the L4; so each of InList and EarlierList that
+// runs there must change one, arm by arm (C12's writer, 2026-12-12: a sum let one arm's power fall to zero unseen). On an
 // executor that is not hardware (a CPU driver, or a translated one such as KosmicKrisp: the plan's residue 17) the
 // counts are recorded and not required. A mutation that changes nothing on an executor is reported
 // here, and the checker's witness (tests/symcheck_test.cpp) stands for it.
@@ -191,7 +202,7 @@ TEST(Mutations, InListAndEarlierListShow) {
     if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
     constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
     const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
-    uint32_t generatorDiffer = 0;
+    std::vector<std::pair<Mutation, uint32_t>> armDiffer;  // per arm run: seeds that differ
     Executor kind = Executor::Hardware;
     std::string oneList;  // the manifest's leadingBarrier: the earlier-list form skipped, the generator one list a graph
     {
@@ -242,17 +253,23 @@ TEST(Mutations, InListAndEarlierListShow) {
             std::printf("[gpu-battery] %s, mutation %s, pair under validation: %llu error(s) counted in %u runs\n",
                         testkit::executor().c_str(), mutationName(m), (unsigned long long)v->errorCount(), runs);
         }
-        const uint32_t differ = generatorShows(m, seeds, !oneList.empty());
-        generatorDiffer += differ;
+        std::vector<uint32_t> which;
+        const uint32_t differ = generatorShows(m, seeds, !oneList.empty(), which);
+        armDiffer.push_back({m, differ});
+        std::string named;
+        for (uint32_t s : which) named += " " + std::to_string(s);
         std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair differs from its baseline in %u of %u runs; "
-                    "%u of %u generator seeds differ from Oracle\n",
-                    testkit::executor().c_str(), mutationName(m), pair, runs, differ, seeds);
+                    "%u of %u generator seeds differ from Oracle%s%s\n",
+                    testkit::executor().c_str(), mutationName(m), pair, runs, differ, seeds,
+                    named.empty() ? "" : ": seeds", named.c_str());
         RecordProperty(std::string(mutationName(m)) + "_pair_differs", int(pair));
         RecordProperty(std::string(mutationName(m)) + "_seeds_differ", int(differ));
     }
     if (kind != Executor::Hardware) return;  // recorded, not required (residue 17)
-    EXPECT_GT(generatorDiffer, 0u) << "neither InList nor EarlierList changed a fixed-seed graph on "
-                                   << testkit::executor();
+    // Each arm that ran on its own: a mutation that changes no fixed-seed graph here has no negative control here.
+    for (const auto& [m, differ] : armDiffer)
+        EXPECT_GT(differ, 0u) << mutationName(m) << " changed no fixed-seed graph of the generator on "
+                              << testkit::executor();
 }
 
 // The upload dependency dropped: a kernel reads a range whose staged copy is at the head of the same submission. The
