@@ -120,34 +120,50 @@ def _frames(wire: bytes, grab: dict, exe: str) -> dict | None:
     return {k: spans[i] for k, i in grab["map"].items()}
 
 
+class _Done(Exception):
+    pass
+
+
 def solved(scene, exe: str) -> dict | None:
+    """The pre-pass stops the compile right after `pins()`, the timing table complete and no
+    clip written (the order the solve page's B1 binds), emits that wire and rolls back."""
     if _busy[0]:
         return None
     _busy[0] = True
     grab: dict = {}
     last_reason[0] = how[0] = None
-    real_table, real_refuse = O.table, O.refuse
+    real_table, real_refuse, real_after = O.table, O.refuse, C.Compiler._check_member_targets
+
     def table(compiler):  # the table runs (the compile's hand-over reads it); an order it refuses leaves it empty
         try:
             return real_table(compiler)
         except (SL.OrderRefused, SL.Unmodelled, SL.ManimRaises):
             return O.Owners()
 
-    O.table, O.refuse = table, (lambda compiler: None)
+    def after_pins(self):
+        idx = {id(iv): i for i, iv in enumerate(self.core._intervals)}
+        by_id = {k: idx[id(iv)] for k, iv in self.intervals.items() if id(iv) in idx}
+        grab["map"] = {p: by_id[id(it)] for p, it in _paths(self.root_item).items() if id(it) in by_id}
+        grab["labels"] = [iv.label for iv in self.core._intervals]
+        grab["wire"] = self.core.to_wire()
+        raise _Done
+
+    O.table, O.refuse, C.Compiler._check_member_targets = table, (lambda compiler: None), after_pins
     try:
-        with _capture(grab):
-            try:
-                wire = scene._to_wire(LP.TREE_ONLY)
-            except Exception as e:  # noqa: BLE001 - refused with the model off: no solve to read
-                last_reason[0] = f"compile: {type(e).__name__}: {str(e)[:120]}"
-                return None
+        try:
+            scene._to_wire(LP.TREE_ONLY)
+        except _Done:
+            pass
+        except Exception as e:  # noqa: BLE001 - refused before its timing table is complete: no solve to read
+            last_reason[0] = f"compile: {type(e).__name__}: {str(e)[:120]}"
+            return None
     finally:
-        O.table, O.refuse = real_table, real_refuse
+        O.table, O.refuse, C.Compiler._check_member_targets = real_table, real_refuse, real_after
         _busy[0] = False
-    if "map" not in grab:
-        last_reason[0] = "compile: no intervals"
+    if "wire" not in grab:
+        last_reason[0] = "compile: no timeline"
         return None
-    return _frames(wire, grab, exe)
+    return _frames(grab["wire"], {**grab, "stripped": None}, exe)
 
 
 def final(scene, arm, exe: str):
