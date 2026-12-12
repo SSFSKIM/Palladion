@@ -99,6 +99,20 @@ TEST(CurveClip, TheBoxIsTakenThroughTheWorldTransform) {
   EXPECT_EQ(out->points, (std::vector<double>{-25, 0, -25, 2.5}));
 }
 
+TEST(CurveClip, ABoxThatIsNotFiniteKeepsNoSegmentWhoseImageOverflows) {
+  // x' = 1e300 (x - y): (1e10, 0)'s image is infinite, which an infinite box does not put
+  // outside, and (1e10, 1e10)'s is not a number, so the path is not wholly inside. Neither segment
+  // is drawn: an image that is not finite refuses its segment (cut_line), whatever the box.
+  Mat4 m = kIdentity;
+  m[0] = 1e300;
+  m[4] = -1e300;
+  const double inf = std::numeric_limits<double>::infinity();
+  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1e10, 0}}, {V::LineTo, {1e10, 1e10}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, {inf, inf});
+  EXPECT_NE(out.get(), p.get());
+  EXPECT_TRUE(out->verbs.empty());
+}
+
 TEST(CurveClip, PointsOutsideAndNotFiniteAreDropped) {
   const auto p = polyline({{V::MoveTo, {50, 50}}, {V::LineTo, {60, 50}}, {V::MoveTo, {1, 1}}});
   const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
