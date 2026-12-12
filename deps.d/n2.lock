@@ -16,8 +16,12 @@
 # version reaches no frame the engine ships.
 
 [system.linux-x86_64]
-# Mesa's llvmpipe compiles kernels with the machine's LLVM 20 (llvm-config-20 at build, libLLVM-20 at run time).
-apt_extras = { cpu-vulkan = ["llvm-20-dev"] }
+# Mesa's llvmpipe compiles kernels with the machine's LLVM 20 (llvm-config-20 at build, libLLVM-20 at run time); the
+# recipe applies its patch with `patch` and Mesa's build runs `nm` (binutils), which the base list reaches only through
+# build-essential and g++-14, so the extra names them: `--require-extra cpu-vulkan` and the preflight then refuse by
+# name a machine lacking anything its build takes from the host. The rest (clang-20, pkg-config, zlib1g-dev, make,
+# curl, xz-utils) is in the base apt list.
+apt_extras = { cpu-vulkan = ["llvm-20-dev", "patch", "binutils"] }
 
 # ---------------------------------------------------------------- the build-only tools of the driver
 
