@@ -785,6 +785,33 @@ def test_a_native_class_plays_as_manims_base_animation_by_its_declarations() -> 
     assert LP._unported(homotopy) == "Homotopy is not a class the model plays (no recorded case plays it)"
 
 
+class _FromCopy(TL.Animation):
+    """A native class whose group member is not its subject (Manim's `TransformFromCopy`
+    animates its target, so a group holding it gathers the target)."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, **kw)
+        self.target = target
+
+    def _grouped_mobjects(self) -> list:
+        return [self.target]
+
+
+def test_a_native_class_whose_group_member_is_not_its_subject_is_a_stop() -> None:
+    """The rows census's hand runs (class E): in `AnimationGroup(_FromCopy(a, b), t.animate)`
+    Manim's group gathers `b` (what the member animates), where the model's base `Animation`
+    of the subject would gather `a`, and the lists part ([b, a] against Manim's [a, b]). A
+    native class whose `_grouped_mobjects` names other than its subjects stops; one that
+    keeps the base's is decided."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b, t)
+    s.timeline = TL.Sequential(P.AnimationGroup(_FromCopy(a, b, run_time=1), t.animate(run_time=1).shift([1, 0, 0])))
+    assert _verdicts_of(s).stop == ("_FromCopy groups other than its subjects (`_grouped_mobjects`), which the model "
+                                    "plays as Manim's base Animation does not")
+    assert LP._unported(_FromCopy(a, a)) is None
+
+
 def test_a_camera_move_and_a_hold_are_no_native_classes() -> None:
     """The rows read's scene: Manim moves one frame that persists, added to its lists by
     the first move alone, where a base `Animation` of a fresh empty `Mobject` would add
