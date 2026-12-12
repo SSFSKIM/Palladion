@@ -133,12 +133,14 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 /// and N1 refuses it by name, counted apart from refused_one_side.
 /// A fixture that crosses the switch: in every mode, frames past the switch, and every other
 /// bucket 0 (refused_both included: a frame past the scene's end is evaluated as the end holds it,
-/// so it is past the switch or compared like any other). Returns the results.
+/// so it is past the switch or compared like any other); production is asked for the compared
+/// frames only. Returns the results.
 std::vector<VerifyResult> past_switch_frames(const std::string& name, const Built& b) {
   std::vector<VerifyResult> out = expect_same(name, b, {}, true);
   for (const VerifyResult& r : out) {
     EXPECT_GT(r.refused_past_switch, 0u) << name << ": " << summary(r);
     EXPECT_EQ(r.refused_both, 0u) << name << ": " << summary(r);
+    EXPECT_EQ(r.oracle_frames, r.frames - r.refused_past_switch) << name << ": " << summary(r);
   }
   EXPECT_FALSE(out.empty()) << name;
   return out;

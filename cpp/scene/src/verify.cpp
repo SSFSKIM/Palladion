@@ -139,16 +139,18 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       }
       previous = got;
       previous_frame = f;
-      const auto want = oracle->snapshot(f, mode.steps, want_d);
-      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
       if (!got && worker.counts().refused_past_switch > switched_before) {
         // K5.d's switch guard (D11, until M3b): a frame N1 refused by name as past the switch is in
-        // its own bucket, whatever production did with it (wrote it, culled the draw, or refused
-        // for its own reason): never compared, neither agreement nor refused_one_side. The corpus
-        // and the gate's packages hold it at 0; M3b's carry removes it.
+        // its own bucket, whatever production would do with it (write it, cull the draw, or refuse
+        // it for its own reason): never compared, so production is not asked for it (a dense frame
+        // past the switch costs it nothing), neither agreement nor refused_one_side. The corpus and
+        // the gate's packages hold it at 0; M3b's carry removes it.
         ++r.refused_past_switch;
         return;
       }
+      const auto want = oracle->snapshot(f, mode.steps, want_d);
+      ++r.oracle_frames;
+      const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
       if (!got || !want) {
         if (!got != !want) {
           ++r.refused_one_side;
@@ -208,6 +210,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.refused_one_side += l.r.refused_one_side;
     r.refused_both += l.r.refused_both;
     r.refused_past_switch += l.r.refused_past_switch;
+    r.oracle_frames += l.r.oracle_frames;
     r.shortcut += l.r.shortcut;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);

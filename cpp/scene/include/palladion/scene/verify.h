@@ -50,6 +50,9 @@ struct VerifyResult {
   /// reason): their own bucket, never compared, never refused_one_side. Not in ok(); the corpus
   /// and pld-scene verify's exit hold it at 0 on every package that does not cross the switch.
   std::uint64_t refused_past_switch = 0;
+  /// Frames production (the oracle) was asked for: every frame but those past the switch, which
+  /// are never compared, so a dense frame past it costs production nothing.
+  std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
