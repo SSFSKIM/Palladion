@@ -37,7 +37,8 @@ TEST(Brackets, AnUnreportedTimeRefusesTheTimestampsThatNeedIt) {
 // run 20261212-043330: [3827411.687745, 3827411.687745], then [3827411.688242, 3827411.688246]). So that timestamp's
 // "none" was not the check's: its entry read unwritten, which the device now reports (device_mtl.mm, complete()).
 TEST(Brackets, AZeroLengthCommitIsInOrder) {
-    const Submission s = sub(1, 3827411.687, {{3827411.687745, 3827411.687745}, {3827411.688242, 3827411.688246}}, {0, 1});
+    const Submission s =
+        sub(1, 3827411.687, {{3827411.687745, 3827411.687745}, {3827411.688242, 3827411.688246}}, {0, 1});
     EXPECT_EQ(refused(s, {}), (std::vector<bool>{false, false}));
 }
 

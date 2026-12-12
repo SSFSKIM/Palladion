@@ -211,7 +211,9 @@ class MtlPipe final : public Pipeline {
 public:
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
-    uint32_t groupThreads() const override { return compute ? uint32_t(threads.width * threads.height * threads.depth) : 0; }
+    uint32_t groupThreads() const override {
+        return compute ? uint32_t(threads.width * threads.height * threads.depth) : 0;
+    }
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
     id<MTLComputePipelineState> compute;

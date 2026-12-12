@@ -457,8 +457,8 @@ public:
     virtual const ShaderModule& module() const = 0;
     bool noContract() const { return module().noContract; }
     bool mutationSafe() const { return module().mutationSafe; }
-    // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the module
-    // does not describe.
+    // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the
+    // module does not describe.
     virtual uint32_t groupThreads() const = 0;
 };
 
@@ -522,16 +522,17 @@ struct RenderArea {
 //    kernel reads the use counter first and, when it is at or beyond the capacity, makes no add; otherwise it makes the
 //    one add, granted when the counter before it is at most capacity - n. Every refused request adds its size to the
 //    demand counter. The pool overflowed when the demand counter is non-zero, never by the use counter against the
-//    capacity, and a retry is sized by the capacity plus the demand counter (over by less than one largest request). So
-//    correctness does not rest on the use counter not wrapping: to wrap it must pass the capacity, the request that took
-//    it past was counted, and the pass is condemned. The record-time check is capacity + kBumpInFlight x largest
-//    request < 2^32, kBumpInFlight being the classes' stated bound on invocations in flight between a kernel's read and
-//    its add: an assumption, unmeasured (tests/sync_model.h, F); a wrong one condemns a frame, never accepts a wrong one.
+//    capacity, and a retry is sized by the capacity plus the demand counter (over by less than one largest request).
+//    So correctness does not rest on the use counter not wrapping: to wrap it must pass the capacity, the request that
+//    took it past was counted, and the pass is condemned. The record-time check is capacity + kBumpInFlight x largest
+//    request < 2^32, kBumpInFlight being the classes' stated bound on invocations in flight between a kernel's read
+//    and its add: an assumption, unmeasured (tests/sync_model.h, F); a wrong one condemns a frame, never accepts a
+//    wrong one.
 // A pass that fails its check is refused by name. No second form stands behind the helper.
-// A consumer's loops over a pool's contents are bounded independently of those contents, in every kernel of the layer
-// and not only under a mutation (the hang rule): by the capacity, the target's extent or a count the CPU wrote, never by
-// a link or a length read from the pool alone. A condemned pool is read by the passes that run before its judged
-// segment's hook does, and this is what makes that harmless.
+// A consumer's loops over a pool's contents are bounded independently of those contents, in every kernel of the
+// layer and not only under a mutation (the hang rule): by the capacity, the target's extent or a count the CPU wrote,
+// never by a link or a length read from the pool alone. A condemned pool is read by the passes that run before its
+// judged segment's hook does, and this is what makes that harmless.
 inline constexpr uint64_t kBumpInFlight = uint64_t(1) << 24;
 enum class BumpForm : uint8_t { Unguarded, Guarded };
 enum class BumpDemand : uint8_t {
@@ -545,8 +546,9 @@ struct BumpPool {
     uint32_t capacity = 0;    // the pool's words, as its header holds them
     uint32_t maxRequest = 0;  // the largest single request, in words
     // An unguarded pool's indirect dispatch's maximum thread count. It reaches the kernel in the pushed block, and the
-    // kernel guards it: a thread whose index is at or beyond it returns before it touches memory (a guard `mutation-safe`
-    // attests with the rest). Unused by a direct dispatch, which gives its own thread count, and by a guarded pool.
+    // kernel guards it: a thread whose index is at or beyond it returns before it touches memory (a guard
+    // `mutation-safe` attests with the rest). Unused by a direct dispatch, which gives its own thread count, and by a
+    // guarded pool.
     uint32_t maxThreads = 0;
     BumpForm form = BumpForm::Unguarded;
     BumpDemand demand = BumpDemand::Exact;  // the kernel's, a static property of it: for whoever sizes the retry
@@ -560,7 +562,9 @@ struct BumpCounterWords {
     bool overflowed(BumpForm f) const { return f == BumpForm::Guarded ? rest() != 0 : used > capacity; }
     // The words a retry needs (exact for an Exact kernel, a lower bound for a LowerBound one; a guarded pool's over by
     // less than one largest request).
-    uint64_t demand(BumpForm f) const { return (f == BumpForm::Guarded ? uint64_t(capacity) : uint64_t(used)) + rest(); }
+    uint64_t demand(BumpForm f) const {
+        return (f == BumpForm::Guarded ? uint64_t(capacity) : uint64_t(used)) + rest();
+    }
 };
 static_assert(sizeof(BumpCounterWords) == 16);
 

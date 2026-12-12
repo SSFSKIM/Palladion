@@ -385,7 +385,8 @@ public:
     void end() override;
 
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
-    bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);  // the bump helper's check; groups null: indirect
+    // The bump helper's check at a dispatch; `groups` null for an indirect one.
+    bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
     SlotView view(uint32_t use) const;  // under the lock
 
     ListImpl* list = nullptr;
@@ -1404,9 +1405,9 @@ void PassImpl::bump(const BumpPool& b) {
     runAll(d);
 }
 
-// The load a dispatch adds to each unguarded pool its pass declared: its threads (a direct dispatch's groups x threads per group;
-// an indirect one's declared maximum) x the pool's largest request. Refuses the recording, naming the pass and the
-// pool, when a pool's capacity plus its load reaches 2^32: its use counter could wrap.
+// The load a dispatch adds to each unguarded pool its pass declared: its threads (a direct dispatch's groups x threads
+// per group; an indirect one's declared maximum) x the pool's largest request. Refuses the recording, naming the pass
+// and the pool, when a pool's capacity plus its load reaches 2^32: its use counter could wrap.
 bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
     if (pools.empty()) return true;
     RecordingImpl& r = *list->rec;
@@ -1456,8 +1457,8 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
 // The work of an open pass is recorded by the backend outside the device's lock: one list is used by one thread at a
 // time, and its native recording is that list's alone.
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
-    if (!check(p, pushBytes, -1, "dispatch") || !bumpLoad(*p, std::array<uint32_t, 3>{x, y, z}.data(), "dispatch") || !list->nat)
-        return;
+    const std::array<uint32_t, 3> groups{x, y, z};
+    if (!check(p, pushBytes, -1, "dispatch") || !bumpLoad(*p, groups.data(), "dispatch") || !list->nat) return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {

@@ -570,7 +570,8 @@ TEST(Bump, TheCheckFailsEachSeededFault) {
     BumpRound refuseAll = good;
     refuseAll.pool.assign(capacity, 0);
     EXPECT_NE(bumpProblems(refuseAll, threads, capacity, kUnguarded), "") << "an allocator that refuses everything";
-    EXPECT_EQ(bumpProblems(refuseAll, threads, capacity, kTakeBack), "") << "the take-back form is not held to the fill";
+    EXPECT_EQ(bumpProblems(refuseAll, threads, capacity, kTakeBack), "")
+        << "the take-back form is not held to the fill";
     BumpRound shared = good;
     shared.pool[1] = shared.pool[0];  // thread 1's first word taken by thread 0
     EXPECT_NE(bumpProblems(shared, threads, capacity, kUnguarded), "") << "a word handed out twice";
@@ -678,7 +679,8 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
     std::memcpy(&r.header, out[0].data(), 16);
     r.pool = words(out[1]);
     if (timed)
-        r.gpuNs = stamps.size() == 2 && stamps[0] && stamps[1] && stamps[1] != kTimestampNotYet ? stamps[1] - stamps[0] : 0;
+        r.gpuNs = stamps.size() == 2 && stamps[0] && stamps[1] && stamps[1] != kTimestampNotYet ? stamps[1] - stamps[0]
+                                                                                                : 0;
     return r;
 }
 
@@ -783,9 +785,10 @@ TEST(Bump, AnIndirectDispatchsGuardHoldsAGpuWrittenCountAboveItsMaximum) {
 // the unguarded add against the guarded add on this compute dispatch (the figure the composite's writer rules the
 // helper's one form on), with the take-back reference. The compare-and-swap form the ruling replaced is not run: its
 // figures are recorded (gate run 20261212-043330-c12-n2-gpu-layer-217ba5c-96708), its command buffer timed out on
-// Metal, and on the L4 it took about 80 s of each run. In each cell the take-back reference's failed rounds are printed; two kinds of cell have no power by construction
-// and say so: a capacity that holds the whole demand never takes back, and one-word requests cannot overlap under the
-// take-back form. Each arm is checked every round; the figures are the median GPU time of the dispatch.
+// Metal, and on the L4 it took about 80 s of each run. In each cell the take-back reference's failed rounds are
+// printed; two kinds of cell have no power by construction and say so: a capacity that holds the whole demand never
+// takes back, and one-word requests cannot overlap under the take-back form. Each arm is checked every round; the
+// figures are the median GPU time of the dispatch.
 TEST(BumpCost, FormsWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";

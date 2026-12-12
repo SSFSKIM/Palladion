@@ -88,7 +88,7 @@ struct ScriptPush {
     BumpCounter* takeBack;  // each counter starts at used 2, capacity 10, demand 0
     BumpCounter* unguarded;
     BumpCounter* guarded;
-    uint* out;  // the four requests' first words (kRefused: refused): the take-back form's, the unguarded's, the guarded's
+    uint* out;  // the four requests' first words (kRefused: refused): take-back's, then the unguarded's, the guarded's
 };
 [[vk::push_constant]] ConstantBuffer<ScriptPush> gScript;
 
