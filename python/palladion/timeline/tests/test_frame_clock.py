@@ -1303,6 +1303,27 @@ def test_writers_names_the_gaps_two_writers(monkeypatch) -> None:
     assert {id(w) for w in compiler.writers(node, "translation")} == {id(leaf), id(turn)}
 
 
+@pytest.mark.parametrize("case", ["reversed", "at the end", "finishes early", "two animations"])
+def test_writers_never_names_a_refused_writer(monkeypatch, case) -> None:
+    """A co-write is refused before any clip is planned: the emitter's planning hook, where
+    `Compiler.writers` is first answered, is never reached, so no writer of a refused co-write
+    (no clip the release would not draw) is ever named."""
+    if case == "two animations":
+        s = TL.Scene(fps=30, frame_clock="manim")
+        a = P.Square()
+        s.add(a)
+        s.timeline = TL.Sequential(TL.Parallel(a.animate.shift(P.RIGHT), P.Rotate(a, 1.0, about_point=P.ORIGIN)))
+    else:
+        s, _, _ = _gap_scene(lambda t: t, **{"reversed": {"order": "succ, leaf"},
+                                             "at the end": {"wait": 0.96, "turn": 0.04, "fps": 10},
+                                             "finishes early": {"turn": 0.2, "tail": 0.2}}[case])
+    planned: list = []
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: planned.append(compiler)))
+    with pytest.raises(NotImplementedError, match=_COWRITE + "$"):
+        s.to_wire()
+    assert planned == []
+
+
 def test_the_gap_listed_the_other_way_is_a_refused_co_write() -> None:
     """The member listed before the leaf: the leaf, drawn after it on every frame, would hide it."""
     s, _, _ = _gap_scene(lambda t: t, order="succ, leaf")
