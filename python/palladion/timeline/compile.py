@@ -436,17 +436,19 @@ class Compiler(PresenceMixin):
 
     def _admitted_shapes(self) -> None:
         """Under Manim's frame clock, the closed list of what a play may be (C3's rulings of
-        2026-12-12; the frame-clock plan's section 10, page v7), read through `played`, each
+        2026-12-12; the frame-clock plan's section 10, page v8), read through `played`, each
         pinned against the release by admitted_shapes.out: a leaf (a Wait included); a
-        `Parallel` of leaves; an `AnimationGroup`, `LaggedStart` or `LaggedStartMap` of
-        leaves; a `Succession` of leaves in which a remover (`removes()`) is at most its last
-        member; and either group as one item of that `Parallel`. A library composite counts
-        as the group it is only where `_ADMITTED_GROUPS` names its class. Everything else is
-        refused by name, failing closed: a group or `Parallel` holding a group or a
-        `Parallel`, another group class, and a `Succession` member before the last that
-        removes or whose removals cannot be read. Each refusal but the last names the default
-        clock as the way to build the scene today; the default clock draws a remover restored
-        at a hand-off too (section 10's known differences, issue #2), so that one names none."""
+        `Parallel` of two leaves or more; an `AnimationGroup`, `LaggedStart` or
+        `LaggedStartMap` of leaves; a `Succession` of leaves in which a remover (`removes()`)
+        is at most its last member; and up to two of these groups as items of that `Parallel`
+        (every pair of the four kinds pinned). A library composite counts as the group it is
+        only where `_ADMITTED_GROUPS` names its class. Everything else is refused by name,
+        failing closed: a group or `Parallel` holding a group or a `Parallel`, another group
+        class, a `Parallel` of three groups or more, a `Parallel` of one item, an empty group,
+        and a `Succession` member before the last that removes or whose removals cannot be
+        read. The first three name the default clock as the way to build the scene today; the
+        next two name the form to write instead; the last names none, since the default clock
+        draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
         clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
         today = "Use the default clock to build the scene today: drop frame_clock=\"manim\"."
 
@@ -461,6 +463,10 @@ class Compiler(PresenceMixin):
                 raise NotImplementedError(
                     f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
                     f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
+            if not g.animations:  # before its members are read (the seventh read's finding 3)
+                raise NotImplementedError(
+                    f"{name} at {_line(g)} holds no animation: this build does not draw an empty group under "
+                    f"{clock}, where the release refuses to play one. Give it its animations, or leave it out.")
             members = [played(m) for m in g.animations]
             for m in members:
                 if isinstance(m, (AnimationGroup, Parallel, Sequential)):
@@ -484,11 +490,24 @@ class Compiler(PresenceMixin):
         for child in self._root_children()[0]:
             x = played(child)
             tops = [played(c) for c in x.items] if isinstance(x, Parallel) else [x]
+            if isinstance(x, Parallel) and len(tops) == 1:  # the seventh read's finding 1
+                t = tops[0]
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds one item, the {type(t).__name__} at {_line(t)}: a Parallel of one "
+                    f"item is not among the plays this build draws under {clock} (Manim plays a lone animation as "
+                    f"itself, and a lone Wait in a Parallel would come out a frame longer). Write the "
+                    f"{type(t).__name__} itself in place of the Parallel.")
             for t in tops:
                 if isinstance(t, (Parallel, Sequential)):
                     refuse(x, t)
                 if isinstance(t, AnimationGroup):
                     admitted(t)
+            groups = [t for t in tops if isinstance(t, AnimationGroup)]
+            if len(groups) > 2:  # every pair of the four kinds is pinned (admitted_shapes.out); three are not
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds {len(groups)} animation groups ("
+                    + ", ".join(f"the {type(t).__name__} at {_line(t)}" for t in groups)
+                    + f"): this build draws at most two groups in one play under {clock}. {today}")
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
@@ -990,10 +1009,11 @@ class Compiler(PresenceMixin):
         node another leaf of its play writes (`_footprint`), or below one. The release applies
         the short item past its end on each frame to the play's end, reading the object as
         the play's order leaves it on that frame; this build ends it at its own end
-        (short_reader.out). Read from the handles, failing closed: a leaf whose handles cannot
-        be read is refused as one that reads."""
-        mine = {id(y) for y in _played_leaves(a)}
-        written: dict[int, tuple] = {}
+        (seventh_read_items.out, "sibling reader"). Read from the handles, failing closed: a
+        leaf whose handles cannot be read is refused as one that reads. Every leaf of the play but the reader itself
+        counts as a writer, its siblings in the short item included (the seventh read's
+        finding 2: an internal MoveAlongPath reader of a path its group's other leaf moves)."""
+        writers: list = []
         stack = [played(child)]
         while stack:
             y = played(stack.pop())
@@ -1001,13 +1021,17 @@ class Compiler(PresenceMixin):
                 stack.extend(y.items)
             elif isinstance(y, AnimationGroup):
                 stack.extend(y.animations)
-            elif isinstance(y, Animation) and id(y) not in mine and not isinstance(y, Wait):
-                for nid, n in self._footprint(y).items():
-                    written.setdefault(nid, (n, y))
-        if not written:
-            return
+            elif isinstance(y, Animation) and not isinstance(y, Wait):
+                writers.append((y, self._footprint(y)))
         for x in _suspending_leaves(a):
             if isinstance(x, AnimationGroup) or not isinstance(x, Animation) or isinstance(x, Wait):
+                continue
+            written: dict[int, tuple] = {}
+            for y, foot in writers:
+                if y is not x:
+                    for nid, n in foot.items():
+                        written.setdefault(nid, (n, y))
+            if not written:
                 continue
             X = type(x).__name__
             try:

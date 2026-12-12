@@ -1,0 +1,99 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+Wait(23/30) alone: marker start 23, root end 26
+empty AnimationGroup: raised ValueError: Trying to play AnimationGroup(Group) without animations, this is not supported. Please add at least one subanimation.
+empty LaggedStart: raised ValueError: Trying to play LaggedStart(Group) without animations, this is not supported. Please add at least one subanimation.
+empty Succession: raised ValueError: Trying to play Succession(Group) without animations, this is not supported. Please add at least one subanimation.
+empty LaggedStartMap: raised ValueError: Trying to play LaggedStartMap(Group) without animations, this is not supported. Please add at least one subanimation.
+sibling reader: marker start 30, root end 33
+  frame 0: a at -1.0,0.0
+  frame 1: a at -0.8666666667,0.0
+  frame 2: a at -0.7333333333,0.0666666667
+  frame 3: a at -0.6,0.1333333333
+  frame 4: a at -0.4666666667,0.2
+  frame 5: a at -0.3333333333,0.2666666667
+  frame 6: a at -0.2,0.3333333333
+  frame 7: a at -0.0666666667,0.4
+  frame 8: a at 0.0666666667,0.4666666667
+  frame 9: a at 0.2,0.5333333333
+  frame 10: a at 0.3333333333,0.6
+  frame 11: a at 0.4666666667,0.6666666667
+  frame 12: a at 0.6,0.7333333333
+  frame 13: a at 0.7333333333,0.8
+  frame 14: a at 0.8666666667,0.8666666667
+  frame 15: a at 1.0,0.9333333333
+  frame 16: a at 1.0,1.0
+  frame 17: a at 1.0,1.0
+  frame 18: a at 1.0,1.0
+  frame 19: a at 1.0,1.0
+  frame 20: a at 1.0,1.0
+  frame 21: a at 1.0,1.0
+  frame 22: a at 1.0,1.0
+  frame 23: a at 1.0,1.0
+  frame 24: a at 1.0,1.0
+  frame 25: a at 1.0,1.0
+  frame 26: a at 1.0,1.0
+  frame 27: a at 1.0,1.0
+  frame 28: a at 1.0,1.0
+  frame 29: a at 1.0,1.0
+group at 0.5 t: marker start 30, root end 33
+  frame 0: a on opacity 1.0
+  frame 1: a on opacity 0.9666666667
+  frame 2: a on opacity 0.9333333333
+  frame 3: a on opacity 0.9
+  frame 4: a on opacity 0.8666666667
+  frame 5: a on opacity 0.8333333333
+  frame 6: a on opacity 0.8
+  frame 7: a on opacity 0.7666666667
+  frame 8: a on opacity 0.7333333333
+  frame 9: a on opacity 0.7
+  frame 10: a on opacity 0.6666666667
+  frame 11: a on opacity 0.6333333333
+  frame 12: a on opacity 0.6
+  frame 13: a on opacity 0.5666666667
+  frame 14: a on opacity 0.5333333333
+  frame 15: a on opacity 0.5
+  frame 16: a on opacity 0.4666666667
+  frame 17: a on opacity 0.4333333333
+  frame 18: a on opacity 0.4
+  frame 19: a on opacity 0.3666666667
+  frame 20: a on opacity 0.3333333333
+  frame 21: a on opacity 0.3
+  frame 22: a on opacity 0.2666666667
+  frame 23: a on opacity 0.2333333333
+  frame 24: a on opacity 0.2
+  frame 25: a on opacity 0.1666666667
+  frame 26: a on opacity 0.1333333333
+  frame 27: a on opacity 0.1
+  frame 28: a on opacity 0.0666666667
+  frame 29: a on opacity 0.0333333333
+lagged FadeOut under ease_out_expo: marker start 30, root end 33
+  frame 0: p on opacity 1.0, q on opacity 1.0
+  frame 1: p on opacity 0.5236470614, q on opacity 1.0
+  frame 2: p on opacity 0.2742062449, q on opacity 1.0
+  frame 3: p on opacity 0.1435872944, q on opacity 1.0
+  frame 4: p on opacity 0.0751890648, q on opacity 1.0
+  frame 5: p on opacity 0.0393725328, q on opacity 0.6299605249
+  frame 6: p on opacity 0.0206173111, q on opacity 0.3298769777
+  frame 7: p on opacity 0.0107961944, q on opacity 0.17273911
+  frame 8: p on opacity 0.0056533955, q on opacity 0.0904543273
+  frame 9: p on opacity 0.0029603839, q on opacity 0.0473661427
+  frame 10: p on opacity 0.0015501963, q on opacity 0.0248031414
+  frame 11: p on opacity 0.0, q on opacity 0.0129880921
+  frame 12: p on opacity 0.0, q on opacity 0.0068011763
+  frame 13: p on opacity 0.0, q on opacity 0.003561416
+  frame 14: p on opacity 0.0, q on opacity 0.001864925
+  frame 15: p on opacity 0.0, q on opacity 0.0009765625
+  frame 16: p on opacity 0.0, q on opacity 0.0
+  frame 17: p on opacity 0.0, q on opacity 0.0
+  frame 18: p on opacity 0.0, q on opacity 0.0
+  frame 19: p on opacity 0.0, q on opacity 0.0
+  frame 20: p on opacity 0.0, q on opacity 0.0
+  frame 21: p on opacity 0.0, q on opacity 0.0
+  frame 22: p on opacity 0.0, q on opacity 0.0
+  frame 23: p on opacity 0.0, q on opacity 0.0
+  frame 24: p on opacity 0.0, q on opacity 0.0
+  frame 25: p on opacity 0.0, q on opacity 0.0
+  frame 26: p on opacity 0.0, q on opacity 0.0
+  frame 27: p on opacity 0.0, q on opacity 0.0
+  frame 28: p on opacity 0.0, q on opacity 0.0
+  frame 29: p on opacity 0.0, q on opacity 0.0

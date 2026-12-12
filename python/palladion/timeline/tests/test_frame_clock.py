@@ -2838,20 +2838,40 @@ def _admitted_stroke(scene) -> float:
     return max(widths) * 0.01 / 2 + 2e-5 if widths else 0.0
 
 
+def _admitted_draws(evaluated, exe: str, package, k: int) -> list:
+    """evaluated.draws at frame `k`, each with `partial`: a stroke one of whose subpaths ends away from where it
+    starts (a composite's partially drawn stroke, or its open line), read from the subpaths evaluated.draws hands
+    measure.ink_box. A full circle (the composite's unchanged source, a full Broadcast ring) ends where it starts,
+    so it is not partial."""
+    seen, real = [], evaluated.measure.ink_box
+
+    def spy(subpaths, **kw):
+        seen.append(not kw["filled"] and any(np.abs(q[0] - q[-1]).max() > 1e-6 for q in subpaths))
+        return real(subpaths, **kw)
+    evaluated.measure.ink_box = spy
+    try:
+        ds = evaluated.draws(exe, package, k)
+    finally:
+        evaluated.measure.ink_box = real
+    assert len(seen) == len(ds)
+    return [dict(d, partial=p) for d, p in zip(ds, seen)]
+
+
 def _admitted_diff(exe: str, package, rows: list, stroke: float = 0.0) -> tuple[list, float, float]:
     """The built package against a block's rows: the frames where what is drawn but the marker (its green left
     out; each draw's ink-box centre and opacity) differs from the release's. Each thing the release drew is
     matched to an unmatched draw within 2e-5 in centre and opacity; failing that, where `stroke` is given (a
-    block with one of the four composites, `_admitted_stroke`), to a draw that is not a red square's fill (a
-    composite's stroke) within `stroke` in centre and 2e-5 in opacity. Also the largest centre and opacity
-    differences met over the matched frames."""
+    block with one of the four composites, `_admitted_stroke`), to a partially drawn stroke (`_admitted_draws`)
+    within `stroke` in centre and 2e-5 in opacity: the composite's unchanged source and a full Broadcast ring
+    keep 2e-5. Also the largest centre and opacity differences met over the matched frames."""
     evaluated, _, _, _ = _parity()
     bad, dc, do = [], 0.0, 0.0
     for k, want in enumerate(rows):
-        ds = [d for d in evaluated.draws(exe, package, k) if d["colour"] != "green" and d["box"] is not None and
-              d["opacity"] > 1e-6 and (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)]
+        ds = [d for d in _admitted_draws(evaluated, exe, package, k) if d["colour"] != "green" and
+              d["box"] is not None and d["opacity"] > 1e-6 and
+              (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)]
         got = sorted(((d["box"][0] + d["box"][2]) / 2, (d["box"][1] + d["box"][3]) / 2, d["opacity"],
-                      d["colour"] != "red") for d in ds)
+                      d["partial"]) for d in ds)
         left, ok = list(got), len(got) == len(want)
 
         def dist(g, w):
@@ -2892,7 +2912,8 @@ def _admitted_refusal(spec: dict) -> str | None:
 
 
 # The unit suite's fixed sample of admitted_shapes.out (C3: under about 10 s on a 4-core runner): the first block
-# of each kind, a Succession refused for an earlier remover, each composite alone at 15 fps, and Blink; the
+# of each kind, a Succession refused for an earlier remover, each composite alone at 15 fps, Blink, and two
+# Successions side by side at 60 fps; the
 # premerge job `c3-frame-clock-shapes` (ci/jobs.d/c3.toml) runs every block (PALLADION_ADMITTED_SHAPES=all).
 _ADMITTED_SAMPLE = ("wait 0", "leaf 6", "parallel 30", "group 54", "group in parallel 84", "succession 108",
                     "succession in parallel 138", "group and succession in parallel 162",
@@ -2906,7 +2927,7 @@ _ADMITTED_SAMPLE = ("wait 0", "leaf 6", "parallel 30", "group 54", "group in par
                     "ShowPassingFlashWithThinningStrokeWidth alone 288", "Circumscribe alone 291",
                     "Broadcast alone 294", "Circumscribe beside a longer and a shorter shift 292", "Blink alone 296",
                     "TransformMatchingShapes alone 300", "Circumscribe beside a shorter shift 306",
-                    "Flash beside a shift as long 303")
+                    "Flash beside a shift as long 303", "Succession and Succession in parallel at 60 fps 323")
 
 
 def _admitted_selection() -> list:
@@ -3004,6 +3025,88 @@ def test_a_short_reader_beside_a_writer_of_what_it_reads_is_refused_by_name(firs
                                            path.animate(run_time=1, rate_func=P.squish_rate_func(P.linear, 0.8, until))
                                            .shift(P.UP)))
     s.to_wire()
+
+
+def _seventh_counts(name: str) -> tuple:
+    """seventh_read_items.out's marker start and root end for the scene `name`."""
+    line = next(x for x in (RUNS / "seventh_read_items.out").read_text().splitlines()
+                if x.startswith(f"{name}: marker start "))
+    return tuple(int(v) for v in re.findall(r"\d+", line.split(": marker start ", 1)[1]))
+
+
+def test_a_sibling_reader_in_a_short_group_is_refused_by_name() -> None:
+    """G5 counts every leaf of the play but the reader itself as a writer, its siblings in the short item included
+    (the seventh read's finding 2): AnimationGroup(MoveAlongPath(a, path, 0.5 s, linear), path.animate(0.5 s,
+    linear).shift(UP)) beside Wait(1) at 30 fps, path Line(LEFT, RIGHT). The release applies the group past its
+    end, so a reads the moved path: y 0.933333 on frame 15 and 1 from frame 16 (seventh_read_items.out, "sibling
+    reader"). Refused under the option; the default clock's frames are a known difference (section 10)."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    z, a, path = _sq_at(G, 0, 3), _sq_at(R, -1, 0), P.Line(P.LEFT, P.RIGHT)
+    s.add(z, a, path)
+    s.timeline = TL.Sequential(TL.Parallel(P.AnimationGroup(
+        P.MoveAlongPath(a, path, run_time=0.5, rate_func=P.linear),
+        path.animate(run_time=0.5, rate_func=P.linear).shift(P.UP)), TL.Wait(1.0)), z.animate(run_time=0.1).shift(P.UP))
+    _refused(s, re.escape("AnimationGroup at ") + ".*" + re.escape(f" under {CLOCK}: MoveAlongPath at ") + ".*"
+             + re.escape(" reads Line, which AnimationBuilder at ") + ".*"
+             + re.escape(" writes in the play (its Line), and would stop reading it at AnimationGroup's end.") + ".*")
+
+
+@pytest.mark.parametrize("item", ["Wait(23/30)", "a leaf"])
+def test_a_parallel_of_one_item_is_refused_under_the_option_and_builds_on_the_default_clock(pld_ir, item) -> None:
+    """The seventh read's finding 1: no library path makes a Parallel of one item for an author who wrote one
+    animation (compat's `play` raises: compat/table.py's `play` row), so under the option a Parallel of one item
+    is refused by name, pointing to the bare item. Parallel(Wait(23/30)) would come out 24 frames where the
+    release's play of the Wait is 23 (seventh_read_items.out, "Wait(23/30) alone"); the default clock builds it
+    with the release's counts."""
+    def scene(clock):
+        s = TL.Scene(fps=30, frame_clock=clock)
+        z, a = _sq_at(G, 0, 3), _sq_at(R, 0, 0)
+        s.add(z, a)
+        x = TL.Wait(23 / 30) if item == "Wait(23/30)" else a.animate(run_time=0.5, rate_func=P.linear).shift(P.UP)
+        s.timeline = TL.Sequential(TL.Parallel(x), z.animate(run_time=0.1).shift(P.UP))
+        return s
+    X = "Wait" if item == "Wait(23/30)" else "AnimationBuilder"
+    _refused(scene("manim"), re.escape("Parallel at ") + ".*" + re.escape(f" holds one item, the {X} at ") + ".*"
+             + re.escape(f": a Parallel of one item is not among the plays this build draws under {CLOCK} (Manim "
+                         "plays a lone animation as itself, and a lone Wait in a Parallel would come out a frame "
+                         f"longer). Write the {X} itself in place of the Parallel."))
+    if item == "Wait(23/30)":
+        p = pld_ir.build(scene("exact"))
+        assert p.returncode == 0, p.stderr
+        assert _solved_bounds(pld_ir) == _seventh_counts("Wait(23/30) alone") == (23, 26)
+
+
+@pytest.mark.parametrize("kind", ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession"])
+def test_an_empty_group_is_refused_by_name_under_the_option(kind) -> None:
+    """The seventh read's finding 3: an empty group is refused under the option before its members are read (the
+    release refuses to play one: seventh_read_items.out, "empty <group>"); the default clock still builds it."""
+    def scene(clock):
+        s = TL.Scene(fps=30, frame_clock=clock)
+        z = _sq_at(G, 0, 3)
+        s.add(z)
+        g = (P.LaggedStartMap(P.FadeOut, P.VGroup(), run_time=1) if kind == "LaggedStartMap" else
+             getattr(P, kind)(run_time=1))
+        s.timeline = TL.Sequential(TL.Parallel(g, TL.Wait(1.0)) if kind == "LaggedStart" else g,
+                                   z.animate(run_time=0.1).shift(P.UP))
+        return s
+    _refused(scene("manim"), re.escape(f"{kind} at ") + ".*" + re.escape(
+        f" holds no animation: this build does not draw an empty group under {CLOCK}, where the release refuses to "
+        "play one. Give it its animations, or leave it out."))
+    scene("exact").to_wire()
+
+
+def test_three_groups_in_one_parallel_are_refused_by_name() -> None:
+    """Every pair of the four group kinds in one Parallel is pinned against the release (admitted_shapes.out, the
+    pair blocks); three groups in one are not, and are refused by name under the option."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    z, a, b, c = _sq_at(G, 0, 3), _sq_at(R, -2, 0), _sq_at(R, 0, 0), _sq_at(R, 2, 0)
+    s.add(z, a, b, c)
+    s.timeline = TL.Sequential(TL.Parallel(*[P.AnimationGroup(q.animate(run_time=0.5).shift(P.UP)) for q in (a, b)],
+                                           P.Succession(c.animate(run_time=0.5).shift(P.UP))),
+                               z.animate(run_time=0.1).shift(P.UP))
+    _refused(s, re.escape("Parallel at ") + ".*" + re.escape(" holds 3 animation groups (the AnimationGroup at ")
+             + ".*" + re.escape(f"): this build draws at most two groups in one play under {CLOCK}. Use the default "
+                                "clock to build the scene today: drop frame_clock=\"manim\"."))
 
 
 def test_a_succession_in_a_group_under_a_rate_short_of_one_is_a_nesting_and_differs_on_the_default_clock(

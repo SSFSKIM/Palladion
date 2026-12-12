@@ -1,5 +1,5 @@
 """The admitted shapes of a play under frame_clock="manim" (C3's rulings of 2026-12-12; the frame-clock plan's
-section 10, page v7), each over a grid of run times, rates, lags and frame rates in the pinned release: a Wait
+section 10, page v8), each over a grid of run times, rates, lags and frame rates in the pinned release: a Wait
 alone, a leaf alone, a Parallel (Manim's play(a, b, ...)) of leaves, an AnimationGroup, LaggedStart or
 LaggedStartMap of leaves alone or beside leaves, a Succession of leaves alone or beside leaves, a group beside a
 Succession, and the library's composites (Flash, ShowPassingFlashWithThinningStrokeWidth, Circumscribe, Broadcast,
@@ -16,7 +16,9 @@ mostly of unequal length. Blocks, in order: random ones of each shape; Successio
 Successions whose last member alone removes (a FadeOut or a lagged FadeOut), alone and beside leaves; each group
 kind (run time 1 s) beside both a longer leaf (1.7 s) and a shorter one (0.2 or 0.5 s); each composite alone at 30
 and 15 fps and beside a longer shift (its run time + 0.7 s) and a shorter one (0.2 s); then each of the four
-composites at 30 fps beside a shorter shift (0.2 s) alone, and beside a shift as long as it. A composite's subject: a
+composites at 30 fps beside a shorter shift (0.2 s) alone, and beside a shift as long as it; then every unordered
+pair of the four group kinds side by side at 30 fps, an AnimationGroup and a LaggedStartMap, and two Successions,
+also at 15 and 60 fps (the same pair), a Succession's members removing at most in its last. A composite's subject: a
 square (Flash, Circumscribe, Blink) or a blue circle of radius 0.5, stroke 4, no fill
 (ShowPassingFlashWithThinningStrokeWidth, Broadcast), on the scene; TransformMatchingShapes' two squares, on the
 scene, to a square (matched) and a red disc of radius 0.25 (faded in), not on it.
@@ -129,6 +131,21 @@ def specs():
             blocks.append((f"{c} {form} {n}", {"fps": 30, "items": [{"c": c}, {"k": "shift", "rt": other,
                                                                                 "rate": "linear"}]}))
             n += 1
+    kinds = ("AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession")
+
+    def pair_group(kind):  # a Succession's members remove at most in the last (row 5)
+        if kind != "Succession":
+            return group_spec(kind)
+        return {"g": kind, "lag": rng.choice([1, 1, 0.5]), "rt": rng.choice([None, None, 0.5, 1.0, 1.7]),
+                "rate": rng.choice(["linear", "smooth", "rush_into", "lambda"]),
+                "members": [leaf_spec(keep) for _ in range(rng.choice([1, 2]))] + [leaf_spec()]}
+    for i, a in enumerate(kinds):  # every unordered pair of the four kinds, two of them at each frame rate
+        for b in kinds[i:]:
+            items = [pair_group(a), pair_group(b)]
+            for fps in (30, 15, 60) if (a, b) in (("AnimationGroup", "LaggedStartMap"),
+                                                  ("Succession", "Succession")) else (30,):
+                blocks.append((f"{a} and {b} in parallel at {fps} fps {n}", {"fps": fps, "items": items}))
+                n += 1
     return blocks
     return [(f"{shape} {i}", {"fps": rng.choice([15, 30, 30, 60]), "items": items})
             for i, (shape, items) in enumerate(out)]
