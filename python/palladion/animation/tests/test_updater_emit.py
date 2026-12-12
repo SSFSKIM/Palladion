@@ -2029,8 +2029,8 @@ def _held(n):
     """The hold refusal for the updater move on `e`, listing `n` groups."""
     groups = ", ".join(["AnimationGroup at @"] * (n - 1)) + " and AnimationGroup at @"
     return _site(f"the updater move, attached to <Dot key='e'> at @, is held by {groups}: these hold <Dot key='e'>'s "
-                 "updaters and the scene does not fix when each of them plays against the others, so this build places "
-                 "no hold over them. Put the animations listed in one Sequential, in the order they should play.")
+                 "updaters, and this build places no hold over them, so the updater would step through them. Put the "
+                 "animations listed in one Sequential, in the order they should play.")
 
 
 @pytest.mark.parametrize("case", ["pair", "three", "pinned"])
@@ -2064,7 +2064,18 @@ def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):
     scene builds all the same."""
     e = dot("e")
     e.add_updater(mover())
-    scene(e, timeline=Sequential(Wait(1), Parallel(_holding(e, 0.01), _holding(e, 0.01)).at(0.5),
+    scene(e, timeline=Sequential(Wait(1), Parallel(_holding(e, 0.01), _holding(e, 0.01)).at(1),
+                                 Wait(0.5))).to_wire()
+
+
+def test_brief_holds_by_their_compiled_length_are_no_holds(suspending):
+    """A `Succession` retimes its one-second member to a hundredth of a second, which rounds
+    to no frames: the compiled hold is brief whatever the member's own length, and two of
+    them build."""
+    e = dot("e")
+    e.add_updater(lambda m, dt: e.shift(C.RIGHT * dt))
+    scene(e, timeline=Sequential(Wait(0.5), Parallel(Succession(FadeIn(e, run_time=1), run_time=0.01),
+                                                     Succession(FadeIn(e, run_time=1), run_time=0.01)),
                                  Wait(0.5))).to_wire()
 
 

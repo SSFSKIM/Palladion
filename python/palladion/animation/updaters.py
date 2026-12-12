@@ -90,8 +90,8 @@ animation that plays on it, and the animation's copies may run them):
   property the step advances from its own old value (Manim adds the two). And under any
   animation: an updater on a morph's source across its play, or on a
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
-  scene does not fix when each plays against the others (the compile places no hold over
-  them, so the updater would step through them; the solve route places them); an updater that writes what an animation writes while nothing holds its own
+  compile places no hold over them (so the updater would step through them; the solve
+  route places them); an updater that writes what an animation writes while nothing holds its own
   updaters (which of the two a frame shows is not decided here).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
@@ -2709,29 +2709,18 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
     """Suspensions the clip should be split around that no span `_gaps` took covers: V3's
     `suspension_spans` gives a cluster of leaves the tree does not order against one
     another no span where their starts are not proved equal, and the write would step
-    through them. Refused where two or more are left, listing each; a leaf of a fixed
-    length that rounds to no frames is no suspension (`_brief`)."""
+    through them. Refused where two or more are left, listing each; a hold whose compiled
+    interval is of a fixed length that rounds to no frames is no suspension
+    (`Compiler.brief`, as `suspension_spans` takes it)."""
     taken = {id(x) for *_, items in gaps for x in items}
-    left = [g for g, _ in pw.splits if id(g) not in taken and not _brief(compiler, g)]
+    left = [g for g, giv in pw.splits if id(g) not in taken and id(giv) not in compiler.brief]
     if len(left) < 2:
         return
     raise UpdaterRefused(
         f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, is held by "
-        f"{_and([f'{_play(g)} at {_where(g.site)}' for g in left])}: these hold {pw.h!r}'s updaters and the scene "
-        "does not fix when each of them plays against the others, so this build places no hold over them. Put "
-        "the animations listed in one Sequential, in the order they should play.")
-
-
-def _brief(compiler, item) -> bool:
-    """Whether `item` is of a fixed length that rounds to no frames: no suspension (the
-    compile's `beat`), told by its own length, not by its place."""
-    from palladion.core import timing as T
-    from palladion.timeline.animation import played
-
-    kind = getattr(played(item), "length", None)
-    if not (isinstance(kind, tuple) and kind and kind[0] == "fixed"):
-        return False
-    return int(compiler.core.frame_offset(T.to_flicks(kind[1]))) == 0
+        f"{_and([f'{_play(g)} at {_where(g.site)}' for g in left])}: these hold {pw.h!r}'s updaters, and this "
+        "build places no hold over them, so the updater would step through them. Put the animations listed in one "
+        "Sequential, in the order they should play.")
 
 
 def _and(names: list) -> str:

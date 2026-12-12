@@ -1,7 +1,9 @@
 """The updater emitter's tests on V3's compile (C3 AD7, AD13; V5): the marker of a test
 that waits on a seam of `palladion.animation.updaters` (`pending`), and the fixtures the
 tests name. The seams call V3's landed reads (`Compiler.suspenders`, `suspension_spans`,
-`suspended`, `live`, `on_lists`), and the emitter fills the compile's two hooks on import.
+`suspended`, `live`, `on_lists`, and `brief`, the ids of intervals of a fixed length that
+round to no frames, which `suspension_spans` leaves out), and the emitter fills the
+compile's two hooks on import.
 
 - `hooks`, `classing`, `suspending`: name what a test reads; they install nothing.
 - `emitting`: `updaters.on_lists` answered for a plain timeline (`on_lists_as_v3`) only
