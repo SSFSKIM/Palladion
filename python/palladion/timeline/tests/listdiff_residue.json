@@ -1,0 +1,2986 @@
+{
+ "gen0002": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0006": {
+  "refused": "ModelStopped"
+ },
+ "gen0012": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0013": {
+  "rejected": true
+ },
+ "gen0015": {
+  "refused": "NotImplementedError"
+ },
+ "gen0017": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0019": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0023": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0024": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0025": {
+  "refused": "OwnerRefused"
+ },
+ "gen0027": {
+  "refused": "ModelStopped"
+ },
+ "gen0030": {
+  "rejected": true
+ },
+ "gen0032": {
+  "refused": "NotImplementedError"
+ },
+ "gen0034": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0036": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0040": {
+  "refused": "NotImplementedError"
+ },
+ "gen0041": {
+  "refused": "ModelStopped"
+ },
+ "gen0048": {
+  "refused": "ValueError"
+ },
+ "gen0052": {
+  "refused": "NotImplementedError"
+ },
+ "gen0063": {
+  "refused": "TypeError"
+ },
+ "gen0064": {
+  "refused": "NotImplementedError"
+ },
+ "gen0066": {
+  "refused": "NotImplementedError"
+ },
+ "gen0068": {
+  "refused": "ModelStopped"
+ },
+ "gen0072": {
+  "refused": "NotImplementedError"
+ },
+ "gen0076": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0078": {
+  "refused": "ModelStopped"
+ },
+ "gen0079": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0084": {
+  "refused": "NotImplementedError"
+ },
+ "gen0088": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0092": {
+  "rejected": true
+ },
+ "gen0096": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "gen0099": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "gen0109": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0112": {
+  "refused": "NotImplementedError"
+ },
+ "gen0114": {
+  "refused": "OwnerRefused"
+ },
+ "gen0122": {
+  "rejected": true
+ },
+ "gen0124": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0125": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0129": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0134": {
+  "refused": "ModelStopped"
+ },
+ "gen0145": {
+  "refused": "NotImplementedError"
+ },
+ "gen0147": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0155": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0157": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "gen0158": {
+  "refused": "ModelStopped"
+ },
+ "gen0159": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "gen0165": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0166": {
+  "refused": "NotImplementedError"
+ },
+ "gen0168": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0171": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "gen0175": {
+  "refused": "NotImplementedError"
+ },
+ "gen0183": {
+  "refused": "ModelStopped"
+ },
+ "gen0190": {
+  "refused": "NotImplementedError"
+ },
+ "gen0191": {
+  "refused": "NotImplementedError"
+ },
+ "gen0193": {
+  "rejected": true
+ },
+ "gen0197": {
+  "rejected": true
+ },
+ "gen0198": {
+  "refused": "ModelStopped"
+ },
+ "gen0199": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0200": {
+  "refused": "NotImplementedError"
+ },
+ "gen0204": {
+  "rejected": true
+ },
+ "gen0206": {
+  "refused": "NotImplementedError"
+ },
+ "gen0207": {
+  "refused": "NotImplementedError"
+ },
+ "gen0209": {
+  "refused": "OwnerRefused"
+ },
+ "gen0210": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0211": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0212": {
+  "refused": "ModelStopped"
+ },
+ "gen0215": {
+  "rejected": true
+ },
+ "gen0217": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 4,
+  "presence": 0
+ },
+ "gen0229": {
+  "refused": "NotImplementedError"
+ },
+ "gen0232": {
+  "refused": "NotImplementedError"
+ },
+ "gen0233": {
+  "refused": "ModelStopped"
+ },
+ "gen0234": {
+  "refused": "NotImplementedError"
+ },
+ "gen0238": {
+  "causes": [
+   "Manim draws: foreground",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "gen0239": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0240": {
+  "rejected": true
+ },
+ "gen0245": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0247": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0254": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0256": {
+  "refused": "NotImplementedError"
+ },
+ "gen0258": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0261": {
+  "rejected": true
+ },
+ "gen0263": {
+  "refused": "OwnerRefused"
+ },
+ "gen0268": {
+  "refused": "ModelStopped"
+ },
+ "gen0271": {
+  "refused": "ModelStopped"
+ },
+ "gen0272": {
+  "rejected": true
+ },
+ "gen0273": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0276": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "gen0279": {
+  "refused": "ModelStopped"
+ },
+ "gen0280": {
+  "refused": "NotImplementedError"
+ },
+ "gen0286": {
+  "refused": "ModelStopped"
+ },
+ "gen0287": {
+  "refused": "ValueError"
+ },
+ "gen0292": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0293": {
+  "rejected": true
+ },
+ "gen0294": {
+  "refused": "NotImplementedError"
+ },
+ "gen0296": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0306": {
+  "refused": "NotImplementedError"
+ },
+ "gen0311": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0312": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0317": {
+  "refused": "NotImplementedError"
+ },
+ "gen0332": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "gen0333": {
+  "rejected": true
+ },
+ "gen0336": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "gen0337": {
+  "refused": "ModelStopped"
+ },
+ "gen0345": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0348": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0352": {
+  "refused": "ValueError"
+ },
+ "gen0354": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0358": {
+  "refused": "NotImplementedError"
+ },
+ "gen0361": {
+  "refused": "NotImplementedError"
+ },
+ "gen0362": {
+  "rejected": true
+ },
+ "gen0365": {
+  "causes": [
+   "Manim draws: foreground",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "gen0366": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0369": {
+  "refused": "NotImplementedError"
+ },
+ "gen0371": {
+  "refused": "NotImplementedError"
+ },
+ "gen0372": {
+  "refused": "ModelStopped"
+ },
+ "gen0373": {
+  "refused": "NotImplementedError"
+ },
+ "gen0374": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0378": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0385": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "gen0387": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "gen0390": {
+  "refused": "ValueError"
+ },
+ "gen0398": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "gen0402": {
+  "refused": "NotImplementedError"
+ },
+ "gen0403": {
+  "refused": "NotImplementedError"
+ },
+ "gen0404": {
+  "refused": "ModelStopped"
+ },
+ "gen0406": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0408": {
+  "refused": "ValueError"
+ },
+ "gen0409": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "gen0410": {
+  "refused": "ModelStopped"
+ },
+ "gen0413": {
+  "refused": "ModelStopped"
+ },
+ "gen0414": {
+  "refused": "NotImplementedError"
+ },
+ "gen0418": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0419": {
+  "refused": "ModelStopped"
+ },
+ "gen0422": {
+  "refused": "NotImplementedError"
+ },
+ "gen0423": {
+  "refused": "NotImplementedError"
+ },
+ "gen0429": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0431": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0434": {
+  "refused": "ModelStopped"
+ },
+ "gen0437": {
+  "refused": "NotImplementedError"
+ },
+ "gen0438": {
+  "refused": "NotImplementedError"
+ },
+ "gen0442": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0444": {
+  "rejected": true
+ },
+ "gen0445": {
+  "refused": "NotImplementedError"
+ },
+ "gen0448": {
+  "refused": "NotImplementedError"
+ },
+ "gen0450": {
+  "rejected": true
+ },
+ "gen0452": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "gen0453": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0456": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0459": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0462": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "gen0464": {
+  "refused": "NotImplementedError"
+ },
+ "gen0468": {
+  "rejected": true
+ },
+ "gen0475": {
+  "refused": "NotImplementedError"
+ },
+ "gen0477": {
+  "refused": "NotImplementedError"
+ },
+ "gen0478": {
+  "refused": "ModelStopped"
+ },
+ "gen0483": {
+  "rejected": true
+ },
+ "gen0484": {
+  "refused": "ValueError"
+ },
+ "gen0487": {
+  "refused": "ModelStopped"
+ },
+ "gen0489": {
+  "rejected": true
+ },
+ "gen0491": {
+  "refused": "NotImplementedError"
+ },
+ "gen0495": {
+  "refused": "ValueError"
+ },
+ "gen0497": {
+  "refused": "NotImplementedError"
+ },
+ "gen0499": {
+  "refused": "NotImplementedError"
+ },
+ "gen0501": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0503": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0507": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0510": {
+  "refused": "ModelStopped"
+ },
+ "gen0511": {
+  "refused": "NotImplementedError"
+ },
+ "gen0513": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0516": {
+  "refused": "NotImplementedError"
+ },
+ "gen0522": {
+  "rejected": true
+ },
+ "gen0529": {
+  "rejected": true
+ },
+ "gen0537": {
+  "refused": "NotImplementedError"
+ },
+ "gen0538": {
+  "refused": "ModelStopped"
+ },
+ "gen0543": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0547": {
+  "refused": "NotImplementedError"
+ },
+ "gen0550": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0551": {
+  "refused": "ModelStopped"
+ },
+ "gen0552": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0554": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "gen0561": {
+  "refused": "NotImplementedError"
+ },
+ "gen0562": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "gen0563": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0566": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "gen0572": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "gen0575": {
+  "refused": "NotImplementedError"
+ },
+ "gen0578": {
+  "refused": "NotImplementedError"
+ },
+ "gen0581": {
+  "refused": "ModelStopped"
+ },
+ "gen0583": {
+  "refused": "OwnerRefused"
+ },
+ "gen0589": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "gen0592": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "gen0593": {
+  "refused": "ValueError"
+ },
+ "gen0595": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0000": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0001": {
+  "refused": "ModelStopped"
+ },
+ "own0002": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0005": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0007": {
+  "rejected": true
+ },
+ "own0008": {
+  "refused": "NotImplementedError"
+ },
+ "own0010": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "own0015": {
+  "refused": "NotImplementedError"
+ },
+ "own0018": {
+  "refused": "NotImplementedError"
+ },
+ "own0020": {
+  "refused": "ModelStopped"
+ },
+ "own0021": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 4,
+  "presence": 0
+ },
+ "own0023": {
+  "refused": "ModelStopped"
+ },
+ "own0025": {
+  "refused": "ModelStopped"
+ },
+ "own0026": {
+  "refused": "NotImplementedError"
+ },
+ "own0027": {
+  "rejected": true
+ },
+ "own0030": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0031": {
+  "refused": "NotImplementedError"
+ },
+ "own0032": {
+  "refused": "ModelStopped"
+ },
+ "own0035": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0036": {
+  "refused": "OwnerRefused"
+ },
+ "own0037": {
+  "rejected": true
+ },
+ "own0039": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0040": {
+  "rejected": true
+ },
+ "own0041": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0042": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0049": {
+  "refused": "OwnerRefused"
+ },
+ "own0051": {
+  "refused": "ModelStopped"
+ },
+ "own0055": {
+  "refused": "NotImplementedError"
+ },
+ "own0056": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 4
+ },
+ "own0059": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0060": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0061": {
+  "refused": "NotImplementedError"
+ },
+ "own0063": {
+  "rejected": true
+ },
+ "own0065": {
+  "refused": "ValueError"
+ },
+ "own0068": {
+  "refused": "NotImplementedError"
+ },
+ "own0069": {
+  "refused": "ModelStopped"
+ },
+ "own0070": {
+  "causes": [
+   "Manim draws: foreground",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0071": {
+  "refused": "ModelStopped"
+ },
+ "own0072": {
+  "refused": "ModelStopped"
+ },
+ "own0077": {
+  "refused": "NotImplementedError"
+ },
+ "own0079": {
+  "refused": "OwnerRefused"
+ },
+ "own0080": {
+  "rejected": true
+ },
+ "own0081": {
+  "refused": "OwnerRefused"
+ },
+ "own0084": {
+  "refused": "ModelStopped"
+ },
+ "own0085": {
+  "refused": "NotImplementedError"
+ },
+ "own0086": {
+  "rejected": true
+ },
+ "own0090": {
+  "refused": "NotImplementedError"
+ },
+ "own0095": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry",
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 2
+ },
+ "own0097": {
+  "rejected": true
+ },
+ "own0098": {
+  "refused": "NotImplementedError"
+ },
+ "own0100": {
+  "refused": "NotImplementedError"
+ },
+ "own0107": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0108": {
+  "rejected": true
+ },
+ "own0110": {
+  "refused": "ModelStopped"
+ },
+ "own0113": {
+  "refused": "ValueError"
+ },
+ "own0115": {
+  "refused": "ModelStopped"
+ },
+ "own0116": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 4
+ },
+ "own0118": {
+  "refused": "NotImplementedError"
+ },
+ "own0120": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0121": {
+  "refused": "OwnerRefused"
+ },
+ "own0122": {
+  "refused": "ModelStopped"
+ },
+ "own0123": {
+  "refused": "NotImplementedError"
+ },
+ "own0124": {
+  "refused": "NotImplementedError"
+ },
+ "own0126": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0127": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0129": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0130": {
+  "refused": "OwnerRefused"
+ },
+ "own0132": {
+  "rejected": true
+ },
+ "own0133": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0134": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 4,
+  "presence": 0
+ },
+ "own0136": {
+  "refused": "NotImplementedError"
+ },
+ "own0138": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0139": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0140": {
+  "rejected": true
+ },
+ "own0142": {
+  "refused": "OwnerRefused"
+ },
+ "own0143": {
+  "refused": "NotImplementedError"
+ },
+ "own0144": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0145": {
+  "refused": "NotImplementedError"
+ },
+ "own0148": {
+  "refused": "NotImplementedError"
+ },
+ "own0149": {
+  "refused": "NotImplementedError"
+ },
+ "own0150": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0152": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0154": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0157": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0159": {
+  "refused": "NotImplementedError"
+ },
+ "own0160": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0161": {
+  "rejected": true
+ },
+ "own0162": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "own0163": {
+  "refused": "NotImplementedError"
+ },
+ "own0164": {
+  "refused": "ModelStopped"
+ },
+ "own0169": {
+  "refused": "NotImplementedError"
+ },
+ "own0170": {
+  "refused": "ValueError"
+ },
+ "own0173": {
+  "refused": "ModelStopped"
+ },
+ "own0179": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0182": {
+  "refused": "ModelStopped"
+ },
+ "own0183": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0184": {
+  "refused": "ModelStopped"
+ },
+ "own0186": {
+  "refused": "NotImplementedError"
+ },
+ "own0189": {
+  "refused": "ModelStopped"
+ },
+ "own0191": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0195": {
+  "refused": "NotImplementedError"
+ },
+ "own0196": {
+  "refused": "ModelStopped"
+ },
+ "own0197": {
+  "refused": "OwnerRefused"
+ },
+ "own0199": {
+  "rejected": true
+ },
+ "own0200": {
+  "refused": "NotImplementedError"
+ },
+ "own0202": {
+  "refused": "ModelStopped"
+ },
+ "own0204": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0206": {
+  "refused": "OwnerRefused"
+ },
+ "own0211": {
+  "refused": "OwnerRefused"
+ },
+ "own0212": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0213": {
+  "refused": "OwnerRefused"
+ },
+ "own0214": {
+  "refused": "NotImplementedError"
+ },
+ "own0215": {
+  "rejected": true
+ },
+ "own0217": {
+  "refused": "ValueError"
+ },
+ "own0219": {
+  "refused": "NotImplementedError"
+ },
+ "own0220": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0221": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0223": {
+  "refused": "ModelStopped"
+ },
+ "own0224": {
+  "refused": "NotImplementedError"
+ },
+ "own0227": {
+  "refused": "ModelStopped"
+ },
+ "own0228": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0229": {
+  "refused": "NotImplementedError"
+ },
+ "own0230": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0233": {
+  "refused": "ModelStopped"
+ },
+ "own0235": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0239": {
+  "refused": "ModelStopped"
+ },
+ "own0240": {
+  "rejected": true
+ },
+ "own0242": {
+  "causes": [
+   "Manim draws: foreground",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "own0244": {
+  "refused": "ValueError"
+ },
+ "own0245": {
+  "refused": "NotImplementedError"
+ },
+ "own0246": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0247": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0249": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0253": {
+  "causes": [
+   "SDK draws",
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0254": {
+  "refused": "ValueError"
+ },
+ "own0257": {
+  "refused": "ModelStopped"
+ },
+ "own0259": {
+  "rejected": true
+ },
+ "own0263": {
+  "refused": "OwnerRefused"
+ },
+ "own0264": {
+  "refused": "NotImplementedError"
+ },
+ "own0265": {
+  "refused": "ValueError"
+ },
+ "own0269": {
+  "refused": "NotImplementedError"
+ },
+ "own0271": {
+  "refused": "ValueError"
+ },
+ "own0276": {
+  "rejected": true
+ },
+ "own0277": {
+  "refused": "NotImplementedError"
+ },
+ "own0278": {
+  "refused": "ValueError"
+ },
+ "own0280": {
+  "refused": "NotImplementedError"
+ },
+ "own0281": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0286": {
+  "refused": "ModelStopped"
+ },
+ "own0290": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0291": {
+  "refused": "NotImplementedError"
+ },
+ "own0292": {
+  "refused": "NotImplementedError"
+ },
+ "own0293": {
+  "refused": "ValueError"
+ },
+ "own0294": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0295": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0297": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0298": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0299": {
+  "refused": "NotImplementedError"
+ },
+ "own0300": {
+  "refused": "ModelStopped"
+ },
+ "own0301": {
+  "refused": "NotImplementedError"
+ },
+ "own0302": {
+  "refused": "ModelStopped"
+ },
+ "own0305": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0306": {
+  "refused": "NotImplementedError"
+ },
+ "own0307": {
+  "refused": "NotImplementedError"
+ },
+ "own0309": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0311": {
+  "rejected": true
+ },
+ "own0317": {
+  "refused": "NotImplementedError"
+ },
+ "own0322": {
+  "refused": "ModelStopped"
+ },
+ "own0329": {
+  "refused": "NotImplementedError"
+ },
+ "own0330": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0332": {
+  "refused": "NotImplementedError"
+ },
+ "own0333": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0334": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0336": {
+  "refused": "ModelStopped"
+ },
+ "own0337": {
+  "refused": "NotImplementedError"
+ },
+ "own0338": {
+  "refused": "NotImplementedError"
+ },
+ "own0340": {
+  "refused": "NotImplementedError"
+ },
+ "own0342": {
+  "refused": "NotImplementedError"
+ },
+ "own0343": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0344": {
+  "refused": "NotImplementedError"
+ },
+ "own0346": {
+  "refused": "NotImplementedError"
+ },
+ "own0347": {
+  "refused": "ValueError"
+ },
+ "own0348": {
+  "rejected": true
+ },
+ "own0350": {
+  "refused": "NotImplementedError"
+ },
+ "own0351": {
+  "refused": "NotImplementedError"
+ },
+ "own0352": {
+  "rejected": true
+ },
+ "own0354": {
+  "refused": "NotImplementedError"
+ },
+ "own0357": {
+  "refused": "ValueError"
+ },
+ "own0358": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "own0359": {
+  "rejected": true
+ },
+ "own0360": {
+  "refused": "ModelStopped"
+ },
+ "own0362": {
+  "refused": "ValueError"
+ },
+ "own0363": {
+  "refused": "ModelStopped"
+ },
+ "own0364": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0365": {
+  "refused": "NotImplementedError"
+ },
+ "own0366": {
+  "refused": "NotImplementedError"
+ },
+ "own0371": {
+  "refused": "ModelStopped"
+ },
+ "own0375": {
+  "refused": "ModelStopped"
+ },
+ "own0378": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0379": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0382": {
+  "refused": "ValueError"
+ },
+ "own0384": {
+  "refused": "ModelStopped"
+ },
+ "own0385": {
+  "refused": "ModelStopped"
+ },
+ "own0391": {
+  "refused": "NotImplementedError"
+ },
+ "own0392": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0394": {
+  "refused": "NotImplementedError"
+ },
+ "own0395": {
+  "rejected": true
+ },
+ "own0398": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0399": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0400": {
+  "refused": "NotImplementedError"
+ },
+ "own0402": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0406": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0407": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0408": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0414": {
+  "refused": "ModelStopped"
+ },
+ "own0415": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 4
+ },
+ "own0416": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0423": {
+  "rejected": true
+ },
+ "own0424": {
+  "refused": "ModelStopped"
+ },
+ "own0429": {
+  "rejected": true
+ },
+ "own0430": {
+  "refused": "NotImplementedError"
+ },
+ "own0431": {
+  "refused": "NotImplementedError"
+ },
+ "own0432": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0433": {
+  "refused": "NotImplementedError"
+ },
+ "own0434": {
+  "rejected": true
+ },
+ "own0436": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0442": {
+  "refused": "NotImplementedError"
+ },
+ "own0444": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0445": {
+  "refused": "NotImplementedError"
+ },
+ "own0446": {
+  "refused": "ModelStopped"
+ },
+ "own0448": {
+  "rejected": true
+ },
+ "own0449": {
+  "refused": "NotImplementedError"
+ },
+ "own0450": {
+  "refused": "OwnerRefused"
+ },
+ "own0452": {
+  "refused": "NotImplementedError"
+ },
+ "own0453": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0455": {
+  "rejected": true
+ },
+ "own0456": {
+  "refused": "OwnerRefused"
+ },
+ "own0457": {
+  "refused": "ModelStopped"
+ },
+ "own0459": {
+  "refused": "NotImplementedError"
+ },
+ "own0461": {
+  "refused": "NotImplementedError"
+ },
+ "own0463": {
+  "refused": "NotImplementedError"
+ },
+ "own0464": {
+  "refused": "OwnerRefused"
+ },
+ "own0469": {
+  "refused": "ModelStopped"
+ },
+ "own0472": {
+  "refused": "NotImplementedError"
+ },
+ "own0473": {
+  "refused": "NotImplementedError"
+ },
+ "own0476": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0480": {
+  "refused": "NotImplementedError"
+ },
+ "own0481": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0482": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0483": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0487": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0490": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0493": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0494": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0496": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0498": {
+  "refused": "OwnerRefused"
+ },
+ "own0500": {
+  "refused": "ModelStopped"
+ },
+ "own0503": {
+  "refused": "ModelStopped"
+ },
+ "own0504": {
+  "refused": "NotImplementedError"
+ },
+ "own0506": {
+  "refused": "NotImplementedError"
+ },
+ "own0508": {
+  "refused": "ModelStopped"
+ },
+ "own0509": {
+  "rejected": true
+ },
+ "own0510": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0511": {
+  "refused": "ModelStopped"
+ },
+ "own0513": {
+  "refused": "NotImplementedError"
+ },
+ "own0515": {
+  "refused": "ModelStopped"
+ },
+ "own0516": {
+  "refused": "ModelStopped"
+ },
+ "own0520": {
+  "refused": "NotImplementedError"
+ },
+ "own0521": {
+  "refused": "ModelStopped"
+ },
+ "own0522": {
+  "rejected": true
+ },
+ "own0523": {
+  "rejected": true
+ },
+ "own0526": {
+  "refused": "ModelStopped"
+ },
+ "own0527": {
+  "refused": "ModelStopped"
+ },
+ "own0528": {
+  "rejected": true
+ },
+ "own0529": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 5,
+  "presence": 0
+ },
+ "own0532": {
+  "refused": "ModelStopped"
+ },
+ "own0533": {
+  "refused": "ModelStopped"
+ },
+ "own0538": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0539": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "own0542": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0544": {
+  "refused": "NotImplementedError"
+ },
+ "own0547": {
+  "refused": "NotImplementedError"
+ },
+ "own0551": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0552": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0553": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0554": {
+  "refused": "NotImplementedError"
+ },
+ "own0555": {
+  "refused": "NotImplementedError"
+ },
+ "own0558": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: foreground",
+   "Manim draws: own entry",
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "own0559": {
+  "refused": "ValueError"
+ },
+ "own0563": {
+  "refused": "NotImplementedError"
+ },
+ "own0564": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0565": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0568": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0569": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 2
+ },
+ "own0570": {
+  "refused": "NotImplementedError"
+ },
+ "own0572": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 3
+ },
+ "own0576": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0581": {
+  "refused": "ModelStopped"
+ },
+ "own0582": {
+  "refused": "NotImplementedError"
+ },
+ "own0587": {
+  "causes": [
+   "Manim draws: foreground",
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 2
+ },
+ "own0588": {
+  "refused": "ModelStopped"
+ },
+ "own0595": {
+  "refused": "NotImplementedError"
+ },
+ "own0598": {
+  "refused": "NotImplementedError"
+ },
+ "own0601": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0602": {
+  "refused": "NotImplementedError"
+ },
+ "own0606": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0607": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0608": {
+  "rejected": true
+ },
+ "own0609": {
+  "refused": "ModelStopped"
+ },
+ "own0610": {
+  "refused": "NotImplementedError"
+ },
+ "own0611": {
+  "refused": "ModelStopped"
+ },
+ "own0612": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0614": {
+  "refused": "NotImplementedError"
+ },
+ "own0615": {
+  "refused": "NotImplementedError"
+ },
+ "own0617": {
+  "refused": "NotImplementedError"
+ },
+ "own0618": {
+  "refused": "ValueError"
+ },
+ "own0619": {
+  "refused": "ModelStopped"
+ },
+ "own0620": {
+  "refused": "ValueError"
+ },
+ "own0622": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 3
+ },
+ "own0626": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 4
+ },
+ "own0628": {
+  "refused": "OwnerRefused"
+ },
+ "own0631": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0633": {
+  "refused": "NotImplementedError"
+ },
+ "own0635": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0636": {
+  "refused": "NotImplementedError"
+ },
+ "own0638": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 2
+ },
+ "own0640": {
+  "refused": "NotImplementedError"
+ },
+ "own0641": {
+  "refused": "NotImplementedError"
+ },
+ "own0643": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0644": {
+  "refused": "ModelStopped"
+ },
+ "own0652": {
+  "refused": "ModelStopped"
+ },
+ "own0654": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0656": {
+  "refused": "NotImplementedError"
+ },
+ "own0657": {
+  "rejected": true
+ },
+ "own0658": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0660": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0662": {
+  "refused": "NotImplementedError"
+ },
+ "own0663": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0666": {
+  "refused": "NotImplementedError"
+ },
+ "own0668": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: foreground",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0671": {
+  "refused": "NotImplementedError"
+ },
+ "own0672": {
+  "refused": "OwnerRefused"
+ },
+ "own0673": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0675": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0680": {
+  "refused": "ValueError"
+ },
+ "own0683": {
+  "rejected": true
+ },
+ "own0685": {
+  "refused": "ModelStopped"
+ },
+ "own0686": {
+  "refused": "OwnerRefused"
+ },
+ "own0687": {
+  "refused": "ModelStopped"
+ },
+ "own0689": {
+  "refused": "OwnerRefused"
+ },
+ "own0696": {
+  "refused": "ValueError"
+ },
+ "own0697": {
+  "rejected": true
+ },
+ "own0699": {
+  "refused": "NotImplementedError"
+ },
+ "own0700": {
+  "refused": "NotImplementedError"
+ },
+ "own0701": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0705": {
+  "refused": "NotImplementedError"
+ },
+ "own0707": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 4,
+  "presence": 0
+ },
+ "own0708": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0709": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 4,
+  "presence": 0
+ },
+ "own0710": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
+ },
+ "own0711": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0716": {
+  "refused": "NotImplementedError"
+ },
+ "own0717": {
+  "refused": "NotImplementedError"
+ },
+ "own0718": {
+  "rejected": true
+ },
+ "own0719": {
+  "refused": "NotImplementedError"
+ },
+ "own0723": {
+  "refused": "ModelStopped"
+ },
+ "own0725": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0727": {
+  "rejected": true
+ },
+ "own0731": {
+  "refused": "ValueError"
+ },
+ "own0734": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0735": {
+  "refused": "NotImplementedError"
+ },
+ "own0736": {
+  "causes": [
+   "Manim draws: foreground",
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0740": {
+  "refused": "TypeError"
+ },
+ "own0741": {
+  "rejected": true
+ },
+ "own0743": {
+  "refused": "NotImplementedError"
+ },
+ "own0747": {
+  "causes": [
+   "order: held once",
+   "order: held several"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0748": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0750": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0752": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0753": {
+  "refused": "ModelStopped"
+ },
+ "own0760": {
+  "refused": "NotImplementedError"
+ },
+ "own0762": {
+  "refused": "NotImplementedError"
+ },
+ "own0765": {
+  "rejected": true
+ },
+ "own0766": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0768": {
+  "refused": "ValueError"
+ },
+ "own0769": {
+  "refused": "ModelStopped"
+ },
+ "own0770": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 3,
+  "presence": 0
+ },
+ "own0771": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0772": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0774": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0775": {
+  "rejected": true
+ },
+ "own0779": {
+  "refused": "NotImplementedError"
+ },
+ "own0780": {
+  "refused": "OwnerRefused"
+ },
+ "own0782": {
+  "refused": "NotImplementedError"
+ },
+ "own0784": {
+  "refused": "ValueError"
+ },
+ "own0786": {
+  "refused": "NotImplementedError"
+ },
+ "own0787": {
+  "refused": "ValueError"
+ },
+ "own0789": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0790": {
+  "refused": "NotImplementedError"
+ },
+ "own0793": {
+  "refused": "NotImplementedError"
+ },
+ "own0794": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0795": {
+  "refused": "NotImplementedError"
+ },
+ "own0798": {
+  "refused": "NotImplementedError"
+ },
+ "own0799": {
+  "refused": "NotImplementedError"
+ },
+ "own0800": {
+  "refused": "ModelStopped"
+ },
+ "own0801": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0803": {
+  "refused": "NotImplementedError"
+ },
+ "own0806": {
+  "refused": "ValueError"
+ },
+ "own0811": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0812": {
+  "refused": "OwnerRefused"
+ },
+ "own0813": {
+  "refused": "OwnerRefused"
+ },
+ "own0814": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0820": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0822": {
+  "refused": "NotImplementedError"
+ },
+ "own0823": {
+  "causes": [
+   "order: held several"
+  ],
+  "order": 1,
+  "presence": 0
+ },
+ "own0825": {
+  "rejected": true
+ },
+ "own0826": {
+  "refused": "ModelStopped"
+ },
+ "own0827": {
+  "refused": "ModelStopped"
+ },
+ "own0831": {
+  "refused": "OwnerRefused"
+ },
+ "own0833": {
+  "refused": "OrderRefused"
+ },
+ "own0834": {
+  "rejected": true
+ },
+ "own0836": {
+  "refused": "ModelStopped"
+ },
+ "own0839": {
+  "refused": "NotImplementedError"
+ },
+ "own0840": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0841": {
+  "refused": "NotImplementedError"
+ },
+ "own0842": {
+  "refused": "ValueError"
+ },
+ "own0843": {
+  "refused": "OrderRefused"
+ },
+ "own0844": {
+  "refused": "ModelStopped"
+ },
+ "own0846": {
+  "causes": [
+   "Manim draws: own entry",
+   "order: held several"
+  ],
+  "order": 2,
+  "presence": 1
+ },
+ "own0848": {
+  "refused": "NotImplementedError"
+ },
+ "own0849": {
+  "refused": "NotImplementedError"
+ },
+ "own0855": {
+  "rejected": true
+ },
+ "own0857": {
+  "refused": "NotImplementedError"
+ },
+ "own0858": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0861": {
+  "refused": "ModelStopped"
+ },
+ "own0862": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0863": {
+  "rejected": true
+ },
+ "own0868": {
+  "refused": "ModelStopped"
+ },
+ "own0869": {
+  "refused": "ModelStopped"
+ },
+ "own0871": {
+  "causes": [
+   "Manim draws: another entry",
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 1
+ },
+ "own0872": {
+  "refused": "OwnerRefused"
+ },
+ "own0873": {
+  "refused": "NotImplementedError"
+ },
+ "own0874": {
+  "refused": "NotImplementedError"
+ },
+ "own0875": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "own0880": {
+  "refused": "NotImplementedError"
+ },
+ "own0884": {
+  "refused": "NotImplementedError"
+ },
+ "own0885": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
+ "own0886": {
+  "refused": "NotImplementedError"
+ },
+ "own0890": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
+ },
+ "own0891": {
+  "refused": "ModelStopped"
+ },
+ "own0893": {
+  "refused": "ModelStopped"
+ },
+ "own0897": {
+  "refused": "ValueError"
+ },
+ "own0899": {
+  "refused": "NotImplementedError"
+ },
+ "row1": {
+  "refused": "OwnerRefused"
+ },
+ "row11": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "row13": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "row16": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "row17": {
+  "refused": "OwnerRefused"
+ },
+ "row2": {
+  "refused": "OwnerRefused"
+ },
+ "row3": {
+  "refused": "OwnerRefused"
+ },
+ "row5": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "row9": {
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 1
+ },
+ "row_foreground": {
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 2
+ }
+}

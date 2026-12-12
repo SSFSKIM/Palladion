@@ -331,7 +331,8 @@ def table(compiler) -> Owners:
     root = compiler.root_item
     if root is None or not any(SL.may_replace(it) for it in compiler.items):  # nothing writes into a list
         return Owners()
-    plays = SL.from_timeline(root, compiler.core.frame)
+    # the items' own flags, as the base read them: stage A leaves the default path as it was (AD17)
+    plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags)
     if plays is None:
         return Owners()
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
