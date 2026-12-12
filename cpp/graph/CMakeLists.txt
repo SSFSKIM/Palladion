@@ -50,3 +50,13 @@ pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
 # present path's preset keys as cpp/rhi resolves them.
 pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)
 
+# pld-graph: a graph, its plan and an instance printed; what planning costs on the CPU (the M2 report's figures). Over
+# the test kinds and the stand-ins on the trace device; not a test, and in no production library.
+add_executable(pld-graph tools/pld_graph.cpp)
+target_compile_options(pld-graph PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+target_link_libraries(pld-graph PRIVATE pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+set_target_properties(pld-graph PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The tool prints a graph, its plan and an instance.
+add_test(NAME pld_graph_tool_test COMMAND pld-graph plan --graph 3d --steps 2 --width 64 --height 64)
+set_tests_properties(pld_graph_tool_test PROPERTIES PASS_REGULAR_EXPRESSION "== instance \\(answer keep\\)")
