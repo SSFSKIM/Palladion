@@ -283,13 +283,11 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
         drawn.insert(x);
         if (x->geometry.path) named.insert(x->geometry.path.get());
       }
-  std::vector<const Draw2*> realized_draws;
-  std::vector<const Path32*> realized_paths;
-  opened->realized(realized_draws, realized_paths);
-  r.realized_draws = realized_draws.size();
-  r.realized_paths = realized_paths.size();
-  for (const Draw2* x : realized_draws) r.referenced_draws += drawn.count(x);
-  for (const Path32* x : realized_paths) r.referenced_paths += named.count(x);
+  const RealizedSlots realized = opened->realized();
+  r.realized_draws = realized.draws.size();
+  r.realized_paths = realized.paths.size();
+  for (const Draw2* x : realized.draws) r.referenced_draws += drawn.count(x);
+  for (const Path32* x : realized.paths) r.referenced_paths += named.count(x);
   // (2) The same package and inputs again.
   const std::uint64_t opened_before = cache.counts().opened, made_before = opened->slot_counts().made;
   const auto again = cache.open(package, diagnostics);

@@ -221,6 +221,34 @@ TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
   EXPECT_GT(pairs, 5u);
 }
 
+/// What realized() gives holds its generation: emptied after it is taken, with no worker or
+/// description left holding the old generation, its records stay readable (under ASan, a freed
+/// record read here is a failure).
+TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
+  auto sheet = sheets();
+  const Built& b = *sheet[2].second;  // the squares: resident records only
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b.file, d);
+  ASSERT_TRUE(o) << messages(d);
+  {
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+  }
+  const RealizedSlots r = o->realized();
+  ASSERT_FALSE(r.draws.empty());
+  ASSERT_TRUE(r.pin) << "what realized() gives does not pin its generation";
+  o->empty_slots();
+  { Worker w(o); }  // nothing else holds the old generation now
+  std::uint64_t seen = 0;
+  for (const Draw2* x : r.draws) seen += x->leaf.bytes[0] + std::uint64_t(x->color[3] > 0);
+  for (const Path32* p : r.paths) seen += p->points.size();
+  EXPECT_GT(seen, 0u);
+  // The generation itself: alive while what realized() gave is held, freed when it is dropped.
+  const std::weak_ptr<const void> held = r.pin;
+  EXPECT_FALSE(held.expired()) << "what realized() gives does not pin its generation";
+}
+
 /// D6's shared place index is checked once at open, in every build: an entry outside the owned
 /// nodes, or two nodes at one place, aborts naming the node and the numbers.
 TEST(SceneOpeningDeathTest, APlaceIndexOutOfRangeOrSharedAborts) {

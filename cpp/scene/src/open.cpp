@@ -295,18 +295,21 @@ void OpenedScene::empty_slots() const {
   impl_->resident_emptied.fetch_add(1, std::memory_order_relaxed);
 }
 
-void OpenedScene::realized(std::vector<const Draw2*>& draws, std::vector<const Path32*>& paths) const {
+RealizedSlots OpenedScene::realized() const {
   std::uint64_t epoch = 0;
   const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
+  RealizedSlots out;
+  out.pin = r;  // the pointers below are into this generation
   for (std::size_t i = 0; i < r->count; ++i) {
     if (const detail::NodeRecords* x = r->records[i].get())
       for (const Draw2& d : x->draws) {
-        draws.push_back(&d);
-        if (d.geometry.path) paths.push_back(d.geometry.path.get());
+        out.draws.push_back(&d);
+        if (d.geometry.path) out.paths.push_back(d.geometry.path.get());
       }
     if (const detail::ConstantGeometry* g = r->geometry[i].get())
-      if (g->ref && g->ref->path) paths.push_back(g->ref->path.get());
+      if (g->ref && g->ref->path) out.paths.push_back(g->ref->path.get());
   }
+  return out;
 }
 
 bool OpenedScene::holds_between(std::int64_t a, std::int64_t b, std::uint32_t shutter_steps) const {

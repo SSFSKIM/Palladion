@@ -86,6 +86,15 @@ struct SlotCounts {
   std::uint64_t emptied = 0;
 };
 
+/// The resident records and generated paths realized at one moment (D8's first count), by
+/// address, with the generation that owns them: they stay valid while this is held, whatever
+/// empty_slots() does meanwhile.
+struct RealizedSlots {
+  std::shared_ptr<const void> pin;
+  std::vector<const Draw2*> draws;
+  std::vector<const Path32*> paths;
+};
+
 /// A memo's or cache's counters: made (outputs computed and offered to it), hits, misses,
 /// evictions (by its bounds or its control), and what it holds now.
 struct MemoCounts {
@@ -124,9 +133,9 @@ class OpenedScene {
   /// Empties every resident slot (the control of D7; NA2's forced eviction): later frames realize
   /// again what they read. A description already made keeps what it references alive (B13).
   void empty_slots() const;
-  /// Every resident record and generated path realized now, by address (D8's first count: a
-  /// contact sheet realizes exactly what its descriptions reference).
-  void realized(std::vector<const Draw2*>& draws, std::vector<const Path32*>& paths) const;
+  /// Every resident record and generated path realized now, by address, holding their generation
+  /// (D8's first count: a contact sheet realizes exactly what its descriptions reference).
+  RealizedSlots realized() const;
 
   struct Impl;
   const Impl& impl() const { return *impl_; }
