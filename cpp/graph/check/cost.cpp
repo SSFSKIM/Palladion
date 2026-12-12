@@ -2,8 +2,9 @@
 // this plan questions cost on a GPU, under the owner's rule ("Question constraints that cap performance"). Each case
 // times two kernels doing the same work, one under the rule and one without it, in graphs of the layer's own form: a
 // source pass, a timestamp, the kernel `kReps` times, a timestamp; the graphs alternate `kRounds` times and each
-// figure is the median per dispatch. Indicative, not a timed row: no tools/measure, the GPU possibly shared; every
-// line names the validation the device reports, and the case refuses a validated device.
+// figure is the median, per repetition of the kernel (one or more dispatches). Indicative, not a timed row: no
+// tools/measure, the GPU possibly shared; every line names the validation the device reports, and the case refuses a
+// validated device.
 //   pin       the fused kernel F3 with contraction pinned off, against the same source without the pin
 //   rounding  g.mad.h16 and g.mad.u8 rounding in the kernel, against the device's conversion on store, and against the
 //             target's own pack and unpack (the recorded hardware rounding)
@@ -185,7 +186,7 @@ struct Bench {
   }
 };
 
-/// Times `a` and `b` alternately, kRounds each, and prints their medians, per dispatch.
+/// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel.
 void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
              const std::function<double()>& b, std::uint32_t w, std::uint32_t h) {
   std::vector<double> ta, tb;
@@ -196,7 +197,8 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
   std::sort(ta.begin(), ta.end());
   std::sort(tb.begin(), tb.end());
   const double ma = ta[ta.size() / 2], mb = tb[tb.size() / 2];
-  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); %s; median of %u, %u dispatches each\n",
+  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); %s; "
+              "median of %u rounds, per repetition of %u\n",
               testkit::executor().c_str(), what, w, h, ra, ma / 1e3, rb, mb / 1e3, mb > 0 ? (ma / mb - 1) * 100 : 0.0,
               testkit::validationTag(d).c_str(), kRounds, kReps);
   EXPECT_GT(ma, 0) << what << ": no timestamps";
