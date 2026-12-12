@@ -1,0 +1,410 @@
+// graph-check's cost cases (GraphCost.*, PALLADION_GRAPH_COST=1, without validation; the job graph-cost): what the rules
+// this plan questions cost on a GPU, under the owner's rule ("Question constraints that cap performance"). Each case
+// times two kernels doing the same work, one under the rule and one without it, in graphs of the layer's own form: a
+// source pass, a timestamp, the kernel `kReps` times, a timestamp; the graphs alternate `kRounds` times and each
+// figure is the median per dispatch. Indicative, not a timed row: no tools/measure, the GPU possibly shared; every
+// line names the validation the device reports, and the case refuses a validated device.
+//   pin       the fused kernel F3 with contraction pinned off, against the same source without the pin
+//   rounding  g.mad.h16 and g.mad.u8 rounding in the kernel, against the device's conversion on store
+//   params    the frame effect with its Params in the pushed block, against them read from a texture (what a kernel
+//             with more than 80 bytes of values does)
+//   package   the frame effect separate (its pass, then the encode reading its product), against its specialised form
+//             (the encode compiled over its type)
+//   warming   Pipelines::warm of the whole snapshot on a fresh device: pipelines created and the time, against the
+//             pipelines the job's plans use (the implementations its instances ran)
+//   judge     no kind of part 1 is judged (no GPU-sized work before N2's M5), so there is no judge time to count here;
+//             M4's pool kind brings it
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <set>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "arms.h"
+#include "kinds.h"
+#include "palladion/gpu/testkit.h"
+#include "palladion/shaders/pld_graph_control_shaders.h"
+#include "palladion/shaders/pld_graph_shaders.h"
+#include "pushes.h"
+
+namespace palladion::graph::check {
+namespace {
+
+namespace testkit = palladion::gpu::testkit;
+namespace sh = palladion::graph::shaders;
+using gpu::Access;
+
+constexpr std::uint32_t kReps = 20, kRounds = 7;
+constexpr std::uint32_t kTex = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopyDst | gpu::kTexCopySrc;
+
+bool wanted() {
+  const char* v = std::getenv("PALLADION_GRAPH_COST");
+  return v && std::string(v) == "1";
+}
+
+/// A graph of one list and one segment, slots keyed by their index.
+struct Graph {
+  gpu::PassGraph g;
+  std::uint32_t texture(gpu::Format f, std::uint32_t w, std::uint32_t h) {
+    gpu::SlotDecl s;
+    s.kind = gpu::SlotKind::Texture;
+    s.texture = {f, w, h, 1, 1, 1, kTex};
+    return add(s);
+  }
+  std::uint32_t bytes(std::uint64_t n, gpu::Memory m = gpu::Memory::Scratch) {
+    gpu::SlotDecl s;
+    s.memory = m;
+    s.bytes = n;
+    return add(s);
+  }
+  std::uint32_t add(gpu::SlotDecl s) {
+    s.key = std::uint32_t(g.slots.size() + 1);
+    g.slots.push_back(s);
+    return std::uint32_t(g.slots.size() - 1);
+  }
+  std::uint32_t pass(gpu::PassKind k, std::vector<gpu::UseDecl> uses, std::uint32_t flags = 0) {
+    gpu::PassDecl p;
+    p.kind = k;
+    p.firstUse = std::uint32_t(g.uses.size());
+    p.useCount = std::uint32_t(uses.size());
+    p.flags = flags;
+    g.uses.insert(g.uses.end(), uses.begin(), uses.end());
+    g.passes.push_back(p);
+    return std::uint32_t(g.passes.size() - 1);
+  }
+  gpu::PassGraph done() {
+    g.lists = {{0, std::uint32_t(g.passes.size())}};
+    g.segments = {{0, 1}};
+    return g;
+  }
+};
+
+/// Records a pass of the graph: the case's own calls. Timestamps and copies are recorded by `time_graph`.
+using Recorder = std::function<void(gpu::List&, std::uint32_t pass, gpu::PassEncoder* e)>;
+
+/// Runs the graph once and gives the nanoseconds between its first and last Timestamp pass, per kernel (over kReps).
+double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
+                  const std::function<void(gpu::Frame&)>& stream = {}) {
+  std::shared_ptr<gpu::Frame> f = testkit::admit(d, g);
+  if (!f) return -1;
+  if (stream) stream(*f);
+  std::shared_ptr<gpu::Recording> r = d.record(f, g);
+  if (r->state() != gpu::RecordingState::Recording) {
+    ADD_FAILURE() << r->refusal();
+    return -1;
+  }
+  gpu::List* l = r->list(0);
+  std::vector<std::uint32_t> stamps;
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+    switch (g.passes[p].kind) {
+      case gpu::PassKind::Timestamp:
+        l->timestamp(p);
+        stamps.push_back(p);
+        break;
+      case gpu::PassKind::Copy: rec(*l, p, nullptr); break;
+      default: {
+        gpu::PassEncoder* e = l->compute(p);
+        if (!e) break;
+        rec(*l, p, e);
+        e->end();
+      }
+    }
+  }
+  EXPECT_TRUE(l->end()) << r->refusal();
+  const gpu::SegmentRef ref{r, 0};
+  double ns = -1;
+  try {
+    d.wait(d.submit({&ref, 1}));
+    const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
+    if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a) ns = double(*b - *a) / kReps;
+  } catch (const gpu::SubmissionFailed& e) {
+    ADD_FAILURE() << e.what();
+  }
+  r.reset();
+  f->release();
+  return ns;
+}
+
+struct Pipes {
+  gpu::Device& d;
+  std::vector<std::shared_ptr<gpu::Pipeline>> made;
+  gpu::Pipeline* get(const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+    gpu::ComputePipelineDesc desc{m, entry, m->id + "." + entry};
+    made.push_back(d.computePipeline(desc));
+    EXPECT_TRUE(made.back()) << desc.label;
+    return made.back().get();
+  }
+};
+
+std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return (n + s - 1) / s; }
+
+/// A graph: source -> A (RGBA32F); timestamp; `kReps` passes of `body` (which declares its own uses); timestamp.
+struct Bench {
+  Graph g;
+  std::uint32_t w, h, a, t0, t1;
+  std::vector<std::uint32_t> body;
+  Bench(std::uint32_t width, std::uint32_t height) : w(width), h(height) {
+    a = g.texture(gpu::Format::RGBA32Float, w, h);
+    g.pass(gpu::PassKind::Compute, {{a, Access::Write, gpu::kStageCompute}});
+  }
+};
+
+/// Times `a` and `b` alternately, kRounds each, and prints their medians, per dispatch.
+void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
+             const std::function<double()>& b, std::uint32_t w, std::uint32_t h) {
+  std::vector<double> ta, tb;
+  for (std::uint32_t i = 0; i < kRounds; ++i) {
+    ta.push_back(a());
+    tb.push_back(b());
+  }
+  std::sort(ta.begin(), ta.end());
+  std::sort(tb.begin(), tb.end());
+  const double ma = ta[ta.size() / 2], mb = tb[tb.size() / 2];
+  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); %s; median of %u, %u dispatches each\n",
+              testkit::executor().c_str(), what, w, h, ra, ma / 1e3, rb, mb / 1e3, mb > 0 ? (ma / mb - 1) * 100 : 0.0,
+              testkit::validationTag(d).c_str(), kRounds, kReps);
+  EXPECT_GT(ma, 0) << what << ": no timestamps";
+  EXPECT_GT(mb, 0) << what << ": no timestamps";
+}
+
+/// One kernel reading A and writing an output texture of `fmt`, kReps times, between two timestamps.
+double one_kernel(gpu::Device& d, Pipes& pipes, gpu::Pipeline* source, gpu::Pipeline* k, gpu::Format fmt, std::uint32_t w,
+                  std::uint32_t h, const std::function<std::vector<std::uint8_t>(std::uint64_t in, std::uint64_t out)>& push,
+                  std::uint32_t flags = 0) {
+  (void)pipes;
+  Bench b(w, h);
+  const std::uint32_t o = b.g.texture(fmt, w, h);
+  b.t0 = b.g.pass(gpu::PassKind::Timestamp, {});
+  for (std::uint32_t i = 0; i < kReps; ++i)
+    b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {o, Access::Write, gpu::kStageCompute}}, flags);
+  b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
+  const gpu::PassGraph g = b.g.done();
+  return time_graph(d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
+    if (p == 0) {
+      SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
+      e->dispatch(source, &s, sizeof s, groups(w, 8), groups(h, 8));
+      return;
+    }
+    const std::vector<std::uint8_t> bytes = push(e->handle(0), e->handle(1));
+    e->dispatch(k, bytes.data(), std::uint32_t(bytes.size()), groups(w, 8), groups(h, 8));
+  });
+}
+
+template <class T>
+std::vector<std::uint8_t> as_bytes(const T& t) {
+  std::vector<std::uint8_t> v(sizeof t);
+  std::memcpy(v.data(), &t, sizeof t);
+  return v;
+}
+
+class GraphCost : public ::testing::TestWithParam<std::pair<std::uint32_t, std::uint32_t>> {
+ protected:
+  void SetUp() override {
+    if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  }
+};
+
+#define PLD_COST_OPEN(d)                                                              \
+  gpu::DeviceOptions o_ = testkit::options();                                         \
+  PLD_GPU_OPEN(d, o_);                                                                \
+  ASSERT_TRUE(testkit::unvalidated(*d));                                              \
+  if (!d->facts().timestamps) GTEST_SKIP() << "the device reports no timestamps";     \
+  const std::uint32_t w = GetParam().first, h = GetParam().second
+
+TEST_P(GraphCost, ContractionPin) {
+  PLD_COST_OPEN(d);
+  {
+    Pipes pp{*d, {}};
+    gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
+    gpu::Pipeline* pinned = pp.get(sh::fused(), "csF3");
+    gpu::Pipeline* free = pp.get(palladion::graph::control::fused(), "csF3");
+    const auto push = [&](std::uint64_t in, std::uint64_t out) {
+      FusedPush p{};
+      for (int l = 0; l < 3; ++l)
+        for (int q = 0; q < 8; ++q) p.p[l * 2 + q / 4][q % 4] = link_params(chains()[2].links[l], 7 + l)[q];
+      p.extent[0] = w, p.extent[1] = h, p.input = in, p.output = out;
+      return as_bytes(p);
+    };
+    compare(*d, "pin (fused F3)", "pinned", [&] { return one_kernel(*d, pp, src, pinned, gpu::Format::RGBA32Float, w, h, push); },
+            "unpinned", [&] { return one_kernel(*d, pp, src, free, gpu::Format::RGBA32Float, w, h, push); }, w, h);
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST_P(GraphCost, RoundingInTheKernel) {
+  PLD_COST_OPEN(d);
+  {
+    Pipes pp{*d, {}};
+    gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
+    const auto push = [&](std::uint64_t in, std::uint64_t out) {
+      const auto v = link_params("g.mad.h16", 9);
+      OpPush p{{v[0], v[1], v[2], v[3]}, {v[4], v[5], v[6], v[7]}, {0, 0}, {w, h}, in, out};
+      return as_bytes(p);
+    };
+    for (const auto& [form, fmt] : {std::pair<std::string, gpu::Format>{"h16", gpu::Format::RGBA16Float},
+                                    std::pair<std::string, gpu::Format>{"u8", gpu::Format::RGBA8Unorm}}) {
+      gpu::Pipeline* rounded = pp.get(sh::ops(), "csMad_" + form);
+      gpu::Pipeline* raw = pp.get(sh::cost(), "csMadRaw_" + form);
+      compare(*d, ("rounding (g.mad." + form + ")").c_str(), "rounded",
+              [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "store-converted",
+              [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h);
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
+  PLD_COST_OPEN(d);
+  {
+    Pipes pp{*d, {}};
+    gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
+    gpu::Pipeline* pushed = pp.get(sh::pkg_effect(), "csFrameEffect");
+    gpu::Pipeline* textured = pp.get(sh::cost(), "csTintFromTexture");
+    const TintParams tp{{0.75f, 0.5f, 0.9f, 1.1f}, {0.125f, 0.03f, 0.2f, -0.05f}};
+    const auto in_push = [&] {
+      return one_kernel(*d, pp, src, pushed, gpu::Format::RGBA16Float, w, h, [&](std::uint64_t in, std::uint64_t out) {
+        PackagePush<TintParams> p{{0, 0}, {w, h}, {w, h}, 0, 0, tp, out, in};
+        return as_bytes(p);
+      }, gpu::kPassNoAddress);
+    };
+    const auto in_texture = [&]() -> double {
+      // The params texture (2 texels) from a stream slot, then the kernel kReps times.
+      Bench b(w, h);
+      const std::uint32_t stream = b.g.bytes(32, gpu::Memory::Stream);
+      const std::uint32_t pt = b.g.texture(gpu::Format::RGBA32Float, 2, 1);
+      const std::uint32_t o = b.g.texture(gpu::Format::RGBA16Float, w, h);
+      const std::uint32_t up = b.g.pass(gpu::PassKind::Copy, {{stream, Access::Read, gpu::kStageCopy}, {pt, Access::Write, gpu::kStageCopy}});
+      b.t0 = b.g.pass(gpu::PassKind::Timestamp, {});
+      for (std::uint32_t i = 0; i < kReps; ++i)
+        b.g.pass(gpu::PassKind::Compute, {{pt, Access::Read, gpu::kStageCompute}, {b.a, Access::Read, gpu::kStageCompute},
+                                          {o, Access::Write, gpu::kStageCompute}}, gpu::kPassNoAddress);
+      b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
+      const gpu::PassGraph g = b.g.done();
+      return time_graph(
+          *d, g,
+          [&](gpu::List& l, std::uint32_t p, gpu::PassEncoder* e) {
+            if (p == up) {
+              l.copy(p, 0, 0, 32, 0, 32);
+              return;
+            }
+            if (p == 0) {
+              SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
+              e->dispatch(src, &s, sizeof s, groups(w, 8), groups(h, 8));
+              return;
+            }
+            TexParamsPush q{{0, 0}, {w, h}, e->handle(0), e->handle(1), e->handle(2)};
+            e->dispatch(textured, &q, sizeof q, groups(w, 8), groups(h, 8));
+          },
+          [&](gpu::Frame& f) {
+            auto s = f.stream(g.slots[stream].key, 32);
+            if (s.size() >= 32) std::memcpy(s.data(), &tp, 32);
+          });
+    };
+    compare(*d, "params (frame effect)", "pushed", in_push, "from a texture", in_texture, w, h);
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
+  PLD_COST_OPEN(d);
+  {
+    Pipes pp{*d, {}};
+    gpu::Pipeline* src = pp.get(sh::kinds(), "csSource");
+    gpu::Pipeline* effect = pp.get(sh::pkg_effect(), "csFrameEffect");
+    gpu::Pipeline* encode = pp.get(sh::kinds(), "csToBytes");
+    gpu::Pipeline* fused = pp.get(sh::effect_encode(), "csEffectEncode");
+    const TintParams tp{{0.75f, 0.5f, 0.9f, 1.1f}, {0.125f, 0.03f, 0.2f, -0.05f}};
+    const std::uint32_t n = w * h;
+    const auto run = [&](bool separate) -> double {
+      Bench b(w, h);
+      const std::uint32_t mid = b.g.texture(gpu::Format::RGBA16Float, w, h);
+      const std::uint32_t out = b.g.bytes(std::uint64_t(n) * 16);
+      b.t0 = b.g.pass(gpu::PassKind::Timestamp, {});
+      std::vector<bool> is_effect;
+      for (std::uint32_t i = 0; i < kReps; ++i) {
+        if (separate) {
+          b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {mid, Access::Write, gpu::kStageCompute}},
+                   gpu::kPassNoAddress);
+          b.g.pass(gpu::PassKind::Compute, {{mid, Access::Read, gpu::kStageCompute}, {out, Access::Write, gpu::kStageCompute}});
+        } else {
+          b.g.pass(gpu::PassKind::Compute, {{b.a, Access::Read, gpu::kStageCompute}, {out, Access::Write, gpu::kStageCompute}});
+        }
+      }
+      if (!separate) b.g.pass(gpu::PassKind::Compute, {{mid, Access::Write, gpu::kStageCompute}});  // rule 3: every slot used
+      b.t1 = b.g.pass(gpu::PassKind::Timestamp, {});
+      const gpu::PassGraph g = b.g.done();
+      return time_graph(*d, g, [&](gpu::List&, std::uint32_t p, gpu::PassEncoder* e) {
+        if (p == 0) {
+          SourcePush s{{0, 0}, {w, h}, 1, 0, e->handle(0)};
+          e->dispatch(src, &s, sizeof s, groups(w, 8), groups(h, 8));
+          return;
+        }
+        const gpu::PassDecl& pd = g.passes[p];
+        if (!separate && pd.useCount == 1) {  // the unused texture's write, untimed (after... before t1: one source-sized pass)
+          SourcePush s{{0, 0}, {1, 1}, 1, 0, 0};
+          (void)s;
+          return;
+        }
+        if (separate && (pd.flags & gpu::kPassNoAddress)) {
+          PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
+          e->dispatch(effect, &q, sizeof q, groups(w, 8), groups(h, 8));
+        } else if (separate) {
+          RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
+          e->dispatch(encode, &q, sizeof q, groups(n, 64));
+        } else {
+          EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0)};
+          e->dispatch(fused, &q, sizeof q, groups(n, 64));
+        }
+      });
+    };
+    compare(*d, "package frame effect then encode", "separate", [&] { return run(true); }, "specialised",
+            [&] { return run(false); }, w, h);
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// What warming costs: every pipeline of the class made once, timed, against what the whole job's instances use.
+TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    const auto t0 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*world(), *d, nullptr, &e);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    ASSERT_TRUE(all) << e;
+    std::set<std::pair<std::string, std::string>> used;
+    Exec ex;
+    ex.device = d.get();
+    ex.pipelines = all;
+    ex.kernels = true;
+    for (const check::Run& r : job_runs()) {
+      const Outcome o = execute(ex, r);
+      EXPECT_EQ(o.error, "");
+      for (std::size_t k = 0; k < o.implementations.size(); ++k) used.insert({o.kinds[k], o.implementations[k]});
+    }
+    std::size_t used_pipelines = 0;
+    for (const auto& [kind, id] : used) {
+      const std::vector<gpu::Pipeline*>* p = all->of(kind, id);
+      used_pipelines += p ? p->size() : 0;
+    }
+    std::printf("graph-cost %s warming: %zu pipelines created in %.1f ms (%.2f ms each; pipeline cache off); the job's "
+                "instances use %zu of them, over %zu implementations; %s\n",
+                testkit::executor().c_str(), all->created(), ms, all->created() ? ms / all->created() : 0.0,
+                used_pipelines, used.size(), testkit::validationTag(*d).c_str());
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+INSTANTIATE_TEST_SUITE_P(Sizes, GraphCost, ::testing::Values(std::pair{1920u, 1080u}, std::pair{3840u, 2160u}),
+                         [](const auto& i) { return std::to_string(i.param.first) + "x" + std::to_string(i.param.second); });
+
+}  // namespace
+}  // namespace palladion::graph::check

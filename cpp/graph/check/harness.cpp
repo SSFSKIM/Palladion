@@ -1,0 +1,267 @@
+#include "harness.h"
+
+#include <algorithm>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <thread>
+
+#include "palladion/graph/instance.h"
+#include "palladion/graph/plan.h"
+#include "palladion/graph/preset.h"
+
+namespace palladion::graph::check {
+
+std::shared_ptr<const RegistrySnapshot> world() {
+  static const std::shared_ptr<const RegistrySnapshot> w = [] {
+    Registry r;
+    register_check(r);
+    return r.freeze();
+  }();
+  return w;
+}
+
+std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error) {
+  Exec e;
+  e.device = &device;
+  e.kernels = kernels;
+  e.settle = std::move(settle);
+  e.pipelines = Pipelines::warm(*world(), device, nullptr, error);
+  if (!e.pipelines) return std::nullopt;
+  return e;
+}
+
+const std::vector<std::uint8_t>* Outcome::find(RootKind kind, const std::string& node) const {
+  for (const Capture& c : captures)
+    if (c.kind == kind && (node.empty() || c.node == node)) return &c.bytes;
+  return nullptr;
+}
+
+std::size_t Outcome::count(const std::string& part) const {
+  return std::size_t(std::count_if(passes.begin(), passes.end(), [&](const std::string& p) { return p.find(part) != std::string::npos; }));
+}
+
+bool Outcome::uses(const std::string& implementation) const {
+  return std::find(implementations.begin(), implementations.end(), implementation) != implementations.end();
+}
+
+std::uint64_t differing(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b) {
+  if (a.size() != b.size()) return std::max(a.size(), b.size()) / 4;
+  std::uint64_t n = 0;
+  for (std::size_t i = 0; i + 4 <= a.size(); i += 4) n += std::memcmp(a.data() + i, b.data() + i, 4) != 0;
+  return n;
+}
+const float* floats(const std::vector<std::uint8_t>& b) { return reinterpret_cast<const float*>(b.data()); }
+const std::uint32_t* words(const std::vector<std::uint8_t>& b) { return reinterpret_cast<const std::uint32_t*>(b.data()); }
+
+namespace {
+
+class Pick final : public Chooser {
+ public:
+  explicit Pick(std::uint32_t p) : p_(p) {}
+  std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string> m) override {
+    return std::min<std::uint32_t>(p_, std::uint32_t(m.size() - 1));
+  }
+
+ private:
+  std::uint32_t p_;
+};
+
+std::optional<ResolvedPreset> preset(const RegistrySnapshot& r, const gpu::Device& d, const Run& run, std::string* error) {
+  std::optional<schema::PresetT> p = builtin_preset("preview", r);
+  if (!p) {
+    *error = "no built-in preset 'preview'";
+    return std::nullopt;
+  }
+  p->settings->output_width = run.width;
+  p->settings->output_height = run.height;
+  p->settings->shutter_steps = 1;
+  for (const auto& [name, value] : run.tuning) {
+    auto e = std::make_unique<schema::TuningEntryT>();
+    e->name = name;
+    e->value = value;
+    p->tuning->entries.push_back(std::move(e));
+  }
+  return resolve_preset(*p, r, d.deviceClass(), d.facts(), error);
+}
+
+}  // namespace
+
+Outcome execute(const Exec& ex, const Run& run) {
+  Outcome out;
+  gpu::Device& dev = *ex.device;
+  const std::shared_ptr<const RegistrySnapshot> snapshot = world();
+  const RegistrySnapshot& r = *snapshot;
+  const std::uint64_t errors_before = dev.errorCount();
+  const auto fail = [&](std::string m) {
+    out.error = run.name + ": " + std::move(m);
+    out.errors = dev.errorCount() - errors_before;
+    return out;
+  };
+  BuildResult b = run.build(r);
+  if (!b.graph) return fail("the graph did not build: " + (b.errors.empty() ? std::string() : b.errors[0].to_string()));
+  const Graph& graph = *b.graph;
+  std::string e;
+  std::optional<ResolvedPreset> pr = preset(r, dev, run, &e);
+  if (!pr) return fail("the preset did not resolve: " + e);
+  const Canonical canon = canonical(graph);
+  const Lowered lowered = lower(canon.shape, *pr, r);
+  if (!lowered.plan) return fail("not lowered: " + lowered.error);
+  const Plan& plan = *lowered.plan;
+
+  LocalResolver resolver(dev, dev.derivedBudget());
+  Pick chooser(run.pick);
+  CheckFrame frame_data{run.width, run.height};
+  InstanceContext ctx;
+  ctx.graph = &graph;
+  ctx.canonical = &canon;
+  ctx.plan = &plan;
+  ctx.registry = snapshot;
+  ctx.pipelines = ex.pipelines;
+  ctx.preset = &*pr;
+  ctx.resolver = &resolver;
+  ctx.chooser = &chooser;
+  ctx.frame = &frame_data;
+  Instantiated inst = instantiate(ctx);
+  if (!inst.instance) return fail("not instantiated: " + inst.error);
+  const Instance& I = *inst.instance;
+  for (std::uint32_t c : I.chains) out.chains.push_back(plan.chains[c].id);
+  for (const Work& w : I.works) {
+    out.implementations.push_back(w.implementation);
+    out.kinds.push_back(w.chain >= 0 ? std::string() : plan.nodes[w.node].shape.kind);
+  }
+  out.units = std::uint32_t(I.units.size());
+
+  // The roots this run reads back: per Output and Ids root, its product's pieces in the frame unit.
+  struct Want {
+    RootKind kind;
+    std::string node;
+    std::vector<std::uint32_t> slots;  // in part order
+  };
+  for (std::uint32_t ui = 0; ui < I.units.size(); ++ui) {
+    const Unit& u = I.units[ui];
+    const bool frame_unit = u.kind == Unit::Kind::Frame;
+    std::vector<Want> wants;
+    if (frame_unit) {
+      out.passes = u.labels.passes;
+      out.lists = std::uint32_t(u.graph.lists.size());
+      out.segments = std::uint32_t(u.graph.segments.size());
+      for (const gpu::PassDecl& p : u.graph.passes) out.no_address += (p.flags & gpu::kPassNoAddress) != 0;
+      for (const Root& root : plan.roots) {
+        if (root.kind == RootKind::CacheWrite) continue;
+        const std::optional<std::uint32_t> q = root.kind == RootKind::Ids ? plan.nodes[root.node].ids : plan.nodes[root.node].main;
+        if (!q) return fail("a root has no product");
+        Want w{root.kind, plan.nodes[root.node].shape.kind, {}};
+        std::vector<std::pair<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t>> found;
+        for (std::uint32_t s = 0; s < u.slots.size(); ++s) {
+          const SlotSite& site = u.slots[s];
+          if (site.role == SlotSite::Role::Product && !site.shadow && site.index == *q) found.push_back({{site.component, site.part}, s});
+        }
+        std::sort(found.begin(), found.end());
+        for (const auto& f : found) {
+          if (u.graph.slots[f.second].memory != gpu::Memory::Readback) return fail("a root's slot is not in Readback memory");
+          w.slots.push_back(f.second);
+        }
+        if (w.slots.empty()) return fail("a root has no slot in the frame unit");
+        wants.push_back(std::move(w));
+      }
+    }
+
+    // The instance's reservation (sized by the instance, by Device::need on a GPU, as ruled).
+    gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
+    if (!adm.frame) return fail("unit " + std::to_string(ui) + " was not admitted: " + adm.what);
+    std::shared_ptr<gpu::Frame> frame = adm.frame;
+    // Every exit below lets the frame and the recording go, after whatever was submitted has completed.
+    std::shared_ptr<gpu::Recording> rec;
+    gpu::Serial last = 0;
+    const auto finish = [&](std::string m) {
+      if (rec && rec->state() == gpu::RecordingState::Recording) rec->drop();
+      if (ex.settle) ex.settle();
+      else if (last) {
+        try {
+          dev.wait(dev.mark());
+        } catch (const gpu::SubmissionFailed&) {
+        }
+      }
+      rec.reset();
+      frame->release();
+      frame.reset();
+      return m.empty() ? std::string() : "unit " + std::to_string(ui) + ": " + m;
+    };
+    if (!prepare(I, ui, *frame, ctx, &e)) return fail(finish(e));
+    rec = dev.record(frame, u.graph, u.bindings, u.labels);
+    if (rec->state() != gpu::RecordingState::Recording) return fail(finish("refused: " + rec->refusal()));
+
+    // The hook copies each wanted slot's bytes once readable (the segment holding its last write, or a later one).
+    struct Taken {
+      std::mutex m;
+      std::vector<std::vector<std::vector<std::uint8_t>>> bytes;  // per want, per slot
+    };
+    auto taken = std::make_shared<Taken>();
+    taken->bytes.resize(wants.size());
+    for (std::size_t k = 0; k < wants.size(); ++k) taken->bytes[k].resize(wants[k].slots.size());
+    gpu::Recording* raw = rec.get();
+    rec->onSegment([taken, raw, wants](gpu::SegmentEvent&) {
+      std::lock_guard<std::mutex> l(taken->m);
+      for (std::size_t k = 0; k < wants.size(); ++k)
+        for (std::size_t s = 0; s < wants[k].slots.size(); ++s) {
+          if (!taken->bytes[k][s].empty()) continue;
+          std::span<const std::byte> b = raw->readback(wants[k].slots[s]);
+          taken->bytes[k][s].assign(reinterpret_cast<const std::uint8_t*>(b.data()),
+                                    reinterpret_cast<const std::uint8_t*>(b.data()) + b.size());
+        }
+    });
+
+    for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+      const gpu::SegmentDecl& sd = u.graph.segments[s];
+      std::vector<std::string> errs(sd.listCount);
+      // Each list by instance.h's record_list (the Recording role), on a thread of its own when asked.
+      const auto record_one = [&](std::uint32_t l, std::string& err) {
+        std::string x;
+        if (!record_list(I, ui, l, *rec, dev, ctx, &x)) err = x.empty() ? "list " + std::to_string(l) + " was refused" : x;
+      };
+      if (run.threads && sd.listCount > 1) {
+        std::vector<std::thread> ts;
+        for (std::uint32_t l = 0; l < sd.listCount; ++l)
+          ts.emplace_back([&, l] { record_one(sd.firstList + l, errs[l]); });
+        for (std::thread& t : ts) t.join();
+      } else {
+        for (std::uint32_t l = 0; l < sd.listCount; ++l) record_one(sd.firstList + l, errs[l]);
+      }
+      for (const std::string& x : errs)
+        if (!x.empty()) return fail(finish(x));
+      const gpu::SegmentRef ref{rec, s};
+      const gpu::Serial serial = dev.submit({&ref, 1});
+      if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
+      last = serial;
+    }
+    std::string waited;
+    if (ex.settle) {
+      ex.settle();
+    } else {
+      try {
+        dev.wait(last);
+      } catch (const gpu::SubmissionFailed& f) {
+        waited = std::string("submission ") + gpu::outcomeName(f.outcome) + ": " + f.what();
+      }
+    }
+    if (!waited.empty()) return fail(finish(waited));
+    {
+      std::lock_guard<std::mutex> l(taken->m);
+      for (std::size_t k = 0; k < wants.size(); ++k) {
+        Capture c{wants[k].kind, wants[k].node, {}};
+        for (const auto& part : taken->bytes[k]) {
+          if (part.empty()) return fail(finish("a root's bytes were never readable"));
+          c.bytes.insert(c.bytes.end(), part.begin(), part.end());
+        }
+        out.captures.push_back(std::move(c));
+      }
+    }
+    finish({});
+  }
+  out.errors = dev.errorCount() - errors_before;
+  if (out.errors) out.error = run.name + ": " + std::to_string(out.errors) + " backend error(s)";
+  return out;
+}
+
+}  // namespace palladion::graph::check

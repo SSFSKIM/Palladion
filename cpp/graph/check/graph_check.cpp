@@ -1,0 +1,75 @@
+// graph-check (C12 N3, M3 part 1): the arms on a GPU, one process per executor through cpp/gpu/testkit/run_battery.sh
+// (ci/jobs.d/n3.toml), each device under its backend's validation and failing on a non-zero error count. Not a ctest:
+// it needs a GPU, and the MacBook runs no GPU program. Its device is unmutated, under derived synchronisation (and once
+// under the oracle and twice under the poison mode, as cross-checks).
+//
+// GraphCost.* (PALLADION_GRAPH_COST=1, without validation) times what the owner's rule asks figures for: indicative and
+// untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+
+#include "arms.h"
+#include "palladion/gpu/testkit.h"
+
+namespace palladion::graph::check {
+namespace {
+
+namespace testkit = palladion::gpu::testkit;
+
+Exec exec(gpu::Device& d) {
+  std::string e;
+  std::optional<Exec> x = make_exec(d, true, {}, &e);
+  EXPECT_TRUE(x) << e;
+  if (!x) return {};
+  x->control_binds = testkit::executor() != "lavapipe";
+  return *x;
+}
+
+#define PLD_ARM(name, fn)                                  \
+  TEST(GraphCheck, name) {                                 \
+    PLD_GPU_OPEN(d, testkit::options());                   \
+    testkit::writeManifest(*d);                            \
+    {                                                      \
+      const Exec ex = exec(*d);                            \
+      if (ex.device) fn(ex);                               \
+    }                                                      \
+    EXPECT_TRUE(testkit::noErrors(*d));                    \
+  }
+
+PLD_ARM(Fusion, fusion_arm)
+PLD_ARM(Insertion, insertion_arm)
+PLD_ARM(IdentityGroup, identity_arm)
+PLD_ARM(Roots, roots_arm)
+PLD_ARM(EntityRule, entity_arm)
+PLD_ARM(Tuning, tuning_arm)
+
+testkit::Case whole_job() {
+  return [](gpu::Device& d) {
+    const Exec ex = exec(d);
+    return ex.device ? job_captures(ex) : testkit::Captures{};
+  };
+}
+
+// The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
+TEST(GraphCheck, TheWholeJobUnderTheOracle) {
+  if (!testkit::open()) {
+    if (testkit::required()) FAIL() << "no device";
+    GTEST_SKIP() << "no device";
+  }
+  EXPECT_TRUE(testkit::derivedEqualsOracle(whole_job()));
+}
+
+// The whole job twice under the poison mode, with two patterns: equal bytes, so nothing read what it did not write.
+TEST(GraphCheck, TheWholeJobUnderThePoison) {
+  if (!testkit::open()) {
+    if (testkit::required()) FAIL() << "no device";
+    GTEST_SKIP() << "no device";
+  }
+  bool equal = false;
+  EXPECT_TRUE(testkit::poisonRuns(whole_job(), equal));
+  EXPECT_TRUE(equal) << "the job's bytes depend on the poison pattern";
+}
+
+}  // namespace
+}  // namespace palladion::graph::check
