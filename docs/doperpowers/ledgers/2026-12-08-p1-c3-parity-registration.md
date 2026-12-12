@@ -310,3 +310,49 @@ Counts over the owner's reference set, measured to size rulings and ports. Nothi
   - Ruled: where the scene-list model decides at the item, `Remove` takes off only what the lists hold, the subject itself an entry or inside a listed entry, and a subject the lists do not hold takes nothing off. Past a model stop it takes the family off, a named difference for that case alone.
 
 **Not measured.** Whether the padding copies a split puts on the list draw anything (the points inside their families). The 407 left-out scenes' list edits, waits and off-scene cases, which would need the full loop.
+
+## The scene-list model's rows head: its census, and the tree's paint order against Manim (`V3`, 2026-12-11)
+
+The rows head is the branch `c3/v3-model-table` (`.animate`, `Add` and `Remove` on the model's table; `Scene.remove` and `bring_to_back` before the timeline by identity). It is not on trunk at this writing: the figures are the branch's, at 807d9ee4a, and the tests named are trunk's. What it shows about trunk is the tree's side of the 17: in 13 of the 14 paint-order compiles and in 2 of the 3 presence compiles, what trunk draws today is not what the pinned Manim draws. Stage A computes the model's verdicts and does not read them, so these stand until the stage that reads the lists. Nothing here is registered for comparison with Palladion.
+
+The census compiles every default compile of the suite a second time on the model's arm. It compared the rows head at 807d9ee4a with 8033b20a compile by compile, on palladion-cpu. 502 compiles that stopped before are now decided: 493 had stopped on `AnimationBuilder` and 9 on `Add`. None went the other way. Decided compiles went from 7,622 to 8,130: the 502, plus 6 from the head's 8 new tests, which add 16 compiles. 106 compiles changed their stop text to the next thing the model does not play or to an order stop (`stops.py`, which states its normalisation; the classes are in `stops.out`). At ebf194ade, before the `Scene.remove` change, the figures were the same 502 and the same 17 below, with 8,126 decided; no census compile moved between the two.
+
+`pld-ir` read the 502 at each model step's frame:
+- 101 do not build on either side (K9.b glyph binding).
+- 384 draw the same on both sides.
+- 17 compiles, in 13 tests, draw differently: 14 in paint order and 3 in presence.
+
+Each of the 17 scenes was run in the pinned Manim 0.20.1 (`v3_new_diffs.py`, output `v3_new_diffs.out`). Manim agrees with the model in 16 and with the tree in 1. The runs are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-v3-rows-census-runs/`.
+
+**Paint order follows Manim's list in three cases, and the tree does not follow it in any of the three.** Manim's camera paints `scene.mobjects` in family order, each member at its last entry, so the list's order is the paint order. A play of something already on the scene changes nothing: `add_mobjects_from_animations` skips what is in the scene's family. The list moves in three ways:
+
+- **(A) A play introduces a group that is new to the scene while its members are on.** Manim's `Scene.add` of the group takes the members out of their slots and appends them in the group's order. Instances:
+  - `VGroup(t, r).animate` in test_owners `test_every_owner_remedy_builds_a_package[moved_after]`, `test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts[moved_after]` and `test_a_remedied_move_moves_what_manims_owner_holds` (two compiles);
+  - a `LaggedStart`'s group in test_transform_fade `test_a_fade_delayed_in_a_lagged_group_is_refused_and_one_first_in_it_builds` and test_transform_kin `test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused`;
+  - a `Succession`'s group in test_composition `test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end` and `test_a_stopped_succession_suspends_each_member_over_its_own_window` (two compiles);
+  - an `AnimationGroup`'s group in test_timeline `test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing`;
+  - `FadeOut(VGroup(r))` in test_owners `test_three_branches_ordered_draw_manims_picture`.
+
+  The tree today: an introduction of a node already on screen places nothing (presence.py's "Paint order"), so the members keep their slots. The docstring gives this as Manim's `_setup_scene`, but Manim adds the group itself, which is not in the scene.
+- **(B) `self.add` between plays appends what it adds, and moves it if it is already on.** Instances: test_owners `test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes[7]` (two compiles) and `test_three_branches_ordered_draw_manims_picture`.
+
+  The tree today: the SDK writes it as a lone `Add` of no length, an introduction that places nothing for what is already on. Only `scene.add` before the timeline "still moves what it adds again to the top".
+- **(C) `Scene.replace`, the clean-up of a `ReplacementTransform`.** It puts the target in the source's slot and takes the target out of every list it searched before that slot. Instances: test_transform_kin (at the replacement's end), test_owners `test_three_branches_ordered_draw_manims_picture` (after its replacement), and the `[7]` compiles together with (B).
+
+  The tree today: a replacement's handle takes its source's rank (Manim's `Scene.replace`). Where the instances differ, the source's slot is one that (A) or (B) had already moved in Manim and not in the tree. That is a reading of the three instances, not a separate run.
+
+**Naming.** Before this head none of the three was named as a difference anywhere on trunk: not in the timeline's or presence's docstrings, not on the coverage page (`2026-12-05-p1-c3-coverage.md`, `p1-c3-coverage/`), and not in the parity registration ledger. The coverage page's `layers` row says paint order is "by `z_index`, then by the order in which nodes were introduced". The head names A and B in `presence.py`'s "Paint order" until presence reads the lists; C stays a reading until a run separates it from A and B.
+
+**Presence.** All three cases side with the model.
+- test_transform_morph `test_the_target_is_read_where_it_stands_at_the_morphs_end` and test_transform_follow `test_both_named_differences_in_one_case`: Manim draws `b` from the start of the play that moves it beside the morph, because that play adds `b`, which was not on. The tree brings `b` on at the morph's end. The first test's docstring names this as a difference, which is to be decided against Manim, not kept by default.
+- test_timeline `…draws_and_holds_nothing…`: the model matches Manim's list, but the object has no points, so nothing differs on screen.
+
+**The tree is right in one case.** test_transform_matching `test_a_mapped_target_piece_moved_before_is_refused_and_one_moved_back_builds`, at frame 2. The model's own list is Manim's, `[b1, s_, tri]` (`sdk_tms3.out`), but its wire draws the SDK stand-in `t.morph`, the morph of `s_` into `b0` (`sdk_tms2.out`), above `tri` instead of in `s_`'s slot. A reviewer traced it to machinery that predates the head: the `after` map given to `_model_order` is empty for that TransformMatchingShapes, so `t.morph` has no source slot and takes the "else on top" fallback (`presence.py:613-614`). Why `after` stays empty was not pinned down.
+
+**Read, not run.**
+- In test_transform_fade's compile, Manim's `FadeTransform` puts its target copy under `o`, inside the `LaggedStart`'s group, while both sides draw `f.target.0` on top: the tree because `FadeTransform.places` (`morph/fade.py`) puts the copies at the front, as for a lone play; the model because its copy is a `Made` with no node, which takes the same fallback. At frame 0 the copy is transparent. This was read from the code; frames 1–44, while the copy fades in, were not run and the census does not read them.
+- Why `_model_order`'s `after` map is empty for test_transform_matching's TransformMatchingShapes.
+
+**`Scene.remove` before the timeline.** The same head made `Scene.remove` before the timeline take its subjects off by identity at the top level, as Manim's does (`extract_families=False`). Pruning inside an owner still goes by family. Of the 27 recorded cases that call `self.remove` before their first play:
+- At the head, all 27 agree three ways: the SDK's drawn list, its `_manim` list, and the pinned Manim's `scene.mobjects` after the same calls (`remove_check.py`, `remove_manim.py`; inputs `remove_prefixes.out`, outputs `remove_head.out`, `remove_manim.out`).
+- At 495fb07a1, 7 differed (`remove_base.out`). Five of them are the wires that moved, gen0204, own0010, own0160, own0734 and own0765, each now drawing what Manim's list holds. The other two, gen0064 and gen0279, are refused either way, by refusals that come later in the script.

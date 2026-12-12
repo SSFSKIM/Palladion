@@ -1,0 +1,2 @@
+three_branches remedy: FadeOut(VGroup(r))
+moved_after remedy: VGroup(t, r).animate.shift(UP)
