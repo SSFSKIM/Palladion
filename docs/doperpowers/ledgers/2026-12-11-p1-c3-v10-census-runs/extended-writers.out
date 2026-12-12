@@ -1,0 +1,73 @@
+# Extended writers and reads beside the writers record (writers-summary.out), V10 for C3, 2026-12-12.
+#
+# The numbers, each with what it is and the population it covers:
+# - 227 plays (147 scenes, 89 files, 69 videos) in which two leaves' release mobject families share a node (the writers
+#   record's figure): reproduced by RUN 2, a run of each play over 976 of the 1,021 files, exactly in both directions;
+#   RUN 1 reproduces the 208 of them that fall in its 593 files, exactly in both directions.
+# - 5 plays (5 scenes, 5 files, 4 videos) outside the 227 with a writer pair through a second written object (the
+#   _RECEIVERS table at f47781a19): RUN 1, a run of each play over 593 of the 1,021 files; RUN 2 gives the same 5 over 976.
+#   The price under Manim's frame clock is these two together: 232 plays.
+# - Read/write pairs (a read object beside another leaf's writes) outside both: RUN 2, a run, 976 files; 116 plays under
+#   f47781a19's reads, 61 (builder reads as every method) or 33 (as none) under part 1's as-built table at babd4a6df,
+#   re-aggregated from the same record. V1's runs took the reader-beside-writer rule out of part 1: no refusals.
+# - 4 of the 27 plays with a TransformFromCopy source beside a writer have a writer whose begin changes the object: a SHAPE
+#   MATCH by class over run 2's record, not a run.
+# The records (wx.jsonl, wr.jsonl) stay out of the repository, as writers.jsonl does; their hashes are in
+# extended-writers.record. Each run's 'old pair' is the writers record's reading; play-count scenes and the same exit-1
+# files are left out as writers_summary.py leaves them.
+
+## Run 1: wx.jsonl, palladion-cpu, 16 wide, 17:17Z-17:31Z
+# Population: the 593 files with a play of two or more leaves holding a class the _RECEIVERS table (f47781a19) widens (ReplacementTransform, Clockwise/CounterclockwiseTransform, FadeTransform(Pieces)) or a TransformMatching piece; the other 428 cannot gain a writer pair, since outside those classes the table's written footprint is the release mobject's family, which the record took.
+A run (not a shape match): the ordered pass's instrument with the WRITERS=2 rider (playlist-wx.py, a copy of playlist-writers.py), the same driver, sandbox and release (manim 0.20.1), palladion-cpu, 16 wide.
+population: 593 of the 1,021 files rerun; unit lines 593 {0: 577, 1: 16}; 3901 scenes that ran without raising (play-count scenes excluded as in writers_summary.py); wx_error lines 0
+check: plays with a mobject-family pair here 208 plays; 130 scenes, 73 files, 58 videos; the writers record's, in these files: 208 plays; 130 scenes, 73 files, 58 videos; here and not there 0, there and not here 0
+plays with an extended pair and no old pair (two leaves of one play, not of one TransformMatching group, whose footprints widened by the _RECEIVERS table's second object share a node, where no two leaves' release mobject families do; so outside the 227): 5 plays; 5 scenes, 5 files, 4 videos
+  of which every extended pair has a TransformMatchingTex side: 0 plays; 0 scenes, 0 files, 0 videos; some pair has one: 0 plays; 0 scenes, 0 files, 0 videos; without TransformMatchingTex: 5 plays; 5 scenes, 5 files, 4 videos
+  by class pair (a TransformMatching piece named by its group; a play under each pair it has):
+    ReplacementTransform + TransformFromCopy: 4 plays; 4 scenes, 4 files, 3 videos
+    ReplacementTransform + ReplacementTransform: 1 plays; 1 scenes, 1 files, 1 videos
+
+## Run 2: wr.jsonl, palladion-cpu, 16 wide, 17:32Z-17:51Z
+# Population: the 976 files with a play of two or more leaves holding a widened or reading class (TransformFromCopy, FadeIn/FadeOut, GrowFromPoint, MoveAlongPath, FocusOn, Flash, Circumscribe, Broadcast, ShowPassingFlashWithThinningStrokeWidth, a builder, or a TransformMatching piece); the other 45 cannot gain a pair. Reads are the objects f47781a19's table lists as read, stored as passed at construction; a builder reads every Mobject argument of its method calls, next_to given on its own.
+A run (not a shape match): the ordered pass's instrument with the WRITERS=3 rider (playlist-wr.py, a copy of playlist-writers.py), the same driver, sandbox and release (manim 0.20.1), palladion-cpu, 16 wide.
+population: 976 of the 1,021 files rerun; unit lines 976 {0: 953, 1: 23}; 4470 scenes that ran without raising (play-count scenes excluded as in writers_summary.py); wx_error lines 0
+check: plays with a mobject-family pair here 227 plays; 147 scenes, 89 files, 69 videos; the writers record's, in these files: 227 plays; 147 scenes, 89 files, 69 videos; here and not there 0, there and not here 0
+plays with an extended pair and no old pair (two leaves of one play, not of one TransformMatching group, whose footprints widened by the _RECEIVERS table's second object share a node, where no two leaves' release mobject families do; so outside the 227): 5 plays; 5 scenes, 5 files, 4 videos
+  of which every extended pair has a TransformMatchingTex side: 0 plays; 0 scenes, 0 files, 0 videos; some pair has one: 0 plays; 0 scenes, 0 files, 0 videos; without TransformMatchingTex: 5 plays; 5 scenes, 5 files, 4 videos
+  by class pair (a TransformMatching piece named by its group; a play under each pair it has):
+    ReplacementTransform + TransformFromCopy: 4 plays; 4 scenes, 4 files, 3 videos
+    ReplacementTransform + ReplacementTransform: 1 plays; 1 scenes, 1 files, 1 videos
+plays with a read/write pair and no old or extended writer pair (a leaf's read object, as the _RECEIVERS table at f47781a19 lists reads, shares a node with another leaf's widened footprint, the two not of one TransformMatching group; reader beside reader not counted): 116 plays; 88 scenes, 74 files, 59 videos
+  of which some pair is a non-builder read: 88 plays; 65 scenes, 56 files, 46 videos
+  of which some pair is a builder's next_to argument: 15 plays; 15 scenes, 15 files, 13 videos
+  counted if builder reads were next_to only: 103 plays; 79 scenes, 66 files, 54 videos
+  by read role (a play under each role it has):
+    Flash:point: 42 plays; 32 scenes, 26 files, 21 videos
+    TransformFromCopy:mobject: 27 plays; 15 scenes, 14 files, 13 videos
+    builder:next_to: 15 plays; 15 scenes, 15 files, 13 videos
+    Circumscribe:mobject: 13 plays; 13 scenes, 13 files, 13 videos
+    builder:move_to: 13 plays; 9 scenes, 9 files, 8 videos
+    _Fade:target_position: 5 plays; 5 scenes, 5 files, 4 videos
+    builder:align_to: 1 plays; 1 scenes, 1 files, 1 videos
+    MoveAlongPath:path: 1 plays; 1 scenes, 1 files, 1 videos
+
+## Re-aggregation 1 of run 2's read/write number (no rerun), table: part 1's as-built _RECEIVERS at babd4a6df (c3/frame-clock-p1)
+# That table's writes equal f47781a19's for every class the run saw; its reads drop what a class reads only when it is made (Flash's point, Circumscribe's object, Broadcast's and ShowPassingFlashWithThinningStrokeWidth's objects). Same population as run 2 (976 files). The builder methods the record holds in such pairs are next_to, move_to and align_to.
+table: babd4a6df as built; reads counted: FocusOn:focus_point, GrowFromPoint:point, MoveAlongPath:path, TransformFromCopy:mobject, _Fade:target_position; builder: a Mobject argument of any method call
+  builder reads as every method: 61 plays; 44 scenes, 43 files, 36 videos
+  builder reads as none: 33 plays; 20 scenes, 19 files, 17 videos
+  (for comparison, builder reads as next_to only: 48 plays; 35 scenes, 34 files, 29 videos)
+
+## Re-aggregation 2: not made. V1 ran each read row beside a writer against the release: four rows match, and the two that differ (TransformFromCopy's source, GrowFromPoint's point) differ only where an earlier writer's begin moves the object, identically on the default clock; so the reader-beside-writer rule leaves part 1 and adds no refusals. The price under the option stands as the 227 (run 2 reproduces them) plus run 1's 5 through a second written object.
+
+## Writers of a TransformFromCopy's source (a shape match by class over run 2's record, wr.jsonl; no rerun)
+plays with a TransformFromCopy source beside a writer, no writer pair: 27 plays; 15 scenes, 14 files, 13 videos
+  by the writer's class (a play under each class it has):
+    _MethodAnimation: 11 plays; 5 scenes, 4 files, 4 videos
+    Indicate: 5 plays; 3 scenes, 3 files, 3 videos
+    FadeOut: 3 plays; 3 scenes, 3 files, 2 videos
+    FadeIn: 3 plays; 1 scenes, 1 files, 1 videos
+    Transform: 3 plays; 1 scenes, 1 files, 1 videos
+    ReplacementTransform: 1 plays; 1 scenes, 1 files, 1 videos
+    Create: 1 plays; 1 scenes, 1 files, 1 videos
+  with a writer whose class's begin (its interpolation at 0) changes the object, by class only (FadeIn, Create, MoveAlongPath): 4 plays; 2 scenes, 2 files, 2 videos

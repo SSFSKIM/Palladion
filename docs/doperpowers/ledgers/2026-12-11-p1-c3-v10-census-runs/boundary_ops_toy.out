@@ -1,0 +1,134 @@
+manim.__version__ = 0.20.1
+
+### remove_updater, without the keeper, play 1 a wait: the boundary is static; frames rendered: play 0 3, play 1 0
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| body | body | d.remove_updater | 1 | 0.0000 |
+
+### remove_updater, without the keeper, play 1 a FadeIn of another object: the boundary is static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| body | body | d.remove_updater | 1 | 0.0000 |
+
+### remove_updater, with the keeper, play 1 a wait: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.remove_updater | 1 | 0.0000 |
+| 1 | wait_entry | keeper on e | 1 | 0.0000 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |
+
+### remove_updater, with the keeper, play 1 a FadeIn of another object: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.remove_updater | 1 | 0.0000 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |
+
+### clear_updaters, without the keeper, play 1 a wait: the boundary is static; frames rendered: play 0 3, play 1 0
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| body | body | d.clear_updaters | 1 | 0.0000 |
+
+### clear_updaters, without the keeper, play 1 a FadeIn of another object: the boundary is static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| body | body | d.clear_updaters | 1 | 0.0000 |
+
+### clear_updaters, with the keeper, play 1 a wait: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.clear_updaters | 1 | 0.0000 |
+| 1 | wait_entry | keeper on e | 1 | 0.0000 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |
+
+### clear_updaters, with the keeper, play 1 a FadeIn of another object: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | step on a copy | 9 | 0.1998 |
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | resume | step on d | 1 | 0.0000 |
+| 0 | after_loop | step on d | 1 | 0.0000 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.clear_updaters | 1 | 0.0000 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |
+
+### add_updater, without the keeper, play 1 a wait: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| body | body | d.add_updater | 1 | 0.0000 |
+| 1 | wait_entry | step on d | 1 | 0.0000 |
+| 1 | frame | step on d | 3 | 0.0666 |
+| 1 | after_loop | step on d | 1 | 0.0000 |
+
+### add_updater, without the keeper, play 1 a FadeIn of another object: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| body | body | d.add_updater | 1 | 0.0000 |
+| 1 | frame | step on d | 3 | 0.0666 |
+| 1 | after_loop | step on d | 1 | 0.0000 |
+
+### add_updater, with the keeper, play 1 a wait: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.add_updater | 1 | 0.0000 |
+| 1 | wait_entry | step on d | 1 | 0.0000 |
+| 1 | wait_entry | keeper on e | 1 | 0.0000 |
+| 1 | frame | step on d | 3 | 0.0666 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | step on d | 1 | 0.0000 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |
+
+### add_updater, with the keeper, play 1 a FadeIn of another object: the boundary is non-static; frames rendered: play 0 3, play 1 3
+
+| play | where Manim calls it | call | calls | dt summed |
+|---|---|---|---|---|
+| 0 | frame | keeper on e | 3 | 0.0666 |
+| 0 | after_loop | keeper on e | 1 | 0.0000 |
+| body | body | d.add_updater | 1 | 0.0000 |
+| 1 | frame | step on d | 3 | 0.0666 |
+| 1 | frame | keeper on e | 3 | 0.0666 |
+| 1 | after_loop | step on d | 1 | 0.0000 |
+| 1 | after_loop | keeper on e | 1 | 0.0000 |

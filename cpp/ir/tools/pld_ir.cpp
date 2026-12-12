@@ -2,6 +2,13 @@
 // without the daemon. Wire in, .pldn and canonical hash out.
 //
 //   pld-ir build <wire> -o <out.pldn>   build a package; prints {"ir_hash", "package_hash"}
+//   pld-ir solve <wire>                 the timing solve alone (C3 V3 B9): the wire verified as
+//                                       the build's first stage verifies it, then eval's
+//                                       solve_timing and no other stage (no validation, no bake,
+//                                       no narration-overlap check); prints
+//                                       {"intervals": [[start, end], ...], "frames": n}, the
+//                                       intervals parallel to Timing.intervals and n the root's
+//                                       end, all in frames
 //   pld-ir verify <file.pldn>           full verification of a built package
 //   pld-ir hash <file>                  {"ir_hash"[, "package_hash"]} of a wire or package
 //   pld-ir dump <file>                  the IR as JSON, floats as exact bits
@@ -67,6 +74,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
@@ -79,7 +87,7 @@ namespace {
 
 int usage() {
   std::fputs(
-      "usage: pld-ir build <wire> -o <out.pldn> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
+      "usage: pld-ir build <wire> -o <out.pldn> | solve <wire> | verify <file.pldn> | hash <file> | dump <file> | codes | ops"
       " | properties | eval <graph> [--resource i=<file>]... | keys <file.pldn> [--steps n] [--frames a:b] [--reverse] [--input v]..."
       " | snapshot <file.pldn> --frame f [--steps n] [-o <out>] [--input v]..."
       " | evaluate <file.pldn> [--frames a:b] [--input v]...\n",
@@ -238,6 +246,25 @@ std::optional<double> number(const char* text) {
   const double v = std::strtod(text, &end);
   if (end == text || *end != '\0' || errno == ERANGE) return std::nullopt;
   return v;
+}
+
+/// solve: the wire verified by the build's own first stage, then the timing solve alone. A wire
+/// the build would refuse at a later stage (validation, a bake) still solves.
+int solve(const char* path) {
+  auto wire = read(path);
+  if (!wire) return 1;
+  ir::Diagnostics diagnostics;
+  auto build = ir::PackageBuild::from_wire(*wire, diagnostics);
+  if (!build) return report(diagnostics) | 1;
+  const auto solved = ev::solve_timing(build->view(), diagnostics);
+  if (!solved) return report(diagnostics) | 1;
+  std::string out = "{\"intervals\":[";
+  for (std::size_t i = 0; i < solved->intervals.size(); ++i)
+    out += (i ? ",[" : "[") + std::to_string(solved->intervals[i].start()) + "," +
+           std::to_string(solved->intervals[i].end()) + "]";
+  out += "],\"frames\":" + std::to_string(solved->duration) + "}";
+  std::printf("%s\n", out.c_str());
+  return report(diagnostics);
 }
 
 /// keys and snapshot: a built package evaluated frame by frame.
@@ -464,6 +491,7 @@ int main(int argc, char** argv) {
   }
   if ((cmd == "keys" || cmd == "snapshot") && argc >= 3) return frames(cmd, argc, argv);
   if (cmd == "evaluate" && argc >= 3) return evaluate(argc, argv);
+  if (cmd == "solve" && argc == 3) return solve(argv[2]);
   if (cmd == "build" && argc == 5 && std::string_view(argv[3]) == "-o") {
     auto wire = read(argv[2]);
     if (!wire) return 1;

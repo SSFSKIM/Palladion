@@ -21,7 +21,16 @@ presence's tree logic, `presence.py`, as before the model ran):
 - an item the model does not port, or one that declares to presence what the model does
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
-  as), or one on it played as another model class; a declaration (`introduces`, `removes`,
+  as), or one on it played as another model class. One named exception to the table
+  (C3's ruling, 2026-12-12): a class Manim has no counterpart of has no Manim run to
+  record, and what it does to the lists is what it declares, so it plays as Manim's base
+  `Animation` with the flags its declarations give (`animation.manim_flags`), where they
+  pass the base `Animation`'s checks below, its declarations its own. The set is closed
+  (`_native_class`): an author's class whose only SDK base is `timeline.Animation` (a
+  test's or an example's own), or one the SDK lists by name with its reason
+  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`); any other SDK class the table lacks is a
+  stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
+  frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
   Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
@@ -108,7 +117,8 @@ class Verdicts:
     the ids of the leaves a `Succession` sets up only in its finish (Manim's frame loop
     never reaches their start), whose play draws them from its end alone. The drawn sets
     (`initial`, each step's `drawn`, `named`) are computed on an arm only. `fact`: the stop
-    as a clause another message can quote."""
+    as a clause another message can quote. `reached`: the instants `(id(item), at)` the
+    run applied, up to its stop (`_reached`; `Compiler.model_reached`)."""
 
     stop: str | None = None
     fact: str | None = None  # the stop as a clause, no remedy and no final period (`ModelStops.fact`)
@@ -116,6 +126,7 @@ class Verdicts:
     steps: list = field(default_factory=list)
     named: dict = field(default_factory=dict)
     finish: set = field(default_factory=set)
+    reached: set = field(default_factory=set)
 
 
 def verdicts(compiler, watch=None) -> Verdicts:
@@ -209,7 +220,26 @@ def _at(item) -> str:
     return f"{site[0]}:{site[1]}" if site is not None else "an unknown line"
 
 
+def _remove_place(root, item) -> str:
+    """Where V5's `Remove` `item` stands, of the places the model does not take it in:
+    anchored, the whole timeline, or the container that holds it."""
+    from .animation import played
+
+    if item._at is not None or item._until is not None:
+        return "placed with `.at` or `.until`"
+    stack = [played(root)]
+    while stack:
+        node = stack.pop()
+        kids = [played(c) for c in (*getattr(node, "items", ()), *getattr(node, "animations", ()))]
+        if any(k is item for k in kids):
+            return f"inside a {type(node).__name__} that is not the scene's root Sequential"
+        stack.extend(kids)
+    return "the whole timeline"
+
+
 def _verdicts(compiler, watch=None) -> Verdicts:
+    from .animation import played
+
     scene, root_node = compiler.s, compiler.core.root
     root = compiler.root_item
     out = Verdicts()
@@ -231,7 +261,16 @@ def _verdicts(compiler, watch=None) -> Verdicts:
 
     arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
     out.initial = _drawn(sl, root_node) if arm else []
-    plays = SL.from_timeline(root, compiler.core.frame)
+    plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True)  # a lone Add of no length: `self.add`
+    between = {id(a.item) for p in (_plays(plays) if plays is not None else ())
+               for a in p.animations if type(a) is SL.SceneRemove}
+    for item in compiler.items:  # a Remove the model takes as `Scene.remove` only where no recorded case is missing
+        if SL._is_remove(item) and id(item) not in between:
+            where = _remove_place(root, item)
+            out.stop = (f"the model stops: the Remove at {_at(item)} is {where}; put it between two children of the "
+                        "scene's root Sequential, with no anchor")
+            out.fact = f"a Remove {where}, at {_at(item)}"
+            return out
     if plays is None:
         _name(out, out.initial)
         return out
@@ -261,10 +300,13 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
     # own rule for edits with no proven order, `_order_stop`)
     sl._guarded = True
+    sl._open = SL._under_par(plays)  # `_guard`'s: plays another play may be open beside
     sl._pads, sl._reversed = {}, {}
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
     plans: dict = {}
+    if not isinstance(plays, SL.Play):  # the lists before the timeline; a root that is its own play is
+        out.reached.add((id(played(root)), "begin"))  # reached at that play's begin event alone, below
     for ev in order.events:
         sl._event = ev.index
         try:
@@ -272,6 +314,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
+        out.reached |= _reached(ev, compiler)
+        if ev.kind == "begin" and ev.play is plays:
+            out.reached.add((id(played(root)), "begin"))
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
@@ -394,6 +439,22 @@ def _edge(ev, compiler) -> tuple | None:
     return None if item is None else (item, "begin" if ev.kind == "begin" else "end")
 
 
+def _reached(ev, compiler) -> set:
+    """The instants `(id(item), at)` an applied event stands for (`Compiler.model_reached`):
+    a play's begin ("begin") and clean-up ("end") at the play's own item, the items of its
+    direct animations and the item its edges sit on (`_edge`); a `Succession` member set up
+    mid-play (at a frame: "setup") at the member."""
+    if ev.kind == "frame":
+        edge = _edge(ev, compiler)
+        return set() if edge is None else {(id(edge[0]), "setup")}
+    at = "begin" if ev.kind == "begin" else "end"
+    items = {ev.play.item, *(a.item for a in ev.play.animations)}
+    edge = _edge(ev, compiler)
+    if edge is not None:
+        items.add(edge[0])
+    return {(id(x), at) for x in items if x is not None}
+
+
 def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
     edge = _edge(ev, compiler)
     if edge is None:
@@ -491,12 +552,26 @@ def table() -> dict:
     (`test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists`); a
     reading of its begin, set-up, finish and clean-up is no way onto it. Every other class
     is a stop (`_unported`). `Sequential`, `Parallel` and a narration are the timeline's
-    structure, not plays, and are no rows."""
+    structure, not plays, and are no rows. A row may hold several model classes, one per
+    form the model plays the class in, each admitted by its own recorded case: `Add` with
+    a run time, or beside other animations in a play, is Manim's `Add` animation
+    (`SL.Add`, `animation_of`'s); `Add` of no length standing alone in a `Sequential` is
+    Manim's `Scene.add` between plays (`SL.SceneAdd`, `scenelist.from_timeline`'s). V5's
+    `Remove` (`palladion.animation.remove`, a row only where it is importable) is Manim's
+    `Scene.remove` between plays (`SL.SceneRemove`, `from_timeline`'s alone): its lists
+    follow Manim, what it draws is presence's (a named difference)."""
     global _TABLE
     if _TABLE is None:
-        from palladion.animation.creation import ShowSubmobjectsOneByOne, Unwrite, Write
+        from palladion.animation.add import Add
+        from palladion.animation.creation import (Create, DrawBorderThenFill, ShowSubmobjectsOneByOne, Uncreate,
+                                                  Unwrite, Write)
         from palladion.animation.fading import FadeIn, FadeOut
-        from palladion.animation.indication import Indicate
+        from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint
+        from palladion.animation.indication import Indicate, ShowPassingFlash, Wiggle
+        from palladion.animation.movement import MoveAlongPath
+        from palladion.animation.pointwise import ApplyMatrix
+        from palladion.animation.rotation import Rotate
+        from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
         from palladion.morph.matching import TransformMatchingShapes
@@ -511,9 +586,23 @@ def table() -> dict:
             FadeTransform: SL.FadeTransform, FadeTransformPieces: SL.FadeTransformPieces,
             TransformMatchingShapes: SL.TransformMatchingShapes,
             ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
-            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
+            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: (SL.ReversedWrite, SL.Animation),
+            Unwrite: SL.ReversedWrite,
+            # the rows head's: Manim's base `Animation` with each class's flags (a `Transform`
+            # subclass among them aligns its subject with a copy of itself, which pads nothing)
+            Create: SL.Animation, Uncreate: SL.Animation, DrawBorderThenFill: SL.Animation,
+            ShowPassingFlash: SL.Animation, GrowArrow: SL.Animation, GrowFromCenter: SL.Animation,
+            GrowFromEdge: SL.Animation, GrowFromPoint: SL.Animation, Rotate: SL.Animation, Wiggle: SL.Animation,
+            MoveAlongPath: SL.Animation, ApplyMatrix: SL.Animation,
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
+            AnimationBuilder: SL.Animation, Add: (SL.Add, SL.SceneAdd),
         }
+        try:  # V5's, which may land before or after this table
+            from palladion.animation.remove import Remove
+        except ImportError:
+            pass
+        else:
+            _TABLE[Remove] = SL.SceneRemove
     return _TABLE
 
 
@@ -528,19 +617,34 @@ def _unported(item) -> str | None:
 
     it = played(item)
     name = type(it).__name__
-    if type(it) in (Sequential, Parallel, Narration):
+    if type(it) in (Sequential, Parallel, Narration) or SL._no_play(it):
         return None
-    if getattr(it, "_layout_calls", None):  # named before the table, which holds no `.animate`
+    if getattr(it, "_layout_calls", None):  # before the table: its `.animate` row plays no layout call
         return f"{name} makes a layout call, which the model does not follow"
     if list(getattr(it, "_structural", list)()):
         return f"{name} poses a member of a layout container, which the model does not follow"
     row = table().get(type(it))
+    native = row is None and _native(it)
+    if native:  # no Manim run to record: Manim's base `Animation` with the flags its declarations give
+        row = SL.Animation
     if row is None:
         return f"{name} is not a class the model plays (no recorded case plays it)"
-    for decl in DECLARATIONS:
+    if native:  # what is proved: Manim's base `Animation` of one subject, grouped as the base groups it
+        subject = getattr(it, "mobject", None)
+        if [id(h) for h in getattr(it, "mobjects", ())] != ([id(subject)] if subject is not None else []):
+            return f"{name} has subjects other than its one `mobject`, which the model plays as Manim's base " \
+                   "Animation of one does not"
+        if [id(h) for h in it._grouped_mobjects()] != ([id(subject)] if subject is not None else []):
+            # a group holding it gathers what it names, where Manim's base `Animation` gathers its subject
+            return f"{name} groups other than its subject (`_grouped_mobjects`), which the model plays as Manim's " \
+                   "base Animation does not"
+    for decl in DECLARATIONS if not native else ():  # a native class's declarations are what it does
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
             return f"{name} declares its own {decl}"
+    if row is SL.SceneRemove:  # played only as `from_timeline` places it (`scene_adds`), never `animation_of`'s
+        return None if getattr(it, "_subjects_given", None) is not None else \
+            f"{name} does not keep its subjects as given"
     if isinstance(it, AnimationGroup):
         # its row's model class is `animation_of`'s branch by name (an empty group plays
         # `EmptyGroup`, at whose begin the model stops, as Manim raises)
@@ -550,16 +654,18 @@ def _unported(item) -> str | None:
         own = _own_presence(it, Succession if isinstance(it, Succession) else AnimationGroup)
         return f"{name} has presence of its own ({', '.join(sorted(own))})" if own else None
     model = SL.animation_of(it)
-    if type(model) is not row:
+    rows = row if isinstance(row, tuple) else (row,)
+    if type(model) not in rows:
         return (f"{name} is played here as the model's {type(model).__name__}, which no recorded case covers "
-                f"(they play it as {row.__name__})")
+                f"(they play it as {' or '.join(r.__name__ for r in rows)})")
     if type(model) is SL.Transform and not model.replace_mobject_with_target_in_scene and any(
             source is getattr(it, "mobject", None) for _, source in it.replaces()):
         return (f"{name} replaces its source where Manim's keeps it, wearing the target's shape (a named "
                 "difference the model does not reproduce)")
     if type(model) is not SL.Animation:
         return None  # a class the model ports by name, with the SDK's own declarations
-    subject = {id(h) for h in (getattr(it, "mobject", None), *getattr(it, "mobjects", ())) if h is not None}
+    subject = {id(h) for h in ((getattr(it, "mobject", None),) if native else
+                               (getattr(it, "mobject", None), *getattr(it, "mobjects", ()))) if h is not None}
     on, off = list(it.introduces()), list(it.removes())
     if any(id(h) not in subject for h in on):
         return f"{name} introduces what is not its subject"
@@ -569,6 +675,53 @@ def _unported(item) -> str | None:
         if list(getattr(it, decl)()):
             return f"{name} declares {decl}, which the model plays as Manim's base Animation does not"
     return None
+
+
+def NATIVE_SDK() -> tuple:
+    """The SDK's own classes the model plays as native (`_native`), each with its reason:
+    a class Manim has no counterpart of, whose list effects are its declarations."""
+    from palladion.animation.spring import SpringTo
+    from palladion.generation.generation import GeneratedVideo
+
+    return (
+        # a spring a native scene writes (Manim's scripts simulate theirs with updaters): it
+        # moves its subject and declares nothing, so it plays as the base `Animation` of it
+        SpringTo,
+        # a generated video's cut: no subject and nothing drawn on the scene's lists, and
+        # neither it nor `_Generated` declares anything: the ruled play of an item with no
+        # subject (Manim's base `Animation` of an empty `Mobject`)
+        GeneratedVideo,
+    )
+
+
+def _native(item) -> bool:
+    """Whether `item` (as played) is of a class Manim has no counterpart of (`_native_class`)."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    return isinstance(item, Animation) and not isinstance(item, AnimationGroup) and _native_class(type(item))
+
+
+def _native_class(cls) -> bool:
+    """A closed set (C3's ruling): an author's class, which no SDK module defines and none of
+    whose bases but `timeline.Animation` (and what it inherits) an SDK module defines, a
+    test module's class standing as an author's; or a class on `NATIVE_SDK`. Every other
+    SDK class, a counterpart of Manim's or not (`FrameAnimation`, `Hold`), is a table row
+    or a stop."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    if not issubclass(cls, Animation) or issubclass(cls, AnimationGroup) or cls is Animation:
+        return False
+    if cls in NATIVE_SDK():
+        return True
+
+    def sdk(c) -> bool:
+        mod = f"{c.__module__}."
+        return mod.startswith("palladion.") and ".tests." not in mod
+
+    base = set(Animation.__mro__)
+    return not any(sdk(c) for c in cls.__mro__ if c not in base)
 
 
 def _holds_succession(group) -> bool:

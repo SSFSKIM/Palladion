@@ -58,7 +58,7 @@ def test_case_decodes_and_counts_are_manims(case):
             assert all(f.ndim == 2 and f.shape[1] == 3 and np.isfinite(f).all() for f in frames)
         style = decode(run["style"])
         assert style.shape == (rows, units, 9) and np.isfinite(style).all()
-        assert len(run["present"]) == rows and all(len(r) == len(case["watch"]) for r in run["present"])
+        assert len(run["present"]) == rows and all(len(r) == units for r in run["present"])  # per family member
         assert len(run["calls"]) == rows
         steps = len(np.arange(0, max(run["run_time"], T), T))
         # a play steps np.arange's count, one frame written a step; a static wait steps none and writes

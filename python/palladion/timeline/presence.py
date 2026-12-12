@@ -29,7 +29,15 @@ introductions weigh them as any other; a Succession whose member replaces what a
 member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
 its place, as Manim's `Animation._setup_scene` adds only what is not in the scene and
 `Scene.add_mobjects_from_animations` skips introducers (`scene.add` itself, before the
-timeline, still moves what it adds again to the top). The tree decides "on screen": where it
+timeline, still moves what it adds again to the top). Named differences, until presence
+reads the scene-list model's lists: a play of a group new to the scene whose members are
+on (an `AnimationGroup`'s, `LaggedStart`'s or `Succession`'s group, `VGroup(...).animate`,
+a fade of a new `VGroup`) places nothing here, where Manim adds the group and its members
+move to the end of the list, painted there; a lone `Add` of no length between plays of
+what is already on places nothing here, where Manim's `self.add` moves it to the end; and a
+replacement whose target is also held in a list Manim's search reaches only after the
+source's slot keeps that entry too in Manim, painted there, where here it takes the
+source's slot alone. The tree decides "on screen": where it
 does not prove the node on screen there (an introduction or a removal of it that the tree
 does not order against this one), the introduction places it, as one of a node off screen. The scene's foreground mobjects paint above the rest of their `z_index`.
 Ranks never depend on a pin's value or on solved times. The root's children
@@ -202,7 +210,8 @@ class PresenceMixin:
         from . import listpresence
 
         arm = getattr(self, "arm", None)
-        if self.__dict__.get("_on_lists_asked"):  # the same run, read for `on_lists`' check as well
+        if self.__dict__.get("_on_lists_asked") or self.__dict__.get("_reached_asked"):  # the same run, read for
+            # `on_lists`' and `model_reached`'s check as well
             run = listpresence.entries(self)
             self._check_on_lists(run)
             self.model_verdicts = None if arm is listpresence.TREE_ONLY else run[0]

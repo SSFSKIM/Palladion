@@ -1,0 +1,8 @@
+# sched_edit2.py at 64843fa3b on palladion-cpu (2026-12-12), run in this directory: ../../../../tools/env python3 -B -s sched_edit2.py (a built package records its source locations, so a byte count holds for this path only)
+s_none: BUILT, 2304 bytes; real handle's record ['add:s_none'] -> ['add:s_none']
+s_add: BUILT, 2304 bytes; real handle's record ['add:s_add'] -> ['add:s_add']
+s_remove: BUILT, 2368 bytes; real handle's record ['add:other', 'add:s_remove'] -> ['add:other', 'add:s_remove']
+s_clear: BUILT, 2304 bytes; real handle's record ['add:s_clear'] -> ['add:s_clear']
+s_suspend: BUILT, 2304 bytes; real handle's record ['add:s_suspend'] -> ['add:s_suspend']
+s_resume: RecursionError: maximum recursion depth exceeded; record ['add:s_resume'] -> ['add:s_resume']
+   last frames: [('inspect.py', '__init__', 2745), ('enum.py', '__call__', 751), ('enum.py', '__new__', 1132), ('updaters.py', 'on_call', 1124)]

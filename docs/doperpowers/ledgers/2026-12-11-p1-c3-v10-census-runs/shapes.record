@@ -1,0 +1,6 @@
+shapes.jsonl (palladion-cpu, 16 wide, 18:51:57Z-19:08Z on 2026-12-12; not in the repository)  48,879 lines  9bf0caaad8d46f845ac8009efffbffd6da5a807ec6581110ea38f5571821bcf4
+playlist-shapes.py  dc89fd7d6f1d8148763837c4d63cf4f7bfaa6881d7fa1b8240b9bc61084f8633
+drive-shapes.py  a8c8ba24a3c9a3ec29fcf7fa8b8214266a0a917289d83067fc6f6c261006a8f5
+shapes_summary.py  c4643f67a44929feaadbfe362f71f4b945fa9e8f2797ea075570e376734302b7
+shapes-summary.out  9230d8537049a4f9a2767fd78a584581711118d0a356c829576d92f2e5fa0b88
+(playlist-shapes.py is the as-run rider byte for byte: playlist-wx.py with the WRITERS=4 rider added; drive-shapes.py is drive.py's code with the rider's name, compared with the as-run driver by syntax tree at staging, under a ledger docstring)

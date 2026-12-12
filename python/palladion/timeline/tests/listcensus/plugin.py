@@ -45,10 +45,10 @@ def pytest_configure(config):
     grab = {}
     clock = {"verdicts": 0.0}
 
-    def verdicts(compiler):
+    def verdicts(compiler, *args, **kwargs):  # `on_lists` passes its watcher
         t = time.perf_counter()
         try:
-            return real_verdicts(compiler)
+            return real_verdicts(compiler, *args, **kwargs)
         finally:
             clock["verdicts"] += time.perf_counter() - t
 

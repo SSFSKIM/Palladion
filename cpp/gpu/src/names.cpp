@@ -2,6 +2,7 @@
 #include "palladion/gpu/device_class.h"
 #include "palladion/gpu/gpu.h"
 
+#include "backends.h"
 #include "core.h"
 
 #include <algorithm>
@@ -112,9 +113,28 @@ Reservation needOf(const PassGraph& g, DeviceClass c) {
     return r;
 }
 
-std::unique_ptr<Device> Device::create(const DeviceOptions&, std::string* error) {
-    if (error) *error = "no Metal or Vulkan backend is built yet (C12 N2 M2)";
-    return nullptr;
+std::unique_ptr<Device> Device::create(const DeviceOptions& options, std::string* error) {
+    if (std::string why = detail::mutationRefusal(options); !why.empty()) {
+        if (error) *error = why;
+        return nullptr;
+    }
+#ifdef __APPLE__
+    const Backend backend = options.backend.value_or(Backend::Metal);
+#else
+    const Backend backend = options.backend.value_or(Backend::Vulkan);
+#endif
+    std::unique_ptr<detail::BackendImpl> impl;
+    if (backend == Backend::Vulkan) {
+        impl = detail::makeVulkanBackend(options, error);
+    } else {
+#ifdef __APPLE__
+        impl = detail::makeMetalBackend(options, error);
+#else
+        if (error) *error = "Metal is macOS's";
+#endif
+    }
+    if (!impl) return nullptr;
+    return detail::makeDevice(std::move(impl), options, error);
 }
 
 }  // namespace palladion::gpu

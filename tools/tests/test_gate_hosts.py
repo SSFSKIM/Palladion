@@ -31,6 +31,7 @@ ssh = "main"
 slots = 2
 min_free_gb = 0
 build_load = 16
+test_workers = 12
 
 [machine.cpu]
 description = "a CPU machine (as palladion-cpu)"
@@ -64,7 +65,7 @@ JOBS = """
 [[job]]
 name = "build"
 hosts = ["g", "lin"]
-run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt"; env | grep -E "^PALLADION_(CTEST_LABEL_EXCLUDE|BUILD_LOAD)=" > "$PALLADION_ARTIFACTS/env.txt" || true'
+run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt"; env | grep -E "^(PALLADION_(CTEST_LABEL_EXCLUDE|BUILD_LOAD)|PYTEST_XDIST_AUTO_NUM_WORKERS)=" | sort > "$PALLADION_ARTIFACTS/env.txt" || true'
 
 [[job]]
 name = "gpu-test"
@@ -138,9 +139,11 @@ def test_a_role_runs_on_its_machine_and_jobs_see_both_names(world, tmp_path):
 
 
 def test_a_role_without_a_gpu_excludes_gpu_tests_and_a_shared_machine_limits_its_builds(world, tmp_path):
-    r, s, rd = run(world, tmp_path, "build", "--host", "lin,g", "--machine", "g=main")
+    """A shared machine limits its builds' load and the workers `pytest -n auto` starts."""
+    r, s, rd = run(world, tmp_path, "build", "--host", "lin,g", "--machine", "g=main",
+                   extra={"PYTEST_XDIST_AUTO_NUM_WORKERS": "99"})  # the driver's own never reaches a node
     assert (rd / "lin/build/artifacts/env.txt").read_text() == "PALLADION_CTEST_LABEL_EXCLUDE=gpu\n", r.stdout
-    assert (rd / "g/build/artifacts/env.txt").read_text() == "PALLADION_BUILD_LOAD=16\n"
+    assert (rd / "g/build/artifacts/env.txt").read_text() == "PALLADION_BUILD_LOAD=16\nPYTEST_XDIST_AUTO_NUM_WORKERS=12\n"
 
 
 def test_a_job_on_a_role_without_a_gpu_may_not_weaken_the_exclusion(world):

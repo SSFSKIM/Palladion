@@ -1,0 +1,315 @@
+#include "palladion/graph/registry.h"
+
+#include "palladion/graph/preset.h"
+
+#include <algorithm>
+#include <set>
+
+#include "palladion/scene/encoder.h"
+
+namespace palladion::graph {
+
+namespace {
+
+bool fail(std::string* error, std::string m) {
+  if (error) *error = std::move(m);
+  return false;
+}
+
+const char* class_name(gpu::DeviceClass c) { return gpu::className(c); }
+
+/// The bytes one registered item adds to the registry's content hash.
+class Item {
+ public:
+  explicit Item(std::uint8_t tag) { u8(tag); }
+  Item& u8(std::uint8_t v) {
+    b.push_back(v);
+    return *this;
+  }
+  Item& u32(std::uint32_t v) {
+    for (int i = 0; i < 4; ++i) b.push_back(std::uint8_t(v >> (8 * i)));
+    return *this;
+  }
+  Item& text(std::string_view s) {
+    u32(std::uint32_t(s.size()));
+    b.insert(b.end(), s.begin(), s.end());
+    return *this;
+  }
+  Item& form(const Form& f) {
+    text(f.id).text(f.rounding).u8(f.surface).u32(std::uint32_t(f.components.size()));
+    for (const Component& c : f.components)
+      text(c.name).u8(std::uint8_t(c.kind)).u32(std::uint32_t(c.format)).u32(c.usage).u32(c.record_bytes).u8(std::uint8_t(c.memory));
+    return *this;
+  }
+  Item& raster(const Raster& r) {
+    u32(r.view).u8(std::uint8_t(r.grid.kind)).u32(r.grid.num).u32(r.grid.den).u32(r.grid.width).u32(r.grid.height);
+    u8(r.pattern.has_value()).u32(r.pattern.value_or(0));
+    return *this;
+  }
+  /// Everything a kind declares that is data (what the lowering, canonical() and the type rules read); of its functions
+  /// (output, identity, reach), only whether each is there, since they are code of the engine build.
+  Item& kind(const NodeKind& k) {
+    text(k.id).u8(std::uint8_t(k.stage)).u8(std::uint8_t(k.conversion)).u8(std::uint8_t(k.scene_form));
+    u32(std::uint32_t(k.inputs.size()));
+    for (const PortDecl& p : k.inputs) {
+      text(p.name).u8(std::uint8_t(p.domain)).u8(std::uint8_t(p.structure)).u8(std::uint8_t(p.coverage));
+      u8(p.raster.has_value());
+      if (p.raster) raster(*p.raster);
+      u8(p.list).u8(p.optional).u8(p.resampled).u8(p.other_frames);
+    }
+    u32(std::uint32_t(k.params.size()));
+    for (const ParamDecl& d : k.params) {
+      text(d.name).u8(std::uint8_t(d.type)).u8(d.count).u8(d.shape).u32(std::uint32_t(d.values.size()));
+      for (std::uint32_t v : d.values) u32(v);
+    }
+    u8(bool(k.output)).u8(k.ids).u8(k.identity.has_value()).u32(k.identity ? std::uint32_t(k.identity->input) : 0);
+    u8(bool(k.reach)).u8(k.entity.has_value()).u8(k.entity ? std::uint8_t(*k.entity) : 0);
+    u8(std::uint8_t(k.reuse)).u8(k.stochastic);
+    return *this;
+  }
+  Item& exec(const Executable& e) {
+    u32(std::uint32_t(e.modules.size()));
+    for (const auto& m : e.modules) text(m ? m->id : "").u8(m && m->noContract).u8(m && m->mutationSafe);
+    u8(e.pointwise.has_value());
+    if (e.pointwise) text(e.pointwise->function).text(e.pointwise->rounding);
+    return *this;
+  }
+  std::vector<std::uint8_t> b;
+};
+
+bool form_known(const Registry& r, const std::string& id) { return id.empty() || r.form(id); }
+
+}  // namespace
+
+void Registry::extend(const std::vector<std::uint8_t>& item) {
+  content_ = scene::Encoder("palladion.graph.registry.v1").hash(content_).u64(item.size()).raw(item.data(), item.size()).done();
+}
+
+bool Implementation::runs_on(gpu::DeviceClass c) const {
+  return std::find(classes.begin(), classes.end(), c) != classes.end();
+}
+
+bool Registry::add_kind(NodeKind k, std::string* error) {
+  if (!well_formed(k, error)) return false;
+  if (kinds_.count(k.id)) return fail(error, "kind '" + k.id + "' is registered already");
+  std::string id = k.id;
+  extend(Item(1).kind(k).b);
+  kinds_.emplace(std::move(id), std::move(k));
+  return true;
+}
+
+bool Registry::add_implementation(Implementation i, std::string* error) {
+  if (!kind(i.kind)) return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "', which is not registered");
+  if (i.id.empty()) return fail(error, "an implementation of kind '" + i.kind + "' with an empty id");
+  if (i.classes.empty()) return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' runs on no class");
+  for (gpu::DeviceClass c : i.classes)
+    if (!named_class(c))
+      return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' runs on class " +
+                             std::to_string(std::uint32_t(c)) + ", which is no device class");
+  for (const Implementation& x : implementations_)
+    if (x.kind == i.kind && x.id == i.id)
+      return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' is registered already");
+  for (const Need& n : i.needs)
+    if (n.name.empty() || !n.holds)
+      return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' has a need with no name or predicate");
+  const NodeKind& k = *kind(i.kind);
+  const std::string who = "implementation '" + i.id + "' of kind '" + i.kind + "'";
+  if (!form_known(*this, i.forms.main) || !form_known(*this, i.forms.ids))
+    return fail(error, who + " writes a form that is not registered");
+  if (!i.forms.ids.empty() && !k.ids) return fail(error, who + " names an ids form, and the kind has no ids port");
+  if (!i.forms.inputs.empty() && i.forms.inputs.size() != k.inputs.size())
+    return fail(error, who + " names forms for " + std::to_string(i.forms.inputs.size()) + " input ports of " +
+                           std::to_string(k.inputs.size()));
+  for (const auto& port : i.forms.inputs)
+    for (const std::string& f : port)
+      if (!form(f)) return fail(error, who + " reads form '" + f + "', which is not registered");
+  for (const Implementation& x : implementations_)
+    if (x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
+      return fail(error, who + " declares other forms than '" + x.id + "', a member of its identity group '" +
+                             i.group_id() + "': what one member stores another must read");
+  for (const auto& [fid, f] : fused_)
+    for (const ChainLink& link : f.chain)
+      if (link.kind == i.kind && link.group == i.group_id())
+        for (const auto& m : i.exec.modules)
+          if (!m || !m->noContract)
+            return fail(error, who + " joins group '" + link.group + "', which fused form '" + fid +
+                                   "' replaces, and its module '" + (m ? m->id : std::string("(null)")) +
+                                   "' lacks the noContract mark");
+  Item item(2);
+  item.text(i.kind).text(i.id).text(i.group_id()).u32(std::uint32_t(i.classes.size()));
+  for (gpu::DeviceClass c : i.classes) item.u32(std::uint32_t(c));
+  item.u32(std::uint32_t(i.needs.size()));
+  for (const Need& n : i.needs) item.text(n.name);
+  item.text(i.forms.main).text(i.forms.ids).u32(std::uint32_t(i.forms.inputs.size()));
+  for (const auto& port : i.forms.inputs) {
+    item.u32(std::uint32_t(port.size()));
+    for (const std::string& f : port) item.text(f);
+  }
+  item.exec(i.exec);
+  extend(item.b);
+  implementations_.push_back(std::move(i));
+  return true;
+}
+
+bool Registry::prefer(std::string_view kind_id, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
+                      std::string* error) {
+  const std::string k(kind_id);
+  if (!kind(k)) return fail(error, "a line for kind '" + k + "', which is not registered");
+  if (!named_class(c))
+    return fail(error, "a line for kind '" + k + "' on class " + std::to_string(std::uint32_t(c)) +
+                           ", which is no device class");
+  if (groups.size() == 0) return fail(error, "an empty line for kind '" + k + "' on " + class_name(c));
+  for (const auto& line : preferences_)
+    if (line.node == k && line.device_class == schema_class(c))
+      return fail(error, "kind '" + k + "' has a line for " + class_name(c) + " already");
+  schema::ClassPreferenceT line;
+  line.node = k;
+  line.device_class = schema_class(c);
+  for (std::string_view g : groups) {
+    bool on_class = false;
+    for (const Implementation* m : members(k, g)) on_class |= m->runs_on(c);
+    if (!on_class)
+      return fail(error, "the line of kind '" + k + "' on " + class_name(c) + " names group '" + std::string(g) +
+                             "', which has no member registered for the class");
+    line.implementations.emplace_back(g);
+  }
+  preferences_.push_back(std::move(line));
+  return true;
+}
+
+bool Registry::add_tuning(TuningField f, std::string* error) {
+  if (f.name.empty()) return fail(error, "a tuning field with an empty name");
+  if (tuning_.count(f.name)) return fail(error, "tuning field '" + f.name + "' is registered already");
+  if (!f.default_value) return fail(error, "tuning field '" + f.name + "' has no default");
+  if (f.sweep.empty()) return fail(error, "tuning field '" + f.name + "' has no sweep");
+  std::string name = f.name;
+  extend(Item(3).text(name).b);
+  tuning_.emplace(std::move(name), std::move(f));
+  return true;
+}
+
+bool Registry::add_form(Form f, std::string* error) {
+  if (f.id.empty()) return fail(error, "a form with an empty id");
+  if (forms_.count(f.id)) return fail(error, "form '" + f.id + "' is registered already");
+  if (f.components.empty()) return fail(error, "form '" + f.id + "' has no component");
+  for (const Component& c : f.components) {
+    if (c.kind == gpu::SlotKind::Texture && c.format == gpu::Format::Undefined)
+      return fail(error, "form '" + f.id + "': texture component '" + c.name + "' has no format");
+    if (c.kind == gpu::SlotKind::Bytes && c.record_bytes == 0)
+      return fail(error, "form '" + f.id + "': byte component '" + c.name + "' has no record size");
+    if (c.kind == gpu::SlotKind::Bytes && c.memory == gpu::Memory::Stream)
+      return fail(error, "form '" + f.id + "': byte component '" + c.name + "' in stream memory, which only the CPU writes");
+    if (f.surface && c.kind != gpu::SlotKind::Texture)
+      return fail(error, "form '" + f.id + "': a surface's component '" + c.name + "' is no texture plane");
+  }
+  extend(Item(4).form(f).b);
+  std::string id = f.id;
+  forms_.emplace(std::move(id), std::move(f));
+  return true;
+}
+
+bool Registry::add_fused(FusedForm f, std::string* error) {
+  if (f.id.empty()) return fail(error, "a fused form with an empty id");
+  const std::string who = "fused form '" + f.id + "'";
+  if (fused_.count(f.id)) return fail(error, who + " is registered already");
+  if (f.chain.size() < 2) return fail(error, who + " has a chain of fewer than two links");
+  if (f.classes.empty()) return fail(error, who + " runs on no class");
+  if (!f.exec.plan) return fail(error, who + " has no plan fragment");
+  const auto unmarked = [](const Executable& e) -> std::string {
+    for (const auto& m : e.modules)
+      if (!m || !m->noContract) return m ? m->id : std::string("(null)");
+    return {};
+  };
+  if (std::string m = unmarked(f.exec); !m.empty())
+    return fail(error, who + ": its module '" + m + "' lacks the noContract mark, so equal bits with the chain unfused "
+                                 "are not claimed");
+  for (std::size_t l = 0; l < f.chain.size(); ++l) {
+    const ChainLink& link = f.chain[l];
+    const NodeKind* k = kind(link.kind);
+    if (!k) return fail(error, who + ": link " + std::to_string(l) + " names kind '" + link.kind + "', which is not registered");
+    const auto ms = members(link.kind, link.group);
+    if (ms.empty())
+      return fail(error, who + ": link " + std::to_string(l) + " names group '" + link.group + "' of kind '" + link.kind +
+                             "', which has no member");
+    if (l > 0 && (link.port >= k->inputs.size() || k->inputs[link.port].list || k->inputs[link.port].other_frames))
+      return fail(error, who + ": link " + std::to_string(l) + " reads the previous link on port " +
+                             std::to_string(link.port) + ", which kind '" + link.kind + "' has not as a single port");
+    for (const Implementation* m : ms)
+      if (std::string u = unmarked(m->exec); !u.empty())
+        return fail(error, who + ": member '" + m->id + "' of group '" + link.group + "' it replaces has module '" + u +
+                               "' without the noContract mark");
+  }
+  Item item(5);
+  item.text(f.id).u8(f.ids).u32(std::uint32_t(f.chain.size()));
+  for (const ChainLink& l : f.chain) item.text(l.kind).text(l.group).u32(l.port);
+  item.u32(std::uint32_t(f.classes.size()));
+  for (gpu::DeviceClass c : f.classes) item.u32(std::uint32_t(c));
+  item.exec(f.exec);
+  extend(item.b);
+  std::string id = f.id;
+  fused_.emplace(std::move(id), std::move(f));
+  return true;
+}
+
+const Form* Registry::form(std::string_view id) const {
+  auto it = forms_.find(id);
+  return it == forms_.end() ? nullptr : &it->second;
+}
+
+std::vector<const FusedForm*> Registry::fused_forms() const {
+  std::vector<const FusedForm*> out;
+  for (const auto& [id, f] : fused_) out.push_back(&f);
+  return out;
+}
+
+const Implementation* Registry::implementation(std::string_view kind_id, std::string_view id) const {
+  for (const Implementation& i : implementations_)
+    if (i.kind == kind_id && i.id == id) return &i;
+  return nullptr;
+}
+
+const NodeKind* Registry::kind(std::string_view id) const {
+  auto it = kinds_.find(id);
+  return it == kinds_.end() ? nullptr : &it->second;
+}
+
+std::vector<const Implementation*> Registry::members(std::string_view kind_id, std::string_view group) const {
+  std::vector<const Implementation*> out;
+  for (const Implementation& i : implementations_)
+    if (i.kind == kind_id && i.group_id() == group) out.push_back(&i);
+  return out;
+}
+
+std::vector<std::string> Registry::implemented_kinds() const {
+  std::set<std::string> s;
+  for (const Implementation& i : implementations_) s.insert(i.kind);
+  return {s.begin(), s.end()};
+}
+
+const TuningField* Registry::tuning(std::string_view name) const {
+  auto it = tuning_.find(name);
+  return it == tuning_.end() ? nullptr : &it->second;
+}
+
+std::vector<const TuningField*> Registry::tuning_fields() const {
+  std::vector<const TuningField*> out;
+  for (const auto& [name, f] : tuning_) out.push_back(&f);
+  return out;
+}
+
+void register_graph_tuning(Registry& r) {
+  const auto constant = [](std::uint64_t v) { return [v](const gpu::DeviceFacts&) { return v; }; };
+  r.add_tuning({"unfused", constant(0), {0, 1}});
+  r.add_tuning({"no_reuse", constant(0), {0, 1}});
+  r.add_tuning({"timed", constant(0), {0, 1}});
+  r.add_tuning({"lists_per_frame", constant(1), {1, 2, 3, 4}});
+  r.add_tuning({"slot_bytes_limit", [](const gpu::DeviceFacts& f) { return f.limits.maxSlotBytes; },
+                {std::uint64_t(1) << 16, std::uint64_t(1) << 20, std::uint64_t(1) << 24}});
+  r.add_tuning({"dispatch_limit", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.limits.maxDispatch[0]); },
+                {64, 1024, 65535}});
+  r.add_tuning({"target_memory", [](const gpu::DeviceFacts& f) { return std::uint64_t(f.unifiedMemory ? 1 : 0); },
+                {0, 1}});
+  r.add_tuning({"capacities", constant(1), {0, 1}});
+}
+
+}  // namespace palladion::graph

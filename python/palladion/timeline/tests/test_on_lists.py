@@ -105,12 +105,12 @@ def test_where_the_model_stops_a_span_open_there_ends_stopped_and_one_not_begun_
     a, b = P.Square(), P.Circle()
     s.add(a)
     wait = TL.Wait(1)
-    s.timeline = TL.Sequential(wait, P.Create(b))  # Create: no recorded case plays it, a stop
+    s.timeline = TL.Sequential(wait, P.SpinInFromNothing(b))  # no recorded case plays it: a stop
     on_a, on_b = _lists(monkeypatch, s, a, b)
     assert on_a.spans == (Span(Edge(wait, s.timeline, "begin"), LP.STOPPED),)
     assert on_b.spans == () and isinstance(on_b.stop, LP.ModelStops)
-    assert str(on_b.stop).startswith("Create is not a class the model plays")
-    assert on_b.stop.fact.startswith("Create is not a class the model plays") and re.search(r", at .+:\d+$",
+    assert str(on_b.stop).startswith("SpinInFromNothing is not a class the model plays")
+    assert on_b.stop.fact.startswith("SpinInFromNothing is not a class the model plays") and re.search(r", at .+:\d+$",
                                                                                           on_b.stop.fact)
 
 
@@ -188,7 +188,7 @@ def test_the_guard_compares_each_edge_and_the_stop_not_only_the_count(monkeypatc
     a, b = P.Square(), P.Circle()
     s.add(a)
     out = P.FadeOut(a)
-    s.timeline = TL.Sequential(TL.Wait(1), out, P.Create(b)) if how == "stop_text" else \
+    s.timeline = TL.Sequential(TL.Wait(1), out, P.SpinInFromNothing(b)) if how == "stop_text" else \
         TL.Sequential(TL.Wait(1), out)
 
     def change(v, spans):
