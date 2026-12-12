@@ -72,6 +72,9 @@ GenGraph generate(uint32_t seed, const GenOptions&);
 GenGraph generateProducer(const std::vector<GenProduct>& products, uint32_t width = 16);
 // Cuts G into two to four successive graphs at its segment boundaries, at random (a graph of one segment stays whole).
 void cutIntoGraphs(GenGraph& G, uint32_t seed);
+// Differential's graphs for one seed: generate(seed * 8 + k) for k < 6, less any graph of no pass, counted in `dropped`
+// (each of the generator's steps can find nothing live to use, and a device refuses to record a graph of no pass).
+std::vector<GenGraph> seedGraphs(uint32_t seed, const GenOptions&, uint32_t& dropped);
 
 struct GenPipelines {
     explicit GenPipelines(Device&);
