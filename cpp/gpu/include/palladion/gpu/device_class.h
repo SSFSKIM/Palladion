@@ -36,6 +36,10 @@ enum class Executor : uint8_t { Hardware, Translated, Cpu };
 enum EncoderInterop : uint32_t { kInteropVideoToolbox = 1u << 0, kInteropNvenc = 1u << 1 };
 
 constexpr uint32_t kAppleVendorId = 0x106B;  // a Vulkan driver whose vendor id is Apple's runs on an Apple GPU
+// Metal's groups per dimension: no query exists and no tighter limit is confirmed (a dispatch's MTLSize counts are
+// NSUInteger; the mini's Metal ran 65,536 groups in one dimension), so a Metal device reports the API's own bound until
+// one is. Vulkan's comes from maxComputeWorkGroupCount.
+constexpr uint32_t kMetalMaxDispatch = 0xFFFFFFFFu;
 
 struct DeviceLimits {
     uint64_t maxSlotBytes = 0;  // the largest single slot or binding

@@ -427,6 +427,17 @@ TEST(Recording, ADispatchPastTheDevicesGroupLimitIsRefused) {
     b.compute({{s, W, kStageCompute}});
     const PassGraph g = b.build();
     const uint8_t push[16] = {};
+    // An Apple class reports no tighter limit than Metal's own (kMetalMaxDispatch): 65,536 groups are recorded.
+    {
+        Fixture apple(DeviceClass::AppleTile);
+        auto p = apple.d().computePipeline({trace::module("k"), "main", "k"});
+        ASSERT_EQ(apple.d().facts().limits.maxDispatch[0], kMetalMaxDispatch);
+        auto r = apple.d().record(apple.admit(), g);
+        PassEncoder* e = r->list(0)->compute(0);
+        ASSERT_TRUE(e);
+        e->dispatch(p.get(), push, 16, 65536, 65536);
+        EXPECT_EQ(r->refusal(), "") << "the Metal path at 65,536 groups";
+    }
     for (const std::array<uint32_t, 3> at : {std::array<uint32_t, 3>{65535, 65535, 65535}, {65536, 1, 1}, {1, 65536, 1},
                                              {1, 1, 65536}}) {
         auto r = f.d().record(f.admit(), g);

@@ -47,6 +47,7 @@ DeviceFacts factsFor(DeviceClass c) {
         f.apiVersion = 4;
         f.appleGpu = true;
         f.appleFamily = 8;
+        for (auto& d : f.limits.maxDispatch) d = kMetalMaxDispatch;  // as the Metal backend reports it
         f.unifiedMemory = true;
         f.deviceLocalMapped = true;
         f.encoderInterop = kInteropVideoToolbox;
