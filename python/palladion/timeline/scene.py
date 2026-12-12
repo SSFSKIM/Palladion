@@ -65,9 +65,8 @@ class Scene:
         and a shorter animation plays on Manim's progress to its play's end
         (`Compiler.frames`). Under "manim" the build refuses by name the plays it is known not
         to draw as Manim CE 0.20.1 does (the frame-clock plan's section 10 lists them). It
-        does not yet promise the release's frames everywhere: a FadeOut of an object never
-        added or introduced draws nothing where Manim shows the object from the play's start
-        (`absent_writer.out`; the same on the default clock). It adds nothing to the
+        does not yet promise the release's frames everywhere: the frame-clock plan's section
+        10 lists the known differences, each the default clock's too. It adds nothing to the
         package's schema."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
