@@ -40,7 +40,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
+from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
 from . import owners
 from .presence import PresenceMixin, _Event, _name
@@ -280,6 +280,7 @@ class Compiler(PresenceMixin):
             self.trackers()
             return
         owners.refuse(self)  # the one place the compile reads the owners' table
+        self._check_frame_clock()
         self.present = self._present_now()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
@@ -322,6 +323,26 @@ class Compiler(PresenceMixin):
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+
+    # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
+    @property
+    def frame_clock(self) -> str:
+        """The scene's frame clock, `"exact"` (the default: the engine's true time) or
+        `"manim"` (Manim's frame loop for a translation: each root child a whole number of
+        Manim's frames, `frames`, and a shorter animation on Manim's progress to its play's
+        end), as `Scene(frame_clock=...)` set it."""
+        return self.s.frame_clock
+
+    def _check_frame_clock(self) -> None:
+        """What the scene's frame clock refuses of the timeline, before anything is made.
+        Under the default clock: a `Wait(frozen_frame=...)`, which means something under
+        Manim's frame clock alone (B8: never accepted and ignored)."""
+        if self.frame_clock != "manim":
+            for it in self.items:
+                if isinstance(it, Wait) and it.frozen_frame is not None:
+                    raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
+                                     "takes effect only under Manim's frame clock; this scene uses the default clock. "
+                                     "Set `Scene(frame_clock=\"manim\")`.")
 
     @staticmethod
     def at(item: Item, made):
@@ -1977,6 +1998,12 @@ def _rate_traces(a: Item) -> None:
                 "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
                 "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
                 f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _line(item) -> str:
+    """Where `item` was written, as a refusal names it."""
+    site = getattr(item, "site", None)
+    return f"{site[0]}:{site[1]}" if site is not None and site[1] > 0 else "an unknown line"
 
 
 def _seconds_of(v) -> float:

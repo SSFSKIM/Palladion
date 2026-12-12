@@ -561,10 +561,20 @@ idioms.install(Animation, "Animation")
 
 
 class Wait(Animation):
-    """Manim's fixed hold: nothing changes for `run_time` seconds."""
+    """Manim's fixed hold: nothing changes for `run_time` seconds.
 
-    def __init__(self, run_time=1.0, *, key: str | None = None):
+    `frozen_frame` is Manim's argument with Manim's meaning (`Wait`'s, which
+    `Scene.pause` passes as True): None leaves it to Manim's static test (no time-based
+    updater in the scene's family), True and False override it. It takes effect under
+    `Scene(frame_clock="manim")` alone, where a static wait takes `int(d / (1/fps))`
+    frames and steps no updater (`Compiler.static`); under the default clock the compile
+    refuses it, naming the option."""
+
+    def __init__(self, run_time=1.0, *, frozen_frame: bool | None = None, key: str | None = None):
+        if frozen_frame is not None and not isinstance(frozen_frame, bool):
+            raise TypeError(f"Wait(frozen_frame={frozen_frame!r}): True, False or None")
         super().__init__(run_time=run_time, rate_func=linear, key=key)
+        self.frozen_frame = frozen_frame
 
 
 class Hold(Animation):
