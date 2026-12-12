@@ -206,6 +206,9 @@ public:
     sc::Program program();
     std::vector<sc::Violation> check() { return sc::check(program()); }
     int graphs() const { return graphs_; }
+    // The resources of every use a laid-out pass declared at kStageIndirect, on either API (Metal's commands record an
+    // indirect read as a dispatch's or a vertex stage's, so the program alone cannot name them there).
+    const std::set<int>& indirectResources() const { return indirect_; }
 
 private:
     void noteSubmissions() {
@@ -238,6 +241,7 @@ private:
     int graphs_ = 0;
     bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
     std::set<std::pair<uint64_t, uint32_t>> writtenInGraph_;  // (recording, slot) whose first write was laid out
+    std::set<int> indirect_;
 };
 
 // The op of one access, at a layer stage bit, in the model's stage and access types. `family`: what a shader reaches it
@@ -288,6 +292,7 @@ void Harness::passOps(std::vector<sc::Command>& out, const detail::SegmentRec& s
         const Location& place = seg.slotPlace[u.slot];
         if (!place.buffer) continue;  // memoryless
         const int res = resource(place.buffer, place.offset);
+        if (u.stages & kStageIndirect) indirect_.insert(res);
         const uint32_t family = g.slots[u.slot].kind == SlotKind::Texture ? 1 : 0;
         const bool r = u.access != Access::Write, w = u.access != Access::Read;
         // Rule 3's claim, which is the lowering's: a slot whose contents are dead when the graph starts (frame-local and
@@ -793,13 +798,9 @@ void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
     h.completeAll();
 }
 
-// Hazards the checker leaves open on memory some indirect use of the program reads (Vulkan: the DrawIndirect stage).
-uint32_t onIndirectMemory(const sc::Program& p, const std::vector<sc::Violation>& v) {
-    std::set<int> args;
-    for (const sc::Event& e : p.events)
-        if (e.kind == sc::Event::Submit)
-            for (const sc::Command& c : e.submission.commands)
-                if (c.kind == sc::Command::Access && (c.op.stage & sc::vk::DrawIndirect)) args.insert(c.op.resource);
+// Hazards the checker leaves open on memory some indirect use the harness laid out reads.
+uint32_t onIndirectMemory(const Harness& h, const std::vector<sc::Violation>& v) {
+    const std::set<int>& args = h.indirectResources();
     return uint32_t(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return args.count(x.earlier.resource); }));
 }
 
@@ -830,7 +831,7 @@ TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
         Harness h(mutated(kVulkan, m), 1041, true);
         runPack(h, pack);
         const sc::Program p = h.program();
-        EXPECT_GT(onIndirectMemory(p, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
+        EXPECT_GT(onIndirectMemory(h, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
     }
 }
 
@@ -860,7 +861,7 @@ TEST(SymCheck, TheMutationArmHasNoHazardOnIndirectMemory) {
                     next += n;
                 }
                 const sc::Program p = h.program();
-                EXPECT_EQ(onIndirectMemory(p, sc::check(p)), 0u)
+                EXPECT_EQ(onIndirectMemory(h, sc::check(p)), 0u)
                     << nameOf(c) << " under " << mutationName(m) << ", oneList " << oneList;
             }
     }
@@ -1080,14 +1081,16 @@ TEST(SymCheckWitness, CompletionAsVisibility) {
 // executor (the hang rule, gpu.h, Mutation), since with one of these edges dropped a dispatch sizes itself by stale
 // words, which no count of wrong pixels shows; so the battery's mutation arm runs none, and each edge stands on its
 // witness below: the mutation that drops exactly that edge, in its in-list form and its earlier-list form, leaves one
-// open hazard, of that kind, on the arguments' slot, and nothing else; unmutated, none.
+// open hazard, of that kind, on the arguments' slot, and nothing else; unmutated, none. (One form cannot isolate its
+// edge, and says so: (iii)'s earlier-list form, below.)
 
 constexpr int kWAW = int(sc::Violation::WriteAfterWrite);
 
 // The arguments are scratch slot 0 and a dispatch's output slot 1; `build` adds the passes and the list cuts, and the
 // graph is recorded and submitted as one segment. `indirectEnd`: which end of the hazard is the indirect read (1 the
-// earlier, 2 the later, 0 neither), checked on Vulkan, whose stages name it.
-void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind, int indirectEnd) {
+// earlier, 2 the later, 0 neither), checked on Vulkan, whose stages name it. `plusWaw`: the mutation also leaves a
+// write-after-write on the arguments' slot, neither end indirect, beside the hazard of `kind`.
+void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind, int indirectEnd, bool plusWaw = false) {
     auto run = [&](const Config& cc) {
         Harness h(cc, 1, true);
         Builder b;
@@ -1105,13 +1108,18 @@ void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind
         EXPECT_TRUE(v.empty()) << nameOf(c) << " unmutated:\n" << sc::describe(p);
     }
     const auto [p, v] = run(mutated(c, m));
-    ASSERT_EQ(v.size(), 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
-    EXPECT_EQ(int(v[0].kind), kind) << v[0].what;
-    if (c.api == sc::Api::Vulkan) {
-        const bool earlier = v[0].earlier.stage & sc::vk::DrawIndirect, later = v[0].later.stage & sc::vk::DrawIndirect;
-        EXPECT_EQ(earlier, indirectEnd == 1) << v[0].what;
-        EXPECT_EQ(later, indirectEnd == 2) << v[0].what;
+    ASSERT_EQ(v.size(), plusWaw ? 2u : 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
+    for (const sc::Violation& x : v) {
+        EXPECT_EQ(x.earlier.resource, 1) << "not on the arguments' slot: " << x.what;
+        const bool main = int(x.kind) == kind;  // plusWaw is used only with a kind other than WAW
+        EXPECT_TRUE(main || int(x.kind) == kWAW) << x.what;
+        if (c.api != sc::Api::Vulkan) continue;
+        const bool earlier = x.earlier.stage & sc::vk::DrawIndirect, later = x.later.stage & sc::vk::DrawIndirect;
+        EXPECT_EQ(earlier, main && indirectEnd == 1) << x.what;
+        EXPECT_EQ(later, main && indirectEnd == 2) << x.what;
     }
+    EXPECT_EQ(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return int(x.kind) == kind; }), 1)
+        << nameOf(c) << " under " << mutationName(m);
 }
 
 constexpr U kArgsWrite{0, W, kStageCompute}, kArgsRead{0, R, kStageIndirect}, kOutWrite{1, W, kStageCompute};
@@ -1146,7 +1154,9 @@ TEST(SymCheckIndirect, AnEarlierWriteLandsBeforeTheArgumentWrite) {
 }
 
 // (iii) A later write that must not overtake the indirect read: the arguments written (that edge kept), read by a
-// dispatch, then written again.
+// dispatch, then written again. In the earlier-list form the later write's list follows both the argument write and the
+// read, so the mutation also drops the write-after-write from the argument write: lists are contiguous, and no cut
+// keeps that edge while dropping this one.
 TEST(SymCheckIndirect, ALaterWriteDoesNotOvertakeTheIndirectRead) {
     for (const Config& c : {kVulkan, kMetal}) {
         indirectEdge(c, Mutation::InList, [](Builder& b) {
@@ -1154,7 +1164,7 @@ TEST(SymCheckIndirect, ALaterWriteDoesNotOvertakeTheIndirectRead) {
         }, kWAR, 1);
         indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
             b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({2});
-        }, kWAR, 1);
+        }, kWAR, 1, true);
     }
 }
 
