@@ -1,0 +1,118 @@
+"""A package's site paths depend on neither the working directory nor the machine (#287).
+
+A site's file is named from the root of the repository holding it (the nearest directory
+above it holding `.git`), which is what a build from that root always wrote; a file outside
+every repository is named by its name alone. Each build runs as its own process, as an
+author's does: the script Python starts on and every site's file are as that process
+spells them."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path as FsPath
+
+import pytest
+
+from palladion.core import scene as S
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+ROOT = FsPath(__file__).resolve().parents[4]
+
+# The issue's scene (V3's reproducer): it needs the SDK's wire writer and no engine.
+SCENE = """\
+import sys
+from palladion import mobject as M
+from palladion import timeline as TL
+s = TL.Scene(fps=30)
+sq = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 0]])
+s.add(sq)
+s.timeline = TL.Sequential(sq.animate.shift((1.0, 0.0, 0.0)))
+s.write_wire(sys.argv[1])
+"""
+
+
+def built(script, cwd, out: FsPath) -> bytes:
+    """The wire `python3 <script> <out>` writes, started in `cwd`."""
+    p = subprocess.run([sys.executable, str(script), str(out)], cwd=cwd, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return out.read_bytes()
+
+
+def sites(wire: bytes) -> set[str]:
+    """Every file the wire names: the script's (BuildInfo) and each node's provenance."""
+    pkg = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0)
+    comp = pkg.Composition()
+    provenance = (comp.Nodes(i).Provenance() for i in range(comp.NodesLength()))
+    return {p.File().decode() for p in provenance if p is not None} | {pkg.BuildInfo().Script().decode()}
+
+
+def digests(wires: dict) -> dict:
+    return {k: hashlib.sha256(w).hexdigest() for k, w in wires.items()}
+
+
+def in_a_repository(path: FsPath) -> bool:
+    return any((d / ".git").exists() for d in FsPath(os.path.realpath(path)).parents)
+
+
+def test_a_scene_outside_every_repository_builds_one_wire_from_any_directory(tmp_path) -> None:
+    """The issue's two commands, from the repository's root and from `python/`."""
+    here = tmp_path / "outside-287"
+    here.mkdir()
+    if in_a_repository(here):
+        pytest.skip(f"the temporary directory is inside a repository: {here}")
+    (here / "scene.py").write_text(SCENE)
+    wires = {cwd: built(here / "scene.py", ROOT / cwd, tmp_path / f"{i}.wire") for i, cwd in enumerate([".", "python"])}
+    assert len(set(digests(wires).values())) == 1, digests(wires)
+    wire = wires["."]
+    assert sites(wire) == {"scene.py"}
+    assert b"outside-287" not in wire and b"../" not in wire  # no directory above the file's own
+
+
+def test_a_scene_in_the_repository_names_its_file_from_the_root_however_it_is_reached(tmp_path) -> None:
+    """This file run as the scene: from the root (the bytes a build there always wrote), from
+    `python/`, from outside the repository, through a link, and in another case where the file
+    system folds case."""
+    me = FsPath(__file__).resolve()
+    rel = me.relative_to(ROOT).as_posix()
+    link = tmp_path / "link.py"
+    link.symlink_to(me)
+    runs = {"root": (rel, ROOT), "python/": (me.relative_to(ROOT / "python"), ROOT / "python"),
+            "outside": (me, tmp_path), "link": (link, tmp_path)}
+    other_case = FsPath(str(me).swapcase())
+    if other_case.exists() and os.path.samefile(other_case, me):
+        runs["other case"] = (other_case, tmp_path)
+    wires = {name: built(script, cwd, tmp_path / f"{i}.wire") for i, (name, (script, cwd)) in enumerate(runs.items())}
+    assert len(set(digests(wires).values())) == 1, digests(wires)
+    assert sites(wires["root"]) == {rel}
+
+
+def test_the_root_is_the_nearest_repository_and_a_name_that_is_no_file_is_kept(tmp_path, monkeypatch) -> None:
+    outer = tmp_path / "outer"
+    (outer / "inner" / "pkg").mkdir(parents=True)
+    (outer / ".git").mkdir()
+    (outer / "inner" / ".git").write_text("gitdir: elsewhere\n")  # a worktree's
+    for f in (outer / "a.py", outer / "inner" / "pkg" / "b.py"):
+        f.write_text("")
+    monkeypatch.chdir(outer / "inner" / "pkg")
+    assert S._site_path(str(outer / "a.py")) == "a.py"
+    assert S._site_path(str(outer / "inner" / "pkg" / "b.py")) == S._site_path("b.py") == "pkg/b.py"
+    for name in ("<string>", "<unknown>", "-c", "dash_fixture.py"):  # labels sites and scripts are given
+        assert S._site_path(name) == name
+
+
+def test_the_tree_the_sdk_runs_from_is_a_root_without_git(tmp_path, monkeypatch) -> None:
+    """`tools/on`'s synced checkouts hold no `.git`: the gate's hosts build there from the root."""
+    copy = tmp_path / "copy"
+    (copy / "examples" / "x").mkdir(parents=True)
+    (copy / "examples" / "x" / "scene.py").write_text("")
+    monkeypatch.setattr(S, "_TREE", copy)
+    monkeypatch.chdir(copy / "examples")
+    assert S._site_path(str(copy / "examples" / "x" / "scene.py")) == "examples/x/scene.py"
+
+
+if __name__ == "__main__":  # the scene of the test above, compiled as this file: <out>
+    exec(compile(SCENE, __file__, "exec"), {"__name__": "scene"})  # noqa: S102

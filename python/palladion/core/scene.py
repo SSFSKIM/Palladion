@@ -558,12 +558,57 @@ class Scene:
         os.replace(tmp, path)
 
 
-@functools.cache
 def _site_path(file: str) -> str:
+    """A site's file, or the script Python started on, as the package names it: from its root,
+    so the same from every working directory and naming no directory above the root (#287).
+    The root is the nearest directory above the file that is a repository's: one holding `.git`
+    (a checkout's directory or a worktree's file, the runner's project root and where C6's
+    project walk stops), or the tree this SDK runs from, which a copy without git (`tools/on`'s
+    synced checkouts) still is. A build from that root always wrote this name, as in
+    `examples/<scene>/scene.py`. Outside every root, the file's name alone. A name that is no
+    file (`<string>`, call_site's `<unknown>`, `-c`, a label a site is given) is kept as it was."""
+    if not os.path.isabs(file):
+        if not os.path.exists(file):
+            return os.path.normpath(file)
+        file = os.path.abspath(file)  # a relative path is the working directory's
+    return _site_of(file)
+
+
+# The repository this SDK runs from, found as `palladion.ir` finds the schema's version.
+_TREE = FsPath(__file__).resolve().parents[3]
+
+
+@functools.cache
+def _site_of(file: str) -> str:
+    # The real path, so a link names its target, and the root found on that path itself, so the
+    # two are resolved alike; the names below the root as their directories hold them, so another
+    # case (or normalisation) of a name on a file system that folds it names the file one way.
+    path = FsPath(os.path.realpath(file))
+    root = next((d for d in path.parents if _is_root(d)), path.parent)
+    names, d = [], root
+    for name in path.relative_to(root).parts:
+        names.append(_as_held(d, name))
+        d /= name
+    return "/".join(names)
+
+
+def _is_root(d: FsPath) -> bool:
     try:
-        return os.path.relpath(file)
-    except ValueError:
-        return file
+        return (d / ".git").exists() or os.path.samefile(d, _TREE)
+    except OSError:
+        return False
+
+
+def _as_held(directory: FsPath, name: str) -> str:
+    """`name` as `directory` lists it: itself, else the entry that is the same file."""
+    try:
+        entries = os.listdir(directory)
+        if name in entries:
+            return name
+        st = os.lstat(directory / name)
+        return next((e for e in entries if os.path.samestat(os.lstat(directory / e), st)), name)
+    except OSError:
+        return name
 
 
 class _Emitter:
