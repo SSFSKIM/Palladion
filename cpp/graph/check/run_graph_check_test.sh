@@ -32,7 +32,7 @@ lockfile="$TMPDIR/palladion-graph-cost-$(id -u).lock"
 exec 8>>"$lockfile"
 if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else flock -n 8 && held=no || held=yes; fi
 exec 8>&-
-echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
 for t in A/0 A/1 B/0 B/1 C/0 C/1 D/0 D/1; do
@@ -51,7 +51,7 @@ R
 # completes a third of its tests, as gtest would. Headers and lines carry an absolute path and assignments.
 cat > "$tmp/runner" <<'R'
 #!/usr/bin/env bash
-echo "handed executors=${PALLADION_BATTERY_EXECUTORS-unset} filter=${GTEST_FILTER-unset} novalidation=${PALLADION_GPU_NO_VALIDATION-unset} apionly=${PALLADION_GPU_API_VALIDATION_ONLY-unset} hang=${PALLADION_GPU_HANG_TESTS-unset} vkdriver=${VK_DRIVER_FILES-unset} lavapipe=${PALLADION_LAVAPIPE_ICD##*/} gtest=$(compgen -e | grep '^GTEST_' | grep -v '^GTEST_FILTER$' | tr '\n' ,)"
+echo "handed executors=${PALLADION_BATTERY_EXECUTORS-unset} filter=${GTEST_FILTER-unset} novalidation=${PALLADION_GPU_NO_VALIDATION-unset} apionly=${PALLADION_GPU_API_VALIDATION_ONLY-unset} hang=${PALLADION_GPU_HANG_TESTS-unset} vkdriver=${VK_DRIVER_FILES-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} lavapipe=${PALLADION_LAVAPIPE_ICD##*/} gtest=$(compgen -e | grep '^GTEST_' | grep -v '^GTEST_FILTER$' | tr '\n' ,)"
 for s in ${STUB_SECTIONS:-}; do
   IFS=: read -r e c p <<<"$s"
   [ -n "${GTEST_TOTAL_SHARDS-}" ] && { c=$((c / 3)); p=$((p / 3)); }
@@ -80,8 +80,9 @@ chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin"
 # Every run starts from an environment with none of the variables the script reads or clears.
 clean=(env -u PALLADION_GATE_HOST -u PALLADION_GRAPH_COST -u PALLADION_GPU_NO_VALIDATION -u PALLADION_GPU_API_VALIDATION_ONLY
        -u PALLADION_GPU_HANG_TESTS -u PALLADION_BATTERY_EXECUTORS -u PALLADION_LAVAPIPE_ICD -u VK_DRIVER_FILES
-       -u MTL_DEBUG_LAYER PLD_RUN_BATTERY="$tmp/runner")
+       -u MTL_DEBUG_LAYER)
 for v in $(compgen -e); do case "$v" in GTEST_*) clean+=(-u "$v") ;; esac; done
+clean+=(PLD_RUN_BATTERY="$tmp/runner")  # after every -u: env reads the first assignment's end as its options' end
 check() { rm -rf "$tmp/out"; "${clean[@]}" "$@" bash "$script" check "$tmp/bin" "$tmp/out" 2>&1; }
 cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1; }
 
@@ -121,8 +122,9 @@ if o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTR
 o="$(STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4 PALLADION_GRAPH_COST=1 PALLADION_GPU_NO_VALIDATION=1 \
      PALLADION_GPU_API_VALIDATION_ONLY=1 PALLADION_GPU_HANG_TESTS=1 GTEST_FILTER=Nothing.* VK_DRIVER_FILES=/x/lvp.json \
      PALLADION_BATTERY_EXECUTORS=lavapipe GTEST_REPEAT=3 GTEST_SHUFFLE=1 GTEST_ALSO_RUN_DISABLED_TESTS=1 \
-     GTEST_BREAK_ON_FAILURE=1 GTEST_FAIL_FAST=1 GTEST_OUTPUT=xml:/x/o.xml GTEST_SHARD_INDEX=0)" || fail "inherited switches: $o"
-[[ "$o" == *"executors=unset filter=GraphCheck.* novalidation=unset apionly=unset hang=unset vkdriver=unset lavapipe= gtest="$'\n'* ]] \
+     GTEST_BREAK_ON_FAILURE=1 GTEST_FAIL_FAST=1 GTEST_OUTPUT=xml:/x/o.xml GTEST_SHARD_INDEX=0 \
+     VK_LOADER_LAYERS_DISABLE='~implicit~')" || fail "inherited switches: $o"
+[[ "$o" == *"executors=unset filter=GraphCheck.* novalidation=unset apionly=unset hang=unset vkdriver=unset vkdisable=unset lavapipe= gtest="$'\n'* ]] \
   || fail "inherited switches reached the run: $o"; pass
 #    A partial run fails by name: inherited sharding is cleared (the stand-in shards when it sees it), and a run that
 #    completes fewer than the binary lists fails.
@@ -174,15 +176,22 @@ if [ "$(uname -s)" = Darwin ]; then gpu=metal; else gpu=vulkan; fi
 lockfile="$tmp/palladion-graph-cost-$(id -u).lock"
 pidfile="$tmp/palladion-gpu-battery-$(id -u).pid"
 o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADION_GPU_EXECUTOR=lavapipe MTL_DEBUG_LAYER=1 \
-     PALLADION_GPU_NO_VALIDATION=0 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation')" \
+     PALLADION_GPU_NO_VALIDATION=0 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation' \
+     VK_LOADER_LAYERS_DISABLE='*MESA*')" \
   || fail "cost: $o"
-[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset gtest= lockheld=yes pidfile=self"* ]] \
+#    (vkdisable: every implicit layer off, whatever was inherited; the check-mode case 4 shows check mode leaves it unset.)
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ gtest= lockheld=yes pidfile=self"* ]] \
   || fail "cost: $o"
 [ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
 #    A held cost lock refuses the run by name, without waiting and before the binary starts.
 holder() { if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 9; else flock -n 9; fi; }
-( exec 9>>"$lockfile"; holder; exec sleep 30 ) & h=$!
-for _ in $(seq 50); do o="$(cost 2>&1 || true)"; [[ "$o" == *"holds the GPU cost lock"* ]] && break; sleep 0.1; done
+#    The holder publishes that it holds the lock before any contender starts (a bounded wait), so the run cannot win
+#    the lock first and leave the holder to exit.
+rm -f "$tmp/held"
+( exec 9>>"$lockfile"; holder; : > "$tmp/held"; exec sleep 30 ) & h=$!
+for _ in $(seq 100); do [ -e "$tmp/held" ] && break; sleep 0.05; done
+[ -e "$tmp/held" ] || fail "the test's lock holder did not take the lock"
+o="$(cost 2>&1 || true)"
 [[ "$o" == *"another cost run holds the GPU cost lock"* && "$o" != *"cost executor"* ]] || fail "a held lock: $o"
 kill "$h"; wait "$h" 2>/dev/null || true; pass
 #    The lock is the GPU process's, inherited: a child it leaves running still holds it after the script has gone.

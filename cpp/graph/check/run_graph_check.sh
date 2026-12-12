@@ -130,6 +130,15 @@ fi
 # Vulkan's layer switches would put validation into a run whose cases assert an unvalidated device. Check mode leaves
 # them as the battery has them.
 unset VK_INSTANCE_LAYERS VK_LOADER_LAYERS_ENABLE
+# An implicit layer (one a manifest in the loader's implicit search paths enables without the application naming it)
+# could still load validation, and the backend cannot see one (device_vk.cpp reads only the environment's explicit
+# switches), so the binary's own assertion of an unvalidated device (PLD_COST_OPEN, testkit::unvalidated) cannot catch
+# it. This switch is what guarantees it: the Vulkan loader's VK_LOADER_LAYERS_DISABLE with the special value
+# ~implicit~ disables every implicit layer on the system (Vulkan-Loader docs/LoaderInterfaceArchitecture.md, "Table of
+# Debug Environment Variables"; loaders built with headers 1.3.234 or later, which the locked Vulkan SDK's is). The
+# cleanup above cleared any inherited value first. Cost mode only: check mode deliberately leaves implicit layers as
+# the battery has them.
+export VK_LOADER_LAYERS_DISABLE='~implicit~'
 [ "$role" = linux ] && { echo "run_graph_check.sh: no cost run on the linux role's CPU driver" >&2; exit 2; }
 if [ "$(uname -s)" = Darwin ]; then executor=metal; else executor=vulkan; fi
 filter_expr='Sizes/GraphCost.*:GraphCostWarm.*'
