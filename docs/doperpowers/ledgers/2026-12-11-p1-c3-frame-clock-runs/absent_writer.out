@@ -1,0 +1,35 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+Succession(Wait(0.5), FadeOut(a)): covered a never added; the play above, then the 0.1 s play
+  frame 0: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 2: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 3: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 4: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 5: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 6: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.98855342
+  frame 7: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.95871434
+  frame 8: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.88596347
+  frame 9: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.734193422
+  frame 10: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.5
+  frame 11: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.265806578
+  frame 12: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.11403653
+  frame 13: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.04128566
+  frame 14: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.01144658
+  frame 15: red off centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+Succession(Wait(0.5), Indicate(a)): covered a never added; the play above, then the 0.1 s play
+  frame 0: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 2: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 3: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 4: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 5: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 6: red on centre (0.0, 0.0) box (-0.504128566, -0.504128566, 0.504128566, 0.504128566) opacity 1.0
+  frame 7: red on centre (0.0, 0.0) box (-0.526580658, -0.526580658, 0.526580658, 0.526580658) opacity 1.0
+  frame 8: red on centre (0.0, 0.0) box (-0.573419342, -0.573419342, 0.573419342, 0.573419342) opacity 1.0
+  frame 9: red on centre (0.0, 0.0) box (-0.595871434, -0.595871434, 0.595871434, 0.595871434) opacity 1.0
+  frame 10: red on centre (0.0, 0.0) box (-0.6, -0.6, 0.6, 0.6) opacity 1.0
+  frame 11: red on centre (0.0, 0.0) box (-0.595871434, -0.595871434, 0.595871434, 0.595871434) opacity 1.0
+  frame 12: red on centre (0.0, 0.0) box (-0.573419342, -0.573419342, 0.573419342, 0.573419342) opacity 1.0
+  frame 13: red on centre (0.0, 0.0) box (-0.526580658, -0.526580658, 0.526580658, 0.526580658) opacity 1.0
+  frame 14: red on centre (0.0, 0.0) box (-0.504128566, -0.504128566, 0.504128566, 0.504128566) opacity 1.0
+  frame 15: red on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
