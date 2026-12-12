@@ -728,6 +728,27 @@ def test_two_succession_members_on_one_object_as_builders_are_refused() -> None:
             s.to_wire()
 
 
+def test_two_succession_members_on_one_object_absolute_without_builders(pld_ir) -> None:
+    """The same acceptance case's windows with no builder (the values are places, so they do
+    not depend on how a member is written): along (0, 0)->(1, 0) in 0.13 s, then (1, 0)->(0, 1)
+    in 0.12 s, one dot, a 0.25 s play."""
+    a = _dot(R)
+    lin = P.linear
+    g = P.Succession(P.MoveAlongPath(a, P.Line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), run_time=0.13, rate_func=lin),
+                     P.MoveAlongPath(a, P.Line([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), run_time=0.12, rate_func=lin))
+    s = _manim(g, TL.Wait(0.1), mobjects=(a,))
+    got = _moved(_centres(pld_ir, s, range(9))["red"])
+    want = []
+    for ag in [k * T30 / 0.25 for k in range(8)] + [1.0]:
+        tau = ag * 0.25
+        if tau < 0.13:
+            want.append((tau / 0.13, 0.0))
+        else:
+            u = min((tau - 0.13) / 0.12, 1.0)
+            want.append((1 - u, u))
+    np.testing.assert_allclose(got, want, atol=1e-5)
+
+
 # -- succession()'s refusals under the option (limit (f)) ------------------------------------
 
 def _swap(r):
