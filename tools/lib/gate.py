@@ -57,6 +57,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -77,9 +78,10 @@ ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", 
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
-                "hold_dir", "wake_s", "build_load", "budget_gb"}
+                "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
-LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "others", "wake_s", "build_load", "budget_gb"}
+LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "others", "wake_s", "build_load", "test_workers",
+                                                  "budget_gb"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot
@@ -192,6 +194,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         load = spec.get("build_load")
         if load is not None and (type(load) is not int or load <= 0):
             raise GateError(f"ci/hosts.toml: {m}: build_load is a whole number (the machine's cores), not {load!r}")
+        workers = spec.get("test_workers")
+        if workers is not None and (type(workers) is not int or workers <= 0):
+            raise GateError(f"ci/hosts.toml: {m}: test_workers is a whole number of processes, not {workers!r}")
     for h, spec in hosts.items():
         if legacy:
             continue
@@ -462,13 +467,18 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
     """What a node's commands see beyond the job's own variables: the machine it runs on;
     on a role without a GPU, the test presets' exclusion of gpu-labelled tests (ctest
     reads $PALLADION_CTEST_LABEL_EXCLUDE, CMakePresets.json); on a machine whose builds
-    share it with others', ninja's load limit (`build_load`, used by the build jobs' lines)."""
+    share it with others', ninja's load limit (`build_load`, used by the build jobs' lines) and
+    the workers `pytest -n auto` starts (`test_workers`; pytest-xdist reads
+    PYTEST_XDIST_AUTO_NUM_WORKERS), else one per CPU."""
     env = {"PALLADION_GATE_MACHINE": machine}
     if cfg.hosts.get(host, {}).get("gpu", True) is False:
         env["PALLADION_CTEST_LABEL_EXCLUDE"] = "gpu"
     load = cfg.machines.get(machine, {}).get("build_load")
     if load:
         env["PALLADION_BUILD_LOAD"] = str(load)
+    workers = cfg.machines.get(machine, {}).get("test_workers")
+    if workers:
+        env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(workers)
     return env
 
 
@@ -495,13 +505,24 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
-    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD"):
+    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
         env.pop(k, None)  # only the node's machine and role set these
     env.update(extra or {})
+    rt = runtime_dir(run_id)
+    # Made here, mode 700 as the client requires of it, so that the bytecode prefix below, which
+    # Python would create with the default mode, never makes it first.
+    os.makedirs(rt, mode=0o700, exist_ok=True)
+    # tools/lib/py keeps the gate's own scripts from writing bytecode into the checkout; a job
+    # does not inherit that, or every Python process in it would compile the SDK from source
+    # (a synced checkout holds no __pycache__). Its bytecode goes to the run's runtime directory
+    # instead: shared by the run's jobs on this machine, outside the checkout, removed with the
+    # run, so no job reads bytecode another run or a person's edits left.
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
     env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
                 "PALLADION_GATE_RUN_ID": run_id,
                 # the run's daemons, apart from any other's, and reaped with the run (reap_here)
-                "PALLADION_RUNTIME_DIR": runtime_dir(run_id)})
+                "PALLADION_RUNTIME_DIR": rt,
+                "PYTHONPYCACHEPREFIX": os.path.join(rt, "pycache")})
     if (d / "inputs").is_dir():
         env["PALLADION_GATE_INPUTS"] = str(d / "inputs")
     blob_dirs: dict[int, Path] = {}
@@ -734,6 +755,21 @@ def runtime_dir(run_id: str) -> str:
     return f"/tmp/pld-run-{on.run_tag(run_id)}"
 
 
+def drop_bytecode(run_id: str) -> None:
+    """Remove the bytecode the run's jobs wrote here (run_entries), and the runtime directory
+    with it when nothing else is left in it (a daemon's socket keeps it)."""
+    rt = runtime_dir(run_id)
+    try:
+        st = os.lstat(rt)
+    except OSError:
+        return
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        return  # not a directory of ours (a symlink in /tmp): nothing under it is the run's to delete
+    shutil.rmtree(os.path.join(rt, "pycache"), ignore_errors=True)
+    with contextlib.suppress(OSError):
+        os.rmdir(rt)
+
+
 def others(lines: list[str], run_id: str) -> list[str]:
     """The `proc` lines of processes that are not this run's own."""
     return [x for x in lines if x.startswith("proc\t") and not on.own(x, run_id)]
@@ -838,6 +874,8 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
             break
     if not any(k.endswith("(another checkout's executable)") for k in kept.values()):
         shutil.rmtree(runtime_dir(run_id), ignore_errors=True)  # else the daemon left there keeps its socket
+    else:
+        drop_bytecode(run_id)
     gone = {int(x.split()[0]) for x in ended}
     return ended, [kept[pid] for pid in sorted(kept) if pid not in gone]
 
@@ -1062,8 +1100,11 @@ def cmd_hold(a) -> int:
             if held.get("refused"):
                 status, reason = "fail", held["refused"]
             else:
-                status, reason = execute_here(ROOT, "hold", a.host, [entry], d, log, run_id,
-                                              node_env(cfg, a.host, machine))
+                try:
+                    status, reason = execute_here(ROOT, "hold", a.host, [entry], d, log, run_id,
+                                                  node_env(cfg, a.host, machine))
+                finally:
+                    drop_bytecode(run_id)  # a hold is never reaped; a daemon it started keeps the directory
         log(f"gate: hold {status} {reason}\n")
     return 0 if status == "pass" else 1
 
@@ -1168,6 +1209,8 @@ class Machine:
         its line and hold let anything else onto the machine. Once per run; what it ended is
         kept in `ended`, for the run's record."""
         with self.reap_lock:
+            if self.ssh is None and not self.contacted and not self.reaped:
+                drop_bytecode(run_id)  # a local machine with no first contact (no floor) still had jobs
             if self.reaped or self.lost or not self.contacted:
                 return  # done; never contacted again; or not contacted at all (every node resumed)
             if self.ssh is not None and STOPPING.is_set() and not stopping:

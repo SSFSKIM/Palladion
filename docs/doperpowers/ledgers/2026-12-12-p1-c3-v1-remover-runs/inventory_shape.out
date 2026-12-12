@@ -1,0 +1,7 @@
+at dff0de59a (c3/frame-clock-p1)
+clock manim
+refused: builtins.NotImplementedError
+code: None
+text:
+Succession: its member 1 (AnimationGroup) is a group with intervals of its own, and under Manim's frame clock (Scene(frame_clock="manim")) its window, frames 0 to 34 of the play, where Manim's progress hands off to it and from it, is not its own run time of 1.1028571428571428 s in whole frames from a frame, so its intervals cannot be placed there. Use the default clock: drop frame_clock="manim".
+raised at: timeline/compile.py:1166 in succession

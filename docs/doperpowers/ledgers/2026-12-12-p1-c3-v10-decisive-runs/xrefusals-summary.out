@@ -1,0 +1,364 @@
+# xrefusals-summary.out: the two outputs of xrefusals.py over V10's decisive record (palladion-cpu), concatenated.
+# The strict mapping's output first, then the mapped one. Lines starting DBG (per-entry debug output) are cut: 44 from the strict output, 0 from the mapped one.
+# In the mapped output the script prints "lower bound" for its first figure; that figure is not one. It is the mapped estimate, which over-counts where a step verb is unmapped (figures.md). The strict output's lower bound is the one figures.md uses.
+
+## strict (STRICT=1 python3 xrefusals.py <population> <record...>)
+# core: 557 scenes with a bake line (population 557); 184 files, 95 videos
+  X refuses (lower bound): 87 scenes (15.6% of 557), 54 files, 37 videos
+  undecided by the record: 65; upper bound 152 (27.3%)
+  refused scenes by clause (a scene may have several): {'R2b': 28, 'R5': 34, 'R2f': 46}; by clause set: {('R2b',): 16, ('R5',): 20, ('R2f',): 31, ('R2f', 'R5'): 8, ('R2b', 'R2f'): 6, ('R2b', 'R5'): 5, ('R2b', 'R2f', 'R5'): 1}
+  undecided scenes by reason: {'R5 mapping (step verb)': 50, 'R5 mapping (animation Transform)': 3, 'R5 cap': 6, 'R2b ever': 5, 'R5 mapping (animation Create)': 1}
+  R5 entries refused only by an `other` probe component: 49; refused scenes resting only on them: 0 []
+  scenes with a `not recorded` entry: 96; of them already refused by a decided entry: 32; left undecided by the cap: 6
+  refusal 4's flag (both designs): 230; X-refused scenes also flagged: 37; X-refused not flagged: 50
+  truncated lines (lower bound for them): 29 scenes; true-morph transform_reads (not counted): 3 scenes
+  undecided core scenes, for a targeted rerun (video, unit, scene, not-recorded entries, reasons):
+    ap1-u2c05-friction-springs patch/2026-11-03-t195/scenes.py S01_Hook 0 {'R5 mapping (step verb)': 1}
+    ap1-u2c05-friction-springs repair/scenes.py S01_Hook 0 {'R5 mapping (step verb)': 1}
+    ap1-u2c05-friction-springs scenes.py S01_Hook 0 {'R5 mapping (step verb)': 1}
+    ap1-u6c01-rotational-energy-rolling repair/scenes.py S03_WorkByTorque 0 {'R5 mapping (step verb)': 1}
+    ap1-u6c01-rotational-energy-rolling scenes.py S03_WorkByTorque 0 {'R5 mapping (step verb)': 1}
+    ap2-u11c04-capacitors-in-circuits scenes.py S04_InBetween 2 {'R5 mapping (animation Transform)': 1}
+    ap2-u11c04-capacitors-in-circuits scenes.py S12_Payoff 6 {'R5 mapping (animation Transform)': 1}
+    ap2-u15c01-blackbody-photoelectric repair/scenes.py S09_Experiment 0 {'R5 mapping (step verb)': 3}
+    ap2-u15c01-blackbody-photoelectric scenes.py S09_Experiment 0 {'R5 mapping (step verb)': 3}
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S02_InternalEnergy 48 {'R5 mapping (step verb)': 14}
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S09_ConstantVolume 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S13_Adiabatic 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S02_InternalEnergy 48 {'R5 mapping (step verb)': 14}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S09_ConstantVolume 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S13_Adiabatic 8 {'R5 cap': 4}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S02_InsideTheFlask 0 {'R5 mapping (animation Transform)': 24}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S04_Squeeze 0 {'R5 mapping (step verb)': 12}
+    apchem-u5c03-collisions-energy-profile repair/scenes.py S07_EnergySpread 0 {'R5 mapping (step verb)': 5}
+    apchem-u5c03-collisions-energy-profile scenes.py S07_EnergySpread 0 {'R5 mapping (step verb)': 5}
+    apchem-u5c05-multistep-profiles-catalysis repair/scenes.py S02_TwoSteps 24 {'R5 cap': 12}
+    apchem-u5c05-multistep-profiles-catalysis scenes.py S02_TwoSteps 24 {'R5 cap': 12}
+    apchem-u6c01-endo-exo-energy-diagrams-heat-transfer repair/scenes.py S05_WhyItStops 64 {'R5 mapping (step verb)': 4}
+    apchem-u6c01-endo-exo-energy-diagrams-heat-transfer scenes.py S05_WhyItStops 64 {'R5 mapping (step verb)': 4}
+    apchem-u6c02-calorimetry-phase-changes scenes.py S02_HeatIsNotTemperature 10 {'R5 mapping (step verb)': 14}
+    apchem-u6c02-calorimetry-phase-changes scenes.py S08_ThePlateau 28 {'R5 mapping (step verb)': 14}
+    apchem-u6c02-calorimetry-phase-changes scenes.py S10_Payoff 0 {'R5 mapping (step verb)': 14}
+    apchem-u6c04-formation-enthalpies-hess scenes.py S11_Recap 0 {'R2b ever': 4}
+    apchem-u7c01-dynamic-equilibrium-direction repair/scenes.py S11_Echo 0 {'R5 mapping (step verb)': 1}
+    apchem-u7c01-dynamic-equilibrium-direction scenes.py S11_Echo 0 {'R5 mapping (step verb)': 1}
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S01_Hook 313 {'R5 mapping (step verb)': 377}
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S10_Limestone 0 {'R5 mapping (step verb)': 39}
+    apchem-u7c02-reaction-quotient-k scenes.py S10_Limestone 0 {'R5 mapping (step verb)': 39}
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S02_Inside 0 {'R5 mapping (step verb)': 5}
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S06_Squeeze 0 {'R5 mapping (step verb)': 23}
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S07_Argon 0 {'R5 mapping (step verb)': 55}
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S02_Inside 0 {'R5 mapping (step verb)': 5}
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S06_Squeeze 0 {'R5 mapping (step verb)': 23}
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S07_Argon 0 {'R5 mapping (step verb)': 55}
+    apchem-u9c02-gibbs-favorability-kinetic-control repair/scenes.py S02_IceInRoom 7 {'R2b ever': 13}
+    apchem-u9c02-gibbs-favorability-kinetic-control scenes.py S02_IceInRoom 7 {'R2b ever': 13}
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S08_ConcentrationCell 0 {'R5 mapping (step verb)': 7}
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S12_Payoff 0 {'R2b ever': 1}
+    c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 S09_RippleRings.py S09_RippleRings 0 {'R5 mapping (step verb)': 4}
+    c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1 S13_RiverTurns.py S13_RiverTurns 0 {'R5 mapping (step verb)': 89}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S07_FairValue.py S07_FairValue 0 {'R5 mapping (step verb)': 50}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S09_Competition.py S09_Competition 0 {'R5 mapping (step verb)': 18}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 S05_BreakEvenSpread.py S05_BreakEvenSpread 0 {'R5 mapping (step verb)': 26}
+    c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 S21_RealRateRules.py S21_RealRateRules 0 {'R5 mapping (step verb)': 12}
+    c43fork-u9c01-kinetic-theory-ideal-gas S06_Squeeze.py S06_Squeeze 78 {'R5 mapping (step verb)': 2}
+    c46val-higgs-mass-d0 S08_ElectronRipple.py S08_ElectronRipple 26 {'R5 mapping (step verb)': 2}
+    c46val-higgs-mass-d0 S15_SpeedingUp.py S15_SpeedingUp 105 {'R5 mapping (step verb)': 3}
+    c46val-higgs-mass-d0 S17_NothingSticks.py S17_NothingSticks 29 {'R5 mapping (step verb)': 1}
+    c46val-higgs-mass-d0 S20_StillHasMass.py S20_StillHasMass 0 {'R5 mapping (step verb)': 2}
+    calcab-u5c03-first-derivative-test patch/2026-12-02-s12-one-verdict/scenes.py S12_Payoff 0 {'R5 mapping (step verb)': 1}
+    calcab-u5c03-first-derivative-test scenes.py S12_Payoff 0 {'R5 mapping (step verb)': 1}
+    linalg-u6c02-engineering scenes.py S01_Hook 0 {'R5 mapping (step verb)': 4}
+    local-apcmp1-u12c03-induction-faraday S02_CountTheLines.py S02_CountTheLines 0 {'R5 mapping (step verb)': 2}
+    pilot-r1b-u3c01-kinetic-energy-work-k1 scenes.py S10_RoundTrip 0 {'R2b ever': 1}
+    pilot-spot55d-u3c01-kinetic-energy-work-k2 scenes.py S07_HookResolved 0 {'R5 mapping (step verb)': 4}
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S03_ManyMolecules 0 {'R5 mapping (step verb)': 7}
+    precalc-unit-circle-voiceB scenes.py S07_WrapTheLine 0 {'R5 mapping (step verb)': 2}
+    regress-c414-04b306b4-eval75-es6jwg scene.py HeatSpeedsReaction 0 {'R5 mapping (animation Create)': 1}
+    regress-c416-581d9246-eval23-4wqm8h S01_Hook.py S01_Hook 0 {'R5 mapping (step verb)': 8}
+    regress-c416-581d9246-eval23-4wqm8h S06_CosineCheck.py S06_CosineCheck 0 {'R5 mapping (step verb)': 1}
+    regress-g2-w5-eval927-tz2rpp S07_WaterSorts.py S07_WaterSorts 0 {'R5 mapping (step verb)': 3}
+  refused core scenes (video, unit, scene, clauses):
+    ap1-u2c05-friction-springs patch/2026-11-03-t195/scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u2c05-friction-springs repair/scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u2c05-friction-springs scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u3c02-potential-energy repair/scenes.py S03_Drop {'R5': 1}
+    ap1-u3c02-potential-energy scenes.py S03_Drop {'R5': 1}
+    ap1-u3c03-energy-conservation-power scenes.py S09_Friction_Inside {'R2b': 22}
+    ap1-u4c01-momentum-impulse scenes.py S03_BriefEvents {'R5': 6}
+    ap2-u11c04-capacitors-in-circuits scenes.py S03_FillingUp {'R2f': 6} R4
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S02_OneMolecule {'R5': 3}
+    ap2-u9c02-heat-specific-heat-conduction scenes.py S11_ConductionRate {'R5': 12, 'R2f': 4} R4
+    ap2-u9c02-heat-specific-heat-conduction scenes.py S12_ThicknessMaterial {'R5': 9, 'R2f': 4} R4
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S08_SlipReveal {'R2b': 23, 'R2f': 3}
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S09_Interstitial {'R2b': 35, 'R2f': 3}
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S10_Substitutional {'R2b': 40, 'R2f': 3}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S03_MoreMolecules {'R5': 12}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S09_MassCancels {'R5': 120}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S11_DaltonPartialPressures {'R5': 20}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S12_SizeMatters {'R2f': 1}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S13_AttractionMatters {'R5': 16}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S15_Payoff {'R5': 27}
+    apchem-u3c04-solutions-molarity-representations repair/scenes.py S05_Molecular {'R5': 3}
+    apchem-u3c04-solutions-molarity-representations scenes.py S05_Molecular {'R5': 3}
+    apchem-u3c05-separations-solubility repair/scenes.py S09_SaltDissolves {'R2f': 2}
+    apchem-u3c05-separations-solubility scenes.py S09_SaltDissolves {'R2f': 2}
+    apchem-u5c01-rates-rate-law scenes.py S07_TempCatalyst {'R2b': 1} R4
+    apchem-u6c04-formation-enthalpies-hess scenes.py S01_Hook {'R2b': 5}
+    apchem-u7c01-dynamic-equilibrium-direction repair/scenes.py S02_Surface {'R2b': 36} R4
+    apchem-u7c01-dynamic-equilibrium-direction scenes.py S02_Surface {'R2b': 36} R4
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S05_QTravels {'R2f': 5} R4
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S11_Payoff {'R5': 3} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S01_Hook {'R2f': 3} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S05_QTravels {'R2f': 6} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S11_Payoff {'R5': 3, 'R2f': 3} R4
+    apchem-u7c03-magnitude-properties-of-k scenes.py S07_TwoSteps {'R5': 41}
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S08_Dilution {'R2f': 2, 'R2b': 19} R4
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S08_Dilution {'R2f': 1} R4
+    apchem-u7c06-ksp-common-ion repair/scenes.py S03_WriteKsp {'R2b': 44, 'R5': 32}
+    apchem-u7c06-ksp-common-ion repair/scenes.py S07_CommonIonParticles {'R5': 32, 'R2b': 120}
+    apchem-u7c06-ksp-common-ion scenes.py S03_WriteKsp {'R5': 32}
+    apchem-u7c06-ksp-common-ion scenes.py S07_CommonIonParticles {'R5': 32}
+    apchem-u8c05-buffers-henderson-hasselbalch-capacity scenes.py S07_Capacity {'R2b': 4} R4
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S03_SignSweep {'R2f': 1}
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S04_RTRuler {'R2f': 1}
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S08_EntropyOfDissolving {'R2f': 4}
+    apchem-u9c04-galvanic-electrolytic-cells-potential patch/2026-11-03-t195/scenes.py S02_Surface {'R5': 32, 'R2b': 32}
+    apchem-u9c04-galvanic-electrolytic-cells-potential scenes.py S02_Surface {'R5': 32, 'R2b': 32}
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S02_StandardMeansQ1 {'R5': 45, 'R2f': 4} R4
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S10_CountingElectrons {'R5': 12, 'R2f': 2}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S14_CreateRedeem.py S14_CreateRedeem {'R5': 5, 'R2b': 3}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 S07_Inventory.py S07_Inventory {'R5': 2} R4
+    c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 S27_StrongDollarTightens.py S27_StrongDollarTightens {'R2f': 1} R4
+    c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd S11_Competition.py S11_Competition {'R2f': 3} R4
+    c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd S23_SharedRisk.py S23_SharedRisk {'R5': 2, 'R2f': 2} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S01_Hook.py S01_Hook {'R2f': 1} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S04_ManyMolecules.py S04_ManyMolecules {'R2b': 1, 'R2f': 2} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S10_SpeedDistribution.py S10_SpeedDistribution {'R2f': 1}
+    c46val-higgs-mass-d0 S03_HangingShove.py S03_HangingShove {'R5': 4}
+    c46val-higgs-mass-d0 S09_BeadRow.py S09_BeadRow {'R2f': 3}
+    c46val-higgs-mass-d0 S12_MirrorBox.py S12_MirrorBox {'R2f': 1} R4
+    c46val-higgs-mass-d0 S14_SpringyRow.py S14_SpringyRow {'R5': 81}
+    c46val-higgs-mass-d0 S21_Answer.py S21_Answer {'R2b': 86, 'R2f': 2}
+    local-chemcmp4-u8c04-structure-strength-ph-pka S01_Hook.py S01_Hook {'R2b': 10}
+    osc-fr scenes.py S18_FR4_SinTheta {'R5': 1}
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S01_Hook {'R2b': 1} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S02_VSquared {'R2b': 1} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S08_WorkEnergyTheorem {'R2b': 6} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S09_AreaUnderGraph {'R2b': 2} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S13_WhereItGoes {'R2b': 2} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S14_Payoff {'R2b': 6} R4
+    pilot-r1b-u3c01-kinetic-energy-work-k1 scenes.py S04_WorkAlongMotion {'R5': 5}
+    pilot-spot55e-u3c01-kinetic-energy-work-k1 scenes.py S10_Payoff {'R2b': 7, 'R2f': 19, 'R5': 4} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S08_AreaGraph {'R5': 10, 'R2f': 6} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S09_FrictionExample {'R2f': 4} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S11_Conservative {'R5': 4, 'R2f': 5} R4
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S01_Hook {'R2f': 3}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S04_ManyMolecules {'R2f': 7}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S06_HeatTheCan {'R2f': 5}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S07_AbsoluteZero {'R2f': 2} R4
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S08_TemperatureIsEnergy {'R2f': 4}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S09_SpeedDistribution {'R2f': 2}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S10_IdealGasLaw {'R2f': 7}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_PVGraph {'R2f': 6}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S13_Payoff {'R2f': 7}
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S08_SpeedDistribution {'R2f': 2} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_Isotherms {'R2f': 1} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 scenes.py S10_TemperatureIsEnergy {'R2f': 1} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 scenes.py S15_TirePayoff {'R2f': 1} R4
+# sample: 291 scenes with a bake line (population 294); 180 files, 134 videos
+  X refuses (lower bound): 58 scenes (19.7% of 294), 43 files, 34 videos
+  undecided by the record: 35; upper bound 93 (31.6%)
+  refused scenes by clause (a scene may have several): {'R5': 29, 'R2f': 32, 'R2b': 9}; by clause set: {('R5',): 20, ('R2f',): 23, ('R2f', 'R5'): 6, ('R2b', 'R5'): 1, ('R2b',): 5, ('R2b', 'R2f'): 1, ('R2b', 'R2f', 'R5'): 2}
+  undecided scenes by reason: {'R5 mapping (step verb)': 30, 'R2b ever': 3, 'R5 mapping (animation UpdateFromAlphaFunc)': 1, 'R5 mapping (animation ReplacementTransform)': 1}
+  R5 entries refused only by an `other` probe component: 8; refused scenes resting only on them: 1 ['S01_Hook scenes.py']
+  scenes with a `not recorded` entry: 16; of them already refused by a decided entry: 3; left undecided by the cap: 0
+  refusal 4's flag (both designs): 105; X-refused scenes also flagged: 36; X-refused not flagged: 22
+  truncated lines (lower bound for them): 6 scenes; true-morph transform_reads (not counted): 3 scenes
+# control: 1 scenes with a bake line (population 1); 1 files, 1 videos
+  X refuses (lower bound): 0 scenes (0.0% of 1), 0 files, 0 videos
+  undecided by the record: 1; upper bound 1 (100.0%)
+  refused scenes by clause (a scene may have several): {}; by clause set: {}
+  undecided scenes by reason: {'R2b ever': 1}
+  R5 entries refused only by an `other` probe component: 0; refused scenes resting only on them: 0 []
+  scenes with a `not recorded` entry: 0; of them already refused by a decided entry: 0; left undecided by the cap: 0
+  refusal 4's flag (both designs): 1; X-refused scenes also flagged: 0; X-refused not flagged: 0
+  truncated lines (lower bound for them): 0 scenes; true-morph transform_reads (not counted): 0 scenes
+
+## mapped (python3 xrefusals.py <population> <record...>)
+# core: 557 scenes with a bake line (population 557); 184 files, 95 videos
+  X refuses (lower bound): 133 scenes (23.9% of 557), 81 files, 50 videos
+  undecided by the record: 14; upper bound 147 (26.4%)
+  refused scenes by clause (a scene may have several): {'R5': 99, 'R2b': 28, 'R2f': 46}; by clause set: {('R5',): 66, ('R2b',): 13, ('R2f', 'R5'): 20, ('R2b', 'R2f', 'R5'): 5, ('R2f',): 19, ('R2b', 'R5'): 8, ('R2b', 'R2f'): 2}
+  undecided scenes by reason: {'R5 cap': 6, 'R2b ever': 5, 'R5 unprobed node_opacity': 3}
+  R5 entries refused only by an `other` probe component: 49; refused scenes resting only on them: 0 []
+  scenes with a `not recorded` entry: 96; of them already refused by a decided entry: 45; left undecided by the cap: 6
+  refusal 4's flag (both designs): 230; X-refused scenes also flagged: 65; X-refused not flagged: 68
+  truncated lines (lower bound for them): 29 scenes; true-morph transform_reads (not counted): 3 scenes
+  undecided core scenes, for a targeted rerun (video, unit, scene, not-recorded entries, reasons):
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S09_ConstantVolume 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S13_Adiabatic 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S09_ConstantVolume 8 {'R5 cap': 4}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S13_Adiabatic 8 {'R5 cap': 4}
+    apchem-u5c05-multistep-profiles-catalysis repair/scenes.py S02_TwoSteps 24 {'R5 cap': 12}
+    apchem-u5c05-multistep-profiles-catalysis scenes.py S02_TwoSteps 24 {'R5 cap': 12}
+    apchem-u6c04-formation-enthalpies-hess scenes.py S11_Recap 0 {'R2b ever': 4}
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S10_Limestone 0 {'R5 unprobed node_opacity': 39}
+    apchem-u7c02-reaction-quotient-k scenes.py S10_Limestone 0 {'R5 unprobed node_opacity': 39}
+    apchem-u9c02-gibbs-favorability-kinetic-control repair/scenes.py S02_IceInRoom 7 {'R2b ever': 13}
+    apchem-u9c02-gibbs-favorability-kinetic-control scenes.py S02_IceInRoom 7 {'R2b ever': 13}
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S12_Payoff 0 {'R2b ever': 1}
+    pilot-r1b-u3c01-kinetic-energy-work-k1 scenes.py S10_RoundTrip 0 {'R2b ever': 1}
+    pilot-spot55d-u3c01-kinetic-energy-work-k2 scenes.py S07_HookResolved 0 {'R5 unprobed node_opacity': 4}
+  refused core scenes (video, unit, scene, clauses):
+    ap1-u2c05-friction-springs patch/2026-11-03-t195/scenes.py S01_Hook {'R5': 1}
+    ap1-u2c05-friction-springs patch/2026-11-03-t195/scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u2c05-friction-springs repair/scenes.py S01_Hook {'R5': 1}
+    ap1-u2c05-friction-springs repair/scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u2c05-friction-springs scenes.py S01_Hook {'R5': 1}
+    ap1-u2c05-friction-springs scenes.py S08_DirectionOfKinetic {'R2b': 1}
+    ap1-u3c02-potential-energy repair/scenes.py S03_Drop {'R5': 1}
+    ap1-u3c02-potential-energy scenes.py S03_Drop {'R5': 1}
+    ap1-u3c03-energy-conservation-power scenes.py S09_Friction_Inside {'R2b': 22}
+    ap1-u4c01-momentum-impulse scenes.py S03_BriefEvents {'R5': 6}
+    ap1-u6c01-rotational-energy-rolling repair/scenes.py S03_WorkByTorque {'R5': 1}
+    ap1-u6c01-rotational-energy-rolling scenes.py S03_WorkByTorque {'R5': 1}
+    ap2-u11c04-capacitors-in-circuits scenes.py S03_FillingUp {'R5': 12, 'R2f': 6} R4
+    ap2-u11c04-capacitors-in-circuits scenes.py S04_InBetween {'R5': 1} R4
+    ap2-u11c04-capacitors-in-circuits scenes.py S12_Payoff {'R5': 1} R4
+    ap2-u15c01-blackbody-photoelectric repair/scenes.py S09_Experiment {'R5': 3} R4
+    ap2-u15c01-blackbody-photoelectric scenes.py S09_Experiment {'R5': 3} R4
+    ap2-u9c01-kinetic-theory-ideal-gas scenes.py S02_OneMolecule {'R5': 3}
+    ap2-u9c02-heat-specific-heat-conduction scenes.py S11_ConductionRate {'R5': 12, 'R2f': 4} R4
+    ap2-u9c02-heat-specific-heat-conduction scenes.py S12_ThicknessMaterial {'R5': 12, 'R2f': 4} R4
+    ap2-u9c03-first-law-pv-diagrams repair/scenes.py S02_InternalEnergy {'R5': 14}
+    ap2-u9c03-first-law-pv-diagrams scenes.py S02_InternalEnergy {'R5': 14}
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S08_SlipReveal {'R5': 71, 'R2b': 23, 'R2f': 3}
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S09_Interstitial {'R5': 101, 'R2b': 35, 'R2f': 3}
+    apchem-u2c02-ionic-solids-metals-alloys scenes.py S10_Substitutional {'R5': 106, 'R2b': 40, 'R2f': 3}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S02_InsideTheFlask {'R5': 24}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S03_MoreMolecules {'R5': 12}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S04_Squeeze {'R5': 12}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S09_MassCancels {'R5': 240}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S11_DaltonPartialPressures {'R5': 76}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S12_SizeMatters {'R5': 68, 'R2f': 1}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S13_AttractionMatters {'R5': 16}
+    apchem-u3c03-ideal-gas-kmt-real-gases scenes.py S15_Payoff {'R5': 27}
+    apchem-u3c04-solutions-molarity-representations repair/scenes.py S05_Molecular {'R5': 3}
+    apchem-u3c04-solutions-molarity-representations scenes.py S05_Molecular {'R5': 3}
+    apchem-u3c05-separations-solubility repair/scenes.py S09_SaltDissolves {'R2f': 2}
+    apchem-u3c05-separations-solubility scenes.py S09_SaltDissolves {'R2f': 2}
+    apchem-u5c01-rates-rate-law scenes.py S07_TempCatalyst {'R2b': 1} R4
+    apchem-u5c03-collisions-energy-profile repair/scenes.py S07_EnergySpread {'R5': 5} R4
+    apchem-u5c03-collisions-energy-profile scenes.py S07_EnergySpread {'R5': 5} R4
+    apchem-u6c01-endo-exo-energy-diagrams-heat-transfer repair/scenes.py S05_WhyItStops {'R5': 2} R4
+    apchem-u6c01-endo-exo-energy-diagrams-heat-transfer scenes.py S05_WhyItStops {'R5': 2} R4
+    apchem-u6c02-calorimetry-phase-changes scenes.py S02_HeatIsNotTemperature {'R5': 14}
+    apchem-u6c02-calorimetry-phase-changes scenes.py S08_ThePlateau {'R5': 14} R4
+    apchem-u6c04-formation-enthalpies-hess scenes.py S01_Hook {'R2b': 5}
+    apchem-u7c01-dynamic-equilibrium-direction repair/scenes.py S02_Surface {'R5': 1, 'R2b': 36} R4
+    apchem-u7c01-dynamic-equilibrium-direction repair/scenes.py S11_Echo {'R5': 1} R4
+    apchem-u7c01-dynamic-equilibrium-direction scenes.py S02_Surface {'R5': 1, 'R2b': 36} R4
+    apchem-u7c01-dynamic-equilibrium-direction scenes.py S11_Echo {'R5': 1} R4
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S01_Hook {'R5': 377} R4
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S05_QTravels {'R5': 244, 'R2f': 5} R4
+    apchem-u7c02-reaction-quotient-k repair/scenes.py S11_Payoff {'R5': 3} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S01_Hook {'R5': 377, 'R2f': 3} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S05_QTravels {'R5': 244, 'R2f': 6} R4
+    apchem-u7c02-reaction-quotient-k scenes.py S11_Payoff {'R5': 3, 'R2f': 3} R4
+    apchem-u7c03-magnitude-properties-of-k scenes.py S07_TwoSteps {'R5': 41}
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S02_Inside {'R5': 5} R4
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S06_Squeeze {'R5': 22} R4
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S07_Argon {'R5': 55} R4
+    apchem-u7c05-le-chatelier-q-vs-k repair/scenes.py S08_Dilution {'R5': 41, 'R2f': 2, 'R2b': 19} R4
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S02_Inside {'R5': 5} R4
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S06_Squeeze {'R5': 22} R4
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S07_Argon {'R5': 55} R4
+    apchem-u7c05-le-chatelier-q-vs-k scenes.py S08_Dilution {'R5': 46, 'R2f': 1} R4
+    apchem-u7c06-ksp-common-ion repair/scenes.py S03_WriteKsp {'R2b': 44, 'R5': 32}
+    apchem-u7c06-ksp-common-ion repair/scenes.py S07_CommonIonParticles {'R5': 32, 'R2b': 120}
+    apchem-u7c06-ksp-common-ion scenes.py S03_WriteKsp {'R5': 32}
+    apchem-u7c06-ksp-common-ion scenes.py S07_CommonIonParticles {'R5': 32}
+    apchem-u8c05-buffers-henderson-hasselbalch-capacity scenes.py S07_Capacity {'R2b': 4} R4
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S03_SignSweep {'R2f': 1}
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S04_RTRuler {'R5': 21, 'R2f': 1}
+    apchem-u9c03-free-energy-equilibrium-coupling scenes.py S08_EntropyOfDissolving {'R5': 66, 'R2f': 4}
+    apchem-u9c04-galvanic-electrolytic-cells-potential patch/2026-11-03-t195/scenes.py S02_Surface {'R5': 32, 'R2b': 32}
+    apchem-u9c04-galvanic-electrolytic-cells-potential scenes.py S02_Surface {'R5': 32, 'R2b': 32}
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S02_StandardMeansQ1 {'R5': 45, 'R2f': 4} R4
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S08_ConcentrationCell {'R5': 7} R4
+    apchem-u9c05-nonstandard-cells-electrolysis-faraday scenes.py S10_CountingElectrons {'R5': 12, 'R2f': 2}
+    c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 S09_RippleRings.py S09_RippleRings {'R5': 4} R4
+    c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1 S13_RiverTurns.py S13_RiverTurns {'R5': 89}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S07_FairValue.py S07_FairValue {'R5': 50} R4
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S09_Competition.py S09_Competition {'R5': 18}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S14_CreateRedeem.py S14_CreateRedeem {'R5': 23, 'R2b': 3}
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 S05_BreakEvenSpread.py S05_BreakEvenSpread {'R5': 26} R4
+    c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 S07_Inventory.py S07_Inventory {'R5': 13} R4
+    c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 S21_RealRateRules.py S21_RealRateRules {'R5': 12} R4
+    c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 S27_StrongDollarTightens.py S27_StrongDollarTightens {'R2f': 1} R4
+    c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd S11_Competition.py S11_Competition {'R2f': 3, 'R5': 6} R4
+    c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd S23_SharedRisk.py S23_SharedRisk {'R5': 2, 'R2f': 2} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S01_Hook.py S01_Hook {'R2f': 1} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S04_ManyMolecules.py S04_ManyMolecules {'R2b': 1, 'R2f': 2} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S06_Squeeze.py S06_Squeeze {'R5': 2} R4
+    c43fork-u9c01-kinetic-theory-ideal-gas S10_SpeedDistribution.py S10_SpeedDistribution {'R2f': 1}
+    c46val-higgs-mass-d0 S03_HangingShove.py S03_HangingShove {'R5': 8}
+    c46val-higgs-mass-d0 S08_ElectronRipple.py S08_ElectronRipple {'R5': 2}
+    c46val-higgs-mass-d0 S09_BeadRow.py S09_BeadRow {'R5': 1, 'R2f': 3}
+    c46val-higgs-mass-d0 S12_MirrorBox.py S12_MirrorBox {'R2f': 1} R4
+    c46val-higgs-mass-d0 S14_SpringyRow.py S14_SpringyRow {'R5': 83}
+    c46val-higgs-mass-d0 S15_SpeedingUp.py S15_SpeedingUp {'R5': 3}
+    c46val-higgs-mass-d0 S17_NothingSticks.py S17_NothingSticks {'R5': 1}
+    c46val-higgs-mass-d0 S20_StillHasMass.py S20_StillHasMass {'R5': 2}
+    c46val-higgs-mass-d0 S21_Answer.py S21_Answer {'R2b': 86, 'R2f': 2}
+    linalg-u6c02-engineering scenes.py S01_Hook {'R5': 4}
+    local-apcmp1-u12c03-induction-faraday S02_CountTheLines.py S02_CountTheLines {'R5': 2} R4
+    local-chemcmp4-u8c04-structure-strength-ph-pka S01_Hook.py S01_Hook {'R2b': 10}
+    osc-fr scenes.py S18_FR4_SinTheta {'R5': 1}
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S01_Hook {'R2b': 1} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S02_VSquared {'R2b': 1} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S08_WorkEnergyTheorem {'R2b': 6} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S09_AreaUnderGraph {'R2b': 2} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S13_WhereItGoes {'R2b': 2} R4
+    pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S14_Payoff {'R5': 11, 'R2b': 6} R4
+    pilot-r1b-u3c01-kinetic-energy-work-k1 scenes.py S04_WorkAlongMotion {'R5': 5}
+    pilot-spot55e-u3c01-kinetic-energy-work-k1 scenes.py S10_Payoff {'R5': 37, 'R2b': 7, 'R2f': 19} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S08_AreaGraph {'R5': 18, 'R2f': 6} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S09_FrictionExample {'R5': 8, 'R2f': 4} R4
+    pilot-spot55f-u3c01-kinetic-energy-work-k2 scenes.py S11_Conservative {'R5': 12, 'R2f': 5} R4
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S01_Hook {'R2f': 3}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S04_ManyMolecules {'R2f': 7}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S06_HeatTheCan {'R2f': 5}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S07_AbsoluteZero {'R2f': 2} R4
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S08_TemperatureIsEnergy {'R2f': 4}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S09_SpeedDistribution {'R2f': 2}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S10_IdealGasLaw {'R2f': 7}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_PVGraph {'R2f': 6}
+    pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S13_Payoff {'R2f': 7}
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S03_ManyMolecules {'R5': 7} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S08_SpeedDistribution {'R5': 5, 'R2f': 2} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_Isotherms {'R2f': 1} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 scenes.py S10_TemperatureIsEnergy {'R2f': 1} R4
+    pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 scenes.py S15_TirePayoff {'R2f': 1} R4
+    regress-c414-04b306b4-eval75-es6jwg scene.py HeatSpeedsReaction {'R5': 1} R4
+    regress-c416-581d9246-eval23-4wqm8h S01_Hook.py S01_Hook {'R5': 8} R4
+    regress-g2-w5-eval927-tz2rpp S07_WaterSorts.py S07_WaterSorts {'R5': 3}
+# sample: 291 scenes with a bake line (population 294); 180 files, 134 videos
+  X refuses (lower bound): 83 scenes (28.2% of 294), 63 files, 52 videos
+  undecided by the record: 8; upper bound 91 (31.0%)
+  refused scenes by clause (a scene may have several): {'R5': 62, 'R2f': 32, 'R2b': 9}; by clause set: {('R5',): 45, ('R2f',): 17, ('R2f', 'R5'): 12, ('R2b', 'R5'): 3, ('R2b',): 3, ('R2b', 'R2f'): 1, ('R2b', 'R2f', 'R5'): 2}
+  undecided scenes by reason: {'R5 unprobed node_opacity': 5, 'R2b ever': 3}
+  R5 entries refused only by an `other` probe component: 8; refused scenes resting only on them: 1 ['S01_Hook scenes.py']
+  scenes with a `not recorded` entry: 16; of them already refused by a decided entry: 4; left undecided by the cap: 0
+  refusal 4's flag (both designs): 105; X-refused scenes also flagged: 50; X-refused not flagged: 33
+  truncated lines (lower bound for them): 6 scenes; true-morph transform_reads (not counted): 3 scenes
+# control: 1 scenes with a bake line (population 1); 1 files, 1 videos
+  X refuses (lower bound): 0 scenes (0.0% of 1), 0 files, 0 videos
+  undecided by the record: 1; upper bound 1 (100.0%)
+  refused scenes by clause (a scene may have several): {}; by clause set: {}
+  undecided scenes by reason: {'R2b ever': 1}
+  R5 entries refused only by an `other` probe component: 0; refused scenes resting only on them: 0 []
+  scenes with a `not recorded` entry: 0; of them already refused by a decided entry: 0; left undecided by the cap: 0
+  refusal 4's flag (both designs): 1; X-refused scenes also flagged: 0; X-refused not flagged: 0
+  truncated lines (lower bound for them): 0 scenes; true-morph transform_reads (not counted): 0 scenes

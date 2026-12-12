@@ -1,0 +1,103 @@
+F1 FadeOut(a), Transform(a, a.copy().shift(RIGHT)), two top-level items; a re-added after the play:
+  begin FadeOut (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  begin Transform (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 15: a centre (0.5, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.997341, 0.0), width 2.0, fill 0.5
+  frame 30: a centre (1.0, 0.0), width 2.0, fill 0.5
+  frame 31: a centre (1.0, 0.0), width 2.0, fill 0.5
+  frame 32: a centre (1.0, 0.0), width 2.0, fill 0.5
+F1 FadeOut(a), Transform(a, a.copy().shift(RIGHT)), one AnimationGroup; a re-added after the play:
+  begin FadeOut (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  begin Transform (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  begin group (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 15: a centre (0.5, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.997341, 0.0), width 2.0, fill 0.5
+  frame 30: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 31: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 32: a centre (0.0, 0.0), width 2.0, fill 0.5
+F2a LaggedStart(Transform(a, a.copy().shift(RIGHT)), MoveAlongPath(a, Line(2 RIGHT, 3 RIGHT)), lag_ratio=1):
+  begin Transform (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.5
+  begin MoveAlongPath (before frame 0): a centre (2.0, 0.0), width 2.0, fill 0.5
+  begin LaggedStart (before frame 0): a centre (2.0, 0.0), width 2.0, fill 0.5
+  frame 0 interpolate calls in order: Transform(0.0), MoveAlongPath(0.0), Transform(0.0), LaggedStart(0.0)
+  frame 1 interpolate calls in order: Transform(0.033333), LaggedStart(0.016667)
+  frame 30 interpolate calls in order: Transform(1.0), MoveAlongPath(0.0), LaggedStart(0.5)
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 1: a centre (0.002659, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.997341, 0.0), width 2.0, fill 0.5
+  frame 30: a centre (2.0, 0.0), width 2.0, fill 0.5
+  frame 31: a centre (2.002659, 0.0), width 2.0, fill 0.5
+  frame 59: a centre (2.997341, 0.0), width 2.0, fill 0.5
+  frame 60: a centre (3.0, 0.0), width 2.0, fill 0.5
+  frame 61: a centre (3.0, 0.0), width 2.0, fill 0.5
+  frame 62: a centre (3.0, 0.0), width 2.0, fill 0.5
+F2b FadeIn(a), FadeOut(a), a's fill 0.6; a re-added after the play:
+  begin FadeIn (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.0
+  begin FadeOut (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 0 interpolate calls in order: FadeIn(0.0), FadeOut(0.0), FadeIn(0.0), FadeOut(0.0)
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 15: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 29: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 30: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 31: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 32: a centre (0.0, 0.0), width 2.0, fill 0.0
+F2c LaggedStart(Rotate(a, PI/2), Rotate(a, PI/2), lag_ratio=1, rate_func=there_and_back), a a Line, 2 s:
+  begin first (before frame 0): a centre (0.5, 0.0), width 1.0, fill 0.0
+  begin second (before frame 0): a centre (0.5, 0.0), width 1.0, fill 0.0
+  begin LaggedStart (before frame 0): a centre (0.5, 0.0), width 1.0, fill 0.0
+  frame 0 interpolate calls in order: first(0.0), second(0.0), first(0.0), LaggedStart(0.0)
+  frame 15 interpolate calls in order: first(1.0), second(0.0), LaggedStart(0.25)
+  frame 47 interpolate calls in order: first(0.674125), LaggedStart(0.783333)
+  frame 0: a centre (0.5, 0.0), width 1.0, fill 0.0
+  frame 15: a centre (0.5, 0.0), width 1.0, fill 0.0
+  frame 47: a centre (0.5, 0.0), width 0.224874, fill 0.0
+  frame 60: a centre (0.5, 0.0), width 0.0, fill 0.0
+  frame 61: a centre (0.5, 0.0), width 0.0, fill 0.0
+  frame 62: a centre (0.5, 0.0), width 0.0, fill 0.0
+F3 line p ORIGIN to 2 RIGHT; Rotate(p, PI/2, about ORIGIN), MoveAlongPath(dot, p), Rotate(p, -PI/2, about ORIGIN), linear:
+  begin Rotate+ (before frame 0): p centre (1.0, 0.0), width 2.0, fill 0.0; dot centre (0.0, 0.0), width 0.16, fill 1.0
+  begin MoveAlongPath (before frame 0): p centre (1.0, 0.0), width 2.0, fill 0.0; dot centre (0.0, 0.0), width 0.16, fill 1.0
+  begin Rotate- (before frame 0): p centre (1.0, 0.0), width 2.0, fill 0.0; dot centre (0.0, 0.0), width 0.16, fill 1.0
+  frame 0: p centre (1.0, 0.0), width 2.0, fill 0.0; dot centre (0.0, 0.0), width 0.16, fill 1.0
+  frame 15: p centre (0.707107, -0.707107), width 1.414214, fill 0.0; dot centre (0.707107, 0.707107), width 0.16, fill 1.0
+  frame 29: p centre (0.052336, -0.99863), width 0.104672, fill 0.0; dot centre (0.101183, 1.930684), width 0.16, fill 1.0
+  frame 30: p centre (0.0, -1.0), width 0.0, fill 0.0; dot centre (0.0, 2.0), width 0.16, fill 1.0
+  frame 31: p centre (0.0, -1.0), width 0.0, fill 0.0; dot centre (0.0, 2.0), width 0.16, fill 1.0
+  frame 32: p centre (0.0, -1.0), width 0.0, fill 0.0; dot centre (0.0, 2.0), width 0.16, fill 1.0
+F4 width-2 square: a.animate.scale(2), then MoveAlongPath(a, Line(ORIGIN, RIGHT)), linear, top-level:
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 15: a centre (0.5, 0.0), width 3.0, fill 0.5
+  frame 29: a centre (0.966667, 0.0), width 3.933333, fill 0.5
+  frame 30: a centre (1.0, 0.0), width 4.0, fill 0.5
+  frame 31: a centre (1.0, 0.0), width 4.0, fill 0.5
+  frame 32: a centre (1.0, 0.0), width 4.0, fill 0.5
+F5a width-2 square: Succession(Rotate(a, PI), a.animate(rate_func=linear).set_fill(opacity=0.8)), 1 s + 1 s:
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 15: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.0, 0.0), width 2.016635, fill 0.5
+  frame 30: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 45: a centre (0.0, 0.0), width 0.0, fill 0.65
+  frame 59: a centre (0.0, 0.0), width 1.866667, fill 0.79
+  frame 60: a centre (0.0, 0.0), width 2.0, fill 0.8
+  frame 61: a centre (0.0, 0.0), width 2.0, fill 0.8
+  frame 62: a centre (0.0, 0.0), width 2.0, fill 0.8
+F5b a's fill 0.5: FadeIn(a) with a parallel a.animate(rate_func=linear).set_fill(opacity=1):
+  begin FadeIn (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.0
+  begin animate (before frame 0): a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.0
+  frame 15: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.0, 0.0), width 2.0, fill 0.966667
+  frame 30: a centre (0.0, 0.0), width 2.0, fill 1.0
+  frame 31: a centre (0.0, 0.0), width 2.0, fill 1.0
+  frame 32: a centre (0.0, 0.0), width 2.0, fill 1.0
+F6 Succession(AnimationGroup(a.animate.shift(RIGHT)), a.animate.shift(UP)), 1 s + 1 s:
+  frame 0: a centre (0.0, 0.0), width 2.0, fill 0.5
+  frame 29: a centre (0.997341, 0.0), width 2.0, fill 0.5
+  frame 30: a centre (1.0, 0.0), width 2.0, fill 0.5
+  frame 45: a centre (0.5, 0.5), width 2.0, fill 0.5
+  frame 59: a centre (0.002659, 0.997341), width 2.0, fill 0.5
+  frame 60: a centre (0.0, 1.0), width 2.0, fill 0.5
+  frame 61: a centre (0.0, 1.0), width 2.0, fill 0.5
+  frame 62: a centre (0.0, 1.0), width 2.0, fill 0.5

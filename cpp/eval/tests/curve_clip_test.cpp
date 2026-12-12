@@ -8,12 +8,14 @@
 #include <limits>
 #include <numbers>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "../src/scene_impl.h"
+#include "k5d_clip_fixtures.h"
 #include "palladion/eval/curve_clip.h"
 #include "palladion/ir/self_check.h"
 #include "scene_build.h"
@@ -64,6 +66,54 @@ TEST(CurveClip, TheBoxIsTwoHundredFiftySixFramesAboutTheCentre) {
 TEST(CurveClip, APathWhollyInsideIsReturnedItself) {
   const auto p = polyline({{V::MoveTo, {-5, -5}}, {V::LineTo, {5, 5}}, {V::LineTo, {9, -9}}});
   EXPECT_EQ(clip_curve(p, bounds_of(*p), kIdentity, {10, 10}).get(), p.get());
+}
+
+TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
+  // K5.d's switch reads them in place of a pass over the cut, so they must be that pass's bit for
+  // bit: the same comparisons in the order the points are written, so of -0 and +0 the first written
+  // is kept, by min and by max alike (std::min and std::max keep their first argument on a tie).
+  const std::array<double, 2> half{10, 10};
+  auto check = [&](const std::shared_ptr<const EvaluatedPath>& p, const char* what) {
+    Bounds got;
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half, nullptr, &got);
+    const Bounds want = out == p ? bounds_of(*p) : bounds_of(*out);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << what;
+    return got;
+  };
+  // A segment wholly inside, written as it is, x = -0 then x = +0 (and the reverse), with a run
+  // wholly outside so the clip cuts rather than returning the source: both bounds keep the sign
+  // written first.
+  auto zeros = [&](double first, double second, const char* what) {
+    const auto p = polyline({{V::MoveTo, {first, 5}}, {V::LineTo, {second, 6}}, {V::MoveTo, {30, 30}},
+                             {V::LineTo, {40, 40}}});
+    Bounds got;
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half, nullptr, &got);
+    EXPECT_NE(out, p) << what;
+    EXPECT_EQ(out->points.size(), 4u) << what;
+    if (out->points.size() != 4u) return got;
+    EXPECT_EQ(std::signbit(out->points[0]), std::signbit(first)) << what;  // written as given
+    EXPECT_EQ(std::signbit(out->points[2]), std::signbit(second)) << what;
+    const Bounds want = bounds_of(*out);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << what;
+    return got;
+  };
+  const Bounds neg = zeros(-0.0, 0.0, "-0 first");
+  EXPECT_TRUE(std::signbit(neg.min[0]) && std::signbit(neg.max[0]));
+  const Bounds pos = zeros(0.0, -0.0, "+0 first");
+  EXPECT_TRUE(!std::signbit(pos.min[0]) && !std::signbit(pos.max[0]));
+  // The source returned whole: its own bounds as given, not its points'.
+  const auto inside = polyline({{V::MoveTo, {-1, -1}}, {V::LineTo, {1, 1}}});
+  Bounds given;
+  given.min = {-5, -5, 0};
+  given.max = {5, 5, 0};
+  Bounds got;
+  EXPECT_EQ(clip_curve(inside, given, kIdentity, half, nullptr, &got), inside);
+  EXPECT_EQ(std::memcmp(&given, &got, sizeof got), 0);
+  // An empty cut: a pass over no points (empty, z as Bounds{} holds it).
+  const Bounds none = check(polyline({{V::MoveTo, {20, 20}}, {V::LineTo, {30, 1e9}}}), "empty");
+  EXPECT_TRUE(none.empty());
+  // A run that leaves and comes back: two runs, one bounds.
+  check(polyline({{V::MoveTo, {-5, 0}}, {V::LineTo, {0, 1e9}}, {V::LineTo, {5, 0}}, {V::LineTo, {6, 1}}}), "two runs");
 }
 
 TEST(CurveClip, AnIncompletePathPassesUntouched) {
@@ -1233,6 +1283,8 @@ struct Tally {
 struct Sweep {
   std::size_t segments = 0, both_far = 0;
   std::size_t grown_drops = 0;     // segments the clip's grown-box comparison dropped
+  std::size_t bounds_checked = 0, bounds_differ = 0;  // the clip's returned bounds against a pass's
+  std::size_t nonfinite_written = 0;  // coordinates the clip wrote that are not finite (the pass skipped them)
   std::string drops_by_matrix;     // where they were
   std::size_t ordinary = 0, ordinary_drops = 0;  // in the ordinary range, and dropped there
   std::string ordinary_drop_at;
@@ -1343,8 +1395,20 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
         ++segments;
         const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
         std::size_t drops = 0;
-        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+        Bounds cut_bounds;
+        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops, &cut_bounds);
         grown_drops += drops;
+        // The bounds the clip returns are, bit for bit, a pass's over what it returns (K5.d's
+        // switch reads them in that pass's place): the source's own when it is returned whole.
+        {
+          const Bounds want = out == p ? bounds_of(*p) : bounds_of(*out);
+          ++bounds_checked;
+          if (std::memcmp(&want, &cut_bounds, sizeof want) != 0) ++bounds_differ;
+          // This reference pass, unlike the one the clip's bounds replace, does not skip a point
+          // that is not finite; the clip writes none, which is what lets the two agree.
+          if (out != p)
+            for (double v : out->points) nonfinite_written += !std::isfinite(v);
+        }
         const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
         const int c0 = code(world_a), c1 = code(world_b);
         const double size_ab = ends_size(a, b);
@@ -1534,6 +1598,9 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     ordinary += w.ordinary;
     EXPECT_GT(w.segments, 4200000u);
     EXPECT_GT(w.both_far, 0u);
+    EXPECT_EQ(w.bounds_checked, w.segments);
+    EXPECT_EQ(w.bounds_differ, 0u) << name << ": the clip's bounds differ from a pass over its cut";
+    EXPECT_EQ(w.nonfinite_written, 0u) << name << ": the clip wrote coordinates that are not finite";
     EXPECT_EQ(w.ordinary_drops, 0u) << name << ": the grown box dropped " << w.ordinary_drops
                                     << " segments in the ordinary range, as at " << w.ordinary_drop_at;
     for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_, &w.grown})
@@ -1617,6 +1684,87 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
   ir::Diagnostics d;
   EXPECT_FALSE(e->snapshot(0, 1, d));
   EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+}
+
+/// K5.d's three clipped-plot fixtures (k5d_clip_fixtures.h), frame by frame: the bounds drawn_path
+/// returns with the cut, bit-equal to a pass over the cut (the plot's local bounds where it is drawn
+/// whole), so a writer deciding the switch from them decides as one taking the pass; and the form
+/// each frame takes, for the record.
+struct FixtureForms {
+  std::vector<bool> plain;  // overlay_keeps_plain at each frame, on drawn_path's bounds
+  std::vector<bool> switched;  // whether the writer's own snapshot of the frame passed the switch
+  std::vector<bool> cut;    // whether the frame's plot is cut (not its sampling itself)
+  std::vector<double> magnitude;
+};
+FixtureForms fixture_forms(K5dClipFixture (*make)(Package&)) {
+  FixtureForms out;
+  Package s;
+  const K5dClipFixture f = make(s);
+  auto b = build(s);
+  EXPECT_TRUE(b);
+  if (!b) return out;
+  auto e = evaluator(*b);
+  EXPECT_TRUE(e);
+  if (!e) return out;
+  for (std::uint32_t k = 0; k < f.frames; ++k) {
+    const std::int64_t t = e->grid().frame_start(k);
+    const EvaluatedScene sc = e->evaluate(t);
+    const EvaluatedNode& n = sc.nodes[f.plot];
+    Bounds got;
+    const auto cut = drawn_path(impl_of(*e), n, f.plot, &got);
+    EXPECT_TRUE(cut) << k;
+    if (!cut) return out;
+    const Bounds want = cut == n.geometry.path ? n.local_bounds : bounds_of(*cut);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << "frame " << k;
+    out.plain.push_back(overlay_keeps_plain(affine2(n.world), got));
+    out.cut.push_back(cut != n.geometry.path);
+    out.magnitude.push_back(overlay_magnitude(affine2(n.world), got));
+    ir::Diagnostics d;
+    const std::uint64_t before = switched_draws(*e);
+    EXPECT_TRUE(e->snapshot(k, 1, d)) << "frame " << k << ": " << messages(d);
+    out.switched.push_back(switched_draws(*e) > before);
+    // The writer decides as the bounds drawn_path returns say it should.
+    EXPECT_EQ(out.switched.back(), !out.plain.back()) << "frame " << k;
+  }
+  return out;
+}
+
+TEST(CurveClip, K5dFixtureTheYEdgeTieTakesOneFormAtEveryFrame) {
+  const FixtureForms r = fixture_forms(k5d_y_edge_tie);
+  ASSERT_EQ(r.plain.size(), 4u);
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {
+    EXPECT_TRUE(r.cut[k]) << k;
+    EXPECT_EQ(r.magnitude[k], kRebaseM0) << k;  // exactly at the switch: plain
+    EXPECT_TRUE(r.plain[k]) << k;
+    EXPECT_FALSE(r.switched[k]) << k;
+  }
+  char m[64];
+  std::snprintf(m, sizeof m, "%a", r.magnitude[0]);
+  RecordProperty("form", r.plain[0] ? "plain" : "re-based");
+  RecordProperty("magnitude", m);
+}
+
+TEST(CurveClip, K5dFixtureThePannedCrossingIsPlainThenReBased) {
+  const FixtureForms r = fixture_forms(k5d_panned_crossing);
+  ASSERT_EQ(r.plain.size(), 21u);
+  EXPECT_TRUE(r.plain.front());
+  EXPECT_FALSE(r.cut.front());
+  EXPECT_FALSE(r.plain.back());
+  EXPECT_TRUE(r.cut.back());
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {  // plain through frame 10, re-based from 11
+    EXPECT_EQ(r.plain[k], k < 11) << k;
+    EXPECT_EQ(r.switched[k], k >= 11) << k;
+  }
+}
+
+TEST(CurveClip, K5dFixtureTheTurnedWorldIsCutAndDecidedFromTheCutsBounds) {
+  const FixtureForms r = fixture_forms(k5d_turned_world);
+  ASSERT_EQ(r.plain.size(), 4u);
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {
+    EXPECT_TRUE(r.cut[k]) << k;
+    EXPECT_FALSE(r.plain[k]) << k;
+    EXPECT_TRUE(r.switched[k]) << k;
+  }
 }
 
 TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {

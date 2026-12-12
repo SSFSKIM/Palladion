@@ -1,0 +1,8 @@
+# callouts.py decisive-scenes.json decisive.jsonl decisive2.jsonl
+# Ran on palladion-cpu (load 7.6 at start of rounds.py; callouts.py ran after it), Python 3.10.12, single-threaded under nice, read-only over V10's decisive record:
+#   decisive.jsonl  sha256 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d
+#   decisive2.jsonl sha256 c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+#   decisive-scenes.json sha256 d57238ce9f28010d746ff2100745817d167a4dd063c71763a8e4e379e122918c (beside this file)
+# The record itself (767 MB) is not committed; its hashes are in decisive.record beside this file.
+core: scenes 557; baked calls per scene median 1602, p90 4863, max 32204; frames with a baked call median 524, p90 861, max 1812
+sample: scenes 294; baked calls per scene median 1151, p90 4116, max 57192; frames with a baked call median 357, p90 725, max 1497

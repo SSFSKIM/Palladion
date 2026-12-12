@@ -359,6 +359,55 @@ TEST(AdmitClassPreset, AResolvedPresetIsAdmittedWithItsKey) {
   }
 }
 
+TEST(Resolution, ANativePresetWithAnEnumValueNoMemberNamesIsRefusedByName) {
+  const Registry r = registry();
+  for (DeviceClass c : {kApple, kVulkan}) {
+    S::PresetT p = preset(r);
+    p.settings->tier0_mode = S::Tier0Mode(9);
+    std::string e;
+    EXPECT_FALSE(resolve(p, r, c, &e)) << "resolution returned a table admission refuses";
+    EXPECT_NE(e.find("preset 'preview'"), std::string::npos) << e;
+    EXPECT_NE(e.find("tier0_mode"), std::string::npos) << e;
+  }
+}
+
+TEST(AdmitClassPreset, WhatResolutionReturnsAdmissionAcceptsWithTheSameKey) {
+  const Registry r = registry();
+  using Edit = std::function<void(S::PresetT&)>;
+  std::vector<std::pair<std::string, S::PresetT>> presets;
+  for (const std::string& name : builtin_preset_names()) presets.emplace_back(name, *builtin_preset(name, r));
+  const std::vector<std::pair<std::string, Edit>> edits = {
+      {"tier0_mode Analytic", [](auto& p) { p.settings->tier0_mode = S::Tier0Mode::Analytic; }},
+      {"expr_evaluator Kernel", [](auto& p) { p.settings->expr_evaluator = S::ExprEvaluator::Kernel; }},
+      {"another group", [](auto& p) { line(p, "t.blur", kApple, {"portable"}); }},
+      {"no tuning", [](auto& p) { p.tuning.reset(); }},
+  };
+  for (const auto& [what, edit] : edits) {
+    S::PresetT p = preset(r);
+    edit(p);
+    presets.emplace_back("preview, " + what, std::move(p));
+  }
+  for (const TuningField* f : r.tuning_fields())
+    for (std::uint64_t v : f->sweep) {
+      S::PresetT p = preset(r);
+      auto x = std::make_unique<S::TuningEntryT>();
+      x->name = f->name;
+      x->value = v;
+      p.tuning->entries.push_back(std::move(x));
+      presets.emplace_back("preview, " + f->name + " = " + std::to_string(v), std::move(p));
+    }
+  for (const auto& [what, p] : presets)
+    for (DeviceClass c : {kApple, kVulkan}) {
+      std::string e;
+      const auto out = resolve(p, r, c, &e);
+      ASSERT_TRUE(out) << what << ": " << e;
+      const auto in = admit_class_preset(out->buffer, &e);
+      ASSERT_TRUE(in) << what << ": " << e;
+      EXPECT_EQ(in->key, out->key) << what;
+      EXPECT_EQ(in->buffer, out->buffer) << what << ": admission repacks what resolution packed to the same bytes";
+    }
+}
+
 TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
   const Registry r = registry();
   const auto p = resolve(preset(r), r, kVulkan);
