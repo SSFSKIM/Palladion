@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <array>
@@ -18,6 +19,7 @@
 #include <set>
 #include <mutex>
 #include <condition_variable>
+#include <thread>
 #include <unordered_map>
 
 namespace palladion::gpu::detail {
@@ -48,26 +50,116 @@ class RangeImpl;
 
 using Deferred = std::vector<std::function<void()>>;
 
-// Callbacks that a destructor made (memory came back to a budget): a destructor may run under the device's lock, where
-// no callback may run, so they wait here for the next runAll, which every call makes after unlocking.
-std::mutex orphansLock;
-Deferred orphans;
-void orphan(Deferred& d) {
-    if (d.empty()) return;
-    std::lock_guard<std::mutex> l(orphansLock);
-    for (auto& f : d) orphans.push_back(std::move(f));
+// A call's own callbacks, made under the lock and run by the call after unlocking.
+void runAll(Deferred& d) {
+    for (auto& f : d) f();
     d.clear();
 }
 
-void runAll(Deferred& d) {
-    for (;;) {
-        for (auto& f : d) f();
-        d.clear();
-        std::lock_guard<std::mutex> l(orphansLock);
-        if (orphans.empty()) return;
-        d.swap(orphans);
+// The device's lock, and the one owner of the callbacks nothing else runs: a budget's room waiters, whatever credit
+// made room for them (a completion, a list's end, a drop, a resize, a destructor), and what a destructor made, since a
+// destructor may run under the lock, where no callback may run. Queued under the lock (defer), they run outside it
+// when the thread leaves the layer: when it releases its outermost hold of the lock (DeviceLock, DeviceUniqueLock), the
+// pump included. No caller decides whether to run them.
+class DeviceMutex {
+public:
+    // Recursive. Whether a hold is the thread's outermost is a count only the holder touches, so no thread-local and no
+    // atomic is added to taking the lock.
+    void lock() {
+        m_.lock();
+        ++depth_;
     }
-}
+    void unlock() { unlockOuter(); }
+    bool unlockOuter() {  // whether the thread now holds it no more
+        const bool outer = --depth_ == 0;
+        m_.unlock();
+        return outer;
+    }
+    bool outermost() const { return depth_ == 1; }  // under the lock
+    // Under the lock.
+    void defer(std::function<void()> f) {
+        pending_.push_back(std::move(f));
+        armed_.store(true, std::memory_order_release);
+    }
+    void defer(Deferred& d) {
+        for (auto& f : d) defer(std::move(f));
+        d.clear();
+    }
+    // A destructor's callbacks, made under the lock it has released: run once the thread holds it no more.
+    void settle(Deferred& d) {
+        lock();
+        defer(d);
+        if (unlockOuter()) leave();
+    }
+    // Not held by this thread: runs every deferred callback, and those they defer, until none is left.
+    void leave() {
+        while (armed_.load(std::memory_order_acquire)) {
+            Deferred d;
+            lock();
+            d.swap(pending_);
+            armed_.store(false, std::memory_order_relaxed);
+            unlock();
+            runAll(d);
+        }
+    }
+    bool tryLockElsewhere() {  // testing (deviceLockHeld)
+        if (!m_.try_lock()) return false;
+        m_.unlock();
+        return true;
+    }
+
+private:
+    std::recursive_mutex m_;
+    uint32_t depth_ = 0;
+    Deferred pending_;
+    std::atomic<bool> armed_{false};
+};
+
+class DeviceLock {
+public:
+    explicit DeviceLock(DeviceMutex& m) : m_(m) { m_.lock(); }
+    ~DeviceLock() {
+        if (m_.unlockOuter()) m_.leave();
+    }
+    DeviceLock(const DeviceLock&) = delete;
+    DeviceLock& operator=(const DeviceLock&) = delete;
+
+private:
+    DeviceMutex& m_;
+};
+
+// For a call that unlocks on its way (a hook, a wait): unlock() and lock() run nothing (the condition variable's wait
+// unlocks through them, holding its own mutex); the release at the end runs what is pending, if this was the thread's
+// outermost hold.
+class DeviceUniqueLock {
+public:
+    explicit DeviceUniqueLock(DeviceMutex& m) : m_(m) {
+        lock();
+        outer_ = m_.outermost();
+    }
+    ~DeviceUniqueLock() {
+        if (owns_) unlock();
+        if (outer_) m_.leave();
+    }
+    void lock() {
+        m_.lock();
+        owns_ = true;
+    }
+    void unlock() {
+        owns_ = false;
+        m_.unlock();
+    }
+    // Unlocked, and the thread's outermost hold: runs what is pending now (the pump's turn between deliveries).
+    void leave() {
+        if (outer_) m_.leave();
+    }
+    DeviceUniqueLock(const DeviceUniqueLock&) = delete;
+    DeviceUniqueLock& operator=(const DeviceUniqueLock&) = delete;
+
+private:
+    DeviceMutex& m_;
+    bool owns_ = false, outer_ = false;
+};
 
 enum class Verdict : uint8_t { Pending, Good, Bad };
 
@@ -126,21 +218,19 @@ public:
     }
     // Memory came back: every waiter under the same root is called, not only those on this budget's chain, since a
     // waiter on a sibling may wait for device memory (a device refusal) that this frees. A waiter retries; a call that
-    // finds no room for it is a spurious wake, and it waits again.
-    void credit(uint64_t bytes, Deferred& d) {
-        if (!bytes) return;
-        for (BudgetImpl* b = this; b; b = b->parent_) b->used_ -= std::min(bytes, b->used_);
-        root()->wakeAll(d);
-    }
+    // finds no room for it is a spurious wake, and it waits again. The waiters go to the device's deferred callbacks
+    // (DeviceMutex), which run when the crediting thread leaves the layer. A credit past what is charged is a core bug:
+    // it aborts a build with assertions, and is counted (budgetUnderruns) and clamped otherwise.
+    void credit(uint64_t bytes);
     BudgetImpl* root() {
         BudgetImpl* b = this;
         while (b->parent_) b = b->parent_;
         return b;
     }
-    void wakeAll(Deferred& d) {
-        for (auto& f : room_) d.push_back(std::move(f));
+    void wakeAll(DeviceMutex& m) {
+        for (auto& f : room_) m.defer(std::move(f));
         room_.clear();
-        for (auto& c : children_) c->wakeAll(d);
+        for (auto& c : children_) c->wakeAll(m);
     }
     // Whether this budget lies on `o`'s chain to the root or `o` on this one's.
     bool related(const BudgetImpl* o) const {
@@ -608,6 +698,7 @@ public:
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
+    uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
@@ -650,7 +741,7 @@ public:
 
     // Recursive: an object's destructor takes it, and the last reference to an object may be dropped by a call that
     // already holds it.
-    mutable std::recursive_mutex m_;
+    mutable DeviceMutex m_;
     std::condition_variable_any cv_;
     std::unique_ptr<BackendImpl> backend_;
     DeviceOptions opts_;
@@ -685,18 +776,34 @@ public:
 // ---- Budget ---------------------------------------------------------------------------------------------------------
 
 uint64_t BudgetImpl::used() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return used_;
 }
 
+void BudgetImpl::credit(uint64_t bytes) {
+    if (!bytes) return;
+    for (BudgetImpl* b = this; b; b = b->parent_) {
+        if (bytes > b->used_) {
+            ++dev_->budgetUnderruns_;
+#ifndef NDEBUG
+            std::fprintf(stderr, "palladion gpu: budget '%s' credited %llu bytes with %llu charged\n", b->name_.c_str(),
+                         static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(b->used_));
+            std::abort();
+#endif
+        }
+        b->used_ -= std::min(bytes, b->used_);
+    }
+    root()->wakeAll(dev_->m_);
+}
+
 Budget* BudgetImpl::child(std::string name, uint64_t limit) {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     children_.push_back(std::make_unique<BudgetImpl>(dev_, std::move(name), limit, this));
     return children_.back().get();
 }
 
 void BudgetImpl::whenRoom(std::function<void()> fn) {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     room_.push_back(std::move(fn));
 }
 
@@ -705,20 +812,20 @@ void BudgetImpl::whenRoom(std::function<void()> fn) {
 FrameImpl::~FrameImpl() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         released_ = true;
         maybeFinish(d);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 uint64_t FrameImpl::reserved() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return reserved_;
 }
 
 uint64_t FrameImpl::used() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return used_;
 }
 
@@ -817,13 +924,13 @@ void FrameImpl::maybeFinish(Deferred& d) {
         auto done = std::move(waitDone);
         if (done) d.push_back([done] { done(false, "the frame was released"); });
     }
-    budget_->credit(reserved_, d);
+    budget_->credit(reserved_);
     reserved_ = 0;
     dev_->serveGrowths(d);
 }
 
 std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (released_) return {};
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
@@ -858,7 +965,7 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
     Deferred d;
     Grow result = Grow::Granted;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         const uint64_t size = alignUp(bytes);
         if (released_ || waiting) {
             result = Grow::Refused;
@@ -884,7 +991,7 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
                     if (!granted) {
                         Deferred dd;
                         {
-                            std::lock_guard<std::recursive_mutex> ll(self->dev_->m_);
+                            DeviceLock ll(self->dev_->m_);
                             self->refuseStreams(key, "growth refused: " + why, dd);
                         }
                         runAll(dd);
@@ -920,7 +1027,7 @@ void FrameImpl::refuseStreams(uint32_t key, const std::string& why, Deferred& d)
 void FrameImpl::release() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (released_) return;
         released_ = true;
         maybeFinish(d);
@@ -986,38 +1093,38 @@ void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
 RangeImpl::~RangeImpl() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (index_ != kNoTableIndex) dev_->backend_->releaseTableEntry(index_);
         dev_->freeAlloc(alloc);
-        budget_->credit(charged, d);
+        budget_->credit(charged);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 RangeState RangeImpl::state() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 std::string RangeImpl::refusal() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return refusal_;
 }
 
 TableIndex RangeImpl::index() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return texture_ && state_ == RangeState::Published ? index_ : kNoTableIndex;
 }
 
 bool RangeImpl::publish() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (state_ != RangeState::Allocated) return false;
     state_ = RangeState::Published;
     return true;
 }
 
 void RangeImpl::retire() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     retired = true;
     if (state_ != RangeState::Refused) state_ = RangeState::Retired;
 }
@@ -1025,17 +1132,17 @@ void RangeImpl::retire() {
 StagedImpl::~StagedImpl() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (alloc.id) {
             dev_->freeAlloc(alloc);
-            dev_->resident_->credit(charged, d);
+            dev_->resident_->credit(charged);
         }
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 bool StagedImpl::commit() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (!alloc.id || range_->state_ != RangeState::Allocated) return false;
     range_->state_ = RangeState::Uploading;
     const Allocation staging = alloc;
@@ -1061,32 +1168,32 @@ bool StagedImpl::commit() {
 OwnedAlloc::~OwnedAlloc() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        DeviceLock l(dev->m_);
         dev->freeAlloc(a);
-        if (budget) budget->credit(charged, d);
+        if (budget) budget->credit(charged);
     }
-    orphan(d);
+    dev->m_.settle(d);
 }
 
 ProductImpl::~ProductImpl() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     mem.clear();  // no recording binds it (each holds the product): its memory goes now, and its charge
 }
 
 ProductState ProductImpl::state() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 Location ProductImpl::location(size_t i) const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return i < mem.size() ? Location{mem[i]->a.buffer, 0} : Location{};
 }
 
 bool ProductImpl::resize(size_t i, uint64_t bytes) {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes) return false;
         if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
         // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
@@ -1119,25 +1226,25 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
 SurfaceImpl::~SurfaceImpl() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        DeviceLock l(dev_->m_);
         for (const Allocation& a : allocs) dev_->freeAlloc(a);
-        dev_->surface_->credit(charged, d);
+        dev_->surface_->credit(charged);
     }
-    orphan(d);
+    dev_->m_.settle(d);
 }
 
 SurfaceState SurfaceImpl::state() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_;
 }
 
 Serial SurfaceImpl::finishedBy() const {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     return state_ == SurfaceState::Finished ? finishSerial : 0;
 }
 
 bool SurfaceImpl::give() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (state_ != SurfaceState::Finished || !finisher || finishSerial > dev_->delivered_) return false;
     if (finisher.verdict() != Verdict::Good) return false;
     state_ = SurfaceState::ConsumerHeld;
@@ -1151,7 +1258,7 @@ bool SurfaceImpl::give() {
 }
 
 bool SurfaceImpl::released() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
+    DeviceLock l(dev_->m_);
     if (state_ != SurfaceState::ConsumerHeld) return false;
     state_ = SurfaceState::Free;
     return true;
@@ -1160,17 +1267,17 @@ bool SurfaceImpl::released() {
 // ---- Recordings -----------------------------------------------------------------------------------------------------
 
 bool RecordingImpl::settled(uint32_t segment) const {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     return segment < ledger->verdict.size() && ledger->verdict[segment] != Verdict::Pending;
 }
 
 RecordingState RecordingImpl::state() const {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     return state_;
 }
 
 std::string RecordingImpl::refusal() const {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     return refusal_;
 }
 
@@ -1265,7 +1372,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
     Deferred d;
     Pin p;
     {
-        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        DeviceLock l(dev->m_);
         auto r = std::static_pointer_cast<RangeImpl>(range);
         if (!live()) return p;
         if (!r || r->retired || (r->state_ != RangeState::Uploading && r->state_ != RangeState::Published)) {
@@ -1291,12 +1398,12 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
 }
 
 void RecordingImpl::onSegment(std::function<void(SegmentEvent&)> fn) {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     segmentHook = std::move(fn);
 }
 
 void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
-    std::unique_lock<std::recursive_mutex> l(dev->m_);
+    DeviceUniqueLock l(dev->m_);
     if (!doneFired) {
         doneHook = std::move(fn);
         return;
@@ -1307,7 +1414,7 @@ void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
 }
 
 std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     if (slot >= slots.size() || !derived || !derived->invalid.empty()) return {};
     const SlotDecl& sd = graph->slots[slot];
     if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
@@ -1328,7 +1435,7 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
 }
 
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
-    std::lock_guard<std::recursive_mutex> l(dev->m_);
+    DeviceLock l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
     if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
     if (!timestamps[pass]) return std::nullopt;
@@ -1343,19 +1450,19 @@ RecordingImpl::~RecordingImpl() {
     for (auto& list : lists_) list->nat.reset();
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        DeviceLock l(dev->m_);
         listsRecording = 0;
         if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
         else maybeDone(d);
         releaseHeld(d);
     }
-    orphan(d);
+    dev->m_.settle(d);
 }
 
 void RecordingImpl::drop() {
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(dev->m_);
+        DeviceLock l(dev->m_);
         if (!live()) return;
         stop(RecordingState::Dropped, "dropped by its owner", d);
     }
@@ -1367,7 +1474,7 @@ void RecordingImpl::drop() {
 // What an open pass names of its slots, while its recording is live: after a stop, nothing (gpu.h, PassEncoder).
 uint64_t PassImpl::address(uint32_t use) const {
     RecordingImpl& r = *list->rec;
-    std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+    DeviceLock l(r.dev->m_);
     const PassDecl& pd = r.graph->passes[pass];
     if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return 0;
     const uint32_t slot = r.graph->uses[pd.firstUse + use].slot;
@@ -1377,7 +1484,7 @@ uint64_t PassImpl::address(uint32_t use) const {
 
 uint64_t PassImpl::handle(uint32_t use) const {
     RecordingImpl& r = *list->rec;
-    std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+    DeviceLock l(r.dev->m_);
     const PassDecl& pd = r.graph->passes[pass];
     if (!open || !r.live() || use >= pd.useCount) return 0;
     const UseDecl& u = r.graph->uses[pd.firstUse + use];
@@ -1405,7 +1512,7 @@ SlotView PassImpl::view(uint32_t use) const {
 
 void* PassImpl::native() {
     {
-        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        DeviceLock l(list->rec->dev->m_);
         if (!open || !list->rec->live()) return nullptr;
     }
     return list->nat ? list->nat->native() : nullptr;
@@ -1413,7 +1520,7 @@ void* PassImpl::native() {
 
 Location PassImpl::location(uint32_t use) const {
     RecordingImpl& r = *list->rec;
-    std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+    DeviceLock l(r.dev->m_);
     const PassDecl& pd = r.graph->passes[pass];
     if (!open || !r.live() || use >= pd.useCount || (pd.flags & kPassNoAddress)) return {};
     const SlotBind& sb = r.slots[r.graph->uses[pd.firstUse + use].slot];
@@ -1425,7 +1532,7 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     Deferred d;
     bool ok = true;
     {
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        DeviceLock l(r.dev->m_);
         std::string why;
         const PassDecl& pd = r.graph->passes[pass];
         // A recording that stopped records nothing more: its refusal (or the failure that stopped it) was counted once.
@@ -1455,7 +1562,7 @@ void PassImpl::bump(const BumpPool& b) {
     RecordingImpl& r = *list->rec;
     Deferred d;
     {
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        DeviceLock l(r.dev->m_);
         const PassDecl& pd = r.graph->passes[pass];
         std::string why;
         const bool guarded = b.form == BumpForm::Guarded;
@@ -1510,7 +1617,7 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
     Deferred d;
     bool ok = true;
     {
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        DeviceLock l(r.dev->m_);
         const PassDecl& pd = r.graph->passes[pass];
         for (const BumpPool& b : pools) {
             const uint32_t slot = r.graph->uses[pd.firstUse + b.use].slot;
@@ -1562,7 +1669,7 @@ void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushByte
         return;
     SlotView v;
     {
-        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        DeviceLock l(list->rec->dev->m_);
         v = view(use);
     }
     list->nat->dispatchIndirect(*p, push, pushBytes, v, offset);
@@ -1575,7 +1682,7 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
     if (!check(p, pushBytes, int(use), "drawIndirect") || !list->nat) return;
     SlotView v;
     {
-        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        DeviceLock l(list->rec->dev->m_);
         v = view(use);
     }
     list->nat->drawIndirect(*p, push, pushBytes, v, offset);
@@ -1583,7 +1690,7 @@ void PassImpl::drawIndirect(Pipeline* p, const void* push, uint32_t pushBytes, u
 
 void PassImpl::end() {
     {
-        std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
+        DeviceLock l(list->rec->dev->m_);
         if (!open) return;
         open = false;
     }
@@ -1603,13 +1710,13 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         std::shared_ptr<const PassGraph> g;
         uint64_t id = 0;
         {
-            std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+            DeviceLock l(r.dev->m_);
             if (r.live()) g = r.graph, id = r.id_;
         }
         if (g) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({id, index, g}));
     }
     {
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        DeviceLock l(r.dev->m_);
         const PassGraph& g = *r.graph;
         if (!r.live()) {
             // A refused or dropped recording opens nothing (its refusal was counted once).
@@ -1809,7 +1916,7 @@ bool ListImpl::end() {
     Deferred d;
     bool ok = false;
     {
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        DeviceLock l(r.dev->m_);
         if (!r.live() || ended) {
         } else if (enc.open) {
             r.refuse("end: list " + std::to_string(index) + " has a pass open", d);
@@ -1827,7 +1934,7 @@ bool ListImpl::end() {
         if (!ended) nat.reset();
         Deferred d2;
         {
-            std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+            DeviceLock l(r.dev->m_);
             finish(d2);
         }
         runAll(d2);
@@ -1836,7 +1943,7 @@ bool ListImpl::end() {
         if (nat) nat->end();
         Deferred d2;
         {
-            std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+            DeviceLock l(r.dev->m_);
             if (r.live() && !ended) {
                 ended = true;
                 ++r.segs[r.derived->segmentOfList[index]].listsEnded;
@@ -1874,7 +1981,7 @@ DeviceImpl::~DeviceImpl() {
 }
 
 Serial DeviceImpl::finished() const {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     return delivered_;
 }
 
@@ -1892,7 +1999,7 @@ Reservation DeviceImpl::need(const PassGraph& g) {
 }
 
 Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
     Admission out;
     const uint64_t parts[4] = {alignUp(r.scratch), alignUp(r.stream), alignUp(r.readback), alignUp(r.textures)};
@@ -1952,7 +2059,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     Deferred d;
     auto r = std::make_shared<RecordingImpl>();
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         r->dev = this;
         r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
@@ -2010,6 +2117,8 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                     auto p = std::static_pointer_cast<ProductImpl>(b.product);
                     if (!p || b.component >= p->comps_.size()) {
                         why = "slot " + r->slotName(s) + " is bound to no product component";
+                    } else if (p->dev_ != this) {  // its state is another device's, under that device's lock
+                        why = "slot " + r->slotName(s) + " is bound to product '" + p->label_ + "' of another device";
                     } else if (!bound.insert({p.get(), b.component}).second) {
                         why = "two slots are bound to component " + std::to_string(b.component) + " of product '" +
                               p->label_ + "'";
@@ -2028,6 +2137,10 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
                     auto sf = std::static_pointer_cast<SurfaceImpl>(b.surface);
                     if (!sf || b.plane >= sf->planes_.size()) {
                         why = "slot " + r->slotName(s) + " is bound to no surface plane";
+                        continue;
+                    }
+                    if (sf->dev_ != this) {
+                        why = "slot " + r->slotName(s) + " is bound to surface '" + sf->label_ + "' of another device";
                         continue;
                     }
                     if (!bound.insert({sf.get(), b.plane}).second) {
@@ -2313,7 +2426,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         bool refused = false;
         // Every segment first: in order, ready, and behind what it reads.
         std::map<RecordingImpl*, uint32_t> nextOf;
@@ -2488,7 +2601,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 }
 
 void DeviceImpl::pump() {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
     for (;;) {
@@ -2505,7 +2618,7 @@ void DeviceImpl::pump() {
         if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
             Deferred d;
             for (Upload& up : u->second) {
-                resident_->credit(up.charged, d);
+                resident_->credit(up.charged);
                 freeAlloc(up.staging);
             }
             uploadsInFlight_.erase(u);
@@ -2585,6 +2698,7 @@ void DeviceImpl::pump() {
         delivered_ = serial;
         cv_.notify_all();
         l.unlock();
+        l.leave();  // what this delivery deferred (a credit's waiters, a destructor's callbacks) runs now
         for (auto& fn : waiters) fn(c);
         l.lock();
     }
@@ -2592,7 +2706,7 @@ void DeviceImpl::pump() {
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (serial <= delivered_) {
         const Completion c = completions_[serial];
         l.unlock();
@@ -2613,7 +2727,7 @@ void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)
 Serial DeviceImpl::mark() {
     Serial serial;
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         auto rec = std::make_shared<SubmissionRec>();
         rec->mark = true;
         SubmissionState& s = newSubmission(rec);
@@ -2625,7 +2739,7 @@ Serial DeviceImpl::mark() {
 }
 
 Completion DeviceImpl::wait(Serial serial) {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    DeviceUniqueLock l(m_);
     if (serial >= nextSerial_) throw SubmissionFailed(serial, Outcome::Failed, "no such submission");
     cv_.wait(l, [&] { return delivered_ >= serial; });
     const Completion c = completions_[serial];
@@ -2636,7 +2750,7 @@ Completion DeviceImpl::wait(Serial serial) {
 }
 
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
     auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), false);
     const uint64_t size = alignUp(bytes);
@@ -2655,7 +2769,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
 }
 
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
     const uint64_t bytes = textureBytes(t);
     auto r = std::make_shared<RangeImpl>(this, b, bytes, std::move(label), true);
@@ -2677,7 +2791,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
 }
 
 std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& range) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     auto r = std::static_pointer_cast<RangeImpl>(range);
     auto s = std::make_unique<StagedImpl>(this, r);
     if (!r || r->state_ != RangeState::Allocated) return s;
@@ -2691,7 +2805,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
 
 Serial DeviceImpl::flushUploads() {
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         if (!queuedUploads_.empty()) {
             auto rec = std::make_shared<SubmissionRec>();
             SubmissionState& s = newSubmission(rec);
@@ -2704,7 +2818,7 @@ Serial DeviceImpl::flushUploads() {
 }
 
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     BudgetImpl* b = ours(budget);
     auto p = std::make_shared<ProductImpl>(this, b, std::move(comps), std::move(label));
     uint64_t total = 0;
@@ -2738,7 +2852,7 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
 }
 
 std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     uint64_t total = 0;
     for (const PlaneDesc& p : sf->planes_) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
@@ -2789,7 +2903,7 @@ std::shared_ptr<Pipeline> DeviceImpl::renderPipeline(const RenderPipelineDesc& d
 }
 
 std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     auto& r = static_cast<RecordingImpl&>(rec);
     if (slot >= r.slots.size() || !r.slots[slot].cpu) return {};
     const SlotDecl& sd = r.graph->slots[slot];
@@ -2802,7 +2916,7 @@ std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
 void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what, uint64_t gpuStartNs,
                                  uint64_t gpuEndNs) {
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         auto it = subs_.find(serial);
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
@@ -2815,7 +2929,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
 
 void DeviceImpl::backendLost(const std::string& what) {
     {
-        std::lock_guard<std::recursive_mutex> l(m_);
+        DeviceLock l(m_);
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;
@@ -2832,7 +2946,7 @@ void DeviceImpl::raise(const std::string& what) {
         countAgainst(*tlSubmitting, what);
         return;
     }
-    std::lock_guard<std::recursive_mutex> l(m_);
+    DeviceLock l(m_);
     if (tlRecording) {
         auto it = live_.find(tlRecording);
         if (auto r = it == live_.end() ? nullptr : it->second.lock()) {
@@ -2879,10 +2993,23 @@ Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 size_t trackedByteWrites(Recording& r) {
     auto& ri = static_cast<RecordingImpl&>(r);
-    std::lock_guard<std::recursive_mutex> l(ri.dev->m_);
+    DeviceLock l(ri.dev->m_);
     size_t n = 0;
     for (const auto& [slot, w] : ri.byteWrites) n += w.size();
     return n;
+}
+
+uint64_t budgetUnderruns(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    DeviceLock l(di.m_);
+    return di.budgetUnderruns_;
+}
+
+bool deviceLockHeld(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    bool free = false;
+    std::thread([&] { free = di.m_.tryLockElsewhere(); }).join();
+    return !free;
 }
 
 }  // namespace palladion::gpu::detail

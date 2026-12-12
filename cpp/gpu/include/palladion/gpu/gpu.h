@@ -207,9 +207,10 @@ public:
     virtual uint64_t used() const = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
-    // `fn` is called once, on the completion thread, when memory has come back to this budget or to any budget under
-    // the same root (a sibling's release may free the device memory a refusal waited for); the caller retries, and
-    // waits again if there is still no room.
+    // `fn` is called once, when memory has come back to this budget or to any budget under the same root (a sibling's
+    // release may free the device memory a refusal waited for): by the thread whose call into the layer gave it back
+    // (a completion's, a list's end, a drop, a resize, a release), before that call returns, and never under the
+    // device's lock. The caller retries, and waits again if there is still no room.
     virtual void whenRoom(std::function<void()> fn) = 0;
 };
 
