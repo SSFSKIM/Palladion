@@ -90,6 +90,7 @@ TEST(Products, ASecondProducerAndAReaderSubmittedBeforeItsProducerAreRefused) {
     auto f1 = testkit::admit(*d, rd.g);
     auto r1 = d->record(f1, rd.g, bindProduct(rd.g, rd.P, P));
     EXPECT_EQ(recordAndSubmit(*d, r1, rd.g, 0, *f1, copyAll), 0u);
+    EXPECT_NE(r1->refusal().find("before its producer is submitted"), std::string::npos) << r1->refusal();
     // The producer, then a reader: its bytes.
     ASSERT_NE(recordAndSubmit(*d, rp, prod.g, 0, *fp, writeWith(*write, 17)), 0u) << rp->refusal();
     auto f2 = testkit::admit(*d, rd.g);
@@ -226,7 +227,9 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     auto fl = testkit::admit(*d, rd.g);
     auto late = d->record(fl, rd.g, bindProduct(rd.g, rd.P, P));
     EXPECT_EQ(recordAndSubmit(*d, late, rd.g, 0, *fl, copyAll), 0u);
-    EXPECT_NE(late->refusal().find("product 'p'"), std::string::npos) << late->refusal();
+    EXPECT_NE(late->refusal().find("product 'p', which had failed when this recording bound it"), std::string::npos)
+        << late->refusal();
+    EXPECT_EQ(late->refusal().find("before its producer is submitted"), std::string::npos) << late->refusal();
     std::printf("[gpu-battery] %s: a reader recorded after its product failed: %s\n", testkit::executor().c_str(),
                 late->refusal().c_str());
     // Produced again: a reader recorded behind the new producer reads its bytes.

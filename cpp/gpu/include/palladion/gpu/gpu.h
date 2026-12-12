@@ -316,8 +316,9 @@ enum class ProductState : uint8_t {
 };
 // A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
 // submitted after the producer failed it is accepted and Invalidated, and gets no bytes; a reader recorded while the
-// product is Failed names no producer, so its segment is refused at submit, by the product's name, and stays refused
-// once a new producer has begun (the product was produced again after it bound it). Its owner records the reader again
+// product is Failed names no producer, so its segment is refused at submit, by the product's name and as having
+// failed when the reader bound it (not as a producer not yet submitted), and stays refused once a new producer has
+// begun (the product was produced again after it bound it). Its owner records the reader again
 // once the new producer is recorded, and submits it behind that producer.
 
 // A shared-derived product: components produced by one recording, readable together once the segment holding the

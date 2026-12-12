@@ -828,6 +828,7 @@ struct SlotBind {
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
     uint64_t productGeneration = 0;
+    bool productFailed = false;  // a product read here was Failed when bound: no producer to wait for (its refusal)
 };
 
 struct SegState {
@@ -3545,6 +3546,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                 } else {
                                     seed.writerSeen = true;
                                 }
+                                sb.productFailed = p->state_ == ProductState::Failed;
                                 sb.productGeneration = p->generation;
                             }
                         } else if (sd.own == Ownership::EncoderSurface) {
@@ -3728,6 +3730,10 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                     ProductImpl& p = *sb.product;
                     if (p.generation != sb.productGeneration)
                         why = "product '" + p.label_ + "' was produced again after this recording bound it";
+                    else if (sb.productFailed)
+                        why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
+                              "', which had failed when this recording bound it: record the reader again behind the "
+                              "product's next producer";
                     else if (sb.producedBy ? !submitted(sb.producedBy) : p.state_ != ProductState::Complete)
                         why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
                               "' before its producer is submitted";
