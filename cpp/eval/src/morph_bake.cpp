@@ -447,8 +447,9 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::ExprPath:
     case S::PathSource::Morph: return g;
     case S::PathSource::LatticeLines:  // drawn from the view group's world (its levels and window), as a curve's sampling is; unreachable while scene.cpp refuses a lattice endpoint (C3 V7)
+    case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }

@@ -959,8 +959,10 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.lattice = std::move(spec);
       return true;
     }
+    case S::PathSource::StepTrail:  // C3 V7 (package.fbs StepTrail): evaluated from its head's next commit
+      return unsupported(name + ": a StepTrail path is not evaluated yet", std::int32_t(i));
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
