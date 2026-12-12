@@ -59,7 +59,7 @@ plays at the wrapper's rate and length, so progress is read in `changes()` (or
 from __future__ import annotations
 
 from palladion.rate import smooth
-from palladion.timeline.animation import Animation, _lagged
+from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
 
 
@@ -107,8 +107,6 @@ class ManimAnimation(HandOver, Animation):
         if not self.reverse_rate_function:
             return super().alpha(p, index, count)
         lag = self.lag_ratio
-        if count > 1 and lag != 0:
-            _lagged(self, count)
         full = (count - 1) * lag + 1
         return self.rate_func(1 - (p * full - index * lag))
 

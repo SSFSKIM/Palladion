@@ -40,8 +40,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import (_LAGGED, _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait,
-                        played)
+from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
 from . import owners
 from .presence import PresenceMixin, _Event, _name
@@ -341,14 +340,7 @@ class Compiler(PresenceMixin):
         self._hooks("_plan")
         self._write_generated()
         self._updaters("_plan_updaters")
-        self._lagged: dict = {}  # leaf id -> (leaf, the animation lagging, its parts): `_count_lagged`
-        token = _LAGGED.set(self._count_lagged)
-        try:
-            self.emit_leaves()
-        finally:
-            _LAGGED.reset(token)
-        if self.frame_clock == "manim":
-            self._f1_lagged()
+        self.emit_leaves()
         self._updaters("_emit_updaters")
         self._check_clocked()
         self._check_stretches()
@@ -576,8 +568,8 @@ class Compiler(PresenceMixin):
 
     # The rate functions this build takes as holding their end values outside [0, 1] and rising
     # monotonically from 0 to 1 within it (`unit_interval` in `palladion.rate`, checked by a test),
-    # matched by identity: a part the lowering lags past its ends under any other is refused
-    # (`_f1_lagged`, lag_subalpha.out, lag_parts.out).
+    # matched by identity: a short item that lags several parts is admitted only under one of
+    # these and a positive lag (`_guard`'s G4, short_lagged.out).
     _PROVED_RATES = ("linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from",
                      "slow_into", "double_smooth", *(f"ease_{w}_{k}" for w in ("in", "out", "in_out")
                                                     for k in ("sine", "quad", "cubic", "quart", "quint", "expo",
@@ -618,6 +610,23 @@ class Compiler(PresenceMixin):
             pass
         return out
 
+    @staticmethod
+    def _reads(x, writes: dict) -> dict:
+        """`node id -> node` that leaf `x` only reads while it plays: the family of every handle
+        it holds (`_handles`: a source it copies, a path, an argument, a point) outside what it
+        writes (`writes`, its `_footprint`). test_frame_clock.py's exported-class ratchet holds
+        each class to what the release reads."""
+        out = {}
+        try:
+            hs = list(x._handles())
+        except Exception:
+            hs = []
+        for m in hs:
+            for n in (m.family_nodes() if hasattr(m, "family_nodes") else ()):
+                if id(n) not in writes:
+                    out[id(n)] = n
+        return out
+
     def _f1_cowrites(self) -> None:
         """Part 1's co-written objects (the frame-clock plan's section 10; page v4): under
         Manim's frame clock the build draws no object two leaves of one play write. Each root
@@ -630,9 +639,10 @@ class Compiler(PresenceMixin):
           type: changespeed_short.out, writers_edge.out C1-C8);
         - two `.animate` builders of one receiver in one play, in any placement (they share one
           target in the release: writers_partition.out 906, 924, 1056; builders_order.out);
-        - two leaves whose footprints (`_footprint`) share a family (one node, or one above
-          the other), whatever properties each writes and however they are scheduled, a
-          Succession's members in turn included. In the release each leaf of a play writes its
+        - two leaves whose footprints share a family (one node, or one above the other) where
+          at least one of them writes it (`_footprint`; the other may only read it,
+          `_reads`), whatever properties each writes and however they are scheduled, a
+          Succession's members in turn included; two readers build (readers.out). In the release each leaf of a play writes its
           whole object on every frame from its begin copy toward its target, so the last one
           listed is what is drawn (writers_partition.out, writers_edge.out,
           writers_adversarial.out); members of a group start on the copy taken when the group
@@ -686,7 +696,8 @@ class Compiler(PresenceMixin):
                 return
             if isinstance(p, Wait):
                 return
-            out.append({"x": p, "fp": footprint(p), "chain": chain})
+            fp = footprint(p)
+            out.append({"x": p, "fp": fp, "rd": self._reads(p, fp), "chain": chain})
 
         def ancestors(n):
             q = n.parent
@@ -705,11 +716,14 @@ class Compiler(PresenceMixin):
             return None
 
         def family(u, w):
-            for n in u["fp"].values():
-                for m in w["fp"].values():
-                    r = related(n, m)
-                    if r is not None:
-                        return n, m, r
+            """The first conflict of `u` and `w`: (n, m, relation, how), `how` "write" where both
+            write, "reads" where `u` writes and `w` reads, "writes" where `u` reads and `w` writes."""
+            for a_, b_, how in (("fp", "fp", "write"), ("fp", "rd", "reads"), ("rd", "fp", "writes")):
+                for n in u[a_].values():
+                    for m in w[b_].values():
+                        r = related(n, m)
+                        if r is not None:
+                            return n, m, r, how
             return None
 
         for child in roots:
@@ -734,66 +748,36 @@ class Compiler(PresenceMixin):
                     hit = family(u, w)
                     if hit is None:
                         continue
-                    n, m, rel = hit
+                    n, m, rel, how = hit
                     common = None
                     for g, h in zip(u["chain"], w["chain"]):
                         if g is not h:
                             break
                         common = g
                     A, B = type(u["x"]).__name__, type(w["x"]).__name__
-                    who = (f"{A} at {_line(u['x'])} and {B} at {_line(w['x'])} both write {_name(n)}" if rel == ""
-                           else f"{A} at {_line(u['x'])} writes {_name(n)} and {B} at {_line(w['x'])} its {rel} "
-                                f"{_name(m)}")
+                    la, lb = _line(u["x"]), _line(w["x"])
+                    if how == "write":
+                        who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
+                               f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
+                    else:
+                        v1, v2 = ("writes", "reads") if how == "reads" else ("reads", "writes")
+                        who = (f"{A} at {la} {v1} {_name(n)} and {B} at {lb} {v2} it" if rel == "" else
+                               f"{A} at {la} {v1} {_name(n)} and {B} at {lb} {v2} its {rel} {_name(m)}")
+                    both = how == "write"
                     if common is not None:
                         raise NotImplementedError(
                             f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
-                            "this build does not draw an object two members of one group write.")
+                            "this build does not draw an object " + ("two members of one group write." if both else
+                                                                     "one member of a group writes and another reads."))
                     if not u["chain"] or not w["chain"]:
                         raise NotImplementedError(
-                            f"{who} in {play}: {clock_text} this build does not draw an object two animations of "
-                            "one play write on one frame.")
+                            f"{who} in {play}: {clock_text} this build does not draw an object " +
+                            ("two animations of one play write on one frame." if both else
+                             "one animation of a play writes and another reads."))
                     raise NotImplementedError(
                         f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
-                        "animations on two branches of a play, so it does not draw an object both write.")
-
-    def _count_lagged(self, x, count: int) -> None:
-        """`Animation.alpha`'s record, while the leaves emit (`emit_leaves`): animation `x`
-        (the leaf emitting, or a part of it: a morph of a TransformMatchingShapes, the builder
-        a Rotate lowers to) gave `count` parts their own progress under its lag."""
-        leaf = self.current if self.current is not None else x
-        got = self._lagged.get(id(leaf))
-        if got is None or count > got[2]:
-            self._lagged[id(leaf)] = (leaf, x, count)
-
-    def _f1_lagged(self) -> None:
-        """Part 1's lagged parts (the frame-clock plan's section 10): under Manim's frame clock
-        a leaf whose lowering gave several parts their own progress under a lag (Manim's
-        `get_sub_alpha`, unclipped: `rate(alpha * full - i * lag)`, `full = 1 + (n - 1) * lag`)
-        is refused where a part's progress leaves [0, 1] on the play's frames (lag_ratio above
-        0, or below -1 / (n - 1)) and its rate function is not one of `_PROVED_RATES`, by
-        identity: the release feeds that progress to the rate function, which may turn it into
-        a value beyond its ends (lag_subalpha.out). The parts are the lowering's own
-        (`_count_lagged`): a morph's aligned pairs and a fade-transform's target copy count
-        (lag_parts.out); a class the release moves whole, at one progress (MoveAlongPath,
-        Rotating), lags nothing and is not here."""
-        from palladion import rate as RATE
-
-        proved = {id(getattr(RATE, n)) for n in self._PROVED_RATES}
-        rate_name = {id(getattr(RATE, n)): n for n in dir(RATE) if callable(getattr(RATE, n, None))}
-        for leaf, x, n in self._lagged.values():
-            lag = float(x.lag_ratio)
-            if not (lag > 0 or (n - 1) * lag + 1 < 0) or id(x.rate_func) in proved:
-                continue
-            child = self.root_child(leaf)
-            if not self._positive(child):
-                continue
-            f = x.rate_func
-            raise NotImplementedError(
-                f"{type(leaf).__name__} at {_line(leaf)} lags its {n} parts (lag_ratio {x.lag_ratio!r}) under the "
-                f"rate function {rate_name.get(id(f), getattr(f, '__name__', repr(f)))} in the play at "
-                f"{_line(child)}: under Manim's frame clock (Scene(frame_clock=\"manim\")) the release gives a part "
-                "a progress past 1 or below 0, which that rate function may turn into a value beyond its ends, so "
-                "this build does not draw it.")
+                        "animations on two branches of a play, so it does not draw an object " +
+                        ("both write." if both else "one writes and the other reads."))
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -811,6 +795,11 @@ class Compiler(PresenceMixin):
         - G3: it introduces or places something at its end, or removes something it does
           not leave invisible (`Animation._ends_invisible`), or that its rate function draws
           again from its end on (`_turns_back`).
+        - G4 (checked first): a leaf of it, at any depth, groups giving no exemption, lags
+          more than one part (its handles' family members with points) under a lag other
+          than a positive one, or under a rate function, as authored, not in `_PROVED_RATES`:
+          the release applies it past its end at each part's own progress
+          (short_lagged.out).
 
         A `Succession`, and a `Succession`'s member at any depth, is not refused by G1 or G2:
         the release finishes each member at its hand-off and the last where the time reaches
@@ -820,14 +809,35 @@ class Compiler(PresenceMixin):
         (`_short_remedy`)."""
         from .presence import _subtree
 
+        from palladion import rate as RATE
+
         f = self.core.frame
         items = [(a, self.fixed_flicks[id(iv)] // f) for a, iv in self._f1_items] + \
             list(self.__dict__.get("_f1_successions", ()))
         stepped = self.__dict__.get("_stepped", set())
+        proved = {id(getattr(RATE, n)) for n in self._PROVED_RATES}
+        rate_name = {id(getattr(RATE, n)): n for n in dir(RATE) if callable(getattr(RATE, n, None))}
         for a, own in items:
             child = self.root_child(a)
             if not self._positive(child) or own >= self.frames(child):
                 continue
+            # G4: a short item's leaf, at any depth, that lags several parts (short_lagged.out)
+            for x in _played_leaves(a):
+                if isinstance(x, AnimationGroup) or not isinstance(x, Animation):
+                    continue
+                lag = getattr(x, "lag_ratio", 0) or 0
+                n = sum(len(m.family_members_with_points()) for m in x.mobjects
+                        if hasattr(m, "family_members_with_points"))
+                if n > 1 and lag != 0 and not (lag > 0 and id(x.rate_func) in proved):
+                    rf = x.rate_func
+                    X = type(x).__name__
+                    self._refuse_short(
+                        a, child, f"{X} at {_line(x)} lags its {n} parts (lag_ratio {lag!r}) under the rate function "
+                                  f"{rate_name.get(id(rf), getattr(rf, '__name__', repr(rf)))}, and each part would "
+                                  f"hold from {type(a).__name__}'s end what it shows there",
+                        f"Manim applies {X} past its end on each frame to the play's end, each part at its own "
+                        "progress, and only a positive lag under a rate function that holds its ends keeps every "
+                        "part at its end")
             # a Succession's members are finished at its hand-offs and its last one where the time
             # reaches its end, its own end here, and finish resumes updating (resume.out): G1 and
             # G2 read only what the item suspends outside every Succession
@@ -873,8 +883,7 @@ class Compiler(PresenceMixin):
         """Whether remover `x`, a leaf of its play that leaves its subjects invisible at its end
         (`_ends_invisible`), is applied past its end at a value other than its end's: the
         release applies it at its progress 1 and past it on each frame to the play's end, each
-        part at its own progress under a lag (lag_subalpha.out; the parts the lowering counted,
-        `_count_lagged`), and a rate function whose value there is not 1 leaves its subjects
+        part at its own progress under a lag (lag_subalpha.out), and a rate function whose value there is not 1 leaves its subjects
         in another state than its end's (gap_edges.out R1: `t * (2 - t)` draws them again;
         past_end.out: `t -> t` takes the opacity below 0, drawn as none)."""
         if not list(x.removes()) or not x._ends_invisible():
@@ -882,7 +891,8 @@ class Compiler(PresenceMixin):
         R, T_ = self._run_time(x), self._period()
         if not R:
             return False
-        n = self._lagged[id(x)][2] if id(x) in self.__dict__.get("_lagged", {}) else 1  # the lowering's parts
+        n = sum(len(m.family_members_with_points()) for m in x.mobjects if hasattr(m, "family_members_with_points"))
+        n = max(n, 1)
         try:
             return any(float(x.alpha(k * T_ / R, i, n)) != 1.0 for k in range(self.frames(child))
                        if k * T_ / R >= 1 for i in range(n))
