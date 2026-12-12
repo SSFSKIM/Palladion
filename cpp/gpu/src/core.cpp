@@ -4474,7 +4474,15 @@ uint64_t budgetUnderruns(Device& d) {
 
 uint64_t creditsOnThisThread() { return tlCredits; }
 
-void waiveIndirectHangRule(Device& d) { static_cast<DeviceImpl&>(d).indirectHangRuleWaived_ = true; }
+void waiveIndirectHangRule(Device& d) {
+    auto& di = static_cast<DeviceImpl&>(d);
+    if (!di.backend_->runsNoKernel()) {
+        std::fprintf(stderr, "palladion gpu: detail::waiveIndirectHangRule on a device that runs kernels: the hang rule "
+                             "is waived only on a trace device\n");
+        std::abort();
+    }
+    di.indirectHangRuleWaived_ = true;
+}
 
 bool deviceLockHeld(Device& d) {
     auto& di = static_cast<DeviceImpl&>(d);

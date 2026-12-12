@@ -5,6 +5,8 @@
 
 #include "differential.h"
 
+namespace shaders = palladion::gpu::battery;
+
 namespace palladion::gpu::battery {
 namespace {
 

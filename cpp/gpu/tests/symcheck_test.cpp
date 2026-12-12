@@ -1128,9 +1128,12 @@ TEST(SymCheckIndirect, TheArgumentWriteBeforeItsIndirectUse) {
     }
 }
 
-// (ii) A write that must land before the argument write: an earlier pass writes the same memory (on the L4 on
-// 2026-12-12, another slot's bytes the frame placed there), then the kernel writes the arguments, which a dispatch of a
-// later list reads (that edge kept).
+// (ii) A write that must land before the argument write: an earlier pass writes the arguments' slot, then the kernel
+// writes the arguments into it, which a dispatch of a later list reads (that edge kept). One slot written twice: in the
+// pack that stalled on the L4 on 2026-12-12, seed 1043's indirect dispatch wrote its output to the slot the generator
+// then gave its Args kernel (one buffer and offset in the checker). This is the in-list device's one open hazard on
+// indirect memory in that pack, so the stall may have been this edge; the earlier-list device's there are edge (i),
+// and the logs do not say which device stalled.
 TEST(SymCheckIndirect, AnEarlierWriteLandsBeforeTheArgumentWrite) {
     for (const Config& c : {kVulkan, kMetal}) {
         indirectEdge(c, Mutation::InList, [](Builder& b) {

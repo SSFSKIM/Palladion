@@ -80,6 +80,7 @@ struct TraceList;
 
 struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts_;
+    bool runsNoKernel() const override { return true; }
     mutable std::mutex m;
     std::deque<std::shared_ptr<const detail::SubmissionRec>> pending;
     std::map<Serial, std::shared_ptr<const detail::SubmissionRec>> recs;

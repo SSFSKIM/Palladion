@@ -303,6 +303,8 @@ class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
     virtual DeviceFacts facts() const = 0;
+    // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
+    virtual bool runsNoKernel() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
     // of MemKind::Textures is memory that textures are placed in (placeTexture).
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
@@ -470,7 +472,8 @@ uint64_t creditsOnThisThread();
 bool deviceLockHeld(Device&);
 // Testing, for the symbolic checker's witnesses alone (tests/symcheck_test.cpp): a mutated device records a use at
 // kStageIndirect of a slot a pass writes, which the hang rule refuses (gpu.h, Mutation), so that the checker can judge
-// what the mutation drops on the way to it. Only on a trace device, which runs no kernel.
+// what the mutation drops on the way to it. Only on a trace device, which runs no kernel: on any other device it ends
+// the process by name.
 void waiveIndirectHangRule(Device&);
 
 }  // namespace palladion::gpu::detail
