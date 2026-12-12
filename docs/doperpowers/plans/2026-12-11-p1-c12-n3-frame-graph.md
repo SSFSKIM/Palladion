@@ -20,8 +20,8 @@ Terms. A **node kind** is an operation with a meaning (the 3D view, a composite,
 - [x] (2026-12-11) Stage 1: the residue settled against trunk and against the plans of `N1` and `N2`; this plan written and self-reviewed.
 - [x] (2026-12-11) One buildability read by `doperpowers:adversarial-reviewer`. Its eight findings are folded: what a retry carries and when a segment is rejected (its first: a frame-private overflow had no cutoff); what the members of an identity group must share, and the specialised package form as a fused form; a kernel's texture fields as ports or resources, never hashed as handles; a producer unit's ancestors and its admission; `T10` made transitive, and a read outside the scene's frames; `frame_size` on the composite, for blank frames; two proofs moved or made able to fail; three flow-back entries added.
 - [x] (2026-12-11) The plan read and accepted by `C12`'s writer at `ffaf3452e`; its sixteen entries applied in the design at the pin above, publish-or-keep (entry 13) and the seed from the node's hash (entry 15) among them; `N2` took request 5 whole. `N1` took request 4 whole.
-- [ ] `M1` — the node's logical half, the key, the preset. Started 2026-12-11 on `C12`'s writer's word, for `M1` only: one `doperpowers:plan-executor` on the branch `c12/n3-frame-graph`, in its own worktree, reporting in `2026-12-11-p1-c12-n3-report.md` beside this file. The branch is `origin/main` with the two reviewed heads merged that wait for landing slots (`N1`'s `M1` and `M2` at `1e06c73b3`, `N2`'s `M1` at `399af8a2f`), and rebases onto `main` when they land. Request 1's form is accepted, subject to the schema owner's read of its commit; `C1` has given leave for requests 2 and 3 and for `ci/jobs.d/n3.toml`, and reads each hunk. The branch carries the schema hunk and the build line as commits of their own. `N1`'s and `N2`'s heads go into the twenty-second landing together, and `M1` rebases onto `main` after it. `M2` and later wait for that writer's next word.
-- [ ] `M2` — the plan and its instances, proved on the CPU.
+- [x] (2026-12-11) `M1` — the node's logical half, the key, the preset: built and reviewed on the branch `c12/n3-frame-graph`, not landed. The branch is `origin/main` with the two reviewed heads merged that wait for the twenty-second landing (`N1`'s at `1e06c73b3`, `N2`'s at `399af8a2f`); `M1`'s range starts at `27d6e5377`. Its commits, in order and with no fix-ups: the schema hunk of request 1 alone, for the schema owner's read; the library and its tests; the build line of request 2; the report. The hashes are in the report beside this file. Release and sanitize, 9 of 9 each, on `palladion-cpu` at `5eba2e5e7` (the four `pld_graph_` tests, `pld_ir_test`, `pld_rhi_preset_test` and the three `pld_scene` tests). `doperpowers:review-code` at `high`, three rounds: the first incorrect on one finding (nothing held the roots to the picture node), fixed by the `roots` check; the second and third correct, their nits fixed; every fix folded into the library's commit. What the review and the build changed in `NX6`'s text is in this file: `T6`, `T12`, `roots`, `Data` ports, `wiring`, and a list port's encoding. Accepted as closed on the branch by `C12`'s writer. The branch is pushed for the schema owner's read of the schema commit. Its pull request opens when the twenty-second landing is on `main` and `main` is merged into the branch, so that it shows this child's range alone; the branch follows `main` by merge from then on.
+- [ ] `M2` — the plan and its instances, proved on the CPU. Started 2026-12-12 on `C12`'s writer's word, on the same branch and terms as `M1`: CPU only, no device, nothing pushed beyond `M1`'s range until its close and that writer's word. The key's edit cases link once `N1`'s pull request #288 is on trunk; else they join `M4`.
 - [ ] `M3` — fusion, reuse and insertion on the GPUs.
 - [ ] `M4` — GPU-sized work, the output stage, the gate job, the rows, the report.
 
@@ -35,7 +35,7 @@ Terms. A **node kind** is an operation with a meaning (the 3D view, a composite,
 - **Zero errors.** Every GPU job runs under the backend's validation and fails on a non-zero backend error count. Timed runs turn validation off and say so in their rows.
 - **Rules that cost speed are questioned, with a figure.** The repository's rule binds here (`CLAUDE.md`, Core Invariants): "**Question constraints that cap performance.** You over-attach to written requirements and rulings, whether you wrote them or not. When any constraint or bar — even a spec invariant, such as byte-identity with prior renders or making a GPU pass match a CPU algorithm — caps the rendering speed ceiling, do not treat it as fixed: actively challenge it, measure what lifting or narrowing it buys, and propose lifting it (escalating to the owner when it is a standing invariant or ruling)." The rules of this plan a cost can come from are the plan rule (`L1`: planning sees shape only), fusion's conditions (equal bits fused and unfused), "nothing is composed at run time", rounding in the kernel, the 80-byte parameter block, and a `shared` kind's product always being materialised (`L3`). Where `M2` to `M4` meet such a cost (a product materialised only because the equal-bits condition forbids eliding it; a plan that cannot use a faster form because a value is not shape), the executor records the figure and what lifting or narrowing the rule would buy, and sends it to this plan's author with a proposal. That author sends it to `C12`'s writer, who rules what is the composite's and takes a standing invariant to the owner. Until a ruling, the rule stands and the work goes on.
 - **Processes and files.** A process is stopped only by its pid; a file is deleted only under a path that names this child's own checkout or directory; no `git stash`.
-- **Landing.** Nothing is pushed before a milestone's close and its review verdict. Then a pull request is opened that nobody of `N3` merges; this plan's author sends `C12`'s writer the branch, the commit, what the range contains and the gate results, and that writer requests the landing. Nobody of `N3` runs `tools/land`.
+- **Landing.** Nothing is pushed before a milestone's close and its review verdict, and then only on `C12`'s writer's word. A pull request is opened when the branch's base is on `main` and `main` is merged into the branch, so that it shows this child's range alone; nobody of `N3` merges it. This plan's author sends `C12`'s writer the branch, the commit, what the range contains and the gate results, and that writer requests the landing. Nobody of `N3` runs `tools/land`. While the heads the branch is stacked on wait for their landing, the branch follows them and `main` by merge, never by rebase.
 
 ## Grounding
 
@@ -108,13 +108,19 @@ A graph that breaks one does not build, and the error names the node, the port a
 | `T3` | Structure is reduced (samples to a pixel, steps to a pixel) only by the 3D view's own resolve and by the composite, and colour is averaged over samples and steps only in `DisplayLinear`. |
 | `T4` | Coverage travels: a kind whose input carries coverage either outputs the same coverage or is a compositing kind that consumes it. |
 | `T5` | A kind reads and writes the product types of its stage (4.12's table). At stage 3 only three kinds exist: a spreading kind (weights only), a radiance kind (a pointwise map on `S/W`), and their sum. |
-| `T6` | All inputs of a node share its raster, unless the port is declared resampled and a render-to-texture kind sits on the edge. |
+| `T6` | All image inputs of a node share its raster. A rendered image reaches another raster only through a render-to-texture kind, whose product is `Data`, read on a port declared resampled; a resampled port is a `Data` port fed by such a kind, and a `Data` port not declared resampled does not read a render-to-texture product at another raster. Other `Data` (a field, a table) is read by coordinates at any raster. |
 | `T7` | An overlay product's sample pattern is the pattern of the 3D view it is composited with. |
 | `T8` | A root that leaves the engine encoded has exactly one output-encode node, and nothing follows it. |
 | `T9` | No node at its identity is present. |
 | `T10` | No node is reached from itself by following input ports, whatever their offsets and however many nodes lie between; a node of another frame counts as the same node when it comes from the same place in the scene. (N reading M at −1, M reading P, P reading N at −1 is refused as N reading itself is: either would make a frame depend on the whole scene before it.) |
 | `T11` | A node with non-zero reach declares an entity rule. |
-| `T12` | A parameter is finite, and an enum parameter holds a listed value. |
+| `T12` | A parameter is finite, a bool holds 0 or 1, and an enum parameter holds a listed value. |
+
+Three things stand beside the twelve:
+
+- **`roots`.** Once `T1` to `T12` hold, and on the built graph after equal nodes are merged, every root hangs off the picture: the picture is display-linear per pixel, an output root's encode reads the picture, a cache write is of the picture, and an ids root is on a node with an `ids` port. This is what makes the frame key, which is the picture's hash, cover every byte a root carries; without it a graph could put an output-affecting node between the picture and the encode, outside the key.
+- **A `Data` port is read as data,** by coordinates the kernel chooses, and is no colour whose domain, structure or coverage could change: it is outside `T2` to `T5` and `T7`, and `T6` holds it only as that row says. Without this a stage 6 kind could not read a stage 1 field.
+- **`wiring`.** A graph that is not well formed (an unknown kind, parameters or ports that do not match the declaration, a read of a later node) is refused under this name before any check runs.
 
 `DISPLAY_BEHIND_TRANSMISSIVE` and the checks on package shaders (4.11) are above the package or `N6`'s, and are not repeated here.
 
@@ -124,14 +130,14 @@ BLAKE3-256, with `N1`'s part encoding (`H(domain, parts…)`, its `NX2` section)
 
 | Name | Definition |
 |---|---|
-| a node's hash | `H("palladion.graph.node.v1", text kind, vec(parameter), vec(input))`. `text` is a string behind its length as 8 little-endian bytes, as `N1` encodes a domain. A parameter is its fields in declared order as parts; a field that names a package resource (a texture, a kernel's source) enters as that resource's content hash, and a table index or a handle is never hashed. An input is `opt(hash)` for a port, `vec(hash)` for a list port, and for a port that reads another frame `i32 offset` then `opt(hash)` of that frame's node, absent outside the scene's frames. |
+| a node's hash | `H("palladion.graph.node.v1", text kind, vec(parameter), vec(input))`. `text` is a string behind its length as 8 little-endian bytes, as `N1` encodes a domain. A parameter is its fields in declared order as parts; a field that names a package resource (a texture, a kernel's source) enters as that resource's content hash, and a table index or a handle is never hashed. An input is `opt(hash)` for a port and `vec(opt(hash))` for a list port, each element with its presence byte, since a list may hold an absent element (a shutter step with no 3D, or with no overlay draw); for a port that reads other frames, per element, the `i32 offset` then `opt(hash)` of that frame's node, absent outside the scene's frames. |
 | the frame key | `H("palladion.frame-key.v2", hash of the picture node)`. The picture node is the last node before the output encode: the composite today, a stage 6 node when one is present. |
 | a product's key | `H("palladion.graph.product.v1", node hash, u8 port, preset key, render epoch, hash of the stored layout, opt(u64 first sample, u64 sample count))`: what a shared product is stored and looked up by. The stored layout is the form's id and how its components are split into slots, which follows from tuning (`slot_bytes_limit`) and is in no other key. The sample range is absent in Phase 1; it is there so that Phase 2's partial frame (4.13) needs no new key. |
 | the render epoch | `H("palladion.render-epoch.v2", engine build id, shader pack hash, colour configuration hash, device fingerprint hash, math library identity)`: today's `ir::render_epoch` with `N1`'s `math_library_identity()` added (`N1`'s `D12`). Its inputs are parameters, as today; whoever renders supplies them. |
 | the render key | `ir::render_key(frame key, preset key, render epoch)`, unchanged. |
 
 - Types and forms are not hashed: a type follows from kinds and parameters, and a form from the preset.
-- Roots are not in the frame key. The output encode, a cache write, the sink's kind and the `ids` port hang off the picture node and name no part of the picture, so a frame keeps its key whatever was asked of it.
+- Roots are not in the frame key. The output encode, a cache write, the sink's kind and the `ids` port hang off the picture node and name no part of the picture, so a frame keeps its key whatever was asked of it. The `roots` check above is what holds them there.
 - Nodes of equal hash in one frame are one node. That is how equal shutter steps collapse, with no rule of their own.
 
 **Today's graph**, which `N3` builds from a description so that the key can be tested before any pass is ported:
@@ -250,9 +256,15 @@ The layer cannot see an overflow, and the hook that judges a segment is the fram
       name:string (id: 0, non_semantic);
       settings:PresetSettings (id: 1);
       device_class:ushort (id: 2);          // N2's enumeration: 1 apple_tile, 2 vulkan_core
-      implementations:[ResolvedVariant] (id: 3);  // (node kind, identity-group id), sorted by kind, unique
+      implementations:[ResolvedImplementation] (id: 3);  // sorted by node, unique
       tuning:Tuning (id: 4, non_semantic);
     }
+    table ResolvedImplementation {
+      node:string (id: 0);    // a node kind's id
+      group:string (id: 1);   // the identity group resolved for it
+    }
+
+`ResolvedImplementation` is a table of its own, with fields named for what they hold, and not the present path's `ResolvedVariant`, whose fields are named `pass` and `variant` (ruled by `C12`'s writer at `M1`'s close, before the schema's owner read the commit and while nothing depended on the key).
 
 - **The preset key is `canonical_hash(ClassPreset)`**, so the device class enters the render key through the preset key. Resolution is by class, so the resolved table names the class as today's names the backend; and the key then covers every class-dependent choice of the lowering, one whose author forgot to register an implementation included. The render epoch keeps the device fingerprint.
 - It is a new table and not a field on `ResolvedPreset` because the canonical encoding writes every field (Grounding): a field there would move every preset key of the present path at the landing that adds it. `ResolvedPreset` is left untouched and goes with `cpp/rhi/`.
@@ -338,10 +350,10 @@ Each row is a decision `N3`'s section leaves open. None reopens what the composi
 Requests go through the composite's writer.
 
 1. **The schema owner (`cpp/ir/schema/preset.fbs`, through `C1` while it is live; before `M1` lands).** Three additions, with the schema version's bump, and no change to an existing table's fields but one appended vector each on `Preset` and `Tuning`:
-   - `table ClassPreset` as given under `NX8`;
+   - `table ClassPreset` and `table ResolvedImplementation` as given under `NX8`;
    - `table ClassPreference { node:string; device_class:ushort; implementations:[string]; }` and `class_preferences:[ClassPreference]` appended to `Preset`;
    - `table TuningEntry { name:string; value:ulong; }` and `entries:[TuningEntry]` appended to `Tuning`.
-   The form is accepted by the schema's owner, the Phase 1 writer (2026-12-11), subject to that writer's read of the commit that carries it, with its test that no preset key moves, in `M1`'s pull request. **The version takes the next free number when it lands** (pull request #284 holds 27), so the number is written in the one line of `cpp/ir/schema/version.toml` and nowhere else, and is renumbered at the landing. A bump moves every wire, and `C3`'s wire pins (pull request #280) are being made blind to the version by `C3`; `N3` edits none of `C3`'s test files, and if that change has not landed when `M1` is ready, `M1`'s landing waits for it. The pull request lists every pin the bump is seen to break.
+   The form is accepted by the schema's owner, the Phase 1 writer (2026-12-11), subject to that writer's read of the commit that carries it, with its test that no preset key moves, in `M1`'s pull request. **The version takes the next free number when it lands** (pull request #284 holds 27), so the number is written in the one line of `cpp/ir/schema/version.toml` and nowhere else, and is renumbered at the landing. The `fingerprint` line beside it is the hash of the binary schema and is set again then too, since #284 changes the schema as well; the generated `python/palladion/ir/schema_fb.py` carries no version and is regenerated with it. A bump moves every wire, and `C3`'s wire pins (pull request #280) are being made blind to the version by `C3`; `N3` edits none of `C3`'s test files, and if that change has not landed when `M1` is ready, `M1`'s landing waits for it. The pull request lists every pin the bump is seen to break.
    Every existing preset key stays as it is: `ResolvedPreset` is not touched, `Tuning` is reached only through `non_semantic` fields, and `Preset` is hashed nowhere. The present path ignores all three. If the schema owner prefers typed tuning fields to a vector, the fields are the table under `NX8`.
 2. **`C1` (the top-level build; leave given, on the terms of `N1`'s and `N2`'s).** One line, `cpp/graph`, in `PALLADION_DIRECTORIES` of the top-level `CMakeLists.txt`, after `cpp/scene` and `cpp/gpu`, with the comment `# N3 (C12)`, in `M1`'s pull request; and `shaders/graph` in `M3`'s. `C1` reads each hunk. `CLAUDE.md`'s layout line is the composite's writer's.
 3. **`C1` (leave given, no edit).** For `cpp/graph/` to hold a new `preset.h` while `cpp/rhi/include/palladion/rhi/preset.h` stays frozen, and for one test of `cpp/graph/` to link `pld_rhi` read-only. That test is the tripwire between the two registries: it fails, naming the preset and the setting, when a built-in preset's settings differ between them.
@@ -389,7 +401,7 @@ Four milestones, because the forms of `M1` and `M2` are cross-child contracts th
   - **Stage 7, in structure.** A test encode kind writes the picture into one of the trace backend's test surfaces and ends with a `HandOff`; a frame judged to have overflowed is not given, and its retry binds the same surface again, written first.
   - **Units.** Two frames whose nodes read each other's products at offsets +1 and −1 give segments the layer accepts in the order the instances state.
   - **The key's edit cases.** `pld_scene_key_contract`'s cases, linked with the graph's hash, once `N1`'s `M2` is on trunk; else they join `M4`.
-- **Sent as soon as it exists, untimed, from `palladion-cpu`:** the cost of planning a frame, cold and from the memo, of instantiating it, and of the layer's `validate` and derivation on the result, for three shapes: today's 2D-only frame, today's 3D frame at 8 shutter steps (its real kinds with stand-in implementations of the present passes' shape), and a test graph of 200 nodes.
+- **Sent as soon as it exists, untimed, from `palladion-cpu`, with the machine's load at the time:** the cost of planning a frame, cold and from the memo, of instantiating it, and of the layer's `validate` and derivation on the result, for three shapes: today's 2D-only frame, today's 3D frame at 8 shutter steps (its real kinds with stand-in implementations of the present passes' shape), and a test graph of 200 nodes.
 - **Interfaces it exposes.** The executable half of `NX6` (what an implementation declares, the resolver, the chooser, the capacity table, the verdict), fixed in its rules from the commit that lands. `N4`'s, `N5`'s and `N6`'s plan authors read it from trunk.
 - **Scope boundary.** No GPU; no Slang is built (a test implementation's record callback names a pipeline by id and pushes bytes, which is all the trace backend takes).
 - **Needs.** `N2`'s `M1` whole (`pass_graph.h`, `gpu.h`, `pld_gpu_trace`).
@@ -470,6 +482,10 @@ The MacBook compiles `cpp/graph/`'s own targets at four jobs inside `tools/env` 
 - **The time budget that cuts a long frame into segments** is Phase 2's; the form here (segments at judged points, graphs in sequence) is what it will set a size on.
 - **Spike B's code is evidence.** It was written against another interface; no file of it is copied unread.
 
+## Deferred
+
+- **A 3D view node per distinct step.** The step selector of `engine.view3d` is all-or-nothing (`D4`): with several shutter steps and a 3D picture that varies in only some of them, every step is rendered. It costs nothing today, since no built-in preset has more than one step. Lifting it needs one thing from `N1`: a hash of the 3D picture per shutter step (the view's step and each per-step vector's entry at that step), of the same shape as the per-step list hashes its `M3` exposes for the overlay. It changes frame keys and no bytes. It is measured, and asked of `N1`'s author through `C12`'s writer, when a preset with several shutter steps exists.
+
 ## Outcomes & Retrospective
 
 Pending.
@@ -504,7 +520,7 @@ Pending.
 
 | # | Owner | What | Needed by |
 |---|---|---|---|
-| 1 | the schema owner (form accepted; reads the commit) | `ClassPreset`, `ClassPreference` with `Preset.class_preferences`, `TuningEntry` with `Tuning.entries`, in `preset.fbs`; no existing key moves | `M1` |
+| 1 | the schema owner (form accepted; reads the commit) | `ClassPreset` with `ResolvedImplementation`, `ClassPreference` with `Preset.class_preferences`, `TuningEntry` with `Tuning.entries`, in `preset.fbs`; no existing key moves | `M1` |
 | 2 | `C1` (leave given) | `cpp/graph` and `shaders/graph` in the top-level build | `M1`, `M3` |
 | 3 | `C1` (leave given) | a second `preset.h`, and one test linking `pld_rhi` as the tripwire between the registries | `M1` |
 | 4 | `N1` (taken) | the field walk as a case of `pld_scene_key_contract`; `scene3_steps`; `Encoder` public | `M1` |
