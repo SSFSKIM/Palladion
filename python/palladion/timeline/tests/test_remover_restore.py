@@ -1,5 +1,5 @@
-"""A remover's removal at its own end where its end draws nothing (c3/v1-remover-hide,
-`Compiler.removal_interval`): every remover of the SDK in each place where its own end and its
+"""A remover's removal at its own end where its end draws nothing (c3/v1-remover-hide, presence's
+pass after its walk, gated by `Compiler._leaves_at_own_end`): every remover of the SDK in each place where its own end and its
 clean-up can differ, every frame of what is seen of it against the release
 (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/removers_restore.out,
 removers_review.out, removers_fallback.out, removers_hide.out, read in place), under the default
@@ -284,12 +284,12 @@ def _todays(make):
     from palladion.timeline.compile import Compiler
 
     wire = make().to_wire()
-    orig = Compiler.removal_interval
+    orig = Compiler._leaves_at_own_end
     try:
-        Compiler.removal_interval = lambda self, item, end_iv: end_iv
+        Compiler._leaves_at_own_end = lambda self, item, end_iv, events, nodes: False
         return wire, make().to_wire()
     finally:
-        Compiler.removal_interval = orig
+        Compiler._leaves_at_own_end = orig
 
 
 @pytest.mark.parametrize("place", [p for p in PLACES if p[:2] in ("P1", "P5")])
@@ -339,11 +339,8 @@ def test_a_remover_whose_node_another_member_animates_before_the_clean_up_builds
 # -- the review's repros (removers_review.out, removers_fallback.out): those the cut takes, against
 # the release; the rest, today's bytes ---------------------------------------------------------
 TAKEN = {  # name: (frames compared, why the others are not, or None)
-    "7": (range(0, 22), None),
     "E1": (range(0, 21), None),
     "E2": (range(0, 15), None),
-    "E4": ([*range(0, 6), *range(12, 27)], "frames 6-11: the first FadeOut is not taken (a later member writes x's "
-                                           "fill, condition 4), and today's draws the split: " + _SPLIT),
     "E5": (range(0, 21), None),
     "C1": ([*range(0, 18), *range(19, 22)], _CLOCK_18),
 }
@@ -352,6 +349,8 @@ NOT_TAKEN = {  # name: (the condition it fails, frames of the release's that tod
     "5": (4, range(6, 9)), "6": (2, range(6, 18)), "8": (2, range(1, 7)), "C3": (2, range(12, 18)),
     "E3": (2, range(7, 15)), "E3r": (2, range(7, 15)), "E6": (2, ()), "C2": (2, range(12, 18)),
     "C2r": (2, [*range(7, 18), *range(19, 22)]),
+    "7": (3, range(12, 18)),  # the Succession's rate never brings FadeOut to its end: it emitted no 0
+    "E4": (4, [*range(6, 12), *range(18, 24)]),  # each FadeOut: the other's removal at the clean-up
 }
 
 
@@ -359,9 +358,8 @@ NOT_TAKEN = {  # name: (the condition it fails, frames of the release's that tod
 def test_where_the_cut_takes_the_member_it_draws_the_releases_frames(pld_ir, name) -> None:
     """The cut takes FadeOut here (its wire is not today's), and x is drawn as the release draws
     it on the frames named: unseen from FadeOut's own end to the clean-up, then as restored (E1,
-    E2, E5: a FadeIn, an Add, an `.animate` after the play; C1: an earlier member's fill; E4: the
-    second FadeOut, after a writer of the fill that ends before it begins; 7: a FadeOut a
-    Succession's rate never finishes, finished at the inner Succession's end)."""
+    E2, E5: a FadeIn, an Add, an `.animate` in a later play, which the tree places after the
+    member's play; C1: an earlier member's fill)."""
     wire, todays = _todays(lambda: _scene(SCENES[name]))
     assert wire != todays
     frames, _ = TAKEN[name]
@@ -369,17 +367,13 @@ def test_where_the_cut_takes_the_member_it_draws_the_releases_frames(pld_ir, nam
     _compare(_frames(pld_ir, _scene(SCENES[name]), range(len(want))), want, frames)
 
 
-@pytest.mark.xfail(strict=True, reason="E4, frames 6-11: the first FadeOut is not taken (condition 4): " + _SPLIT)
-def test_e4_the_first_fadeout_before_a_paint_write(pld_ir) -> None:
-    want = _release("removers_review.out")["E4"]
-    _compare(_frames(pld_ir, _scene(SCENES["E4"]), range(len(want))), want, range(6, 12))
-
-
 @pytest.mark.parametrize("name", [*NOT_TAKEN, *FALLBACK_SCENES])
 def test_where_the_cut_does_not_take_the_member_the_wire_is_todays(name) -> None:
     """A group between FadeOut and its clean-up (2, 2e, 4, 6, C2, C2r, C3, E3, E3r, E6: condition
-    2), a member of under a frame (8: condition 2), another leaf of the play touching x after
-    FadeOut begins (1, 5, (a)-(c): condition 4): the wire is today's, byte for byte."""
+    2), a member of under a frame (8: condition 2), a Succession's rate that never brings FadeOut
+    to its end (7: condition 3, its emitted opacity is not 0 at its progress 1), another leaf of
+    the play touching x after FadeOut begins, or another member's removal of x at the clean-up
+    (1, 5, E4, (a)-(c): condition 4): the wire is today's, byte for byte."""
     scenes = FALLBACK_SCENES if name in FALLBACK_SCENES else SCENES
     wire, todays = _todays(lambda: _scene(scenes[name]))
     assert wire == todays
@@ -424,7 +418,6 @@ REVIEW_2 = {  # name: the plays and what is on the scene; the cut does not take 
     "P1-1b": lambda: (lambda x: ([P.Succession(P.FadeOut(x, run_time=0.2), x.animate(run_time=0.2).set_fill(opacity=0.3),
                                                P.FadeOut(x, run_time=0.2), P.FadeOut(x, run_time=0.2)), P.Add(x)],
                                  [x]))(_sq()),
-    "P1-2": _r2_2,
     "P1-3": lambda: (lambda x: ([TL.Parallel(P.Succession(P.FadeOut(x, run_time=0.2), TL.Wait(0.4)),
                                              P.Succession(TL.Wait(0.2), P.FadeOut(x, run_time=0.2), TL.Wait(0.2)))],
                                 [x]))(_sq()),
@@ -446,8 +439,7 @@ REVIEW_2 = {  # name: the plays and what is on the scene; the cut does not take 
 
 @pytest.mark.parametrize("name", list(REVIEW_2))
 def test_the_second_reviews_repros_the_cut_does_not_take_are_todays(name) -> None:
-    """P1-1 (a later FadeOut of x), P1-2 (a later member moving FadeOut's target), P1-3 (another
-    branch), P1-4 (a fill writer outside a one-child Sequential), P1-8-P1-10 (members under a
+    """P1-1 (a later FadeOut of x), P1-3 (another branch), P1-4 (a fill writer outside a one-child Sequential), P1-8-P1-10 (members under a
     frame), P2-12 (a group between): today's wire, byte for byte."""
     wire, todays = _todays(_review2(REVIEW_2[name]))
     assert wire == todays
@@ -471,6 +463,18 @@ def test_the_second_reviews_authored_core_clip_is_todays() -> None:
     assert wire != todays
 
 
+def test_the_second_reviews_target_moved_after_it_is_taken(pld_ir) -> None:
+    """P1-2: FadeOut(x, target_position=y) with y moved by the next member. Only `visible` moves
+    under the cut, and y is no node of x's family: x is unseen from FadeOut's own end (frame 6)
+    to the clean-up, as the release draws its end state (opacity 0); its clips, the restore
+    toward y's place included, are today's."""
+    make = _review2(_r2_2)
+    wire, todays = _todays(make)
+    assert wire != todays
+    seen = _seen(pld_ir, make(), "opacity", range(5, 12))
+    assert seen[0] is not None and all(v is None for v in seen[1:])
+
+
 @pytest.mark.parametrize("name", ["P1-3b", "P1-7"])
 def test_the_second_reviews_repros_the_cut_takes_build(pld_ir, name) -> None:
     """P1-3b (FadeIn(x, run_time=0) right after the play) and P1-7 (two FadeOuts with one
@@ -489,6 +493,102 @@ def test_the_second_reviews_repros_the_cut_takes_build(pld_ir, name) -> None:
     if name == "P1-3b":  # x unseen from FadeOut's end (frame 6) to FadeIn (frame 18), seen from it
         seen = [_seen(pld_ir, make(), "opacity", [k])[0] for k in (5, 6, 17, 18)]
         assert seen[0] is not None and seen[1] is None and seen[2] is None and seen[3] is not None
+
+
+# -- the third review's repros (of b0c15e2b6): each is today's bytes, or builds where the base does --
+def _outcome(make):
+    """`make()`'s wire with the cut and without it, each as ("wire", bytes) or ("refused", text)."""
+    def one():
+        try:
+            return ("wire", make().to_wire())
+        except Exception as e:  # noqa: BLE001 (a refusal is an outcome)
+            return ("refused", f"{type(e).__name__}: {e}")
+    from palladion.timeline.compile import Compiler
+
+    got = one()
+    orig = Compiler._leaves_at_own_end
+    try:
+        Compiler._leaves_at_own_end = lambda self, item, end_iv, events, nodes: False
+        return got, one()
+    finally:
+        Compiler._leaves_at_own_end = orig
+
+
+class _AtEnd(TL.Animation):
+    """An author's animation that brings its subject on at its end."""
+
+    def introduces_at_end(self):
+        return [(self.mobjects[0], None)]
+
+
+def _r3(name):
+    x, y = _sq(), P.Circle(radius=0.3, color=G, fill_opacity=1, stroke_width=0).shift(2 * P.RIGHT)
+    fade = P.FadeOut(x, run_time=0.2)
+    if name == "P1-1 Add beside":
+        return [TL.Parallel(P.Succession(fade, TL.Wait(0.4)), TL.Sequential(TL.Wait(0.2), P.Add(x), TL.Wait(0.4)))], [x]
+    if name == "P1-1 introduces_at_end beside":
+        return [TL.Parallel(P.Succession(fade, TL.Wait(0.4)), _AtEnd(x, run_time=0.2))], [x]
+    if name.startswith("P1-2"):
+        morph = {"ReplacementTransform": P.ReplacementTransform, "TransformFromCopy": P.TransformFromCopy,
+                 "FadeTransform": P.FadeTransform}[name.split()[1]]
+        return [P.Succession(morph(y, x, run_time=0.2), P.FadeOut(x, run_time=0.2), TL.Wait(0.2))], [y]
+    if name == "P1-3 a read of visible":
+        y.node.translation = (0.0, x.node.read("visible"), 0.0)
+        return [P.Succession(fade, TL.Wait(0.4))], [x, y]
+    if name == "P1-5 a flash's rate of expressions":
+        line = P.Line(P.LEFT, P.RIGHT, color=R)
+        return [P.Succession(P.ShowPassingFlash(line, rate_func=lambda p: p.sqrt(), run_time=0.2), TL.Wait(0.4))], []
+    if name == "P2-6 under a frame":
+        return [P.Succession(P.FadeOut(x, run_time=0.01), TL.Wait(0.4))], [x]
+    if name == "P2-7 lag":
+        x2 = _sq().shift(P.LEFT)
+        return [P.Succession(P.FadeOut(P.VGroup(x, x2), lag_ratio=0.3, run_time=0.2), TL.Wait(0.4))], [x, x2]
+    if name == "P2-7 reversed":
+        return [P.Succession(P.FadeOut(x, run_time=0.2, rate_func=lambda t: 1 - t, reverse_rate_function=True),
+                             TL.Wait(0.4))], [x]
+    raise KeyError(name)
+
+
+REVIEW_3 = ["P1-1 Add beside", "P1-1 introduces_at_end beside", "P1-2 ReplacementTransform", "P1-2 TransformFromCopy",
+            "P1-2 FadeTransform", "P1-3 a read of visible", "P1-5 a flash's rate of expressions",
+            "P2-6 under a frame", "P2-7 lag", "P2-7 reversed"]
+
+
+@pytest.mark.parametrize("name", REVIEW_3)
+def test_the_third_reviews_repros_are_todays(pld_ir, name) -> None:
+    """Each is today's outcome, byte for byte (or today's refusal): P1-1, a write of `visible`
+    by a Parallel sibling (an Add in a Sequential; an author's `introduces_at_end`); P1-2, an
+    earlier member's introduction of x deferred to the clean-up (a morph into x); P1-3, an
+    expression reading x's `visible`; P1-5, a flash whose rate is not a number at its end;
+    P2-6, an authored run time under a frame; P2-7, a lag, a reversal. Two of these were build
+    failures the cut introduced, and here the head BUILDS and equals today's bytes: P1-1's
+    `introduces_at_end` (AMBIGUOUS_PREDECESSOR, two steps of the Square's `visible` at frame 6)
+    and P1-5 (the probe's AttributeError on `p.sqrt()`)."""
+    make = _review2(lambda: _r3(name))
+    got, todays = _outcome(make)
+    assert got == todays
+    if name in ("P1-1 introduces_at_end beside", "P1-5 a flash's rate of expressions"):
+        assert got[0] == "wire"
+        p = pld_ir.build(make())
+        assert p.returncode == 0, p.stderr
+
+
+def test_the_third_reviews_live_declaration_is_todays(monkeypatch) -> None:
+    """P1-4: an updater's planning declares x's opacity live over FadeOut, which suppresses its
+    opacity clip: the gate reads what was emitted, finds no opacity clip, and leaves today's."""
+    from palladion.mobject.handle import Mobject
+
+    def make():
+        x = _sq()
+        s = TL.Scene(fps=30)
+        s.add(x)
+        fade = P.FadeOut(x, run_time=0.2)
+        s.timeline = TL.Sequential(P.Succession(fade, TL.Wait(0.4)), TL.Wait(0.2))
+        monkeypatch.setattr(Mobject, "_plan_updaters",
+                            staticmethod(lambda compiler, handles: compiler.live(x.node, "opacity", fade)), raising=False)
+        return s
+    got, todays = _outcome(make)
+    assert got == todays
 
 
 # -- the owner shapes the cut is for (removers_hide.out) ------------------------------------------
