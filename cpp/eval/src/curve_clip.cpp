@@ -251,18 +251,31 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     out->points.push_back(x);
     out->points.push_back(y);
   };
+  // Each point's outcode, taken once and carried to the segment it starts. A segment wholly beyond
+  // one edge or wholly in the box is decided here as cut_line decides it (an outcode of 0 is a
+  // finite image in the box, so neither end is far or extreme); only one that may cross an edge
+  // is passed to cut_line, so the loop's common case is no call.
+  int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
     const double x1 = pts[2 * i], y1 = pts[2 * i + 1];
+    const int code0 = code;
+    code = outcode(m.x(x1, y1), m.y(x1, y1), half);
     if (path->verbs[i] != std::uint8_t(S::PathVerb::LineTo) || i == 0) {
       // A run's first point: kept alone only where it stays alone and inside.
       pen = false;
       const bool alone = i + 1 == path->verbs.size() || path->verbs[i + 1] != std::uint8_t(S::PathVerb::LineTo);
-      if (alone && inside(m.x(x1, y1), m.y(x1, y1), half) && f32(x1, y1)) put(S::PathVerb::MoveTo, x1, y1);
+      if (alone && !code && f32(x1, y1)) put(S::PathVerb::MoveTo, x1, y1);
       continue;
     }
-    // Each segment decided alone (cut_line): a segment not drawn ends the run, and the next
-    // starts after it.
-    const auto c = cut_line(m, half, pts[2 * i - 2], pts[2 * i - 1], x1, y1, grown_box_drops);
+    // Each segment decided alone: a segment not drawn ends the run, and the next starts after it.
+    const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
+    std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code)
+    if (!(code0 | code)) {
+      if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
+        c = LineCut{{x0, y0}, {x1, y1}, false, false};
+    } else if (!(code0 & code)) {
+      c = cut_line(m, half, x0, y0, x1, y1, grown_box_drops);
+    }
     if (!c) {
       pen = false;
       continue;
