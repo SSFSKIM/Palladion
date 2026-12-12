@@ -23,6 +23,7 @@
 //    waits on it.
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
+#include "../staging.h"
 #include "palladion/rhi/vulkan/native.h"
 #include "palladion/rhi/vulkan/sync_trace.h"
 
@@ -32,6 +33,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -41,6 +43,8 @@
 #include <map>
 #include <random>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -157,7 +161,6 @@ constexpr VkPipelineStageFlags2 kAllStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BI
 constexpr VkAccessFlags2 kAllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
 constexpr uint32_t kQueries = 4096;
 constexpr uint32_t kMaxTableElements = 1u << 16;  // elements of one array binding
-constexpr uint64_t kStagingChunk = 4ull << 20;
 
 VkPipelineStageFlags2 vkStages(uint32_t s) {
     if (s & kUseAllCommands) return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -312,6 +315,9 @@ struct VkEnc final : CommandEncoder {
     SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
     std::vector<uint32_t> queries;  // timestamp query indices, in writeTimestamp order
     bool rendering = false;         // inside vkCmdBeginRendering
+    // The ownership transfers of exported buffers it recorded (handOff, takeBack): a submission that runs nothing
+    // still makes them (VkDev::recordNothingRun).
+    std::vector<VkBufferMemoryBarrier2> ownership;
 
     Errors& errors();
     // Admits `uses` (admitUses) and synchronises them (then clears them): derived, or the oracle's full barrier. False,
@@ -513,16 +519,49 @@ public:
     UploadSync uploadSync;     // derived: what the pending uploads need around them; its layout changes are in
     std::vector<VkImageMemoryBarrier2> uploadImages;  // built when each upload is added
     SyncLocal uploadHost;      // derived: the uploads into host-readable buffers, as producers
-    struct Chunk {
+    struct StagingMemory {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
-        uint8_t* mapped = nullptr;
-        uint64_t size = 0, used = 0;
-        SubmitSerial serial = 0;
     };
-    std::vector<Chunk> chunks;      // filled since the last submission
-    std::deque<Chunk> busyChunks;   // submitted
-    std::vector<Chunk> freeChunks;  // reusable
+    using StagingChunk = StagingPool<StagingMemory>::Chunk;
+    StagingPool<StagingMemory> staging;  // the upload staging pool (src/staging.h)
+    VkResult stagingResult = VK_SUCCESS;  // why the last staging allocation failed
+    // A refused upload (C1 K2.i; rhi.h, writeBuffer): the next submit's submissions run nothing and fail. Its message.
+    std::optional<std::string> refusedUpload;
+    void refuseUpload(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+    // The images whose layout the work recorded since the last submit changes, the uploads' and the encoder's apart
+    // (their tracking credits each to its own queue's batch), each with its layout before that work and its tracked one
+    // after it: a submission that runs nothing still moves each image to where its tracking says (recordNothingRun),
+    // keeping its contents, on the queue the tracking credits.
+    struct Relayout {
+        VkImage image;
+        VkImageSubresourceRange range;
+        VkImageLayout before, after;
+    };
+    // Cleared at each submit, keeping their room: nothing allocated once warm.
+    std::vector<Relayout> relaid, uploadRelaid;
+    static void noteLayout(std::vector<Relayout>& into, VkImage image, const VkImageSubresourceRange& range,
+                           VkImageLayout before, VkImageLayout after) {
+        for (Relayout& r : into)
+            if (r.image == image) {
+                r.after = after;
+                return;
+            }
+        into.push_back({image, range, before, after});
+    }
+    static void noteLayout(std::vector<Relayout>& into, const Transition& t) {
+        auto* x = static_cast<VkTex*>(t.texture);
+        noteLayout(into, x->image, x->all(), t.initialized ? layoutFor(t.from) : VK_IMAGE_LAYOUT_UNDEFINED,
+                   layoutFor(t.to));
+    }
+    // Records, in place of a submission's work, what a submission that runs nothing holds: one barrier ordering
+    // everything earlier on its queue, and what its waits waited for, before everything later, with the layout changes
+    // of `relayouts` in turn (an image in both, the first's then the second's); then the ownership transfers, each in
+    // the order the work recorded them; into `cmd` begun, which it ends.
+    void recordNothingRun(VkCommandBuffer, std::span<const std::span<const Relayout>> relayouts,
+                          std::span<const VkBufferMemoryBarrier2> ownership);
+    bool allocStaging(StagingChunk&, uint64_t request);
+    void releaseStaging(StagingChunk&);
 
     // Native objects destroyed by the caller, released once the work that may use them has completed. Work recorded
     // before the next submit (the open encoder, the pending uploads) may use them, and one submit can be two
@@ -562,7 +601,8 @@ public:
         std::abort();
     }
     void later(std::function<void()> fn) { garbage.push_back({0, std::move(fn)}); }
-    void tally(void (*fn)(SyncCounters&)) {
+    template <class F>
+    void tally(F&& fn) {
         std::lock_guard lock(countersMutex);
         fn(counters);
     }
@@ -686,14 +726,16 @@ public:
     }
 
     CmdPool takePool(uint32_t queue);
+    // Room for an upload in the staging pool, or null (the upload is refused: stagingResult says why).
     uint8_t* stage(uint64_t size, VkBuffer& buffer, uint64_t& offset);
     void writeBuffer(Buffer*, uint64_t, const void*, uint64_t) override;
     void writeTexture(Texture*, const void*, uint32_t) override;
     void addUpload(const Upload&, const Use&, SyncState&);
     // Records the pending uploads into a command buffer of the main queue, or returns false when there are none.
     bool recordUploads(CmdPool& pool);
+    // `wholeWaits`: each wait at every stage (a submission that runs nothing: its one barrier is ordered after them).
     SubmitSerial submitBatch(uint32_t queue, std::span<const VkCommandBuffer>, std::span<const QueueWait> waits,
-                             bool waitForMainUpTo, SubmitSerial mainUpTo);
+                             bool waitForMainUpTo, SubmitSerial mainUpTo, bool wholeWaits = false);
 
     CommandEncoder* beginCommands(Queue) override;
     SubmitSerial submit(CommandEncoder*) override;
@@ -827,6 +869,14 @@ public:
     }
     void injectFailure(SubmitSerial s) override {
         const std::string message = "submission " + std::to_string(s) + ": injected failure";
+        errors.report("vulkan: %s", message.c_str());
+        std::lock_guard lock(failedMutex);
+        failed.emplace(s, "vulkan: " + message);
+    }
+    // A submission that ran nothing (refusedUpload): failed, as a failure the GPU reported, with the refusal named.
+    void failNothingRun(SubmitSerial s) {
+        const std::string message = "submission " + std::to_string(s) + ": runs nothing: an upload it would have " +
+                                    "carried was refused (" + *refusedUpload + ")";
         errors.report("vulkan: %s", message.c_str());
         std::lock_guard lock(failedMutex);
         failed.emplace(s, "vulkan: " + message);
@@ -1473,13 +1523,7 @@ VkDev::~VkDev() {
         for (const CmdPool& p : q.freePools) vkDestroyCommandPool(dev, p.pool, nullptr);
         if (q.timeline) vkDestroySemaphore(dev, q.timeline, nullptr);
     }
-    auto freeChunk = [&](Chunk& c) {
-        vkDestroyBuffer(dev, c.buffer, nullptr);
-        vkFreeMemory(dev, c.memory, nullptr);
-    };
-    for (auto& c : chunks) freeChunk(c);
-    for (auto& c : busyChunks) freeChunk(c);
-    for (auto& c : freeChunks) freeChunk(c);
+    staging.releaseAll([&](StagingChunk& c) { releaseStaging(c); });
     for (const SharedPool& p : descPools) vkDestroyDescriptorPool(dev, p.pool, nullptr);
     for (VkDescriptorPool p : groupPools) vkDestroyDescriptorPool(dev, p, nullptr);
     if (queryPool) vkDestroyQueryPool(dev, queryPool, nullptr);
@@ -2103,42 +2147,56 @@ CmdPool VkDev::takePool(uint32_t queue) {
     return p;
 }
 
+bool VkDev::allocStaging(StagingChunk& c, uint64_t request) {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    auto fail = [&](VkResult r) {
+        if (memory) vkFreeMemory(dev, memory, nullptr);
+        if (buffer) vkDestroyBuffer(dev, buffer, nullptr);
+        stagingResult = r;
+        return false;
+    };
+    if (stagingAllocationFails()) return fail(VK_ERROR_OUT_OF_DEVICE_MEMORY);  // testing::failStagingAllocations
+    if (c.size > maxBuffer || c.size > maxAllocation) c.size = request;  // the rounding, not the request, is over
+    if (c.size > maxBuffer) return fail(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    ci.size = c.size;
+    ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (VkResult r = vkCreateBuffer(dev, &ci, nullptr, &buffer); r != VK_SUCCESS) return fail(r);
+    VkMemoryRequirements mr;
+    vkGetBufferMemoryRequirements(dev, buffer, &mr);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = findMemory(mr.memoryTypeBits,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+    if (beyondMemory(mr.size, ai.memoryTypeIndex)) return fail(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    if (VkResult r = vkAllocateMemory(dev, &ai, nullptr, &memory); r != VK_SUCCESS) return fail(r);
+    if (VkResult r = vkBindBufferMemory(dev, buffer, memory, 0); r != VK_SUCCESS) return fail(r);
+    void* p = nullptr;
+    if (VkResult r = vkMapMemory(dev, memory, 0, VK_WHOLE_SIZE, 0, &p); r != VK_SUCCESS) return fail(r);
+    c.native = {buffer, memory};
+    c.mapped = static_cast<uint8_t*>(p);
+    c.bytes = mr.size;
+    tally([&](SyncCounters& k) { ++k.stagingChunks, k.stagingBytesHeld += mr.size; });
+    return true;
+}
+
+void VkDev::releaseStaging(StagingChunk& c) {
+    vkDestroyBuffer(dev, c.native.buffer, nullptr);
+    vkFreeMemory(dev, c.native.memory, nullptr);  // unmaps it
+    tally([&](SyncCounters& k) { ++k.stagingChunksFreed, k.stagingBytesHeld -= c.bytes; });
+}
+
 uint8_t* VkDev::stage(uint64_t size, VkBuffer& buffer, uint64_t& offset) {
     size = (size + 15) & ~uint64_t(15);
-    if (chunks.empty() || chunks.back().used + size > chunks.back().size) {
-        collect();
-        Chunk c;
-        auto it = std::find_if(freeChunks.begin(), freeChunks.end(), [&](const Chunk& f) { return f.size >= size; });
-        if (it != freeChunks.end()) {
-            c = *it;
-            freeChunks.erase(it);
-        } else {
-            c.size = std::max(kStagingChunk, size);
-            VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            ci.size = c.size;
-            ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-            VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &c.buffer));
-            VkMemoryRequirements mr;
-            vkGetBufferMemoryRequirements(dev, c.buffer, &mr);
-            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-            ai.allocationSize = mr.size;
-            ai.memoryTypeIndex = findMemory(mr.memoryTypeBits,
-                                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
-            VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &c.memory));
-            VK_CHECK(vkBindBufferMemory(dev, c.buffer, c.memory, 0));
-            void* p = nullptr;
-            VK_CHECK(vkMapMemory(dev, c.memory, 0, VK_WHOLE_SIZE, 0, &p));
-            c.mapped = static_cast<uint8_t*>(p);
-            tally([](SyncCounters& k) { ++k.stagingChunks; });
-        }
-        c.used = 0;
-        chunks.push_back(c);
-    }
-    Chunk& c = chunks.back();
-    buffer = c.buffer;
-    offset = c.used;
-    c.used += size;
-    return c.mapped + offset;
+    if (!staging.fits(size)) collect();
+    const auto slice = staging.take(
+        size, [&](StagingChunk& c, uint64_t request, bool) { return allocStaging(c, request); },
+        [&](StagingChunk& c) { releaseStaging(c); });
+    if (!slice.chunk) return nullptr;
+    buffer = slice.chunk->native.buffer;
+    offset = slice.offset;
+    return slice.chunk->mapped + offset;
 }
 
 void mergeWaits(std::vector<QueueWait>& into, std::span<const QueueWait> from) {
@@ -2159,7 +2217,10 @@ void VkDev::addUpload(const Upload& up, const Use& use, SyncState& st) {
         UploadSync one;
         deriveUpload(one, use, uploadBatch, open ? open->id : 0, sameVulkanLayout, st, ordering());
         for (const Dependency& m : one.leading.memory) uploadSync.leading.add(m);
-        for (const Transition& t : one.leading.transitions) uploadImages.push_back(imageBarrier(t));
+        for (const Transition& t : one.leading.transitions) {
+            uploadImages.push_back(imageBarrier(t));
+            noteLayout(uploadRelaid, t);
+        }
         mergeWaits(uploadSync.leading.waits, one.leading.waits);
         uploadSync.trailing.merge(one.trailing);
         uploadSync.encoderUsed = uploadSync.encoderUsed || one.encoderUsed;
@@ -2174,7 +2235,13 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     if (!checkUploadTarget(errors, x->sync, b->desc.label)) return;
     VkBuffer src;
     uint64_t srcOffset;
-    std::memcpy(stage(size, src, srcOffset), data, size);
+    uint8_t* staged = stage(size, src, srcOffset);
+    if (!staged) {
+        refuseUpload("writeBuffer: buffer '%s': the upload of %llu bytes is refused, its staging memory not allocated "
+                     "(VkResult %d)", b->desc.label, (unsigned long long)size, int(stagingResult));
+        return;
+    }
+    std::memcpy(staged, data, size);
     if (x->desc.usage & kBufReadback) {
         produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
         if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
@@ -2196,13 +2263,20 @@ void VkDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
     const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
     VkBuffer src;
     uint64_t srcOffset;
-    std::memcpy(stage(size, src, srcOffset), data, size);
+    uint8_t* staged = stage(size, src, srcOffset);
+    if (!staged) {
+        refuseUpload("writeTexture: texture '%s': the upload of %llu bytes is refused, its staging memory not "
+                     "allocated (VkResult %d)", t->desc.label, (unsigned long long)size, int(stagingResult));
+        return;
+    }
+    std::memcpy(staged, data, size);
     // Oracle: an upload into part of the image keeps the rest; the encoder's later uses find the texture where the
     // upload leaves it (the upload runs first).
     addUpload({src, srcOffset, VK_NULL_HANDLE, x->image, v->first(), t->desc.width, t->desc.height,
                bytesPerRow / formatInfo(t->desc.format).bytesPerTexel, 0, size, {},
                v->whole() ? VK_IMAGE_LAYOUT_UNDEFINED : x->layout},
               uploadUse(t), x->sync);
+    if (oracle()) noteLayout(uploadRelaid, x->image, x->all(), x->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     x->layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
 }
 
@@ -2286,7 +2360,10 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
             (m.srcAccess ? k.memoryDependencies : k.executionDependencies)++;
             memory.push_back(b);
         }
-    for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
+    for (const Transition& t : d.transitions) {
+        images.push_back(imageBarrier(t));
+        noteLayout(relaid, t);
+    }
     images.insert(images.end(), extraImages.begin(), extraImages.end());
     k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
     if (vulkan::SyncTrace* t = trace.load(); t && (!memory.empty() || !images.empty())) {
@@ -2358,6 +2435,70 @@ void fullBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src, VkAccessFlags2 
     vkCmdPipelineBarrier2(cmd, &di);
 }
 }  // namespace
+
+void VkDev::refuseUpload(const char* fmt, ...) {
+    char text[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    errors.report("%s", text);
+    if (!refusedUpload) refusedUpload = text;
+}
+
+void VkDev::recordNothingRun(VkCommandBuffer cmd, std::span<const std::span<const Relayout>> relayouts,
+                             std::span<const VkBufferMemoryBarrier2> ownership) {
+    VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    m.srcStageMask = m.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    m.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    m.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    // Each image from the layout it is really in (the work before this submission left it there) to the one its
+    // tracking holds after the work recorded: its contents kept, unless it never had any. An image in more than one
+    // list moves once, from the first's before to the last's after.
+    std::vector<Relayout> merged;
+    for (std::span<const Relayout> list : relayouts)
+        for (const Relayout& r : list) {
+            auto it = std::find_if(merged.begin(), merged.end(), [&](const Relayout& x) { return x.image == r.image; });
+            if (it == merged.end())
+                merged.push_back(r);
+            else
+                it->after = r.after;
+        }
+    std::vector<VkImageMemoryBarrier2> images;
+    for (const Relayout& r : merged) {
+        if (r.before == r.after) continue;
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        b.oldLayout = r.before;
+        b.newLayout = r.after;
+        b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = r.image;
+        b.subresourceRange = r.range;
+        images.push_back(b);
+    }
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &m;
+    di.imageMemoryBarrierCount = uint32_t(images.size());
+    di.pImageMemoryBarriers = images.data();
+    vkCmdPipelineBarrier2(cmd, &di);
+    // The exported buffers' ownership passes as the work would have passed it (handOff, takeBack), one barrier each
+    // in recorded order: barriers of one dependency are unordered, and a take-back and a hand-off of one buffer in one
+    // encoder (a sink's slots wrapping) must stay in that order.
+    for (VkBufferMemoryBarrier2 b : ownership) {
+        if (b.dstQueueFamilyIndex == VK_QUEUE_FAMILY_EXTERNAL) {
+            b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
+        VkDependencyInfo bd{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        bd.bufferMemoryBarrierCount = 1;
+        bd.pBufferMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(cmd, &bd);
+    }
+    VK_CHECK(vkEndCommandBuffer(cmd));
+}
 
 bool VkDev::recordUploads(CmdPool& pool) {
     if (uploads.empty()) return false;
@@ -2457,7 +2598,7 @@ CommandEncoder* VkDev::beginCommands(Queue queue) {
 }
 
 SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmds, std::span<const QueueWait> waits,
-                                bool waitForMainUpTo, SubmitSerial mainUpTo) {
+                                bool waitForMainUpTo, SubmitSerial mainUpTo, bool wholeWaits) {
     // The other queue's batches this one depends on: wait for the latest on its timeline, at the stages that need it.
     uint64_t value[kQueues] = {};
     uint32_t stages[kQueues] = {};
@@ -2479,7 +2620,7 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
     if (sync != SyncMode::DropQueueWaits)
         for (uint32_t p = 0; p < kQueues; ++p)
             if (p != q && value[p]) {
-                VkPipelineStageFlags2 at = vkStages(stages[p]);
+                VkPipelineStageFlags2 at = wholeWaits ? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT : vkStages(stages[p]);
                 if (vulkan::SyncTrace* t = trace.load()) {  // test-only: the mutant dropped, or one stage fewer
                     const uint64_t index = traced + 1;
                     const bool m = mutant();
@@ -2544,7 +2685,26 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         e->np.open = false;
         e->rules.end();
     }
-    if (oracle()) {
+    // An upload refused since the last submit (C1 K2.i): every submission this call makes runs nothing and fails. Each
+    // is still submitted, with the waits its work had (at every stage) and its timeline's signal, holding one barrier
+    // in place of that work (recordNothingRun), so completion, in-flight accounting and the other queue's waits go on
+    // as for any submission; the encoder's command buffer is re-recorded with it, and the uploads are not recorded.
+    const bool nothingRun = refusedUpload.has_value();
+    if (nothingRun) {
+        VK_CHECK(vkResetCommandPool(dev, e->pool.pool, 0));
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        VK_CHECK(vkBeginCommandBuffer(e->cmd, &bi));
+        // On the main queue the uploads' layout changes are this submission's too; a copy-queue encoder's uploads run
+        // in a main-queue submission of their own, which makes them (below).
+        const std::span<const Relayout> both[] = {uploadRelaid, relaid}, own[] = {relaid};
+        recordNothingRun(e->cmd, e->queue == 1 ? std::span<const std::span<const Relayout>>(own)
+                                               : std::span<const std::span<const Relayout>>(both),
+                         e->ownership);
+        // Its timestamps are never written: free now, never read (collect would wait on them for good).
+        freeQueries.insert(freeQueries.end(), e->queries.begin(), e->queries.end());
+        e->queries.clear();
+    } else if (oracle()) {
         // Everything this submission wrote is visible to the host (readback) and to later submissions.
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
@@ -2557,18 +2717,26 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         record(e->cmd, host);  // a derivation step even when empty (the trace's numbering)
         if (d.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
     }
-    VK_CHECK(vkEndCommandBuffer(e->cmd));
+    if (!nothingRun) VK_CHECK(vkEndCommandBuffer(e->cmd));
 
     // The uploads run ahead of the encoder, on the main queue: in the same submission, or (for a copy-queue encoder)
     // in one of their own that the copy queue waits for.
     CmdPool uploadPool;
-    const bool uploaded = recordUploads(uploadPool);
-    auto uploadsSubmitted = [&](SubmitSerial s) {
-        for (Chunk& c : chunks) {
-            c.serial = s;
-            busyChunks.push_back(c);
+    bool uploaded;
+    if (nothingRun) {
+        uploaded = !uploads.empty();
+        if (uploaded && e->queue == 1) {  // their submission holds the barrier alone
+            uploadPool = takePool(0);  // begun
+            const std::span<const Relayout> theirs[] = {uploadRelaid};
+            recordNothingRun(uploadPool.cmd, theirs, {});
         }
-        chunks.clear();
+        uploads.clear();
+        uploadImages.clear();
+    } else {
+        uploaded = recordUploads(uploadPool);
+    }
+    auto uploadsSubmitted = [&](SubmitSerial s) {
+        staging.submitted(s);
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
         for (Buffer* b : uploadReadbacks) {  // the serial that ran them
             static_cast<VkBuf*>(b)->sync.uploadedBy = s;
@@ -2585,25 +2753,30 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         SubmitSerial uploadSerial = 0;
         if (uploaded) {
             const VkCommandBuffer c[] = {uploadPool.cmd};
-            uploadSerial = submitBatch(0, c, uploadSync.leading.waits, false, 0);
+            uploadSerial = submitBatch(0, c, uploadSync.leading.waits, false, 0, nothingRun);
             queues[0].pending.push_back({uploadSerial, {}, uploadPool, {}});
             uploadsSubmitted(uploadSerial);
+            if (nothingRun) failNothingRun(uploadSerial);
         }
         const VkCommandBuffer c[] = {e->cmd};
-        serial = submitBatch(1, c, e->waits, uploaded, uploadSerial);
+        serial = submitBatch(1, c, e->waits, uploaded, uploadSerial, nothingRun);
         queues[1].pending.push_back({serial, e->pool, {}, std::move(e->queries)});
     } else {
         VkCommandBuffer c[2];
         uint32_t n = 0;
         if (uploaded) {
-            c[n++] = uploadPool.cmd;
+            if (!nothingRun) c[n++] = uploadPool.cmd;
             mergeWaits(e->waits, uploadSync.leading.waits);
         }
         c[n++] = e->cmd;
-        serial = submitBatch(0, std::span<const VkCommandBuffer>(c, n), e->waits, false, 0);
-        queues[0].pending.push_back({serial, e->pool, uploaded ? uploadPool : CmdPool{}, std::move(e->queries)});
+        serial = submitBatch(0, std::span<const VkCommandBuffer>(c, n), e->waits, false, 0, nothingRun);
+        queues[0].pending.push_back({serial, e->pool, uploadPool, std::move(e->queries)});
         if (uploaded) uploadsSubmitted(serial);
     }
+    if (nothingRun) failNothingRun(serial);
+    refusedUpload.reset();
+    relaid.clear();
+    uploadRelaid.clear();
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
@@ -2643,10 +2816,7 @@ void VkDev::collect() {
         }
     }
     const SubmitSerial done = refreshCompleted();
-    while (!busyChunks.empty() && busyChunks.front().serial <= done) {
-        freeChunks.push_back(busyChunks.front());
-        busyChunks.pop_front();
-    }
+    staging.collect(done, lastSubmitted(), [&](StagingChunk& c) { releaseStaging(c); });
     while (!garbage.empty() && garbage.front().serial && garbage.front().serial <= done) {
         garbage.front().release();
         garbage.pop_front();
@@ -2726,6 +2896,7 @@ void VkEnc::oracleBarrier(const char* what) {
         b.image = w.texture->image;
         b.subresourceRange = w.texture->all();
         images.push_back(b);
+        VkDev::noteLayout(dev->relaid, w.texture->image, w.texture->all(), w.texture->layout, w.layout);
         w.texture->layout = w.layout;
     }
     VkMemoryBarrier2 m{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -2933,6 +3104,7 @@ void VkEnc::handOff(Buffer* b) {
     di.bufferMemoryBarrierCount = 1;
     di.pBufferMemoryBarriers = &r;
     vkCmdPipelineBarrier2(cmd, &di);
+    ownership.push_back(r);
     dev->tally([](SyncCounters& k) { ++k.barriers; });
     x->sync.held = true;
     x->sync.heldFrom = 0;
@@ -2963,6 +3135,7 @@ void VkEnc::takeBack(Buffer* b) {
     di.bufferMemoryBarrierCount = 1;
     di.pBufferMemoryBarriers = &a;
     vkCmdPipelineBarrier2(cmd, &di);
+    ownership.push_back(a);
     dev->tally([](SyncCounters& k) { ++k.barriers; });
     retire(x->sync.now);
     x->sync.held = false;

@@ -19,6 +19,9 @@ struct PropertyInfo {
   std::string_view name;
   std::uint32_t components;
   std::array<double, 4> unset;  // the first `components` entries
+  /// A discrete property (C3 AD13): a step clip's samples of it are held for the whole
+  /// frame, never interpolated. Visible and Choice.
+  bool discrete = false;
 };
 
 /// The row of a property, or nothing for an id the schema does not define.

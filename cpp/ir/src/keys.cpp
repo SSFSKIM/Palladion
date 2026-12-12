@@ -4,6 +4,8 @@
 
 #include <blake3.h>
 
+#include "palladion/ir/verifier.h"
+
 namespace palladion::ir {
 
 namespace {
@@ -66,7 +68,7 @@ Hash frame_key(const SectionHashes& s) {
 Hash frame_key(const schema::FrameSnapshot& snapshot) { return frame_key(section_hashes(snapshot)); }
 
 std::optional<Hash> frame_key(std::span<const std::uint8_t> snapshot) {
-  flatbuffers::Verifier verifier(snapshot.data(), snapshot.size());
+  flatbuffers::Verifier verifier(snapshot.data(), snapshot.size(), verifier_options());
   if (!verifier.VerifyBuffer<schema::FrameSnapshot>(nullptr)) return std::nullopt;
   return frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(snapshot.data()));
 }

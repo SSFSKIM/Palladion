@@ -807,6 +807,7 @@ void deriveOne(Derived& out, const Use& u, uint32_t q, uint64_t batch, SameLayou
         Transition t;
         t.texture = u.texture;
         t.fromUndefined = !st.initialized || u.discard;
+        t.initialized = st.initialized;
         t.from = st.state;
         t.to = u.state;
         // The rule (Phase 1 G3): a layout change is a barrier from ALL_COMMANDS with every memory write to
@@ -1395,5 +1396,6 @@ void loseCompletionSignal(Device& device, SubmitSerial serial) {
     base(device, "loseCompletionSignal").loseCompletionSignal(serial);
 }
 void dropFeedback(Device& device, SubmitSerial serial) { base(device, "dropFeedback").dropFeedback(serial); }
+void failStagingAllocations(Device& device, uint32_t n) { base(device, "failStagingAllocations").stagingFailures = n; }
 
 }  // namespace palladion::rhi::testing

@@ -980,6 +980,23 @@ class _Emitter:
         for n, _ in order:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
+        # Step clips (C3 AD13): their updaters' order (by key when keyed, else as made),
+        # numbered densely per scene; one updater's clips share it.
+        ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}
+        keyed = [u for u in ups.values() if u.key is not None]
+        if keyed and len(keyed) != len(ups):
+            raise ValueError(f"{len(keyed)} of the scene's {len(ups)} step-clip updaters have a key, and the others "
+                             "have none: a scene's updaters are all keyed or none. Give every step() of the scene "
+                             "an updater=Updater(key=...).")
+        if len({u.key for u in keyed}) != len(keyed):
+            dup = sorted(u.key for u in keyed)
+            dup = next(a for a, b in zip(dup, dup[1:]) if a == b)
+            raise ValueError(f"two updaters of the scene have the key {dup}, so neither stands before the other. "
+                             "Give one of them another key; for writes that tie on purpose, name one Updater in "
+                             "both step() calls.")
+        ranks = {u: k for k, u in enumerate(sorted(ups, key=lambda u: ups[u].key if keyed else ups[u].seq))}
+        self.step_order = {id(c): ranks[id(c.updater)] for clips in tracks.values() for c in clips
+                           if c.kind == "step"}
         track_offsets = [self.track(ni, pid, clips) for (ni, pid), clips in sorted(tracks.items())]
         pose_offsets = [self.layout_pose(p) for p in s._layout_poses]
 
@@ -1140,6 +1157,12 @@ class _Emitter:
                 fb.ProgressClipStart(b)
                 fb.ProgressClipAddValue(b, ref)
                 ct, co = fb.ClipContent.ProgressClip, fb.ProgressClipEnd(b)
+            elif c.kind == "step":
+                ref = self.expr_ref(c.expr)
+                fb.StepClipStart(b)
+                fb.StepClipAddStep(b, ref)
+                fb.StepClipAddOrder(b, self.step_order[id(c)])
+                ct, co = fb.ClipContent.StepClip, fb.StepClipEnd(b)
             elif c.kind == "warp":
                 ref = self.expr_ref(c.expr)
                 fb.WarpClipStart(b)

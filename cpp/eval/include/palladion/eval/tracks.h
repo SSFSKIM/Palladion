@@ -8,8 +8,9 @@
 //   top and neither conflict nor are written over.
 // - PROPERTY_CONFLICT: two absolute clips of one (node, property) share a frame (no
 //   blend mode exists yet).
-// - `from_current()` (a Tween's `from`), a Spring's start and a ProgressClip's
-//   current value (C3 AD7) resolve to the end value of the latest writer that ends
+// - `from_current()` (a Tween's `from`), a Spring's start, a ProgressClip's current
+//   value (C3 AD7) and a StepClip's start (C3 AD13) resolve to the end value of the
+//   latest writer that ends
 //   at or before the clip starts: the one with the latest end, and of those the
 //   latest start. A released clip (Clip.release) holds nothing after its end, so it
 //   is never a candidate; a zero-length one is refused (PACKAGE_INVALID).
@@ -28,13 +29,15 @@
 // - A Spring's start is baked, so a start value that depends on a RuntimeInput,
 //   through any predecessor's end value or the base value, is refused
 //   (RUNTIME_INPUT_IN_BAKED_SINK). Its target is a `baked_sink` the binding-time
-//   stage checks.
+//   stage checks. So is a StepClip's start (C3 AD13), with binding times taken through
+//   reads, since what it starts from may read the scene; its step is a `baked_sink`.
+// - A StepClip that solves to zero length takes no step and is refused (PACKAGE_INVALID).
 // - Structure, checked by check_tracks in the validation stage (FD3 step 2, before
 //   anything typesets or solves): every reference in range, one track per (node,
 //   property), a node's base properties sorted by id and unique, component counts as
 //   properties.h says, `from_current()` only as an absolute Tween's `from`, springs
 //   absolute with positive stiffness and mass and non-negative damping; ProgressClips
-//   absolute, and WarpClips absolute with a 2-output map, on the Geometry track,
+//   and StepClips absolute (a StepClip's step one output per component), and WarpClips absolute with a 2-output map, on the Geometry track,
 //   which holds nothing else and has no base value, of a node with control points (a
 //   Path2D, Text, Equation or Glyph; C3 AD7, AD8).
 #pragma once

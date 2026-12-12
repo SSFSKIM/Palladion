@@ -1,0 +1,68 @@
+# the scene-list model's first stop, ordered pass (release's skipping play)
+population: 1021 files, 333 videos, 4982 scenes; import failures 5; units exiting non-zero 23, late 0; the 407 play-count scenes left out: counted 4575 scenes, 128751 plays; scenes raised 61 (the model stops at the raise)
+
+## self.remove between plays stops (before V5 Remove lands)
+  V3's table at 98b361fce: no stop in 82 scenes, 51 files, 37 videos; plays before the first stop 12612 of 128751 (9.8%)
+     first stops by kind {'class': 4191, 'edit': 287, 'raised': 15}; commonest [('class Create', 1856), ('class Write', 1478), ('edit remove', 273), ('class Transform', 245), ('class ShowPassingFlash', 219), ('class GrowArrow', 210)]
+     plays modelled before the stop, in stopped scenes: {'0': 1198, '1-2': 1694, '3-5': 999, '6-10': 406, '>10': 196}
+  + Write + Create: no stop in 874 scenes, 337 files, 238 videos; plays before the first stop 51516 of 128751 (40.0%)
+     first stops by kind {'class': 2857, 'edit': 779, 'raised': 28, 'group': 36, 'Succession in a Succession': 1}; commonest [('class ShowPassingFlash', 800), ('edit remove', 737), ('class GrowArrow', 700), ('class Transform', 639), ('class GrowFromCenter', 345), ('class GrowFromEdge', 136)]
+     plays modelled before the stop, in stopped scenes: {'0': 233, '1-2': 601, '3-5': 818, '6-10': 841, '>10': 1208}
+  + ShowPassingFlash: no stop in 893 scenes, 341 files, 242 videos; plays before the first stop 52318 of 128751 (40.6%)
+     first stops by kind {'class': 2083, 'edit': 781, 'group': 789, 'raised': 28, 'Succession in a Succession': 1}; commonest [('edit remove', 739), ('class GrowArrow', 707), ('class Transform', 644), ('group Circumscribe', 594), ('class GrowFromCenter', 354), ('group Flash', 192)]
+     plays modelled before the stop, in stopped scenes: {'0': 233, '1-2': 591, '3-5': 808, '6-10': 830, '>10': 1220}
+  + GrowArrow: no stop in 1171 scenes, 403 files, 271 videos; plays before the first stop 61826 of 128751 (48.0%)
+     first stops by kind {'class': 1542, 'edit': 890, 'group': 942, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 842), ('class Transform', 745), ('group Circumscribe', 700), ('class GrowFromCenter', 378), ('group Flash', 239), ('class GrowFromEdge', 156)]
+     plays modelled before the stop, in stopped scenes: {'0': 194, '1-2': 477, '3-5': 643, '6-10': 751, '>10': 1339}
+  + GrowFromCenter: no stop in 1326 scenes, 429 files, 280 videos; plays before the first stop 66517 of 128751 (51.7%)
+     first stops by kind {'class': 1239, 'edit': 959, 'group': 1021, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 907), ('class Transform', 801), ('group Circumscribe', 759), ('group Flash', 258), ('class GrowFromEdge', 165), ('class Rotate', 70)]
+     plays modelled before the stop, in stopped scenes: {'0': 186, '1-2': 420, '3-5': 579, '6-10': 703, '>10': 1361}
+  + GrowFromEdge: no stop in 1392 scenes, 452 files, 283 videos; plays before the first stop 68649 of 128751 (53.3%)
+     first stops by kind {'class': 1110, 'edit': 985, 'group': 1058, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 933), ('class Transform', 833), ('group Circumscribe', 792), ('group Flash', 262), ('class Rotate', 71), ('edit bring_to_front', 40)]
+     plays modelled before the stop, in stopped scenes: {'0': 180, '1-2': 398, '3-5': 546, '6-10': 677, '>10': 1382}
+  + MoveAlongPath: no stop in 1404 scenes, 454 files, 284 videos; plays before the first stop 69164 of 128751 (53.7%)
+     first stops by kind {'class': 1082, 'edit': 995, 'group': 1064, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 942), ('class Transform', 836), ('group Circumscribe', 796), ('group Flash', 264), ('class Rotate', 71), ('edit bring_to_front', 41)]
+     plays modelled before the stop, in stopped scenes: {'0': 179, '1-2': 396, '3-5': 539, '6-10': 668, '>10': 1389}
+  + Rotate: no stop in 1432 scenes, 455 files, 284 videos; plays before the first stop 69911 of 128751 (54.3%)
+     first stops by kind {'class': 1031, 'edit': 1014, 'group': 1068, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 961), ('class Transform', 853), ('group Circumscribe', 798), ('group Flash', 266), ('edit bring_to_front', 41), ('class GrowFromPoint', 32)]
+     plays modelled before the stop, in stopped scenes: {'0': 179, '1-2': 387, '3-5': 520, '6-10': 661, '>10': 1396}
+  + GrowFromPoint: no stop in 1454 scenes, 459 files, 285 videos; plays before the first stop 70472 of 128751 (54.7%)
+     first stops by kind {'class': 1002, 'edit': 1017, 'group': 1072, 'raised': 29, 'Succession in a Succession': 1}; commonest [('edit remove', 963), ('class Transform', 855), ('group Circumscribe', 801), ('group Flash', 267), ('edit bring_to_front', 42), ('raised', 29)]
+     plays modelled before the stop, in stopped scenes: {'0': 176, '1-2': 382, '3-5': 512, '6-10': 659, '>10': 1392}
+  + Transform (for scale): no stop in 1708 scenes, 498 files, 287 videos; plays before the first stop 78281 of 128751 (60.8%)
+     first stops by kind {'class': 163, 'edit': 1150, 'group': 1521, 'raised': 32, 'Succession in a Succession': 1}; commonest [('edit remove', 1091), ('group Circumscribe', 871), ('group Flash', 285), ('group TransformMatchingTex', 244), ('group TransformMatchingShapes', 117), ('edit bring_to_front', 45)]
+     plays modelled before the stop, in stopped scenes: {'0': 108, '1-2': 304, '3-5': 461, '6-10': 605, '>10': 1389}
+
+## self.remove between plays modelled (once V5 Remove lands)
+  V3's table at 98b361fce: no stop in 97 scenes, 62 files, 45 videos; plays before the first stop 13561 of 128751 (10.5%)
+     first stops by kind {'class': 4443, 'raised': 15, 'edit': 20}; commonest [('class Create', 1969), ('class Write', 1544), ('class Transform', 262), ('class ShowPassingFlash', 238), ('class GrowArrow', 231), ('class GrowFromCenter', 84)]
+     plays modelled before the stop, in stopped scenes: {'0': 1160, '1-2': 1642, '3-5': 1022, '6-10': 423, '>10': 231}
+  + Write + Create: no stop in 1176 scenes, 413 files, 274 videos; plays before the first stop 58677 of 128751 (45.6%)
+     first stops by kind {'class': 3266, 'raised': 33, 'group': 42, 'edit': 57, 'Succession in a Succession': 1}; commonest [('class ShowPassingFlash', 934), ('class GrowArrow', 772), ('class Transform', 721), ('class GrowFromCenter', 407), ('class GrowFromEdge', 146), ('class Rotate', 62)]
+     plays modelled before the stop, in stopped scenes: {'0': 189, '1-2': 494, '3-5': 703, '6-10': 763, '>10': 1250}
+  + ShowPassingFlash: no stop in 1204 scenes, 418 files, 277 videos; plays before the first stop 59565 of 128751 (46.3%)
+     first stops by kind {'class': 2358, 'group': 922, 'raised': 33, 'edit': 57, 'Succession in a Succession': 1}; commonest [('class GrowArrow', 779), ('class Transform', 726), ('group Circumscribe', 693), ('class GrowFromCenter', 416), ('group Flash', 226), ('class GrowFromEdge', 148)]
+     plays modelled before the stop, in stopped scenes: {'0': 189, '1-2': 483, '3-5': 692, '6-10': 752, '>10': 1255}
+  + GrowArrow: no stop in 1586 scenes, 477 files, 295 videos; plays before the first stop 71223 of 128751 (55.3%)
+     first stops by kind {'class': 1789, 'group': 1100, 'raised': 36, 'edit': 63, 'Succession in a Succession': 1}; commonest [('class Transform', 844), ('group Circumscribe', 815), ('class GrowFromCenter', 456), ('group Flash', 282), ('class GrowFromEdge', 170), ('class Rotate', 72)]
+     plays modelled before the stop, in stopped scenes: {'0': 148, '1-2': 365, '3-5': 506, '6-10': 637, '>10': 1333}
+  + GrowFromCenter: no stop in 1823 scenes, 515 files, 303 videos; plays before the first stop 77363 of 128751 (60.1%)
+     first stops by kind {'class': 1426, 'group': 1221, 'raised': 36, 'edit': 68, 'Succession in a Succession': 1}; commonest [('class Transform', 915), ('group Circumscribe', 903), ('group Flash', 314), ('class GrowFromEdge', 180), ('class Rotate', 79), ('edit bring_to_front', 55)]
+     plays modelled before the stop, in stopped scenes: {'0': 140, '1-2': 301, '3-5': 422, '6-10': 569, '>10': 1320}
+  + GrowFromEdge: no stop in 1912 scenes, 544 files, 305 videos; plays before the first stop 79935 of 128751 (62.1%)
+     first stops by kind {'class': 1288, 'group': 1268, 'raised': 36, 'edit': 70, 'Succession in a Succession': 1}; commonest [('class Transform', 949), ('group Circumscribe', 944), ('group Flash', 320), ('class Rotate', 81), ('edit bring_to_front', 57), ('class MoveAlongPath', 48)]
+     plays modelled before the stop, in stopped scenes: {'0': 134, '1-2': 277, '3-5': 388, '6-10': 536, '>10': 1328}
+  + MoveAlongPath: no stop in 1942 scenes, 553 files, 305 videos; plays before the first stop 80760 of 128751 (62.7%)
+     first stops by kind {'class': 1247, 'group': 1278, 'raised': 36, 'edit': 71, 'Succession in a Succession': 1}; commonest [('class Transform', 953), ('group Circumscribe', 950), ('group Flash', 324), ('class Rotate', 81), ('edit bring_to_front', 58), ('class GrowFromPoint', 37)]
+     plays modelled before the stop, in stopped scenes: {'0': 133, '1-2': 274, '3-5': 380, '6-10': 525, '>10': 1321}
+  + Rotate: no stop in 1990 scenes, 556 files, 306 videos; plays before the first stop 81788 of 128751 (63.5%)
+     first stops by kind {'class': 1191, 'group': 1286, 'raised': 36, 'edit': 71, 'Succession in a Succession': 1}; commonest [('class Transform', 973), ('group Circumscribe', 954), ('group Flash', 328), ('edit bring_to_front', 58), ('class GrowFromPoint', 38), ('raised', 36)]
+     plays modelled before the stop, in stopped scenes: {'0': 133, '1-2': 263, '3-5': 356, '6-10': 518, '>10': 1315}
+  + GrowFromPoint: no stop in 2019 scenes, 561 files, 307 videos; plays before the first stop 82419 of 128751 (64.0%)
+     first stops by kind {'class': 1157, 'group': 1290, 'raised': 36, 'edit': 72, 'Succession in a Succession': 1}; commonest [('class Transform', 976), ('group Circumscribe', 957), ('group Flash', 329), ('edit bring_to_front', 59), ('raised', 36), ('class Wiggle', 33)]
+     plays modelled before the stop, in stopped scenes: {'0': 130, '1-2': 258, '3-5': 345, '6-10': 514, '>10': 1309}
+  + Transform (for scale): no stop in 2406 scenes, 624 files, 307 videos; plays before the first stop 92897 of 128751 (72.2%)
+     first stops by kind {'class': 201, 'group': 1846, 'raised': 40, 'edit': 81, 'Succession in a Succession': 1}; commonest [('group Circumscribe', 1065), ('group Flash', 357), ('group TransformMatchingTex', 286), ('group TransformMatchingShapes', 134), ('edit bring_to_front', 66), ('raised', 40)]
+     plays modelled before the stop, in stopped scenes: {'0': 61, '1-2': 155, '3-5': 278, '6-10': 426, '>10': 1249}
+
+Not visible here, so each 'no stop' is an upper bound: a .animate chain's layout call, Write's reverse=True (a Write counts as unported until its row), a plain Group added whose subjects are not kept, an empty or presence-declaring group, a raise while applying, the frame limit.

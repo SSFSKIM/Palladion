@@ -1,0 +1,8 @@
+fps 30: whole-frame durations n/fps (n<=1200) or k/100, k/10 s: 3000 durations
+  arange count != n: 101; first: [23, 31, 46, 62, 77, 92, 107, 124] (n)
+  int(d/(1/fps)) != n: 22; first: [123, 245, 246, 247, 490, 492, 494, 505] (n), e.g. [4.1, 8.166666666666666, 8.2, 8.233333333333333] s
+  int(d/(1/fps)) != int(d*fps) anywhere: 0; first: []
+fps 60: whole-frame durations n/fps (n<=1200) or k/100, k/10 s: 2800 durations
+  arange count != n: 101; first: [23, 31, 46, 62, 77, 92, 107, 124] (n)
+  int(d/(1/fps)) != n: 22; first: [123, 245, 246, 247, 490, 492, 494, 505] (n), e.g. [2.05, 4.083333333333333, 4.1, 4.116666666666666] s
+  int(d/(1/fps)) != int(d*fps) anywhere: 0; first: []

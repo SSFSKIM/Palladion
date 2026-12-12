@@ -1,0 +1,2590 @@
+[
+ {
+  "test": "python/palladion/animation/tests/test_transform_fade.py::test_a_fade_delayed_in_a_lagged_group_is_refused_and_one_first_in_it_builds",
+  "saved": "7d0a1d3c7862f18fdb65",
+  "native": [],
+  "diffs": [
+   {
+    "step": 0,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "FadeTransform",
+     "LaggedStart"
+    ],
+    "frame": 0,
+    "kind": "order",
+    "tree": [
+     "Triangle#4684",
+     "Square#8485",
+     "f.target.0"
+    ],
+    "model": [
+     "Square#8485",
+     "Triangle#4684",
+     "f.target.0"
+    ],
+    "model_drawn": [
+     null,
+     null
+    ],
+    "model_next": [
+     "Square#8485",
+     "Triangle#4684",
+     "f.target.0"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 45,
+    "drawn": [
+     null,
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 45,
+    "drawn": [
+     null,
+     null
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 46,
+    "drawn": [
+     null,
+     null
+    ]
+   }
+  ],
+  "authored_z": {
+   "f.target.0": 2.0
+  },
+  "frames_differ": 45,
+  "frames": 47
+ },
+ {
+  "test": "python/palladion/animation/tests/test_transform_morph.py::test_the_target_is_read_where_it_stands_at_the_morphs_end",
+  "saved": "986af3d174aaa89391ee",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "Wait"
+    ],
+    "frame": 1,
+    "kind": "presence",
+    "tree": [
+     "m.morph"
+    ],
+    "model": [
+     "m.morph",
+     "b"
+    ],
+    "model_drawn": [
+     "a"
+    ],
+    "model_next": [
+     "m.morph",
+     "b"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "ReplacementTransform"
+    ],
+    "frame": 1,
+    "kind": "presence",
+    "tree": [
+     "m.morph"
+    ],
+    "model": [
+     "m.morph",
+     "b"
+    ],
+    "model_drawn": [
+     "a",
+     "b"
+    ],
+    "model_next": [
+     "m.morph",
+     "b"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "a"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 1,
+    "drawn": [
+     "a"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 1,
+    "drawn": [
+     "a",
+     "b"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 16,
+    "drawn": [
+     "b"
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 16,
+    "drawn": [
+     "b"
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 17,
+    "drawn": [
+     "b"
+    ]
+   }
+  ],
+  "authored_z": {
+   "a": 0.0,
+   "m.morph": 1.0,
+   "b": 2.0
+  },
+  "frames_differ": 15,
+  "frames": 18
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_every_owner_remedy_builds_a_package[moved_after]",
+  "saved": "c945f1798bf52ac71123",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     "t",
+     "r",
+     null
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 60,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "t",
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "authored_z": {
+   "t": 0.0,
+   "r": 1.0
+  },
+  "frames_differ": 31,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/animation/tests/test_transform_kin.py::test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused",
+  "saved": "29484bde024a6a294be4",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "FadeIn"
+    ],
+    "frame": 1,
+    "kind": "order",
+    "tree": [
+     "m.morph",
+     "o",
+     "b"
+    ],
+    "model": [
+     "b",
+     "o",
+     "m.morph"
+    ],
+    "model_drawn": [
+     "a",
+     "o",
+     "b"
+    ],
+    "model_next": [
+     "b",
+     "o",
+     "m.morph"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "LaggedStart",
+     "ReplacementTransform"
+    ],
+    "frame": 1,
+    "kind": "order",
+    "tree": [
+     "m.morph",
+     "o",
+     "b"
+    ],
+    "model": [
+     "b",
+     "o",
+     "m.morph"
+    ],
+    "model_drawn": [
+     "b",
+     "o",
+     "a"
+    ],
+    "model_next": [
+     "b",
+     "o",
+     "m.morph"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "LaggedStart",
+     "ReplacementTransform"
+    ],
+    "frame": 46,
+    "kind": "order",
+    "tree": [
+     "b",
+     "o"
+    ],
+    "model": [
+     "o",
+     "b"
+    ],
+    "model_drawn": [
+     "o",
+     "b"
+    ],
+    "model_next": [
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 4,
+    "kind_step": "begin",
+    "classes": [
+     "Wait"
+    ],
+    "frame": 46,
+    "kind": "order",
+    "tree": [
+     "b",
+     "o"
+    ],
+    "model": [
+     "o",
+     "b"
+    ],
+    "model_drawn": [
+     "o",
+     "b"
+    ],
+    "model_next": [
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 5,
+    "kind_step": "end",
+    "classes": [
+     "Wait"
+    ],
+    "frame": 47,
+    "kind": "order",
+    "tree": [
+     "b",
+     "o"
+    ],
+    "model": [
+     "o",
+     "b"
+    ],
+    "model_drawn": [
+     "o",
+     "b"
+    ],
+    "model_next": [
+     "o",
+     "b"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "a",
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 1,
+    "drawn": [
+     "a",
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 1,
+    "drawn": [
+     "b",
+     "o",
+     "a"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 46,
+    "drawn": [
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 46,
+    "drawn": [
+     "o",
+     "b"
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 47,
+    "drawn": [
+     "o",
+     "b"
+    ]
+   }
+  ],
+  "authored_z": {
+   "a": 0.0,
+   "m.morph": 3.0,
+   "b": 2.0,
+   "o": 1.0
+  },
+  "frames_differ": 47,
+  "frames": 48
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts[moved_after]",
+  "saved": "21bfb019c8af2b9a156e",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     "t",
+     "r",
+     null
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 60,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "t",
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "authored_z": {
+   "t": 0.0,
+   "r": 1.0
+  },
+  "frames_differ": 31,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/animation/tests/test_transform_matching.py::test_a_mapped_target_piece_moved_before_is_refused_and_one_moved_back_builds",
+  "saved": "ed3a4cc24206b09675cb",
+  "native": [],
+  "diffs": [
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 2,
+    "kind": "order",
+    "tree": [
+     "RegularPolygon#900",
+     "t.morph",
+     "Triangle#4684",
+     "t.part.0.target.0"
+    ],
+    "model": [
+     "RegularPolygon#900",
+     "Triangle#4684",
+     "t.morph",
+     "t.part.0.target.0"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "RegularPolygon#900",
+     "Triangle#4684",
+     "t.morph",
+     "t.part.0.target.0"
+    ]
+   },
+   {
+    "step": 4,
+    "kind_step": "begin",
+    "classes": [
+     "TransformMatchingShapes"
+    ],
+    "frame": 2,
+    "kind": "order",
+    "tree": [
+     "RegularPolygon#900",
+     "t.morph",
+     "Triangle#4684",
+     "t.part.0.target.0"
+    ],
+    "model": [
+     "RegularPolygon#900",
+     "Triangle#4684",
+     "t.morph",
+     "t.part.0.target.0"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "RegularPolygon#900",
+     "Triangle#4684",
+     "t.morph",
+     "t.part.0.target.0"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 1,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 1,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 2,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 2,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 32,
+    "drawn": [
+     null,
+     null
+    ]
+   },
+   {
+    "step": 6,
+    "frame": 32,
+    "drawn": [
+     null,
+     null
+    ]
+   },
+   {
+    "step": 7,
+    "frame": 33,
+    "drawn": [
+     null,
+     null
+    ]
+   }
+  ],
+  "authored_z": {
+   "t.morph": 3.0,
+   "t.part.0.target.0": 4.0
+  },
+  "frames_differ": 30,
+  "frames": 34
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_composition.py::test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end",
+  "saved": "1d2561cf6c8751ea0b4c",
+  "native": [],
+  "diffs": [
+   {
+    "step": 0,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "FadeIn",
+     "Succession"
+    ],
+    "frame": 0,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ]
+   },
+   {
+    "step": 1,
+    "kind_step": "frame",
+    "classes": [
+     "AnimationBuilder",
+     "FadeIn",
+     "Succession"
+    ],
+    "frame": 20,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "FadeIn",
+     "Succession"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#2478",
+     "VMobject#8404",
+     "VMobject#8832"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 20,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   }
+  ],
+  "authored_z": {},
+  "frames_differ": 31,
+  "frames": 31
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes[7]",
+  "saved": "f43f6eb182b778513d5c",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "Add"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "Add"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 4,
+    "kind_step": "begin",
+    "classes": [
+     "FadeOut"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 60,
+    "drawn": [
+     null
+    ]
+   }
+  ],
+  "authored_z": {},
+  "frames_differ": 30,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes[7]",
+  "saved": "f43f6eb182b778513d5c",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "Add"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "Add"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   },
+   {
+    "step": 4,
+    "kind_step": "begin",
+    "classes": [
+     "FadeOut"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "Square#8485",
+     "Triangle#4684",
+     "Circle#9700"
+    ],
+    "model": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "Triangle#4684",
+     "Square#8485",
+     "Circle#9700"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 60,
+    "drawn": [
+     null
+    ]
+   }
+  ],
+  "authored_z": {},
+  "frames_differ": 30,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_timeline.py::test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
+  "saved": "758ecf8bc8f57a749dea",
+  "native": [],
+  "diffs": [
+   {
+    "step": 0,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 0,
+    "kind": "presence",
+    "tree": [
+     "a"
+    ],
+    "model": [
+     "a",
+     "dummy"
+    ],
+    "model_drawn": [
+     "a",
+     "dummy"
+    ],
+    "model_next": [
+     "a",
+     "dummy"
+    ]
+   },
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "presence",
+    "tree": [
+     "a"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "a",
+     "dummy"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "AnimationGroup"
+    ],
+    "frame": 30,
+    "kind": "presence",
+    "tree": [
+     "a"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "dummy",
+     "a"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "AnimationGroup"
+    ],
+    "frame": 60,
+    "kind": "presence",
+    "tree": [
+     "a"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "dummy",
+     "a"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "a",
+     "dummy"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "a",
+     "dummy"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     "dummy",
+     "a"
+    ]
+   }
+  ],
+  "authored_z": {
+   "a": 0.0,
+   "dummy": 1.0
+  },
+  "frames_differ": 61,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_timeline.py::test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing",
+  "saved": "6d3680941a32a8bb4e05",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "a",
+     "dummy"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "a",
+     "dummy"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "AnimationGroup"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "a",
+     "dummy"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "dummy",
+     "a"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "AnimationGroup"
+    ],
+    "frame": 60,
+    "kind": "order",
+    "tree": [
+     "a",
+     "dummy"
+    ],
+    "model": [
+     "dummy",
+     "a"
+    ],
+    "model_drawn": [
+     "dummy",
+     "a"
+    ],
+    "model_next": [
+     "dummy",
+     "a"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "a",
+     "dummy"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "a",
+     "dummy"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     "dummy",
+     "a"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     "dummy",
+     "a"
+    ]
+   }
+  ],
+  "authored_z": {
+   "a": 0.0,
+   "dummy": 1.0
+  },
+  "frames_differ": 31,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_composition.py::test_a_stopped_succession_suspends_each_member_over_its_own_window",
+  "saved": "7ab841efa4d0ed2d8d89",
+  "native": [],
+  "diffs": [
+   {
+    "step": 0,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 0,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   },
+   {
+    "step": 1,
+    "kind_step": "frame",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 20,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 20,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   }
+  ],
+  "authored_z": {},
+  "frames_differ": 31,
+  "frames": 31
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_composition.py::test_a_stopped_succession_suspends_each_member_over_its_own_window",
+  "saved": "7ab841efa4d0ed2d8d89",
+  "native": [],
+  "diffs": [
+   {
+    "step": 0,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 0,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   },
+   {
+    "step": 1,
+    "kind_step": "frame",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 20,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder",
+     "Succession"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "VMobject#8404",
+     "VMobject#8832",
+     "VMobject#2478"
+    ],
+    "model": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ],
+    "model_drawn": [
+     null,
+     null,
+     null
+    ],
+    "model_next": [
+     "VMobject#8832",
+     "VMobject#2478",
+     "VMobject#8404"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 20,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     null,
+     null
+    ]
+   }
+  ],
+  "authored_z": {},
+  "frames_differ": 31,
+  "frames": 31
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_three_branches_ordered_draw_manims_picture",
+  "saved": "05f9114110db4da14723",
+  "native": [],
+  "diffs": [
+   {
+    "step": 9,
+    "kind_step": "end",
+    "classes": [
+     "Wait"
+    ],
+    "frame": 180,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t",
+     "Morph#2502"
+    ],
+    "model": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ],
+    "model_drawn": [
+     "q",
+     "r",
+     "t"
+    ],
+    "model_next": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ]
+   },
+   {
+    "step": 10,
+    "kind_step": "begin",
+    "classes": [
+     "Add"
+    ],
+    "frame": 180,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t",
+     "Morph#2502"
+    ],
+    "model": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ],
+    "model_drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ],
+    "model_next": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ]
+   },
+   {
+    "step": 11,
+    "kind_step": "end",
+    "classes": [
+     "Add"
+    ],
+    "frame": 180,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t",
+     "Morph#2502"
+    ],
+    "model": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ],
+    "model_drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ],
+    "model_next": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ]
+   },
+   {
+    "step": 12,
+    "kind_step": "begin",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 180,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t",
+     "Morph#2502"
+    ],
+    "model": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ],
+    "model_drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ],
+    "model_next": [
+     "r",
+     "t",
+     "Morph#2502",
+     "q"
+    ]
+   },
+   {
+    "step": 13,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 210,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t"
+    ],
+    "model": [
+     "t",
+     "q",
+     "r"
+    ],
+    "model_drawn": [
+     "r",
+     "t",
+     "q"
+    ],
+    "model_next": [
+     "t",
+     "q",
+     "r"
+    ]
+   },
+   {
+    "step": 14,
+    "kind_step": "begin",
+    "classes": [
+     "FadeOut"
+    ],
+    "frame": 210,
+    "kind": "order",
+    "tree": [
+     "q",
+     "r",
+     "t"
+    ],
+    "model": [
+     "t",
+     "q",
+     "r"
+    ],
+    "model_drawn": [
+     "t",
+     "q",
+     "r"
+    ],
+    "model_next": [
+     "t",
+     "q",
+     "r"
+    ]
+   },
+   {
+    "step": 15,
+    "kind_step": "end",
+    "classes": [
+     "FadeOut"
+    ],
+    "frame": 240,
+    "kind": "order",
+    "tree": [
+     "q",
+     "t"
+    ],
+    "model": [
+     "t",
+     "q"
+    ],
+    "model_drawn": [
+     "t",
+     "q"
+    ],
+    "model_next": [
+     "t",
+     "q"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "r",
+     "t",
+     "q"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "r",
+     "t",
+     "q"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     "r",
+     "t",
+     "q"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     "q"
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 60,
+    "drawn": [
+     "q"
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 120,
+    "drawn": [
+     "q"
+    ]
+   },
+   {
+    "step": 6,
+    "frame": 120,
+    "drawn": [
+     "q",
+     "r",
+     "t"
+    ]
+   },
+   {
+    "step": 7,
+    "frame": 120,
+    "drawn": [
+     "q",
+     "r",
+     "t"
+    ]
+   },
+   {
+    "step": 8,
+    "frame": 120,
+    "drawn": [
+     "q",
+     "r",
+     "t"
+    ]
+   },
+   {
+    "step": 9,
+    "frame": 180,
+    "drawn": [
+     "q",
+     "r",
+     "t"
+    ]
+   },
+   {
+    "step": 10,
+    "frame": 180,
+    "drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ]
+   },
+   {
+    "step": 11,
+    "frame": 180,
+    "drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ]
+   },
+   {
+    "step": 12,
+    "frame": 180,
+    "drawn": [
+     "r",
+     "t",
+     "p",
+     "q"
+    ]
+   },
+   {
+    "step": 13,
+    "frame": 210,
+    "drawn": [
+     "r",
+     "t",
+     "q"
+    ]
+   },
+   {
+    "step": 14,
+    "frame": 210,
+    "drawn": [
+     "t",
+     "q",
+     "r"
+    ]
+   },
+   {
+    "step": 15,
+    "frame": 240,
+    "drawn": [
+     "t",
+     "q"
+    ]
+   }
+  ],
+  "authored_z": {
+   "r": 0.0,
+   "q": 2.0,
+   "p": 2.0,
+   "t": 1.0
+  },
+  "frames_differ": 61,
+  "frames": 241
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_a_remedied_move_moves_what_manims_owner_holds",
+  "saved": "a22acc3c0ca5da6fccd5",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     "t",
+     "r",
+     null
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 60,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "t",
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "authored_z": {
+   "t": 0.0,
+   "r": 1.0
+  },
+  "frames_differ": 31,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/timeline/tests/test_owners.py::test_a_remedied_move_moves_what_manims_owner_holds",
+  "saved": "a22acc3c0ca5da6fccd5",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "ReplacementTransform"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     "t",
+     "r",
+     null
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 30,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "kind_step": "end",
+    "classes": [
+     "AnimationBuilder"
+    ],
+    "frame": 60,
+    "kind": "order",
+    "tree": [
+     "t",
+     "r",
+     "Dot#2686"
+    ],
+    "model": [
+     "Dot#2686",
+     "t",
+     "r"
+    ],
+    "model_drawn": [
+     null,
+     "t",
+     "r"
+    ],
+    "model_next": [
+     "Dot#2686",
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     null,
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 30,
+    "drawn": [
+     "t",
+     "r",
+     null
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 30,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 60,
+    "drawn": [
+     null,
+     "t",
+     "r"
+    ]
+   }
+  ],
+  "authored_z": {
+   "t": 0.0,
+   "r": 1.0
+  },
+  "frames_differ": 31,
+  "frames": 61
+ },
+ {
+  "test": "python/palladion/animation/tests/test_transform_follow.py::test_both_named_differences_in_one_case",
+  "saved": "7073da9c0ef9617356b1",
+  "native": [],
+  "diffs": [
+   {
+    "step": 1,
+    "kind_step": "end",
+    "classes": [
+     "Wait"
+    ],
+    "frame": 1,
+    "kind": "presence",
+    "tree": [
+     "m.morph",
+     "dot"
+    ],
+    "model": [
+     "m.morph",
+     "dot",
+     "b"
+    ],
+    "model_drawn": [
+     "a",
+     "dot"
+    ],
+    "model_next": [
+     "m.morph",
+     "dot",
+     "b"
+    ]
+   },
+   {
+    "step": 2,
+    "kind_step": "begin",
+    "classes": [
+     "AnimationBuilder",
+     "ReplacementTransform"
+    ],
+    "frame": 1,
+    "kind": "presence",
+    "tree": [
+     "m.morph",
+     "dot"
+    ],
+    "model": [
+     "m.morph",
+     "dot",
+     "b"
+    ],
+    "model_drawn": [
+     "a",
+     "dot",
+     "b"
+    ],
+    "model_next": [
+     "m.morph",
+     "dot",
+     "b"
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "step": 0,
+    "frame": 0,
+    "drawn": [
+     "a",
+     "dot"
+    ]
+   },
+   {
+    "step": 1,
+    "frame": 1,
+    "drawn": [
+     "a",
+     "dot"
+    ]
+   },
+   {
+    "step": 2,
+    "frame": 1,
+    "drawn": [
+     "a",
+     "dot",
+     "b"
+    ]
+   },
+   {
+    "step": 3,
+    "frame": 16,
+    "drawn": [
+     "b",
+     "dot"
+    ]
+   },
+   {
+    "step": 4,
+    "frame": 16,
+    "drawn": [
+     "b",
+     "dot"
+    ]
+   },
+   {
+    "step": 5,
+    "frame": 17,
+    "drawn": [
+     "b",
+     "dot"
+    ]
+   }
+  ],
+  "authored_z": {
+   "a": 0.0,
+   "m.morph": 1.0,
+   "b": 3.0,
+   "dot": 1.0
+  },
+  "frames_differ": 15,
+  "frames": 18
+ }
+]

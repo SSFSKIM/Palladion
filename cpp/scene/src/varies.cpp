@@ -1,0 +1,385 @@
+// What varies (the plan's D5): one of N1's three mirrors (D2b). It restates static_path.cpp's
+// pass (its `varies`, `own_varies` and `clips_vary`) with four differences, and what a read's
+// value is computed from in scene.cpp (take_reads, subtree_box, relative, local_of) beside
+// reads.cpp's read_graph:
+//
+// 1. A read is followed, not flagged. A step varies when its own inputs vary, when a structural
+//    input varies exactly as static_path.cpp has it, or when one of its live reads varies; a
+//    read varies by its channel (ReadDeps below). Trunk carries a read's time into its reader
+//    (facts_through_reads), which makes a reader of anything with a track vary at every
+//    instant; here a value's own time is its expression's own Time leaf, a read being a leaf.
+// 2. A clip's class is N1's: constant over its run, a ProgressClip for which
+//    progress_clip_varies is false on those own-time facts; moving, every other clip, known or
+//    not (D3). ClipEval::holds is never read.
+// 3. Over all time it gives the resident set.
+// 4. Between any two instants, in either order, it gives the steps to run again.
+//
+// What a source of change is, line by line, is static_path.cpp's; a change there is carried
+// here with a fixture (D2), and the tripwire names this file.
+#include <algorithm>
+#include <string>
+
+#include "program.h"
+
+namespace palladion::scene::detail {
+
+namespace {
+
+using Kind = EvalStep::Kind;
+using P = S::PropertyId;
+
+static_assert(eval::kPropertyCount <= 32, "Scratch::properties holds a property per bit");
+
+// static_path.cpp's lists, restated.
+constexpr P kTransformProps[] = {P::Translation, P::Rotation, P::Angle, P::Scale, P::Choice};
+constexpr P kPaintProps[] = {P::Visible, P::Opacity, P::StrokeScale};
+constexpr P kGeometryProps[] = {P::TrimStart, P::TrimEnd, P::DashOffset, P::MorphProgress, P::Geometry, P::Choice};
+
+bool any_of(std::uint32_t bits, std::span<const P> ids) {
+  for (P p : ids)
+    if (bits & (1u << std::uint32_t(p))) return true;
+  return false;
+}
+
+/// validate's binding times over the graph, a read a leaf: what has a Time leaf of its own.
+struct OwnTime {
+  std::vector<eval::NodeFacts> facts;
+  bool ok = false;
+  explicit OwnTime(const EvalImpl& e) {
+    std::string error;
+    facts = eval::validate(e.graph, std::uint32_t(e.inputs.size()), error);
+    ok = error.empty();
+  }
+  bool of(std::span<const std::uint32_t> outputs) const {
+    if (!ok) return true;
+    for (std::uint32_t o : outputs)
+      if (o >= facts.size() || facts[o].has_time) return true;
+    return false;
+  }
+  bool of(const flatbuffers::Vector<std::uint32_t>* outputs) const {
+    if (!outputs) return true;  // unknown: taken as its own
+    return of(std::span<const std::uint32_t>(outputs->data(), outputs->size()));
+  }
+};
+
+}  // namespace
+
+Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_step) {
+  const std::size_t count = e.nodes.size();
+  const S::Composition* comp = e.pkg ? e.pkg->composition() : nullptr;
+  const OwnTime own(e);
+
+  // Own time of each base value and each geometry: trunk's flag (time through a read included)
+  // is an upper bound; where it is set, the expression's own Time leaf decides. A value that is
+  // not one of the package's expressions keeps trunk's flag (it is not a read's time).
+  base_time_.assign(count * eval::kPropertyCount, 0);
+  geometry_time_.assign(count, 0);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const eval::NodePrep& p = e.nodes[i];
+    const S::Node* node = comp && comp->nodes() && i < comp->nodes()->size() ? comp->nodes()->Get(i) : nullptr;
+    for (std::size_t k = 0; k < eval::kPropertyCount; ++k) {
+      if (!p.base[k].time) continue;
+      bool time = true;
+      if (node && node->properties())
+        for (const S::Property* prop : *node->properties())
+          if (std::size_t(prop->id()) == k)
+            if (const auto* ref = prop->value_as_ExprRef()) time = own.of(ref->outputs());
+      base_time_[i * eval::kPropertyCount + k] = time;
+    }
+    if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) {
+      bool time = true;
+      if (node) {
+        if (const auto* path = node->kind_as_Path2D()) {
+          if (const auto* c = path->source_as_ParametricCurve()) {
+            const std::uint32_t xy[2] = {c->x(), c->y()};
+            time = own.of(xy);
+          } else if (const auto* x = path->source_as_ExprPath()) {
+            time = own.of(x->points() ? x->points()->outputs() : nullptr);
+          }
+        } else if (const auto* sf = node->kind_as_Surface()) {
+          if (const auto* ps = sf->source_as_ParametricSurface()) {
+            const std::uint32_t xyz[3] = {ps->x(), ps->y(), ps->z()};
+            time = own.of(xyz);
+          }
+        }
+      }
+      geometry_time_[i] = time;
+    }
+  }
+
+  // Each track's clip starts and ends, and the spans in which a moving clip runs, merged
+  // (static_path.cpp plan_static_path), by N1's classes.
+  const auto* ptracks = comp ? comp->tracks() : nullptr;
+  tracks_.assign(e.tracks.size(), {});
+  for (std::size_t t = 0; t < e.tracks.size(); ++t) {
+    const eval::TrackEval& tr = e.tracks[t];
+    const S::Track* pt = ptracks && t < ptracks->size() ? ptracks->Get(std::uint32_t(t)) : nullptr;
+    const bool parallel = pt && pt->clips() && pt->clips()->size() == tr.clips.size();
+    Track& out = tracks_[t];
+    for (std::size_t c = 0; c < tr.clips.size(); ++c) {
+      const eval::ClipEval& ce = tr.clips[c];
+      out.bounds.push_back(ce.start);
+      out.bounds.push_back(ce.end);
+      bool constant = false;
+      if (ce.kind == S::ClipContent::ProgressClip && parallel) {
+        const S::Clip& clip = *pt->clips()->Get(std::uint32_t(c));
+        const auto* pc = clip.content_as_ProgressClip();
+        const auto* o = pc && pc->value() ? pc->value()->outputs() : nullptr;
+        if (o && own.ok) {
+          const std::vector<std::uint32_t> outputs(o->begin(), o->end());
+          constant = !eval::progress_clip_varies(*e.pkg, e.graph, own.facts, outputs, tr.components);
+        }
+      }
+      if (!constant && ce.start < ce.end) out.moving.emplace_back(ce.start, ce.end);
+    }
+    std::sort(out.bounds.begin(), out.bounds.end());
+    out.bounds.erase(std::unique(out.bounds.begin(), out.bounds.end()), out.bounds.end());
+    std::sort(out.moving.begin(), out.moving.end());
+    std::size_t n = 0;
+    for (const auto& run : out.moving)
+      if (n > 0 && run.first <= out.moving[n - 1].second)
+        out.moving[n - 1].second = std::max(out.moving[n - 1].second, run.second);
+      else
+        out.moving[n++] = run;
+    out.moving.resize(n);
+  }
+
+  // What each live read's value is computed from (D5.1), for the reads some step takes.
+  const std::size_t read_count = e.read_entries.size();
+  reads_.assign(read_count, {});
+  std::vector<char> live(read_count, 0);
+  for (const EvalStep& step : e.order)
+    for (std::uint32_t r : step.reads)
+      if (r < read_count) live[r] = 1;
+  std::vector<std::int32_t> transform_at(count, -1);
+  for (std::uint32_t s = 0; s < e.order.size(); ++s)
+    if (e.order[s].kind == Kind::Transform) transform_at[e.order[s].node] = std::int32_t(s);
+  const eval::ReadGraph* graph = e.clip_graph ? &e.clip_graph->steps() : nullptr;
+  auto subtree = [&](std::uint32_t root) {
+    std::vector<std::uint32_t> out{root};
+    for (std::size_t k = 0; k < out.size(); ++k)
+      for (std::uint32_t c : e.nodes[out[k]].children) out.push_back(c);
+    return out;
+  };
+  // From `m` up to just below `frame` (kWorldFrame: to the root).
+  auto chain = [&](std::int32_t m, std::uint32_t frame, std::vector<std::uint32_t>& into) {
+    for (; m >= 0 && std::uint32_t(m) != frame; m = e.nodes[std::size_t(m)].parent) into.push_back(std::uint32_t(m));
+  };
+  for (std::uint32_t r = 0; r < read_count; ++r) {
+    if (!live[r]) continue;
+    ReadDeps& d = reads_[r];
+    const EvalImpl::ReadEntry& entry = e.read_entries[r];
+    if (!graph || r >= graph->read_steps.size() || entry.node >= count) {
+      d.always = true;
+      continue;
+    }
+    // The steps the read graph orders it after, as trunk states them (reads.cpp read_graph).
+    for (std::uint32_t q : graph->read_steps[r]) {
+      if (q >= e.order_of.size()) {
+        d.always = true;
+        break;
+      }
+      if (const std::int32_t s = e.order_of[q]; s >= 0) d.steps.push_back(std::uint32_t(s));
+    }
+    switch (entry.channel) {
+      case S::ReadChannel::Property:  // that property's step (and a morph style's progress)
+        break;
+      case S::ReadChannel::World:
+        // In the world frame, the node's transform step. In a frame, the locals of the node and
+        // its ancestors below the frame (their transform properties' steps, in read_steps), and
+        // the layout origin local_of folds in, which no step holds.
+        if (entry.frame != eval::kWorldFrame) chain(std::int32_t(entry.node), entry.frame, d.placed);
+        break;
+      case S::ReadChannel::AnchorBox:
+      case S::ReadChannel::PointsBox: {
+        const std::vector<std::uint32_t> sub = subtree(entry.node);
+        if (entry.frame == eval::kWorldFrame) {
+          // Every point through its node's world transform: the subtree's transform steps too (a
+          // geometry step does not vary when only its transform moves).
+          for (std::uint32_t m : sub) {
+            if (transform_at[m] < 0) {
+              d.always = true;
+              break;
+            }
+            d.steps.push_back(std::uint32_t(transform_at[m]));
+          }
+        } else {
+          // R(m) of every node of the subtree but the frame, and of the read's node's ancestors
+          // below the frame: their placements (their transform properties are in read_steps).
+          // A curve's or a warped node's points follow placement further (point_frames): a
+          // curve's through its geometry step, which varies with its transform; a warp's through
+          // the placement its clip captured, fixed over the clip, its geometry step's.
+          for (std::uint32_t m : sub)
+            if (m != entry.frame) d.placed.push_back(m);
+          if (entry.node != entry.frame) chain(e.nodes[entry.node].parent, entry.frame, d.placed);
+        }
+        break;
+      }
+      default:
+        d.always = true;  // a channel N1 has no rule for: its reader varies at every instant (D3)
+    }
+    std::sort(d.steps.begin(), d.steps.end());
+    d.steps.erase(std::unique(d.steps.begin(), d.steps.end()), d.steps.end());
+    std::sort(d.placed.begin(), d.placed.end());
+    d.placed.erase(std::unique(d.placed.begin(), d.placed.end()), d.placed.end());
+  }
+
+  // Over all time: the steps that can vary at some instant, and the nodes that hold one.
+  ever_flag_.assign(e.order.size(), 0);
+  node_varies_.assign(count, 0);
+  for (std::uint32_t s = 0; s < e.order.size(); ++s) ever_.push_back(s);
+  if (!every_step_) {  // one pass over every step, over all time; then only those that varied
+    Scratch sc = scratch();
+    std::vector<std::uint32_t> out;
+    for (std::uint32_t j = 0; j < ever_.size(); ++j)
+      if (step_varies(j, Span{}, sc)) out.push_back(ever_[j]);
+    ever_ = std::move(out);
+  }
+  for (std::uint32_t s : ever_) {
+    ever_flag_[s] = 1;
+    node_varies_[e.order[s].node] = 1;
+  }
+}
+
+Varies::Scratch Varies::scratch() const {
+  Scratch s;
+  if (ever_.empty()) return s;  // nothing can vary: no query has a step to visit
+  s.properties.assign(e_.nodes.size(), 0);
+  s.transform.assign(e_.nodes.size(), 0);
+  s.paint.assign(e_.nodes.size(), 0);
+  s.step.assign(ever_.size(), 0);
+  s.read.assign(reads_.size(), -1);
+  return s;
+}
+
+bool Varies::reached(std::uint32_t s, const Scratch& sc) const {
+  const auto it = std::lower_bound(ever_.begin(), ever_.end(), s);
+  return it != ever_.end() && *it == s && sc.step[std::size_t(it - ever_.begin())];
+}
+
+bool Varies::clips_vary(const Track& tr, Span span) const {
+  const auto bound = std::upper_bound(tr.bounds.begin(), tr.bounds.end(), span.t0);
+  if (bound != tr.bounds.end() && *bound <= span.t1) return true;
+  auto moving = std::upper_bound(tr.moving.begin(), tr.moving.end(), span.t0,
+                                 [](std::int64_t t, const auto& run) { return t < run.first; });
+  return moving != tr.moving.begin() && span.t0 < std::prev(moving)->second;
+}
+
+bool Varies::placement_varies(std::uint32_t node, Span span) const {
+  const eval::NodePrep& p = e_.nodes[node];
+  if (p.layout.size() > 1) {  // the key pose in force, by frame
+    if (span.all()) return true;
+    auto pose = [&](std::int64_t t) {
+      return std::upper_bound(p.layout.begin(), p.layout.end(), e_.grid.frame_at(t),
+                              [](std::int64_t f, const auto& box) { return f < box.first; });
+    };
+    if (pose(span.t0) != pose(span.t1)) return true;
+  }
+  if (!p.travels.empty()) {  // a travel moves the node over every frame of its [start, until)
+    if (span.all()) return true;
+    const std::int64_t f0 = e_.grid.frame_at(span.t0), f1 = e_.grid.frame_at(span.t1);
+    auto tr = std::upper_bound(p.travels.begin(), p.travels.end(), f0,
+                               [](std::int64_t f, const eval::NodePrep::Travel& x) { return f < x.until; });
+    if (tr != p.travels.end() && tr->start <= f1) return true;
+  }
+  return false;
+}
+
+bool Varies::own_varies(const EvalStep& step, Span span) const {
+  const eval::NodePrep& p = e_.nodes[step.node];
+  switch (step.kind) {
+    case Kind::Property: {
+      if (step.property == P::Geometry) return false;  // no value (run_geometry applies warps)
+      const std::int32_t t = p.track[std::size_t(step.property)];
+      return base_time_[std::size_t(step.node) * eval::kPropertyCount + std::size_t(step.property)] ||
+             (t >= 0 && clips_vary(tracks_[std::size_t(t)], span));
+    }
+    case Kind::Transform:
+      return placement_varies(step.node, span);
+    case Kind::Paint:
+      return false;
+    case Kind::Geometry: {
+      if (geometry_time_[step.node]) return true;
+      const std::int32_t w = p.track[std::size_t(P::Geometry)];
+      return w >= 0 && clips_vary(tracks_[std::size_t(w)], span);
+    }
+  }
+  return true;  // a step kind N1 does not know (D3)
+}
+
+bool Varies::read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& sc) const {
+  if (r >= reads_.size()) return true;
+  if (sc.read[r] >= 0) return sc.read[r] != 0;
+  const ReadDeps& d = reads_[r];
+  bool out = d.always;
+  for (std::size_t k = 0; !out && k < d.steps.size(); ++k)
+    out = d.steps[k] >= at || reached(d.steps[k], sc);  // a step not yet reached is taken as varying
+  for (std::size_t k = 0; !out && k < d.placed.size(); ++k) out = placement_varies(d.placed[k], span);
+  sc.read[r] = out ? 1 : 0;
+  sc.touched_reads.push_back(r);
+  return out;
+}
+
+bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
+  const std::uint32_t s = ever_[slot];
+  const EvalStep& step = e_.order[s];
+  const std::uint32_t i = step.node;
+  const eval::NodePrep& p = e_.nodes[i];
+  bool out = own_varies(step, span);
+  for (std::size_t k = 0; !out && k < step.reads.size(); ++k) out = read_varies(step.reads[k], s, span, sc);
+  std::uint32_t& props = sc.properties[i];
+  switch (step.kind) {
+    case Kind::Property:
+      // A morph's style steps also follow its progress (static_path.cpp's header).
+      if (p.morph && eval::is_morph_style(step.property)) out = out || (props & (1u << std::uint32_t(P::MorphProgress)));
+      if (out) props |= 1u << std::uint32_t(step.property);
+      break;
+    case Kind::Transform:
+      out = out || any_of(props, kTransformProps) || (p.parent >= 0 && sc.transform[std::size_t(p.parent)]);
+      sc.transform[i] = out;
+      break;
+    case Kind::Paint:
+      out = out || any_of(props, kPaintProps) || (p.parent >= 0 && sc.paint[std::size_t(p.parent)]);
+      sc.paint[i] = out;
+      break;
+    case Kind::Geometry:
+      out = out || (sc.transform[i] && p.curve) || any_of(props, kGeometryProps);
+      break;
+  }
+  sc.step[slot] = out;
+  return out;
+}
+
+void Varies::clear(Scratch& sc) const {
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
+    const std::uint32_t i = e_.order[ever_[slot]].node;
+    sc.step[slot] = 0;
+    sc.properties[i] = 0;
+    sc.transform[i] = 0;
+    sc.paint[i] = 0;
+  }
+  for (std::uint32_t r : sc.touched_reads) sc.read[r] = -1;
+  sc.touched_reads.clear();
+}
+
+void Varies::steps(Span span, Scratch& sc, std::vector<std::uint32_t>& out) const {
+  out.clear();
+  if (every_step_) {
+    out = ever_;
+    return;
+  }
+  // Steps outside `ever_` hold at all times: their flags stay clear.
+  for (std::uint32_t slot = 0; slot < ever_.size(); ++slot)
+    if (step_varies(slot, span, sc)) out.push_back(ever_[slot]);
+  clear(sc);
+}
+
+bool Varies::any(Span span, Scratch& sc) const {
+  if (every_step_) return !ever_.empty();
+  bool out = false;
+  for (std::uint32_t slot = 0; slot < ever_.size() && !out; ++slot) out = step_varies(slot, span, sc);
+  clear(sc);
+  return out;
+}
+
+}  // namespace palladion::scene::detail

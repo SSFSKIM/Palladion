@@ -186,7 +186,7 @@ TEST(BakedSinks, EveryMarkedFieldIsCoveredAndWalkable) {
                                    "FlexContainer.height", "GridContainer.column_gap", "GridContainer.row_gap",
                                    "GridContainer.width", "GridContainer.height", "GridContainer.padding",
                                    "LayoutItem.basis", "LayoutItem.width", "LayoutItem.height", "LayoutPose.rate",
-                                   "LayoutTravel.rate", "Spring.target"}));
+                                   "LayoutTravel.rate", "Spring.target", "StepClip.step"}));
   // A sink names expressions in a form the walk reads: a table or union field
   // (holding ExprRefs), or a field naming ExprGraph nodes directly.
   const std::vector<std::string> direct = direct_expression_fields();
@@ -1268,6 +1268,147 @@ TEST(Avoid, AnObstacleIsReadOnlyByWhatItsFootprintReads) {
     const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
     ASSERT_EQ(m.size(), 1u);
     EXPECT_TRUE(has(m, "it reads the visible of N (node 9), under its obstacle N (node 8)")) << m[0];
+  }
+}
+
+// ------------------------------------------------- C3 AD13: the step clip's step
+
+/// Node 0 a group, node 1 (line 4) with a StepClip on `property` stepped by `step`
+/// (clip provenance line 9), node 2 (line 5) a group another node's step may read.
+struct StepPkg : Pkg {
+  StepPkg() {
+    node(group(), 3);
+    node(group(), 4);
+    node(group(), 5);
+    auto iv = std::make_unique<S::IntervalT>();
+    iv->min = iv->preferred = iv->max = 705'600'000;
+    pkg->composition->timing = std::make_unique<S::TimingT>();
+    pkg->composition->timing->intervals.push_back(std::move(iv));
+  }
+  void step(S::PropertyId property, std::vector<E> outputs) {
+    auto track = std::make_unique<S::TrackT>();
+    track->node = 1;
+    track->property = property;
+    auto clip = std::make_unique<S::ClipT>();
+    S::StepClipT st;
+    st.step = std::make_unique<S::ExprRefT>();
+    for (const E& e : outputs) st.step->outputs.push_back(e.id);
+    clip->content.Set(std::move(st));
+    clip->provenance = std::make_unique<S::ProvenanceT>();
+    clip->provenance->file = "scene.py";
+    clip->provenance->line = 9;
+    track->clips.push_back(std::move(clip));
+    pkg->composition->tracks.push_back(std::move(track));
+  }
+  void base_of(std::uint32_t n, S::PropertyId id, E value) {
+    auto prop = std::make_unique<S::PropertyT>();
+    prop->id = id;
+    prop->value = ref(value);
+    pkg->composition->nodes[n]->properties.push_back(std::move(prop));
+  }
+  E read(std::uint32_t n, S::PropertyId property, bool captured = false) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = n;
+    r->channel = S::ReadChannel::Property;
+    r->property = property;
+    r->captured = captured;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
+  }
+};
+
+std::string all(const ir::Diagnostics& d) {
+  std::string s;
+  for (const auto& x : d.items()) s += std::string(x.code->code) + ": " + x.message + "\n";
+  return s;
+}
+
+TEST(StepClip, ARuntimeInputReachingTheStepIsRefused) {
+  // Refusal 3: StepClip.step is a baked sink.
+  {  // directly
+    StepPkg p;
+    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.b.runtime_input(0) * p.b.time()});
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << all(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_EQ(x.message,
+              "StepClip.step is baked at build, but its value (composition.tracks[0].clips[0].content<StepClip>.step) "
+              "depends on runtime input 'slider' and on time. Make it independent of the runtime input, or drive a "
+              "property evaluated at run time.");
+    EXPECT_EQ(x.node_id, 0x1004u);
+    EXPECT_EQ(x.line, 9u);
+  }
+  {  // through what it reads of another node
+    StepPkg p;
+    p.base_of(2, S::PropertyId::Opacity, p.b.runtime_input(0));
+    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.read(2, S::PropertyId::Opacity)});
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << all(d);
+    EXPECT_EQ(std::string_view(d.items()[0].code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_EQ(d.items()[0].message,
+              "StepClip.step is baked at build, but its value (composition.tracks[0].clips[0].content<StepClip>.step) "
+              "depends on a runtime input, through what it reads of another node. Make it independent of the runtime "
+              "input, or drive a property evaluated at run time.");
+  }
+}
+
+TEST(StepClip, AStepMayReadTheSceneLiveOrCaptured) {
+  // D4: the generic refusal of a baked sink that reads (SCHEMA_MEMBER_UNIMPLEMENTED)
+  // exempts StepClip.step by name; a captured read stands in a step (Read.captured).
+  StepPkg p;
+  p.step(S::PropertyId::Translation,
+         {p.b.param(1) + p.read(2, S::PropertyId::Opacity) * p.b.param(5),
+          p.b.param(2) + p.read(2, S::PropertyId::Angle, true), p.b.param(3) + p.b.param(0) + p.b.param(4)});
+  const ir::Diagnostics d = p.validate();
+  EXPECT_TRUE(d.items().empty()) << all(d);
+}
+
+TEST(StepClip, EveryOtherBakedSinkThatReadsIsStillRefused) {
+  // The exemption is by name: a spring's target that reads keeps its refusal.
+  StepPkg p;
+  auto track = std::make_unique<S::TrackT>();
+  track->node = 1;
+  track->property = S::PropertyId::Opacity;
+  auto clip = std::make_unique<S::ClipT>();
+  S::SpringT spring;
+  spring.target = p.ref(p.read(2, S::PropertyId::Opacity));
+  spring.stiffness = 100;
+  spring.damping = 10;
+  clip->content.Set(std::move(spring));
+  track->clips.push_back(std::move(clip));
+  p.pkg->composition->tracks.push_back(std::move(track));
+  const ir::Diagnostics d = p.validate();
+  EXPECT_NE(all(d).find("SCHEMA_MEMBER_UNIMPLEMENTED: Spring.target is baked at build, and its value "
+                        "(composition.tracks[0].clips[0].content<Spring>.target<ExprRef>) reads another node"),
+            std::string::npos)
+      << all(d);
+}
+
+TEST(StepClip, AStepDefinesNPlusThreeParameters) {
+  // Refusal 9's parameter count: progress, n components, elapsed seconds, the frame period.
+  {
+    StepPkg p;  // opacity: Params 0..3
+    p.step(S::PropertyId::Opacity, {p.b.param(0) + p.b.param(1) + p.b.param(2) * p.b.param(3)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << all(d);
+  }
+  {
+    StepPkg p;
+    p.step(S::PropertyId::Opacity, {p.b.param(1) + p.b.param(4)});
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << all(d);
+    EXPECT_EQ(std::string_view(d.items()[0].code->code), "PACKAGE_INVALID");
+    EXPECT_NE(d.items()[0].message.find("reads Param 4, but this field defines 4 parameter(s)"), std::string::npos)
+        << all(d);
+  }
+  {
+    StepPkg p;  // translation: Params 0..5
+    p.step(S::PropertyId::Translation, {p.b.param(5), p.b.param(2), p.b.param(6)});
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << all(d);
+    EXPECT_NE(d.items()[0].message.find("reads Param 6, but this field defines 6 parameter(s)"), std::string::npos)
+        << all(d);
   }
 }
 
