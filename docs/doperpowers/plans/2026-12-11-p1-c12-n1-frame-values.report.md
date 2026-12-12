@@ -572,7 +572,7 @@ The packages, the measurement worktree and its builds on both machines are remov
 
 ### For the landing request
 
-**Range and head.** Branch `c12/n1-frame-values`, head `d8e126153` (local; the twenty-third landing merged in with no conflict). Range since `5684f9b35` (the twenty-first landing's merge): 44 commits of `M3`'s own and the merges of the twenty-second (`26bd3da5e`) and twenty-third (`d8e126153`) landings. Against landed `main` (`64b38e668`) the head differs in 43 files, +5,279 −460, and nowhere else:
+**Range and head.** Branch `c12/n1-frame-values`. The head is the twenty-fourth landing's merge, `bf75ba5f0` (after it, only this report commit); the chain below ran at `d8e126153` (the twenty-third landing merged in with no conflict). Against landed `main` at `72bc1cdf6`, `bf75ba5f0` differs in 44 files, +5,726 −460: the same `cpp/scene/` and `cpp/eval/` content as below, and this report. Range since `5684f9b35` (the twenty-first landing's merge): 44 commits of `M3`'s own and the merges of the twenty-second (`26bd3da5e`) and twenty-third (`d8e126153`) landings. Against landed `main` (`64b38e668`) the head differs in 43 files, +5,279 −460, and nowhere else:
 - `cpp/scene/` 34 files, +4,965 −421: kept records (`D17`), generators and the three memos (`D7`), the threaded harness, opening and the scene cache (`D8`), `L2`'s two-level list hash, the sparse worker state (`D6`), `D15`'s refusals, `K5.d`'s switch guard, `pld-scene` (`verify`, `keys`, `edit`, `open`, `sheet`, `cost`, `record-form`), and their tests;
 - `cpp/eval/` 9 files, +314 −39: entry 15 only (below).
 
@@ -593,10 +593,21 @@ The packages, the measurement worktree and its builds on both machines are remov
 - Before the resize, a restart at 15:02:14Z was cut at 15:04Z inside all-modes. It finished no step, and nothing of it is counted.
 
 **After the twenty-fourth landing** (M3 goes in the twenty-fifth; the branch does not move after the request):
-- The merge of `main` with the twenty-fourth landing: head LANDING24_MERGE_HEAD.
-- Hunks resolved by hand in that merge: LANDING24_HAND_HUNKS.
-- Checks at that head: LANDING24_CHECKS. These cover release and sanitize `ctest -R "pld_eval|pld_scene"`, entry 15's digests against the landed main, and the corpus rebuilt.
-- Long steps rerun, and why: LANDING24_RERUNS. The rule: all-modes again if the merge changes a `cpp/scene/` file, resolves a hunk by hand, or moves any corpus package's keys against the pre-merge build; the deals and TSan again only if `cpp/scene/`'s own code changes.
+- The merge of `main` (`72bc1cdf6`) with the twenty-fourth landing: head `bf75ba5f0`, made by N1's controller. It brings C3's fused bounds (`curve_clip`, `frame_snapshot.cpp`, `scene_impl.h`, `k5d_clip_fixtures.h`), the solve job in `cpp/ir`, and `deps.lock` (pytest-xdist 3.9.0, execnet 2.1.2). It changes no `cpp/scene/` file.
+- Hunks resolved by hand in that merge: none. There was no conflict.
+- Checks at `bf75ba5f0`, on palladion-cpu, 64 vCPUs, through `tools/on`, nice 10, `-j 16`, untimed:
+  - `tools/bootstrap` at 21:49Z: current, nothing installed; the venv has pytest-xdist 3.9.0 and execnet 2.1.2.
+  - Release build, 21:51:20–21:59:35Z, load 26.3–28.4: rc 0, no warning from `cpp/scene`. The total rose from 69 to 100 with what the landing adds; this change touches none of those files.
+  - Entry 15's subset and abort tests in the release binaries, 21:59:35Z: 4 of 4.
+  - Release `ctest -R "pld_eval|pld_scene"`, 21:59:36Z, load 28.4: 18 of 18 in 49.0 s.
+  - The corpus rebuilt (`pkL24`), 22:00:25–22:00:39Z, load 34.9: all 21 packages byte-identical to `pk28`.
+  - Sanitize build, 22:00:39–22:13:36Z, load 30.5–31.2: rc 0, no warning from `cpp/scene`.
+  - Entry 15's subset and abort tests in the sanitize binaries, 22:13:36Z: 4 of 4.
+  - Sanitize `ctest -R "pld_eval|pld_scene"`, 22:13:36–22:18:33Z, load 31.2–24.9: 18 of 18 in 297.3 s.
+  - Entry 15's digests, 22:18:45–22:20:38Z, load 24.2–40.1: `pld-ir keys --steps {1,8}` over `pkL24`, with landed main's `pld-ir` (a fresh build at `72bc1cdf6` in `c12-n1-main-keys`, rc 0 at 21:50:44Z) against the merged head's. 42 of 42 byte-equal, every exit 0.
+  - Against the pre-merge build: the merged head's keys over `pkL24` equal `d8e126153`'s over `pk28` (`keys28`), 42 of 42, over the same bytes.
+- Long steps rerun: none. The rule: all-modes again if the merge changes a `cpp/scene/` file, resolves a hunk by hand, or moves any corpus package's keys against the pre-merge build; the deals and TSan again only if `cpp/scene/`'s own code changes. No condition applied: no `cpp/scene/` file changed, no hunk was resolved by hand, and no package's bytes or keys moved. All-modes, `W-math`, the deals, the sheets and TSan stand as run at `d8e126153`.
+- The gate run (`tools/gate run build unit unit-sanitize --host mac,linux`, at the pushed head): GATE_RESULT.
 
 **Reviews** (`doperpowers:review-code`):
 - **Round 1** (high) read `a6a8d34b9..f0804522c` and returned 12 findings.
