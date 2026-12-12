@@ -321,6 +321,17 @@ def test_a_quiet_site_that_called_an_authors_function_still_sees_a_draw_there_la
     _refused_draw(lambda m, dt: m.shift(C.RIGHT * call(lambda: rng.random()) * dt))
 
 
+def test_a_quiet_site_that_calls_what_it_was_passed_stays_watched(emitting):
+    """A site of palladion's that calls a function it was passed (a parameter, or a closure
+    over one) stays watched after calling one of palladion's own, so a generator's method
+    passed there later is refused: a summation's term after a sine."""
+    from palladion import expr as X
+
+    rng = np.random.default_rng(2)
+    _builds(lambda m, dt: m.set_x(X.summation(3, X.sin)))
+    _refused_draw(lambda m, dt: m.set_x(X.summation(3, rng.normal)))
+
+
 def test_an_updater_without_dt_is_told_to_take_one_and_the_remedy_builds(emitting):
     def jitter(m):
         m.set_x(random.uniform(-1.0, 1.0))

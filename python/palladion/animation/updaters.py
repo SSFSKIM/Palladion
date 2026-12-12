@@ -891,8 +891,9 @@ _WATCHING: list = []  # the tool id while a trace watches (a trace inside a trac
 # palladion's own modules the trace runs through that call no generator: a call site there
 # whose callee is in the safe set (`_safe`) is watched no more, for the rest of the process
 # (`DISABLE` holds until a global `restart_events()`, which would re-arm other tools' sites
-# too and is never called). So a disabled site only ever called a safe callee; one that
-# calls an author's callable, or anything else, stays watched.
+# too and is never called). So a disabled site only ever called a safe callee, and never
+# one it was passed: one that calls an author's callable, a function handed to it (as
+# `_affine_in`'s and `summation`'s do), or anything else, stays watched.
 _QUIET = tuple(f"{_PKG}{p}" for p in ("expr/", "core/", "mobject/values.py", "mobject/animate.py",
                                         "mobject/frame.py", "mobject/lowering.py", "mobject/manim_math.py",
                                         "mobject/guards.py", "mobject/placement.py", "animation/updaters.py"))
@@ -970,7 +971,12 @@ def _refusing_draws(fn):
         if threading.get_ident() != thread:
             return None
         if got is None:
-            return mon.DISABLE if code.co_filename.startswith(_QUIET) and _safe(callee) else None
+            if not (code.co_filename.startswith(_QUIET) and _safe(callee)):
+                return None
+            # a site that calls what it was passed (a parameter, or a closure over one) may
+            # be passed a generator's method later: it stays watched
+            passed = sys._getframe(1).f_locals.values()
+            return None if any(v is callee for v in passed) else mon.DISABLE
         frame = sys._getframe(1)
         while frame is not None and not _author_file(frame.f_code.co_filename):
             frame = frame.f_back
