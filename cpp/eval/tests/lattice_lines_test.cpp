@@ -5085,7 +5085,39 @@ TEST(K5dCriteria, PurityHoldsPastTheBoundsDecades) {
   check_purity_only(bound_runs(false, {10, 11, 12, 13}), probe_every());
 }
 
+// K5.d's criteria run in three tiers, by what each costs (taken on palladion-cpu held to 4 cores,
+// the GitHub-hosted runner's count, 2026-12-12; that runner measures about 3.4 times slower):
+// - The unit sample (`...OnTheUnitSample`), here in unit, in release and under sanitize: one run of
+//   each family at the bound's largest decade, and three instants of each crossing run, about 20 s
+//   in release. It exercises the bound and the switch (draws in the crossing's band in both runs).
+// - The suite's sample (`...OnTheSuitesSample`): the bound's 21 runs every 241st instant and the
+//   crossing every 397th, about 117 s on 4 cores in release and 320 s under sanitize, which on the
+//   hosted runner put this test at 460 of its 600 s and past its 1800 s under sanitize. It runs only
+//   with K5D_SAMPLE=1, in its own premerge job (ci/jobs.d/c3.toml `k5d-suite-sample`, release, not
+//   under ctest's bound), so a failure there gates a landing as a unit failure does.
+// - The registration's populations (K5D_CRITERIA=1): hours, by hand, at a head's registration.
+bool sample_on() { return std::getenv("K5D_SAMPLE") != nullptr; }
+
+/// The unit sample's bound runs: of the suite's sample, each family's run at decade 9 (z|c| up to
+/// 1e9, the bound's edge): routes, border, label at z 1e3, diamond at M 1e4, disc.
+std::vector<BoundRun> unit_bound_runs() {
+  std::vector<BoundRun> out;
+  for (const BoundRun& r : bound_runs(true))
+    if (r.d == 9 && (r.what.rfind("routes", 0) == 0 || r.what.rfind("border", 0) == 0 || r.what.rfind("disc", 0) == 0 ||
+                     r.what == "label z 1000 M 1 d 9" || r.what == "diamond z 1 M 10000 d 9"))
+      out.push_back(r);
+  return out;
+}
+
+TEST(K5dCriteria, TheBoundHoldsOnTheUnitSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const auto runs = unit_bound_runs();
+  ASSERT_EQ(runs.size(), 5u);
+  check_bound(runs, 997);  // instants 0 and 997 of each P1 pan of 1,000: two pixel phases
+}
+
 TEST(K5dCriteria, TheBoundHoldsOnTheSuitesSample) {
+  if (!sample_on()) GTEST_SKIP() << "the suite's sample, in its own premerge job: run with K5D_SAMPLE=1";
   if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
   check_bound(bound_runs(true), 241);
 }
@@ -5157,7 +5189,13 @@ void check_crossing(std::int64_t every, std::int64_t chunk, bool every_band, boo
               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
+TEST(K5dCriteria, TheSwitchCrossedOnTheUnitSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  check_crossing(3000, 3000, false);  // instants 0, 3000 and 6000 of each run, one job each
+}
+
 TEST(K5dCriteria, TheSwitchCrossedOnTheSuitesSample) {
+  if (!sample_on()) GTEST_SKIP() << "the suite's sample, in its own premerge job: run with K5D_SAMPLE=1";
   if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
   check_crossing(397, 1000, false);
 }
