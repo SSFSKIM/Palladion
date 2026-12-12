@@ -496,8 +496,12 @@ std::string driver_cache() {
 #ifdef PLD_GRAPH_COST_COLD
   if (testkit::executor() == "metal") {
     const char* size = std::getenv("MTL_SHADER_CACHE_SIZE");
-    return "Apple's shader cache in this binary's own folder (bundle identifier " + bundle_identifier() +
-           "), emptied by the script before this process; " + apple_cache_open() +
+    const char* archive = std::getenv("PALLADION_GRAPH_COST_APPLE_IDENTIFIER");
+    return "Apple's shader cache in this binary's own folder (bundle identifier " + bundle_identifier() + "), " +
+           (archive && *archive ? "emptied by the script before this process"
+                                : "emptied by the script before the probe's first process and kept between its "
+                                  "processes") +
+           "; " + apple_cache_open() +
            (size && *size ? std::string("; MTL_SHADER_CACHE_SIZE ") + size +
                                 " (undocumented: known from strings in the system's binaries and one third-party report)"
                           : std::string());
@@ -641,12 +645,19 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
     ASSERT_TRUE(all) << e;
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
+    // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
+    // Metal (whose counts are archive lookups) a disagreement fails the case; on Vulkan, whose counting has not been
+    // read against a run yet, the line says so instead.
+    const bool agree = std::string(launch) == "first" ? c.hits == 0 && c.misses == all->created()
+                                                      : c.misses == 0 && c.hits == all->created();
+    if (testkit::executor() == "metal") EXPECT_TRUE(agree) << "found " << c.hits << ", missing " << c.misses;
     const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
                               : std::string(launch) == "second" ? "layer cache on, second process"
                               : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
                                                                 : "layer cache on, launch unnamed";
     warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
-                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")",
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) +
+                     (agree ? ", as the launch's name says)" : ": NOT what the launch's name says)"),
                  dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
@@ -680,6 +691,12 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
+    // The label is the counts': the first half finds nothing in the layer's archive, the second finds every pipeline
+    // there (a second half that could not load the archive would compile cold and must not pass as the archive's).
+    if (std::string(launch) == "first")
+      EXPECT_TRUE(c.hits == 0 && c.misses == all->created()) << "found " << c.hits << ", missing " << c.misses;
+    else
+      EXPECT_TRUE(c.misses == 0 && c.hits == all->created()) << "found " << c.hits << ", missing " << c.misses;
     const std::string which = std::string(launch) == "first"
                                   ? "Apple's cache empty, layer cache empty (true cold)"
                                   : "Apple's cache empty again, layer cache full (what the archive alone buys; it "

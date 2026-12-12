@@ -62,8 +62,11 @@ case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; e
 aid="${PALLADION_GRAPH_COST_APPLE_IDENTIFIER-}"
 if [ -n "$aid" ]; then
   echo "apple $aid held=$(find "$STUB_CACHE/$aid" -type f 2>/dev/null | wc -l | tr -d ' ')"
-  [ "${STUB_APPLE-}" = none ] || { mkdir -p "$STUB_CACHE/$aid/com.apple.metal" &&
-    head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data"; }
+  case "${STUB_APPLE-}" in
+    none) ;;
+    empty) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" ;;
+    *) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" && head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" ;;
+  esac
 fi
 # The cold binary plays Apple's cache in its folder: a salt it holds is warm (1 ms), any other cold (100 ms); under
 # STUB_EVICT=1 a set MTL_SHADER_CACHE_SIZE evicts every other salt first.
@@ -472,6 +475,16 @@ if [ "$gpu" = metal ]; then
   rm -f "$af"
   if o="$(STUB_APPLE=none cost)"; then fail "an arm whose folder Apple's cache never used passed: $o"; fi
   [[ "$o" == *"does not exist: Apple's cache did not use the arm's folder"* ]] || fail "an unused folder: $o"
+  rm -rf "$af"
+  if o="$(STUB_APPLE=empty cost)"; then fail "an arm whose folder Apple's cache left empty passed: $o"; fi
+  [[ "$o" == *"holds 0 files, 0 KB: Apple's cache wrote nothing readable there"* ]] || fail "an empty folder: $o"
+  [ ! -e "$af" ] || fail "an empty folder was left behind"
+  #   A stand-in for getconf that answers outside the run's TMPDIR is refused, and nothing there is removed.
+  mkdir -p "$tmp/outside"; printf '#!/usr/bin/env bash\necho /\n' > "$tmp/getconf-out"; chmod +x "$tmp/getconf-out"
+  if o="$("${clean[@]}" TMPDIR="$tmp/outside" PLD_GETCONF="$tmp/getconf-out" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1)"; then
+    fail "a getconf answer outside TMPDIR passed: $o"
+  fi
+  [[ "$o" == *"a stand-in for getconf answered outside the run's TMPDIR; nothing removed"* ]] || fail "getconf outside: $o"
   pass
 #     The eviction probe: three processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone (to what the
 #     archive arm's first process left), salts A, B, A again; A warm again reads as uninformative, A cold again as

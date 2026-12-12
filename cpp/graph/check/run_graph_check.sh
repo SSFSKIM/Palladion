@@ -96,7 +96,8 @@ for v in $(compgen -e); do
   esac
 done
 private="$(mktemp -d)"
-trap 'rm -rf "$private"' EXIT
+apple_active=""
+trap 'if [ -n "$apple_active" ]; then remove_apple_folder || true; fi; rm -rf "$private"' EXIT
 raw="$private/raw"
 # The filter: a header "== <executor> <assignments>" becomes the executor and its validation mode; in every other line
 # an absolute path becomes <path> and an assignment NAME=value becomes <assignment>.
@@ -312,15 +313,26 @@ launch() {
   fi
 }
 
-# The archive arm's folder of Apple's shader cache: the user's cache directory as getconf gives it (PLD_GETCONF names a
-# stand-in for this script's own test, run_graph_check_test.sh, as PLD_RUN_BATTERY does the battery) joined with the
-# bundle identifier graph-cost-coldcache carries, and nothing else. The shared com.apple.metal folder at the top of the
-# cache directory is never touched.
+# The archive arm's folder of Apple's shader cache: the user's cache directory as /usr/bin/getconf gives it, joined
+# with the bundle identifier graph-cost-coldcache carries, and nothing else. The shared com.apple.metal folder at the
+# top of the cache directory is never touched. PLD_GETCONF names a stand-in for this script's own test
+# (run_graph_check_test.sh, as PLD_RUN_BATTERY does the battery), honoured only when what it answers lies inside the
+# run's TMPDIR (the test's own tree); anything else refuses the arm. A lookup that fails or answers anything but one
+# absolute path refuses the arm too.
 apple_id=org.palladion.graph-cost-cold
-apple_cache=""
+apple_cache="" apple_refused=""
 if [ "$executor" = metal ]; then
-  apple_cache="$("${PLD_GETCONF:-getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null || true)"
-  apple_cache="${apple_cache%/}"
+  if apple_cache="$("${PLD_GETCONF:-/usr/bin/getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null)" &&
+     [[ "$apple_cache" == /* && "$apple_cache" != *$'\n'* ]]; then
+    apple_cache="${apple_cache%/}"
+    if [ -n "${PLD_GETCONF-}" ]; then
+      t="$(cd "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+      c="$(cd "$apple_cache" 2>/dev/null && pwd -P || true)"
+      [[ -n "$t" && -n "$c" && "$c" == "$t"/* ]] || apple_refused="a stand-in for getconf answered outside the run's TMPDIR"
+    fi
+  else
+    apple_cache="" apple_refused="the user's cache directory could not be read from getconf"
+  fi
 fi
 # The checked delete: the identifier is the job's fixed one; the cache directory is an absolute path that exists; the
 # folder is exactly that directory joined with the identifier; it is a real directory, not a link; and it holds
@@ -328,6 +340,7 @@ fi
 # nothing. Absent: nothing to do.
 remove_apple_folder() {
   local f="$apple_cache/$apple_id" other
+  if [ -n "$apple_refused" ]; then echo "run_graph_check.sh: $apple_refused; nothing removed" >&2; return 1; fi
   if [[ ! "$apple_id" =~ ^org\.palladion\.graph-cost-cold$ ]]; then
     echo "run_graph_check.sh: the archive arm's identifier is not the job's own; nothing removed" >&2; return 1
   fi
@@ -339,25 +352,43 @@ remove_apple_folder() {
   if [ -L "$f" ] || [ ! -d "$f" ]; then
     echo "run_graph_check.sh: <cache dir>/$apple_id is not a real directory; nothing removed" >&2; return 1
   fi
-  other="$(find "$f" -mindepth 1 -maxdepth 1 ! -name com.apple.metal | head -1)"
+  # The listing must succeed (a failed one is no evidence the folder holds nothing else).
+  if ! other="$(find "$f" -mindepth 1 -maxdepth 1 ! -name com.apple.metal -print)"; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id could not be listed; nothing removed" >&2; return 1
+  fi
   if [ -n "$other" ] || [ -L "$f/com.apple.metal" ] || { [ -e "$f/com.apple.metal" ] && [ ! -d "$f/com.apple.metal" ]; }; then
     echo "run_graph_check.sh: <cache dir>/$apple_id holds something other than Apple's com.apple.metal folder;" \
          "nothing removed" >&2
     return 1
   fi
-  rm -rf -- "$f"
+  # Only Apple's subtree recursively (rm does not follow links inside it); the folder itself by rmdir, which leaves
+  # it, and fails the arm, if anything else appeared there since the listing.
+  if [ -e "$f/com.apple.metal" ] && ! rm -rf -- "$f/com.apple.metal"; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id/com.apple.metal could not be removed" >&2; return 1
+  fi
+  rmdir -- "$f" || { echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2; return 1; }
 }
 # What Apple's cache left in the arm's folder after a process, read back from the disk.
+# Sets apple_kb; fails unless the folder exists and holds at least one file of some size.
 apple_folder_line() {
-  local f="$apple_cache/$apple_id/com.apple.metal"
-  if [ -d "$f" ]; then
-    echo "graph-cost $executor after $1: <cache dir>/$apple_id/com.apple.metal holds $(find "$f" -type f | wc -l |
-      tr -d ' ') files, $(du -sk "$f" | awk '{print $1}') KB" | tee -a "$out/graph-cost.log"
-  else
+  local f="$apple_cache/$apple_id/com.apple.metal" files="" kb=""
+  apple_kb=0
+  if [ ! -d "$f" ] || [ -L "$f" ]; then
     echo "run_graph_check.sh: after $1, <cache dir>/$apple_id/com.apple.metal does not exist: Apple's cache did not" \
          "use the arm's folder, so the arm's lines are unproven" | tee -a "$out/graph-cost.log" >&2
     return 1
   fi
+  files="$(find "$f" -type f | wc -l | tr -d ' ')" || files=""
+  kb="$(du -sk "$f" | awk '{print $1}')" || kb=""
+  if [[ ! "$files" =~ ^[0-9]+$ || ! "$kb" =~ ^[0-9]+$ || "$files" = 0 || "$kb" = 0 ]]; then
+    echo "run_graph_check.sh: after $1, <cache dir>/$apple_id/com.apple.metal holds ${files:-unreadable} files," \
+         "${kb:-unreadable} KB: Apple's cache wrote nothing readable there, so the arm's lines are unproven" |
+      tee -a "$out/graph-cost.log" >&2
+    return 1
+  fi
+  apple_kb="$kb"
+  echo "graph-cost $executor after $1: <cache dir>/$apple_id/com.apple.metal holds $files files, $kb KB" |
+    tee -a "$out/graph-cost.log"
 }
 
 # A salt per arm (cost.cpp, salt.h): 32 bits from the kernel's random source, at least 0xF0000000 (no dispatch reaches
@@ -401,18 +432,23 @@ if [ "$executor" = metal ]; then
   rm -rf "$archive_layer"; mkdir -p "$archive_layer"
   echo "graph-cost $executor archive arm: Apple's cache folder <cache dir>/$apple_id (removed before each of its" \
        "processes and after the arm, each removal checked)" | tee -a "$out/graph-cost.log"
+  apple_active=1  # the EXIT trap removes the folder, checked, if the run ends inside the arm
   for half in first second; do
     if ! remove_apple_folder; then rc=1; break; fi
+    rc_before="$rc"
     launch_bin="$coldbin" launch "warming, Apple's cache empty, layer cache $([ $half = first ] && echo empty || echo full), salted" \
       'GraphCostColdCache.*' off PALLADION_GRAPH_COST_PIPELINE_CACHE="$archive_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
       PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_SALT="$archive" \
       PALLADION_GRAPH_COST_SALT_USE="$([ $half = first ] && echo new || echo again)"
+    [ "$rc" = "$rc_before" ] || break
     apple_folder_line "the archive arm's $half process" || { rc=1; break; }
-    if [ "$half" = first ]; then
-      archive_bytes=$(( $(du -sk "$apple_cache/$apple_id/com.apple.metal" | awk '{print $1}') * 1024 ))
-    fi
+    if [ "$half" = first ]; then archive_bytes=$(( apple_kb * 1024 )); fi
   done
   remove_apple_folder || rc=1
+  apple_active=""
+fi
+if [ "$executor" = metal ] && [ "$rc" = 0 ] && [ "${archive_bytes:-0}" -le 0 ]; then
+  echo "run_graph_check.sh: the archive arm left no size for the eviction probe" >&2; rc=1
 fi
 if [ "$executor" = metal ] && [ "${archive_bytes:-0}" -gt 0 ] && [ "$rc" = 0 ]; then
   # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
@@ -425,19 +461,29 @@ if [ "$executor" = metal ] && [ "${archive_bytes:-0}" -gt 0 ] && [ "$rc" = 0 ]; 
        "process left in its folder; the variable and its unit are undocumented, known from strings in the system's" \
        "binaries and one third-party report), in <cache dir>/$apple_id only" | tee -a "$out/graph-cost.log"
   probe_ms=()
+  apple_active=1
   if remove_apple_folder; then
     for step in "A $ea new" "B $eb new" "A $ea again"; do
       read -r which sv use <<<"$step"
+      rc_before="$rc"
       launch_bin="$coldbin" launch "eviction probe, salt $which$([ "$use" = again ] && echo " again")" 'GraphCostWarm.*' off \
         PALLADION_GRAPH_COST_SALT="$sv" PALLADION_GRAPH_COST_SALT_USE="$use" MTL_SHADER_CACHE_SIZE="$archive_bytes"
-      probe_ms+=("$(grep -Eo 'pipelines created in [0-9.]+ ms' "$private/launch-raw" | grep -Eo '[0-9.]+ ms' | tr -d ' ms')")
+      [ "$rc" = "$rc_before" ] || break
+      # One timing from the launch's own warming line, or the probe stops (and gives no verdict).
+      t="$(grep -Eo 'warming, .*pipelines created in [0-9]+(\.[0-9]+)? ms' "$private/launch-raw" |
+           grep -Eo '[0-9]+(\.[0-9]+)? ms$' | sed 's/ ms$//' || true)"
+      if [[ ! "$t" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        echo "run_graph_check.sh: the eviction probe's salt $which gave no single timing; no verdict" >&2; rc=1; break
+      fi
+      probe_ms+=("$t")
       apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" || { rc=1; break; }
     done
     remove_apple_folder || rc=1
   else
     rc=1
   fi
-  if [ "${#probe_ms[@]}" = 3 ] && [ -n "${probe_ms[0]}" ] && [ -n "${probe_ms[2]}" ]; then
+  apple_active=""
+  if [ "${#probe_ms[@]}" = 3 ] && [ "$rc" = 0 ]; then
     verdict="$(awk -v a="${probe_ms[0]}" -v c="${probe_ms[2]}" 'BEGIN{
       if (a <= 0) print "no reading (the first process made its set in no time)";
       else if (c >= 0.5 * a) print "A cold again: eviction exists and the variable is honoured";
