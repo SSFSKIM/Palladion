@@ -4,5 +4,5 @@
 # neither takes no number (the schema owner rules). Set `fingerprint` to what the
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
-version = 27
-fingerprint = "21ef8e72c45ed7c1a3a2712dd5e8faa1d55a41cb06113cc1d4f0b97debdc7988"
+version = 28
+fingerprint = "8b4fe011e5d603a1893239ccc9bc37b17d36157ec9f7036fe9c9ef135db48508"

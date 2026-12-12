@@ -1,0 +1,139 @@
+#include "palladion/graph/today.h"
+
+#include <algorithm>
+
+namespace palladion::graph {
+
+namespace {
+
+// Today there is one view, 0, at the frame's grid; the 3D view's samples are its pattern, and an overlay's coverage is
+// taken at them (b_s).
+constexpr std::uint32_t kView = 0;
+
+Raster frame_raster(bool samples) {
+  Raster r;
+  r.view = kView;
+  r.grid = Grid::frame();
+  if (samples) r.pattern = kView;
+  return r;
+}
+
+ProductType triple() { return {Domain::BackdropTriple, Structure::PerSample, Coverage::TripleW, frame_raster(true)}; }
+ProductType overlay() { return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, frame_raster(true)}; }
+ProductType picture() { return {Domain::DisplayLinear, Structure::PerPixel, Coverage::None, frame_raster(false)}; }
+ProductType encoded() { return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(false)}; }
+
+PortDecl port_of(std::string name, const ProductType& t, bool list, bool optional) {
+  PortDecl p;
+  p.name = std::move(name);
+  p.domain = t.domain;
+  p.structure = t.structure;
+  p.coverage = t.coverage;
+  p.list = list;
+  p.optional = optional;
+  return p;
+}
+
+ParamDecl param(std::string name, ParamType type, std::uint8_t count = 1, bool shape = false) {
+  ParamDecl d;
+  d.name = std::move(name);
+  d.type = type;
+  d.count = count;
+  d.shape = shape;
+  return d;
+}
+
+}  // namespace
+
+void register_today_kinds(Registry& r) {
+  NodeKind overlay2d;
+  overlay2d.id = "engine.overlay2d";
+  overlay2d.stage = Stage::Layer;
+  overlay2d.params = {param("step", ParamType::Hash), param("frame_size", ParamType::F32, 2)};
+  overlay2d.output = fixed(overlay());
+  overlay2d.ids = true;
+  overlay2d.reuse = Reuse::Shared;
+  r.add_kind(std::move(overlay2d));
+
+  NodeKind view3d;
+  view3d.id = "engine.view3d";
+  view3d.stage = Stage::Scene;
+  view3d.conversion = Conversion::View3d;
+  view3d.params = {param("view", ParamType::Hash), param("scene3", ParamType::Hash), param("step", ParamType::U32)};
+  view3d.output = fixed(triple());
+  view3d.ids = true;
+  view3d.reuse = Reuse::Shared;
+  r.add_kind(std::move(view3d));
+
+  NodeKind composite;
+  composite.id = "engine.composite";
+  composite.stage = Stage::Frame;
+  composite.conversion = Conversion::Composite;
+  composite.inputs = {port_of("view3d", triple(), true, true), port_of("overlay", overlay(), true, true)};
+  composite.params = {param("background", ParamType::F32, 3), param("frame_size", ParamType::F32, 2)};
+  composite.output = fixed(picture());
+  composite.ids = true;
+  r.add_kind(std::move(composite));
+
+  NodeKind encode;
+  encode.id = "engine.encode";
+  encode.stage = Stage::Output;
+  encode.conversion = Conversion::OutputEncode;
+  encode.inputs = {port_of("picture", picture(), false, false)};
+  ParamDecl sink = param("sink", ParamType::Enum, 1, true);
+  sink.values = {std::uint32_t(SinkKind::Frames), std::uint32_t(SinkKind::Video), std::uint32_t(SinkKind::Readback)};
+  encode.params = {sink};
+  encode.output = fixed(encoded());
+  r.add_kind(std::move(encode));
+}
+
+BuildResult build_today(const scene::FrameDescription& d, const Registry& registry, const TodayRoots& roots) {
+  GraphBuilder b(registry);
+  const scene::View& view = *d.view;
+  const scene::Scene3& s3 = *d.scene3;
+
+  // The 3D view: one node, or one per step when anything 3D varies inside the shutter.
+  const bool has3d = !s3.draws.empty() || !s3.cards.empty() || !s3.lights.empty() ||
+                     s3.environment != scene::Vec3{0, 0, 0};
+  const std::size_t steps3 = has3d ? scene::scene3_steps(d) : 1;
+  std::vector<std::optional<NodeRef>> v3(steps3);
+  if (has3d)
+    for (std::size_t k = 0; k < steps3; ++k)
+      v3[k] = b.add("engine.view3d",
+                    {Value::of(view.hash), Value::of(s3.hash), Value::u32(std::uint32_t(steps3 == 1 ? 0 : k))});
+
+  // The overlay: one node per step with draws (equal hashes become one node).
+  std::vector<std::optional<NodeRef>> ov(d.overlay.size());
+  for (std::size_t k = 0; k < d.overlay.size(); ++k)
+    if (!d.overlay[k]->draws.empty())
+      ov[k] = b.add("engine.overlay2d", {Value::of(d.overlay[k]->hash), Value::f32s(view.frame_size)});
+
+  // The composite, per shutter step; a list of one holds for every step.
+  const std::size_t steps = std::max<std::size_t>({steps3, d.overlay.size(), 1});
+  const auto at = [&](const std::vector<std::optional<NodeRef>>& v, std::size_t k) {
+    const std::optional<NodeRef>& n = v.size() == 1 ? v[0] : v[k];
+    return n ? Input::of(*n) : Input::absent();
+  };
+  const bool agree = (v3.size() == 1 || v3.size() == steps) && (ov.size() <= 1 || ov.size() == steps);
+  if (!agree) {
+    BuildResult r;
+    r.errors.push_back({"wiring", std::nullopt, "engine.composite", {}, {},
+                        "the description's steps disagree: " + std::to_string(v3.size()) + " 3D, " +
+                            std::to_string(ov.size()) + " overlay"});
+    return r;
+  }
+  std::vector<Input> view_in, overlay_in;
+  for (std::size_t k = 0; k < steps; ++k) {
+    view_in.push_back(at(v3, k));
+    overlay_in.push_back(d.overlay.empty() ? Input::absent() : at(ov, k));
+  }
+  const NodeRef comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
+                             {std::move(view_in), std::move(overlay_in)});
+  b.picture(comp);
+  if (roots.encode) b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(*roots.encode))}, {{Input::of(comp)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, comp);
+  if (roots.ids) b.root(RootKind::Ids, comp);
+  return b.build();
+}
+
+}  // namespace palladion::graph

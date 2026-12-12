@@ -1,0 +1,476 @@
+// The type checks (graph.h, T1 to T12; root I4's list): each rule has a graph built to break it, which is refused
+// naming that rule and no other, with the node and the port; and a graph with a test kind inserted at each of stages
+// 1, 6 and 7 is accepted.
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+
+#include "palladion/graph/graph.h"
+#include "palladion/graph/today.h"
+#include "test_kinds.h"
+
+namespace palladion::graph::test {
+namespace {
+
+using Strings = std::vector<std::string>;
+
+std::string all(const BuildResult& r) {
+  std::string s;
+  for (const GraphError& e : r.errors) s += e.to_string() + "\n";
+  return s;
+}
+
+ProductType triple() {
+  return {Domain::BackdropTriple, Structure::PerSample, Coverage::TripleW, frame_raster(true)};
+}
+ProductType overlay(std::uint32_t pattern = 0) {
+  Raster r = frame_raster(true);
+  r.pattern = pattern;
+  return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::Overlay, r};
+}
+ProductType encoded() { return {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster()}; }
+
+/// Today's kinds, the test kinds, and the kinds the cases below break rules with.
+class Types : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    register_today_kinds(r);
+    register_test_kinds(r);
+    const auto add = [&](NodeKind k) {
+      std::string error;
+      ASSERT_TRUE(r.add_kind(std::move(k), &error)) << error;
+    };
+    NodeKind k;
+
+    // A stage 7 source that converts nothing, and a stage 6 kind that reads it as if it were display-linear.
+    k = {};
+    k.id = "t.stamp";
+    k.stage = Stage::Output;
+    k.output = fixed(encoded());
+    add(k);
+    k = {};
+    k.id = "t.decode";
+    k.stage = Stage::Frame;
+    k.inputs = {port("in", encoded())};
+    k.output = fixed(display());
+    add(k);
+
+    // A stage 2 source, and a composite that takes it for the triple.
+    k = {};
+    k.id = "t.material";
+    k.stage = Stage::Sample;
+    k.output = fixed({Domain::SceneLinear, Structure::PerSample, Coverage::SampleOA, frame_raster(true)});
+    add(k);
+    k = {};
+    k.id = "t.composite_samples";
+    k.stage = Stage::Frame;
+    k.conversion = Conversion::Composite;
+    k.inputs = {port("samples", {Domain::SceneLinear, Structure::PerSample, Coverage::SampleOA, {}})};
+    k.output = fixed(display());
+    add(k);
+
+    // A spreading stage 3 kind that resolves the samples itself.
+    k = {};
+    k.id = "t.spread_resolve";
+    k.stage = Stage::Scene;
+    k.scene_form = SceneForm::Spreading;
+    k.inputs = {port("in", triple())};
+    k.output = fixed({Domain::BackdropTriple, Structure::PerPixel, Coverage::TripleW, frame_raster(true)});
+    add(k);
+
+    // A layer kind that drops its coverage.
+    k = {};
+    k.id = "t.flatten";
+    k.stage = Stage::Layer;
+    k.inputs = {port("in", overlay())};
+    k.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(true)});
+    add(k);
+
+    // A stage 6 source that writes a layer's type, and a stage 3 kind of no restricted form.
+    k = {};
+    k.id = "t.misstaged";
+    k.stage = Stage::Frame;
+    k.output = fixed(overlay());
+    add(k);
+    k = {};
+    k.id = "t.free_scene";
+    k.stage = Stage::Scene;
+    k.inputs = {port("in", triple())};
+    k.output = as_port(0);
+    add(k);
+
+    // Two pictures mixed; a placed picture read resampled.
+    k = {};
+    k.id = "t.mix";
+    k.stage = Stage::Frame;
+    k.inputs = {port("a", display()), port("b", display())};
+    k.output = as_port(0);
+    add(k);
+    k = {};
+    k.id = "t.place";
+    k.stage = Stage::Frame;
+    PortDecl placed = port("placed", data());
+    placed.resampled = true;
+    k.inputs = {port("in", display()), placed};
+    k.output = as_port(0);
+    add(k);
+    // A picture made a texture (render-to-texture: an image into Data, at the image's raster).
+    k = {};
+    k.id = "t.texture";
+    k.stage = Stage::Data;
+    k.conversion = Conversion::RenderToTexture;
+    k.inputs = {port("image", display())};
+    k.output = [](const TypeArgs& a) {
+      ProductType t = data();
+      if (const ProductType* in = a.first(0)) t.raster = in->raster;
+      return t;
+    };
+    add(k);
+    // A bool parameter.
+    k = {};
+    k.id = "t.switch";
+    k.stage = Stage::Frame;
+    k.inputs = {port("in", display())};
+    ParamDecl on;
+    on.name = "on";
+    on.type = ParamType::Bool;
+    k.params = {on};
+    k.output = as_port(0);
+    add(k);
+
+    // A stage 5 source with a pattern of its own, and a composite whose ports take the node's raster.
+    k = {};
+    k.id = "t.layer";
+    k.stage = Stage::Layer;
+    k.params = {u32("pattern")};
+    k.output = [](const TypeArgs& a) { return overlay(a.params[0].u); };
+    add(k);
+    k = {};
+    k.id = "t.composite";
+    k.stage = Stage::Frame;
+    k.conversion = Conversion::Composite;
+    k.inputs = {port("view3d", triple()), port("overlay", overlay())};
+    k.output = fixed(display());
+    add(k);
+
+    // A stage 7 kind after an encode.
+    k = {};
+    k.id = "t.after";
+    k.stage = Stage::Output;
+    k.inputs = {port("in", encoded())};
+    k.output = as_port(0);
+    add(k);
+
+    // Absent over an optional base when transparent.
+    k = {};
+    k.id = "t.over";
+    k.stage = Stage::Frame;
+    PortDecl base = port("base", display());
+    base.optional = true;
+    k.inputs = {base, port("top", display())};
+    k.params = {f32("opacity")};
+    k.output = as_port(1);
+    k.identity = NodeKind::Identity{[](std::span<const Value> p) { return p[0].f[0] == 0.0f; }, 0};
+    add(k);
+
+    // A spread with no entity rule.
+    k = {};
+    k.id = "t.smear";
+    k.stage = Stage::Frame;
+    k.inputs = {port("in", display())};
+    k.params = {u32("radius")};
+    k.output = as_port(0);
+    k.reach = [](std::span<const Value> p) { return p[0].u; };
+    add(k);
+  }
+
+  NodeRef fill(GraphBuilder& b, std::uint32_t den = 1) { return b.add("t.fill", {Value::u32(den)}); }
+  NodeRef view3d(GraphBuilder& b) {
+    ir::Hash v, s;
+    v.bytes.fill(1);
+    s.bytes.fill(2);
+    return b.add("engine.view3d", {Value::of(v), Value::of(s), Value::u32(0)});
+  }
+  NodeRef overlay2d(GraphBuilder& b) {
+    ir::Hash h;
+    h.bytes.fill(3);
+    return b.add("engine.overlay2d", {Value::of(h), Value::f32s(std::array<float, 2>{16, 9})});
+  }
+
+  /// Builds `b` with `picture` and expects exactly `rules`.
+  void expect(GraphBuilder& b, NodeRef picture, const Strings& rules) {
+    b.picture(picture);
+    const BuildResult r = b.build();
+    EXPECT_EQ(r.rules(), rules) << all(r);
+    EXPECT_EQ(r.graph.has_value(), rules.empty());
+    last = r;
+  }
+
+  Registry r;
+  BuildResult last;
+};
+
+TEST_F(Types, T1AnEdgeOfAnotherTypeIsRefusedNamingThePort) {
+  GraphBuilder b(r);
+  const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(overlay2d(b))}});
+  expect(b, blur, {"T1"});
+  ASSERT_EQ(last.errors.size(), 1u);
+  EXPECT_EQ(last.errors[0].port, "in");
+  EXPECT_EQ(last.errors[0].kind, "t.blur");
+  EXPECT_NE(last.errors[0].to_string().find("T1: node 1 (t.blur), port 'in'"), std::string::npos)
+      << last.errors[0].to_string();
+}
+
+TEST_F(Types, T2ADomainChangesOnlyAcrossAConversionInItsOwnDirection) {
+  {
+    GraphBuilder b(r);
+    expect(b, b.add("t.decode", {}, {{Input::of(b.add("t.stamp", {}))}}), {"T2"});
+  }
+  {
+    GraphBuilder b(r);
+    expect(b, b.add("t.composite_samples", {}, {{Input::of(b.add("t.material", {}))}}), {"T2"});
+  }
+}
+
+TEST_F(Types, T3StructureIsReducedOnlyByTheViewsResolveAndTheComposite) {
+  GraphBuilder b(r);
+  expect(b, b.add("t.spread_resolve", {}, {{Input::of(view3d(b))}}), {"T3"});
+}
+
+TEST_F(Types, T4CoverageTravels) {
+  GraphBuilder b(r);
+  expect(b, b.add("t.flatten", {}, {{Input::of(overlay2d(b))}}), {"T4"});
+}
+
+TEST_F(Types, T5AKindWritesItsStagesTypesAndStage3IsRestricted) {
+  {
+    GraphBuilder b(r);
+    expect(b, b.add("t.misstaged", {}), {"T5"});
+  }
+  {
+    GraphBuilder b(r);
+    expect(b, b.add("t.free_scene", {}, {{Input::of(view3d(b))}}), {"T5"});
+  }
+}
+
+TEST_F(Types, T6InputsShareTheNodesRaster) {
+  {
+    GraphBuilder b(r);
+    expect(b, b.add("t.mix", {}, {{Input::of(fill(b))}, {Input::of(fill(b, 2))}}), {"T6"});
+  }
+  {
+    GraphBuilder b(r);  // resampled, but no render-to-texture kind on the edge
+    expect(b, b.add("t.place", {}, {{Input::of(fill(b))}, {Input::of(b.add("t.field", {Value::u32(1)}))}}), {"T6"});
+  }
+  {
+    GraphBuilder b(r);  // a half-size picture made a texture and placed: accepted
+    const NodeRef texture = b.add("t.texture", {}, {{Input::of(fill(b, 2))}});
+    expect(b, b.add("t.place", {}, {{Input::of(fill(b))}, {Input::of(texture)}}), {});
+  }
+  {
+    GraphBuilder b(r);  // a rendered image at another raster on a Data port not declared resampled
+    const NodeRef texture = b.add("t.texture", {}, {{Input::of(fill(b, 2))}});
+    expect(b, b.add("t.grade", {Value::f32(1)}, {{Input::of(fill(b))}, {Input::of(texture)}}), {"T6"});
+  }
+  {
+    Registry x;  // an image port cannot be declared resampled
+    NodeKind k;
+    k.id = "t.bad_place";
+    k.output = fixed(display());
+    k.inputs = {port("placed", display())};
+    k.inputs[0].resampled = true;
+    std::string error;
+    EXPECT_FALSE(x.add_kind(k, &error));
+    EXPECT_NE(error.find("resampled"), std::string::npos) << error;
+  }
+}
+
+TEST_F(Types, T7AnOverlaysPatternIsItsViews) {
+  GraphBuilder b(r);
+  const NodeRef v = view3d(b), o = b.add("t.layer", {Value::u32(7)});
+  expect(b, b.add("t.composite", {}, {{Input::of(v)}, {Input::of(o)}}), {"T7"});
+  GraphBuilder same(r);
+  const NodeRef v2 = view3d(same), o2 = same.add("t.layer", {Value::u32(0)});
+  expect(same, same.add("t.composite", {}, {{Input::of(v2)}, {Input::of(o2)}}), {});
+}
+
+TEST_F(Types, T8AnEncodedRootHasExactlyOneEncodeAndNothingAfterIt) {
+  {
+    GraphBuilder b(r);  // an output root with no encode
+    const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
+    b.root(RootKind::Output, blur);
+    expect(b, blur, {"T8"});
+  }
+  {
+    GraphBuilder b(r);  // something after the encode
+    const NodeRef pic = fill(b);
+    const NodeRef enc = b.add("engine.encode", {Value::enumeration(0)}, {{Input::of(pic)}});
+    b.root(RootKind::Output, b.add("t.after", {}, {{Input::of(enc)}}));
+    expect(b, pic, {"T8"});
+  }
+}
+
+TEST_F(Types, T9ANodeAtItsIdentityWithNothingToReadIsRefused) {
+  GraphBuilder b(r);
+  expect(b, b.add("t.over", {Value::f32(0)}, {{Input::absent()}, {Input::of(fill(b))}}), {"T9"});
+  GraphBuilder present(r);  // not at its identity: present, and the base may be absent
+  expect(present, present.add("t.over", {Value::f32(0.5f)}, {{Input::absent()}, {Input::of(fill(present))}}), {});
+}
+
+TEST_F(Types, T10ANodeReadingItselfThroughOtherFramesIsRefused) {
+  const OtherProduct elsewhere{ir::Hash{}, display()};
+  {
+    GraphBuilder b(r);  // N reads its own output at -1
+    const NodeRef n = b.add("t.temporal", {Value::f32(1)},
+                            {{Input::of(fill(b))}, {Input::frame(-1, "N", elsewhere)}, {Input::absent()}}, "N");
+    expect(b, n, {"T10"});
+  }
+  {
+    GraphBuilder b(r);  // N reads M at -1, M reads P, P reads N at -1
+    const NodeRef p = b.add("t.temporal", {Value::f32(1)},
+                            {{Input::of(fill(b))}, {Input::frame(-1, "N", elsewhere)}, {Input::absent()}}, "P");
+    b.add("t.blur", {Value::f32(1)}, {{Input::of(p)}}, "M");  // M reads P
+    const NodeRef n = b.add("t.temporal", {Value::f32(1)},
+                            {{Input::of(fill(b))}, {Input::frame(-1, "M", elsewhere)}, {Input::absent()}}, "N");
+    expect(b, n, {"T10"});
+  }
+  {
+    GraphBuilder b(r);  // reading another place's earlier product is no cycle
+    const NodeRef m = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}}, "M");
+    expect(b, b.add("t.temporal", {Value::f32(1)}, {{Input::of(m)}, {Input::frame(-1, "M", elsewhere)}, {Input::absent()}}, "N"),
+           {});
+  }
+}
+
+TEST_F(Types, T11ANodeWithReachDeclaresAnEntityRule) {
+  GraphBuilder b(r);
+  expect(b, b.add("t.smear", {Value::u32(4)}, {{Input::of(fill(b))}}), {"T11"});
+  GraphBuilder pointwise(r);  // a reach of zero needs no rule
+  expect(pointwise, pointwise.add("t.smear", {Value::u32(0)}, {{Input::of(fill(pointwise))}}), {});
+}
+
+TEST_F(Types, T12AParameterIsFiniteAndAnEnumHoldsAListedValue) {
+  for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+    GraphBuilder b(r);
+    expect(b, b.add("t.blur", {Value::f32(bad)}, {{Input::of(fill(b))}}), {"T12"});
+  }
+  GraphBuilder b(r);
+  const NodeRef pic = fill(b);
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(9)}, {{Input::of(pic)}}));
+  expect(b, pic, {"T12"});
+  GraphBuilder c(r);  // a bool is 0 or 1: anything else would hash as one value and mean another
+  Value two = Value::boolean(true);
+  two.u = 256;
+  expect(c, c.add("t.switch", {two}, {{Input::of(fill(c))}}), {"T12"});
+  GraphBuilder d(r);
+  expect(d, d.add("t.switch", {Value::boolean(true)}, {{Input::of(fill(d))}}), {});
+}
+
+TEST_F(Types, RootsHangOffThePicture) {
+  {
+    GraphBuilder b(r);  // the encode reads a node after the declared picture: its bytes would be outside the key
+    const NodeRef pic = fill(b);
+    const NodeRef after = b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}});
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(after)}}));
+    expect(b, pic, {"roots"});
+    ASSERT_EQ(last.errors.size(), 1u);
+    EXPECT_NE(last.errors[0].to_string().find("roots: node 2 (t.encode): an output encode that reads node 1 (t.blur), "
+                                              "not the picture (node 0)"),
+              std::string::npos)
+        << last.errors[0].to_string();
+  }
+  {
+    GraphBuilder b(r);  // a cache write of another node than the picture
+    const NodeRef pic = fill(b);
+    b.root(RootKind::CacheWrite, b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}}));
+    expect(b, pic, {"roots"});
+  }
+  {
+    GraphBuilder b(r);  // a picture that is no picture
+    expect(b, view3d(b), {"roots"});
+  }
+  {
+    GraphBuilder b(r);  // an ids root on a node with no ids port
+    const NodeRef pic = fill(b);
+    b.root(RootKind::Ids, pic);
+    expect(b, pic, {"roots"});
+  }
+  {
+    GraphBuilder b(r);  // the encode reads a second copy of the picture: merged, it is the picture
+    const NodeRef pic = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
+    const NodeRef copy = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(copy)}}));
+    b.root(RootKind::CacheWrite, copy);
+    expect(b, pic, {});
+    ASSERT_TRUE(last.graph);
+    EXPECT_EQ(last.graph->nodes().size(), 3u);
+  }
+  {
+    GraphBuilder b(r);  // an ids root may hang on any node with an ids port
+    const NodeRef o = overlay2d(b);
+    const NodeRef comp = b.add("engine.composite",
+                               {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},
+                               {{Input::absent()}, {Input::of(o)}});
+    b.root(RootKind::Ids, o);
+    b.root(RootKind::CacheWrite, comp);
+    expect(b, comp, {});
+  }
+}
+
+TEST_F(Types, AGraphThatIsNotWellFormedIsRefusedAsWiring) {
+  GraphBuilder b(r);
+  expect(b, b.add("t.nothing", {}), {"wiring"});
+  GraphBuilder c(r);
+  expect(c, c.add("t.blur", {Value::u32(1)}, {{Input::of(fill(c))}}), {"wiring"});  // a parameter of another type
+  GraphBuilder d(r);
+  expect(d, d.add("t.blur", {Value::f32(1)}, {{Input::absent()}}), {"wiring"});  // a required port absent
+}
+
+TEST_F(Types, ATestKindAtEachOfStages1And6And7IsAccepted) {
+  GraphBuilder b(r);
+  const NodeRef field = b.add("t.field", {Value::u32(5)});                                       // stage 1
+  const NodeRef graded = b.add("t.grade", {Value::f32(1.5f)}, {{Input::of(fill(b))}, {Input::of(field)}});  // stage 6
+  const NodeRef blurred = b.add("t.blur", {Value::f32(2)}, {{Input::of(graded)}});              // stage 6
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(blurred)}}));                       // stage 7
+  b.root(RootKind::CacheWrite, blurred);
+  expect(b, blurred, {});
+  ASSERT_TRUE(last.graph);
+  EXPECT_EQ(last.graph->nodes().size(), 5u);
+  EXPECT_EQ(last.graph->picture().kind->id, "t.blur");
+  EXPECT_EQ(last.graph->picture().reach, 6u);
+}
+
+TEST_F(Types, TodaysKindsTypeCheckAroundATestKindAtStage6) {
+  GraphBuilder b(r);
+  const NodeRef v = view3d(b), o = overlay2d(b);
+  const NodeRef comp = b.add("engine.composite",
+                             {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},
+                             {{Input::of(v), Input::absent()}, {Input::of(o), Input::of(o)}});
+  const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(comp)}});
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(1)}, {{Input::of(blur)}}));
+  b.root(RootKind::Ids, comp);
+  expect(b, blur, {});
+}
+
+TEST(Kinds, ADeclarationThatIsNotWellFormedIsNotRegistered) {
+  Registry r;
+  register_test_kinds(r);
+  std::string error;
+  NodeKind k;
+  k.id = "t.blur";
+  k.output = fixed(display());
+  EXPECT_FALSE(r.add_kind(k, &error)) << "a taken id";
+  k.id = "t.bad";
+  k.inputs = {port("in", display())};
+  k.inputs[0].list = true;
+  k.identity = NodeKind::Identity{[](std::span<const Value>) { return true; }, 0};
+  EXPECT_FALSE(r.add_kind(k, &error)) << "an identity reading a list";
+  EXPECT_NE(error.find("identity"), std::string::npos) << error;
+  k.identity.reset();
+  k.scene_form = SceneForm::Radiance;
+  EXPECT_FALSE(r.add_kind(k, &error)) << "a scene form outside stage 3";
+}
+
+}  // namespace
+}  // namespace palladion::graph::test
