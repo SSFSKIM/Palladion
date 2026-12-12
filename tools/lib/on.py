@@ -310,6 +310,9 @@ def main(argv: list[str]) -> int:
     # a machine whose builds share it with other lanes' takes ninja's load limit by hand too:
     # `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}`
     load = f"export PALLADION_BUILD_LOAD={int(spec['build_load'])}; " if spec.get("build_load") else ""
+    # and `pytest -n auto` its share of the cores, as a gate node there gets (`test_workers`)
+    if spec.get("test_workers"):
+        load += f"export PYTEST_XDIST_AUTO_NUM_WORKERS={int(spec['test_workers'])}; "
     remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
     return subprocess.run([*SSH, target, remote]).returncode
 

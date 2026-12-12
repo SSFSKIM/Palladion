@@ -1,0 +1,9 @@
+manim.__version__ = 0.20.1; amc10-S15-play18: the owner's render mp4/S15_P3_Solve.mp4, movie frames {'1-first': 956, '2-middle': 971, '3-last': 985, '4-after': 986}
+  1-first: against this run's release PNG, mean |diff| 0.50 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  1-first: against this run's perprop PNG, mean |diff| 0.50 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  2-middle: against this run's release PNG, mean |diff| 0.50 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  2-middle: against this run's perprop PNG, mean |diff| 0.66 of 255, pixels differing by more than 64 in some channel: 162 of 129600
+  3-last: against this run's release PNG, mean |diff| 0.50 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  3-last: against this run's perprop PNG, mean |diff| 0.55 of 255, pixels differing by more than 64 in some channel: 57 of 129600
+  4-after: against this run's release PNG, mean |diff| 0.50 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  4-after: against this run's perprop PNG, mean |diff| 0.56 of 255, pixels differing by more than 64 in some channel: 61 of 129600

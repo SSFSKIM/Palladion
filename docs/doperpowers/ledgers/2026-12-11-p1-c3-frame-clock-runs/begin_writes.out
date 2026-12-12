@@ -1,0 +1,19 @@
+.animate.shift(UP) (a builder): begin does not write; fields changed: none
+.animate.set_fill(opacity=1) (a builder): begin does not write; fields changed: none
+Transform(a, a.copy().shift(RIGHT)): begin does not write; fields changed: none
+Transform(a, Square(2.0)) (a target of other points): begin does not write; fields changed: none
+Indicate(a, color=RED): begin does not write; fields changed: none
+Indicate(a) (its default colour): begin does not write; fields changed: none
+Rotate(a, PI/3, about_point=(-1, 1, 0)): begin does not write; fields changed: none
+Rotate(a, PI/3): begin does not write; fields changed: none
+FadeOut(a, shift=UP): begin does not write; fields changed: none
+FadeOut(a, scale=0.5): begin does not write; fields changed: none
+FadeOut(a): begin does not write; fields changed: none
+ApplyFunction(lambda m: m.scale(2).shift(RIGHT), a): begin does not write; fields changed: none
+control: FadeIn(a): begin WRITES; fields changed: ['fill rgba', 'stroke rgba']
+    fill rgba: ((0.345098, 0.768627, 0.866667, 0.5),) -> ((0.345098, 0.768627, 0.866667, 0.0),)
+    stroke rgba: ((0.513725, 0.756863, 0.403922, 1.0),) -> ((0.513725, 0.756863, 0.403922, 0.0),)
+control: MoveAlongPath(a, Line(ORIGIN-ish, 2 RIGHT)): begin WRITES; fields changed: ['centre', 'points digest', 'shape']
+    centre: (1.2, -0.7) -> (-2.0, -0.0)
+    points digest: 86750fdf90de -> e11b349ce623
+    shape: ((1.529908, -0.074572), (1.05224, -0.222332), (0.574572, -0.370092), (0.722332, -0.84776), (0.870092, -1.325428), (1.34776, -1.177668), (1.825428, -1.029908), (1.677668, -0.55224), (1.529908, -0.074572)) -> ((-1.670092, 0.625428), (-2.14776, 0.477668), (-2.625428, 0.329908), (-2.477668, -0.14776), (-2.329908, -0.625428), (-1.85224, -0.477668), (-1.374572, -0.329908), (-1.522332, 0.14776), (-1.670092, 0.625428))

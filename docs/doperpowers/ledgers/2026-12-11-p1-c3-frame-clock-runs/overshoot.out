@@ -1,0 +1,60 @@
+leaf .animate.shift:
+  frame 0: 0.0
+  frame 5: 0.833333333
+  frame 6: 1.0
+  frame 7: 1.166666667
+  frame 12: 2.0
+  frame 20: 3.333333333
+  frame 29: 4.833333333
+  frame 30: 1.0
+  frame 31: 1.0
+leaf FadeIn (fill opacity):
+  frame 0: 0.0
+  frame 5: 0.833333333
+  frame 6: 1.0
+  frame 7: 1.166666667
+  frame 12: 2.0
+  frame 20: 3.333333333
+  frame 29: 4.833333333
+  frame 30: 1.0
+  frame 31: 1.0
+leaf UpdateFromAlphaFunc:
+  frame 0: 0.0
+  frame 5: 0.833333333
+  frame 6: 1.0
+  frame 7: 1.166666667
+  frame 12: 2.0
+  frame 20: 3.333333333
+  frame 29: 4.833333333
+  frame 30: 1.0
+  frame 31: 1.0
+Succession member (b, the last):
+  frame 0: (0.0, 0.0)
+  frame 5: (0.833333333, 0.0)
+  frame 6: (1.0, 0.0)
+  frame 7: (1.0, 0.166666667)
+  frame 12: (1.0, 1.0)
+  frame 20: (1.0, 1.0)
+  frame 29: (1.0, 1.0)
+  frame 30: (1.0, 1.0)
+  frame 31: (1.0, 1.0)
+AnimationGroup member (a 0.2 s, b 0.4 s):
+  frame 0: (0.0, 0.0)
+  frame 5: (0.833333333, 0.416666667)
+  frame 6: (1.0, 0.5)
+  frame 7: (1.0, 0.583333333)
+  frame 12: (1.0, 1.0)
+  frame 20: (1.0, 1.0)
+  frame 29: (1.0, 1.0)
+  frame 30: (1.0, 1.0)
+  frame 31: (1.0, 1.0)
+LaggedStart member (0.2 s each, lag 0.5):
+  frame 0: (0.0, 0.0)
+  frame 5: (0.833333333, 0.333333333)
+  frame 6: (1.0, 0.5)
+  frame 7: (1.0, 0.666666667)
+  frame 12: (1.0, 1.0)
+  frame 20: (1.0, 1.0)
+  frame 29: (1.0, 1.0)
+  frame 30: (1.0, 1.0)
+  frame 31: (1.0, 1.0)

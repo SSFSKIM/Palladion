@@ -157,19 +157,23 @@ def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> No
 
 
 def test_an_sdk_class_no_recorded_case_plays_is_a_stop() -> None:
-    """`Create` is the SDK's, and no recorded case plays it: a reading of its begin and
-    clean-up is no way onto the table."""
+    """`Homotopy` is the SDK's counterpart of Manim's, and no recorded case plays it: a
+    reading of its begin and clean-up is no way onto the table."""
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(P.Create(P.Square()))
-    assert (_stop_of(s) or "").startswith("Create is not a class the model plays")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.Homotopy(lambda x, y, z, t: (x, y, z), a))
+    assert (_stop_of(s) or "").startswith("Homotopy is not a class the model plays")
 
 
 def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
-    """The recorded cases play `Write` reversed only (Manim's `ReversedWrite`); a `Write`
-    the model would play as its base Animation is a play no recorded case covers."""
+    """The recorded cases play `Unwrite` reversed only (Manim's `ReversedWrite`); an
+    `Unwrite` the model would play as its base Animation is a play no recorded case covers."""
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(P.Write(P.Square()))
-    assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.Unwrite(a, reverse=False))
+    assert (_stop_of(s) or "").startswith("Unwrite is played here as the model's Animation")
 
 
 def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path, remove_class) -> None:
@@ -585,13 +589,21 @@ def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> N
         [(st.kind, type(st.item).__name__) for st in plain.steps]
 
 
-def test_a_class_outside_the_sdk_that_claims_no_play_is_a_stop() -> None:
+def test_a_class_outside_the_sdk_that_claims_no_play_is_played_as_a_native_class() -> None:
+    """An author's class cannot claim to be no play (`scenelist._no_play` is the SDK's
+    alone): Manim has no counterpart of it, so the model plays it as a native class, Manim's
+    base `Animation` of its subject (here none: Manim's empty `Mobject`), a play of its own."""
     Outside = type("Outside", (_Between,), {"__module__": "authors"})
     s = TL.Scene(fps=30)
     a = P.Square()
     s.add(a)
     s.timeline = TL.Sequential(Outside(), P.FadeOut(a))
-    assert (_stop_of(s) or "").startswith("Outside is not a class the model plays")
+    from palladion.timeline import scenelist as SL
+
+    assert not SL._no_play(Outside()) and LP._native(Outside())
+    got = _verdicts_of(s)
+    assert got.stop is None, got.stop
+    assert [(st.kind, type(st.item).__name__) for st in got.steps][:2] == [("begin", "Outside"), ("end", "Outside")]
 
 
 def test_a_layout_call_is_a_stop() -> None:
@@ -697,3 +709,202 @@ def test_provisional_z_rank_refuses_an_expression_z_index() -> None:
     s.to_wire()  # the default arm: one placement each, no rank written
     with pytest.raises(NotImplementedError, match="provisional writer of the model's paint order"):
         A.wire(s, A.MODEL)
+
+
+def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(monkeypatch) -> None:
+    """`ReplacementTransform(g, t)` aligns `g` with a copy of `t` of the same shape, so the
+    exact alignment record marks nothing; but a `ReplacementTransform` of `g`'s member `p`,
+    which writes into `g`'s members, runs in a branch open beside it, in a timed Parallel. The model does not follow what another
+    play open beside an alignment does (`scenelist._guard`): `scenelist.run` keeps the held
+    family's record for a play under a `Par` (`scene._open`), and the verdicts set their
+    run up as `run` does, so the edit through `g` stops by name, not as a verdict. (The
+    owners' table, whose run is `run`'s, refuses this compile first; it is set aside here
+    so that the verdicts' own guard is what is asserted.)"""
+    import palladion.timeline.owners as OW
+
+    monkeypatch.setattr(OW, "refuse", lambda compiler: None)
+    s = TL.Scene(fps=30)
+    p, r, q = P.Square(), P.Circle(), P.Dot()
+    g = P.Group(P.Group(p, r), q)
+    t = P.Group(P.Group(P.Square(), P.Circle()), P.Dot())
+    s.add(g)
+    s.timeline = TL.Parallel(P.ReplacementTransform(g, t, run_time=1),
+                             TL.Sequential(TL.Wait(0.5), P.ReplacementTransform(p, P.Triangle(), run_time=0.2)))
+    v = _verdicts_of(s)
+    assert (v.stop or "").startswith("the model stops:"), v.stop
+    assert v.fact.startswith("an edit through a list Manim's alignment padded"), v.fact
+
+
+def test_an_animate_beside_a_fade_in_a_parallel_of_fixed_lengths_is_ordered_by_its_windows() -> None:
+    """`vertex_form`'s shape: a tracker's `.animate` of 1.3 s beside a `FadeIn` of 0.6 s in a
+    plain `Parallel`. Every length is fixed and nothing is anchored, so the windows order the
+    two plays' events (`.animate` is a window kind: a begin and an end, no set-ups between),
+    and the model decides the scene rather than stopping on two edits with no proven order."""
+    s = TL.Scene(fps=30)
+    h, x = P.ValueTracker(0.0), P.Square()
+    s.timeline = TL.Sequential(TL.Parallel(h.animate(run_time=1.3).set_value(2.0), P.FadeIn(x, run_time=0.6)))
+    assert _stop_of(s) is None
+
+
+class _Glow(TL.Animation):
+    """A native class (no Manim counterpart) that brings its subject on, by its declaration."""
+
+    def __init__(self, mobject, **kw):
+        super().__init__(mobject, **kw)
+
+    def introduces(self):
+        return [self.mobject]
+
+
+class _Spill(TL.Animation):
+    """A native class that declares on what is not its subject."""
+
+    def __init__(self, mobject, other, **kw):
+        super().__init__(mobject, **kw)
+        self.other = other
+
+    def introduces(self):
+        return [self.other]
+
+
+def test_a_native_class_plays_as_manims_base_animation_by_its_declarations() -> None:
+    """A class Manim has no counterpart of has no Manim run to record: the model plays it as
+    Manim's base `Animation` with the flags its declarations give (`animation.manim_flags`),
+    where they pass the base `Animation`'s checks. `_Glow` brings its subject on: decided,
+    with the subject drawn after its play's begin. A class with a Manim counterpart off the
+    table still stops (`Homotopy`), and a native one that declares more than its subject
+    does (`_Spill`)."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(b)
+    s.timeline = TL.Sequential(_Glow(a, run_time=1), P.FadeOut(b, run_time=1))
+    v = _verdicts_of(s)
+    assert v.stop is None, v.stop
+    assert LP._unported(_Spill(P.Square(), P.Circle())) == "_Spill introduces what is not its subject"
+    homotopy = P.Homotopy(lambda x, y, z, t: (x, y, z), P.Square())
+    assert LP._unported(homotopy) == "Homotopy is not a class the model plays (no recorded case plays it)"
+
+
+class _FromCopy(TL.Animation):
+    """A native class whose group member is not its subject (Manim's `TransformFromCopy`
+    animates its target, so a group holding it gathers the target)."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, **kw)
+        self.target = target
+
+    def _grouped_mobjects(self) -> list:
+        return [self.target]
+
+
+def test_a_native_class_whose_group_member_is_not_its_subject_is_a_stop() -> None:
+    """The rows census's hand runs (class E): in `AnimationGroup(_FromCopy(a, b), t.animate)`
+    Manim's group gathers `b` (what the member animates), where the model's base `Animation`
+    of the subject would gather `a`, and the lists part ([b, a] against Manim's [a, b]). A
+    native class whose `_grouped_mobjects` names other than its subject stops; one in a
+    group that keeps the base's grouping (`_Glow`) is decided."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b, t)
+    s.timeline = TL.Sequential(P.AnimationGroup(_FromCopy(a, b, run_time=1), t.animate(run_time=1).shift([1, 0, 0])))
+    assert _verdicts_of(s).stop == ("_FromCopy groups other than its subject (`_grouped_mobjects`), which the model "
+                                    "plays as Manim's base Animation does not")
+    kept = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    kept.add(a, b, t)
+    kept.timeline = TL.Sequential(P.AnimationGroup(_Glow(a, run_time=1), t.animate(run_time=1).shift([1, 0, 0])))
+    assert _verdicts_of(kept).stop is None
+
+
+class _Two(TL.Animation):
+    """A native class of two subjects that brings both on, by its declaration."""
+
+    def introduces(self):
+        return list(self.mobjects)
+
+
+def test_a_native_class_of_several_subjects_is_a_stop() -> None:
+    """The model plays a native class as Manim's base `Animation` of one subject (`animation_of`:
+    its `mobject`), which would put only the first of `_Two(a, b)`'s subjects on the lists
+    where its declarations bring both on: a stop, by its text."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(c)
+    s.timeline = TL.Sequential(_Two(a, b, run_time=1), P.Indicate(c, run_time=1))
+    assert _verdicts_of(s).stop == "_Two has subjects other than its one `mobject`, which the model plays as Manim's " \
+                                   "base Animation of one does not"
+
+
+class _Odd(TL.Animation):
+    """A native class whose `mobject` is not its subject: built on one handle, it answers
+    another as `mobject`, groups that one and introduces the first."""
+
+    def __init__(self, mobject, other, **kw):
+        super().__init__(mobject, **kw)
+        self._other = other
+
+    @property
+    def mobject(self):
+        return self._other
+
+    @mobject.setter
+    def mobject(self, value):
+        pass
+
+    def _grouped_mobjects(self) -> list:
+        return [self._other]
+
+    def introduces(self):
+        return [self.mobjects[0]]
+
+
+def test_a_native_class_whose_mobject_is_not_its_subject_is_a_stop() -> None:
+    """The model plays `SL.Animation(mobject)`: a class whose `mobject` is not its one
+    subject would draw the one and leave the declared other off. The rule is an identity
+    (its subjects are exactly its one `mobject`), so it stops."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(c)
+    s.timeline = TL.Sequential(_Odd(a, b, run_time=1), P.Indicate(c, run_time=1))
+    assert _verdicts_of(s).stop == "_Odd has subjects other than its one `mobject`, which the model plays as Manim's " \
+                                   "base Animation of one does not"
+
+
+def test_a_camera_move_and_a_hold_are_no_native_classes() -> None:
+    """The rows read's scene: Manim moves one frame that persists, added to its lists by
+    the first move alone, where a base `Animation` of a fresh empty `Mobject` would add
+    one at every move and, with a foreground, split a listed group holding a foreground
+    member. `FrameAnimation` is the SDK's and on no native list, so it stays a stop; so
+    does `Hold`, with the text it had."""
+    s = TL.Scene(fps=30)
+    frame = s.camera.frame.animate.shift([1.0, 0.0, 0.0])
+    assert type(frame).__name__ == "FrameAnimation" and not LP._native(frame)
+    assert LP._unported(frame) == "FrameAnimation is not a class the model plays (no recorded case plays it)"
+    assert LP._unported(TL.Hold()) == "Hold is not a class the model plays (no recorded case plays it)"
+
+
+def test_the_sdks_native_classes_are_exactly_its_list() -> None:
+    """The native rule leans on where a class is defined: of every `Animation` subclass the
+    SDK's modules (not its tests) define, `_native` holds for exactly `NATIVE_SDK`, so an
+    SDK class the coverage table files elsewhere is never decided on its declarations."""
+    import importlib
+    import pkgutil
+
+    import palladion
+    from palladion.timeline.animation import Animation
+
+    found, failed = set(), []
+    for mod in pkgutil.walk_packages(palladion.__path__, "palladion."):
+        if ".tests" in mod.name or mod.name.endswith(".__main__"):
+            continue
+        try:
+            m = importlib.import_module(mod.name)
+        except Exception as e:  # noqa: BLE001 - named below
+            failed.append(f"{mod.name}: {type(e).__name__}")
+            continue
+        # every `Animation` subclass a module holds, wherever its `__module__` says it was
+        # defined: an SDK class that names another module is the one way past the rule
+        found |= {c for c in vars(m).values() if isinstance(c, type) and issubclass(c, Animation)}
+    assert not failed, failed
+    assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK()), \
+        sorted(f"{c.__module__}.{c.__qualname__}" for c in found if LP._native_class(c))

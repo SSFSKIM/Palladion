@@ -1,0 +1,47 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+FadeOut(a, 0.5 s, linear) beside Wait(1): covered the play above, a red
+  frame 0: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.8
+  frame 2: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.6
+  frame 3: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.4
+  frame 4: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.2
+  frame 5: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 6: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 7: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 8: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 9: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 10: a off centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  pixel 0: (252, 98, 85)
+  pixel 1: (202, 78, 68)
+  pixel 2: (151, 59, 51)
+  pixel 3: (101, 39, 34)
+  pixel 4: (50, 19, 17)
+  pixel 5: (0, 0, 0)
+  pixel 6: (0, 0, 0)
+  pixel 7: (0, 0, 0)
+  pixel 8: (0, 0, 0)
+  pixel 9: (0, 0, 0)
+  pixel 10: (0, 0, 0)
+FadeOut(a, 0.5 s, t -> t) beside Wait(1): covered the play above, a red
+  frame 0: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.8
+  frame 2: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.6
+  frame 3: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.4
+  frame 4: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.2
+  frame 5: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 0.0
+  frame 6: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity -0.2
+  frame 7: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity -0.4
+  frame 8: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity -0.6
+  frame 9: a on centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity -0.8
+  frame 10: a off centre (0.0, 0.0) box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  pixel 0: (252, 98, 85)
+  pixel 1: (202, 78, 68)
+  pixel 2: (151, 59, 51)
+  pixel 3: (101, 39, 34)
+  pixel 4: (50, 19, 17)
+  pixel 5: (0, 0, 0)
+  pixel 6: (0, 0, 0)
+  pixel 7: (0, 0, 0)
+  pixel 8: (0, 0, 0)
+  pixel 9: (0, 0, 0)
+  pixel 10: (0, 0, 0)
