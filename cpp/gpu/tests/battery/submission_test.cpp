@@ -256,7 +256,7 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     if (!d->facts().timestamps) {
         EXPECT_FALSE(t1 || t3) << "a device without timestamps gave one";
         f->release();
-        GTEST_SKIP() << testkit::executor() << " reports no timestamps";
+        GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     }
     ASSERT_TRUE(t1 && t3);
     EXPECT_GT(c.gpuEndNs, c.gpuStartNs);
@@ -275,13 +275,40 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
 
 // A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
 // than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
+// The same submitted pair runs first on the fresh device, so a pair that never reads (the timestamps themselves, or
+// their bracket check) is told apart from entries that did not come back; each read prints its values and commit times.
+namespace {
+// A list of two Timestamp passes, submitted; what each read gave (none, a value, or kTimestampNotYet).
+std::pair<std::optional<uint64_t>, std::optional<uint64_t>> submittedPair(Device& d, const PassGraph& g, const char* when) {
+    auto f = testkit::admit(d, g);
+    if (!f) return {};
+    auto r = d.record(f, g);
+    EXPECT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << r->refusal();
+    EXPECT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    const Serial s = d.submit({&ref, 1});
+    d.wait(s);
+    const auto t0 = r->timestamp(0), t1 = r->timestamp(1);
+    std::string times;
+    for (const auto& [a, b] : testkit::commitTimes(d, s)) times += " [" + std::to_string(a) + ", " + std::to_string(b) + "]";
+    std::printf("[gpu-battery] %s: a submitted pair %s: %s, %s; errors %llu; commits%s\n", testkit::executor().c_str(),
+                when, t0 ? std::to_string(*t0).c_str() : "none", t1 ? std::to_string(*t1).c_str() : "none",
+                (unsigned long long)d.errorCount(), times.empty() ? " (none kept)" : times.c_str());
+    f->release();
+    return {t0, t1};
+}
+}  // namespace
+
 TEST(Timestamps, AListNeverSubmittedGivesItsEntriesBack) {
     PLD_GPU_OPEN(d, testkit::options());
-    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << " reports no timestamps";
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     Builder b;
     b.timestamp();
     b.timestamp();
     const PassGraph g = b.build();
+    const auto before = submittedPair(*d, g, "on the fresh device");
+    ASSERT_TRUE(before.first && before.second) << "a submitted pair does not read even before any list was dropped";
+    ASSERT_NE(*before.first, kTimestampNotYet);
     const uint32_t lists = d->facts().limits.timestampsInFlight / 2 + 16;
     for (uint32_t i = 0; i < lists; ++i) {
         auto f = testkit::admit(*d, g);
@@ -292,15 +319,9 @@ TEST(Timestamps, AListNeverSubmittedGivesItsEntriesBack) {
         r->drop();
         f->release();
     }
-    auto f = testkit::admit(*d, g);
-    ASSERT_TRUE(f);
-    auto r = d->record(f, g);
-    ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << r->refusal();
-    ASSERT_TRUE(r->list(0)->end());
-    const SegmentRef ref{r, 0};
-    d->wait(d->submit({&ref, 1}));
-    EXPECT_TRUE(r->timestamp(0) && r->timestamp(1));
-    f->release();
+    EXPECT_TRUE(testkit::noErrors(*d)) << "taking the dropped lists' entries";
+    const auto after = submittedPair(*d, g, "after the dropped lists");
+    EXPECT_TRUE(after.first && after.second) << "the dropped lists' entries did not come back";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

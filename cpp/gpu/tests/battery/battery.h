@@ -139,6 +139,7 @@ using RecordFn = std::function<bool(List&, uint32_t pass, Frame&)>;
 struct RunOptions {
     bool threads = false;      // each list on a thread of its own
     Completion* last = nullptr;  // the last submission's completion, when given
+    std::vector<uint64_t>* stamps = nullptr;  // the graph's Timestamp passes' values, in pass order (0: none), when given
 };
 
 // Runs `g` alone in a frame of its own: records every list (on threads when asked), submits each segment as it is
@@ -190,6 +191,9 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
     try {
         const Completion c = d.wait(last);
         if (o.last) *o.last = c;
+        if (o.stamps)
+            for (uint32_t p = 0; p < g.passes.size(); ++p)
+                if (g.passes[p].kind == PassKind::Timestamp) o.stamps->push_back(r->timestamp(p).value_or(0));
     } catch (const SubmissionFailed& e) {
         ADD_FAILURE() << "submission " << e.serial << " " << outcomeName(e.outcome) << ": " << e.what();
         return {};

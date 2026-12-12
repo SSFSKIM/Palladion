@@ -105,3 +105,74 @@ void csBumpScript(uint3 t : SV_DispatchThreadID) {
     gScript.out[6] = bumpTake(gScript.rule, 3u);
     gScript.out[7] = bumpTake(gScript.rule, 4u);
 }
+
+// The bump helper's cost under the owner's rule (BumpCost.*, run without validation): the rule's form as shipped
+// (bumpTake: a compare-and-swap loop per request) beside two candidates, none of which bump.slang ships until C12's
+// writer rules on their figures.
+//   form 0: bumpTake.
+//   form 1: the take-back form (a fetch-and-add, taken back on failure), the floor of what one atomic per request
+//           costs; it can hand out overlapping words, so it is a reference only.
+//   form 2: wave aggregation. The wave's first lane adds the wave's summed demand once and claims the wave's whole
+//           range by one compare-and-swap loop; each lane takes its offset in that range by prefix sum. A wave whose
+//           range does not fit falls back to bumpTake's loop per lane (without counting again), so a later small
+//           request still fits and the cursor ends within a request of the capacity, as under bumpTake.
+//   form 3: the floor form. One fetch-and-add per request on a counter that only grows; a request is handed out iff
+//           old + words <= capacity, and the overshoot is never handed out. The counter is the demand (below 2^32: see
+//           the report on the bound), so the 64-bit demand is not counted beside it.
+// `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each.
+struct CostPush {
+    BumpCounter* counter;
+    uint* pool;
+    uint n;
+    uint form;
+    uint mix;
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<CostPush> gCost;
+
+// bumpTake's claim without its count: [old, old + words) by compare-and-swap, or kRefused.
+uint claimWhole(BumpCounter* c, uint words) {
+    const uint capacity = c->capacity;
+    uint old;
+    InterlockedAdd(c->claimed, 0u, old);
+    while (old <= capacity && words <= capacity - old) {
+        uint seen;
+        InterlockedCompareExchange(c->claimed, old, old + words, seen);
+        if (seen == old) return old;
+        old = seen;
+    }
+    return 0xFFFFFFFFu;
+}
+
+uint waveTake(BumpCounter* c, uint words) {
+    const uint total = WaveActiveSum(words);
+    const uint prefix = WavePrefixSum(words);
+    uint base = 0xFFFFFFFFu;
+    if (WaveIsFirstLane()) {
+        bumpCount(c, total);
+        base = claimWhole(c, total);
+    }
+    base = WaveReadLaneFirst(base);
+    if (base != 0xFFFFFFFFu) return base + prefix;
+    return claimWhole(c, words);
+}
+
+uint floorTake(BumpCounter* c, uint words) {
+    uint old;
+    InterlockedAdd(c->claimed, words, old);
+    return old <= c->capacity && words <= c->capacity - old ? old : 0xFFFFFFFFu;
+}
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBumpCost(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gCost.n) return;  // n is a multiple of 64: every lane of a wave is active
+    const uint words = gCost.mix == 0 ? t.x % 5u + 1u : 1u;
+    uint at;
+    if (gCost.form == 0) at = bumpTake(gCost.counter, words);
+    else if (gCost.form == 1) at = takeBackForm(gCost.counter, words);
+    else if (gCost.form == 2) at = waveTake(gCost.counter, words);
+    else at = floorTake(gCost.counter, words);
+    if (bumpRefused(at)) return;
+    for (uint k = 0; k < words; ++k) gCost.pool[at + k] = t.x + 1u;
+}

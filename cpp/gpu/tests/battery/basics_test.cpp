@@ -3,6 +3,8 @@
 // direct and indirect; a target written in parts and its counter-example; the bump allocator.
 #include "battery.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <numeric>
 
 namespace palladion::gpu::battery {
@@ -30,6 +32,11 @@ TEST(Facts, ClassFactsAndManifest) {
     EXPECT_GT(f.subgroupSize, 0u);
     const std::string m = testkit::manifest(*d);
     EXPECT_NE(m.find(className(d->deviceClass())), std::string::npos) << m;
+    if (f.backend == Backend::Vulkan) {
+        EXPECT_NE(m.find("\"shaderDrawParameters\":true"), std::string::npos) << "a vulkan_core feature (residue 13)";
+        // A device without timestamps names why, so the cases that need them skip by the manifest, not silently.
+        if (!f.timestamps) EXPECT_NE(m.find("\"exclusions\":{\"timestamps\""), std::string::npos) << m;
+    }
     testkit::writeManifest(*d);
     std::printf("[gpu-battery] %s: %s\n", testkit::executor().c_str(), m.c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
@@ -382,9 +389,10 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
 // many threads, failing and succeeding, against a slot too small for all. Per round (a capacity of its own): the
 // demand read back is exact and carries into its high word, the words handed out never pass the capacity, every
 // request that got words holds exactly its own, contiguous, never a word another holds, and the words held run from 0.
-// The form the rule replaced (a fetch-and-add taken back on failure) runs the same rounds as the check's negative
-// control: where a take-back lands between two others' adds it hands two requests the same words, which the check
-// reports.
+// The form the rule replaced (a fetch-and-add taken back on failure) runs the same rounds, recorded and not asserted:
+// where a take-back lands between two others' adds it hands two requests the same words, which the check reports, but
+// whether that happens depends on scheduling. The check's control is Bump.TheCheckFailsEachSeededFault; the take-back
+// form's is the scripted case.
 struct BumpRound {
     uint64_t demand = 0, claimed = 0;
     uint32_t hi = 0;
@@ -435,15 +443,22 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
 // never falls; and the demand far exceeds the capacity, so some request was refused (had none been, the words handed
 // out would be the whole demand). So the final cursor is at least capacity - 4, and an allocator that refuses
 // everything fails here.
-std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity, bool rule) {
+// `mix` 0: thread i asked for (i % 5) + 1 words; 1: one word each (BumpCost.*). With a demand within the capacity the
+// rule's form hands out exactly the demand.
+uint32_t bumpWords(uint32_t thread, uint32_t mix) { return mix == 0 ? thread % 5 + 1 : 1; }
+std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity, bool rule, uint32_t mix = 0) {
     uint64_t demand = 0;
-    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
+    for (uint32_t i = 0; i < threads; ++i) demand += bumpWords(i, mix);
+    const uint32_t largest = mix == 0 ? 5 : 1;
     if (r.demand != demand)
         return "the demand read back is " + std::to_string(r.demand) + ", not " + std::to_string(demand);
     if (r.claimed > capacity) return "the words handed out (" + std::to_string(r.claimed) + ") passed the capacity";
-    if (rule && r.claimed + 4 < capacity)
+    if (rule && demand > capacity && r.claimed + largest - 1 < capacity)
         return "the words handed out (" + std::to_string(r.claimed) + ") stop short of the capacity (" +
                std::to_string(capacity) + ") by more than a request less one";
+    if (rule && demand <= capacity && r.claimed != demand)
+        return "the words handed out (" + std::to_string(r.claimed) + ") are not the whole demand (" +
+               std::to_string(demand) + "), which fits";
     std::vector<uint32_t> count(threads + 1, 0), first(threads + 1, ~0u), last(threads + 1, 0);
     uint64_t held = 0;
     for (uint32_t i = 0; i < r.pool.size(); ++i) {
@@ -454,9 +469,9 @@ std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity
         first[t] = std::min(first[t], i), last[t] = std::max(last[t], i);
     }
     for (uint32_t t = 1; t <= threads; ++t)
-        if (count[t] && (count[t] != (t - 1) % 5 + 1 || last[t] - first[t] + 1 != count[t]))
+        if (count[t] && (count[t] != bumpWords(t - 1, mix) || last[t] - first[t] + 1 != count[t]))
             return "thread " + std::to_string(t - 1) + " holds " + std::to_string(count[t]) +
-                   " words, not its own contiguous " + std::to_string((t - 1) % 5 + 1) + ": another took some";
+                   " words, not its own contiguous " + std::to_string(bumpWords(t - 1, mix)) + ": another took some";
     if (held != r.claimed) return std::to_string(held) + " words held, the cursor says " + std::to_string(r.claimed);
     for (uint64_t i = 0; i < held; ++i)
         if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
@@ -569,6 +584,108 @@ TEST(Bump, ExactDemandDisjointRangesWithCarry) {
     // The rule's cost (the plan's owner's rule): each submission's GPU interval, the same fill and copies in both.
     std::printf("[gpu-battery] %s: %u rounds of %u requests: the rule's form %.3f ms, the take-back form %.3f ms\n",
                 testkit::executor().c_str(), rounds, threads, ruleNs / 1e6, takeBackNs / 1e6);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// ---- The bump helper's cost (the owner's rule; C12's writer's open item) -----------------------------------------------
+
+struct CostPush {
+    uint64_t counter = 0, pool = 0;
+    uint32_t n = 0, form = 0, mix = 0, pad = 0;
+};
+const char* const kCostForm[] = {"the rule's form (bumpTake)", "the take-back form (reference)", "wave aggregation",
+                                 "the floor form"};
+
+// One round of csBumpCost: the dispatch alone timed by a Timestamp pair, then the counter and the pool read back.
+// The floor form's counter is the demand; its words held are counted from the pool.
+BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity, uint32_t form, uint32_t mix) {
+    Builder b;
+    const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(uint64_t(capacity) * 4),
+                   rc = b.readback(16), rp = b.readback(uint64_t(capacity) * 4);
+    b.copy(init, counter);                                                 // 0
+    b.fill(pool);                                                          // 1
+    b.timestamp();                                                         // 2
+    b.compute({{counter, RW, kStageCompute}, {pool, RW, kStageCompute}});  // 3
+    b.timestamp();                                                         // 4
+    b.copy(counter, rc);                                                   // 5
+    b.copy(pool, rp);                                                      // 6
+    const PassGraph g = b.build();
+    std::vector<uint64_t> stamps;
+    RunOptions o;
+    o.stamps = &stamps;
+    auto out = runGraph(
+        d, g,
+        [&](List& l, uint32_t q, Frame&) {
+            if (q == 0 || q == 5) return l.copy(q, 0, 0, 16);
+            if (q == 1) return l.fill(q, 0, uint64_t(capacity) * 4, 0);
+            if (q == 6) return l.copy(q, 0, 0, uint64_t(capacity) * 4);
+            if (q == 2 || q == 4) return l.timestamp(q);
+            PassEncoder* e = l.compute(q);
+            if (!e) return false;
+            CostPush cp{e->address(0), e->address(1), threads, form, mix, 0};
+            e->dispatch(&p, &cp, sizeof cp, threads / 64);
+            e->end();
+            return true;
+        },
+        {rc, rp}, o,
+        [&](Frame& f) {
+            const uint32_t c[4] = {0, 0, 0, capacity};
+            std::memcpy(f.stream(g.slots[init].key, 16).data(), c, 16);
+        });
+    BumpRound r;
+    if (out.size() != 2) return r;
+    const auto c = words(out[0]);
+    r.pool = words(out[1]);
+    r.hi = c[1];
+    if (form == 3) {
+        r.demand = c[2];  // the counter is the demand
+        for (uint32_t w : r.pool) r.claimed += w != 0;
+    } else {
+        r.demand = uint64_t(c[1]) << 32 | c[0], r.claimed = c[2];
+    }
+    r.gpuNs = stamps.size() == 2 && stamps[0] && stamps[1] && stamps[1] != kTimestampNotYet ? stamps[1] - stamps[0] : 0;
+    return r;
+}
+
+// The three forms' cost without validation (the script's cost run: PALLADION_GPU_COST=1, PALLADION_GPU_NO_VALIDATION=1),
+// at the battery's mix (1 to 5 words a request) and at one word a request (the common case), with a capacity that
+// holds the whole demand and with one that holds an eighth of it. Each form is checked as it runs (the take-back form
+// is a reference and is not); the figures are [gpu-battery] lines: the median GPU time of the dispatch over the rounds.
+TEST(BumpCost, ThreeFormsWithoutValidation) {
+    const char* v = std::getenv("PALLADION_GPU_COST");
+    if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
+    DeviceOptions o = testkit::options();
+    ASSERT_FALSE(o.validation) << "the cost run is made without validation";
+    PLD_GPU_OPEN(d, o);
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
+    Kernels k(*d);
+    auto p = k.compute(shaders::forms(), "csBumpCost");
+    ASSERT_TRUE(p);
+    constexpr uint32_t threads = 1u << 20, rounds = 5;
+    for (uint32_t mix : {0u, 1u}) {
+        uint64_t demand = 0;
+        for (uint32_t i = 0; i < threads; ++i) demand += bumpWords(i, mix);
+        for (bool fits : {true, false}) {
+            const uint32_t capacity = uint32_t(fits ? demand : demand / 8);
+            for (uint32_t form = 0; form < 4; ++form) {
+                std::vector<uint64_t> ns;
+                for (uint32_t round = 0; round < rounds; ++round) {
+                    const BumpRound r = costRound(*d, *p, threads, capacity, form, mix);
+                    if (form != 1)
+                        ASSERT_EQ(bumpProblems(r, threads, capacity, true, mix), "")
+                            << kCostForm[form] << ", mix " << mix << (fits ? ", fits" : ", an eighth") << ", round " << round;
+                    ASSERT_GT(r.gpuNs, 0u) << "no timestamp pair";
+                    ns.push_back(r.gpuNs);
+                }
+                std::sort(ns.begin(), ns.end());
+                std::printf("[gpu-battery] %s: bump cost, %u requests of %s, capacity %s: %s %.3f ms (median of %u; "
+                            "%.3f to %.3f)\n",
+                            testkit::executor().c_str(), threads, mix == 0 ? "1 to 5 words" : "1 word",
+                            fits ? "the whole demand" : "an eighth of it", kCostForm[form], ns[rounds / 2] / 1e6, rounds,
+                            ns.front() / 1e6, ns.back() / 1e6);
+            }
+        }
+    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

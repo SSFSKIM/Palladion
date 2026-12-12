@@ -3,7 +3,8 @@
 # executor, each under its validation, its artifacts (the capability manifest, logs) under <out>/<executor>/. Run from
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
-# GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
+# GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
+# the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
 # cases alone instead (gpu-hang): Metal without validation, macOS only.
 #
 # It refuses to start while an earlier battery process of its own is alive: on an Apple GPU a process the watchdog
@@ -63,6 +64,9 @@ if [ "$(uname -s)" = Darwin ]; then
     run metal MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_GPU_API_VALIDATION_ONLY=1 \
       -- --gtest_filter='PipelineCache.*:Facts.*' "$@"
   fi
+  if [ -z "${GTEST_FILTER:-}" ]; then
+    run metal PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+  fi
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver.
   if [ -n "${PALLADION_KOSMICKRISP_ICD:-}" ]; then
     run kosmickrisp VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" -- "$@"
@@ -72,5 +76,8 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 else
   run vulkan -- "$@"
+  if [ -z "${GTEST_FILTER:-}" ]; then
+    run vulkan PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+  fi
 fi
 exit "$rc"

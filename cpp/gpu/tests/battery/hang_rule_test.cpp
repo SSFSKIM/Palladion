@@ -38,11 +38,16 @@ TEST(HangRule, AMutatedDeviceOnAnAppleGpuRefusesUnmarkedModulesAndGpuWrittenArgu
         const PassGraph g = b.build();
         auto f = testkit::admit(*d, g);
         ASSERT_TRUE(f);
+        if (!gpuWritten) ASSERT_FALSE(f->stream(g.slots[A].key, 256).empty()) << "the stream region handed out";
         auto r = d->record(f, g);
         const bool refused = r->state() == RecordingState::Refused;
         EXPECT_EQ(refused, apple && gpuWritten) << (gpuWritten ? "GPU-written" : "CPU-written")
                                                 << " indirect arguments on a mutated device, appleGpu " << apple << ": "
                                                 << r->refusal();
+        // The refusal this case means to show, and no other.
+        if (refused)
+            EXPECT_NE(r->refusal().find("indirect arguments come only from a Stream slot"), std::string::npos)
+                << r->refusal();
         if (!refused) {
             List* l = r->list(0);
             for (uint32_t q = 0; q <= p; ++q) {

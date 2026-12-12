@@ -40,7 +40,7 @@ DeviceOptions options() {
     const std::string e = executor();
     o.backend = e == "metal" ? Backend::Metal : Backend::Vulkan;
     if (e == "lavapipe") o.adapter = "llvmpipe";
-    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY");
+    o.validation = !envOn("PALLADION_GPU_API_VALIDATION_ONLY") && !envOn("PALLADION_GPU_NO_VALIDATION");
     return o;
 }
 

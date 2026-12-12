@@ -118,6 +118,9 @@ const Feature kFeatures[] = {
     PLD_F0(shaderInt64, true),
     PLD_F0(fragmentStoresAndAtomics, true),
     PLD_F(mut, mutableDescriptorType, true),
+    // What every vertex shader Slang makes declares (SV_VertexID gives SPIR-V the DrawParameters capability; core in
+    // Vulkan 1.1, VkPhysicalDeviceVulkan11Features). The plan's residue 13.
+    PLD_F(f11, shaderDrawParameters, true),
     // Read into the manifest; which of these join the class is fixed from what every vulkan_core executor has.
     PLD_FE(vertexPipelineStoresAndAtomics),  // the differential generator's vertex-stage writes
     PLD_F0(independentBlend, false),
@@ -129,11 +132,11 @@ const Feature kFeatures[] = {
     PLD_F0(imageCubeArray, false),
     PLD_F0(depthClamp, false),
     PLD_F0(samplerAnisotropy, false),
-    PLD_F(f11, shaderDrawParameters, false),
     PLD_F(f11, storageBuffer16BitAccess, false),
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
     PLD_F(f12, shaderFloat16, false),
+    PLD_F(f12, shaderBufferInt64Atomics, false),  // the bump helper's question: a 64-bit atomic add on a buffer
     PLD_F(f12, vulkanMemoryModel, false),
     PLD_F(f12, vulkanMemoryModelDeviceScope, false),
     PLD_F(f12, drawIndirectCount, false),
@@ -740,7 +743,19 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
-          << "\",\"missing\":\"" << missing << "\"}";
+          << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
+        // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that
+        // need it skip naming this list (the plan's pre-flight: "each exclusion named in the manifest").
+        first = true;
+        const auto exclude = [&](const char* what, const char* why) {
+            o << (first ? "" : ",") << "\"" << what << "\":\"" << why << "\"";
+            first = false;
+        };
+        if (!F.timestamps && props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0)
+            exclude("timestamps", "a Vulkan driver on an Apple GPU (KosmicKrisp): its timestamps do not bracket the "
+                                  "work between them (cpp/rhi measured it), so the device reports none");
+        if (!F.transferQueue) exclude("transferQueue", "one queue family: no transfer queue (M4's cases)");
+        o << "}}";
         manifest_ = o.str();
     }
     if (!F.requiredFeatures)
