@@ -1,4 +1,5 @@
 #include "kinds.h"
+#include "exact.h"
 #include "pushes.h"
 
 #include <algorithm>
@@ -516,6 +517,45 @@ void register_check(Registry& r) {
     i.exec.record = [](RecordContext&) { throw std::runtime_error("g.throws' record callback"); };
     g.impl(std::move(i), {});
     g.line("g.throws", "g.throws");
+  }
+
+  // g.points: the fusion control's inputs, CPU work into a stream slot copied to the texture.
+  {
+    g.kind(stage6("g.points", {}, {u32("chain"), u32("seed")}));
+    Implementation i;
+    i.kind = i.id = "g.points";
+    i.forms = {"g.f32", "", {}};
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "values";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("upload", gpu::PassKind::Copy, {use(SlotRef::own(0), R, kCopy), use(SlotRef::output(), W, kCopy)})};
+      f.cpu = true;
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes s;
+      s.slots = {std::uint64_t(c.width) * c.height * 16};
+      return s;
+    };
+    i.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].empty()) return;
+      const std::uint32_t chain = c.nodes[0]->params[0].u, seed = c.nodes[0]->params[1].u;
+      const CheckFrame* f = static_cast<const CheckFrame*>(c.frame);
+      if (!f || !f->width || chain >= chains().size()) return;
+      const std::vector<std::array<float, 4>> in = control_inputs(chains()[chain], seed);
+      const std::uint64_t n = c.sizes.slots[0] / 16;
+      float* out = reinterpret_cast<float*>(c.stream[0].data());
+      for (std::uint64_t t = 0; t < n; ++t) std::memcpy(out + t * 4, in[t % kControlInputs].data(), 16);
+    };
+    i.exec.record = [](RecordContext& c) {
+      c.list.copy(c.pass, 0, 0, std::uint64_t(c.width) * c.height * 16, 0, c.width * 16);
+    };
+    g.impl(std::move(i), {});
+    g.line("g.points", "g.points");
   }
 
   // g.field: one identity group, a GPU member and a CPU member.

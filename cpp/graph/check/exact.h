@@ -1,9 +1,11 @@
 // What graph-check computes on the CPU with every binary32 operation rounded on its own: exact.cpp is built with
 // contraction off (the target's -ffp-contract=off and the STDC pragma), so no multiply and add there fuse. The forms'
-// rounding as the kernels compute it, and the fusion chains: the expected words the arms print beside a difference, the
-// fusion control's proof (that it differs by construction) and the pin's evidence probe's two words.
+// rounding as the kernels compute it, and the fusion chains: the expected words the arms check and print beside a
+// difference, the fusion control's inputs and its proof (that it differs by construction), and the pin's evidence
+// probe's two words.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -60,16 +62,37 @@ std::vector<std::array<float, 8>> chain_params(const Chain& ch, std::uint32_t se
 /// g.source's texel of seed 3, then its binary16 form.
 std::array<float, 4> effect_texel(std::uint32_t x, std::uint32_t y, Half half = Half::Forms);
 
-// ---- The fusion control and the pin's evidence ---------------------------------------------------------------------
+// ---- The fusion control ---------------------------------------------------------------------------------------------
 
-/// The fusion control's parameters for a link of `kind`: its multiply's operand (mad and over: p0; lerp: p1) moved by
-/// one unit in the last place of binary32, through its bits. The control applies it to the chain's last link, whose
-/// product is stored as binary32 and so keeps the difference (an elided binary16 or 8-bit product would round it away
-/// on almost every input): exact.cpp's proof, run in the CPU test, shows it differs on every chain and seed.
+/// A link's parameters with its multiply's operand (mad and over: p0; lerp: p1) moved by one unit in the last place of
+/// binary32, through its bits, so no arithmetic enters.
 std::array<float, 8> ulp_moved(const std::string& kind, std::array<float, 8> p);
 
-/// The words over a chain's whole picture (width x height x 4) in which the control's chain differs from the chain.
-std::uint64_t control_differs(const Chain& ch, std::uint32_t seed, std::uint32_t width, std::uint32_t height);
+/// The control's link: link 0, which in every chain writes the chain's first elided product, in binary16 or 8-bit
+/// (check_test asserts it), so the one-ulp difference has to pass that form's rounding and every later link to reach
+/// the stored word.
+inline constexpr std::size_t kControlLink = 0;
+/// The control's parameters for `seed`: chain_params with link 0's operand moved (ulp_moved).
+std::vector<std::array<float, 8>> control_params(const Chain& ch, std::uint32_t seed);
+
+/// The control's inputs (g.points' texels for a chain and seed): kControlInputs texels, each component chosen on the
+/// CPU to straddle a rounding boundary of link 0's form, so that link 0's stored word and the chain's last word both
+/// differ between the chain and the control (a component where no such input was found holds a plain fraction).
+/// Texel (x, y) of a picture `width` wide is entry (y * width + x) % kControlInputs.
+inline constexpr std::uint32_t kControlInputs = 256;
+std::vector<std::array<float, 4>> control_inputs(const Chain& ch, std::uint32_t seed);
+
+/// The CPU's proof that the control differs by construction, over a width x height picture of its inputs with every
+/// binary32 operation rounded on its own: the words in which link 0's stored product (its binary16 or 8-bit word)
+/// differs between the chain and the control, and the words of the last product that differ.
+struct ControlProof {
+  std::uint64_t intermediate = 0, last = 0, words = 0;
+};
+ControlProof control_proof(const Chain& ch, std::uint32_t seed, std::uint32_t width, std::uint32_t height);
+/// The chain's last product over the control's inputs, per texel of a width x height picture in row order: with
+/// `control`, under the control's parameters.
+std::vector<std::array<float, 4>> control_picture(const Chain& ch, std::uint32_t seed, std::uint32_t width,
+                                                  std::uint32_t height, bool control);
 
 // ---- The pin's evidence: the probe's triples ------------------------------------------------------------------------
 

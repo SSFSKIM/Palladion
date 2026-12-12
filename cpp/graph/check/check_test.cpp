@@ -104,7 +104,7 @@ TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
 // condition).
 TEST_P(Trace, EachRunLetsItsFrameGo) {
   const std::uint64_t before = td_->device().frameBudget().used();
-  for (const check::Run& r : job_runs()) {
+  for (const check::Run& r : acceptance_runs()) {
     const Outcome o = execute(ex_, r);
     EXPECT_EQ(o.error, "");
     EXPECT_EQ(td_->device().frameBudget().used(), before) << r.name;
@@ -344,17 +344,47 @@ TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
 
 // ---- The fusion control's proof: it differs by construction ---------------------------------------------------------
 
-// On every chain and seed the fusion arm runs, the chain with its last multiply operand one ulp off stores at least one
-// word that the chain does not, computed with every binary32 operation rounded on its own (exact.cpp): so the control
-// can never reach a GPU unable to differ. The counts are printed for the record.
-TEST(Control, DiffersByConstructionOnEveryChainAndSeed) {
+// Link 0 of every chain writes a binary16 or 8-bit product: the control's one-ulp difference must pass that rounding.
+TEST(Control, ItsLinkWritesAnElidedRoundedProduct) {
+  for (const Chain& ch : chains()) {
+    const std::string& k = ch.links[kControlLink];
+    EXPECT_TRUE(k.ends_with(".h16") || k.ends_with(".u8")) << ch.fused << ": " << k;
+    EXPECT_GT(ch.links.size(), kControlLink + 1) << ch.fused << ": link 0's product is elided by the fused form";
+  }
+}
+
+// On every chain and seed the fusion arm runs, the control (link 0's multiply operand one ulp off) over its straddling
+// inputs stores a different binary16 or 8-bit word at link 0, and a different last word, than the chain does, computed
+// with every binary32 operation rounded on its own (exact.cpp): so the control can never reach a GPU unable to differ,
+// and the difference it shows has passed an elided rounding. The counts are printed for the record.
+TEST(Control, DiffersByConstructionThroughTheElidedRounding) {
   for (const Chain& ch : chains())
     for (std::uint32_t seed : {1u, 2u, 3u}) {
-      const std::uint64_t n = control_differs(ch, seed, 128, 128);
-      std::printf("control %s seed %u: %llu of %u words differ\n", ch.fused.c_str(), seed, (unsigned long long)n,
-                  128u * 128u * 4u);
-      EXPECT_GT(n, 0u) << ch.fused << " seed " << seed;
+      const ControlProof p = control_proof(ch, seed, 128, 128);
+      std::printf("control %s seed %u: link 0's %s word differs in %llu, the last word in %llu, of %llu words\n",
+                  ch.fused.c_str(), seed, ch.links[kControlLink].ends_with(".h16") ? "binary16" : "8-bit",
+                  (unsigned long long)p.intermediate, (unsigned long long)p.last, (unsigned long long)p.words);
+      EXPECT_GT(p.intermediate, 0u) << ch.fused << " seed " << seed;
+      EXPECT_GT(p.last, 0u) << ch.fused << " seed " << seed;
+      // The control picture is the chain's under the control's parameters, and differs from the chain's where the
+      // proof says.
+      const auto a = control_picture(ch, seed, 128, 128, false), b = control_picture(ch, seed, 128, 128, true);
+      std::uint64_t d = 0;
+      for (std::size_t t = 0; t < a.size(); ++t)
+        for (int i = 0; i < 4; ++i) d += word(a[t][std::size_t(i)]) != word(b[t][std::size_t(i)]);
+      EXPECT_EQ(d, p.last);
     }
+}
+
+// The control's inputs are in [0, 1] and deterministic.
+TEST(Control, InputsAreFixed) {
+  for (const Chain& ch : chains()) {
+    const auto a = control_inputs(ch, 2), b = control_inputs(ch, 2);
+    ASSERT_EQ(a.size(), std::size_t(kControlInputs));
+    EXPECT_EQ(std::memcmp(a.data(), b.data(), a.size() * 16), 0);
+    for (const auto& t : a)
+      for (float v : t) EXPECT_TRUE(v >= 0.0f && v <= 1.0f) << v;
+  }
 }
 
 // ---- The 8-bit probe's comparison ------------------------------------------------------------------------------------

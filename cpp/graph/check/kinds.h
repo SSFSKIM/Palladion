@@ -21,6 +21,8 @@
 //             g.blur {radius} keep, identity at 0;  g.warp {k: 4 floats} remap;  both with an ids port
 //             g.tag {in, field (Data, optional)}: the picture with its w from the field
 //             g.throws {in}: its record callback throws (the harness's own test, in no arm)
+//             g.points {chain, seed}: the fusion control's inputs (exact.h's control_inputs), CPU work into a stream slot
+//             copied to the texture
 //             g.tobytes, g.frombytes: a picture through the byte form g.f32b, by bands (the product split)
 //             g.pkg.effect {source, gain, bias}: a package-style frame effect, separate form (and specialised: below)
 //             g.pkg.filter {source, radius} keep: a package-style frame filter (a max over its reach)

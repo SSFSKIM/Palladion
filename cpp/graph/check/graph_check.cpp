@@ -1,8 +1,8 @@
 // graph-check (C12 N3, M3 part 1): the arms on a GPU, one process per executor through cpp/gpu/testkit/run_battery.sh
 // (ci/jobs.d/n3.toml), each device under its backend's validation and failing on a non-zero error count. Not a ctest:
 // it needs a GPU, and the MacBook runs no GPU program. Its device is unmutated, under derived synchronisation (and once
-// under the oracle and twice under the poison mode, as cross-checks), and every GraphCheck case first asserts from the
-// device that it validates.
+// under the oracle and twice under the poison mode, as cross-checks, over the arms' own acceptance runs), and every
+// GraphCheck case first asserts from the device that it validates.
 //
 // GraphCost.* (PALLADION_GRAPH_COST=1, without validation) times what the owner's rule asks figures for: indicative and
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
