@@ -519,6 +519,11 @@ private:
     std::condition_variable cv;
     bool stopping = false;
     std::thread completer, watchdog;
+    // The watchdog's own: it waits on these, never on `m`, so the path that decides to abort takes no lock the completion
+    // thread or a submitter can hold.
+    std::mutex watchM;
+    std::condition_variable watchCv;
+    bool watchStop = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1052,6 +1057,11 @@ void VkBackend::shutdown() {
     }
     cv.notify_all();
     if (completer.joinable()) completer.join();
+    {
+        std::lock_guard<std::mutex> wl(watchM);
+        watchStop = true;
+    }
+    watchCv.notify_all();
     if (watchdog.joinable()) watchdog.join();
 }
 
@@ -2032,15 +2042,16 @@ void VkBackend::complete() {
 }
 
 void VkBackend::watch() {
-    StallClock stall;
-    std::unique_lock<std::mutex> l(m);
-    while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
-        const Serial done = doneSerial.load(), sub = lastSubmitted;
-        if (stall.observe(done, done < sub, StallClock::Clock::now())) {
-            char line[512];
-            stallLine(line, sizeof line, "vulkan", stall, done, sub);
-            stallAbort("%s", line);
-        }
+    // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
+    // no lock; after a loss, what the completion thread has given up on.
+    DeliveryWatch watch;
+    std::unique_lock<std::mutex> l(watchM);
+    while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
+        uint64_t ended = 0;
+        if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS) ended = 0;
+        ended = std::max<uint64_t>(ended, doneSerial.load());
+        char line[1024];
+        if (watch.observe(delivery, ended, DeliveryWatch::Clock::now(), line, sizeof line, "vulkan")) stallAbort("%s", line);
     }
 }
 

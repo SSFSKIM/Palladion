@@ -2,6 +2,7 @@
 // cpp/rhi (src/common.h, StallClock and stallAbort; written again here, since cpp/gpu links nothing of cpp/rhi).
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -57,12 +58,46 @@ private:
     Clock::duration stalled_{};
 };
 
+// What the core publishes for its backend's watchdog: stored by the core as it makes and delivers submissions, loaded by
+// the watchdog's thread with no lock (the completion thread, which delivers, may be the thread that is stuck).
+struct DeliveryProgress {
+    std::atomic<uint64_t> made{0};       // the newest serial made (a submission or a mark)
+    std::atomic<uint64_t> delivered{0};  // every serial up to it delivered (its hooks and waiters called)
+    std::atomic<uint64_t> count{0};      // submissions delivered since the device opened (delivery's rate)
+};
+
+// The bound on delivery (gpu.h, "Nothing blocks without bound"): a submission made and not delivered, with no delivery
+// progress for the bound, aborts by name, whether or not the device has ended it. Judged on the backend's watchdog
+// thread, one observation per wake, from DeliveryProgress and the device's own count of what it has ended (read with
+// no lock: a semaphore's or a shared event's value), so it holds when the completion thread is the one stuck. A user's
+// hook gets no exemption: a hook that runs past the bound holds delivery, and the line names that case.
+class DeliveryWatch {
+public:
+    using Clock = StallClock::Clock;
+    static constexpr Clock::duration kRateWindow = std::chrono::seconds(60);
+    // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached, with the
+    // abort's line written to `line`.
+    bool observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line, size_t size,
+                 const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
+    // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
+    uint64_t lastWindow() const { return lastWindow_; }
+
+private:
+    StallClock stall_;
+    bool marked_ = false;
+    Clock::time_point markAt_{};
+    uint64_t markCount_ = 0, lastWindow_ = 0;
+};
+
+// The delivery watchdog's line (`api`: "vulkan", "metal" or "trace"), into `out` (snprintf's return).
+int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
+                      uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
+                      StallClock::Clock::duration bound);
+
 // The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort(). On an
 // Apple GPU an abort does not free a command buffer that loops: the process can stay in its exiting state, holding the
 // GPU, for many minutes (gpu.h); the battery's script refuses to start behind such a process.
 [[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
-// The stall abort's line (`api`: "vulkan" or "metal"), into `out` (snprintf's return).
-int stallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t done, uint64_t submitted);
 
 }  // namespace palladion::gpu::detail

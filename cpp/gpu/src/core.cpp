@@ -1271,7 +1271,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[2];
+    Park parks_[3];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
@@ -1303,6 +1303,7 @@ public:
     // A walk of the waiting frames, counted (Instruments::walkVisits).
     template <class F>
     void forWaiting(F&& f) {
+        if (waiting_.empty()) return;  // the frame's path with no waiter: no walk, and no counter touched
         inst.walkVisits.fetch_add(waiting_.size(), std::memory_order_relaxed);
         for (auto& [seq, w] : waiting_) f(w);
     }
@@ -3545,6 +3546,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
 
 SubmissionState& DeviceImpl::newSubmission(std::shared_ptr<SubmissionRec> rec) {
     rec->serial = nextSerial_++;
+    backend_->delivery.made.store(rec->serial, std::memory_order_release);
     auto s = std::make_unique<SubmissionState>();
     s->rec = rec;
     // An error that found nothing outstanding goes to the next submission of work: a mark runs none.
@@ -3805,6 +3807,7 @@ void DeviceImpl::pump() {
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
         if (it == subs_.end() || !it->second->finished) break;
+        parkAt(ParkPoint::Delivery);  // testing: delivery held after the device ended it (the delivery watchdog's case)
         SubmissionState& s = *it->second;
         const Serial serial = it->first;
         {
@@ -3925,6 +3928,8 @@ void DeviceImpl::pump() {
         subs_.erase(it);
         if (idleLocked()) becameIdle();
         delivered_ = serial;
+        backend_->delivery.delivered.store(serial, std::memory_order_release);
+        backend_->delivery.count.fetch_add(1, std::memory_order_relaxed);
         cv_.notify_all();
         l.unlock();
         l.runTaken();  // what this delivery deferred (a credit's waiters, a destructor's callbacks) runs now

@@ -1492,6 +1492,44 @@ void closeWithARecordingAlive() {
     auto r = d.record(d.admit(d.frameBudget(), d.need(g)).frame, g);
     t.reset();
 }
+// The delivery watchdog (gpu.h, "Nothing blocks without bound"; the plan's residue 48): a submission made and not
+// delivered, with no delivery progress for the bound, ends the process by name, judged on the watchdog's thread. The
+// scripted stall: the pump held in the middle of a delivery (its park point) after the device has ended the
+// submission, on the thread that completed it; and a submission the device never ends. Each line names its case, the
+// CPU time over the stall and delivery's rate.
+void stallDelivery(bool deviceEnds) {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    t->watchDelivery(std::chrono::milliseconds(1000));
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(frame, g);
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    d.submit({&ref, 1});
+    if (deviceEnds) {
+        detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
+        std::thread([&t] { t->complete(); }).detach();  // the device ends it; its delivery is held in the pump
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(30));  // the watchdog ends the process long before
+    std::fprintf(stderr, "the watchdog did not fire\n");
+}
+TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_DEATH(stallDelivery(true),
+                 "\\[gpu\\]\\[trace\\] watchdog: submission 1 is finished on the device and not delivered, with no "
+                 "delivery progress for 1\\.[0-9] s \\(delivered through 0, made through 1, the device ended through "
+                 "1; 0 delivered in the last minute, 0 since; bound 1 s; the process used [0-9.]+ s of CPU over the "
+                 "stall\\): aborting");
+    EXPECT_DEATH(stallDelivery(false),
+                 "submission 1 is outstanding on the device, with no delivery progress for 1\\.[0-9] s \\(delivered "
+                 "through 0, made through 1, the device ended through 0;");
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
+}
+
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");
@@ -2382,26 +2420,40 @@ TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
 // The watchdog's line says how much CPU the process used over the stall (from the observation that last saw progress
 // to the one that found the stall), beside the wall seconds: near zero is a deadlock, near the wall time times the
 // working threads is work or starvation.
-TEST(Watchdog, TheStallLineCarriesTheProcessCpuTimeOverTheStall) {
-    using detail::StallClock;
-    StallClock c;
-    const auto t0 = StallClock::Clock::now();
+TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate) {
+    using detail::DeliveryWatch;
+    detail::DeliveryProgress p;
+    DeliveryWatch w;
+    const auto t0 = DeliveryWatch::Clock::now();
     const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
     constexpr uint64_t s = 1'000'000'000;
-    EXPECT_FALSE(c.observe(1, true, at(0), std::chrono::seconds(1), 10 * s));
-    EXPECT_FALSE(c.observe(1, true, at(500), std::chrono::seconds(1), 12 * s));
-    EXPECT_FALSE(c.observe(2, true, at(1000), std::chrono::seconds(1), 13 * s));  // progress: the stall starts here
-    EXPECT_FALSE(c.observe(2, true, at(1500), std::chrono::seconds(1), 13 * s + s / 10));
-    EXPECT_TRUE(c.observe(2, true, at(2000), std::chrono::seconds(1), 13 * s + s / 4));
-    EXPECT_EQ(c.cpuOverStall(), s / 4);
-    char line[512];
-    ASSERT_GT(detail::stallLine(line, sizeof line, "vulkan", c, 41, 44), 0);
+    char line[1024] = {};
+    const auto bound = std::chrono::seconds(1);
+    // A minute of delivery at a steady rate (one per wake), then the next serial made and never delivered.
+    uint64_t serial = 0;
+    for (int ms = 0; ms <= 60'000; ms += 250) {
+        p.made = p.delivered = ++serial, ++p.count;
+        EXPECT_FALSE(w.observe(p, serial, at(ms), line, sizeof line, "vulkan", bound, 10 * s));
+    }
+    p.made = serial + 1;  // outstanding from here, and the device has not ended it
+    EXPECT_FALSE(w.observe(p, serial, at(60'250), line, sizeof line, "vulkan", bound, 20 * s));
+    EXPECT_FALSE(w.observe(p, serial, at(60'750), line, sizeof line, "vulkan", bound, 20 * s + s / 10));
+    EXPECT_TRUE(w.observe(p, serial, at(61'250), line, sizeof line, "vulkan", bound, 20 * s + s / 4));
     const std::string l = line;
-    EXPECT_NE(l.find("[gpu][vulkan] watchdog: submission 42 is outstanding with no progress observed for 1.0 s "
-                     "(completed through 41, last submitted 44; bound 20 s;"),
+    EXPECT_NE(l.find("[gpu][vulkan] watchdog: submission 242 is outstanding on the device, with no delivery progress "
+                     "for 1.0 s (delivered through 241, made through 242, the device ended through 241; 240 delivered "
+                     "in the last minute, 0 since; bound 1 s; the process used 0.2 s of CPU over the stall): aborting "
+                     "(crash-only)"),
               std::string::npos)
         << l;
-    EXPECT_NE(l.find("the process used 0.2 s of CPU over the stall): aborting (crash-only)"), std::string::npos) << l;
+    // The device ended it: the delivery is what holds.
+    DeliveryWatch w2;
+    p.made = 7, p.delivered = 6;
+    EXPECT_FALSE(w2.observe(p, 7, at(0), line, sizeof line, "metal", bound, 0));
+    EXPECT_FALSE(w2.observe(p, 7, at(500), line, sizeof line, "metal", bound, 0));
+    EXPECT_TRUE(w2.observe(p, 7, at(1000), line, sizeof line, "metal", bound, 0));
+    EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
+        << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
 }
 

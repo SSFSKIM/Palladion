@@ -5,6 +5,7 @@
 #pragma once
 
 #include "derive.h"
+#include "watchdog.h"
 
 #include <condition_variable>
 #include <optional>
@@ -386,6 +387,8 @@ public:
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
+    // Stored by the core as it makes and delivers submissions; read by the backend's watchdog with no lock (DeliveryWatch).
+    DeliveryProgress delivery;
 
 private:
     TableIndex tableNext_ = 0;
@@ -431,7 +434,7 @@ public:
     virtual ReclaimStats reclaimStats() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk.
-    enum class ParkPoint : uint8_t { Submission, Growth };
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery };
     virtual void armPark(ParkPoint) = 0;
     virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
     virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival

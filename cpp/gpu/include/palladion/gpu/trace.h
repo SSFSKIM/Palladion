@@ -11,6 +11,7 @@
 
 #include "palladion/gpu/gpu.h"
 
+#include <chrono>
 #include <memory>
 #include <span>
 #include <string>
@@ -96,6 +97,10 @@ public:
     std::string lastLifetimeViolation() const;
     // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
     uint64_t nativeListsAlive() const;
+    // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not
+    // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
+    // bound"). Once per device.
+    void watchDelivery(std::chrono::milliseconds bound);
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
     // an owner's creating calls outside the device's lock).
     uint64_t allocationsUnderLock(detail::MemKind kind) const;

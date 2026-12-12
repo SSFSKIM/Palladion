@@ -111,6 +111,25 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     bool stopping = false;
     uint32_t latencyUs = 0;
     std::map<Serial, uint64_t> madeAt;  // a running device's submissions: when made (steady clock, ns)
+    // The delivery watchdog the GPU backends run always, on here from TraceDevice::watchDelivery (tests): its own lock,
+    // never `m`; `ended` is what this device has ended (completed or failed), read with no lock.
+    std::atomic<Serial> ended{0};
+    std::thread watcher;
+    std::mutex watchM;
+    std::condition_variable watchCv;
+    bool watchStop = false;
+    void watchDelivery(std::chrono::milliseconds bound) {
+        watcher = std::thread([this, bound] {
+            detail::DeliveryWatch watch;
+            std::unique_lock<std::mutex> l(watchM);
+            while (!watchCv.wait_for(l, std::chrono::milliseconds(50), [&] { return watchStop; })) {
+                char line[1024];
+                if (watch.observe(delivery, ended.load(), detail::DeliveryWatch::Clock::now(), line, sizeof line,
+                                  "trace", bound))
+                    detail::stallAbort("%s", line);
+            }
+        });
+    }
     // Native lists still being recorded or in flight (submitted, not completed), and the frees and unplacings of an
     // object one of them names (lifetimeViolations).
     std::set<TraceList*> activeLists;
@@ -209,6 +228,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
         runCv.notify_all();
         if (runner.joinable()) runner.join();
+        {
+            std::lock_guard<std::mutex> wl(watchM);
+            watchStop = true;
+        }
+        watchCv.notify_all();
+        if (watcher.joinable()) watcher.join();
     }
 
     bool allocate(detail::MemKind kind, uint64_t bytes, detail::Allocation& out) override {
@@ -440,6 +465,7 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
 }
 
 void TraceDevice::Backend::landed(Serial serial) {
+    if (serial > ended.load()) ended.store(serial);
     auto it = inFlight.find(serial);
     if (it == inFlight.end()) return;
     for (TraceList* tl : it->second) activeLists.erase(tl);
@@ -554,6 +580,8 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->madeUnderLock[size_t(kind)];
 }
+
+void TraceDevice::watchDelivery(std::chrono::milliseconds bound) { backend_->watchDelivery(bound); }
 
 uint64_t TraceDevice::freesUnderLock() const {
     std::lock_guard<std::mutex> l(backend_->m);
