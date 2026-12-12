@@ -334,7 +334,7 @@ def test_session_stalled_transfer(rt):
     t0 = time.monotonic()
     wait_for(lambda: "stopped reading a session's frame" in rt.log_text(), "the stalled session to end", timeout=60)
     assert time.monotonic() - t0 < 30
-    assert "took none of the daemon's frame" in rt.log_text()
+    wait_for(lambda: "took none of the daemon's frame" in rt.log_text(), "the stalled job to fail by name")
     raw.eof()  # its connection is closed
 
     # A value of 48 MiB the builder does not read.
@@ -506,6 +506,7 @@ def test_session_parked_beside_the_worker(rt):
     # sits behind it, partly written, and the worker waits on that gate.
     slow = Raw(rt)
     slow.submit(1, "test.echo", b"e" * (32 << 20))
+    slow.until(protocol.Started)
     wait_for(lambda: not slow.silent(0.01), "the large answer to begin")
     marker = rt.dir / "hold"
     slow.submit(2, "test.hold", str(marker).encode())
@@ -645,6 +646,7 @@ def test_client_started_is_irreversible(rt):
     dest = rt.dir / "out" / "scene.pldn"
     dest.parent.mkdir()
     answered, hold = rt.dir / "answered", rt.dir / "hold"
+    rt.started_daemon()  # the daemons above were killed
     raw, c1 = session(rt, script("call 01", f"answered {answered}", f"after_hold {hold}", f"publish {dest} 100000"),
                       request=5)
     raw.send(answer(5, c1, writes()))

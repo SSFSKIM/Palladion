@@ -624,6 +624,37 @@ def test_after_started_only_the_result_may_come(rt, second):
     assert "after its Started" in r["error"] and "not sent again" in r["error"] and not started(r), r
 
 
+def call_frame(request: int = 1, call: int = 1) -> bytes:
+    b = flatbuffers.Builder(64)
+    payload = b.CreateByteVector(b"step")
+    w.CallStart(b)
+    w.CallAddRequest(b, request)
+    w.CallAddCall(b, call)
+    w.CallAddGrant(b, 7)
+    w.CallAddPayload(b, payload)
+    return protocol._message(b, w.Body.Call, w.CallEnd(b))
+
+
+def test_a_call_from_a_session_job_is_refused_by_name_and_ends_the_session(rt):
+    # The native client submits no job that calls its client and answers no calls (Y8's
+    # session): a Call is refused by name, and the connection closed, which ends the session.
+    path = rt.dir / "session.sock"
+    closed = []
+
+    def script(conn):
+        greet(conn)
+        k3.read_frame(conn)  # Submit
+        conn.sendall(queued_frame() + started_frame() + call_frame())
+        closed.append(conn.recv(1) == b"")  # the client answers nothing and closes
+
+    done = k3.fake_daemon(path, script)
+    r = probe(rt, "call", "test.echo", "", sock=path)
+    done()
+    assert r["kind"] == "OutcomeUnknown" and "called its client (call 1)" in r["error"], r
+    assert "answers no calls" in r["error"] and "not sent again" in r["error"], r
+    assert closed == [True]
+
+
 def test_a_resource_header_unlike_its_announcement_is_refused_before_its_body(rt):
     # The Result announces one resource of 4 bytes; the header that follows says 5, and no body
     # comes. The header is judged at once: no wait for the body (that would last stall_timeout).
