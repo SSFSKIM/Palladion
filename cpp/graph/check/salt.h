@@ -44,6 +44,15 @@ std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::st
 std::uint64_t text_hash(const std::vector<PipelineDecl>& decls);
 constexpr std::uint64_t kShippedTextAtCf709b7d1 = 0x0823be078dbb3856ull;
 
+/// Paths for the archive arm's read-back (cost.cpp), here so a CPU test reaches them. `physical`: the path with every
+/// link and dot resolved (realpath), "" when it cannot be. `cache_relative`: a physical `file` named relative to the
+/// physical `dir` ("<cache dir>/..."), or "a file outside the cache directory"; no path naming the user is printed.
+/// `open_files_containing`: every file this process holds open whose path contains `marker`, resolved physically
+/// (F_GETPATH over the descriptors on macOS, /proc/self/fd elsewhere).
+std::string physical(const std::string& path);
+std::string cache_relative(const std::string& dir, const std::string& file);
+std::vector<std::string> open_files_containing(const std::string& marker);
+
 /// What a warmed set's pipelines did when the job's runs and the coverage runs (arms.h) ran through them.
 struct Dispatched {
   std::size_t held = 0;      // pipelines the set holds

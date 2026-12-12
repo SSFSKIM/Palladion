@@ -12,6 +12,9 @@
 #include <set>
 #include <string>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include "arms.h"
 #include "evidence.h"
 #include "exact.h"
@@ -759,6 +762,34 @@ TEST(Salt, ASaltReplacesTheSentinelAlone) {
                      reinterpret_cast<const std::uint8_t*>(&source_word) + 4);
   EXPECT_EQ(sentinels(stray.spirv), 0u);
   EXPECT_FALSE(salted(stray, 0xF1234567u, &e));
+}
+
+// The archive arm's read-back names files relative to the cache directory resolved physically: a directory reached
+// through a linked parent (as /var is /private/var on macOS) still gives "<cache dir>/<rest>" for the files this
+// process holds open under it, the arm's folder and the shared one alike, and nothing else.
+TEST(Salt, OpenCacheFilesAreNamedRelativeToTheResolvedDirectory) {
+  char base[] = "/tmp/pld-salt-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base, real = b + "/real", link = b + "/link";
+  ASSERT_EQ(std::system(("mkdir -p '" + real + "/cache/com.apple.metal' '" + real +
+                         "/cache/org.palladion.graph-cost-cold/com.apple.metal'").c_str()), 0);
+  ASSERT_EQ(symlink(real.c_str(), link.c_str()), 0);
+  const int shared = open((link + "/cache/com.apple.metal/x").c_str(), O_CREAT | O_RDWR, 0600);
+  const int mine = open((link + "/cache/org.palladion.graph-cost-cold/com.apple.metal/y").c_str(), O_CREAT | O_RDWR, 0600);
+  ASSERT_GE(shared, 0);
+  ASSERT_GE(mine, 0);
+  const std::string dir = physical(link + "/cache");
+  EXPECT_EQ(dir, physical(real + "/cache"));
+  std::set<std::string> named;
+  for (const std::string& f : open_files_containing("/com.apple.metal/"))
+    if (f.rfind(dir + "/", 0) == 0) named.insert(cache_relative(dir, f));
+  EXPECT_EQ(named, (std::set<std::string>{"<cache dir>/com.apple.metal/x",
+                                          "<cache dir>/org.palladion.graph-cost-cold/com.apple.metal/y"}));
+  EXPECT_EQ(cache_relative(dir, "/elsewhere/com.apple.metal/z"), "a file outside the cache directory");
+  EXPECT_EQ(cache_relative(dir, dir + "x/com.apple.metal/z"), "a file outside the cache directory");
+  close(shared);
+  close(mine);
+  std::system(("rm -rf '" + b + "'").c_str());
 }
 
 // The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules

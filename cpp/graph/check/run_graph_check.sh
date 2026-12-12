@@ -320,13 +320,30 @@ launch() {
 # run's TMPDIR (the test's own tree); anything else refuses the arm. A lookup that fails or answers anything but one
 # absolute path refuses the arm too.
 apple_id=org.palladion.graph-cost-cold
-apple_cache="" apple_refused=""
+apple_cache="" apple_cache_given="" apple_refused=""
+# A failing command handed the cache directory says why on its stderr, which names the directory: each such stderr is
+# captured into the run's private directory and printed beside the script's own message with the directory, in both
+# forms (resolved, and as getconf gave it), replaced by "<cache dir>", longest first, as fixed strings.
+scrub() {
+  local text="$1" a="$apple_cache" b="${apple_cache_given%/}"
+  if [ "${#b}" -gt "${#a}" ]; then local x="$a"; a="$b"; b="$x"; fi
+  [ -z "$a" ] || text="${text//"$a"/<cache dir>}"
+  [ -z "$b" ] || text="${text//"$b"/<cache dir>}"
+  printf '%s' "$text"
+}
+# Prints the captured stderr of the command named $1, scrubbed, when it said anything.
+said() {
+  local e
+  e="$(cat "$private/apple-err" 2>/dev/null || true)"
+  [ -z "$e" ] || echo "run_graph_check.sh: $1 said: $(scrub "$e" | tr '\n' ' ')" | tee -a "$out/graph-cost.log" >&2
+  : > "$private/apple-err"
+}
 if [ "$executor" = metal ]; then
-  if apple_cache="$("${PLD_GETCONF:-/usr/bin/getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null)" &&
-     [[ "$apple_cache" == /* && "$apple_cache" != *$'\n'* ]]; then
+  if apple_cache_given="$("${PLD_GETCONF:-/usr/bin/getconf}" DARWIN_USER_CACHE_DIR 2>/dev/null)" &&
+     [[ "$apple_cache_given" == /* && "$apple_cache_given" != *$'\n'* ]]; then
     # Resolved physically once (no symlink or .. left in it), and every later check and removal uses that path.
-    apple_cache="$(cd -P -- "$apple_cache" 2>/dev/null && pwd -P || true)"
-    [ -n "$apple_cache" ] && [ "$apple_cache" != / ] || apple_refused="the user's cache directory could not be resolved"
+    apple_cache="$(cd -P -- "$apple_cache_given" 2>"$private/apple-err" && pwd -P || true)"
+    [ -n "$apple_cache" ] && [ "$apple_cache" != / ] || { apple_refused="the user's cache directory could not be resolved"; said cd; }
     if [ -z "$apple_refused" ] && [ -n "${PLD_GETCONF-}" ]; then
       t="$(cd -P -- "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
       [[ -n "$t" && "$t" != / && "$apple_cache" == "$t"/* ]] ||
@@ -355,8 +372,8 @@ remove_apple_folder() {
     echo "run_graph_check.sh: <cache dir>/$apple_id is not a real directory; nothing removed" >&2; return 1
   fi
   # The listing must succeed (a failed one is no evidence the folder holds nothing else).
-  if ! other="$(find "$f" -mindepth 1 -maxdepth 1 ! -name com.apple.metal -print)"; then
-    echo "run_graph_check.sh: <cache dir>/$apple_id could not be listed; nothing removed" >&2; return 1
+  if ! other="$(find "$f" -mindepth 1 -maxdepth 1 ! -name com.apple.metal -print 2>"$private/apple-err")"; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id could not be listed; nothing removed" >&2; said find; return 1
   fi
   if [ -n "$other" ] || [ -L "$f/com.apple.metal" ] || { [ -e "$f/com.apple.metal" ] && [ ! -d "$f/com.apple.metal" ]; }; then
     echo "run_graph_check.sh: <cache dir>/$apple_id holds something other than Apple's com.apple.metal folder;" \
@@ -366,26 +383,38 @@ remove_apple_folder() {
   # Only Apple's subtree recursively, from inside the folder once its physical path is shown to be the checked one
   # (so a link swapped in since the checks is not followed: rm does not follow links below its argument); then the
   # folder itself by rmdir from its parent, which leaves it, and fails the arm, if anything else appeared there.
-  if ! ( cd -P -- "$f" && [ "$(pwd -P)" = "$f" ] && { [ ! -e com.apple.metal ] || rm -rf -- com.apple.metal; } ); then
+  if ! ( cd -P -- "$f" && [ "$(pwd -P)" = "$f" ] && { [ ! -e com.apple.metal ] || rm -rf -- com.apple.metal; } ) \
+       2>"$private/apple-err"; then
     echo "run_graph_check.sh: <cache dir>/$apple_id/com.apple.metal could not be removed from the checked folder;" \
          "nothing more removed" >&2
+    said "cd or rm"
     return 1
   fi
-  ( cd -P -- "$apple_cache" && [ "$(pwd -P)" = "$apple_cache" ] && rmdir -- "$apple_id" ) ||
-    { echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2; return 1; }
+  if ! ( cd -P -- "$apple_cache" && [ "$(pwd -P)" = "$apple_cache" ] && rmdir -- "$apple_id" ) 2>"$private/apple-err"; then
+    echo "run_graph_check.sh: <cache dir>/$apple_id was not empty once Apple's folder went; left" >&2
+    said "cd or rmdir"
+    return 1
+  fi
 }
 # The shared com.apple.metal folder at the top of the user's cache directory, listed for metadata only (each file's
 # relative name, size and modification time; nothing read, written or removed) into the run's private directory, never
 # printed or kept (it names other programs' cache files); the line gives only its count. Absent counts as an empty
 # listing; a listing that fails is "unreadable". Sets shared_<when> to the count or "unreadable".
 shared_listing() {
-  local f="$apple_cache/com.apple.metal" n
+  local f="$apple_cache/com.apple.metal" n st=0
   : > "$private/shared-$1"
   if [ -n "$apple_refused" ]; then
     printf -v "shared_$1" unreadable
-  elif [ -e "$f" ] && ! { [ -d "$f" ] && [ ! -L "$f" ] &&
-         ( cd -P -- "$f" && find . -type f -exec stat -f '%N %z %m' {} + ) > "$private/shared-$1.raw" 2>/dev/null &&
-         sort "$private/shared-$1.raw" > "$private/shared-$1"; }; then
+  elif [ -e "$f" ] && ! { [ -d "$f" ] && [ ! -L "$f" ]; }; then
+    printf -v "shared_$1" unreadable
+    echo "run_graph_check.sh: the shared com.apple.metal folder is not a real directory" >&2
+  elif [ -e "$f" ] && ! { ( cd -P -- "$f" && find . -type f -exec stat -f '%N %z %m' {} + ) > "$private/shared-$1.raw" \
+                             2>/dev/null || { st=$?; false; }; }; then
+    # Its stderr may name other programs' cache files: only the command and its status are printed.
+    printf -v "shared_$1" unreadable
+    echo "run_graph_check.sh: the shared com.apple.metal folder's listing (cd and find) exited $st" |
+      tee -a "$out/graph-cost.log" >&2
+  elif [ -e "$f" ] && ! sort "$private/shared-$1.raw" > "$private/shared-$1"; then
     printf -v "shared_$1" unreadable
   else
     n="$(grep -c . "$private/shared-$1" || true)"
@@ -408,8 +437,10 @@ apple_folder_line() {
          "use the arm's folder, so the arm's lines are unproven" | tee -a "$out/graph-cost.log" >&2
     return 1
   fi
-  files="$(find "$f" -type f | wc -l | tr -d ' ')" || files=""
-  kb="$(du -sk "$f" | awk '{print $1}')" || kb=""
+  : > "$private/apple-err"
+  files="$(find "$f" -type f 2>>"$private/apple-err" | wc -l | tr -d ' ')" || files=""
+  kb="$(du -sk "$f" 2>>"$private/apple-err" | awk '{print $1}')" || kb=""
+  [ ! -s "$private/apple-err" ] || { files=""; said "find or du"; }
   if [[ ! "$files" =~ ^[0-9]+$ || ! "$kb" =~ ^[0-9]+$ || "$files" = 0 || "$kb" = 0 ]]; then
     echo "run_graph_check.sh: after $1, <cache dir>/$apple_id/com.apple.metal holds ${files:-unreadable} files," \
          "${kb:-unreadable} KB: Apple's cache wrote nothing readable there, so the arm's lines are unproven" |

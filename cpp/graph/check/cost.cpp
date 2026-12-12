@@ -457,12 +457,12 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
 // the script empties (its checked delete) before each process of the arm. Read back here, not assumed: the identifier
 // the process runs under, and the files under a com.apple.metal directory it holds open, each printed relative to the
 // cache directory (no path naming the user reaches a log).
+/// The user's cache directory as confstr gives it, resolved physically once (F_GETPATH answers physical paths, under
+/// /private/var on macOS where confstr says /var): every comparison and printed name uses this form.
 std::string cache_dir() {
   char b[PATH_MAX];
   const std::size_t n = confstr(_CS_DARWIN_USER_CACHE_DIR, b, sizeof b);
-  std::string d = n && n <= sizeof b ? std::string(b) : "";
-  while (!d.empty() && d.back() == '/') d.pop_back();
-  return d;
+  return n && n <= sizeof b ? physical(b) : std::string();
 }
 std::string bundle_identifier() {
   CFBundleRef b = CFBundleGetMainBundle();
@@ -474,16 +474,7 @@ std::string bundle_identifier() {
 std::string apple_cache_open() {
   const std::string dir = cache_dir();
   std::set<std::string> seen;
-  for (int fd = 0; fd < getdtablesize(); ++fd) {
-    char p[MAXPATHLEN];
-    if (fcntl(fd, F_GETPATH, p) == -1) continue;
-    const std::string path = p;
-    const std::size_t at = path.find("/com.apple.metal/");
-    if (at == std::string::npos) continue;
-    seen.insert(!dir.empty() && path.compare(0, dir.size() + 1, dir + "/") == 0
-                    ? "<cache dir>/" + path.substr(dir.size() + 1)
-                    : "<outside the cache dir>" + path.substr(at));
-  }
+  for (const std::string& f : open_files_containing("/com.apple.metal/")) seen.insert(cache_relative(dir, f));
   std::string out;
   for (const std::string& f : seen) out += (out.empty() ? "" : ", ") + f;
   return out.empty() ? "no file under a com.apple.metal directory open in this process" : "open: " + out;
@@ -492,28 +483,21 @@ std::string apple_cache_open() {
 /// such file, resolved physically, under <cache dir>/<this process's identifier>/com.apple.metal/. A file under the
 /// shared com.apple.metal at the top of the cache directory, or under any other identifier, fails. `what` says which.
 bool apple_cache_isolated(std::string& what) {
-  char resolved[PATH_MAX];
   const std::string dir = cache_dir(), id = bundle_identifier();
-  if (dir.empty() || id.empty() || !realpath((dir + "/" + id).c_str(), resolved)) {
+  const std::string folder = dir.empty() || id.empty() ? std::string() : physical(dir + "/" + id);
+  if (folder.empty()) {
     what = "the arm's folder could not be resolved";
     return false;
   }
-  const std::string mine = std::string(resolved) + "/com.apple.metal/";
+  const std::string mine = folder + "/com.apple.metal/";
   std::size_t inside = 0, outside = 0;
   std::string first_outside;
-  for (int fd = 0; fd < getdtablesize(); ++fd) {
-    char p[MAXPATHLEN];
-    if (fcntl(fd, F_GETPATH, p) == -1) continue;
-    const std::string path = p;
-    if (path.find("/com.apple.metal/") == std::string::npos) continue;
-    const std::string real = realpath(p, resolved) ? std::string(resolved) : path;
+  for (const std::string& real : open_files_containing("/com.apple.metal/")) {
     if (real.compare(0, mine.size(), mine) == 0) {
       ++inside;
     } else {
       ++outside;
-      if (first_outside.empty())
-        first_outside = real.compare(0, dir.size() + 1, dir + "/") == 0 ? "<cache dir>/" + real.substr(dir.size() + 1)
-                                                                         : "a file outside the cache directory";
+      if (first_outside.empty()) first_outside = cache_relative(dir, real);
     }
   }
   if (!inside && !outside) {

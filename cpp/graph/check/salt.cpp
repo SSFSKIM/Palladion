@@ -1,6 +1,11 @@
 #include "salt.h"
 
 #include <chrono>
+#include <climits>
+#include <cstdlib>
+#include <fcntl.h>
+#include <sys/param.h>
+#include <unistd.h>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -146,6 +151,36 @@ std::uint64_t text_hash(const std::vector<PipelineDecl>& decls) {
     h = fnv(h, m->msl.data(), m->msl.size());
   }
   return h;
+}
+
+std::string physical(const std::string& path) {
+  char out[PATH_MAX];
+  return realpath(path.c_str(), out) ? std::string(out) : std::string();
+}
+
+std::string cache_relative(const std::string& dir, const std::string& file) {
+  if (!dir.empty() && file.size() > dir.size() && file.compare(0, dir.size(), dir) == 0 && file[dir.size()] == '/')
+    return "<cache dir>/" + file.substr(dir.size() + 1);
+  return "a file outside the cache directory";
+}
+
+std::vector<std::string> open_files_containing(const std::string& marker) {
+  std::vector<std::string> out;
+  for (int fd = 0; fd < getdtablesize(); ++fd) {
+    char p[PATH_MAX];
+#ifdef __APPLE__
+    if (fcntl(fd, F_GETPATH, p) == -1) continue;
+#else
+    const std::string link = "/proc/self/fd/" + std::to_string(fd);
+    const ssize_t n = readlink(link.c_str(), p, sizeof p - 1);
+    if (n <= 0) continue;
+    p[n] = 0;
+#endif
+    if (std::string(p).find(marker) == std::string::npos) continue;
+    const std::string real = physical(p);
+    out.push_back(real.empty() ? std::string(p) : real);
+  }
+  return out;
 }
 
 Dispatched dispatch_every(const Exec& ex) {

@@ -66,6 +66,8 @@ if [ -n "$aid" ]; then
   case "${STUB_APPLE-}" in
     none) ;;
     empty) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" ;;
+    unreadable) mkdir -p "$STUB_CACHE/$aid/com.apple.metal/locked" &&
+      head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" && chmod 000 "$STUB_CACHE/$aid/com.apple.metal/locked" ;;
     *) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" && head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" ;;
   esac
 fi
@@ -536,6 +538,29 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"eviction probe not run: inconclusive: the shared com.apple.metal folder's listing could not be read"* ]] \
     || fail "an unreadable shared folder: $o"
   [ -e "$tmp/cache/com.apple.metal/othersprogram.data" ] || fail "the shared folder was touched"
+  [[ "$o" == *"the shared com.apple.metal folder's listing (cd and find) exited 1"* ]] || fail "the listing's status: $o"
+  pass
+#     A command handed the cache directory that fails has its stderr printed scrubbed beside the script's message:
+#     the cause appears, the stand-in cache directory's path (as given, or resolved) nowhere in output or log.
+  phys="$(cd -P "$tmp" && pwd -P)"
+  noleak() { [[ "$1" != *"$tmp/"* && "$1" != *"$phys/"* && "$(cat "$tmp/out/graph-cost.log")" != *"$tmp/"* &&
+                "$(cat "$tmp/out/graph-cost.log")" != *"$phys/"* ]]; }
+  mkdir -p "$af/com.apple.metal"; chmod 000 "$af"
+  if o="$(cost)"; then chmod 755 "$af"; fail "an unlistable arm folder passed: $o"; fi
+  chmod 755 "$af"
+  [[ "$o" == *"could not be listed; nothing removed"* && "$o" == *"find said: find: <cache dir>/org.palladion.graph-cost-cold: Permission denied"* ]] \
+    && noleak "$o" || fail "a failed listing's cause: $o"
+  rm -rf "$af"; mkdir -p "$af/com.apple.metal/sub"; : > "$af/com.apple.metal/sub/file"; chmod 555 "$af/com.apple.metal/sub"
+  if o="$(cost)"; then chmod 755 "$af/com.apple.metal/sub"; fail "an unremovable arm folder passed: $o"; fi
+  chmod 755 "$af/com.apple.metal/sub"
+  [[ "$o" == *"could not be removed from the checked folder"* && "$o" == *"cd or rm said: rm: com.apple.metal/sub"* ]] \
+    && noleak "$o" || fail "a failed removal's cause: $o"
+  rm -rf "$af"
+  if o="$(STUB_APPLE=unreadable cost)"; then fail "an unreadable read-back passed: $o"; fi
+  chmod -R 755 "$af" 2>/dev/null || true
+  [[ "$o" == *"find or du said: "*"<cache dir>/org.palladion.graph-cost-cold/com.apple.metal/locked"* ]] \
+    && noleak "$o" || fail "a failed read-back's cause: $o"
+  rm -rf "$af"
   pass
 fi
 
