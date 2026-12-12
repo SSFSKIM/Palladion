@@ -6,18 +6,19 @@ retaken on one tree. Each take's raw output is kept under `takes/<host>/<set>-ta
 `SHA256SUMS` whose lines equal the ones the take's hold printed into its log; the table in the plan is computed from
 these files by `tables.py` and from nothing else. The holds' logs are not committed: a `W-3d` row's notes list the
 busiest processes on the machine beside it, which on the mini are other projects', so `ps.txt`, `uptime.txt` and the
-logs that quote them stay with the session, and `marks.txt` carries what the rules below need.
+logs that quote them stay with the session, and `marks.txt` carries what the rules below need for run 1 (its
+first take on palladion-l4 predates the per-row marks and was judged on the set's own markers in its log).
 
 ## What is taken, and how
 
 | Run | Rows | Hosts | Set |
 |---|---|---|---|
-| 1 | `W-3d` and `f12` through the frame pipeline: 1 and 3 in flight, derived against oracle, `tile` against the A-buffer, Tier 1's memory | mini, palladion-l4 | `w3d` (the `w3d-replay` job's script) |
+| 1 | `W-3d` and `f12` through the frame pipeline: 1 and 3 in flight, derived against oracle, Tier 1's memory; on the mini also `tile` against the A-buffer | mini, palladion-l4 | `w3d` (the `w3d-replay` job's script) |
 | 2 | The hardware sink against readback at the encoder's present setting | mini | `media` |
 | 3 | Both expression evaluators: frame cost and edit latency | mini, palladion-l4 | `expr` |
 | 4 | The fixture's cost per frame through the daemon's path | mini, palladion-l4 | `fixture` |
 | 4e | The edit loop, with the SDK's bytecode on disk | mini, palladion-l4 | `edit` |
-| 4s | The frame cache's zstd levels by writer counts (the table its defaults were chosen from) | palladion-l4 | `sweep` |
+| 4s | The frame cache's zstd levels by writer counts (the table its defaults were chosen from) | mini, palladion-l4 | `sweep` |
 | 5 | The differential fuzz of derived against oracle synchronisation, 1,000 seeds, untimed | mini, palladion-l4 | the gate's job `rhi-fuzz`, on the tree that holds `K2.i` |
 | 6 | `G7`'s 2D clip rendered again, untimed, against the clip the owner accepted | mini, palladion-l4 | by hand, from a private directory on the host |
 | 7 | `W-math` through production Tier 0 | mini, palladion-l4 | the gate's timed job `tier0-replay` |
@@ -38,7 +39,8 @@ disk, which the `edit` set writes first (`compileall`), because
 that is what an agent's loop meets and because the other state is not a state the script controls: a gate job's
 Python runs with `PYTHONDONTWRITEBYTECODE` set (`tools/lib/py` sets it for the gate's own scripts, and a job inherits
 it), and a host checkout holds no `__pycache__` until something outside a job writes one. Without bytecode every
-process of a row compiles the SDK from source (`import palladion`: 0.51 s on palladion-l4 against 0.13 s with it).
+process of a row compiles the SDK from source: `python -c "import palladion"`, as the edit loop times it, takes
+0.50 to 0.60 s on palladion-l4 without bytecode and 0.17 to 0.24 s with it, 0.34 s and 0.11 s on the mini.
 The `fixture` set held the edit rows until the commit that split them out; its takes before that (named in the
 Record) hold edit rows taken without bytecode, kept as what a gate job's Python pays and not as the baseline.
 
@@ -75,20 +77,24 @@ deleted and none is averaged away.
    edit-latency row, the runs of an edit-loop row by `total`), a slowest repetition more than 1.25 times the fastest
    marks the row for its second take. If both takes show it and their medians agree within 10%, the spread is the
    row's own (a first edit that compiles, frames queued three deep) and the row stands, reported with its range.
+   A row wide in one take only stands as well: one slow repetition inside a median.
 
-6. **Three takes at most.** A set is taken at most three times at one commit of this script. A row void in every
-   take is reported from its least disturbed take (the lowest stolen-tick rate on palladion-l4, the lowest load at
+6. **Three takes at most.** A set is taken at most three times while its own branch of this script is unchanged. A
+   row void in every take is reported from its least disturbed take (the lowest stolen-tick rate on palladion-l4, the lowest load at
    its start on the mini), with that figure stated beside it.
 
 A row's start marker is taken before its tool waits for the measurement lock (run 1's are taken inside it). A row
-whose span is much longer than its tool's own time waited for another session's row: it is judged by its end marker
-alone and retaken.
+whose span is more than twice the time its tool reports waited for another session's row: rule 2 is read from its
+end marker alone, rules 3 and 4 cannot be read for it, and it is retaken as one of its set's three takes. No row
+of this record waited: each set ran in a timed hold of its own.
 
 Rule 1 and the second sentence of rule 5 were written on 2026-12-12 at about 01:25Z, after an independent read of
 this file and the script and with the first takes of runs 1, 3, 4 and 4s on palladion-l4 already in; rule 3 was
 tightened then from 1% of all CPUs' ticks. They are applied to the first takes as well, and each first take's
 standing under them is stated below. Rule 6 was written at about 01:45Z the same day, with three takes of `fixture`
 and `sweep` on palladion-l4 in: it adds no take and voids none, it says what is reported when the takes run out.
+The paragraph on a row that waited, rule 5's last sentence and the present wording of rules 3 and 6 were written
+at about 01:50Z and 02:50Z, after a second and a third read; they void no take and add none.
 
 ## Record
 
@@ -131,24 +137,32 @@ are from one boot.
 
 What stands, by the rules above:
 
-- **palladion-l4, `w3d` and `expr`:** two takes, every figure within 10% (the largest difference 3.7% and 9.1%, taken
-  against the smaller figure, here and below), no row void. The one wide row of `w3d`'s first take (4K, 3 in flight, 1.376) read 1.103 in the second. The kernel's
+- **palladion-l4, `w3d` and `expr`:** two takes, every reported figure within 10% (the largest difference 3.7% and
+  9.1%, taken against the smaller figure, here and below; `tables.py diff` prints them), no row void. The one wide row of `w3d`'s first take (4K, 3 in flight, 1.376) read 1.103 in the second. The kernel's
   edit rows are wide inside in both takes with medians within 10%, so the spread is their own (rule 5).
 - **palladion-l4, `fixture` (the cost rows):** three takes; reported as the median of three with its range. The void
-  rows are named in the table; every void figure lies inside the range of the takes that are not, so the stolen-time
-  line, at one tick a second, is finer than these figures register. It is kept as written for this record; a later
+  rows are named in the table. In the rows without validation every void figure lies inside the range of the takes
+  that are not (but one hit-decode figure, by 0.004 ms), so the stolen-time line, at one tick a second, is finer
+  than these figures register; the rows with validation are for comparison only, and one of them is void in two of
+  its three takes. It is kept as written for this record; a later
   reading against this baseline should set it where a row's figure first moves.
 - **palladion-l4, `fixture`'s edit rows (takes 1 to 3):** taken with no bytecode on disk, so each run compiled the
   SDK; kept as what a gate job's Python pays (0.76 to 1.06 s a run), not as the baseline.
-- **palladion-l4, `edit`:** takes 4 and 5 are the baseline (the six rows within 6.1%); most rows are over the
-  stolen-time line in every take (up to 18 ticks a second over a 5-second row), so they are reported under rule 6
-  with the rate beside them. Takes 1 to 3 differ from take 5 by up to 13.6%.
+- **palladion-l4, `edit`:** takes 4 and 5 are the baseline (the six rows within 6.1%), reported from take 5. Three to
+  five of the six rows are over the stolen-time line in each take (up to 18 ticks a second over a 5-second row).
+  Three rows are void in both baseline takes and are reported under rule 6 from the less disturbed one, with its
+  rate: `foundation_seams`' curve edit and `expr_surface`'s ExprIR edit from take 4 (11.3 and 10.6 ticks a second),
+  `vertex_form` from take 5 (1.4). No row is wide inside in both takes, so a wide one stands (rule 5). Takes 1 to 3
+  differ from take 5 by up to 13.6%.
 - **palladion-l4, `sweep`:** three takes, no row void, and no cell reproduces: a cell's cold-write cost moves
-  between about 2.9 and 10.4 ms a frame from take to take, with validation on or off, and the lowest cell is a
-  different one in each of the twelve tables. The L4 does not rank the cache's defaults; the mini does.
-- **mini, every set:** two takes, every figure within 10%: `w3d` within 0.6%, `edit` 1.0%, `expr` 5.3%, the
-  `sweep`'s cells 6.5%, the cost rows 6.9%, `media` 8.0%; the load at every row's start between 2 and 4.4, so none
-  is void. The `fixture` takes there hold edit rows of the no-bytecode kind too (0.53 to 0.70 s a run), kept the
+  between about 2.9 and 10.4 ms a frame from take to take, with validation on or off, and in each of the four tables
+  (two scenes, validation off and on) the lowest cell is a different one in all three takes. The L4 does not rank the cache's defaults; the mini does.
+- **mini, every set:** two takes, and every figure the plan reports within 10%: `w3d`'s ms a frame within 0.6%,
+  the edit loop's median total 1.0%, the expression medians 5.3%, the `sweep`'s cold cells 6.5%, the four cost
+  figures of `fixture` 6.9%, `media`'s end-to-end rate 8.0%. Fields the plan does not report differ more and are not
+  claimed: the `sweep` files' own GPU-only figure 10.8% (the cost rows are reported from `fixture`), `media`'s CPU
+  columns up to 16.6%, one delivery figure in the cost tool's hit breakdown 37%. The load at a row's start is below
+  4.4 by the marks and below 6.2 by every figure in the committed files, under rule 4's 8, so none is void. The `fixture` takes there hold edit rows of the no-bytecode kind too (0.53 to 0.70 s a run), kept the
   same way.
 
 Run 6. On palladion-l4 the clip is byte for byte the one the owner accepted on 2026-12-09 (sha256 51fa21d8…,
