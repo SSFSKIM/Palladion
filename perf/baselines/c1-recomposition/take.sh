@@ -101,8 +101,12 @@ case "$set" in
     # PYTHONDONTWRITEBYTECODE set (tools/lib/py sets it for the gate's own scripts and a job inherits it), and a host
     # checkout holds no __pycache__ until something outside a job writes one (the sync leaves ignored files out), so
     # without this step every process of a row would compile the SDK from source, or not, by what ran there before.
-    env -u PYTHONDONTWRITEBYTECODE python3 -m compileall -q python/palladion > /dev/null
-    echo "=== bytecode $(find python/palladion -name '*.pyc' | wc -l | tr -d ' ') files for $(find python/palladion -name '*.py' | wc -l | tr -d ' ') sources"
+    # Both trees tools/env puts on PYTHONPATH: a scene with a lock directory (foundation_seams) imports the materializer.
+    sdk="python/palladion python/palladion_materializer/src"
+    # shellcheck disable=SC2086
+    env -u PYTHONDONTWRITEBYTECODE python3 -m compileall -q $sdk > /dev/null
+    # shellcheck disable=SC2086
+    echo "=== bytecode $(find $sdk -name '*.pyc' | wc -l | tr -d ' ') files for $(find $sdk -name '*.py' | wc -l | tr -d ' ') sources"
     edit() {  # <name> <scene> [edit]
       local name="$1" scene="$2"; shift 2
       step "edit $name" tools/measure python3 perf/tools/editloop/editloop.py --scene "$scene" --runs "$runs" \

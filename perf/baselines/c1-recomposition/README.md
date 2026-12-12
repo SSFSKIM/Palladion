@@ -28,7 +28,8 @@ Validation is off in every baseline row, and each tool says so in its output whe
 ran that way on Vulkan until this recomposition, so those rows compare with FD16's earlier figures and are not the
 baseline.
 
-The edit loop is taken with the SDK's bytecode on disk, which the `edit` set writes first (`compileall`), because
+The edit loop is taken with the bytecode of the SDK and the materializer (both trees `tools/env` puts on the path) on
+disk, which the `edit` set writes first (`compileall`), because
 that is what an agent's loop meets and because the other state is not a state the script controls: a gate job's
 Python runs with `PYTHONDONTWRITEBYTECODE` set (`tools/lib/py` sets it for the gate's own scripts, and a job inherits
 it), and a host checkout holds no `__pycache__` until something outside a job writes one. Without bytecode every
@@ -61,8 +62,8 @@ deleted and none is averaged away.
 2. **A foreign GPU process (palladion-l4).** A process on the GPU at a row's start or end that the set did not start
    voids the row. (The list does show a Vulkan process: both the premerge's daemon and this script's own were listed
    in the trials.)
-3. **Stolen time (palladion-l4).** Stolen ticks over a row's span above 1% of one CPU's ticks over that span (100 a
-   second) void the row.
+3. **Stolen time (palladion-l4).** More than one stolen tick per second of a row's span (1% of what one CPU gives,
+   100 ticks a second) voids the row.
 4. **Load (mini).** A one-minute load average above 8 at a row's start voids the row. Earlier accepted rows there
    were taken at loads up to 7; rows at 16 to 21 were marked provisional.
 5. **Spread inside a row.** Where a row holds repetitions (the frames of a `W-3d` row by GPU time, the edits of an
@@ -70,8 +71,13 @@ deleted and none is averaged away.
    marks the row for its second take. If both takes show it and their medians agree within 10%, the spread is the
    row's own (a first edit that compiles, frames queued three deep) and the row stands, reported with its range.
 
-6. **Three takes at most.** A set is taken at most three times under one condition. A row void in every take is
-   reported from its least disturbed take, with the disturbance stated beside the figure.
+6. **Three takes at most.** A set is taken at most three times at one commit of this script. A row void in every
+   take is reported from its least disturbed take (the lowest stolen-tick rate on palladion-l4, the lowest load at
+   its start on the mini), with that figure stated beside it.
+
+A row's start marker is taken before its tool waits for the measurement lock (run 1's are taken inside it). A row
+whose span is much longer than its tool's own time waited for another session's row: it is judged by its end marker
+alone and retaken.
 
 Rule 1 and the second sentence of rule 5 were written on 2026-12-12 at about 01:25Z, after an independent read of
 this file and the script and with the first takes of runs 1, 3, 4 and 4s on palladion-l4 already in; rule 3 was
