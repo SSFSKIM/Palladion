@@ -104,6 +104,25 @@ class _Place:
     index: int
 
 
+@dataclass(eq=False)
+class _Restore:
+    """A remover's restore moved to its clean-up (`Compiler.change`, `_emit_restores`):
+    member `a`, the item `root` whose clean-up removes it, the property, its `finish` (the
+    restore, of the components it began from), its own interval, whether that is of no
+    length, and for one of no length: `begin()`, those components known at compile (None
+    where not), and `flip()`, which makes its clip end on its own end value."""
+
+    a: object
+    root: object
+    node: Node
+    prop: str
+    finish: object
+    interval: object
+    zero: bool
+    begin: object = None
+    flip: object = None
+
+
 def wire(scene, arm=None) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
@@ -1154,64 +1173,204 @@ class Compiler(PresenceMixin):
         """Where each of `g`'s members starts in `g` (a Succession, `ordered`: each member
         after the ones before it; or a lagged group's Succession branch from its lag, beside
         the group's other members), in frames, and where it ends (None: not asked), and `g`'s
-        frames: read by `_deferred_restore`."""
+        frames: read by `_cleanup_after`."""
         seats = self.__dict__.setdefault("_seats", {})
         self.__dict__.setdefault("_seat_frames", {})[id(g)] = frames
         for a, b0, b1 in members:
             seats[id(a)] = (g, b0, b1, ordered)
 
-    def _deferred_restore(self, interval, node):
-        """`(interval, scale)` for the clip of a Succession member that is a remover, where
-        its clean-up comes after its own end: Manim restores it (FadeOut's `interpolate(0)`,
-        ShowPassingFlash's whole paths, FadeTransform's source) inside `clean_up_from_scene`,
-        with its removal, at the clean-up of the outermost Succession or group that holds it
-        (presence's `_walk_presence`), and until then it shows its end. The clip then spans
-        from its own start to that clean-up, `scale` its frames over its own; else None, and
-        None too where an animation playing from its start to that clean-up (a later member,
-        a member of a group beside it) animates `node`, whose clip there the hold would
-        overlap: the restore then stays at its own end, as before."""
-        a = played(self.current) if self.current is not None else None
+    def _cleanup_after(self, a):
+        """The item whose clean-up removes `a`, a member of a Succession at any depth (the
+        outermost Succession or group holding it, presence's `_walk_presence`), where that
+        clean-up comes after `a`'s own end: by the frames of the clocks that place them
+        (`_seat`), or because that item's length is elastic (the solve may end it later).
+        None where `a` is no Succession member, or its clean-up is its own end (a last member
+        of a Succession that ends with it, and the Succession the last of its own, ...)."""
         seats = self.__dict__.get("_seats", {})
-        if a is None or id(a) not in seats or not a.removes() or interval is not self.intervals.get(id(a)):
+        if id(a) not in seats or seats[id(a)][2] is None:
             return None
-        g, b0, b1, _ = seats[id(a)]
-        own, offset, root = b1 - b0, b0, g
-        beside = []  # what plays in the group around it from its start on
-        x = a
-        while id(x) in seats:  # up to the outermost group or Succession that holds it
-            up, at, _, ordered = seats[id(x)]
-            members = up._played()
-            beside += members[next(i for i, m in enumerate(members) if m is x) + 1:] if ordered else \
-                [m for m in members if m is not x]
+        end, x, root = seats[id(a)][2], a, None
+        while id(x) in seats:
+            up, at, _, _ = seats[id(x)]
             if x is not a:
-                offset += at
-            x, root = up, up
-        span = self.__dict__["_seat_frames"][id(root)] - offset
-        if span <= own or self._animates(beside, node):
-            return None  # its clean-up is its own end, or another clip may write the node there: as it was
-        # its frames to the clean-up, from its own start (every length here is whole frames)
-        during = self.core.beat(T.Flicks(span * self.core.frame), label="restore at clean-up", site=a.site)
-        self.core.constrain(interval.start, during.start, lo=0, hi=0, label="restore at clean-up", site=a.site)
-        return during, (span / own if own else float("inf"))
+                end += at
+            x = root = up
+        if end < self.__dict__["_seat_frames"][id(root)] or root.length[0] != "fixed":
+            return root
+        return None
 
     @staticmethod
-    def _animates(items, node) -> bool:
-        """Whether any of `items` (members at any depth) has `node` in its handles' families."""
-        from palladion.mobject.handle import family_nodes
+    def _own_end(c: Change):
+        """`end(current)`, what the animation that writes `c`'s property last leaves at its
+        own end (its own `value(1, current)`, what Manim's `finish()` leaves), where its finish
+        is a remover's restore (FadeOut's `interpolate(0)`, ShowPassingFlash's whole paths,
+        FadeTransform's source); else None. `c` is that animation's own change, or a group's
+        composing its members' (`Change.by`), whose last member is asked again for its change
+        of the property: never the group's composed value, which a rate function turning back
+        takes elsewhere at its progress 1."""
+        if not c.by:
+            return None if c.finish is None else (lambda cur: tuple(c.value(1.0, cur)))
+        last = played(c.by[-1])
+        own = [x for x in last.changes() if x.node is c.node and x.prop == c.prop] \
+            if isinstance(last, Animation) else []
+        if len(own) != 1 or own[0].finish is None or own[0].by:
+            return None
+        return lambda cur, o=own[0]: tuple(o.value(1.0, cur))
 
-        stack = list(items)
-        while stack:
-            x = played(stack.pop())
-            if isinstance(x, AnimationGroup):
-                stack.extend(x._played())
-            elif isinstance(x, Animation) and any(n is node for n in family_nodes(x._handles(), type(x).__name__)):
-                return True
-        return False
+    def _path(self, item) -> tuple:
+        """`item`'s place in the timeline: its index in each item holding it, from the root
+        down; inside one group, the order Manim cleans its members up in."""
+        out, x = [], item
+        while x is not None:
+            place = self.places[id(x)]
+            out.append(place.index)
+            x = place.parent
+        return tuple(out[::-1])
 
-    def change(self, c: Change, interval) -> None:
+    def _emit_restores(self) -> None:
+        """Writes the restores `change` (and a folded run) moved to their member's clean-up
+        (`_Restore`), once every clip is written. Per node, property and clean-up, the last
+        member in clean-up order alone writes one (Manim's `clean_up_from_scene` runs each
+        member's in member order, so the last restore is what holds): one instant of no
+        length at the clean-up item's solved end, where presence removes the node. Its value
+        is the member's finish of the value the member began from. A member of positive
+        length takes that value by capture: trackers of its own (`_capture`) read the
+        property at the member's start, with a captured read, which leaves out the member's
+        own clip (a clip of positive length starting there) and takes every other write
+        there (a clip ending there, a writer beside it). A member of no length cannot be
+        captured at its own instant (a capture there takes clips of no length that end
+        then, its own), so its begin is `held` at compile; where that is not a number known
+        at compile, the member keeps the restore at its own end (`_Restore.flip` not taken:
+        its emission unchanged), a limit. Two restores of no length that are not the last
+        keep theirs at their own end too.
+
+        The instant against other clips of the property at that frame, by the release's runs
+        (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/removers_review.out): a clip
+        that ends there (E6, a FadeIn of the node in another branch of its group) ends before
+        it, and the restore holds from the clean-up, as Manim's clean-ups run after every
+        member's `finish()`; a clip that starts there (E1, a later play's FadeIn; E5, an
+        `.animate` after an Add) starts after it and from it (its current value resolves to
+        the restore, the latest writer ending at its start), as the release's begins from the
+        restored mobject; of two restores of one property at one clean-up the last member's
+        holds (E4). A property that is not followed holds the member's end value across the
+        stretch and the restore from the clean-up. A followed one's clip is released on the
+        member's own interval, so it has no restore to move: its follow resumes from the
+        member's end, as the release's updater does, and a follower of the node reads that
+        follow across the stretch and at the clean-up (case 3: FadeOut(sq, shift=UP) of a node
+        that follows another, its follower drawn as with the restore at FadeOut's own end).
+        """
+        pending = list(self.__dict__.get("_restores", ()))
+        made: dict = {}  # id(member) -> restores written for it, to name its trackers
+        for r in pending:
+            key = (id(r.node), r.prop, id(r.root))
+            if self._last_restore(key) is not r:
+                continue  # a later member's restore holds at that clean-up
+            self.current = r.a
+            k = made[id(r.a)] = made.get(id(r.a), -1) + 1
+            if r.zero:
+                begin = r.begin()
+                value = None if begin is None else _numbers(tuple(r.finish(begin)),
+                                                            getattr(type(r.node), r.prop).components)
+                if value is None:  # not known at compile: its restore stays at its own end
+                    rec = self.__dict__["_restore_keys"].pop(key)
+                    self.written[(id(r.node), r.prop)].remove(rec)
+                    del self.__dict__["_restore_records"][id(rec)]
+                    self._pending_restore(r, -1)
+                    continue
+                r.flip()
+                self._write_restore(r, value)
+            else:
+                self._write_restore(r, tuple(r.finish(self._capture(r, k))))
+        self.current = None
+
+    def _pend_restore(self, r) -> None:
+        """Queues restore `r` for `_emit_restores`, and records once per node, property and
+        clean-up item the restore's end for `held` (`_restore_value`), at that item: what
+        holds once it ends, which a later animation's reads at compile (a morph's opacity)
+        take before the instant is written."""
+        self.__dict__.setdefault("_restores", []).append(r)
+        key = (id(r.node), r.prop, id(r.root))
+        keys = self.__dict__.setdefault("_restore_keys", {})
+        if key in keys:
+            return
+        rec = keys[key] = (r.root, (r.root,), lambda cur, key=key: self._restore_value(key), _current)
+        self.written.setdefault((id(r.node), r.prop), []).append(rec)
+        self.__dict__.setdefault("_restore_records", {})[id(rec)] = r.root
+        self._pending_restore(r, 1)
+
+    def _pending_restore(self, r, by: int) -> None:
+        """Counts the restore records of `r`'s property whose instant is not written yet (`held`)."""
+        pending = self.__dict__.setdefault("_pending_restores", {})
+        pending[(id(r.node), r.prop)] = pending.get((id(r.node), r.prop), 0) + by
+
+    def _last_restore(self, key):
+        """Of the restores queued for one node, property and clean-up item, the last member's
+        in clean-up order, which holds there."""
+        rs = [r for r in self.__dict__.get("_restores", ()) if (id(r.node), r.prop, id(r.root)) == key]
+        return max(rs, key=lambda r: self._path(r.a))
+
+    def _restore_value(self, key):
+        """The components the restore of `key` writes, where known at compile (`held`)."""
+        r = self._last_restore(key)
+        if r.zero:
+            begin = r.begin()
+            return None if begin is None else tuple(r.finish(begin))
+        return self._restored(r)
+
+    def _capture(self, r, k: int) -> tuple:
+        """Reads of the components of `r.node.r.prop` as they were where member `r.a`
+        began: trackers of its own (two components each), each with one clip over the
+        member's own interval whose value is the property read captured at its start. A
+        tracker's key is the member's place in the timeline (its key, else its path), the
+        restore's number among the member's and the pair's, so two compiles agree. They are
+        put on the scene with the trackers the scene reads (`trackers`, after presence): no
+        scene list, presence or paint order has them, and no writer of a handle is theirs."""
+        from palladion.core import Tracker
+
+        a, node, prop = r.a, r.node, r.prop
+        name = a.key or "timeline" + "".join(f"/{i}" for i in self._path(a))
+        n = getattr(type(node), prop).components
+        begin: list = []
+        for j in range(0, n, 2):
+            comps = tuple(range(j, min(j + 2, n)))
+            t = Tracker(key=f"{name}.restore{k}.{j // 2}", label=f"{prop} of {_name(node)} where {type(a).__name__} "
+                                                                f"begins")
+            t.site = a.site
+            t.progress("value", lambda p, *cur, comps=comps: tuple(node.read(prop, i, captured=True) for i in comps)
+                       + (0.0,) * (2 - len(comps)), during=r.interval, site=a.site)
+            begin.extend(t.read("value", i, captured=True) for i in range(len(comps)))
+        return tuple(begin)
+
+    def _restored(self, r):
+        """The restore's components known at compile (`_restore_value`): the member's finish
+        of what it began from, None where that is not a number known at compile."""
+        begin = self.held(r.node, r.prop, at=r.a)
+        return None if begin is None else tuple(r.finish(begin))
+
+    def _write_restore(self, r, value: tuple) -> None:
+        """Restore `r` as one instant of no length at its clean-up item's solved end, of
+        `value` (its record for `held` is `_pend_restore`'s)."""
+        site = r.a.site
+        step = self.core.beat(0, label="restore at clean-up", site=site)
+        self.core.constrain(self.intervals[id(r.root)].end, step.start, lo=0, hi=0, label="restore at clean-up",
+                            site=site)
+        self._exprs(r.node.progress(r.prop, lambda p, *cur: value, during=step, site=site))
+        self._pending_restore(r, -1)
+
+    def change(self, c: Change, interval, *, own: Change | None = None, hold: dict | None = None) -> None:
         """Writes `c` over `interval`: a tween where it is one, else a clip of progress and
         of the value at the start (AD7), at the author's line of the animation; released
-        where it suspends a followed property."""
+        where it suspends a followed property. A Succession member that is a remover, whose
+        clean-up comes after its own end (`_cleanup_after`), ends on its own end value there,
+        and its restore (its finish) is written at the clean-up (`_emit_restores`): Manim
+        restores it inside `clean_up_from_scene`, with its removal, and until then it shows
+        what its `finish()` left; not where a later write of the paint may come, which that end
+        value would hide (`_may_show_later`), nor for a member of no length whose begin is not
+        known at compile: there the restore stays at its own end, today's emission. `own`:
+        the animation's own change where `c` maps it (a Succession member on the group's
+        clock), whose end value that is (`_own_end`).
+        `hold`: given by a caller that moves restores itself (a folded run), which `change`
+        then leaves alone; `hold["retrace"]()` traces the clip again."""
         node = c.node
         if _draws_nothing(node):
             return
@@ -1233,24 +1392,130 @@ class Compiler(PresenceMixin):
         n = prop.components
 
         finish = c.finish
-        # a remover's restore (its finish where that is not its end value) lands with its removal,
-        # the clean-up of the group holding it, where that is later than its own end
-        deferred = self._deferred_restore(interval, node) if finish is not None and \
-            not self.__dict__.get("_finish_is_end") else None
-        during, scale = (interval, None) if deferred is None else deferred
+        moves = {} if hold is None else hold  # "end": what it ends on where its restore is moved
+        moved = None
+        if finish is not None and not release and hold is None and self.current is not None:
+            moved = self._move_restore(own if own is not None else c, interval)
+            if moved is not None and not moved[2]:
+                moves["end"] = moved[1]
 
         def fn(p, *cur):
-            q = p if scale is None else _own_of(p, scale)  # its own progress, 1 from its own end on
-            out = tuple(c.value(q, cur))
+            out = tuple(c.value(p, cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
-                out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
+                at_end = moves["end"](cur) if "end" in moves else finish(cur)
+                out = tuple(_select_end(p, f, v) for f, v in zip(at_end, out, strict=True))
             if len(out) != n:
                 raise ValueError(f"{type(self.current).__name__}: a change of {c.prop} has {n} component(s), not "
                                  f"{len(out)}")
             return out
 
-        self._exprs(node.progress(c.prop, fn, during=during, release=release, site=site))
+        clip = self._exprs(node.progress(c.prop, fn, during=interval, release=release, site=site))
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
+
+        def retrace():
+            clip.expr = X.trace(fn, 1 + n)
+            self._exprs(clip)
+
+        moves["retrace"] = retrace
+        if moved is not None:
+            root, end, zero = moved
+            a = played(self.current)
+            flip = (lambda: (moves.__setitem__("end", end), retrace())) if zero else None
+            self._pend_restore(_Restore(a, root, node, c.prop, finish, interval, zero,
+                                        begin=(lambda: self.held(node, c.prop, at=a)) if zero else None, flip=flip))
+
+    def _move_restore(self, c: Change, interval):
+        """`(clean-up item, own end value, of no length)` where the animation being written is a
+        Succession member that is a remover whose clean-up comes after its own end, written
+        on its own interval; else None (its restore stays at its own end)."""
+        a = played(self.current)
+        if interval is not self.intervals.get(id(a)):
+            return None
+        target = self._restore_target(a, c)
+        if target is None:
+            return None
+        _, b0, b1, _ = self.__dict__["_seats"][id(a)]
+        return (*target, b1 == b0)
+
+    def _restore_target(self, a, c: Change):
+        """`(clean-up item, own end value)` where member `a`'s change `c` carries a remover's
+        restore that moves to its clean-up (`_cleanup_after`, `_own_end`) and nothing may draw
+        what its end value would hide (`_may_show_later`), else None: the one place both
+        `change` and a folded run ask."""
+        root = self._cleanup_after(a)
+        if root is None:
+            return None
+        end = self._own_end(c)
+        if end is None or self._may_show_later(a):
+            return None
+        return root, end
+
+    def _may_show_later(self, a) -> bool:
+        """Whether, in the play holding member `a`, a write of a paint opacity (`fill_opacity`,
+        `stroke_opacity`: what `set_fill`, `set_stroke`, `set_opacity` and a colour's alpha
+        write) of a node `a` animates (its handles' families, and every node under them) may
+        come other than before `a` begins. A remover's end value is on a node's own `opacity`
+        (FadeOut's, a factor on its paint), and in Manim a later write of the paint takes over
+        from it, as both are the one opacity there: held to the clean-up here, it would hide
+        that write, so where one may come the restore stays at the member's own end, today's
+        emission. A write of the `opacity` itself (a FadeIn) takes over at its start and does
+        not count. Fails toward today: True where it is not known, as each of these is:
+        - a leaf of the play the tree does not prove ends before `a` begins (`_before`; a
+          leaf of another branch of a Parallel or group is not proved), other than `a`
+          itself, whose handles' families reach those nodes, and which either is not known
+          to write only its changes (it writes clips of its own, or emits otherwise), or whose
+          changes cannot be asked or write such a property of one of them;
+        - an updater stepping (`stepped`), or a follow or live expression (`_follows`)
+          writing, such a property of one of them.
+        A leaf whose handles reach none of them writes none of them. Asked once per member,
+        before any of its clips is written; it only chooses between the two emissions."""
+        cache = self.__dict__.setdefault("_shows_later", {})
+        if id(a) not in cache:
+            cache[id(a)] = self._paint_may_follow(a)
+        return cache[id(a)]
+
+    def _paint_may_follow(self, a) -> bool:
+        from palladion.mobject.animate import AnimationBuilder
+        from palladion.mobject.handle import family_nodes
+
+        from .presence import _subtree
+
+        def reach(item) -> set | None:  # the nodes an item's handles stand for and all under them
+            try:
+                return {id(m) for h in family_nodes(item._handles(), type(item).__name__) for m in _subtree(h)}
+            except Exception:  # noqa: BLE001 (not known: counts)
+                return None
+
+        mine = reach(a)
+        if mine is None:
+            return True
+        stepped = self.__dict__.get("_stepped", set())
+        for h in family_nodes(a._handles(), type(a).__name__):
+            for n in _subtree(h):
+                for prop in _PAINT_OPACITY:
+                    if hasattr(type(n), prop) and ((id(n), prop) in stepped or _follows(n, prop)):
+                        return True
+        play = a
+        while self.places[id(play)].parent is not None and not isinstance(self.places[id(play)].parent, Sequential):
+            play = self.places[id(play)].parent
+        for leaf in _leaves(play):
+            if leaf is a or not hasattr(leaf, "_handles") or self._before(leaf, a):
+                continue
+            theirs = reach(leaf)
+            if theirs is None:
+                return True
+            if not theirs & mine:
+                continue
+            if not isinstance(leaf, Animation) or leaf._writes_own_clips() or \
+                    type(leaf).emit not in (Animation.emit, AnimationBuilder.emit):
+                return True
+            try:
+                changes = leaf.changes()
+            except Exception:  # noqa: BLE001 (not known: counts)
+                return True
+            if any(c.prop in _PAINT_OPACITY and id(c.node) in mine for c in changes):
+                return True
+        return False
 
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line.
@@ -1508,25 +1773,35 @@ class Compiler(PresenceMixin):
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
+        pending = self.__dict__.get("_pending_restores", {}).get((id(node), prop), 0)  # restores recorded, unwritten
+        if len(node.clips(prop)) + pending != len(recs):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
             return None
         before = []
-        for k, (leaf, by, end, _) in enumerate(recs):
+        restores = self.__dict__.get("_restore_records", {})
+        for k, rec in enumerate(recs):
+            leaf, by, end, _ = rec
             if leaf is at or by == (at,):
                 continue
+            root = restores.get(id(rec))
+            if root is not None and (at is root or self._holds(root, at)):
+                continue  # a restore at the clean-up of an item holding `at`: after it
             if self._before(leaf, at):
-                before.append((k, leaf, end))
+                before.append((k, leaf, end, root is not None))
             elif not self._before(at, leaf):
                 return None
-        for i, (k, a, _) in enumerate(before):  # each pair ordered: a chain, in the tree's order
-            for j, b, _ in before[i + 1:]:
-                if a is not b and not self._before(a, b) and not self._before(b, a):
+
+        def ordered(x, y) -> bool:  # x before y; a restore after what the item it cleans up holds
+            return self._before(x[1], y[1]) or (y[3] and not x[3] and self._holds(y[1], x[1]))
+
+        for i, a in enumerate(before):  # each pair ordered: a chain, in the tree's order
+            for b in before[i + 1:]:
+                if a[1] is not b[1] and not ordered(a, b) and not ordered(b, a):
                     return None
-        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and self._before(o[1], r[1])))
-        for _, _, end in before:
+        before.sort(key=lambda r: sum(1 for o in before if o[1] is not r[1] and ordered(o, r)))
+        for _, _, end, _ in before:
             if end is None:
                 return None
             try:
@@ -1555,9 +1830,13 @@ class Compiler(PresenceMixin):
             except (TypeError, ValueError, AttributeError, ArithmeticError):
                 return None  # a value that needs the engine's state, or the current value that is not known
 
-        for leaf, by, end, begin in self.written.get((id(node), prop), []):
+        restores = self.__dict__.get("_restore_records", {})
+        for rec in self.written.get((id(node), prop), []):
+            leaf, by, end, begin = rec
             if leaf is at or by == (at,) or self._before(leaf, at) or self._before(at, leaf):
                 continue
+            if id(rec) in restores and self._holds(leaf, at):
+                continue  # a restore at the clean-up of an item holding `at`: after it
             cur = self.held(node, prop, at=leaf)
             out.append((by, known(begin, cur), known(end, cur)))
         return out
@@ -1820,9 +2099,17 @@ class Compiler(PresenceMixin):
         for ws in writers.values():
             _, a, iv, last = ws[-1]
             finishes = [_finish_of(c) for *_, c in ws]
+            hold: dict = {}
+            # a remover whose clean-up comes after its own end: in the step, its own end value, once its
+            # restore is written at the clean-up (`_emit_restores`, with its begin known at compile)
+            moved = [(i, *target) for i, (_, w, _, c) in enumerate(ws)
+                     for target in (self._restore_target(w, c),) if target is not None]
+            steps = list(finishes)
+            for i, _, end in moved:
+                steps[i] = lambda cur, f=finishes[i], e=end: (e if "moved" in hold else f)(cur)
 
-            def composed(cur, finishes=finishes):
-                for fin in finishes:
+            def composed(cur, steps=steps):
+                for fin in steps:
                     cur = tuple(fin(cur))
                 return cur
 
@@ -1832,8 +2119,29 @@ class Compiler(PresenceMixin):
                                stretches=any(c.stretches for *_, c in ws), from_scene=any(c.from_scene for *_, c in ws),
                                chain=last.chain if all(c.chain is last.chain for *_, c in ws) else None,
                                deepens=any(c.deepens for *_, c in ws),
-                               by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv)
+                               by=tuple(dict.fromkeys(m for _, x, _, c in ws for m in (c.by or (x,))))), iv, hold=hold)
+            for i, root, _ in moved:
+                self._pend_restore(_Restore(
+                    ws[i][1], root, last.node, last.prop, finishes[i], ws[i][2], True,
+                    begin=lambda ws=ws, i=i: self._begun(ws, i),
+                    flip=lambda hold=hold: (hold.__setitem__("moved", True), hold["retrace"]())))
         self.current = None
+
+    def _begun(self, ws: list, i: int):
+        """The components the property holds where writer `i` of a folded run's writers `ws`
+        begins, known at compile: `held` where the run begins, then the finishes of the
+        writers before it, in member order; None where that is not numbers."""
+        c0 = ws[0][3]
+        n = getattr(type(c0.node), c0.prop).components
+        cur = self.held(c0.node, c0.prop, at=ws[0][1])
+        for *_, c in ws[:i]:
+            if cur is None:
+                return None
+            try:
+                cur = _numbers(tuple(_finish_of(c)(cur)), n)
+            except (TypeError, ValueError, AttributeError, ArithmeticError):
+                return None
+        return cur
 
     def _refuse_read_in_fold(self, g, run: list, ws: list) -> None:
         """Refuses the step of one property that a folded run writes (its writers `ws`,
@@ -1894,19 +2202,18 @@ class Compiler(PresenceMixin):
                 continue
             self.current = a
             for c in changes[id(a)]:
-                # it ends on its finish, not on the last sample of the group's clock (a restore only
-                # where the member has one: `_deferred_restore`)
-                self.__dict__["_finish_is_end"] = c.finish is None
+                # it ends on its finish, not on the last sample of the group's clock (on its own end
+                # value where its restore moves to its clean-up: `change`)
                 self.change(Change(c.node, c.prop, g.member_value(k, span, c), finish=_finish_of(c),
                                    stretches=c.stretches, from_scene=c.from_scene, chain=c.chain,
-                                   deepens=c.deepens, by=c.by), iv)
-            self.__dict__["_finish_is_end"] = False
+                                   deepens=c.deepens, by=c.by), iv, own=c)
         for group, run in runs.values():
             self._emit_folded(group, run, changes)
         for a, iv in self.member_clips:  # a lagged group's member, on its own interval
             self.current = a
             a._write_clips(self, iv)
         self.current = None
+        self._emit_restores()
 
 
 def _values(v) -> list:
@@ -2064,12 +2371,21 @@ def _followed(node: Node) -> list[str]:
     return [k for k in dict.fromkeys(names) if k != "geometry" and _follows(node, k)]
 
 
-def _own_of(p, scale: float):
-    """An animation's own progress at progress `p` of a clip `scale` times its length that
-    starts with it (`Compiler._deferred_restore`): 1 from its own end on."""
-    if isinstance(p, X.Expr):
-        return X.minimum(p * scale, 1.0)
-    return min(p * scale, 1.0)
+_PAINT_OPACITY = ("fill_opacity", "stroke_opacity")  # a shape's paint opacities (`Compiler._may_show_later`)
+
+
+def _leaves(item):
+    """The leaves of `item` as played (a wrapper's stand-in), through Sequentials,
+    Parallels and groups, in tree order."""
+    item = played(item)
+    if isinstance(item, (Sequential, Parallel)):
+        for c in item.items:
+            yield from _leaves(c)
+    elif isinstance(item, AnimationGroup):
+        for m in item._played():
+            yield from _leaves(m)
+    else:
+        yield item
 
 
 def _select_end(p, at_end, inside):

@@ -1,0 +1,407 @@
+1:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 20: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 21: fill opacity 1.0, centre (0.0, 0.0), off
+2:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 20: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 21: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 22: fill opacity 1.0, centre (0.0, 0.0), on
+2e:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 21: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 22: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 23: fill opacity 1.0, centre (0.0, 0.0), off
+4:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on; y centre (2.0, 1.0)
+  frame 1: fill opacity 0.975825988, centre (0.0, 0.0), on; y centre (2.0, 1.024174012)
+  frame 2: fill opacity 0.024174012, centre (0.0, 0.0), on; y centre (2.0, 1.975825988)
+  frame 3: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 4: fill opacity 0.024174012, centre (0.0, 0.0), on; y centre (2.0, 1.975825988)
+  frame 5: fill opacity 0.975825988, centre (0.0, 0.0), on; y centre (2.0, 1.024174012)
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on; y centre (2.0, 2.0)
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), off; y centre (2.0, 2.0)
+  frame 13: fill opacity 1.0, centre (0.0, 0.0), off; y centre (2.0, 2.0)
+  frame 14: fill opacity 1.0, centre (0.0, 0.0), off; y centre (2.0, 2.0)
+5:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 16: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 17: fill opacity 1.0, centre (0.0, 0.0), off
+6:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 19: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 20: fill opacity 1.0, centre (0.0, 0.0), off
+7:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.996529027, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.991309367, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.983494544, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.954751373, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.929896283, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.894554065, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.781062074, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.699732848, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.604078502, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 20: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 21: fill opacity 1.0, centre (0.0, 0.0), off
+8:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 8: fill opacity 1.0, centre (0.0, 0.0), off
+  frame 9: fill opacity 1.0, centre (0.0, 0.0), off
+E1:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.028128869), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.154240876), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.5), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.845759124), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.971871131), on
+  frame 6: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 18: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 20: fill opacity 1.0, centre (0.0, 0.0), on
+E2:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.028128869), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.154240876), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.5), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.845759124), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.971871131), on
+  frame 6: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 1.0, centre (0.0, 0.0), on
+E3:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.008438661, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.046272263, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.15, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.253727737, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.291561339, centre (0.0, 0.0), on
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 1.0, centre (0.0, 0.0), on
+E3r:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.035776297, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.070062511, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.164064435, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.258066359, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.292352572, centre (0.0, 0.0), on
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 1.0, centre (0.0, 0.0), on
+E4:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.008438661, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.046272263, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.15, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.253727737, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.291561339, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.3, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.291561339, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.253727737, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.15, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.046272263, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.008438661, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 21: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 22: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 23: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 24: fill opacity 0.3, centre (0.0, 0.0), on
+  frame 25: fill opacity 0.3, centre (0.0, 0.0), on
+  frame 26: fill opacity 0.3, centre (0.0, 0.0), on
+E5:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.028128869), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.154240876), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.5), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.845759124), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.971871131), on
+  frame 6: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 1.0), on
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 1.0, centre (0.028128869, 0.0), on
+  frame 14: fill opacity 1.0, centre (0.154240876, 0.0), on
+  frame 15: fill opacity 1.0, centre (0.5, 0.0), on
+  frame 16: fill opacity 1.0, centre (0.845759124, 0.0), on
+  frame 17: fill opacity 1.0, centre (0.971871131, 0.0), on
+  frame 18: fill opacity 1.0, centre (1.0, 0.0), on
+  frame 19: fill opacity 1.0, centre (1.0, 0.0), on
+  frame 20: fill opacity 1.0, centre (1.0, 0.0), on
+E6:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 1.0, centre (0.0, 0.0), on
+C1:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.985935565, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.922879562, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.75, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.577120438, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.514064435, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.485935565, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.422879562, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.25, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.077120438, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.014064435, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 21: fill opacity 0.5, centre (0.0, 0.0), on
+C2:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.985935565, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.922879562, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.75, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.577120438, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.514064435, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.485935565, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.422879562, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.25, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.077120438, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.014064435, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 21: fill opacity 0.5, centre (0.0, 0.0), on
+C2r:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.985935565, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.922879562, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.75, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.577120438, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.514064435, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.499604383, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.434774686, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.257032217, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.079289749, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.014460051, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.514064435, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.514064435, centre (0.0, 0.0), on
+  frame 21: fill opacity 0.514064435, centre (0.0, 0.0), on
+C3:
+  frame 0: fill opacity 1.0, centre (0.0, 0.0), on
+  frame 1: fill opacity 0.971871131, centre (0.0, 0.0), on
+  frame 2: fill opacity 0.845759124, centre (0.0, 0.0), on
+  frame 3: fill opacity 0.5, centre (0.0, 0.0), on
+  frame 4: fill opacity 0.154240876, centre (0.0, 0.0), on
+  frame 5: fill opacity 0.028128869, centre (0.0, 0.0), on
+  frame 6: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 7: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 8: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 9: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 10: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 11: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 12: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 13: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 14: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 15: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 16: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 17: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 18: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 19: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 20: fill opacity 0.0, centre (0.0, 0.0), on
+  frame 21: fill opacity 0.0, centre (0.0, 0.0), on
+3:
+  frame 0: fill opacity 1.0, centre (1.75, 0.0), on; f centre (1.33, 0.0)
+  frame 1: fill opacity 1.0, centre (1.75, 0.008690633), on; f centre (3.08, 0.0)
+  frame 2: fill opacity 1.0, centre (1.75, 0.028128869), on; f centre (3.08, 0.008690633)
+  frame 3: fill opacity 1.0, centre (1.75, 0.028128869), on; f centre (3.08, 0.028128869)
+  frame 4: fill opacity 0.971871131, centre (1.75, 0.070103717), on; f centre (3.08, 0.070103717)
+  frame 5: fill opacity 0.845759124, centre (1.75, 0.154240876), on; f centre (3.08, 0.154240876)
+  frame 6: fill opacity 0.5, centre (1.75, 0.300267152), on; f centre (3.08, 0.300267152)
+  frame 7: fill opacity 0.154240876, centre (1.75, 0.5), on; f centre (3.08, 0.5)
+  frame 8: fill opacity 0.028128869, centre (1.75, 0.699732848), on; f centre (3.08, 0.699732848)
+  frame 9: fill opacity 0.0, centre (1.75, 0.845759124), on; f centre (3.08, 0.845759124)
+  frame 10: fill opacity 0.0, centre (1.75, 0.971871131), on; f centre (3.08, 0.929896283)
+  frame 11: fill opacity 0.0, centre (1.75, 0.991309367), on; f centre (3.08, 0.971871131)
+  frame 12: fill opacity 1.0, centre (1.75, 0.929896283), off; f centre (3.08, 0.929896283)
+  frame 13: fill opacity 1.0, centre (1.75, 0.929896283), off; f centre (3.08, 0.929896283)
+  frame 14: fill opacity 1.0, centre (1.75, 0.929896283), off; f centre (3.08, 0.929896283)
