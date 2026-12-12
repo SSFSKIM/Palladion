@@ -146,7 +146,9 @@ TEST(Forms, RoundHalfAtItsBoundaries) {
 
 // On both Vulkan executors (NVIDIA on the L4, KosmicKrisp on the mini) the fused kernel's binary16 rounding was the cast
 // round trip UnpackHalf2x16(PackHalf2x16(v)), which both drivers dropped (it is in the shipped SPIR-V), while the
-// unfused chain's store to the binary16 texture rounded toward zero. The pairing "unfused toward zero, fused none"
+// unfused chain's store to the binary16 texture rounded toward zero. That store rounds toward zero on Metal as well
+// (graph-check's store evidence): only the dropped round trip is Vulkan's, and Metal passed because it keeps the round
+// trip in the kernel. The pairing "unfused toward zero, fused none"
 // reproduces every count those runs logged, seed by seed; every other pairing misses (exact.h's Half). With the
 // integer roundHalf, the fused and unfused chains are the same function: equal by construction.
 TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {

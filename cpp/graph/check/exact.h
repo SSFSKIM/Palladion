@@ -24,7 +24,8 @@ float round_unorm8(float x);
 
 /// How a binary16 product is rounded where the chains are evaluated: by the forms' function (what every kernel does
 /// now), or as runs A and B (34e3c543b, both Vulkan executors) were found to: toward zero (the store's conversion, with
-/// the kernel's cast round trip dropped) or not at all (the fused kernel, the round trip dropped). Kept as the test
+/// the kernel's cast round trip dropped) or not at all (the fused kernel, the round trip dropped). The store rounds
+/// toward zero on Metal too (graph-check's store evidence); only the dropped round trip is Vulkan's. Kept as the test
 /// asset that explains that failure (check_test's Binary16CastDroppedOnVulkan).
 enum class Half : std::uint8_t { Forms, TowardZero, None };
 /// binary16 rounded toward zero, clamped as roundHalf is.

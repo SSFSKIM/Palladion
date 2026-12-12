@@ -4,7 +4,8 @@
 //
 // The rule they keep: the rounding to a form is the SAME function in the fused kernel and in the unfused chain on a
 // device, and not one the device or a compiler may drop or choose (C12's writer's ruling, after graph-check found both
-// Vulkan drivers dropping the binary16 cast's round trip while their stores rounded toward zero). It has two halves:
+// Vulkan drivers dropping the binary16 cast's round trip; a store to a binary16 texture rounds toward zero on Metal as on
+// both Vulkan drivers, so only the dropped round trip was Vulkan's, and Metal passed by keeping it). It has two halves:
 //  - a fused kernel that elides a product applies the form's function here where the unfused chain would have stored
 //    and loaded it (fusion's second condition), and that function is built from integer operations on the bits, which
 //    no compiler may fold away;
