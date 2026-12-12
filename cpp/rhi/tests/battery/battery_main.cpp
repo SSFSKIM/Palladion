@@ -87,7 +87,9 @@ void writeManifest() {
          ", \"execution_dependencies\": " + std::to_string(k.executionDependencies) +
          ", \"layout_transitions\": " + std::to_string(k.layoutTransitions) +
          ", \"host_barriers\": " + std::to_string(k.hostBarriers) + ", \"queue_waits\": " + std::to_string(k.queueWaits) +
-         ", \"staging_chunks\": " + std::to_string(k.stagingChunks) + "},\n";
+         ", \"staging_chunks\": " + std::to_string(k.stagingChunks) +
+         ", \"staging_chunks_freed\": " + std::to_string(k.stagingChunksFreed) +
+         ", \"staging_bytes_held\": " + std::to_string(k.stagingBytesHeld) + "},\n";
     j += "  \"capabilities\": {";
     const char* csep = "\n";
     for (auto& [k, v] : c.manifest) {
