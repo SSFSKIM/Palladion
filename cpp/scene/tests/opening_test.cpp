@@ -11,6 +11,8 @@
 #include <tuple>
 
 #include "corpus.h"
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/scene_cache.h"
 #include "palladion/scene/testing/key_contract.h"
@@ -235,45 +237,96 @@ Named named(const FrameDescription& d) {
   return out;
 }
 
+/// What trunk's snapshot of a frame draws, by draw (as Named keys them): the geometry's own content
+/// (a resource's package hash; a generated path's verbs and points), independent of N1's hashing.
+std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> trunk_geometry(
+    const FrameDescription& d) {
+  std::map<std::tuple<std::size_t, std::uint32_t, std::uint32_t>, std::vector<std::uint8_t>> out;
+  std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> ordinal;
+  auto add = [&](std::size_t where, const Draw2& x) {
+    std::vector<std::uint8_t> c{std::uint8_t(x.geometry.kind)};
+    if (x.geometry.path) {
+      const Path32& p = *x.geometry.path;
+      c.insert(c.end(), p.verbs.begin(), p.verbs.end());
+      const auto* bytes = reinterpret_cast<const std::uint8_t*>(p.points.data());
+      c.insert(c.end(), bytes, bytes + p.points.size() * sizeof(Vec2));
+    } else {
+      c.insert(c.end(), x.geometry.hash.bytes.begin(), x.geometry.hash.bytes.end());
+    }
+    out[{where, x.entity, ordinal[{where, x.entity}]++}] = std::move(c);
+  };
+  for (std::size_t s = 0; s < d.overlay.size(); ++s)
+    for (const Draw2* x : d.overlay[s]->draws) add(s, *x);
+  for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
+    for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x);
+  return out;
+}
+
 TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
-  // D8's third count over the key cases' edit pairs: the twelve frames of a sheet of each package;
-  // the hashes new to the edited package's are exactly the geometry of its draws whose geometry
-  // differs from the base's same draw (none for a colour or a position).
-  std::size_t pairs = 0;
+  // D8's third count over the key cases' edit pairs, over every frame of each package (a sheet's
+  // twelve can miss the two frames whose geometries differ only in their points). What a draw's
+  // geometry is comes from trunk's snapshot of the same frame (its content, not N1's
+  // hash of it). Over both packages, one geometry has one N1 hash and two geometries have two; and
+  // the hashes new to the edited package's descriptions are exactly those of the geometries the
+  // base's frames never draw (none for a colour or a position).
+  std::size_t pairs = 0, geometries = 0;
   testing::set_edit_pair_observer([&](const std::string& what, std::span<const std::uint8_t> base,
                                       std::span<const std::uint8_t> edited) {
     ++pairs;
-    ir::Diagnostics d;
-    const auto ob = OpenedScene::open({base.begin(), base.end()}, d), oe = OpenedScene::open({edited.begin(), edited.end()}, d);
-    ASSERT_TRUE(ob && oe) << messages(d);
-    const std::int64_t duration = std::max<std::int64_t>(1, std::min(ob->duration(), oe->duration()));
-    Worker wb(ob), we(oe);
-    std::set<ir::Hash> base_hashes, edited_hashes, changed;
-    for (std::int64_t k = 0; k < 12; ++k) {
-      const std::int64_t f = k * duration / 12;
-      ir::Diagnostics x;
-      const auto db = wb.describe(f, 1, x), de = we.describe(f, 1, x);
-      if (!db || !de) continue;
-      const Named nb = named(*db), ne = named(*de);
-      base_hashes.insert(nb.hashes.begin(), nb.hashes.end());
-      edited_hashes.insert(ne.hashes.begin(), ne.hashes.end());
-      for (const auto& [draw, hash] : ne.by_draw) {
-        const auto it = nb.by_draw.find(draw);
-        if (it == nb.by_draw.end() || it->second != hash) changed.insert(hash);
+    std::map<std::vector<std::uint8_t>, ir::Hash> hash_of;
+    std::map<ir::Hash, std::vector<std::uint8_t>> content_of;
+    std::set<ir::Hash> base_hashes, edited_hashes, wanted;
+    std::set<std::vector<std::uint8_t>> base_contents;
+    std::vector<std::pair<std::vector<std::uint8_t>, ir::Hash>> edited_draws;
+    for (const bool is_base : {true, false}) {
+      const std::span<const std::uint8_t> bytes = is_base ? base : edited;
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open({bytes.begin(), bytes.end()}, d);
+      ASSERT_TRUE(o) << messages(d);
+      const std::vector<std::uint8_t> copy(bytes.begin(), bytes.end());
+      const auto c = ir::parse_container(copy, ir::Verify::Full, d);
+      ASSERT_TRUE(c) << messages(d);
+      const auto trunk = eval::SceneEvaluator::create(*c, d);
+      ASSERT_TRUE(trunk) << messages(d);
+      Worker w(o);
+      const std::int64_t duration = std::max<std::int64_t>(1, o->duration());
+      for (std::int64_t f = 0; f < duration; ++f) {
+        ir::Diagnostics x;
+        const auto n1 = w.describe(f, 1, x);
+        const auto snapshot = trunk->snapshot(f, 1, x);
+        ASSERT_EQ(bool(n1), bool(snapshot)) << what << " frame " << f << ": " << messages(x);
+        if (!n1) continue;
+        const auto described = describe_snapshot(*snapshot, x);
+        ASSERT_TRUE(described) << messages(x);
+        const auto content = trunk_geometry(*described);
+        for (const auto& [draw, hash] : named(*n1).by_draw) {
+          const auto it = content.find(draw);
+          ASSERT_NE(it, content.end()) << what << " frame " << f << ": a draw N1 names and trunk does not";
+          const auto [h, new_content] = hash_of.emplace(it->second, hash);
+          EXPECT_EQ(h->second, hash) << what << " frame " << f << ": one geometry trunk draws, two N1 hashes";
+          const auto g = content_of.emplace(hash, it->second).first;
+          EXPECT_TRUE(g->second == it->second)
+              << what << " frame " << f << ": two geometries trunk draws differently, one N1 hash";
+          geometries += new_content;
+          (is_base ? base_hashes : edited_hashes).insert(hash);
+          if (is_base) base_contents.insert(it->second);
+          else edited_draws.emplace_back(it->second, hash);
+        }
       }
     }
-    std::set<ir::Hash> fresh, expected;
+    for (const auto& [content, hash] : edited_draws)
+      if (!base_contents.count(content)) wanted.insert(hash);
+    std::set<ir::Hash> fresh;
     for (const ir::Hash& h : edited_hashes)
       if (!base_hashes.count(h)) fresh.insert(h);
-    for (const ir::Hash& h : changed)
-      if (!base_hashes.count(h)) expected.insert(h);
-    EXPECT_EQ(fresh, expected) << what << ": " << fresh.size() << " new geometry hashes, " << expected.size()
-                               << " from the draws the edit changed";
+    EXPECT_EQ(fresh, wanted) << what << ": " << fresh.size() << " new geometry hashes, " << wanted.size()
+                             << " geometries the base's frames never draw";
     if (what == "a colour" || what == "a position") EXPECT_TRUE(fresh.empty()) << what;
   });
   for (const testing::KeyCase& c : testing::package_key_cases()) c.run([](const FrameDescription& d) { return d.digest; });
   testing::set_edit_pair_observer({});
   EXPECT_GT(pairs, 5u);
+  EXPECT_GT(geometries, pairs) << "the edit pairs draw too few geometries to tell anything";
 }
 
 /// What realized() gives holds its generation: emptied after it is taken, with no worker or
