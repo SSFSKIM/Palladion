@@ -80,10 +80,26 @@ TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
     EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << what;
     return got;
   };
-  // A cut whose first written point has x = -0, then x = +0: both bounds keep -0; the other order, +0.
-  const Bounds neg = check(polyline({{V::MoveTo, {-0.0, 5}}, {V::LineTo, {0.0, 1e9}}}), "-0 first");
+  // A segment wholly inside, written as it is, x = -0 then x = +0 (and the reverse), with a run
+  // wholly outside so the clip cuts rather than returning the source: both bounds keep the sign
+  // written first.
+  auto zeros = [&](double first, double second, const char* what) {
+    const auto p = polyline({{V::MoveTo, {first, 5}}, {V::LineTo, {second, 6}}, {V::MoveTo, {30, 30}},
+                             {V::LineTo, {40, 40}}});
+    Bounds got;
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half, nullptr, &got);
+    EXPECT_NE(out, p) << what;
+    EXPECT_EQ(out->points.size(), 4u) << what;
+    if (out->points.size() != 4u) return got;
+    EXPECT_EQ(std::signbit(out->points[0]), std::signbit(first)) << what;  // written as given
+    EXPECT_EQ(std::signbit(out->points[2]), std::signbit(second)) << what;
+    const Bounds want = bounds_of(*out);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << what;
+    return got;
+  };
+  const Bounds neg = zeros(-0.0, 0.0, "-0 first");
   EXPECT_TRUE(std::signbit(neg.min[0]) && std::signbit(neg.max[0]));
-  const Bounds pos = check(polyline({{V::MoveTo, {0.0, 5}}, {V::LineTo, {-0.0, 1e9}}}), "+0 first");
+  const Bounds pos = zeros(0.0, -0.0, "+0 first");
   EXPECT_TRUE(!std::signbit(pos.min[0]) && !std::signbit(pos.max[0]));
   // The source returned whole: its own bounds as given, not its points'.
   const auto inside = polyline({{V::MoveTo, {-1, -1}}, {V::LineTo, {1, 1}}});
@@ -1675,7 +1691,8 @@ TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
 /// whole), so a writer deciding the switch from them decides as one taking the pass; and the form
 /// each frame takes, for the record.
 struct FixtureForms {
-  std::vector<bool> plain;  // overlay_keeps_plain at each frame
+  std::vector<bool> plain;  // overlay_keeps_plain at each frame, on drawn_path's bounds
+  std::vector<bool> switched;  // whether the writer's own snapshot of the frame passed the switch
   std::vector<bool> cut;    // whether the frame's plot is cut (not its sampling itself)
   std::vector<double> magnitude;
 };
@@ -1703,7 +1720,11 @@ FixtureForms fixture_forms(K5dClipFixture (*make)(Package&)) {
     out.cut.push_back(cut != n.geometry.path);
     out.magnitude.push_back(overlay_magnitude(affine2(n.world), got));
     ir::Diagnostics d;
-    EXPECT_TRUE(e->snapshot(t, 1, d)) << "frame " << k << ": " << messages(d);
+    const std::uint64_t before = switched_draws(*e);
+    EXPECT_TRUE(e->snapshot(k, 1, d)) << "frame " << k << ": " << messages(d);
+    out.switched.push_back(switched_draws(*e) > before);
+    // The writer decides as the bounds drawn_path returns say it should.
+    EXPECT_EQ(out.switched.back(), !out.plain.back()) << "frame " << k;
   }
   return out;
 }
@@ -1713,8 +1734,9 @@ TEST(CurveClip, K5dFixtureTheYEdgeTieTakesOneFormAtEveryFrame) {
   ASSERT_EQ(r.plain.size(), 4u);
   for (std::size_t k = 0; k < r.plain.size(); ++k) {
     EXPECT_TRUE(r.cut[k]) << k;
-    EXPECT_EQ(r.plain[k], r.plain[0]) << k;
-    EXPECT_NEAR(r.magnitude[k], kRebaseM0, 1e-9) << k;  // at the switch, to the clip's rounding
+    EXPECT_EQ(r.magnitude[k], kRebaseM0) << k;  // exactly at the switch: plain
+    EXPECT_TRUE(r.plain[k]) << k;
+    EXPECT_FALSE(r.switched[k]) << k;
   }
   char m[64];
   std::snprintf(m, sizeof m, "%a", r.magnitude[0]);
@@ -1729,10 +1751,10 @@ TEST(CurveClip, K5dFixtureThePannedCrossingIsPlainThenReBased) {
   EXPECT_FALSE(r.cut.front());
   EXPECT_FALSE(r.plain.back());
   EXPECT_TRUE(r.cut.back());
-  std::size_t crossing = 0;
-  while (crossing < r.plain.size() && r.plain[crossing]) ++crossing;
-  for (std::size_t k = crossing; k < r.plain.size(); ++k) EXPECT_FALSE(r.plain[k]) << k;  // once
-  RecordProperty("crossing_frame", int(crossing));
+  for (std::size_t k = 0; k < r.plain.size(); ++k) {  // plain through frame 10, re-based from 11
+    EXPECT_EQ(r.plain[k], k < 11) << k;
+    EXPECT_EQ(r.switched[k], k >= 11) << k;
+  }
 }
 
 TEST(CurveClip, K5dFixtureTheTurnedWorldIsCutAndDecidedFromTheCutsBounds) {
@@ -1740,9 +1762,9 @@ TEST(CurveClip, K5dFixtureTheTurnedWorldIsCutAndDecidedFromTheCutsBounds) {
   ASSERT_EQ(r.plain.size(), 4u);
   for (std::size_t k = 0; k < r.plain.size(); ++k) {
     EXPECT_TRUE(r.cut[k]) << k;
-    EXPECT_EQ(r.plain[k], r.plain[0]) << k;
+    EXPECT_FALSE(r.plain[k]) << k;
+    EXPECT_TRUE(r.switched[k]) << k;
   }
-  RecordProperty("form", r.plain[0] ? "plain" : "re-based");
 }
 
 TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
