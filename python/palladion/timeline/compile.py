@@ -1010,9 +1010,10 @@ class Compiler(PresenceMixin):
         the short item past its end on each frame to the play's end, reading the object as
         the play's order leaves it on that frame; this build ends it at its own end
         (seventh_read_items.out, "sibling reader"). Read from the handles, failing closed: a
-        leaf whose handles cannot be read is refused as one that reads. Every leaf of the play but the reader itself
-        counts as a writer, its siblings in the short item included (the seventh read's
-        finding 2: an internal MoveAlongPath reader of a path its group's other leaf moves)."""
+        leaf whose handles cannot be read is refused as one that reads. Every leaf of the
+        play but the reader itself counts as a writer, its siblings in the short item
+        included (the seventh read's finding 2: a MoveAlongPath reading a path its group's
+        other leaf moves)."""
         writers: list = []
         stack = [played(child)]
         while stack:
