@@ -191,6 +191,10 @@ Then the one thing to do: "Give `<animation>` its play's run time, `run_time=<R>
 
 **Why the clip over the static wait exists.** v[0] is a clip's start value, and no step can show on a clip's own first frame. So a call seen on the next item's first frame must be the last step of a clip that ends there.
 
+**Form (2) where the first play suspends the object** (C3's ruling, 2026-12-12, on `V5`'s plan for its head 2). Form (2) does not fold the first call into the base of an object that the scene's first play suspends. The pinned release calls no updater of a suspended object during the play, frame 0 included: only its copies' updaters run (three a frame under `.animate`), and the object's own first calls are the two with `dt` = 0 at the play's end (`suspend_first.out:1-8`). So that object's base stays its authored value, and its first calls are the play's end's, as the boundary rows give them.
+
+**`SuspendUpdating` and `ResumeUpdating`** (C3's ruling, same date; `V5`'s head 2 builds them once `V10` has registered the case). Each item does at its instant what the release's method does. After `suspend_updating()` the object's updaters are not called, through plays and waits alike, so its step clip holds its value from the item on; a `dt` updater on it still makes a wait non-static, since Manim's test ignores suspension (section 7). `resume_updating()` calls the object's updaters once with `dt` = 0 at the item's instant, before the next child's own calls (`suspend_first.out:9-11`). Neither item ends or splits a declared span (B3).
+
 ## 6. Items, by part
 
 | Item | Part | Owner |
@@ -229,6 +233,8 @@ Each run file is in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/
 | Updaters run only on objects in the scene; copies multiply calls (3 a frame under `FadeOut`) | `scene.py:380-381` | `membership.out:1-3` |
 | A stated length that gives N frames: (N − 1/2)/fps forced non-static, (N + 1/2)/fps frozen, with no miss for N ≤ 108,000 at 24, 25, 30, 50 and 60 fps; N/fps misses | `scene.py:1088`; `cairo_renderer.py:207-211` | `lengths.out` |
 | An updater attached before the first play is called once before frame 0; one attached between plays, once before the next play's first frame | `scene.py:1310`, `:1688` | `attach_first_frame.out:1-2` |
+| A play that suspends its object calls only the object's copies during the play, frame 0 included; the object itself is called twice with `dt` = 0 at the play's end | `animation.py:206`, `:226-227`; `mobject.py:933`; `scene.py:1376-1380` | `suspend_first.out:1-8` |
+| `suspend_updating()` stops every call on the object, through a non-static wait too; `resume_updating()` makes one call with `dt` = 0 at once | `mobject.py:1166-1186`, `:1192-1215`, `:933` | `suspend_first.out:9-11` |
 | A play of zero run time raises; `add` is no boundary | `scene.py:1100-1107`, `:1143-1144` | `instant.out:9-12` |
 | A leaf's alpha past 1 is clamped only by the rate function's decorator | `scene.py:1693-1694`; `rate_functions.py:124-147` | `shortleaf.out:1-3` |
 | `finish()` snaps a leaf to alpha 1 after the play; the factor is the child's length N_i·T, not R | `scene.py:1376-1378`; `animation.py:216-226` | `snap.out:1-8` |
