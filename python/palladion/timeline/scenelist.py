@@ -2165,12 +2165,24 @@ def _anchor_targets(root) -> set:
 
 
 def _pinned(item) -> bool:
-    """Whether an item of `item`'s tree carries `.at` or `.until`. The solve's first rank
-    measures the wait before a pinned item from the content before it, taken down named
-    children, and buys a hold on that path to shorten it (timing.h), so a group earlier
-    in a Sequential holding such an item can end after its last child: no Parallel there
-    is timed (`from_timeline`)."""
-    return any(getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None for x in _subtree(item))
+    """Whether `item`'s tree holds a wait of the solve's first rank or a pin: an item
+    carrying `.at` (the compile writes a wait before it, `Compiler.hold`), a group the
+    compile writes with no children (an empty `Sequential`, `Parallel` or `Succession`,
+    each a wait; an empty `AnimationGroup` is a leaf), or, as a margin, an item carrying `.until`, which fixes an end and leaves
+    which group holds to the solve's ties. The solve measures a wait from the content
+    before it, taken down named children, and buys a hold on that path to shorten it
+    (timing.h), so a group earlier in a Sequential holding such an item can end after its
+    last child: no Parallel there is timed (`from_timeline`)."""
+    from .animation import Parallel, Sequential, played
+    from .composition import Succession
+
+    for x in _subtree(item):
+        if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None:
+            return True
+        x = played(x)
+        if isinstance(x, (Sequential, Parallel)) and not x.items or isinstance(x, Succession) and not x.animations:
+            return True
+    return False
 
 
 def _subtree(item) -> list:

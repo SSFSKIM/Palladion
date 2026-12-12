@@ -543,9 +543,12 @@ def test_a_parallel_before_a_pin_in_its_chain_is_left_to_the_solve():
     path to shorten it: in `Sequential(Parallel(Sequential(Parallel(A, B), C), D),
     X.at(5))` the build holds the inner Parallel to frame 120, so C plays 120-150 while D
     ends at 30, where windows that took the nested group's end as its last child's would
-    put C's begin and D's end on frame 30 for certain. So a Parallel with an item carrying
-    `.at` or `.until` after it in an enclosing Sequential, at any depth of that item's tree,
-    is not timed; one with a pin only beside it, or before it, still is."""
+    put C's begin and D's end on frame 30 for certain. A group the compile writes with no
+    children is such a wait too, and costs time once an enclosing group holds (a pin
+    beside it). So a Parallel with an item after it in an enclosing Sequential whose tree
+    carries `.at` or holds an empty `Sequential`, `Parallel` or `Succession` is not timed;
+    nor, as a margin and not for a wait, one with `.until` there. One with a pin only beside
+    it, or before it, and nothing empty after it, still is."""
     def shape(pin):
         a, b, c, d, x = (P.FadeIn(m()) for m in (P.Square, P.Circle, P.Dot, P.Star, P.Triangle))
         outer = P.Parallel(P.Sequential(P.Parallel(a, b), c), d)
@@ -580,7 +583,18 @@ def test_a_parallel_before_a_pin_in_its_chain_is_left_to_the_solve():
             stack.extend(getattr(n, "children", ()))
         return out
 
-    for pin in (after, deep, until):
+    def empty(kind):
+        def make(outer, x):
+            x.at(5.0)
+            return P.Sequential(P.Parallel(outer, P.Sequential(x)), kind())
+        make.__name__ = f"empty {kind().__class__.__name__}"
+        return make
+
+    def nested(outer, x):
+        x.at(5.0)
+        return P.Sequential(P.Parallel(outer, P.Sequential(x)), P.Sequential(P.Sequential(), P.FadeIn(P.Dot())))
+
+    for pin in (after, deep, until, empty(P.Sequential), empty(P.Parallel), empty(P.Succession), nested):
         outer, x, root = shape(pin)
         assert not [n for n in pars(SL.from_timeline(root, FRAME)) if n.item is outer and n.timed], pin.__name__
     for pin in (before, beside):
@@ -606,6 +620,33 @@ def test_the_build_holds_a_nested_group_before_a_pin(pld_ir):
     assert (span["C"], span["D"], span["X"][0]) == ((120, 150), (0, 30), 150), span
     order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), 30.0)
     assert not order.windows
+
+
+def test_the_build_holds_a_nested_group_before_an_empty_group(pld_ir):
+    """The reviewer's case: `Sequential(Parallel(outer, X.at(5)), Sequential())`. The pin
+    holds the enclosing Parallel to X's end, frame 180, and the trailing empty group's wait,
+    measured down the named children to C, holds `Parallel(A, B)`: C plays 150-180, D
+    0-30. The model leaves `outer` to the solve."""
+    from palladion.timeline import Scene
+
+    a, b, c, d, x = (P.FadeIn(m(), key=k) for m, k in
+                     ((P.Square, "A"), (P.Circle, "B"), (P.Dot, "C"), (P.Star, "D"), (P.Triangle, "X")))
+    x.at(5.0)
+    outer = P.Parallel(P.Sequential(P.Parallel(a, b), c), d)
+    s = Scene(fps=30)
+    s.timeline = P.Sequential(P.Parallel(outer, P.Sequential(x)), P.Sequential())
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+    span = {lab: (b, e) for lab, b, e in pld_ir.spans()}
+    assert (span["C"], span["D"]) == ((150, 180), (0, 30)), span
+    tree = SL.from_timeline(s.timeline, s.core.frame)
+    stack, timed = [tree], []
+    while stack:
+        n = stack.pop()
+        if isinstance(n, SL.Par):
+            timed += [n.item] if n.timed else []
+        stack.extend(getattr(n, "children", ()))
+    assert outer not in timed
 
 
 def test_the_model_reads_members_and_never_changes_them():
