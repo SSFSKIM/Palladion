@@ -191,7 +191,10 @@ struct Worker::State {
   WorkerCounts counts;
   detail::Memos memos;
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
-  std::shared_ptr<detail::Resident> resident;  // the generation of the resident slots this worker reads
+  // The generation of the resident slots this worker last read: weak between frames, so emptied
+  // slots are freed once no frame or description pins them (FrameContext and the description hold
+  // the strong pin).
+  std::weak_ptr<detail::Resident> resident;
   std::uint64_t epoch = ~std::uint64_t(0);
   std::int64_t frame = 0;  // the frame being described, for a defect's message
   std::uint32_t steps = 0;
@@ -375,7 +378,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     s.steps = shutter_steps;
     // The resident slots' generation: loaded again when the control has emptied them (D7); the
     // description holds the one it was made from.
-    if (o.resident_epoch.load(std::memory_order_acquire) != s.epoch) s.resident = o.generation(s.epoch);
+    std::shared_ptr<detail::Resident> generation;
+    if (o.resident_epoch.load(std::memory_order_acquire) == s.epoch) generation = s.resident.lock();
+    if (!generation) {
+      generation = o.generation(s.epoch);
+      s.resident = generation;
+    }
     times = ev.step_times(frame, shutter_steps);
     const bool held = times.size() == 1 || !o.varies->any(detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
@@ -397,8 +405,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     detail::FrameContext ctx;
     ctx.frame = frame;
     ctx.steps = shutter_steps;
-    ctx.resident = s.resident.get();
-    ctx.resident_pin = s.resident;
+    ctx.resident = generation.get();
+    ctx.resident_pin = generation;
     ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;

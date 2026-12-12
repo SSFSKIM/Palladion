@@ -249,6 +249,26 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   EXPECT_FALSE(held.expired()) << "what realized() gives does not pin its generation";
 }
 
+/// An idle worker holds no generation of the resident slots: emptied while it is between frames,
+/// the old generation is freed at once (only a frame and its descriptions pin one), and the worker
+/// describes its next frame from the new one.
+TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
+  auto sheet = sheets();
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(sheet[2].second->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics x;
+  ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+  const std::weak_ptr<const void> old = o->realized().pin;
+  ASSERT_FALSE(old.expired());
+  o->empty_slots();
+  EXPECT_TRUE(old.expired());
+  const auto next = w.describe(4, 1, x);
+  ASSERT_TRUE(next) << messages(x);
+  EXPECT_FALSE(o->realized().draws.empty());
+}
+
 /// D6: the resident scene is published once and never written; the view a worker and the writer
 /// read it through owns no node, so a write through it aborts in every build (entry 15's rule).
 TEST(SceneOpeningDeathTest, AWriteThroughTheResidentViewAborts) {
