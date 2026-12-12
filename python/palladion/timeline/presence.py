@@ -370,7 +370,7 @@ class PresenceMixin:
                     ("in", "start", start_iv, start_order, [h for h, _ in swaps]),
                     ("in", "start", start_iv, start_order, of(item, "introduces")),
                     ("in", "end", end_iv, end_order, [h for h, _ in of(item, "introduces_at_end")]),
-                    ("out", "end", end_iv, end_order, of(item, "removes"))):
+                    ("out", "end", self.removal_interval(item, end_iv), end_order, of(item, "removes"))):
                 for h in hs:
                     for n in family_nodes([h], type(item).__name__):
                         if n.parent is None or n.parent is self.core.root:
@@ -439,8 +439,8 @@ class PresenceMixin:
                     for n in family_nodes([h], type(item).__name__):
                         deferred.setdefault(id(n), []).append((item, group))
                 introduce(h, item, end_iv, "end", end_order, source)
-            for h in of(item, "removes"):
-                remove(h, item, end_iv, end_order)
+            for h in of(item, "removes"):  # at its clean-up, or its own end (`Compiler.removal_interval`)
+                remove(h, item, self.removal_interval(item, end_iv), end_order)
             for h, how in of(item, "places"):
                 for n in family_nodes([h], type(item).__name__):
                     while n.parent is not None and n.parent is not self.core.root:

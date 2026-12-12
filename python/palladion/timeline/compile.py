@@ -417,6 +417,10 @@ class Compiler(PresenceMixin):
         N, bounds = g.clock(f)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
         members = g._played()
+        seats = self.__dict__.setdefault("_seats", {})  # read by `_hides_at_own_end`
+        self.__dict__.setdefault("_seat_frames", {})[id(g)] = bounds[-1] - bounds[0]
+        for k, a in enumerate(members):
+            seats[id(played(a))] = (g, bounds[k] - bounds[0], bounds[k + 1] - bounds[0])
         # Members whose windows close on one frame (a lag of 0, a long member outlasting short
         # ones, those a rate never reaches) finish there in member order: their clips are
         # folded into one step per property (`_emit_folded`), as two simultaneous clips of one
@@ -1675,6 +1679,116 @@ class Compiler(PresenceMixin):
                         "Manim's would hold those the earlier chain left. Put the edit in the adopting chain "
                         "(`container.animate.add(x).set_opacity(...)`), or address the member directly "
                         "(`x.animate.set_opacity(...)`)")
+
+    # -- a remover's removal at its own end (c3/v1-remover-hide) ---------------------------
+    def removal_interval(self, item: Item, end_iv):
+        """The interval at whose end presence writes `item`'s removals (its `removes`):
+        `end_iv`, its clean-up's (the outermost Succession or group holding it), except where
+        `_hides_at_own_end` holds, where it is the item's own. Manim keeps such a member in
+        its lists to the clean-up, drawing its end state, which is nothing; here its clips
+        end on what the clean-up restores (`change`: "the clip ends on what finish()
+        leaves"), so it is taken off at its own end instead, and nothing else moves: its
+        clips, the lists (`on_lists`, `model_reached`) and every other item's presence are
+        today's."""
+        own = self.intervals.get(id(item))
+        if own is None or end_iv is own:
+            return end_iv
+        got = self.__dict__.setdefault("_early_hides", {})
+        if id(item) not in got:
+            got[id(item)] = self._hides_at_own_end(item, end_iv)
+        return own if got[id(item)] else end_iv
+
+    def _hides_at_own_end(self, a, end_iv) -> bool:
+        """Whether member `a` of a Succession is taken off at its own end: each of these
+        known at compile, by the timeline's structure, else False (today's emission):
+        1. it is a remover whose clean-up restores what it changed: a `FadeOut` or a
+           `ShowPassingFlash` (those classes exactly), every change carrying a finish;
+        2. it is a member of Successions only up to the item whose clean-up removes it (no
+           group between), on whole frames of its own (not folded), and that item, a
+           Succession whose own interval is the clean-up's, ends after it, by the frames of
+           the Successions' clocks;
+        3. its end draws nothing: every opacity a FadeOut writes is the number 0 at its
+           progress 1; a ShowPassingFlash's rate is 1 at its end, with no lag and no reversal
+           (its sliver has left the path);
+        4. nothing else touches the nodes it removes (their families) while it is on the
+           lists: no other leaf of its play that the tree does not order before it reaches
+           them by its handles, no clip on them is other than its own or an item's the tree
+           orders before it or after its play (an authored core clip, a hold), and no updater steps, and no live
+           expression drives, any property of theirs."""
+        from palladion.animation.fading import FadeOut, known_number
+        from palladion.animation.indication import ShowPassingFlash
+        from palladion.mobject.handle import family_nodes
+
+        from .listpresence import _leaves
+        from .presence import _subtree
+
+        if type(a) not in (FadeOut, ShowPassingFlash) or not a.removes():  # 1
+            return False
+        if a._writes_own_clips() or type(a).emit is not Animation.emit:
+            return False
+        try:
+            changes = a.changes()
+        except Exception:  # noqa: BLE001 (not known: today's)
+            return False
+        if not changes or any(c.finish is None or c.by for c in changes):
+            return False
+        seats = self.__dict__.get("_seats", {})  # 2
+        if id(a) not in seats or id(a) in self.fold_of:
+            return False
+        g, b0, b1 = seats[id(a)]
+        if b1 <= b0 or self.places[id(a)].parent is not g:
+            return False
+        end, x = b1, g
+        while id(x) in seats:
+            up, c0, _ = seats[id(x)]
+            if self.places[id(x)].parent is not up:
+                return False
+            end, x = end + c0, up
+        if end_iv is not self.intervals.get(id(x)) or end >= self.__dict__["_seat_frames"][id(x)]:
+            return False
+        if isinstance(a, FadeOut):  # 3
+            ops = [c for c in changes if c.prop == "opacity"]
+            if a.fade_in or not ops or any(known_number(c.value(1.0, (1.0,))[0]) != 0.0 for c in ops):
+                return False
+        elif a.reverse_rate_function or a.lag_ratio or known_number(a.rate_func(1.0)) != 1.0:
+            return False
+
+        def reach(item) -> set | None:  # 4: the nodes an item's handles stand for, and all under them
+            try:
+                return {id(m) for h in family_nodes(item._handles(), type(item).__name__) for m in _subtree(h)}
+            except Exception:  # noqa: BLE001 (not known: counts)
+                return None
+
+        fam = {id(n): n for h in family_nodes(list(a.removes()), type(a).__name__) for n in _subtree(h)}
+        mine = reach(a)
+        if mine is None:
+            return False
+        mine |= set(fam)
+        chain = [a]  # its play: the item below the chain of Sequentials that holds the plays, from the root
+        while self.places[id(chain[-1])].parent is not None:
+            chain.append(self.places[id(chain[-1])].parent)
+        k = len(chain) - 1
+        while k > 0 and isinstance(chain[k], Sequential):
+            k -= 1
+        play = chain[k]
+        for leaf in _leaves([play]):
+            if leaf is a or not hasattr(leaf, "_handles") or self._before(leaf, a):
+                continue
+            theirs = reach(leaf)
+            if theirs is None or theirs & mine:
+                return False
+        stepped = {nid for nid, _ in self.__dict__.get("_stepped", set())}
+        for nid in mine:
+            n = fam.get(nid)
+            if n is None:
+                continue
+            if nid in stepped or _follows(n, "geometry") or any(_follows(n, p) for p in n.stated_properties()):
+                return False
+            for c in n.clips():
+                by = self.item_of.get(id(c.interval))
+                if by is not a and (by is None or not (self._before(by, a) or self._before(play, by))):
+                    return False  # a clip the tree does not place before it, or after its play
+        return True
 
     def _before(self, a: Item, b: Item) -> bool:
         """Whether `a` ends before `b` begins by the timeline's structure alone: their
