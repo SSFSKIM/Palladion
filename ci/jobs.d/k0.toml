@@ -29,12 +29,21 @@ timeout = 90
 # would skip for want of pld-ir, palladiond or pld-typeset-corpus fails instead: every host where
 # `unit` runs has all three from `needs = ["build"]` (the release build, the Rust crate's binary
 # included). They are on pytest alone, so ctest and ci-workflow --check never depend on them.
-# pytest runs whether ctest passed or not (the SDK's failures are reported in the same pass, as
-# c3-sdk's were beside unit's), and the job fails if either did.
+# pytest runs whether ctest passed or not, and the job fails if either did.
+#
+# ctest runs beside pytest, its output kept in the run's runtime directory and printed after
+# pytest's: its wall time is mostly one long test (pld_daemon_python) with the other cores idle.
+# pytest runs on pytest-xdist's workers, one per CPU (-n auto), each with a daemon runtime
+# directory of its own (the root conftest.py).
 name = "unit"
 hosts = ["mac", "linux"]
 needs = ["build"]
-run = "c=0; ctest --preset release -LE gpu || c=$?; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q && tools/gate ci-workflow --check && exit $c"
+run = '''t="$PALLADION_RUNTIME_DIR/unit-$PALLADION_GATE_HOST"; mkdir -p "$t"
+(c=0; ctest --preset release -LE gpu > "$t/ctest.log" 2>&1 || c=$?; echo $c > "$t/ctest.rc") &
+p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto || p=$?
+wait; echo "--- ctest (run beside pytest):"; cat "$t/ctest.log"; c=$(cat "$t/ctest.rc")
+w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
+exit $(( p ? p : c ? c : w ))'''
 groups = ["premerge"]
 
 [[job]]
