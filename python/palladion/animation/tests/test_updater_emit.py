@@ -13,11 +13,14 @@ pictures a built scene is held to within a play are V10's suspension golden's
 
 from __future__ import annotations
 
+import csv
 import functools
 import inspect
 import itertools
+import os
 import random
 import re
+import struct
 import types
 from collections import defaultdict, deque
 from fractions import Fraction
@@ -601,6 +604,41 @@ def _held_routes():
             m.set_x(float(next(c)))  # <-
 
         return step, "c", "a Counting, whose class has __next__", _marked(step), lambda: float(next(c))
+
+    def csv_reader(d, tmp_path, files):
+        rows = csv.reader(["1", "2"])
+
+        def step(m, dt):
+            m.set_x(float(next(rows)[0]))  # <-
+
+        return step, "rows", "a reader", _marked(step), lambda: float(next(rows)[0])
+
+    def csv_dict_reader(d, tmp_path, files):
+        """Pure Python of the standard library's: refused by its module's name too."""
+        rows = csv.DictReader(["x", "1", "2"])
+
+        def step(m, dt):
+            m.set_x(float(next(rows)["x"]))  # <-
+
+        return step, "rows", "a DictReader", _marked(step), lambda: float(next(rows)["x"])
+
+    def scandir(d, tmp_path, files):
+        (tmp_path / "1").write_text("")  # one entry: a moved iterator has none left
+        entries = os.scandir(tmp_path)
+        files.append(entries)
+
+        def step(m, dt):
+            m.set_x(float(next(entries).name))  # <-
+
+        return step, "entries", "a ScandirIterator", _marked(step), lambda: float(next(entries).name)
+
+    def struct_iter_unpack(d, tmp_path, files):
+        unpacked = struct.iter_unpack("<d", struct.pack("<2d", 1.0, 2.0))
+
+        def step(m, dt):
+            m.set_x(next(unpacked)[0])  # <-
+
+        return step, "unpacked", "a unpack_iterator", _marked(step), lambda: next(unpacked)[0]
 
     def handle_own_iterator_list(d, tmp_path, files):
         """Refused before the handle's view is made, which would iterate it: at the

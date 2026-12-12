@@ -145,13 +145,15 @@ An iterator the updater holds is no such read either: a value a step takes from 
 be taken once, at the compile, and held for every frame, where Manim's call takes the next
 one each frame. So wherever the capture meets one, the updater is refused by name at the
 capture, whether or not a step would advance it (`_unsteppable`: a generator, an iterator of
-`builtins`, `itertools` or `collections`, an io object that can be read (a closed one, or one
-whose `readable()` raises, counts), an object of a class of the author's that has
-`__next__`, however it got it (defined, inherited or assigned; a class is a library's where
-its module has a file that is palladion's own, in site-packages or under Python's prefix,
-and the author's otherwise, so a class whose module has no file counts as the author's: a
-notebook's cell, exec'd source, and a module built into Python, such as `csv.reader`'s and
-`os.scandir`'s), a handle among them, and a builtin method bound to any of these, such as
+the standard library's, known by its module's name (`sys.stdlib_module_names`), whether
+built in, a shared library or pure Python (`iter(...)`, `itertools.cycle`, `csv.reader`,
+`csv.DictReader`, `os.scandir`, `struct.iter_unpack`), an io object that can be read (a
+closed one, or one whose `readable()` raises, counts), an object of a class of the author's
+that has `__next__`, however it got it (defined, inherited or assigned; a class is a
+third-party library's or palladion's where its module has a file that is palladion's own,
+in site-packages or under Python's prefix, and the author's otherwise, so a class whose
+module has no file counts as the author's: a notebook's cell, exec'd source), a handle
+among them, and a builtin method bound to any of these, such as
 `f.readline` or `it.__next__`; a write-only file or `stderr`, written to, consumes nothing
 and traces). The capture meets what it rebinds: a closure's cells, the globals the code
 names, the defaults, a bound `self`, the attributes of an author's object or a
@@ -164,9 +166,8 @@ nothing iterates or calls the value, and the check itself calls nothing on it bu
 object's `readable()`. The values put before the timeline into a `SampledTable`, read at
 the seconds the updater counts, step as Manim's calls do. Not seen, so that a value taken
 there is held for every frame and the author's iterator moves:
-- an iterator of another library's class: numpy's (`array.flat`, `np.nditer`) pass through
-  as constants, as before, and so does a pure-Python one of the standard library's
-  (`csv.DictReader`);
+- an iterator of a third-party library's class: numpy's (`array.flat`, `np.nditer`) pass
+  through as constants, as before;
 - an iterator held as a dict's key, or inside an object array, a library's object, or an
   author's object or a `SimpleNamespace` kept on a handle's attribute, which no walk checks;
 - an iterator held as a set's member, or inside a named tuple or a frozenset: the capture's
@@ -1699,18 +1700,23 @@ def _author_class(cls) -> bool:
     return bool(file) and not (_internal(file) or "site-packages" in file or file.startswith(sys.base_prefix))
 
 
-_ITERATING = frozenset({"builtins", "itertools", "_collections"})  # their types with `__next__` are iterators
+def _standard(cls) -> bool:
+    """A class of Python's standard library, by its module's top-level name
+    (`sys.stdlib_module_names`, the same on every build of one Python version): built in, a
+    shared library or pure Python alike."""
+    return (getattr(cls, "__module__", None) or "").partition(".")[0] in sys.stdlib_module_names
 
 
 def _unsteppable(v) -> str | None:
     """What `v` is, as a refusal names it, where a step would advance it: a generator, an
-    iterator of `builtins`, `itertools` or `collections`, an io object that can be read (a
-    closed one, or one whose `readable()` raises, counted so), an object of a class of the
-    author's that has `__next__`, however it got it (`_library_class`; a handle's included),
-    or a builtin method bound to one of these (`f.readline`, `it.__next__`); None for
-    anything else (a write-only file, `stderr`, and their methods; a library's iterator).
-    Reads the type, its module, a bound method's `__self__` and an io object's `readable()`
-    only: nothing it does moves `v`."""
+    iterator of the standard library's (`_standard`: `builtins`, `itertools`, `csv`, `os`,
+    `struct` alike), an io object that can be read (a closed one, or one whose `readable()`
+    raises, counted so), an object of a class of the author's that has `__next__`, however
+    it got it (`_library_class`; a handle's included), or a builtin method bound to one of
+    these (`f.readline`, `it.__next__`); None for anything else (a write-only file,
+    `stderr`, and their methods; a third-party library's iterator). Reads the type, its
+    module, a bound method's `__self__` and an io object's `readable()` only: nothing it
+    does moves `v`."""
     cls = type(v)
     if cls is types.BuiltinMethodType or cls is types.MethodWrapperType:
         own = v.__self__
@@ -1724,7 +1730,7 @@ def _unsteppable(v) -> str | None:
         return f"a {cls.__name__}" if read else None
     if not hasattr(cls, "__next__"):
         return None
-    if cls is types.GeneratorType or cls.__module__ in _ITERATING:
+    if cls is types.GeneratorType or _standard(cls):
         return f"a {cls.__name__}"
     if not _library_class(cls):  # however the class got its `__next__`: defined, inherited, assigned
         return f"a {cls.__name__}, whose class has __next__"
@@ -1741,8 +1747,9 @@ def _real_of(h):
 
 
 def _library_class(cls) -> bool:
-    """A class of a library's, for `_unsteppable`'s test of `__next__` only: its module is
-    loaded and has a file that is palladion's own, in site-packages or under Python's
+    """A class of a third-party library's or palladion's, for `_unsteppable`'s test of
+    `__next__` only, after the standard library's are refused by name: its module is loaded
+    and has a file that is palladion's own, in site-packages or under Python's
     prefix. A class whose module has no file or is not loaded (a notebook's cell, `python
     -c`, stdin, exec'd source) is the author's. (`_author_class`, which the walk of an
     author's object follows, stays narrower.)"""
