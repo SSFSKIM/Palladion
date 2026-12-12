@@ -23,11 +23,12 @@ PLACEMENTS = ("(i) both top-level, X shorter than the play", "(ii) X top-level, 
               "(iv) X top-level, Y a member of a lag-1 AnimationGroup after a Wait")
 DEFAULT, VARIANTS = "off the grid, smooth", ("on the grid, smooth", "off the grid, unclamped linear")
 ORDERS = ("as listed", "reversed")
-CHANGESPEED = "ChangeSpeed around an .animate writer, shorter than its play (a Wait makes the play 1 s)"
+CHANGESPEED = {r: f"ChangeSpeed around an .animate writer ({r}), shorter than its play (a Wait makes the play 1 s)"
+               for r in ("smooth", "linear")}
 
 
 def names():
-    out = [CHANGESPEED]
+    out = list(CHANGESPEED.values())
     for pair in PAIRS:
         for order in ORDERS:
             out += [f"{pair} | {p} | {DEFAULT} | {order}" for p in PLACEMENTS]
@@ -54,7 +55,7 @@ def values(name, fps=30) -> np.ndarray:
 
 def test_golden_holds_exactly_the_grammar():
     assert GOLDEN["manim"] == "0.20.1"
-    assert sorted(CASES) == sorted(names()) and len(GOLDEN["cases"]) == len(names()) == 157
+    assert sorted(CASES) == sorted(names()) and len(GOLDEN["cases"]) == len(names()) == 158
     assert not [c for c in GOLDEN["cases"] if "error" in c]
 
 
@@ -63,7 +64,7 @@ def test_case_decodes_and_counts_are_manims(name):
     case = CASES[name]
     assert "30" in case["fps"] and set(case["fps"]) <= {"15", "30", "60"}
     run_time = max(duration(n) for n in case["spec"]["top"])
-    if name == CHANGESPEED:
+    if name in CHANGESPEED.values():
         run_time = 1.0  # the Wait beside it is longer than the ChangeSpeed
     for fps, run in case["fps"].items():
         n = run["frames"]
@@ -96,7 +97,12 @@ def test_an_unclamped_rate_overshoots_in_the_play_and_the_finish_shows_its_end()
     assert v[-2, 0] > 0.9 and np.allclose(v[-1], (0.5, 0.0, 0.0, 0.9))
 
 
-def test_a_changespeed_shorter_than_its_play_draws_its_begin_state_after_its_end():
-    v = values(CHANGESPEED)
+@pytest.mark.parametrize("rate", ["smooth", "linear"])
+def test_a_changespeed_shorter_than_its_play_draws_its_begin_state_after_its_end(rate):
+    """From its end to the play's end the begin state; at row N the finish's value, which the inner rate decides:
+    `smooth(1)` is the int 1 and `np.piecewise` truncates the end to 0 (the begin state), `linear(1)` the float 1.0
+    and row N shows alpha 1 (x = 1)."""
+    v = values(CHANGESPEED[rate])
     assert v[:, 0].max() > 0.5  # it moves inside its own run
-    assert np.allclose(v[15:, :], v[0])  # from its end to the play's end, and after it, its begin state
+    assert np.allclose(v[15:-1, :], v[0])  # from its end to the play's end, its begin state
+    assert np.allclose(v[-1], v[0] if rate == "smooth" else (1.0, 0.0, 0.0, 0.5))

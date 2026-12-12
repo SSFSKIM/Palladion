@@ -18,7 +18,8 @@ and four placements: (i) both top-level, X (0.35 s) shorter than the play (Y 0.7
 `Succession` member after a 0.2 s `Wait`; (iii) the reverse; (iv) X top-level, Y a member of a lag-1
 `AnimationGroup` after a 0.2 s `Wait`. Rates smooth, off the 30 fps grid; on placement (i) also on the grid
 (0.3 s, 0.6 s) and under an unclamped linear rate. Plus one `ChangeSpeed` around an `.animate`, shorter than its
-play. All at 30 fps; every fourth case also at 15 and 60.
+play, once with a smooth and once with a linear inner rate (they differ at row N: `CHANGESPEED_NOTE`). All at
+30 fps; every fourth case also at 15 and 60.
 
 Two behaviours of the release decide what these frames show: two top-level `.animate` writers of one object, where
 the later-listed one sets the whole object every frame, so the earlier one's change never shows; and several
@@ -125,6 +126,12 @@ def play(spec, fps):
     return {"frames": n, "values": f64(STATE["values"] + [STATE["after"]])}
 
 
+CHANGESPEED_NOTE = """A ChangeSpeed shorter than its play draws its animation's begin state from its own end to the
+play's end (the composed rate is 0 outside its pieces). At the finish, the composed rate is `np.piecewise` over
+the inner rate's value at 1: `smooth(1)` is the int 1, so the piecewise result is an int array and the end value
+truncates to 0 (the begin state again at row N); `linear(1)` is the float 1.0, and row N shows alpha 1."""
+
+
 # ---- the case grammar: V1's, from part 1's page (2026-12-12), over the class pairs with five or more owner plays
 GRAMMAR = "V1, part 1's page, 2026-12-12"
 X_RT, Y_RT, WAIT, GRID = 0.35, 0.7, 0.2, (0.3, 0.6)  # default timing off the 30 fps grid; the grid variant
@@ -166,9 +173,11 @@ def cases():
                         top = list(reversed(top))
                     out.append({"name": f"{a} + {b} | {pname} | {vname} | {order}",
                                 "spec": {"top": top}})
-    out.append({"name": "ChangeSpeed around an .animate writer, shorter than its play (a Wait makes the play 1 s)",
-                "spec": {"top": [{"w": "ChangeSpeed", "run_time": X_RT, "rate": "smooth", "second": False},
-                                 {"wait": 1.0}]}})
+    for rate in ("smooth", "linear"):  # the inner rate decides row N (see CHANGESPEED_NOTE)
+        out.append({"name": f"ChangeSpeed around an .animate writer ({rate}), shorter than its play (a Wait makes "
+                            "the play 1 s)",
+                    "spec": {"top": [{"w": "ChangeSpeed", "run_time": X_RT, "rate": rate, "second": False},
+                                     {"wait": 1.0}]}})
     return out
 
 
