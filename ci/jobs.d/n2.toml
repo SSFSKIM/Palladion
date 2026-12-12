@@ -38,6 +38,7 @@ hosts = ["mac", "linux"]
 run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_gpu_pass_graph_test pld_gpu_derive_test pld_gpu_core_test pld_gpu_symcheck_test pld_gpu_battery_graphs_test pld_gpu_battery_flow pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_gpu_|pld_scene' -LE gpu"
 timeout = 90
 
+[[job]]
 # On demand, on the Phase 1 writer's word only (no group: `tools/gate run gpu-hang --host mac`; never in gpu-battery):
 # Metal's queued wait times out after about 4 s and releases the work behind it, so a command buffer is kept busy for
 # over 5 s with a timestamp after it, inside a submission and at its end, and the layer must refuse that timestamp
