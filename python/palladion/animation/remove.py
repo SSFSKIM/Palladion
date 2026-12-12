@@ -12,7 +12,8 @@ scene itself edits its state at the start, wherever the call is written.
 Named differences: `Remove()` with no subjects raises `TypeError`, where Manim's
 `scene.remove()` with none is a no-op; where the scene-list model does not reach it, the
 subjects go off as given (`Remove`), which today is every scene holding a class off the
-model's table, anywhere; a member listed on its own goes off with its subject (`Remove`).
+model's table or two edits with no proven order, wherever they sit; a member listed on its
+own goes off with its subject (`Remove`).
 """
 
 from __future__ import annotations
@@ -39,8 +40,9 @@ class Remove(ManimAnimation):
 
     Named differences: where the scene-list model does not reach this item, what the lists
     hold here is not known, and the subjects go off as given, with their members. Today
-    any class off the model's table, anywhere in the scene, stops the model before the
-    timeline, so in such a scene `Remove` takes its subjects as given. A member of a
+    the model takes its stops, for a class off its table and for two edits with no proven
+    order, before the timeline, wherever they sit: in a scene with either, `Remove` takes
+    its subjects as given. A member of a
     subject that is also listed on its own goes off with the subject, where Manim keeps it
     listed: presence takes a handle off with every node below it (`presence`'s `remove`),
     so no answer of `removes` can keep a member drawn under a subject taken off."""
