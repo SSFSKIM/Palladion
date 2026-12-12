@@ -131,8 +131,11 @@ seen: it is made once, at the compile, on the author's object. A random draw is 
 read: one the trace reaches (a module function of `random` or `numpy.random`, a method of
 a `Generator`, `RandomState`, `BitGenerator` or `random.Random`, seeded or not, called by
 the updater or inside a library it calls) is refused at its line, since its value would be
-held for every frame (`_refusing_draws`). A generator made and seeded inside the call is
-refused too, though Manim then draws the same value each frame.
+held for every frame (`_refusing_draws`); the values drawn before the timeline into a
+`SampledTable`, read at the seconds the updater counts, step as Manim's draws do. A
+generator made and seeded inside the call is refused too, though Manim then draws the same
+value each frame. Not seen: a draw outside those generators (`os.urandom`, `uuid.uuid4()`)
+and one made from C or Cython code, which calls no Python method.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -882,9 +885,14 @@ def _run(fns, handle, dt, split, inject) -> tuple:
 # author called, and the event comes before the call runs, so the author's generator is
 # left as it was.
 _GENERATORS = (random.Random, np.random.Generator, np.random.RandomState, np.random.BitGenerator)
-_NOT_DRAWS = frozenset({"getstate", "setstate", "seed", "get_state", "set_state"})
+_NOT_DRAWS = frozenset({"getstate", "setstate", "seed", "get_state", "set_state", "spawn", "jumped", "advance"})
 _BOUND = (types.BuiltinMethodType, types.MethodType)
 _WATCHING: list = []  # the tool id while a trace watches (a trace inside a trace watches once)
+# palladion's own modules the trace runs through that call no generator: a call site there
+# whose callee is no generator's method is watched no more for the rest of the trace
+_QUIET = tuple(f"{_PKG}{p}" for p in ("expr/", "core/", "mobject/values.py", "mobject/animate.py",
+                                        "mobject/frame.py", "mobject/lowering.py", "mobject/manim_math.py",
+                                        "mobject/guards.py", "mobject/placement.py", "animation/updaters.py"))
 
 
 def _drawn(callee, first):
@@ -917,16 +925,24 @@ def _refusing_draws(fn):
     """Refuses a draw `fn` reaches while it runs, at its line (the author's frame nearest
     the call: a library's draw is named at the author's call into it)."""
     mon = sys.monitoring
-    tool = None if _WATCHING else next((i for i in (3, 4, 2, 0, 1, 5) if mon.get_tool(i) is None), None)
-    if tool is None:  # watched already (or, with every tool id taken, not at all)
+    if _WATCHING:  # a trace inside a trace: watched already
         yield
         return
+    tool = next((i for i in (3, 4, 2, 0, 1, 5) if mon.get_tool(i) is None), None)
+    if tool is None:
+        held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
+        raise RuntimeError(
+            f"{_updater_name(fn)} cannot be traced: the trace watches its calls for random draws through "
+            f"sys.monitoring, and all six of its tool ids are held by other tools ({held}). Run the build without "
+            "the tool that holds them.")
     thread = threading.get_ident()
 
     def on_call(code, offset, callee, first):
         got = _drawn(callee, first)
-        if got is None or threading.get_ident() != thread:
-            return
+        if threading.get_ident() != thread:
+            return None
+        if got is None:
+            return mon.DISABLE if code.co_filename.startswith(_QUIET) else None
         frame = sys._getframe(1)
         while frame is not None and not _author_file(frame.f_code.co_filename):
             frame = frame.f_back
@@ -934,7 +950,9 @@ def _refusing_draws(fn):
         raise UpdaterRefused(
             f"{_updater_name(fn)} draws a random value at {_where(site)} ({_draw_name(*got)}): its step is traced "
             "once, at the compile, so the value drawn there would be held for every frame, where Manim draws a new "
-            "one each frame. Draw the value before the timeline and have the updater read it as a constant.")
+            "one each frame. Draw the values before the timeline into SampledTable(0, T, values), one for each "
+            "frame of the T seconds the updater runs and one more, and read them in the updater with "
+            "sampled(table, t), t the seconds it has counted (t += dt).")
 
     mon.use_tool_id(tool, "palladion: random draws in an updater's trace")
     _WATCHING.append(tool)

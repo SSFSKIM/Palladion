@@ -249,13 +249,74 @@ def test_a_random_draw_in_an_updater_is_refused_at_its_line_and_the_remedy_build
     with pytest.raises(UpdaterRefused, match=(
             rf"^{_upd(step)} draws a random value at test_updater_emit\.py:{line} \({re.escape(name)}\): its step "
             r"is traced once, at the compile, so the value drawn there would be held for every frame, where Manim "
-            r"draws a new one each frame\. Draw the value before the timeline and have the updater read it as a "
-            r"constant\.$")):
+            r"draws a new one each frame\. " + re.escape(REMEDY) + "$")):
         scene(d, timeline=Sequential(Wait(0.5))).to_wire()
     assert _state(gen) == before  # refused before it drew
-    d, value = dot("d"), np.random.default_rng(7).normal()  # the remedy as worded
-    d.add_updater(lambda m, dt: m.shift(C.RIGHT * value * dt))
+    _drawn_before(dot("d"), 0.5).to_wire()
+
+
+REMEDY = ("Draw the values before the timeline into SampledTable(0, T, values), one for each frame of the T seconds "
+          "the updater runs and one more, and read them in the updater with sampled(table, t), t the seconds it has "
+          "counted (t += dt).")
+
+
+def _drawn_before(d, T, values=None):
+    """The remedy as worded (`REMEDY`), on `d` over a wait of `T` seconds."""
+    from palladion.expr import SampledTable, sampled
+
+    if values is None:
+        values = np.random.default_rng(7).normal(size=round(T * FPS) + 1)
+    table, counted = SampledTable(0, T, values), {"t": 0.0}
+
+    def jitter(m, dt):
+        counted["t"] += dt
+        m.set_x(sampled(table, counted["t"]))
+
+    d.add_updater(jitter)
+    return scene(d, timeline=Sequential(Wait(T)))
+
+
+def test_the_remedy_for_a_draw_steps_through_the_values_drawn_before(emitting, pld_ir, tmp_path):
+    """Frame k shows the k-th value drawn, as Manim's k-th call draws its k-th."""
+    values = np.random.default_rng(7).normal(size=FPS + 1)
+    ev = golden.Evaluated(pld_ir, _drawn_before(dot("d"), 1.0, values), tmp_path)
+    for k in range(1, FPS + 1):
+        assert x(ev, "d", k) == pytest.approx(values[k], abs=1e-9)
+
+
+def test_making_or_moving_a_generator_draws_nothing(emitting):
+    rng = np.random.default_rng(3)
+
+    def step(m, dt):
+        rng.spawn(1)
+        rng.bit_generator.jumped()
+        np.random.PCG64(1).advance(5)
+        m.shift(C.RIGHT * dt)
+
+    d = dot("d")
+    d.add_updater(step)
     scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_with_no_monitoring_tool_id_free_the_build_fails_by_name(emitting):
+    import sys
+
+    mon, taken = sys.monitoring, []
+    try:
+        for i in range(6):
+            if mon.get_tool(i) is None:
+                mon.use_tool_id(i, "a test's tool")
+                taken.append(i)
+        d = dot("d")
+        d.add_updater(mover())
+        with pytest.raises(RuntimeError, match=r"^the updater move cannot be traced: the trace watches its calls for "
+                                               r"random draws through sys\.monitoring, and all six of its tool ids "
+                                               r"are held by other tools \(.*a test's tool.*\)\. Run the build "
+                                               r"without the tool that holds them\.$"):
+            scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    finally:
+        for i in taken:
+            mon.free_tool_id(i)
 
 
 def _upd(fn) -> str:
