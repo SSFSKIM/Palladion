@@ -30,16 +30,36 @@ def by_name(prefix: str) -> list:
     return [c for c in GOLDEN["cases"] if c["name"].startswith(prefix)]
 
 
+# The cases the plan names, fixed here and not read from the golden, so a case dropped from the file fails.
+NAMED = ("snap: an undecorated f(t) = t under", "snap: an undecorated f(t) = t*t under",
+         "succession: a 0.11 s and a 0.14 s linear member in a 0.25 s play, group rate linear",
+         "succession: a 0.11 s and a 0.14 s linear member in a 0.25 s play, group rate smooth",
+         "subframe:", "lagged:", "succession_one_object (builders share", "succession_one_object (builder snap",
+         "succession_one_object (absolute")
+
+
+@pytest.mark.parametrize("prefix", NAMED)
+def test_each_named_case_is_present_once(prefix):
+    assert len(by_name(prefix)) == 1, prefix
+
+
 @pytest.mark.parametrize("case", GOLDEN["cases"], ids=lambda c: c["name"][:50])
 def test_case_decodes_and_counts_are_manims(case):
     assert GOLDEN["manim"] == "0.20.1" and case["fps"] == 30
     assert len(case["runs"]) == len(case["plays"])
     clock = 0.0
     for run in case["runs"]:
-        assert len(run["present"]) == run["frames"] + 1
+        rows, units = run["frames"] + 1, sum(run["members"])
+        assert len(run["members"]) == len(case["watch"]) and all(m >= 1 for m in run["members"])
+        assert len(run["points"]) == units
         for p in run["points"]:
             frames = [decode(f) for f in p] if isinstance(p, list) else list(decode(p))
-            assert len(frames) == run["frames"] + 1 and all(np.isfinite(f).all() for f in frames)
+            assert len(frames) == rows
+            assert all(f.ndim == 2 and f.shape[1] == 3 and np.isfinite(f).all() for f in frames)
+        style = decode(run["style"])
+        assert style.shape == (rows, units, 9) and np.isfinite(style).all()
+        assert len(run["present"]) == rows and all(len(r) == units for r in run["present"])  # per family member
+        assert len(run["calls"]) == rows
         steps = len(np.arange(0, max(run["run_time"], T), T))
         # a play steps np.arange's count, one frame written a step; a static wait steps none and writes
         # int(d / (1/fps)) frozen frames at once
@@ -81,6 +101,18 @@ def test_subframe_plays_and_waits_are_one_frame():
     assert (play["written"], static["written"], live["written"]) == (1, 1, 1)
     assert (play["frames"], static["frames"], live["frames"]) == (1, 0, 1)
     assert np.allclose(centres(group, 0)[:, 1], 1.0)  # the zero-length member's end from the first frame
+
+
+def test_lagged_members_move_as_manims_clock_says():
+    """Each member's alpha is clip(alpha_group * 1.6 - start, 0, 1) at alpha_group = k/30/0.55 (and 1 after the
+    play), so the three dots start, overlap and end apart; a motionless record fails here."""
+    case, = by_name("lagged:")
+    run = case["runs"][0]
+    ag = np.array([k * T / 0.55 for k in range(17)] + [1.0])
+    want = np.clip(ag[:, None] * 1.6 - np.array([0.0, 0.3, 0.6])[None, :], 0.0, 1.0)
+    got = np.stack([centres(run, m)[:, 0] for m in range(3)], axis=1)
+    assert run["frames"] == 17 and np.allclose(got, want, atol=1e-9, rtol=0)
+    assert got[0].tolist() == [0.0, 0.0, 0.0] and np.allclose(got[-1], 1.0) and got[8, 0] > got[8, 1] > got[8, 2]
 
 
 def test_two_members_on_one_object():

@@ -1,0 +1,7 @@
+succx.jsonl (palladion-cpu, 8 wide, 04:34:32Z-04:54:23Z on 2026-12-12)  7,374 lines  f69cf015495c86d4ab14665907928bf30249e2f65c270ef475315f3d63128255
+playlist.py (as run: the ordered pass's playlist-rerun.py, SUCC_EXACT=1)   ca5147825672c48791918cfcdda755165aa7bb8fb70365fefb009f3a9720e723
+drive.py (as run; adds DT0_DUMP, SUCC_EXACT, PREV_TEST and the steps2 mode)  0500927a100ba1906c8869be5c6e02c31b004e941724a5aae6d1966831cff2dd
+pick-succx.json (485 units, 1,442 scenes)                               2e28b74c240ec809ed565e58ca4cc85c0b4a9f3b7ab2ff566a7f69327993e479
+succx_summary.py                                                        58790f5fc705f218850073e4b57209f29a0cda723ce4f2e462a61c721c0671ca
+remover_split.py                                                        a0d4db71d2a303aafb861521db62426ed842511691d13448fa5e241a3051a2ff
+(the drive.py landed beside this file held the as-run file's code under the ledger's docstring when this record landed, compared by syntax tree; it has since gained the lines of the writers pass and of steps3)

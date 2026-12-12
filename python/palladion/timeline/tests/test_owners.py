@@ -44,6 +44,7 @@ from palladion.timeline import scenelist as SL
 from palladion.timeline.compile import Compiler
 from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENERATED
 
+ROWS = json.loads((Path(__file__).parent / "scenelist_gen" / "rows.json").read_text())
 MANIM = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())
 LAGGED = json.loads((Path(__file__).parent / "scenelist_gen" / "lagged.json").read_text())
 PADDING = json.loads((Path(__file__).parent / "scenelist_gen" / "padding.json").read_text())
@@ -2007,18 +2008,38 @@ def test_an_edit_of_manims_members_the_model_cannot_follow_is_refused():
         s.to_wire()
 
 
-def test_p1_3_an_owner_is_judged_against_the_sdks_members():
-    """Manim's search puts `p` into `h` before the timeline where the SDK's does not (the
-    SDK's `h` holds `[x, y]`); the replacements `p -> u -> p` leave Manim's `h` as it was
-    before the timeline, `[p, y]`, which is not the SDK's: the fade of `h` is refused."""
+def test_p1_3_a_bring_to_back_of_a_group_off_the_lists_leaves_h_listed_as_manims():
+    """`bring_to_back(VGroup(y))` removes by identity, as Manim's: the new group is on no
+    list, so `h` stays listed, and the replace before the timeline finds `x` in `h` in the
+    SDK's search as in Manim's (`h` holds `[p, y]`, the record's). The replacements
+    `p -> u -> p` leave Manim's `h` as it was, which is the SDK's: the fade of `h` builds.
+    (Before `bring_to_back` removed by identity, it dissolved `h` in the SDK's lists, the
+    SDK's search missed `x`, and the fade of `h` was refused.)"""
     x, y, p, u = Square(), Circle(), Triangle(), Star()
     h = VGroup(x, y)
     s = TL.Scene(fps=30)
     s.add(h)
     s.bring_to_back(VGroup(y))
     s.replace(x, p)
+    names = {id(x): "x", id(y): "y", id(p): "p", id(u): "u", id(h): "h"}
+    assert [names.get(id(m)) for m in h.submobjects] == R3["p1_3"]["before"] == R3["p1_3"]["h"]
+    assert [id(m) for m in s._handles] == [id(m) for m in s._manim.mobjects]
     s.timeline = Sequential(ReplacementTransform(p, u), ReplacementTransform(u, p), FadeOut(h))
-    assert _named(refused(s), p=p, y=y) == R3["p1_3"]["h"]
+    s.to_wire()
+
+
+def test_bring_to_back_of_a_group_off_the_lists_takes_none_of_its_members_off():
+    """Manim's `bring_to_back` is its `remove` (by identity) then a prepend: with `r, p, q`
+    listed, `bring_to_back(VGroup(p))` lists `[h, r, p, q]` and paints `r, p, q`, `p` at its
+    last entry (the pinned Manim's, run by hand under the recorders' rule). The SDK's list
+    and its root's paint order are those."""
+    r, p, q = Square(key="r"), Circle(key="p"), Triangle(key="q")
+    s = TL.Scene(fps=30)
+    s.add(r, p, q)
+    h = VGroup(p)
+    s.bring_to_back(h)
+    assert [id(m) for m in s._handles] == [id(m) for m in s._manim.mobjects] == [id(h), id(r), id(p), id(q)]
+    assert [c.key for c in s.core.root.children] == ["r", "p", "q"]
 
 
 def test_p1_4_a_descendant_of_the_replaced_source_brought_back_refuses_the_covered_fade():
@@ -2442,17 +2463,24 @@ ANIMS = {"FadeIn": FadeIn, "FadeOut": FadeOut, "Indicate": Indicate, "Wait": Wai
 
 def _writable(case) -> bool:
     """A recorded timeline the SDK can write: its adds before its first play (a scene's
-    `add` is frame 0's here), and no `Transform` (refused here) or replacement with its
-    flag set off."""
+    `add` is frame 0's here), or after a play where the record reads the lists right after
+    (an `add` or `remove` step then a `lists` step: `Scene.add` or `Scene.remove` between
+    plays, which the SDK writes as an `Add` of no length standing alone or as V5's
+    `Remove`, `Script`), and no `Transform` (refused here) or replacement with its flag set
+    off."""
     steps = case["steps"]
     first = next((i for i, (s, _) in enumerate(steps) if s == "play"), len(steps))
-    if any(s != "play" for s, _ in steps[first:]):
+    for i in range(first, len(steps)):
+        step = steps[i][0]
+        if step in ("add", "remove") and i + 1 < len(steps) and steps[i + 1][0] == "lists" or \
+                step == "lists" and steps[i - 1][0] in ("add", "remove") or step == "play":
+            continue
         return False
 
     def ok(a):
         return a["a"] != "Transform" and a.get("replace") is not False and all(ok(x) for x in a.get("anims", ()))
 
-    return all(ok(a) for s, arg in steps[first:] for a in arg)
+    return all(ok(a) for s, arg in steps[first:] if s == "play" for a in arg)
 
 
 class Script:
@@ -2474,6 +2502,9 @@ class Script:
             lines += ["import palladion.rate as R", "from palladion.animation import ChangeSpeed, "
                       "ShowSubmobjectsOneByOne, Unwrite, Write",
                       "from palladion.morph import ClockwiseTransform, CounterclockwiseTransform"]
+        if any(st == "remove" and k > next((i for i, (x, _) in enumerate(c["steps"]) if x == "play"), k)
+               for k, (st, _) in enumerate(c["steps"])):  # V5's, or the tests' stand-in (`remove_standin`)
+            lines.append("from palladion.animation.remove import Remove")
         lines.append(f"s = TL.Scene(fps={self.fps})")
         for n, cls in c["leaves"].items():
             lines.append(f"{n} = {cls}()")
@@ -2482,8 +2513,15 @@ class Script:
         for n, members in c["groups"]:
             lines.append(f"{n} = VGroup({', '.join(members)})")
         plays = []
-        for step, arg in c["steps"]:
-            if step == "add":
+        opened = next((i for i, (s, _) in enumerate(c["steps"]) if s == "play"), len(c["steps"]))
+        for k, (step, arg) in enumerate(c["steps"]):
+            if step == "lists":  # the record's read of the lists after `Scene.add` or `Scene.remove` between plays
+                continue
+            if step in ("add", "remove") and k > opened:  # between plays: an `Add` of no length, V5's `Remove`
+                lines.append(f"i_{step}{k} = {step.capitalize()}({', '.join(arg)})")
+                at_line[len(lines)] = f"{step}{k}"
+                plays.append(f"i_{step}{k}")
+            elif step == "add":
                 lines.append(f"s.add({', '.join(arg)})")
             elif step == "add_foreground":
                 lines.append(f"s.add_foreground_mobjects({', '.join(arg)})")
@@ -2514,9 +2552,12 @@ class Script:
             call = f"ChangeSpeed({held}, {{{', '.join(f'{float(k)}: {v}' for k, v in a['speedinfo'].items())}}})"
         elif kind == "Wait":
             call = f"Wait({a.get('run_time', 1)})"
-        elif kind in ("FadeIn", "FadeOut", "Indicate", "ShowSubmobjectsOneByOne"):
+        elif kind in ("FadeIn", "FadeOut", "Indicate", "ShowSubmobjectsOneByOne", "Add"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             call = f"{kind}({', '.join(ms)}{timing})"
+        elif kind == "animate":  # its timing given to `.animate(...)`, then its methods (vectors as lists)
+            chain = "".join(f".{m}({', '.join(repr(x) for x in args)})" for m, args in a["methods"])
+            call = f"{a['m']}.animate{f'({timing[2:]})' if timing else ''}{chain}"
         elif kind in ("Write", "Unwrite"):
             call = f"{kind}({a['m']}{''.join(f', {k}={a[k]}' for k in ('reverse', 'remover') if k in a)}{timing})"
         else:
@@ -2560,7 +2601,7 @@ def _sdk_length(a) -> float:
 
         return _segments({float(k): v for k, v in a["speedinfo"].items()})[1] * _sdk_length(a["anims"][0])
     if kind not in ("AnimationGroup", "LaggedStart", "Succession"):
-        return float(a.get("run_time", 1.0))
+        return float(a.get("run_time", 0.0 if kind == "Add" else 1.0))
     lag = a.get("lag_ratio", {"AnimationGroup": 0.0, "LaggedStart": 0.05, "Succession": 1.0}[kind])
     end, start = 0.0, 0.0
     for x in a["anims"]:
@@ -2741,7 +2782,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
             item = item._copy_of
         return label[id(item)]
 
-    root = SL.from_timeline(s.timeline, s.core.frame)
+    root = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True)  # as the model's verdicts play it
     steps = root.children if isinstance(root, SL.Seq) else [root]
     assert all(isinstance(p, (SL.Play, SL.Par)) for p in steps), case["name"]
 
@@ -2766,7 +2807,7 @@ def _compiled_states(case, tmp_path, fps: int = 30):
             at, kind = label_of(anim.item), type(anim).__name__
             made = getattr(anim, "group", None) if kind in ("AnimationGroup", "LaggedStart", "Succession") else \
                 anim.mobject if kind in ("FadeTransform", "FadeTransformPieces", "Wait", "ShowSubmobjectsOneByOne") or (
-                    isinstance(spec[at].get("m"), list)) else None  # a fade of several: the SDK's group of them
+                    isinstance(spec.get(at, {}).get("m"), list)) else None  # a fade of several: the SDK's group of them
             if made is not None:
                 names[id(made)], objs[at] = at, made
                 if kind != "Wait":
@@ -2778,8 +2819,10 @@ def _compiled_states(case, tmp_path, fps: int = 30):
     for play, want in zip(steps, case["after"], strict=True):
         got = SL.run(sl, play, fps=float(s.frame_rate), guard=True)[-1]  # a Parallel's: after its last
         n = lambda xs: [names.get(id(x), repr(x)) for x in xs]  # noqa: E731
-        yield {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects),
-               "members": {g: n(got.members(objs[g])) for g in recorded if g in want.get("members", {})}}
+        out = {"mobjects": n(got.mobjects), "foreground": n(got.foreground_mobjects)}
+        if "members" in want:  # not after `Scene.add` between plays (a `lists` step reads the lists alone)
+            out["members"] = {g: n(got.members(objs[g])) for g in recorded if g in want["members"]}
+        yield out
 
 
 def test_a_lagged_group_of_unequal_members_leaves_manims_lists(tmp_path):
@@ -2923,6 +2966,80 @@ def test_the_ported_kinds_leave_manims_lists_in_the_replay_and_the_compile(tmp_p
                      "key_map", "AnimationGroup", "LaggedStart", "Succession"}, kinds
     assert min(writes[o] for o in "ghk") >= 20, writes  # each owner first on the list in some races
     assert len(PORTED["cases"]) >= 220 and plays >= 650 and compiled >= 500, (plays, compiled)
+
+
+def test_the_table_rows_leave_manims_lists_in_the_replay_and_the_compile(tmp_path, remove_class):
+    """`rows.json` (`scenelist_gen/rows.py`): `.animate` (Manim's `_MethodAnimation`) and
+    `Add` where their list effects show: on an object not yet on the scene, a group's
+    member listed or not, an object already on, several at once, beside another animation
+    in one play, inside an `AnimationGroup`, a `LaggedStart` and a `Succession`, each
+    followed by a replacement that reads where the play left its subject; and `Scene.add`
+    between plays (an `add` step after a play, its lists recorded), which the SDK writes as
+    an `Add` of no length standing alone and the model's verdicts play as `SL.SceneAdd`:
+    of an absent object, one already on, a listed group's member, an owner, with a
+    foreground, twice in a row; and `Scene.remove` between plays, which the SDK writes as
+    V5's `Remove` (or the tests' stand-in, `remove_standin`) and the verdicts play as
+    `SL.SceneRemove`: C3's acceptance cases (a group not listed holding a listed object,
+    alone or a listed group's member: nothing comes off; a listed group's member: the group
+    split), a listed object, an object not on the lists, a listed owner and one not listed,
+    several, a foreground object and beside one. The model, guards on and off, leaves the
+    pinned Manim's lists and members at every play's start and after every play (and the
+    lists after each `Scene.add` and `Scene.remove`) in the replay of each, and guards on in
+    the compile of each (the SDK writes every one as one play per Manim play, and one per
+    `Scene.add` and `Scene.remove`)."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    plays = compiled = adds = 0
+    kinds: set = set()
+    for case in ROWS["cases"]:
+        plays += Replay(case).run(guard=True)
+        Replay(case).run()
+        assert _writable(case) and _plays_as_in_manim(case), case["name"]
+        compiled += _compiled_as_in_manim(case, tmp_path)
+        kinds |= _kinds(case)
+        adds += sum(st == "lists" for st, _ in case["steps"])
+    assert kinds >= {"animate", "Add", "AnimationGroup", "LaggedStart", "Succession", "FadeOut",
+                     "ReplacementTransform"}, kinds
+    assert sum(st == "remove" for c in ROWS["cases"] for st, _ in c["steps"]) >= 11
+    assert len(ROWS["cases"]) >= 45 and adds >= 18 and compiled == plays + adds >= 137 + 18, (plays, adds, compiled)
+
+
+@pytest.mark.parametrize("name", [c["name"] for c in ROWS["removed"]])
+def test_scene_remove_before_the_timeline_leaves_manims_list_and_draws_it(name, tmp_path):
+    """`rows.json`'s `removed`: `Scene.remove` before the timeline, which Manim's
+    `restructure_mobjects` makes by identity (`extract_families=False`): a group not on
+    the lists takes nothing off, a listed group holding what is removed is split (an
+    object with points of its own holding members too, as the SDK's `Square` with members
+    added is). The scene's drawn list (`Scene._handles`) and Manim's (`_manim.mobjects`)
+    are the record's."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    case = next(c for c in ROWS["removed"] if c["name"] == name)
+    Replay(case).run()
+    path = tmp_path / f"{name}.py"
+    path.write_text(Script(case).source()[0])
+    ns = runpy.run_path(str(path))
+    s = ns["s"]
+    named = {id(ns[k]): k for k in [*case["leaves"], *(n for n, _, _ in case.get("parents", ())), *dict(case["groups"])]}
+    want = case["after"][0]["mobjects"]
+    assert [named.get(id(h), repr(h)) for h in s._manim.mobjects] == want
+    assert [named.get(id(h), repr(h)) for h in s._handles] == want
+
+
+def test_scene_remove_of_an_owners_member_keeps_the_owner_drawn_whole():
+    """The named difference: an SDK owner (its node draws its members) whose member is
+    removed before the timeline stays in the drawn list, the member pruned out of its
+    tree, where Manim's list dissolves it into its other members (`removed_owner_member`'s
+    record: `[r]`)."""
+    from palladion.mobject.embed import InWorld
+
+    p, r = Square(), Circle()
+    o = InWorld(p, r, key="o")
+    s = TL.Scene(fps=30)
+    s.add(o)
+    s.remove(p)
+    assert s._handles == [o] and list(o.submobjects) == [r]
+    assert s._manim.mobjects == [r]
 
 
 def _from_record(case, tmp_path, fps: int = 60):

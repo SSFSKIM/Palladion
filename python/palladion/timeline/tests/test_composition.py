@@ -161,8 +161,8 @@ def test_the_layer_methods_reach_into_a_collection_as_manims_restructure() -> No
     assert root_order(s) == ["b", "c", "d", "a"]
     (a, b, c, d), s = fresh()
     s.add(a, d)
-    s.bring_to_back(M.Group(d, b))  # a collection moved takes its family out of the list first
-    assert root_order(s) == ["d", "b", "a"]
+    s.bring_to_back(M.Group(d, b))  # Manim's remove of the group, by identity, takes nothing off: its
+    assert root_order(s) == ["b", "a", "d"]  # list is [G(d, b), a, d], d painted at its last entry (pinned run)
 
 
 def test_remove_and_clear_take_what_leaves_out_of_the_foreground() -> None:

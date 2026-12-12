@@ -40,7 +40,14 @@ member lists, so that record's header names the TeX it ran under.
   (`"anims"`: the one it holds, `"speedinfo"`), `ClockwiseTransform`,
   `CounterclockwiseTransform`, `Write` and `Unwrite` (`"m"`, `"reverse"`, `"remover"`), and on a
   `TransformMatchingShapes` `"transform_mismatches"`, `"fade_transform_mismatches"` and
-  `"key_map"` (part name -> part name, given to Manim as their keys).
+  `"key_map"` (part name -> part name, given to Manim as their keys). The table rows'
+  record (`rows.py`) adds: `animate` (`"m"`, `"methods"`: `[[method, [args]], ...]`, each an
+  argument list given positionally, a list as a vector; Manim's `_MethodAnimation`, built by
+  `.animate`, `"run_time"` given to `.animate(...)`), kept to methods both sides apply alike
+  and that change no member (`shift`, `scale`, `rotate`), so Manim's alignment of the
+  subject with its target pads nothing; and `Add` (`"m"`, a name or a list of names, whose
+  group of several is named by its label, as a fade's; Manim's default run time 0, at which
+  a play of it alone raises).
 - `after`: one entry per play: `{"mobjects": [...], "foreground": [...], "members":
   {group: [...]}}`, or `{"raises": "Could not find"}` for a play whose clean-up Manim's
   `Scene.replace` refuses (the case ends there). Objects are named by the case's names
@@ -87,6 +94,7 @@ import sys
 from pathlib import Path
 
 import manim as M
+import numpy as np
 
 OUT = Path(__file__).resolve().parent / "scenelist.json"
 GENERATOR = "python/palladion/timeline/tests/scenelist_gen/generate.py"
@@ -187,7 +195,13 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             anim = M.Wait(**kw)
             give_name(anim.mobject, label)
             return anim
-        if kind in ("FadeIn", "FadeOut"):
+        if kind == "animate":  # Manim's `_MethodAnimation` (a MoveToTarget), as `Scene.play` builds it
+            builder = objs[a["m"]].animate(**kw) if kw else objs[a["m"]].animate
+            for method, args in a["methods"]:
+                builder = getattr(builder, method)(*(np.array(x, dtype=float) if isinstance(x, list) else x
+                                                     for x in args))
+            return builder
+        if kind in ("FadeIn", "FadeOut", "Add"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             anim = getattr(M, kind)(*(objs[x] for x in ms), **kw)
             if len(ms) > 1:

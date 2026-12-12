@@ -1,0 +1,41 @@
+population: 4514 scenes that ran without raising (play-count scenes excluded); writers_error lines 0
+plays where two or more leaves share a family member: 227 plays; 147 scenes, 89 files, 69 videos
+  with a sharing writer that ends before the play: 127 plays; 76 scenes, 37 files, 31 videos
+  with a sharing writer inside a Succession or a lagged group (LaggedStart, AnimationGroup lag > 0): 41 plays; 15 scenes, 14 files, 14 videos
+  two Transform-family items sharing a member whose changed properties differ: 78 plays; 57 scenes, 45 files, 35 videos; whose are equal: 21 plays; 13 scenes, 12 files, 9 videos
+  a sharing writer that ends before the play with a rate that moves past 1, then a sharer starting after a gap: 0 plays; 0 scenes, 0 files, 0 videos
+by class pair (plays):
+  Create + FadeOut: 88 plays; 63 scenes, 24 files, 19 videos
+  FadeIn + _MethodAnimation: 38 plays; 17 scenes, 14 files, 11 videos
+  FadeOut + _MethodAnimation: 22 plays; 14 scenes, 13 files, 10 videos
+  FadeIn + FadeOut: 22 plays; 6 scenes, 6 files, 6 videos
+  _MethodAnimation + _MethodAnimation: 22 plays; 21 scenes, 18 files, 15 videos
+  FadeIn + MoveAlongPath: 16 plays; 1 scenes, 1 files, 1 videos
+  FadeOut + MoveAlongPath: 16 plays; 1 scenes, 1 files, 1 videos
+  Rotate + _MethodAnimation: 12 plays; 6 scenes, 6 files, 3 videos
+  FadeOut + FadeOut: 8 plays; 8 scenes, 6 files, 4 videos
+  Indicate + _MethodAnimation: 7 plays; 7 scenes, 7 files, 7 videos
+  FadeIn + Indicate: 6 plays; 5 scenes, 4 files, 4 videos
+  Write + _MethodAnimation: 5 plays; 4 scenes, 4 files, 3 videos
+  Create + Indicate: 2 plays; 2 scenes, 2 files, 1 videos
+  FadeIn + Rotate: 1 plays; 1 scenes, 1 files, 1 videos
+  MoveAlongPath + _MethodAnimation: 1 plays; 1 scenes, 1 files, 1 videos
+  ApplyFunction + _MethodAnimation: 1 plays; 1 scenes, 1 files, 1 videos
+two or more _MethodAnimation leaves on the identical mobject (equal families), by placement:
+  any: 11 plays; 10 scenes, 9 files, 8 videos
+  both top-level: 7 plays; 6 scenes, 5 files, 4 videos
+  in one Succession: 4 plays; 4 scenes, 4 files, 4 videos
+two Transform-family sharers whose changed properties differ, by placement (and: the later-listed changes nothing the earlier changes):
+  both top-level: 74 plays; 56 scenes, 44 files, 34 videos; later-listed disjoint: 41 plays; 33 scenes, 28 files, 21 videos
+  mixed: 3 plays; 1 scenes, 1 files, 1 videos; later-listed disjoint: 3 plays; 1 scenes, 1 files, 1 videos
+  in one lagged group: 1 plays; 1 scenes, 1 files, 1 videos; later-listed disjoint: 0 plays; 0 scenes, 0 files, 0 videos
+  any later-listed disjoint: 44 plays; 33 scenes, 28 files, 21 videos
+_MethodAnimation pairs in one play, by how their families stand, then by placement:
+  identical mobject: 11 plays; 10 scenes, 9 files, 8 videos
+    both top-level: 7 plays; 6 scenes, 5 files, 4 videos
+    in one Succession: 4 plays; 4 scenes, 4 files, 4 videos
+  inside the other's family, parent first: 9 plays; 9 scenes, 7 files, 5 videos
+    both top-level: 9 plays; 9 scenes, 7 files, 5 videos
+  inside the other's family, child first: 2 plays; 2 scenes, 2 files, 2 videos
+    both top-level: 2 plays; 2 scenes, 2 files, 2 videos
+  families only overlap: 0 plays; 0 scenes, 0 files, 0 videos
