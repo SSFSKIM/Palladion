@@ -2673,10 +2673,8 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
         it->second->gpuStartNs = gpuStartNs, it->second->gpuEndNs = gpuEndNs;
-        if (failed) {
-            it->second->failed = true;
-            countAgainst(*it->second, what);
-        }
+        if (failed) it->second->failed = true;
+        if (failed || !what.empty()) countAgainst(*it->second, what);
     }
     pump();
 }

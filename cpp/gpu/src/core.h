@@ -233,8 +233,9 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
-    // A submission ended on the GPU: cleanly, or failed with the device's verdict (`what`, counted as one error). Its
-    // GPU start and end in nanoseconds where the device timed it (0: unknown).
+    // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when a
+    // non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start and
+    // end in nanoseconds where the device timed it (0: unknown).
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0) = 0;
     // The device is lost: every outstanding submission fails (Vulkan's lost device).

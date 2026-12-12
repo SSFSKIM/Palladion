@@ -276,8 +276,12 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
 
 // A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
 // than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
-// The same submitted pair runs first on the fresh device, so a pair that never reads (the timestamps themselves, or
-// their bracket check) is told apart from entries that did not come back; each read prints its values and commit times.
+// The same submitted pair runs first on the fresh device, so a pair that never reads is told apart from entries that
+// did not come back; each read prints its values and commit times. Which way a "none" fails is settled: the bracket
+// check holds a zero-length commit (Brackets.AZeroLengthCommitIsInOrder, from this test's own figures on the mini), so
+// the check is right and the timestamps need no work placed beside them; an entry Metal did not write is an error the
+// device counts, which noErrors reports by name. The cause suspected on the mini, a dropped list's never committed
+// command buffer reused, is removed (device_mtl.mm, ~MtlList), and this test is its evidence.
 namespace {
 // A list of two Timestamp passes, submitted; what each read gave (none, a value, or kTimestampNotYet).
 std::pair<std::optional<uint64_t>, std::optional<uint64_t>> submittedPair(Device& d, const PassGraph& g, const char* when) {

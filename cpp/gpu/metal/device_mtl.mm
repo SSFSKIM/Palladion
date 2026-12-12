@@ -258,7 +258,8 @@ public:
     std::vector<id<MTLBuffer>> chunks;
     uint64_t chunkUsed = kPushChunk;
     bool nativeOpen = false, ended = false;
-    bool encoded = false;  // an encoder was opened in `cmd`
+    bool encoded = false;    // an encoder was opened in `cmd`
+    bool committed = false;  // its pieces were committed (submit): only then are its command buffers reused
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
 };
 
@@ -970,6 +971,12 @@ MtlList::~MtlList() {
         [cmd endCommandBuffer];
         pieces.push_back({cmd, false});
     }
+    // A list never submitted (refused or dropped) gives back no command buffer: they are released here, before their
+    // allocator goes back, as cpp/rhi reuses a command buffer only once committed. When this backend reused dropped
+    // lists' ended, never committed command buffers, the next list's first commit ran zero-length and its timestamp
+    // read unwritten (the mini, gate run 20261212-043330): the suspected cause, which Timestamps.AListNeverSubmitted
+    // GivesItsEntriesBack confirms or refutes.
+    if (!committed) pieces.clear();
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
     // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
@@ -1300,7 +1307,8 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
             if (!n) continue;
-            const MtlList& list = static_cast<MtlList&>(*n);
+            MtlList& list = static_cast<MtlList&>(*n);
+            list.committed = true;
             size_t stamp = 0;
             for (const Piece& p : list.pieces) {
                 if (!p.empty) commits.back().push_back(p.cmd);
@@ -1453,12 +1461,22 @@ void MtlBackend::complete() {
             std::lock_guard<std::mutex> l(m);
             Tracked& t = tracked[serial];
             std::map<uint32_t, uint64_t> byPass;
+            size_t unwritten = 0;
             for (auto [pass, e] : entries) {
                 NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
                 uint64_t v = 0;
                 if (d.length >= sizeof(MTL4TimestampHeapEntry))
                     v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
+                unwritten += v == 0;  // an invalidated entry reads 0: never written (cpp/rhi's rule, carried)
                 byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
+            }
+            // A submission whose timestamps were not all written publishes none of them, and the device reports it
+            // (an error counted against the submission, which still completes): a bracket check that holds says
+            // nothing about an entry Metal never wrote.
+            if (unwritten && !failed) {
+                what = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
+                       " timestamps of submission " + std::to_string(serial) + " were not written";
+                for (auto& [pass, v] : byPass) v = 0;
             }
             t.values.clear();
             for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
