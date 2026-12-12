@@ -11,11 +11,16 @@ A package is built in place under the bootstrap lock and becomes usable when its
 `.complete` marker exists; only a view refers to packages, and a view is published
 by atomic rename after every package it names is complete. So a published install
 never changes, and an interrupted bootstrap leaves nothing anyone uses.
+
+A package marked `extra = "<name>"` belongs to that extra, not to the view: only
+`--extra <name>` builds it (after the extra's apt packages), into pkgs/ like any other,
+and the view carries only its env, in env.sh, whether or not this machine built it.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import fnmatch
 import hashlib
@@ -35,7 +40,7 @@ PLATFORMS = ("macos-arm64", "linux-x86_64")
 KNOWN_KEYS = {
     "name", "version", "kind", "platforms", "url", "sha256", "strip", "subdir", "exclude",
     "bin", "path", "prefix_path", "env", "env_prepend", "args", "extra_args", "source_subdir",
-    "after", "python", "packages", "prefix_dirs", "patches", "native", *PLATFORMS,
+    "after", "python", "packages", "prefix_dirs", "patches", "native", "extra", *PLATFORMS,
 }
 SOURCE_KINDS = {"cmake", "configure", "make", "meson"}  # the kinds that build from a source tree
 EXTRA_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -156,11 +161,13 @@ def check_recipe(d: dict, root: Path) -> None:
         raise SystemExit(f"bootstrap: {name}: native is for the meson kind (its native file's [binaries])")
     if "native" in d and not (isinstance(d["native"], dict) and all(isinstance(v, str) and v for v in d["native"].values())):
         raise SystemExit(f"bootstrap: {name}: native is a table of {{ <meson binary> = <program or path> }}")
-    for key, value in d.get("native", {}).items():
-        # a package a native program comes from is an input: in the key and built first
+    # a package a template names is an input: in the recipe's key and built before it
+    templated = [(f"native {k}", v) for k, v in d.get("native", {}).items()]
+    templated += [(key, a) for key in ("args", "extra_args") for a in d.get(key, []) if isinstance(a, str)]
+    for where, value in templated:
         for ref in re.findall(r"\{dep:([^}]*)\}", value):
             if ref not in d.get("after", []):
-                raise SystemExit(f"bootstrap: {name}: native {key} names {{dep:{ref}}}, which is not in its after")
+                raise SystemExit(f"bootstrap: {name}: {where} names {{dep:{ref}}}, which is not in its after")
     if "patches" not in d:
         return
     if d.get("kind") not in SOURCE_KINDS:
@@ -207,6 +214,59 @@ def recipe_hashes(deps: list[dict], platform: str, root: Path | None = None) -> 
         hashes[d["name"]] = hashlib.sha256(blob.encode()).hexdigest()[:16]
     assert set(hashes) == set(by_name)
     return hashes
+
+
+def check_extras(deps: list[dict], system: dict, platform: str) -> None:
+    """A dependency marked `extra = "<name>"` is a package of that extra (one of the platform's
+    apt_extras): built only by `tools/bootstrap --extra <name>`, never part of the install view.
+    So nothing outside the extra builds against it, and it gives the view only its `env`, which
+    env.sh exports whether or not this machine built it (never a bin link, a PATH entry or a
+    prefix, which would name a package that may not exist)."""
+    defined = system.get(platform, {}).get("apt_extras", {})
+    extra_of = {d["name"]: d.get("extra") for d in deps}
+    env_of: dict[str, str] = {}
+    # the view's own variables, which an export of an extra's would replace on every machine
+    reserved = {"PATH", "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH", "PYTHONPATH",  # and tools/env's own:
+                "PALLADION_ROOT", "PALLADION_DEPS", "PALLADION_PLATFORM", "PALLADION_INSTALL"} | {
+        k for d in deps if "extra" not in d for k in d.get("env_prepend", {})}
+    for d in deps:
+        x = d.get("extra")
+        for k, v in [*d.get("env", {}).items(), *d.get("env_prepend", {}).items()] if x is None else ():
+            for ref in re.findall(r"\{dep:([^}]*)\}", v):
+                if extra_of.get(ref) is not None:
+                    raise SystemExit(f"bootstrap: {d['name']}: {k} names {{dep:{ref}}}, a package of the extra "
+                                     f"{extra_of[ref]}, which the view does not hold; export it from that extra's package")
+        for k, v in d.get("env", {}).items() if x is not None else ():
+            if k in reserved:
+                raise SystemExit(f"bootstrap: {d['name']}: {k} is the view's own (its search paths, tools/env's variables and the base "
+                                 "packages' env_prepend); a package of an extra exports only a variable of its own")
+            for ref in re.findall(r"\{dep:([^}]*)\}", v):
+                if ref not in d.get("after", []):
+                    raise SystemExit(f"bootstrap: {d['name']}: env {k} names {{dep:{ref}}}, which is not in its after")
+        if x is not None and x not in defined:
+            raise SystemExit(f"bootstrap: {d['name']}: extra {x!r} is not an extra of {platform} "
+                             f"(the lock defines: {', '.join(sorted(defined)) or 'none'})")
+        for key in ("bin", "path", "env_prepend"):
+            if x is not None and key in d:
+                raise SystemExit(f"bootstrap: {d['name']}: a package of an extra lends the view only its env, not {key}")
+        for i in [*d.get("after", [])] + ([d["python"]] if "python" in d else []):
+            if extra_of.get(i) is not None and extra_of[i] != x:
+                raise SystemExit(f"bootstrap: {d['name']} builds against {i}, a package of the extra {extra_of[i]}, "
+                                 f"and is not one itself")
+        for k in d.get("env", {}):
+            if k in env_of and (x is not None or extra_of[env_of[k]] is not None):
+                raise SystemExit(f"bootstrap: {k} is set by both {env_of[k]} and {d['name']}, one of them a package of an extra")
+            env_of[k] = d["name"]
+
+
+def render(ctx: "Ctx", s: str, prefix: Path, dirs: dict[str, Path]) -> str:
+    """A template ({prefix}, {cache}, {dep:NAME}) against the packages' planned directories."""
+    s = s.replace("{prefix}", str(prefix)).replace("{cache}", str(ctx.cache))
+    return re.sub(r"\{dep:([^}]*)\}", lambda m: str(dirs[m.group(1)]), s)
+
+
+def pkg_dir(ctx: "Ctx", d: dict, hashes: dict) -> Path:
+    return ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
 
 
 # ------------------------------------------------------------------ helpers
@@ -268,6 +328,41 @@ class Ctx:
         else:
             env["CC"], env["CXX"] = "clang", "clang++"
         return env
+
+
+# What an extra's packages are built with, whatever the caller's environment: these variables by
+# name and a fixed system PATH, then what each recipe adds (Ctx.build_env). A machine where
+# tools/env sourced a published view (any dependency root's) builds them as a cold one does.
+EXTRA_BUILD_NAMES = {
+    "HOME", "USER", "LOGNAME", "LANG", "TZ", "TMPDIR",                        # the host's identity and locale
+    "PALLADION_DEPS", "PALLADION_UV", "UV_PYTHON_INSTALL_DIR",               # tools/bootstrap's own
+    "PALLADION_BUILD_LOAD", "MAKEFLAGS",                                     # how hard the machine may be loaded
+    "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",  # how downloads leave it
+}
+SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def extra_build_environ(environ, deps_root: Path) -> dict[str, str]:
+    """PALLADION_DEPS is the root this run resolved, set or defaulted: tools/env exports it even
+    at the default, which tools/bootstrap leaves unset."""
+    env = {k: v for k, v in environ.items() if k in EXTRA_BUILD_NAMES or k.startswith("LC_")}
+    env["PATH"] = SYSTEM_PATH
+    env["PALLADION_DEPS"] = str(deps_root)
+    return env
+
+
+@contextlib.contextmanager
+def process_environ(env: dict[str, str]):
+    """Run the block with exactly `env` as this process's environment (every subprocess it
+    starts inherits it), and the caller's back afterwards."""
+    saved = dict(os.environ)
+    os.environ.clear()
+    os.environ.update(env)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def sha256_file(p: Path) -> str:
@@ -637,17 +732,23 @@ def ensure_apt(pkgs: list[str], sources: list[dict], dry: bool) -> list[tuple[st
     return apt_versions(pkgs)
 
 
+def refuse_without_sudo(extras: dict[str, list[str]]) -> None:
+    """Stop, naming them, when the extras' apt packages are missing and cannot be installed here."""
+    miss = missing_apt([p for ps in extras.values() for p in ps])
+    if miss and os.geteuid() != 0 and not passwordless_sudo():
+        raise SystemExit(f"bootstrap: the extra {', '.join(extras)} needs {', '.join(miss)}, and this machine has "
+                         "no passwordless sudo (`sudo -n`), so nothing was installed; have someone with sudo run "
+                         f"`sudo apt-get install {' '.join(miss)}`, then run this again")
+
+
 def ensure_extras(ctx: Ctx, system: dict, extras: dict[str, list[str]], dry: bool) -> list[tuple[str, str, str]]:
     """Install the extras' packages this machine lacks, as the base list's are; return
     (extra, package, version) for each. Without passwordless sudo, stop before apt, naming
     them: the base install is published already and stays as it is."""
     req = system.get(ctx.platform, {})
     pkgs = [p for ps in extras.values() for p in ps]
-    miss = missing_apt(pkgs)
-    if miss and not dry and os.geteuid() != 0 and not passwordless_sudo():
-        raise SystemExit(f"bootstrap: the extra {', '.join(extras)} needs {', '.join(miss)}, and this machine has "
-                         "no passwordless sudo (`sudo -n`), so nothing was installed; have someone with sudo run "
-                         f"`sudo apt-get install {' '.join(miss)}`, then run this again")
+    if not dry:
+        refuse_without_sudo(extras)
     ensure_apt(pkgs, req.get("apt_sources", []), dry)
     return [(name, *pv) for name, ps in extras.items() for pv in apt_versions(ps)]
 
@@ -664,13 +765,17 @@ def print_extras(found: list[tuple[str, str, str]]) -> None:
         print(f"extra {name}: {pkg} {version}")
 
 
-def require_extras(system: dict, platform: str, names: list[str], environ=os.environ) -> None:
+def require_extras(system: dict, platform: str, names: list[str], environ=os.environ,
+                   built: list[tuple[dict, Path, str]] = ()) -> None:
     """`tools/bootstrap --require-extra`: pass only where every package of each extra is
-    installed on this machine now, printing their versions; otherwise fail, naming the
-    extra, what is missing, the machine and the command that fixes it."""
+    installed on this machine now, its apt packages and the packages of the lock it builds
+    (`built`: (dependency, its directory, recipe hash)), printing their versions; otherwise
+    fail, naming the extra, what is missing, the machine and the command that fixes it."""
     extras = extras_of(system, platform, names)
     for name, pkgs in extras.items():
-        if miss := missing_apt(pkgs):
+        miss = missing_apt(pkgs) + [f"the package {d['name']} {d['version']} (not built)"
+                                    for d, p, _ in built if d["extra"] == name and not is_complete(p)]
+        if miss:
             machine = environ.get("PALLADION_GATE_MACHINE", "")
             if environ.get("GITHUB_ACTIONS") == "true":
                 where = "this hosted runner"
@@ -683,11 +788,25 @@ def require_extras(system: dict, platform: str, names: list[str], environ=os.env
             raise SystemExit(f"bootstrap: the extra {name!r} is not installed on {where}: "
                              f"{', '.join(miss)} missing; {fix}")
     print_extras([(name, *pv) for name, ps in extras.items() for pv in apt_versions(ps)])
+    print_extra_packages([(d, h) for d, _, h in built if d["extra"] in extras])
+
+
+def is_complete(prefix: Path) -> bool:
+    """A package exists only once published, complete: recipe.json is written before the rename."""
+    return prefix.is_dir() and (prefix / "recipe.json").is_file()
+
+
+def print_extra_packages(built: list[tuple[dict, str]]) -> None:
+    for d, h in built:
+        print(f"extra {d['extra']}: {d['name']} {d['version']} ({d['kind']}) {h}")
 
 
 # ------------------------------------------------------------------ the install view
 
-def write_view(ctx: Ctx, deps: list[dict], hashes: dict, lock_hash: str, dest: Path) -> None:
+def write_view(ctx: Ctx, deps: list[dict], hashes: dict, lock_hash: str, dest: Path,
+               extra_env: dict[str, str] | None = None) -> None:
+    """The view of the base packages `deps`. `extra_env` (the env of the extras' packages) is
+    exported by env.sh alone: those packages may be absent here, so no build reads them."""
     stage = Path(tempfile.mkdtemp(prefix=f".staging-{lock_hash}-", dir=ctx.base))
     (stage / "bin").mkdir()
     path_dirs, prefixes, pcs = [str(dest / "bin")], [], []
@@ -722,7 +841,7 @@ def write_view(ctx: Ctx, deps: list[dict], hashes: dict, lock_hash: str, dest: P
           f"export PATH={q(':'.join(path_dirs))}\":$PATH\"",
           f"export CMAKE_PREFIX_PATH={q(':'.join(prefixes))}",
           f"export PKG_CONFIG_PATH={q(':'.join(pcs))}"]
-    sh += [f"export {k}={q(v)}" for k, v in sorted(env.items())]
+    sh += [f"export {k}={q(v)}" for k, v in sorted({**env, **(extra_env or {})}.items())]
     sh += [f"export {k}={q(':'.join(v))}\"${{{k}:+:${k}}}\"" for k, v in sorted(prepend.items())]
     (stage / "env.sh").write_text("\n".join(sh) + "\n")
 
@@ -762,8 +881,8 @@ def gb(n: int) -> str:
     return f"{n / 1e9:.2f} GB"
 
 
-def live_lock_hashes() -> set[str]:
-    """Lock hashes of every checkout on this machine that a build may use."""
+def live_roots() -> set[Path]:
+    """Every checkout on this machine that a build may use."""
     roots: set[Path] = set()
     r = subprocess.run(["git", "-C", str(ROOT), "worktree", "list", "--porcelain"], capture_output=True, text=True)
     for line in r.stdout.splitlines():
@@ -773,18 +892,33 @@ def live_lock_hashes() -> set[str]:
     for pat in ("c1/*", "actions-runner-work/*/*/*"):  # tools/on checkouts, CI runner checkouts
         roots |= {p for p in home.glob(pat) if p.is_dir()}
     roots |= {Path(p) for p in os.environ.get("PALLADION_GC_EXTRA_ROOTS", "").split(":") if p}
-    out = set()
-    for root in roots:
-        env = root / "tools" / "env"
-        if env.is_file() and (root / "deps.lock").is_file():
-            r = subprocess.run([str(env), "--lock-hash"], capture_output=True, text=True)
-            if r.returncode == 0:
-                out.add(r.stdout.strip())
+    return {r for r in roots if (r / "tools" / "env").is_file() and (r / "deps.lock").is_file()}
+
+
+def lock_hash_at(root: Path) -> str | None:
+    r = subprocess.run([str(root / "tools" / "env"), "--lock-hash"], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def live_extra_packages(ctx: Ctx, roots: set[Path]) -> set[str] | None:
+    """The package directories the extras of these checkouts' locks name (no view lists them);
+    None when a lock cannot be read here, so that gc cannot tell what that checkout needs."""
+    out: set[str] = set()
+    for root in sorted(roots):
+        try:
+            deps = [r for r in (resolve(d, ctx.platform) for d in load_lock(lock_bytes(root))["deps"]) if r]
+            hashes = recipe_hashes(deps, ctx.platform, root)
+        except (SystemExit, OSError, ValueError) as e:
+            log(f"cannot read the lock of {root} ({e}); keeping every package")
+            return None
+        out |= {pkg_dir(ctx, d, hashes).name for d in deps if "extra" in d}
     return out
 
 
 def inventory(ctx: Ctx, gc: bool) -> None:
-    live = live_lock_hashes()
+    roots = live_roots()
+    live = {h for h in map(lock_hash_at, roots) if h}
+    extra_pkgs = live_extra_packages(ctx, roots)
     views = sorted(p for p in ctx.base.iterdir() if p.is_dir() and (p / "manifest.json").is_file()) if ctx.base.is_dir() else []
     keep_pkgs: set[str] = set()
     print(f"installs under {ctx.base}:")
@@ -801,7 +935,7 @@ def inventory(ctx: Ctx, gc: bool) -> None:
     removable = []
     for p in pkgs:
         s = dir_size(p)
-        state = "live" if p.name in keep_pkgs else "unreferenced"
+        state = "live" if p.name in keep_pkgs or extra_pkgs is None or p.name in extra_pkgs else "unreferenced"
         print(f"  {p.name:55} {state:12} {gb(s)}")
         if state != "live":
             removable.append(p)
@@ -825,9 +959,11 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="list installs and packages with sizes and whether a current checkout uses them")
     ap.add_argument("--gc", action="store_true", help="remove installs and packages no current checkout's lock refers to")
     ap.add_argument("--extra", action="append", default=[], metavar="NAME",
-                    help="also install the lock's apt_extras NAME on this machine (repeatable)")
+                    help="also install the lock's apt_extras NAME on this machine, then build the lock's "
+                         "packages marked extra = NAME (repeatable)")
     ap.add_argument("--require-extra", action="append", default=[], metavar="NAME",
-                    help="install nothing: fail unless every package of extra NAME is installed here now (repeatable)")
+                    help="install nothing: fail unless every package of extra NAME, apt's and the lock's, is "
+                         "installed here now (repeatable)")
     a = ap.parse_args()
     if a.require_extra and (a.extra or a.dry_run or a.list or a.gc):
         ap.error("--require-extra only checks this machine; run it on its own")
@@ -845,7 +981,12 @@ def main() -> int:
             inventory(ctx, a.gc)
         return 0
     if a.require_extra:
-        require_extras(load_lock(lock_bytes(ROOT))["system"], platform, a.require_extra)
+        lock = load_lock(lock_bytes(ROOT))
+        deps = [r for r in (resolve(d, platform) for d in lock["deps"]) if r is not None]
+        hashes = recipe_hashes(deps, platform)
+        check_extras(deps, lock["system"], platform)
+        require_extras(lock["system"], platform, a.require_extra,
+                       built=[(d, pkg_dir(ctx, d, hashes), hashes[d["name"]]) for d in deps if "extra" in d])
         return 0
 
     if missing := missing_prerequisites(ROOT):
@@ -859,18 +1000,27 @@ def main() -> int:
     dest = ctx.base / lock_hash
     deps = [r for r in (resolve(d, platform) for d in lock["deps"]) if r is not None]
     hashes = recipe_hashes(deps, platform)
+    check_extras(deps, lock["system"], platform)
     extras = extras_of(lock["system"], platform, a.extra)
+    base = [d for d in deps if "extra" not in d]
+    wanted = [d for d in deps if d.get("extra") in extras]  # the packages of the extras asked for
+
+    def plan(ds: list[dict]) -> None:
+        for d in ds:
+            p = pkg_dir(ctx, d, hashes)
+            print(f"{d['name']:18} {d['version']:12} {'reuse' if is_complete(p) else 'build'}  {p}")
 
     if dest.is_dir() and (a.dry_run or not extras):
         print_versions(dest, "present")
         print_extras(ensure_extras(ctx, lock["system"], extras, dry=True))
+        plan(wanted)
         return 0
     if a.dry_run:
-        for d in deps:
-            p = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
-            print(f"{d['name']:18} {d['version']:12} {'reuse' if p.is_dir() else 'build'}  {p}")
+        plan(base + wanted)
         print_extras(ensure_extras(ctx, lock["system"], extras, dry=True))
         return 0
+
+    packaged = {x: extras[x] for x in extras if any(d["extra"] == x for d in wanted)}
 
     ctx.base.mkdir(parents=True, exist_ok=True)
     with open(ctx.base / ".bootstrap.lock", "w") as lk:
@@ -879,22 +1029,55 @@ def main() -> int:
         except BlockingIOError:
             log("waiting for another bootstrap on this machine")
             fcntl.flock(lk, fcntl.LOCK_EX)
+        # The apt packages of an extra that builds packages come first: a machine that cannot get
+        # them is refused by name before anything is built. An extra of apt packages alone comes
+        # after the base install, which stands if it fails.
+        found = ensure_extras(ctx, lock["system"], packaged, dry=False)
         if dest.is_dir():
             print_versions(dest, "present")
         else:
-            publish(ctx, lock, deps, hashes, lock_hash, dest)
-        # after the view, which never records them: an extra that fails leaves the base install whole
-        print_extras(ensure_extras(ctx, lock["system"], extras, dry=False))
+            # the extras' exports name their packages where they will be, whether built here or not
+            planned = {d["name"]: pkg_dir(ctx, d, hashes) for d in deps}
+            extra_env = {k: render(ctx, v, planned[d["name"]], planned) for d in deps if "extra" in d
+                         for k, v in d.get("env", {}).items()}
+            publish(ctx, lock, base, hashes, lock_hash, dest, extra_env)
+        # after the view, which never records them: an extra that fails leaves the base install whole.
+        # Its apt packages first, then the packages of the lock it builds, which may need them; each
+        # extra's packages build beside the base packages and its own only, as when asked for alone.
+        found += ensure_extras(ctx, lock["system"], {x: extras[x] for x in extras if x not in packaged}, dry=False)
+        print_extras(sorted(found, key=lambda f: list(extras).index(f[0])))
+        # every program an extra's recipes run (downloads, unpacking, patch, uv, the build) gets the
+        # environment constructed by name, so a warm machine builds them as a cold one does
+        with process_environ(extra_build_environ(os.environ, deps_root)):
+            for x in extras:
+                ctx.specs = {d["name"]: d for d in base}
+                ctx.pkg_dirs = {d["name"]: pkg_dir(ctx, d, hashes) for d in base}
+                for name, secs in build_packages(ctx, [d for d in wanted if d["extra"] == x], hashes).items():
+                    log(f"built {name} in {secs:.0f} s")
+        print_extra_packages([(d, hashes[d["name"]]) for d in wanted])
     return 0
 
 
-def publish(ctx: Ctx, lock: dict, deps: list[dict], hashes: dict, lock_hash: str, dest: Path) -> None:
-    """Build what the lock's packages lack and publish the view, by rename."""
+def publish(ctx: Ctx, lock: dict, deps: list[dict], hashes: dict, lock_hash: str, dest: Path,
+            extra_env: dict[str, str] | None = None) -> None:
+    """Build what the lock's base packages lack and publish the view, by rename."""
     system = ensure_system(ctx, lock["system"], dry=False)
+    built = build_packages(ctx, deps, hashes)
+    write_view(ctx, deps, hashes, lock_hash, dest, extra_env)
+    for name, secs in built.items():
+        log(f"built {name} in {secs:.0f} s")
+    for k, v in system:
+        print(f"{k:24} {v}")
+    print_versions(dest, "published")
+
+
+def build_packages(ctx: Ctx, deps: list[dict], hashes: dict) -> dict[str, float]:
+    """Build, in lock order, the packages of `deps` this machine lacks; each is published under
+    pkgs/ by rename once complete. Returns the seconds each build took."""
     (ctx.pkgs / ".build").mkdir(parents=True, exist_ok=True)
     built = {}
     for d in deps:
-        prefix = ctx.pkgs / f"{d['name']}-{d['version']}-{hashes[d['name']]}"
+        prefix = pkg_dir(ctx, d, hashes)
         ctx.specs[d["name"]] = d
         if prefix.is_dir() and not (prefix / "recipe.json").is_file():
             shutil.rmtree(prefix)  # left half-built by a bootstrap that built in place
@@ -910,12 +1093,7 @@ def publish(ctx: Ctx, lock: dict, deps: list[dict], hashes: dict, lock_hash: str
                 shutil.rmtree(work, ignore_errors=True)
             built[d["name"]] = time.time() - t0
         ctx.pkg_dirs[d["name"]] = prefix
-    write_view(ctx, deps, hashes, lock_hash, dest)
-    for name, secs in built.items():
-        log(f"built {name} in {secs:.0f} s")
-    for k, v in system:
-        print(f"{k:24} {v}")
-    print_versions(dest, "published")
+    return built
 
 
 def print_versions(dest: Path, state: str) -> None:

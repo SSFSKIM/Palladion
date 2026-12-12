@@ -2,8 +2,12 @@
 tools/env and the bootstrap, and recipe hashes that move only with their inputs."""
 
 import importlib.util
+import json
+import os
+import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -670,3 +674,403 @@ def test_a_patch_changed_after_the_lock_was_read_is_refused_when_applied(tmp_pat
     with pytest.raises(SystemExit, match=r"m: the patch deps.d/n2/m/fix.patch has sha256 .*, the lock says"):
         m.build()
     assert m.lines() == []
+
+
+# ------------------------------------------------------------------ an extra's packages (deps marked `extra`)
+
+LLVM_EXTRA_LOCK = """schema = 1
+[system.linux-x86_64]
+apt = ["clang-20"]
+apt_extras = { cpu-vulkan = ["llvm-20-dev"] }
+
+[[dep]]
+name = "tool"
+version = "1"
+kind = "archive"
+prefix_path = false
+"""
+
+MESA = """
+[[dep]]
+name = "mesa"
+version = "25.3.6"
+kind = "archive"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+after = ["tool"]
+env = { PALLADION_LAVAPIPE_ICD = "{prefix}/share/vulkan/icd.d/lvp_icd.x86_64.json" }
+"""
+
+
+class WithPackages(Bootstrapped):
+    """Bootstrapped, with a recipe kind that builds for real into the scratch tree (a file naming
+    the package), recording each build in order beside the apt commands."""
+
+    def __init__(self, tmp_path, monkeypatch, capsys, lock, offered=True, **kw):
+        super().__init__(tmp_path, monkeypatch, capsys, lock=lock, **kw)
+        if offered:
+            self.apt.offered.add("llvm-20-dev")
+        self.built = []
+        self.events = []
+        apt_run = self.apt.run
+
+        def recorded_apt(cmd, **k):
+            if "install" in cmd:
+                self.events.append(("apt", cmd[-1]))
+            apt_run(cmd, **k)
+
+        self.apt.run = recorded_apt
+
+        self.lent = {}
+        self.environ = {}
+
+        def kind(ctx, dep, prefix, work):
+            self.environ[dep["name"]] = dict(os.environ)
+            self.built.append(dep["name"])
+            self.events.append(("build", dep["name"]))
+            self.lent[dep["name"]] = ctx.lent_bins(dep)
+            tree = work / "tree"
+            (tree / "share").mkdir(parents=True)
+            (tree / "bin").mkdir()
+            (tree / "share" / "what").write_text(dep["name"])
+            return tree
+
+        monkeypatch.setitem(bootstrap.RECIPES, "archive", kind)
+        monkeypatch.setattr(bootstrap, "ROOT", self.root)
+
+    def pkg(self, name):
+        snap = bootstrap.lock_bytes(self.root)
+        deps = [d for d in (bootstrap.resolve(x, "linux-x86_64") for x in bootstrap.load_lock(snap)["deps"]) if d]
+        h = bootstrap.recipe_hashes(deps, "linux-x86_64", self.root)
+        d = next(d for d in deps if d["name"] == name)
+        return self.dest.parent / "pkgs" / f"{name}-{d['version']}-{h[name]}"
+
+
+def view_files(dest):
+    return {p.relative_to(dest).as_posix(): (os.readlink(p) if p.is_symlink() else p.read_text())
+            for p in sorted(dest.rglob("*")) if p.is_symlink() or p.is_file()}
+
+
+def test_without_the_flag_the_view_differs_from_todays_only_by_the_exported_path(tmp_path, monkeypatch, capsys):
+    """Today's view is the one the same lock without the extra's packages gives (what today's
+    bootstrap, which knows no `extra`, publishes for it)."""
+    today = WithPackages(tmp_path / "today", monkeypatch, capsys, LLVM_EXTRA_LOCK)
+    today()
+    b = WithPackages(tmp_path / "extra", monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA)
+    rc, out = b()
+    assert rc == 0 and b.built == ["tool"] and not b.pkg("mesa").exists()
+    assert not any("llvm-20-dev" in c for c in b.apt.ran) and "mesa" not in out
+    t, e = view_files(today.dest), view_files(b.dest)
+    # the paths of the two fixtures' install roots differ; the shared package's path is the same pkgs/ entry
+    t = {k: v.replace(str(today.dest.parent.parent.parent), "<deps>") for k, v in t.items()}
+    e = {k: v.replace(str(b.dest.parent.parent.parent), "<deps>") for k, v in e.items()}
+    t = {k: v.replace(today.dest.name, "<hash>") for k, v in t.items()}
+    e = {k: v.replace(b.dest.name, "<hash>") for k, v in e.items()}
+    assert set(t) == set(e) == {"env.sh", "env.cmake", "manifest.json"}
+    assert e["env.cmake"] == t["env.cmake"]
+    strip = lambda m: {**json.loads(m), "created": None}  # noqa: E731
+    assert strip(e["manifest.json"]) == strip(t["manifest.json"])
+    added = [ln for ln in e["env.sh"].splitlines() if ln not in t["env.sh"].splitlines()]
+    assert [ln for ln in t["env.sh"].splitlines() if ln not in e["env.sh"].splitlines()] == []
+    icd = b.pkg("mesa") / "share/vulkan/icd.d/lvp_icd.x86_64.json"
+    assert added == [f"export PALLADION_LAVAPIPE_ICD='{str(icd).replace(str(b.dest.parent.parent.parent), '<deps>')}'"]
+
+
+def test_the_flag_ensures_the_apt_package_and_then_builds_the_extras_packages(tmp_path, monkeypatch, capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA)
+    rc, _ = b()
+    view = view_files(b.dest)
+    rc, out = b("--extra", "cpu-vulkan")
+    assert rc == 0 and b.built == ["tool", "mesa"]
+    assert b.events.index(("apt", "llvm-20-dev")) < b.events.index(("build", "mesa"))
+    assert (b.pkg("mesa") / "share/what").read_text() == "mesa" and (b.pkg("mesa") / "recipe.json").is_file()
+    assert view_files(b.dest) == view  # the published view is never rewritten
+    assert f"extra cpu-vulkan: mesa 25.3.6 (archive) {b.pkg('mesa').name.rsplit('-', 1)[1]}" in out
+    rc, out = b("--extra", "cpu-vulkan")  # a second run builds nothing
+    assert rc == 0 and b.built == ["tool", "mesa"] and "extra cpu-vulkan: mesa 25.3.6" in out
+
+
+def test_the_flag_on_a_first_bootstrap_gets_the_extras_apt_package_first(tmp_path, monkeypatch, capsys):
+    """An extra that builds packages ensures its apt packages before anything is built."""
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA)
+    rc, out = b("--extra", "cpu-vulkan")
+    assert rc == 0 and b.events == [("apt", "llvm-20-dev"), ("apt", "clang-20"), ("build", "tool"), ("build", "mesa")]
+    assert out.index("(published)") < out.index("extra cpu-vulkan: mesa")
+
+
+def test_the_flag_on_a_host_lacking_the_apt_package_fails_by_name_before_building_the_extra(tmp_path, monkeypatch,
+                                                                                            capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA, installed={"clang-20"}, sudo=False)
+    b()
+    with pytest.raises(SystemExit, match=r"the extra cpu-vulkan needs llvm-20-dev.*passwordless sudo"):
+        b("--extra", "cpu-vulkan")
+    assert b.built == ["tool"] and not b.pkg("mesa").exists() and b.dest.is_dir()
+
+
+def test_require_extra_fails_by_name_while_the_extras_package_is_not_built(tmp_path, monkeypatch, capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA, installed={"clang-20", "llvm-20-dev"})
+    b()
+    monkeypatch.setenv("PALLADION_GATE_MACHINE", "palladion-cpu")
+    with pytest.raises(SystemExit, match=r"the extra 'cpu-vulkan' is not installed on palladion-cpu: the package "
+                                         r"mesa 25\.3\.6 \(not built\) missing; run `tools/on palladion-cpu "
+                                         r"tools/bootstrap --extra cpu-vulkan`"):
+        b("--require-extra", "cpu-vulkan")
+    b("--extra", "cpu-vulkan")
+    rc, out = b("--require-extra", "cpu-vulkan")
+    assert rc == 0 and out.splitlines() == [
+        "extra cpu-vulkan: apt:llvm-20-dev 1.0",
+        f"extra cpu-vulkan: mesa 25.3.6 (archive) {b.pkg('mesa').name.rsplit('-', 1)[1]}"]
+    assert b.built == ["tool", "mesa"]  # the check built nothing
+
+
+def test_dry_run_lists_the_extras_packages_only_with_the_flag(tmp_path, monkeypatch, capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA)
+    rc, out = b("--dry-run")
+    assert rc == 0 and "mesa" not in out and "tool" in out
+    rc, out = b("--dry-run", "--extra", "cpu-vulkan")
+    assert rc == 0 and "mesa" in out and "build" in out and not b.built
+
+
+@pytest.mark.parametrize("extra, message", [
+    (MESA.replace('extra = "cpu-vulkan"', 'extra = "lavapipe"'),
+     r"mesa: extra 'lavapipe' is not an extra of linux-x86_64 \(the lock defines: cpu-vulkan\)"),
+    (MESA + '[[dep]]\nname = "late"\nversion = "1"\nkind = "archive"\nafter = ["mesa"]\n',
+     r"late builds against mesa, a package of the extra cpu-vulkan, and is not one itself"),
+    (MESA.replace("after = [", 'bin = ["bin/x"]\nafter = ['),
+     r"mesa: a package of an extra lends the view only its env, not bin"),
+    (MESA.replace("env = {", 'env_prepend = { LD_LIBRARY_PATH = "{prefix}/lib" }\nenv = {'),
+     r"mesa: a package of an extra lends the view only its env, not env_prepend"),
+    (MESA.replace("PALLADION_LAVAPIPE_ICD", "SCCACHE_DIR") + '[[dep]]\nname = "s"\nversion = "1"\nkind = "archive"\n'
+                                                            'env = { SCCACHE_DIR = "x" }\n',
+     r"SCCACHE_DIR is set by both"),
+    (MESA.replace("PALLADION_LAVAPIPE_ICD", "PATH"), r"mesa: PATH is the view's own"),
+    (MESA.replace("PALLADION_LAVAPIPE_ICD", "PKG_CONFIG_PATH"), r"mesa: PKG_CONFIG_PATH is the view's own"),
+    ('[[dep]]\nname = "sdk"\nversion = "1"\nkind = "archive"\nenv_prepend = { LD_LIBRARY_PATH = "{prefix}/lib" }\n'
+     + MESA.replace("PALLADION_LAVAPIPE_ICD", "LD_LIBRARY_PATH"), r"mesa: LD_LIBRARY_PATH is the view's own"),
+    (MESA.replace('"{prefix}/share', '"{dep:sdk}/share'), r"mesa: env PALLADION_LAVAPIPE_ICD names \{dep:sdk\}, which is "
+                                                          r"not in its after"),
+    (MESA.replace("PALLADION_LAVAPIPE_ICD", "PALLADION_DEPS"), r"mesa: PALLADION_DEPS is the view's own"),
+    (MESA.replace("PALLADION_LAVAPIPE_ICD", "PALLADION_INSTALL"), r"mesa: PALLADION_INSTALL is the view's own"),
+    (MESA.replace("after = [", 'args = ["-Dx={dep:other}/lib"]\nafter = ['),
+     r"mesa: args names \{dep:other\}, which is not in its after"),
+    (MESA + '[[dep]]\nname = "app"\nversion = "1"\nkind = "archive"\nafter = ["tool"]\n'
+            'env = { APP_PLUGIN = "{dep:mesa}/lib" }\n',
+     r"app: APP_PLUGIN names \{dep:mesa\}, a package of the extra cpu-vulkan, which the view does not hold"),
+])
+def test_an_extras_package_that_would_reach_the_base_install_is_refused_by_name(tmp_path, monkeypatch, capsys,
+                                                                                 extra, message):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + extra)
+    with pytest.raises(SystemExit, match=message):
+        b()
+    assert not b.dest.exists() and b.built == []
+
+
+def test_gc_keeps_an_extras_package_a_live_checkout_names(tmp_path, monkeypatch, capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA, installed={"clang-20", "llvm-20-dev"})
+    b("--extra", "cpu-vulkan")
+    mesa, tool = b.pkg("mesa"), b.pkg("tool")
+    monkeypatch.setattr(bootstrap, "live_roots", lambda: {b.root})
+    monkeypatch.setattr(bootstrap, "lock_hash_at", lambda root: b.dest.name)
+    b("--gc")
+    assert mesa.is_dir() and tool.is_dir() and b.dest.is_dir()
+    # a live checkout whose lock this bootstrap cannot read keeps every package: gc cannot tell what it needs
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "deps.lock").write_text('[[dep]]\nname = "x"\nkind = "archive"\nnewkey = 1\n')
+    monkeypatch.setattr(bootstrap, "live_roots", lambda: {other})
+    monkeypatch.setattr(bootstrap, "lock_hash_at", lambda root: "0" * 16)
+    _, out = b("--gc")
+    assert mesa.is_dir() and tool.is_dir() and not b.dest.exists()
+    monkeypatch.setattr(bootstrap, "live_roots", lambda: set())
+    b("--gc")
+    assert not mesa.exists() and not tool.exists()
+
+
+def test_an_extra_that_builds_packages_is_refused_before_anything_is_built_on_a_cold_machine(tmp_path, monkeypatch,
+                                                                                          capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA, installed={"clang-20"}, sudo=False)
+    with pytest.raises(SystemExit, match=r"the extra cpu-vulkan needs llvm-20-dev.*passwordless sudo"):
+        b("--extra", "cpu-vulkan")
+    assert b.built == [] and not b.dest.exists() and not b.apt.ran
+
+
+def test_an_extras_export_names_a_package_it_builds_against_where_it_will_be(tmp_path, monkeypatch, capsys):
+    b = WithPackages(tmp_path, monkeypatch, capsys,
+                     LLVM_EXTRA_LOCK + MESA.replace('"{prefix}/share/vulkan', '"{dep:tool}/share/vulkan'))
+    b()
+    sh = (b.dest / "env.sh").read_text()
+    assert f"export PALLADION_LAVAPIPE_ICD='{b.pkg('tool')}/share/vulkan/icd.d/lvp_icd.x86_64.json'" in sh
+    assert "{dep:" not in sh
+
+
+def test_each_extras_packages_build_as_when_it_is_asked_for_alone(tmp_path, monkeypatch, capsys):
+    """Asked for together, one extra's build tools are not lent to another's packages."""
+    two = LLVM_EXTRA_LOCK.replace('apt_extras = { cpu-vulkan = ["llvm-20-dev"] }',
+                                  'apt_extras = { cpu-vulkan = ["llvm-20-dev"], other = ["llvm-20-dev"] }')
+    two += ('[[dep]]\nname = "xtool"\nversion = "1"\nkind = "archive"\nextra = "cpu-vulkan"\nprefix_path = false\n'
+            '[[dep]]\nname = "ypkg"\nversion = "1"\nkind = "archive"\nextra = "other"\n')
+    b = WithPackages(tmp_path / "together", monkeypatch, capsys, two, installed={"clang-20", "llvm-20-dev"})
+    b("--extra", "cpu-vulkan", "--extra", "other")
+    alone = WithPackages(tmp_path / "alone", monkeypatch, capsys, two, installed={"clang-20", "llvm-20-dev"})
+    alone("--extra", "other")
+    assert b.built == ["tool", "xtool", "ypkg"] and alone.built == ["tool", "ypkg"]
+    assert [Path(x).parent.name for x in b.lent["ypkg"]] == [Path(x).parent.name for x in alone.lent["ypkg"]]
+    assert not any("xtool" in x for x in b.lent["ypkg"])
+
+
+def test_an_extras_build_environment_is_constructed_by_name(monkeypatch):
+    """Nothing reaches an extra's build unless named: no variable of a sourced view, whatever it
+    points at, and a fixed system PATH."""
+    environ = {"HOME": "/h", "USER": "u", "LANG": "C.UTF-8", "LC_ALL": "C", "TMPDIR": "/t",
+               "PALLADION_DEPS": "/d", "PALLADION_UV": "/d/linux-x86_64/tools/uv-1/uv",
+               "UV_PYTHON_INSTALL_DIR": "/d/linux-x86_64/tools/python", "PALLADION_BUILD_LOAD": "32",
+               "https_proxy": "http://proxy.invalid:3128",
+               "PATH": "/d/linux-x86_64/0123456789abcdef/bin:/usr/bin", "LD_LIBRARY_PATH": "/x/lib",
+               "PALLADION_INSTALL": "/d/linux-x86_64/0123456789abcdef", "VULKAN_SDK": "/x", "CFLAGS": "-I/x/include",
+               "PYTHONPATH": "/wt/python", "CC": "gcc", "PKG_CONFIG_PATH": "/x/lib/pkgconfig"}
+    env = bootstrap.extra_build_environ(environ, Path("/d"))
+    assert env == {**{k: environ[k] for k in ("HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PALLADION_DEPS",
+                                              "PALLADION_UV", "UV_PYTHON_INSTALL_DIR", "PALLADION_BUILD_LOAD",
+                                              "https_proxy")},
+                   "PATH": bootstrap.SYSTEM_PATH}
+    # the root the run resolved, whether the caller left it unset (tools/bootstrap's default) or
+    # tools/env exported it
+    del environ["PALLADION_DEPS"]
+    assert bootstrap.extra_build_environ(environ, Path("/d")) == env
+
+
+def test_an_extra_no_source_offers_is_refused_before_anything_is_built(tmp_path, monkeypatch, capsys):
+    """With passwordless sudo, but no apt source that offers the extra's package."""
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA, offered=False)
+    with pytest.raises(SystemExit, match=r"no configured source offers llvm-20-dev"):
+        b("--extra", "cpu-vulkan")
+    assert b.built == [] and not b.dest.exists()
+
+
+def test_no_program_a_build_runs_sees_a_sourced_install(tmp_path, monkeypatch, capsys):
+    """Every recipe and every program it runs gets the environment without the view tools/env
+    sourced on a warm machine, not only the recipes that ask Ctx.build_env."""
+    b = WithPackages(tmp_path, monkeypatch, capsys, LLVM_EXTRA_LOCK + MESA)
+    b()
+    monkeypatch.setenv("PATH", f"{b.dest}/bin:{b.pkg('tool')}/bin:" + os.environ["PATH"])
+    monkeypatch.setenv("PALLADION_INSTALL", str(b.dest))
+    monkeypatch.setenv("VULKAN_SDK", str(b.pkg("tool")))
+    b("--extra", "cpu-vulkan")
+    seen = b.environ["mesa"]
+    assert str(b.dest.parent) not in seen["PATH"] and "PALLADION_INSTALL" not in seen and "VULKAN_SDK" not in seen
+    assert seen["PALLADION_DEPS"] == str(tmp_path / "deps")
+
+
+def test_the_bootstraps_own_tools_reach_an_extras_build_and_nothing_unnamed_does(tmp_path, monkeypatch, capsys):
+    """The wrapper's uv lives under <platform>/tools/, beside the views: it reaches the build. A
+    variable a view exports (a flag naming a package's headers) and any other unnamed one do not."""
+    lock = LLVM_EXTRA_LOCK.replace('prefix_path = false\n', 'prefix_path = false\nenv = { TOOL_FLAGS = "-I{prefix}/include" }\n')
+    b = WithPackages(tmp_path, monkeypatch, capsys, lock + MESA)
+    b()
+    tools = b.dest.parent / "tools"
+    monkeypatch.setenv("PALLADION_UV", str(tools / "uv-0.9.0" / "uv"))
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(tools / "python"))
+    monkeypatch.setenv("TOOL_FLAGS", f"-I{b.pkg('tool')}/include")
+    monkeypatch.setenv("OTHER", "unnamed")
+    b("--extra", "cpu-vulkan")
+    seen = b.environ["mesa"]
+    assert seen["PALLADION_UV"] == str(tools / "uv-0.9.0" / "uv") and seen["UV_PYTHON_INSTALL_DIR"] == str(tools / "python")
+    assert "TOOL_FLAGS" not in seen and "OTHER" not in seen
+
+
+# ------------------------------------------------------------------ what an extra's build subprocesses receive
+
+PY_LOCK = """schema = 1
+[system.linux-x86_64]
+apt_extras = { cpu-vulkan = ["llvm-20-dev"] }
+
+[[dep]]
+name = "python"
+version = "3.12.13"
+kind = "python"
+prefix_path = false
+
+[[dep]]
+name = "mesa-build-py"
+version = "1"
+platforms = ["linux-x86_64"]
+extra = "cpu-vulkan"
+kind = "venv"
+python = "python"
+packages = ["meson==1.12.1"]
+prefix_path = false
+"""
+
+FAKE_UV = """#!/bin/sh
+# records the environment it received, then acts as uv for the python and venv recipes
+n=$(ls {log} | wc -l | tr -d ' ')
+{{ echo "ARGS $*"; env | sort; }} > {log}/$n
+case "$1 $2" in
+  "python install") mkdir -p "$5/cpython-$6-fake/bin" && ln -s {python} "$5/cpython-$6-fake/bin/python3" ;;
+  "venv --quiet") mkdir -p "$6/bin" && ln -s {python} "$6/bin/python3" ;;
+esac
+"""
+
+
+def bootstrap_as_the_wrapper_runs_it(root, monkeypatch, capsys, environ, *argv):
+    """main() for a checkout at `root` whose dependency root is root/deps, laid out as tools/bootstrap
+    lays it out (the pinned uv under <platform>/tools/), with the process environment `environ`
+    plus the wrapper's own variables; apt is not asked. Returns each uv call's arguments and
+    environment, the run's root written as <root>."""
+    base = root / "deps" / "linux-x86_64"
+    uv = base / "tools" / "uv-0.9.5" / "uv"
+    log = root / "uvlog"
+    if not uv.exists():
+        uv.parent.mkdir(parents=True)
+        log.mkdir()
+        uv.write_text(FAKE_UV.format(log=log, python=os.path.realpath(sys.executable)))
+        uv.chmod(0o755)
+        (root / "wt").mkdir()
+        (root / "wt" / "deps.lock").write_text(PY_LOCK)
+    snap = bootstrap.lock_bytes(root / "wt")
+    for k in list(os.environ):
+        monkeypatch.delenv(k)
+    for k, v in {**environ, "PALLADION_DEPS": str(root / "deps"), "PALLADION_UV": str(uv),
+                 "UV_PYTHON_INSTALL_DIR": str(base / "tools" / "python")}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(bootstrap, "ROOT", root / "wt")
+    monkeypatch.setattr(bootstrap, "env_tool", {"--platform": "linux-x86_64",
+                                                "--lock-hash": bootstrap.lock_hash_of(snap)}.__getitem__)
+    monkeypatch.setattr(bootstrap, "missing_prerequisites", lambda r: [])
+    monkeypatch.setattr(bootstrap, "ensure_system", lambda ctx, system, dry: [])
+    monkeypatch.setattr(bootstrap, "ensure_extras", lambda ctx, system, extras, dry: [])
+    monkeypatch.setattr(bootstrap.sys, "argv", ["bootstrap.py", *argv])
+    before = len(list(log.iterdir()))
+    assert bootstrap.main() == 0
+    capsys.readouterr()
+    calls = []
+    for f in sorted(log.iterdir(), key=lambda p: int(p.name))[before:]:
+        text = re.sub(r"(\.build/[^/ ]+)\.[^/ ]+/", r"\1.<tmp>/", f.read_text().replace(str(root), "<root>"))
+        args, *env = text.splitlines()
+        calls.append((args, dict(line.split("=", 1) for line in env if "=" in line)))
+    return calls
+
+
+def test_an_extras_build_subprocesses_get_the_same_environment_cold_and_with_a_view_sourced(tmp_path, monkeypatch,
+                                                                                           capsys):
+    """The extra's venv recipe runs uv with the same environment on a cold machine and on one where
+    tools/env sourced a published view (this checkout's, and another dependency root's), and the
+    wrapper's own variables reach the base python recipe and the extra's venv recipe alike."""
+    host = {"HOME": str(tmp_path / "home"), "USER": "u", "LANG": "C.UTF-8", "PATH": "/usr/bin:/bin"}
+    cold = bootstrap_as_the_wrapper_runs_it(tmp_path / "cold", monkeypatch, capsys, host, "--extra", "cpu-vulkan")
+    assert [a.split()[1:3] for a, _ in cold] == [["python", "install"], ["venv", "--quiet"], ["pip", "install"]]
+    for _, env in cold:
+        assert env["PALLADION_UV"] == "<root>/deps/linux-x86_64/tools/uv-0.9.5/uv"
+
+    warm_root = tmp_path / "warm"
+    bootstrap_as_the_wrapper_runs_it(warm_root, monkeypatch, capsys, host)  # the base install, then its view sourced
+    view = next(p for p in (warm_root / "deps" / "linux-x86_64").iterdir() if (p / "env.sh").is_file())
+    other = tmp_path / "elsewhere" / "deps" / "linux-x86_64"
+    sourced = {**host,
+               "PATH": f"{view}/bin:{other}/0123456789abcdef/bin:{other}/pkgs/venv-1-aa/bin:/usr/bin:/bin",
+               "PALLADION_INSTALL": str(view), "PALLADION_ROOT": str(warm_root / "wt"),
+               "VULKAN_SDK": f"{other}/pkgs/vulkan-sdk-1-bb", "LD_LIBRARY_PATH": f"{other}/pkgs/vulkan-sdk-1-bb/lib",
+               "PYTHONPATH": str(warm_root / "wt" / "python"), "CFLAGS": f"-I{other}/pkgs/x-1-cc/include"}
+    warm = bootstrap_as_the_wrapper_runs_it(warm_root, monkeypatch, capsys, sourced, "--extra", "cpu-vulkan")
+    assert [a.split()[1:3] for a, _ in warm] == [["venv", "--quiet"], ["pip", "install"]]
+    assert warm == cold[1:]
