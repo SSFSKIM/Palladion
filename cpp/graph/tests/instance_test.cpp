@@ -108,15 +108,12 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
 
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
-/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced.
-std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
-                      std::function<Sizes(const SizeContext&)> sizes = {}) {
+/// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
+std::string with_tint(const Implementation& replacement) {
   ExecOptions o;
   o.replace = [&](const std::string& kind) -> std::optional<Implementation> {
     if (kind != "t.tint") return std::nullopt;
-    Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, plan);
-    i.exec.sizes = sizes;
-    return i;
+    return replacement;
   };
   World w(false, DeviceClass::VulkanCore, o);
   const ResolvedPreset pr = w.preset();
@@ -126,6 +123,14 @@ std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const P
   FixedResolver res(w.td->device(), Answer::Keep);
   const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
   return in.instance ? std::string() : in.error;
+}
+
+/// The same, t.tint's implementation planned by `plan` and sized by `sizes`.
+std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan,
+                      std::function<Sizes(const SizeContext&)> sizes = {}) {
+  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, std::move(plan));
+  i.exec.sizes = std::move(sizes);
+  return with_tint(i);
 }
 
 TEST(L5, AGoodImplementationPasses) { EXPECT_EQ(with_tint(generic), ""); }
@@ -1272,9 +1277,10 @@ TEST(Judge, AJudgementReportsEachCapacityOnceAtItsLargestDemandAndDropsNone) {
 }
 
 /// A tint whose one judged point reports `caps` capacities, each overflowed with demand 100 + its index, over
-/// `readbacks` readback slots.
-Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks) {
-  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [caps, readbacks](std::span<const NodeShape>, const PlanContext&) {
+/// `readbacks` readback slots; of them, those in `unwritten` have no reporting pass (one that `read` reads instead).
+Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks, std::set<std::uint32_t> unwritten = {},
+                               bool read = false) {
+  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [=](std::span<const NodeShape>, const PlanContext&) {
     Fragment f;
     f.slots = {bytes("counter")};
     std::vector<UseTemplate> report{use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy)};
@@ -1288,9 +1294,14 @@ Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks) {
                      {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
                       use(SlotRef::output(), gpu::Access::Write, kC)})};
     for (std::uint32_t r = 0; r < readbacks; ++r)
-      f.passes.push_back(pass("report" + std::to_string(r), gpu::PassKind::Copy,
-                              {use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy),
-                               use(SlotRef::own(r + 1), gpu::Access::Write, gpu::kStageCopy)}));
+      if (!unwritten.count(r))
+        f.passes.push_back(pass("report" + std::to_string(r), gpu::PassKind::Copy,
+                                {use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy),
+                                 use(SlotRef::own(r + 1), gpu::Access::Write, gpu::kStageCopy)}));
+      else if (read)
+        f.passes.push_back(pass("peek" + std::to_string(r), gpu::PassKind::Copy,
+                                {use(SlotRef::own(r + 1), gpu::Access::Read, gpu::kStageCopy),
+                                 use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}));
     f.judged = {{"point", rbs}};
     for (std::uint32_t c = 0; c < caps; ++c) f.capacities.push_back("c" + std::to_string(c));
     return f;
@@ -1333,6 +1344,21 @@ TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
   for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
   EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 103, 104}));
   run.release();
+}
+
+TEST(Judge, AJudgedReadbackNoPassWritesIsRefusedNamingThePointAndTheSlot) {
+  // The fragment lowers (its readbacks are Readback slots), and the instance refuses it: with the slot dropped the judge
+  // would be handed fewer words than it declared, and with its only readback dropped the point would never be judged.
+  for (const auto& [readbacks, unwritten, read, role] :
+       {std::tuple{1u, 0u, false, "'rb0'"}, std::tuple{3u, 1u, false, "'rb1'"}, std::tuple{3u, 2u, true, "'rb2'"}}) {
+    const std::string e = with_tint(many_capacities(1, readbacks, {unwritten}, read));
+    EXPECT_NE(e.find("L5.readback"), std::string::npos) << e;
+    EXPECT_NE(e.find("judged point 'point'"), std::string::npos) << e;
+    EXPECT_NE(e.find(role), std::string::npos) << e;
+    EXPECT_NE(e.find("which no pass writes"), std::string::npos) << e;
+  }
+  // Every readback written, it instantiates.
+  EXPECT_EQ(with_tint(many_capacities(1, 3)), "");
 }
 
 TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {

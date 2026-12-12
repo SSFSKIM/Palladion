@@ -1197,13 +1197,23 @@ class Build {
     if (u.product)
       for (std::uint32_t s = 0; s < a.slots.size(); ++s)
         if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    // Every readback a judged point names is written in the unit (L5.readback): a judge handed fewer words than it
+    // declared, or a point with no segment, would let an overflow pass unjudged.
+    for (std::uint32_t w : u.works) {
+      const Work& work = I_.works[w];
+      const Fragment& f = *work.fragment;
+      for (const JudgedPoint& j : f.judged)
+        for (std::uint32_t r : j.readbacks)
+          if (auto it = a.own.find({w, r}); it == a.own.end() || last_write[it->second] < 0)
+            return "L5.readback: " + who(work.node) + ", implementation '" + work.implementation + "': judged point '" +
+                   j.name + "' names readback slot " + std::to_string(r) + " ('" + f.slots[r].role +
+                   "'), which no pass writes, so its judge would not be handed the words it declared";
+    }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
-        for (std::uint32_t r : j.readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) at = std::max(at, last_write[it->second]);
-        if (at < 0) continue;
+        for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
         seg_starts.insert(std::size_t(at + 1));
       }
@@ -1271,12 +1281,11 @@ class Build {
         js.work = w;
         js.point = j;
         std::int64_t at = -1;
-        for (std::uint32_t r : f.judged[j].readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) {
-            js.readbacks.push_back(it->second);
-            at = std::max(at, last_write[it->second]);
-          }
-        if (at < 0) continue;
+        for (std::uint32_t r : f.judged[j].readbacks) {  // each written: checked above
+          const std::uint32_t slot = a.own.at({w, r});
+          js.readbacks.push_back(slot);
+          at = std::max(at, last_write[slot]);
+        }
         js.segment = seg_of[std::size_t(at)];
         u.judged.push_back(std::move(js));
       }
