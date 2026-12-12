@@ -874,7 +874,7 @@ def _reads_any(w: Write, nodes: set) -> bool:
 def _reads(w: Write) -> list:
     """`(node, channel, property)` of each Read leaf of `w`'s traced step (the core's
     `ReadTarget`; the property's name on the property channel, else None)."""
-    from palladion.core.nodes import Components, StepState
+    from palladion.core.nodes import Components, Prop, StepState
     from palladion.expr import param
     from palladion.ir.schema_fb import ExprOp as Op
 
@@ -889,7 +889,11 @@ def _reads(w: Write) -> list:
         seen.add(id(e))
         t = e.owner
         if e.op == Op.Read and getattr(t, "node", None) is not None:
-            prop = t.node._prop_names().get(t.property) if t.channel == "property" else None
+            # The property's name from the public `Prop.pid` / `Prop.name`, walking the MRO from
+            # the node's own class so that a subclass's name wins for a pid two classes define, as
+            # the core's own lookup (later classes overwrite) gives; None for an id no class defines.
+            prop = next((v.name for k in type(t.node).__mro__ for v in vars(k).values()
+                         if isinstance(v, Prop) and v.pid == t.property), None) if t.channel == "property" else None
             found.setdefault((id(t.node), t.channel, prop), (t.node, t.channel, prop))
         stack.extend(x for x in e.args if isinstance(x, Expr))
     return list(found.values())
