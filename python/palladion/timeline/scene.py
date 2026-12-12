@@ -232,11 +232,13 @@ class Scene:
 
     def bring_to_back(self, *mobjects) -> Scene:
         """Puts `mobjects`, in their order, at the bottom of the paint order: Manim's
-        `remove` (out of the foreground too) and then a prepend."""
+        `remove` (out of the foreground too) and then a prepend. Its remove is by identity
+        at the top level, as `remove`'s: a collection not on the lists that holds listed
+        objects takes none of them off."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.bring_to_back")
-        gone = _families(mobjects)
+        gone = {id(m) for m in mobjects}  # by identity, as Manim's `remove`
         manim = self._manim.copy()
         manim.bring_to_back(*mobjects)
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
@@ -281,15 +283,21 @@ class Scene:
         return list(self._foreground)
 
     def remove(self, *mobjects) -> Scene:
-        """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
-        does: a collection whose family holds one of them is dissolved into its other
-        members, in its place. An owner is not dissolved (its node draws its members):
-        it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
-        `scene/scene.py`; licences and notice beside this file)."""
+        """Takes `mobjects` off the lists as Manim's `Scene.remove` does (its
+        `restructure_mobjects` with `extract_families=False`, ported from Manim CE 0.20.1,
+        `scene/scene.py`; licences and notice beside this file): by identity, a subject is
+        taken off only where it is an entry of a list or held under one, and a collection
+        whose family holds one is dissolved into its other members, in its place; a
+        collection not on the lists that holds listed objects takes nothing off. An owner
+        is not dissolved, a named difference (its node draws its members): it stays, and
+        what is removed is pruned out of its tree with its family, so an alias of the
+        removed branch stays in no owner's tree. Manim's own lists (`_ManimLists`) dissolve
+        it as Manim does."""
         from palladion.plot.camera import CameraFrame
 
         mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
-        gone = _families(mobjects)
+        gone = {id(m) for m in mobjects}  # the lists: by identity, as Manim's
+        fam = _families(mobjects)  # an owner's tree: what is removed, with its family
         edits: list = []
 
         def take_out(owner) -> None:
@@ -302,14 +310,14 @@ class Scene:
                 if id(h) in seen:
                     continue
                 seen.add(id(h))
-                if any(id(m) in gone for m in h._submobjects):
+                if any(id(m) in fam for m in h._submobjects):
                     edits.append((h, h._submobjects))
-                stack.extend(m for m in h._submobjects if id(m) not in gone)
+                stack.extend(m for m in h._submobjects if id(m) not in fam)
 
         manim = self._manim.copy()
         manim.remove(*mobjects)
         handles = _restructured(self._handles, gone, take_out)
-        new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        new_members = [(h, [m for m in old if id(m) not in fam]) for h, old in edits]
         manim.keep(h for h, _ in new_members)  # Manim's remove changes no member list
         # Manim restructures its foreground list the same way, in the same edit.
         self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))

@@ -1,0 +1,9 @@
+removers by class list (the record holds no remover flag): ['Broadcast', 'FadeOut', 'RemoveTextLetterByLetter', 'ShowPassingFlash', 'ShowPassingFlashWithThinningStrokeWidth', 'Uncreate', 'UntypeWithCursor', 'Unwrite']
+plays with a remover member not last, or in a Succession that ends before its play: 17 plays; 5 scenes, 5 files, 5 videos
+  a remover member that is not the last: 14 plays; 2 scenes, 2 files, 2 videos
+  only as the last member of a Succession that ends before its play: 3 plays; 3 scenes, 3 files, 3 videos
+  FadeOut: 11 plays; 2 scenes, 2 files, 2 videos
+  ShowPassingFlash: 6 plays; 3 scenes, 3 files, 3 videos
+at 30 fps, windows not their own in that position / all not-own: ShowPassingFlash 3 of 1760, FadeOut 21 of 174; others in position: {}
+at 15 fps, windows not their own in that position / all not-own: ShowPassingFlash 3 of 1760, FadeOut 21 of 177; others in position: {}
+at 60 fps, windows not their own in that position / all not-own: ShowPassingFlash 3 of 1760, FadeOut 21 of 173; others in position: {}
