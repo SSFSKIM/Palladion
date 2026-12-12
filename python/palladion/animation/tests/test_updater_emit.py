@@ -1986,8 +1986,8 @@ def test_an_updater_beside_an_animation_of_what_it_writes_is_refused_and_the_rem
     with pytest.raises(WAITING["beside"], match=_site(
             "the updater place, attached to <Dot key='d'> at @, writes <Dot key='e'>'s translation while "
             "<Dot key='e'>.animate.shift(...) at @ animates it, and nothing holds <Dot key='d'>'s updaters there: "
-            "which of the two the frame shows is not decided here. Attach the updater place with AddUpdater("
-            "<Dot key='d'>, place) after the <Dot key='e'>.animate.shift(...) at @.")):
+            "which of the two a frame shows is not decided here. Attach the updater place with AddUpdater("
+            "<Dot key='d'>, place) after it.")):
         scene(d, e, timeline=Sequential(e.animate.shift(C.UP), Wait(0.5))).to_wire()
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
 
@@ -1997,39 +1997,21 @@ def test_an_updater_beside_an_animation_of_what_it_writes_is_refused_and_the_rem
     scene(d, e, timeline=Sequential(e.animate.shift(C.UP), AddUpdater(d, place), Wait(0.5))).to_wire()
 
 
-def test_two_holds_of_an_object_not_set_to_start_together_are_refused_and_the_remedy_builds(suspending):
-    """Two groups both hold `e`'s updaters, the second starting inside the first: the
-    compile places one hold over a cluster only where the starts are tied to one instant,
-    so the updater would step through both; refused, and the remedy (the later group
-    started where the earlier starts) builds."""
-    e = dot("e")
-    e.add_updater(mover())
-    first, second = AnimationGroup(Wait(2), group=e), AnimationGroup(Wait(1), group=e)
-    with pytest.raises(UpdaterRefused, match=_site(
-            "the updater move, attached to <Dot key='e'> at @, runs while AnimationGroup at @ and AnimationGroup at "
-            "@ both hold <Dot key='e'>'s updaters, over times that overlap, and they are not set to start "
-            "together, so this build places no hold over them. Start the AnimationGroup at @ where the "
-            "AnimationGroup at @ starts.")):
-        scene(e, timeline=Sequential(Parallel(first, Sequential(Wait(0.5), second)), Wait(0.5))).to_wire()
-    e = dot("e")
-    e.add_updater(mover())
-    first, second = AnimationGroup(Wait(2), group=e), AnimationGroup(Wait(1), group=e)
-    scene(e, timeline=Sequential(Parallel(first, second), Wait(0.5))).to_wire()
-
-
-def test_the_beside_remedy_names_the_last_play_that_writes_the_property(suspending):
+def test_the_beside_refusal_lists_every_play_that_writes_the_property(suspending):
     """Two shifts of `e` one after the other, an updater on `d` writing `e`'s place over
-    both: the remedy names the second, so attaching the updater after it builds at once."""
+    both: both are listed, and attaching the updater after the last of them builds."""
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
 
     def place(m):
         e.move_to(C.RIGHT)
 
     d.add_updater(place)
-    second = e.animate.shift(C.RIGHT)
-    with pytest.raises(WAITING["beside"]) as got:
-        scene(d, e, timeline=Sequential(e.animate.shift(C.UP), second, Wait(0.5))).to_wire()
-    assert str(got.value).endswith(f"after the <Dot key='e'>.animate.shift(...) at {updaters._where(second.site)}.")
+    with pytest.raises(WAITING["beside"], match=_site(
+            "the updater place, attached to <Dot key='d'> at @, writes <Dot key='e'>'s translation while "
+            "<Dot key='e'>.animate.shift(...) at @ and <Dot key='e'>.animate.shift(...) at @ animate it, and nothing "
+            "holds <Dot key='d'>'s updaters there: which of the two a frame shows is not decided here. Attach the "
+            "updater place with AddUpdater(<Dot key='d'>, place) after the last of them.")):
+        scene(d, e, timeline=Sequential(e.animate.shift(C.UP), e.animate.shift(C.RIGHT), Wait(0.5))).to_wire()
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
 
     def place(m):  # noqa: F811
@@ -2043,22 +2025,37 @@ def _holding(e, seconds):
     return AnimationGroup(Wait(seconds), group=e)
 
 
-def test_a_cluster_of_holds_names_every_later_start(suspending):
-    """Three groups hold `e`, the first two starting together and the third half a second
-    later: the refusal names only the third as the one to move, and moving it builds."""
+def _held(n):
+    """The hold refusal for the updater move on `e`, listing `n` groups."""
+    groups = ", ".join(["AnimationGroup at @"] * (n - 1)) + " and AnimationGroup at @"
+    return _site(f"the updater move, attached to <Dot key='e'> at @, is held by {groups}: these hold <Dot key='e'>'s "
+                 "updaters and the scene does not fix when each of them plays against the others, so this build places "
+                 "no hold over them. Put the animations listed in one Sequential, in the order they should play.")
+
+
+@pytest.mark.parametrize("case", ["pair", "three", "pinned"])
+def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds(suspending, case):
+    """Groups that hold `e`'s updaters where the compile places no hold over them (their
+    starts not proved equal): an overlapping pair, a cluster of three (two starting
+    together and a later third), and two anchored apart inside a `Parallel`. Each is
+    refused listing the groups, and the groups put in one `Sequential`, in the order they
+    should play, build."""
+    def groups(e):
+        return {"pair": lambda: [_holding(e, 2), _holding(e, 1)],
+                "three": lambda: [_holding(e, 2), _holding(e, 2), _holding(e, 1)],
+                "pinned": lambda: [_holding(e, 1).at(1), _holding(e, 1).at(3)]}[case]()
+
     e = dot("e")
     e.add_updater(mover())
-    first, second, third = _holding(e, 2), _holding(e, 2), _holding(e, 1)
-    with pytest.raises(UpdaterRefused) as got:
-        scene(e, timeline=Sequential(Parallel(first, second, Sequential(Wait(0.5), third)), Wait(0.5))).to_wire()
-    w = updaters._where
-    assert str(got.value).endswith(f"all hold <Dot key='e'>'s updaters, over times that overlap, and they are not set "
-                                   f"to start together, so this build places no hold over them. Start the "
-                                   f"AnimationGroup at {w(third.site)} where the AnimationGroup at {w(first.site)} "
-                                   f"starts.")
+    gs = groups(e)
+    inner = {"pair": lambda: Parallel(gs[0], Sequential(Wait(0.5), gs[1])),
+             "three": lambda: Parallel(gs[0], gs[1], Sequential(Wait(0.5), gs[2])),
+             "pinned": lambda: Parallel(*gs)}[case]()
+    with pytest.raises(UpdaterRefused, match=_held(len(gs))):
+        scene(e, timeline=Sequential(inner, Wait(0.5))).to_wire()
     e = dot("e")
     e.add_updater(mover())
-    scene(e, timeline=Sequential(Parallel(_holding(e, 2), _holding(e, 2), _holding(e, 1)), Wait(0.5))).to_wire()
+    scene(e, timeline=Sequential(Sequential(*groups(e)), Wait(0.5))).to_wire()
 
 
 def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):
@@ -2069,26 +2066,6 @@ def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):
     e.add_updater(mover())
     scene(e, timeline=Sequential(Wait(1), Parallel(_holding(e, 0.01), _holding(e, 0.01)).at(0.5),
                                  Wait(0.5))).to_wire()
-
-
-def test_holds_whose_overlap_is_not_known_are_refused_without_claiming_it_and_the_remedy_builds(suspending):
-    """Two holds of `e` anchored at 1 s and 3 s inside a `Parallel`: this build cannot tell
-    whether their times overlap, which the message says and no more; put in one
-    `Sequential`, in the order they play, they build."""
-    e = dot("e")
-    e.add_updater(mover())
-    a, b = _holding(e, 1).at(1), _holding(e, 1).at(3)
-    w = updaters._where
-    with pytest.raises(UpdaterRefused) as got:
-        scene(e, timeline=Sequential(Parallel(a, b), Wait(0.5))).to_wire()
-    assert str(got.value).endswith(
-        f"runs while AnimationGroup at {w(a.site)} and AnimationGroup at {w(b.site)} both hold <Dot key='e'>'s "
-        f"updaters, and this build cannot tell whether their times overlap, so it places no hold over them. Put the "
-        f"AnimationGroup at {w(a.site)} and the AnimationGroup at {w(b.site)} in one Sequential, in the order they "
-        f"play.")
-    e = dot("e")
-    e.add_updater(mover())
-    scene(e, timeline=Sequential(Sequential(_holding(e, 1).at(1), _holding(e, 1).at(3)), Wait(0.5))).to_wire()
 
 
 def test_an_updater_that_refuses_a_step_of_twice_the_period_builds(suspending):
