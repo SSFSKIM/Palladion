@@ -109,6 +109,16 @@ std::string difference(const Captures& a, const Captures& b) {
     return {};
 }
 
+namespace {
+// A case that captured nothing, or a capture with no bytes, would make every comparison of it pass.
+std::string emptyCapture(const Captures& c) {
+    if (c.empty()) return "the case captured nothing";
+    for (size_t i = 0; i < c.size(); ++i)
+        if (c[i].empty()) return "capture " + std::to_string(i) + " is empty";
+    return {};
+}
+}  // namespace
+
 ::testing::AssertionResult derivedEqualsOracle(const Case& run, DeviceOptions base) {
     Captures out[2];
     for (int i = 0; i < 2; ++i) {
@@ -119,6 +129,8 @@ std::string difference(const Captures& a, const Captures& b) {
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
+        if (const std::string e = emptyCapture(out[i]); !e.empty())
+            return ::testing::AssertionFailure() << (i == 0 ? "Derived: " : "Oracle: ") << e;
         if (i == 0 && fullBarriers(*d) != 0)
             return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
                                                  << " full dependencies";
@@ -140,6 +152,8 @@ std::string difference(const Captures& a, const Captures& b) {
         if (!d) return ::testing::AssertionFailure() << "no device: " << why;
         out[i] = run(*d);
         if (auto r = noErrors(*d); !r) return r;
+        if (const std::string e = emptyCapture(out[i]); !e.empty())
+            return ::testing::AssertionFailure() << "pattern " << i << ": " << e;
     }
     equal = difference(out[0], out[1]).empty();
     return ::testing::AssertionSuccess();
