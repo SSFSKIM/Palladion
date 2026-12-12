@@ -1,0 +1,25 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+MoveAlongPath(a) beside TransformFromCopy(a, c): covered play(MoveAlongPath(a, (-1, 0)->(1, 0)), TransformFromCopy(a, c)), smooth, 1 s
+  frame 0: a on centre (-1.0, 0.0) box (-1.25, -0.25, -0.75, 0.25) opacity 1.0; c on centre (-1.0, 0.0) box (-1.25, -0.25, -0.75, 0.25) opacity 1.0
+  frame 1: a on centre (-0.977106841, 0.0) box (-1.227106841, -0.25, -0.727106841, 0.25) opacity 1.0; c on centre (-0.965660261, 0.0) box (-1.215660261, -0.25, -0.715660261, 0.25) opacity 1.0
+  frame 2: a on centre (-0.91742868, 0.0) box (-1.16742868, -0.25, -0.66742868, 0.25) opacity 1.0; c on centre (-0.876143021, 0.0) box (-1.126143021, -0.25, -0.626143021, 0.25) opacity 1.0
+  frame 3: a on centre (-0.77192694, 0.0) box (-1.02192694, -0.25, -0.52192694, 0.25) opacity 1.0; c on centre (-0.65789041, 0.0) box (-0.90789041, -0.25, -0.40789041, 0.25) opacity 1.0
+  frame 4: a on centre (-0.468386844, 0.0) box (-0.718386844, -0.25, -0.218386844, 0.25) opacity 1.0; c on centre (-0.202580266, 0.0) box (-0.452580266, -0.25, 0.047419734, 0.25) opacity 1.0
+  frame 5: a on centre (-0.0, 0.0) box (-0.25, -0.25, 0.25, 0.25) opacity 1.0; c on centre (0.5, 0.0) box (0.25, -0.25, 0.75, 0.25) opacity 1.0
+  frame 6: a on centre (0.468386844, 0.0) box (0.218386844, -0.25, 0.718386844, 0.25) opacity 1.0; c on centre (1.202580266, 0.0) box (0.952580266, -0.25, 1.452580266, 0.25) opacity 1.0
+  frame 7: a on centre (0.77192694, 0.0) box (0.52192694, -0.25, 1.02192694, 0.25) opacity 1.0; c on centre (1.65789041, 0.0) box (1.40789041, -0.25, 1.90789041, 0.25) opacity 1.0
+  frame 8: a on centre (0.91742868, 0.0) box (0.66742868, -0.25, 1.16742868, 0.25) opacity 1.0; c on centre (1.876143021, 0.0) box (1.626143021, -0.25, 2.126143021, 0.25) opacity 1.0
+  frame 9: a on centre (0.977106841, 0.0) box (0.727106841, -0.25, 1.227106841, 0.25) opacity 1.0; c on centre (1.965660261, 0.0) box (1.715660261, -0.25, 2.215660261, 0.25) opacity 1.0
+  frame 10: a on centre (1.0, 0.0) box (0.75, -0.25, 1.25, 0.25) opacity 1.0; c on centre (2.0, 0.0) box (1.75, -0.25, 2.25, 0.25) opacity 1.0
+MoveAlongPath(d, path) beside Create(path): covered play(MoveAlongPath(d, path), Create(path)), 1 s
+  frame 0: d on centre (-1.0, 0.0) box (-1.08, -0.08, -0.92, 0.08) opacity 1.0; path on centre (-1.0, 0.0) box (-1.0, 0.0, -1.0, 0.0) opacity 0.0
+  frame 1: d on centre (-1.0, 0.0) box (-1.08, -0.08, -0.92, 0.08) opacity 1.0; path on centre (-0.98855342, 0.0) box (-1.0, 0.0, -0.977106841, 0.0) opacity 0.0
+  frame 2: d on centre (-0.999054841, 0.0) box (-1.079054841, -0.08, -0.919054841, 0.08) opacity 1.0; path on centre (-0.95871434, 0.0) box (-1.0, 0.0, -0.91742868, 0.0) opacity 0.0
+  frame 3: d on centre (-0.990583853, 0.0) box (-1.070583853, -0.08, -0.910583853, 0.08) opacity 1.0; path on centre (-0.88596347, 0.0) box (-1.0, 0.0, -0.77192694, 0.0) opacity 0.0
+  frame 4: d on centre (-0.93937668, 0.0) box (-1.01937668, -0.08, -0.85937668, 0.08) opacity 1.0; path on centre (-0.734193422, 0.0) box (-1.0, 0.0, -0.468386844, 0.0) opacity 0.0
+  frame 5: d on centre (-0.734193422, 0.0) box (-0.814193422, -0.08, -0.654193422, 0.08) opacity 1.0; path on centre (-0.5, 0.0) box (-1.0, 0.0, -0.0, 0.0) opacity 0.0
+  frame 6: d on centre (-0.265806578, 0.0) box (-0.345806578, -0.08, -0.185806578, 0.08) opacity 1.0; path on centre (-0.265806578, 0.0) box (-1.0, 0.0, 0.468386844, 0.0) opacity 0.0
+  frame 7: d on centre (0.300937103, 0.0) box (0.220937103, -0.08, 0.380937103, 0.08) opacity 1.0; path on centre (-0.11403653, 0.0) box (-1.0, 0.0, 0.77192694, 0.0) opacity 0.0
+  frame 8: d on centre (0.698771767, 0.0) box (0.618771767, -0.08, 0.778771767, 0.08) opacity 1.0; path on centre (-0.04128566, 0.0) box (-1.0, 0.0, 0.91742868, 0.0) opacity 0.0
+  frame 9: d on centre (0.895480681, 0.0) box (0.815480681, -0.08, 0.975480681, 0.08) opacity 1.0; path on centre (-0.01144658, 0.0) box (-1.0, 0.0, 0.977106841, 0.0) opacity 0.0
+  frame 10: d on centre (0.977106841, 0.0) box (0.897106841, -0.08, 1.057106841, 0.08) opacity 1.0; path on centre (0.0, 0.0) box (-1.0, 0.0, 1.0, 0.0) opacity 0.0

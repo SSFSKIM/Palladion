@@ -2182,9 +2182,47 @@ constexpr double kCeilingC = 1.2e-6;              // "C P4" / "1", unit
 /// for the outline's own resolution (1.2e-4 px measured near z |c| = 0).
 double plot_ceiling(double zc) { return 1.1 * 1.9e-5 * zc + 2.5e-4; }
 
+// Under the address sanitizer the two costliest M3 tests (this one and Criterion9APlotOnAGridLine)
+// run a fixed subset of their runs (Criterion9APlotOnAGridLine: each zoom, each centre, the mirror at
+// 1000x with its asserted bound about c0 and its reported one about c1000, and its zooming P2 run on
+// sampled frames, plot_run); release runs every run and is the evidence. On palladion-cpu
+// held to 4 cores (the hosted runner's count, 2026-12-12) they took 39 s and 83 s under sanitize
+// against 5.7 s and 8.0 s in release, most of the lattice test's sanitize time once K5.d's suite
+// sample left unit (cpp/eval/tests/lattice_lines_test.cpp, above TheBoundHoldsOnTheUnitSample).
+// Sanitize looks for memory and undefined-behaviour faults, which a path shows on its first walk,
+// so the subset walks each distinct path once: here, of each plane and form, the first case of
+// each camera kind, the first threshold case (the level switched at exactly the threshold's double
+// and its neighbours), the case whose bound is reported rather than asserted (1e6x about c1000),
+// and both of E's readings. A build that is neither release nor sanitize runs everything.
+#if defined(__SANITIZE_ADDRESS__)
+constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+constexpr bool kSanitized = true;
+#else
+constexpr bool kSanitized = false;
+#endif
+#else
+constexpr bool kSanitized = false;
+#endif
+
+/// The cases Criteria1To4AlongEveryCameraRun walks under the sanitizer (above): the first of each path.
+std::vector<Case> sanitized_subset(const std::vector<Case>& all) {
+  std::set<std::string> seen;
+  std::vector<Case> out;
+  for (const Case& c : all) {
+    const bool threshold = c.cams.size() > 1;
+    std::string key = c.plane + "/" + std::to_string(int(c.form)) + "/" + std::to_string(int(c.cams[0].kind)) +
+                      (threshold ? "/threshold" : "") + (c.bind1 ? "" : "/reported") + (c.plane == "E" ? "/" + c.name : "");
+    if (seen.insert(key).second) out.push_back(c);
+  }
+  return out;
+}
+
 TEST(M3Registered, Criteria1To4AlongEveryCameraRun) {
   ASSERT_FALSE(ladder().empty()) << "no LADDER in " << PALLADION_PLANE_PY;
   std::vector<Case> cases = registered_cases();
+  if (kSanitized) cases = sanitized_subset(cases);
   std::stable_sort(cases.begin(), cases.end(), [](const Case& a, const Case& b) { return a.cost() > b.cost(); });
   const auto t0 = std::chrono::steady_clock::now();
   const std::vector<Result> rs = parallel<Result>(cases.size(), [&](std::size_t i) { return run_case(cases[i]); });
@@ -2632,6 +2670,7 @@ double spacing_double(int l) {  // L(l) as the generator holds it for a step of 
 
 struct PlotOut {
   std::string name;
+  std::string sampling_gap;  // under the sanitizer, a level or transition the sampled frames miss (plot_run)
   std::size_t instants = 0, off_line = 0, mirror_instants = 0, static_n = 0;
   double bound = 0, bound_zc = 0, reported = 0, max_zc = 0, worst_zc = 0, statics = 0, mirror_bound = 0, mirror_reported = 0;
   std::int64_t bound_at = -1;
@@ -2679,7 +2718,37 @@ PlotOut plot_run(const std::string& name, const Camera& cam) {
   }
   const Made m = make(u, cam);
   if (!m.e) return o;
-  for (std::int64_t i = 0; i < m.frames; ++i) {
+  // The frames measured: every frame, except under the address sanitizer on a zooming run (P2), whose
+  // 6,001 frames took 62 s there alone (palladion-cpu, 4 cores, 2026-12-12; above Criteria1To4). It is
+  // the only plot whose grid level changes during the run, so it keeps the sanitizer on the plot's
+  // level selection and its division by the zoom; sampled, it measures the first and last frames and
+  // the two frames on each side of every level transition, found from the run's own levels (no
+  // mirror needed), and the sampled frames are checked to visit every level the run visits and each
+  // transition from both sides. Release measures every frame and is the evidence.
+  std::vector<std::int64_t> frames;
+  if (kSanitized && cam.kind == Kind::P2) {
+    std::vector<int> level(std::size_t(m.frames));
+    for (std::int64_t i = 0; i < m.frames; ++i) level[std::size_t(i)] = level_of(nominal(cam, i).first);
+    std::set<std::int64_t> pick{0, m.frames - 1};
+    std::vector<std::int64_t> transitions;
+    for (std::int64_t i = 1; i < m.frames; ++i)
+      if (level[std::size_t(i)] != level[std::size_t(i - 1)]) {
+        transitions.push_back(i);
+        for (std::int64_t j = i - 2; j <= i + 1; ++j)
+          if (j >= 0 && j < m.frames) pick.insert(j);
+      }
+    frames.assign(pick.begin(), pick.end());
+    std::set<int> all(level.begin(), level.end()), seen;
+    for (std::int64_t i : frames) seen.insert(level[std::size_t(i)]);
+    if (seen != all) o.sampling_gap = fmt("%zu levels sampled of %zu", seen.size(), all.size());
+    if (transitions.empty()) o.sampling_gap = "no level transition: the zooming run no longer changes level";
+    for (std::int64_t t : transitions)
+      if (!pick.count(t - 1) || !pick.count(t)) o.sampling_gap = fmt("transition at frame %lld not sampled on both sides",
+                                                                       static_cast<long long>(t));
+  } else {
+    for (std::int64_t i = 0; i < m.frames; ++i) frames.push_back(i);
+  }
+  for (const std::int64_t i : frames) {
     const Frame fr = read_frame(m, i);
     const Ctx x = context(a, fr.world, fr.view);
     render::tier0::OverlayLists lists;
@@ -2768,6 +2837,11 @@ TEST(M3Registered, Criterion9APlotOnAGridLine) {
   for (double z : {1.0, 30.0, 1000.0})
     for (const auto& [cn, c] : centres) runs.push_back({fmt("P1 %gx about %s", z, cn), Camera{Kind::P1, z, c}});
   runs.push_back({"P2 about c7", Camera{Kind::P2, 1, kC7}});
+  if (kSanitized) {  // each zoom, each centre, the mirror at 1000x and its reported bound, and P2 sampled (above Criteria1To4)
+    const std::set<std::string> keep{"P1 1x about c0", "P1 30x about c7", "P1 1000x about c0", "P1 1000x about c1000",
+                                     "P2 about c7"};
+    std::erase_if(runs, [&](const auto& r) { return !keep.count(r.first); });
+  }
   const auto outs = parallel<PlotOut>(runs.size(), [&](std::size_t i) { return plot_run(runs[i].first, runs[i].second); });
   for (const PlotOut& o : outs) {
     std::printf("M3 criterion 9, %-18s %5zu instants, z|c| up to %.3g: outlines, z|c| <= 4000: %.4f px (0.05; at instant %lld, "
@@ -2778,6 +2852,7 @@ TEST(M3Registered, Criterion9APlotOnAGridLine) {
                 o.by_band[0], o.by_band[1], o.by_band[2], o.by_band[3], o.by_band[4], o.statics, o.static_n, o.mirror_instants, o.mirror_bound,
                 o.mirror_reported, o.off_line);
     EXPECT_GT(o.instants, 0u) << o.name;
+    EXPECT_TRUE(o.sampling_gap.empty()) << o.name << ": " << o.sampling_gap;
     std::printf("M3 criterion 9, %-18s worst slope %.3g z|c| px (at z|c| %.4g; C1's envelope 1.6e-5, the ceiling's 1.9e-5); against "
                 "the regression ceiling 1.1 x 1.9e-5 z|c| + 2.5e-4 px: largest excess %.3g px (%.4f px at z|c| %.4g)\n",
                 o.name.c_str(), o.slope, o.slope_zc, o.excess, o.excess_e, o.excess_zc);
@@ -5085,7 +5160,42 @@ TEST(K5dCriteria, PurityHoldsPastTheBoundsDecades) {
   check_purity_only(bound_runs(false, {10, 11, 12, 13}), probe_every());
 }
 
+// K5.d's criteria run in three tiers, by what each costs (taken on palladion-cpu held to 4 cores,
+// the GitHub-hosted runner's count, 2026-12-12; that runner measures about 3.4 times slower):
+// - The unit sample (`...OnTheUnitSample`), here in unit, in release and under sanitize: one run of
+//   each family at the bound's largest decade, and three instants of each crossing run, about 20 s
+//   in release. It exercises the bound and the switch (draws in the crossing's band in both runs).
+// - The suite's sample (`...OnTheSuitesSample`): the bound's 21 runs every 241st instant and the
+//   crossing every 397th, about 117 s on 4 cores in release and 320 s under sanitize, which on the
+//   hosted runner put this test at 460 of its 600 s and past its 1800 s under sanitize. It runs only
+//   with K5D_SAMPLE=1, in its own premerge job (ci/jobs.d/c3.toml `k5d-suite-sample`, release, not
+//   under ctest's bound), so a failure there gates a landing as a unit failure does.
+// - The registration's populations (K5D_CRITERIA=1): hours, by hand, at a head's registration.
+bool sample_on() {
+  const char* v = std::getenv("K5D_SAMPLE");
+  return v && std::string(v) == "1";
+}
+
+/// The unit sample's bound runs: of the suite's sample, each family's run at decade 9 (z|c| up to
+/// 1e9, the bound's edge): routes, border, label at z 1e3, diamond at M 1e4, disc.
+std::vector<BoundRun> unit_bound_runs() {
+  std::vector<BoundRun> out;
+  for (const BoundRun& r : bound_runs(true))
+    if (r.d == 9 && (r.what.rfind("routes", 0) == 0 || r.what.rfind("border", 0) == 0 || r.what.rfind("disc", 0) == 0 ||
+                     r.what == "label z 1000 M 1 d 9" || r.what == "diamond z 1 M 10000 d 9"))
+      out.push_back(r);
+  return out;
+}
+
+TEST(K5dCriteria, TheBoundHoldsOnTheUnitSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const auto runs = unit_bound_runs();
+  ASSERT_EQ(runs.size(), 5u);
+  check_bound(runs, 997);  // instants 0 and 997 of each P1 pan of 1,000: two pixel phases
+}
+
 TEST(K5dCriteria, TheBoundHoldsOnTheSuitesSample) {
+  if (!sample_on()) GTEST_SKIP() << "the suite's sample, in its own premerge job: run with K5D_SAMPLE=1";
   if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
   check_bound(bound_runs(true), 241);
 }
@@ -5157,7 +5267,13 @@ void check_crossing(std::int64_t every, std::int64_t chunk, bool every_band, boo
               std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
+TEST(K5dCriteria, TheSwitchCrossedOnTheUnitSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  check_crossing(3000, 3000, false);  // instants 0, 3000 and 6000 of each run, one job each
+}
+
 TEST(K5dCriteria, TheSwitchCrossedOnTheSuitesSample) {
+  if (!sample_on()) GTEST_SKIP() << "the suite's sample, in its own premerge job: run with K5D_SAMPLE=1";
   if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
   check_crossing(397, 1000, false);
 }

@@ -1,0 +1,75 @@
+Refused under the option:
+Wait(23/30) alone [manim]: refused: NotImplementedError: Parallel at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:70 holds one item, the Wait at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:70: a Parallel of one item is not among the plays this build draws under Manim's frame clock (Scene(frame_clock="manim")) (Manim plays a lone animation as itself, and a lone Wait in a Parallel would come out a frame longer). Write the Wait itself in place of the Parallel.
+empty AnimationGroup [manim]: refused: NotImplementedError: AnimationGroup at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:76 holds no animation: this build does not draw an empty group under Manim's frame clock (Scene(frame_clock="manim")), where the release refuses to play one. Give it its animations, or leave it out.
+empty LaggedStart [manim]: refused: NotImplementedError: LaggedStart at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:76 holds no animation: this build does not draw an empty group under Manim's frame clock (Scene(frame_clock="manim")), where the release refuses to play one. Give it its animations, or leave it out.
+empty Succession [manim]: refused: NotImplementedError: Succession at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:76 holds no animation: this build does not draw an empty group under Manim's frame clock (Scene(frame_clock="manim")), where the release refuses to play one. Give it its animations, or leave it out.
+empty LaggedStartMap [manim]: refused: NotImplementedError: LaggedStartMap at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:75 holds no animation: this build does not draw an empty group under Manim's frame clock (Scene(frame_clock="manim")), where the release refuses to play one. Give it its animations, or leave it out.
+sibling reader [manim]: refused: NotImplementedError: AnimationGroup at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:80 under Manim's frame clock (Scene(frame_clock="manim")): MoveAlongPath at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:80 reads Line, which AnimationBuilder at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:81 writes in the play (its Line), and would stop reading it at AnimationGroup's end. AnimationGroup lasts 0.5 s and its play 1.0 s (30 frames); Manim applies MoveAlongPath past its end on each frame to the play's end, reading Line as the play's order leaves it on that frame. Taking the remedy changes AnimationGroup's length, so its frames move. Give `AnimationGroup` its play's run time, `run_time=1.0`.
+empty play [manim]: refused: NotImplementedError: Parallel at docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/seventh_read_items_build.py:72 holds no item: a Parallel of no item is not among the plays this build draws under Manim's frame clock (Scene(frame_clock="manim")) (Manim refuses a play of no animations). Give it its items, or leave it out.
+Built, against the release:
+Wait(23/30) alone [exact]: marker start 23, root end 26; the release's 23, 26
+  differs on frames none; documented: none
+sibling reader [exact]: marker start 30, root end 33; the release's 30, 33
+  differs on frames 1-15; documented: 1-15
+  frame 1 (documented): built -0.866667,0.066667,1 0,0.066667,1; release -0.866667,0,1 0,0.066667,1
+  frame 2 (documented): built -0.733333,0.133333,1 0,0.133333,1; release -0.733333,0.066667,1 0,0.133333,1
+  frame 3 (documented): built -0.6,0.2,1 0,0.2,1; release -0.6,0.133333,1 0,0.2,1
+  frame 4 (documented): built -0.466667,0.266667,1 0,0.266667,1; release -0.466667,0.2,1 0,0.266667,1
+  frame 5 (documented): built -0.333333,0.333333,1 0,0.333333,1; release -0.333333,0.266667,1 0,0.333333,1
+  frame 6 (documented): built -0.2,0.4,1 0,0.4,1; release -0.2,0.333333,1 0,0.4,1
+  frame 7 (documented): built -0.066667,0.466667,1 0,0.466667,1; release -0.066667,0.4,1 0,0.466667,1
+  frame 8 (documented): built 0,0.533333,1 0.066667,0.533333,1; release 0,0.533333,1 0.066667,0.466667,1
+  frame 9 (documented): built 0,0.6,1 0.2,0.6,1; release 0,0.6,1 0.2,0.533333,1
+  frame 10 (documented): built 0,0.666667,1 0.333333,0.666667,1; release 0,0.666667,1 0.333333,0.6,1
+  frame 11 (documented): built 0,0.733333,1 0.466667,0.733333,1; release 0,0.733333,1 0.466667,0.666667,1
+  frame 12 (documented): built 0,0.8,1 0.6,0.8,1; release 0,0.8,1 0.6,0.733333,1
+  frame 13 (documented): built 0,0.866667,1 0.733333,0.866667,1; release 0,0.866667,1 0.733333,0.8,1
+  frame 14 (documented): built 0,0.933333,1 0.866667,0.933333,1; release 0,0.933333,1 0.866667,0.866667,1
+  frame 15 (documented): built 0,1,1 1,1,1; release 0,1,1 1,0.933333,1
+group at 0.5 t [exact]: marker start 30, root end 33; the release's 30, 33
+  differs on frames 15-29; documented: 15-29
+  frame 15 (documented): built ; release 0,0,0.5
+  frame 16 (documented): built ; release 0,0,0.466667
+  frame 17 (documented): built ; release 0,0,0.433333
+  frame 18 (documented): built ; release 0,0,0.4
+  frame 19 (documented): built ; release 0,0,0.366667
+  frame 20 (documented): built ; release 0,0,0.333333
+  frame 21 (documented): built ; release 0,0,0.3
+  frame 22 (documented): built ; release 0,0,0.266667
+  frame 23 (documented): built ; release 0,0,0.233333
+  frame 24 (documented): built ; release 0,0,0.2
+  frame 25 (documented): built ; release 0,0,0.166667
+  frame 26 (documented): built ; release 0,0,0.133333
+  frame 27 (documented): built ; release 0,0,0.1
+  frame 28 (documented): built ; release 0,0,0.066667
+  frame 29 (documented): built ; release 0,0,0.033333
+group at 0.5 t [manim]: marker start 30, root end 33; the release's 30, 33
+  differs on frames 15-29; documented: 15-29
+  frame 15 (documented): built ; release 0,0,0.5
+  frame 16 (documented): built ; release 0,0,0.466667
+  frame 17 (documented): built ; release 0,0,0.433333
+  frame 18 (documented): built ; release 0,0,0.4
+  frame 19 (documented): built ; release 0,0,0.366667
+  frame 20 (documented): built ; release 0,0,0.333333
+  frame 21 (documented): built ; release 0,0,0.3
+  frame 22 (documented): built ; release 0,0,0.266667
+  frame 23 (documented): built ; release 0,0,0.233333
+  frame 24 (documented): built ; release 0,0,0.2
+  frame 25 (documented): built ; release 0,0,0.166667
+  frame 26 (documented): built ; release 0,0,0.133333
+  frame 27 (documented): built ; release 0,0,0.1
+  frame 28 (documented): built ; release 0,0,0.066667
+  frame 29 (documented): built ; release 0,0,0.033333
+lagged FadeOut under ease_out_expo [exact]: marker start 30, root end 33; the release's 30, 33
+  differs on frames 15; documented: 15
+  frame 15 (documented): built ; release 0,0.6,0.000977
+lagged FadeOut under ease_out_expo [manim]: marker start 30, root end 33; the release's 30, 33
+  differs on frames 15; documented: 15
+  frame 15 (documented): built ; release 0,0.6,0.000977
+Built on the default clock where the release refuses to play (bounds only):
+empty AnimationGroup [exact]: marker start 30, root end 33 (the release raises ValueError: Trying to play AnimationGroup(Group) without animations, this is not supported. Please add at least one subanimation.)
+empty LaggedStart [exact]: marker start 30, root end 33 (the release raises ValueError: Trying to play LaggedStart(Group) without animations, this is not supported. Please add at least one subanimation.)
+empty Succession [exact]: marker start 0, root end 3 (the release raises ValueError: Trying to play Succession(Group) without animations, this is not supported. Please add at least one subanimation.)
+empty LaggedStartMap [exact]: marker start 30, root end 33 (the release raises ValueError: Trying to play LaggedStartMap(Group) without animations, this is not supported. Please add at least one subanimation.)
+empty play [exact]: marker start 0, root end 3 (the release raises ValueError: Called Scene.play with no animations)
+every scene as documented: 0 mismatches

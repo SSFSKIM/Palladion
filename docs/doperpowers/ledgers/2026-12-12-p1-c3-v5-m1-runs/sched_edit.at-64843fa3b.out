@@ -1,0 +1,19 @@
+# sched_edit.py at 64843fa3b on palladion-cpu (2026-12-12), run in this directory: ../../../../tools/env python3 -B -s sched_edit.py (a built package records its source locations, so a byte count holds for this path only)
+none: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]
+add_updater: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]
+remove_updater: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]
+clear_updaters: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]
+suspend_updating: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]
+resume_updating: RecursionError: maximum recursion depth exceeded; record 1 -> 1
+   first frames: [('<module>', 28), ('to_wire', 558), ('_to_wire', 588), ('wire', 118), ('compile', 308), ('_updaters', 1334), ('<lambda>', 3124), ('plan', 2250)]
+   last frames: [('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1540), ('updaters.py', '_function', 1609), ('updaters.py', 'value', 1528), ('updaters.py', 'check', 1462)]

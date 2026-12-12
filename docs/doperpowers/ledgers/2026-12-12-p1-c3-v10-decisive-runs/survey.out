@@ -1,0 +1,48 @@
+classes (within/between/straddles):
+  9768 ('FadeOut', 'FadeOut')
+  1395 ('_MethodAnimation', '_MethodAnimation')
+  899 ('FadeIn', 'FadeIn')
+  699 ('Indicate', 'Indicate')
+  30 ('UpdateFromAlphaFunc', 'UpdateFromAlphaFunc')
+  26 ('Transform', 'Transform')
+  19 ('ReplacementTransform', 'ReplacementTransform')
+  8 ('FadeIn', 'LaggedStart/FadeIn')
+  1 ('Create', 'Create')
+descendant x overwrite: {(False, 'not probed'): 59, (True, 'not probed'): 6376, (False, 'rec'): 62, (True, 'rec'): 4134, (True, 'not recorded'): 2214}
+U verbs on O:
+  5193 move_to
+  1420 set_fill
+  896 has_points
+  894 set_stroke
+  873 __init__
+  700 set_color
+  652 set_opacity
+  354 put_start_and_end_on
+  184 set
+  176 scale_to_fit_height
+  85 __getattr__
+  83 setter
+  73 get_center
+  50 set_points_as_corners
+  46 get_bottom
+  28 become
+  22 shift
+  21 get_y
+  21 set_y
+  21 stretch_to_fit_width
+  20 get_fill_color
+  17 stretch_to_fit_height
+  9 set_value
+  8 get_value
+  6 next_to
+  6 set_points
+  4 set_points_smoothly
+  4 stretch
+  4 get_stroke_color
+  3 rotate
+  3 clear_points
+  1 get_color
+  1 scale_to_fit_width
+transform_reads: [(('_MethodAnimation', 'mobject', 'during'), 1665), (('FadeIn', 'target', 'during'), 626), (('FadeIn', 'mobject', 'during'), 626), (('FadeOut', 'mobject', 'during'), 412), (('Indicate', 'mobject', 'during'), 112), (('FadeOut', 'target', 'during'), 7), (('Transform', 'mobject', 'during'), 3), (('GrowFromEdge', 'mobject', 'during'), 3), (('GrowFromEdge', 'target', 'during'), 3), (('ReplacementTransform', 'mobject', 'during'), 3), (('Indicate', 'target', 'during'), 3), (('GrowFromCenter', 'target', 'during'), 2), (('GrowFromCenter', 'mobject', 'during'), 2)]
+follows_bake: [('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[3169, 3170]], "object', 80), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[1794, 1795]], "object', 72), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[3073, 3074]], "object', 63), ('{"W": "add_wobble.<locals>.upd@repair/scenes.py:37", "W_baked": true, "W_author": true, "frames": [[312, 1186]], "object', 60), ('{"W": "S02_DefiniteProportions.construct.<locals>.show_count@repair/scenes.py:275", "W_baked": true, "W_author": true, "', 59), ('{"W": "S02_DefiniteProportions.construct.<locals>.show_count@scenes.py:269", "W_baked": true, "W_author": true, "frames"', 59), ('{"W": "add_wobble.<locals>.upd@scenes.py:37", "W_baked": true, "W_author": true, "frames": [[312, 1186]], "objects_n": 4', 59), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[207, 208]], "objects_', 28), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[1704, 1705]], "object', 28), ('{"W": "S07_FiveAndSix.construct.<locals>.<lambda>@repair/scenes.py:728", "W_baked": false, "W_author": true, "frames": [', 10), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[3073, 3073]], "object', 10), ('{"W": "always_redraw.<locals>.<lambda>@manim:always_redraw.<locals>.<lambda>", "W_baked": false, "W_author": false, "fra', 9), ('{"W": "S03_WorkByTorque.construct.<locals>.<lambda>@repair/scenes.py:612", "W_baked": false, "W_author": true, "frames":', 6), ('{"W": "S03_WorkByTorque.construct.<locals>.<lambda>@scenes.py:596", "W_baked": false, "W_author": true, "frames": [[1270', 6), ('{"W": "OctreeScene.spin.<locals>.upd@scene.py:299", "W_baked": true, "W_author": true, "frames": [[3169, 3169]], "object', 6)]
+boxes (baked_ever, interp_family, interp_anc): {(False, False, False): 7470, (False, True, False): 201, (False, True, True): 458, (True, False, False): 10761, (True, True, False): 10, (True, True, True): 815, (False, False, True): 85, (True, False, True): 69}

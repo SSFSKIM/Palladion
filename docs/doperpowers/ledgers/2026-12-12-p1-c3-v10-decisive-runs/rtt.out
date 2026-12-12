@@ -1,0 +1,6 @@
+# rtt.py on palladion-cpu (64 vCPUs), 1-minute load 6.64 before and after, Python 3.10.12 at both ends, nice -n 10.
+# Unix-domain socket, 4-byte length prefix; payloads 64 B, 1024 B and 16384 B each way; 3 trials of 5000 round trips per size.
+python 3.10.12
+payload     64 B: round trip median 6.5 us, p99 9.2 us (median of 3 trials x 5000)
+payload   1024 B: round trip median 6.9 us, p99 9.3 us (median of 3 trials x 5000)
+payload  16384 B: round trip median 8.4 us, p99 11.1 us (median of 3 trials x 5000)

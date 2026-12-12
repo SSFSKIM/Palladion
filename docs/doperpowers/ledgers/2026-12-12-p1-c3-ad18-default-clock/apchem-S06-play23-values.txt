@@ -1,0 +1,53 @@
+manim.__version__ = 0.20.1 (the pinned release, read from the run's environment)
+apchem-S06-play23: scene S06_ResonanceHybrid, scenes.py:706, play 23 (0-based; every renderer play, self.play and self.wait alike)
+the play: Lewis.animate.shift, Lewis.animate.shift, VGroup.animate.set_opacity, VGroup.animate.set_opacity; {'run_time': '1.6'}; N = 48 frames at 30 fps, scene time 19.2667 s to 20.8667 s
+the fourth frame: next play's first frame (play 24, scenes.py:708, ['ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform'])
+  its pixels against the state drawn the moment the play returned, largest channel difference: release 0, perprop 0
+release: the play as written. perprop: only this play replaced by ad18_play.py's hand-written equivalent (each animation's own rate on the properties it changes, nothing else reset).
+columns: the writers golden's (tests/parity/generators/writers.py): centre and box over the object's whole family; paint from its first member with points, Manim's stored sRGB-encoded components before Cairo clamps; in_family = in scene.get_mobject_family_members().
+
+frame           scene t object   meaning         cx        cy        cz     width    height    fill_r    fill_g    fill_b    fill_a  stroke_r  stroke_g  stroke_b  stroke_a stroke_width in_family
+1-first k=0     19.2667 L.dots   release    -3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    1.0000    0.9686    0.8510    0.4353    1.0000    0.0000    1.0000
+1-first k=0     19.2667 L.dots   perprop    -3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    1.0000    0.9686    0.8510    0.4353    1.0000    0.0000    1.0000
+1-first k=0     19.2667 R.dots   release     3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    1.0000    0.9686    0.8510    0.4353    1.0000    0.0000    1.0000
+1-first k=0     19.2667 R.dots   perprop     3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    1.0000    0.9686    0.8510    0.4353    1.0000    0.0000    1.0000
+2-middle k=24   20.0667 L.dots   release    -3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.5000    0.9686    0.8510    0.4353    0.5000    0.0000    1.0000
+2-middle k=24   20.0667 L.dots   perprop    -1.7206    0.8500    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.5000    0.9686    0.8510    0.4353    0.5000    0.0000    1.0000
+2-middle k=24   20.0667 R.dots   release     3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.5000    0.9686    0.8510    0.4353    0.5000    0.0000    1.0000
+2-middle k=24   20.0667 R.dots   perprop     1.7206    0.8500    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.5000    0.9686    0.8510    0.4353    0.5000    0.0000    1.0000
+3-last k=47     20.8333 L.dots   release    -3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0016    0.9686    0.8510    0.4353    0.0016    0.0000    1.0000
+3-last k=47     20.8333 L.dots   perprop     0.0240    0.8998    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0016    0.9686    0.8510    0.4353    0.0016    0.0000    1.0000
+3-last k=47     20.8333 R.dots   release     3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0016    0.9686    0.8510    0.4353    0.0016    0.0000    1.0000
+3-last k=47     20.8333 R.dots   perprop    -0.0240    0.8998    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0016    0.9686    0.8510    0.4353    0.0016    0.0000    1.0000
+4-after         20.8667 L.dots   release    -3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0000    0.9686    0.8510    0.4353    0.0000    0.0000    1.0000
+4-after         20.8667 L.dots   perprop     0.0294    0.9000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0000    0.9686    0.8510    0.4353    0.0000    0.0000    1.0000
+4-after         20.8667 R.dots   release     3.4706    0.8000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0000    0.9686    0.8510    0.4353    0.0000    0.0000    1.0000
+4-after         20.8667 R.dots   perprop    -0.0294    0.9000    0.0000    4.2311    0.9900    0.9686    0.8510    0.4353    0.0000    0.9686    0.8510    0.4353    0.0000    0.0000    1.0000
+
+the scene's plays up to the one after, as counted in the release run (index, source line, what, kwargs, scene time at its start):
+    0  scenes.py:666  FadeOut  {'run_time': '1.0'}  t=0.0000
+    1  scenes.py:668  Wait    t=1.0000
+    2  scenes.py:669  Indicate  {'run_time': '1.3'}  t=1.5000
+    3  scenes.py:670  Indicate  {'run_time': '1.3'}  t=2.8000
+    4  scenes.py:673  Wait    t=4.1000
+    5  scenes.py:675  FadeOut, Lewis.animate.shift  {'run_time': '1.0'}  t=5.8000
+    6  scenes.py:679  FadeIn  {'run_time': '0.5'}  t=6.8000
+    7  scenes.py:683  Wait    t=7.3000
+    8  scenes.py:686  Wait    t=7.7000
+    9  scenes.py:683  Wait    t=8.1000
+   10  scenes.py:686  Wait    t=8.5000
+   11  scenes.py:683  Wait    t=8.9000
+   12  scenes.py:686  Wait    t=9.3000
+   13  scenes.py:688  Create  {'run_time': '0.6'}  t=9.7000
+   14  scenes.py:689  FadeOut  {'run_time': '0.6'}  t=10.3000
+   15  scenes.py:691  Lewis.animate.shift, FadeIn  {'run_time': '1.0'}  t=10.9000
+   16  scenes.py:694  Wait    t=11.9000
+   17  scenes.py:696  Line.animate.set_color, Line.animate.set_color  {'run_time': '1.0'}  t=12.8333
+   18  scenes.py:697  Wait    t=13.8333
+   19  scenes.py:698  Indicate  {'run_time': '1.2'}  t=14.3667
+   20  scenes.py:699  Wait    t=15.5667
+   21  scenes.py:700  Indicate  {'run_time': '1.2'}  t=16.8333
+   22  scenes.py:703  Wait    t=18.0333
+   23  scenes.py:706  Lewis.animate.shift, Lewis.animate.shift, VGroup.animate.set_opacity, VGroup.animate.set_opacity  {'run_time': '1.6'}  t=19.2667
+   24  scenes.py:708  ReplacementTransform, ReplacementTransform, ReplacementTransform, ReplacementTransform  {'run_time': '1.4'}  t=20.8667
+the perprop run counted the same plays at the same lines: True

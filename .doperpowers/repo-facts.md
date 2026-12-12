@@ -81,7 +81,14 @@ requirements and never relaxes a plan.
   - Only while you wait for that may you scope `ASAN_OPTIONS=detect_container_overflow=0` to
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
-- Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
+- Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q -n auto`.
+  - `-n` runs pytest on pytest-xdist's workers, as `unit` does. A shared machine's `test_workers`
+    (`ci/hosts.toml`) is how many `-n auto` starts there, in a gate node and through `tools/on`. Each worker gets a daemon runtime
+    directory of its own (the root `conftest.py`), so a test that reaches the default daemon shares
+    it with no other worker. Anything else a test writes goes under its `tmp_path`: tests run in any
+    order and at once, so one that needs a fixed path, a port or the tree is not parallel-safe.
+  - A gate job writes Python bytecode under the run's runtime directory (`PYTHONPYCACHEPREFIX`),
+    never into the checkout; the gate's own scripts write none (`tools/lib/py`).
   - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
     the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
@@ -124,7 +131,7 @@ requirements and never relaxes a plan.
   - A sync is refused while a process still works in that checkout there (an earlier run's node, a
     test's `palladiond`). The message names each pid, its command and any gate run that left
     it; `--no-sync` runs beside them.
-  - `palladion-cpu` (32 cores) is shared by every session's builds, so four rules hold there.
+  - `palladion-cpu` (64 cores) is shared by every session's builds, so four rules hold there.
     A build passes ninja a load limit: `tools/on` exports `PALLADION_BUILD_LOAD` there
     (`build_load`), so `cmake --build --preset <p> ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`
     (Cargo's own jobs do not follow it); without a limit a dozen builds at once each take ten

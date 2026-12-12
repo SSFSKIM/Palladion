@@ -1,0 +1,5 @@
+timing.jsonl (the run's lines; palladion-cpu, 18:27:52Z-18:28:04Z on 2026-12-12; not in the repository: it holds the host's paths)  65 lines  feba8c803dc2412ddb07ec0be7395968bbe96d02003b0ed110ed824c90701a35
+pass_time.py  be8eb68313363c631f23103f0fbc3cfc30ebb37d84ed851402004fd9128beff6
+run_timing.py  baf5d10464b490891dbaf0c9675152837797d120decb96d2c57ddd576d24df4c
+timing_summary.py  312cb80095688600f26c335120991945ea7f277294b0e03746fa2247d06aaaf4
+timing.out  079873e6b39da4b8426cb2882d5497b85e3b4d6a53e4dcab161d387df7986d5a
