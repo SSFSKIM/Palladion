@@ -831,8 +831,43 @@ def test_a_native_class_of_several_subjects_is_a_stop() -> None:
     a, b, c = P.Square(), P.Circle(), P.Triangle()
     s.add(c)
     s.timeline = TL.Sequential(_Two(a, b, run_time=1), P.Indicate(c, run_time=1))
-    assert _verdicts_of(s).stop == "_Two has several subjects, which the model plays as Manim's base Animation of one " \
-                                   "does not"
+    assert _verdicts_of(s).stop == "_Two has subjects other than its one `mobject`, which the model plays as Manim's " \
+                                   "base Animation of one does not"
+
+
+class _Odd(TL.Animation):
+    """A native class whose `mobject` is not its subject: built on one handle, it answers
+    another as `mobject`, groups that one and introduces the first."""
+
+    def __init__(self, mobject, other, **kw):
+        super().__init__(mobject, **kw)
+        self._other = other
+
+    @property
+    def mobject(self):
+        return self._other
+
+    @mobject.setter
+    def mobject(self, value):
+        pass
+
+    def _grouped_mobjects(self) -> list:
+        return [self._other]
+
+    def introduces(self):
+        return [self.mobjects[0]]
+
+
+def test_a_native_class_whose_mobject_is_not_its_subject_is_a_stop() -> None:
+    """The model plays `SL.Animation(mobject)`: a class whose `mobject` is not its one
+    subject would draw the one and leave the declared other off. The rule is an identity
+    (its subjects are exactly its one `mobject`), so it stops."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(c)
+    s.timeline = TL.Sequential(_Odd(a, b, run_time=1), P.Indicate(c, run_time=1))
+    assert _verdicts_of(s).stop == "_Odd has subjects other than its one `mobject`, which the model plays as Manim's " \
+                                   "base Animation of one does not"
 
 
 def test_a_camera_move_and_a_hold_are_no_native_classes() -> None:

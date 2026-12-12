@@ -629,8 +629,9 @@ def _unported(item) -> str | None:
         return f"{name} is not a class the model plays (no recorded case plays it)"
     if native:  # what is proved: Manim's base `Animation` of one subject, grouped as the base groups it
         subject = getattr(it, "mobject", None)
-        if len(getattr(it, "mobjects", ())) > 1:
-            return f"{name} has several subjects, which the model plays as Manim's base Animation of one does not"
+        if [id(h) for h in getattr(it, "mobjects", ())] != ([id(subject)] if subject is not None else []):
+            return f"{name} has subjects other than its one `mobject`, which the model plays as Manim's base " \
+                   "Animation of one does not"
         if [id(h) for h in it._grouped_mobjects()] != ([id(subject)] if subject is not None else []):
             # a group holding it gathers what it names, where Manim's base `Animation` gathers its subject
             return f"{name} groups other than its subject (`_grouped_mobjects`), which the model plays as Manim's " \
@@ -661,7 +662,8 @@ def _unported(item) -> str | None:
                 "difference the model does not reproduce)")
     if type(model) is not SL.Animation:
         return None  # a class the model ports by name, with the SDK's own declarations
-    subject = {id(h) for h in (getattr(it, "mobject", None), *getattr(it, "mobjects", ())) if h is not None}
+    subject = {id(h) for h in ((getattr(it, "mobject", None),) if native else
+                               (getattr(it, "mobject", None), *getattr(it, "mobjects", ()))) if h is not None}
     on, off = list(it.introduces()), list(it.removes())
     if any(id(h) not in subject for h in on):
         return f"{name} introduces what is not its subject"
