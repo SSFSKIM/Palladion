@@ -889,10 +889,38 @@ _NOT_DRAWS = frozenset({"getstate", "setstate", "seed", "get_state", "set_state"
 _BOUND = (types.BuiltinMethodType, types.MethodType)
 _WATCHING: list = []  # the tool id while a trace watches (a trace inside a trace watches once)
 # palladion's own modules the trace runs through that call no generator: a call site there
-# whose callee is no generator's method is watched no more for the rest of the trace
+# whose callee is in the safe set (`_safe`) is watched no more, for the rest of the process
+# (`DISABLE` holds until a global `restart_events()`, which would re-arm other tools' sites
+# too and is never called). So a disabled site only ever called a safe callee; one that
+# calls an author's callable, or anything else, stays watched.
 _QUIET = tuple(f"{_PKG}{p}" for p in ("expr/", "core/", "mobject/values.py", "mobject/animate.py",
                                         "mobject/frame.py", "mobject/lowering.py", "mobject/manim_math.py",
                                         "mobject/guards.py", "mobject/placement.py", "animation/updaters.py"))
+
+
+_SAFE_MODULES = frozenset({"builtins", "math", "operator", "_struct"})
+
+
+def _safe(callee) -> bool:
+    """A callee that draws nothing whatever it is passed: a constructor, a Python function of
+    a `_QUIET` module, a ufunc, a method of a builtin type, or a C function of `builtins`,
+    `math`, `operator`, `struct` or numpy outside `numpy.random`."""
+    if isinstance(callee, type) or isinstance(callee, np.ufunc):
+        return True
+    fn = callee.__func__ if isinstance(callee, types.MethodType) else callee
+    code = getattr(fn, "__code__", None)
+    if code is not None:
+        return isinstance(fn, types.FunctionType) and code.co_filename.startswith(_QUIET)
+    if type(callee) in (types.MethodDescriptorType, types.WrapperDescriptorType):  # `list.append`, as `x.append` calls
+        return getattr(callee.__objclass__, "__module__", None) == "builtins"
+    if type(callee) is types.BuiltinFunctionType:
+        owner = callee.__self__
+        if isinstance(owner, type):  # `object.__new__`
+            return owner.__module__ == "builtins"
+        if isinstance(owner, types.ModuleType):
+            module = owner.__name__
+            return module in _SAFE_MODULES or (module.startswith("numpy") and not module.startswith("numpy.random"))
+    return False
 
 
 def _drawn(callee, first):
@@ -942,7 +970,7 @@ def _refusing_draws(fn):
         if threading.get_ident() != thread:
             return None
         if got is None:
-            return mon.DISABLE if code.co_filename.startswith(_QUIET) else None
+            return mon.DISABLE if code.co_filename.startswith(_QUIET) and _safe(callee) else None
         frame = sys._getframe(1)
         while frame is not None and not _author_file(frame.f_code.co_filename):
             frame = frame.f_back
@@ -951,8 +979,9 @@ def _refusing_draws(fn):
             f"{_updater_name(fn)} draws a random value at {_where(site)} ({_draw_name(*got)}): its step is traced "
             "once, at the compile, so the value drawn there would be held for every frame, where Manim draws a new "
             "one each frame. Draw the values before the timeline into SampledTable(0, T, values), one for each "
-            "frame of the T seconds the updater runs and one more, and read them in the updater with "
-            "sampled(table, t), t the seconds it has counted (t += dt).")
+            f"frame of the T seconds the updater runs and one more, and read them in the updater"
+            f"{'' if _takes_dt(fn) else ', given a dt parameter,'} with sampled(table, t), t the seconds it has "
+            "counted (t += dt).")
 
     mon.use_tool_id(tool, "palladion: random draws in an updater's trace")
     _WATCHING.append(tool)
