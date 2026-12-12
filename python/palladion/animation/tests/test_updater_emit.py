@@ -13,6 +13,9 @@ pictures a built scene is held to within a play are V10's suspension golden's
 
 from __future__ import annotations
 
+import functools
+import inspect
+import itertools
 import random
 import re
 from collections import defaultdict, deque
@@ -285,6 +288,386 @@ def test_the_remedy_for_a_draw_steps_through_the_values_drawn_before(emitting, p
     ev = golden.Evaluated(pld_ir, _drawn_before(dot("d"), 1.0, values), tmp_path)
     for k in range(1, FPS + 1):
         assert x(ev, "d", k) == pytest.approx(values[k], abs=1e-9)
+
+
+# -- an iterator the updater holds: refused by name at the capture, before it moves ---------
+
+TABLE_REMEDY = ("Put the values before the timeline into SampledTable(0, T, values), one for each frame of the T "
+                "seconds the updater runs and one more, and read them in the updater{dt} with sampled(table, t), t "
+                "the seconds it has counted (t += dt).")
+
+
+def _held_refusal(fn, label, what, line, dt=True) -> str:
+    return (rf"^{_upd(fn)} holds {re.escape(label)}, {re.escape(what)}, at test_updater_emit\.py:{line}: a step "
+            r"would advance it, and the step is traced once, at the compile, so a value taken from it there would be "
+            r"held for every frame, where Manim's call takes the next one each frame\. "
+            + re.escape(TABLE_REMEDY.format(dt="" if dt else ", given a dt parameter,")) + "$")
+
+
+def _marked(fn) -> int:
+    """The line of `fn`'s source marked `# <-`: where the refusal names what it holds."""
+    lines, first = inspect.getsourcelines(fn)
+    return first + next(i for i, s in enumerate(lines) if "# <-" in s)
+
+
+def _ones():
+    return (v for v in [1.0, 2.0, 3.0])
+
+
+class _Holder:
+    def __init__(self, src):
+        self.src = src
+
+
+class _Counter:
+    """An author's iterator: its class defines `__next__`."""
+
+    def __init__(self):
+        self.i = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self.i += 1
+        return float(self.i)
+
+    def step(self, m, dt):  # <-
+        m.set_x(next(self))
+
+
+class _Queue(list):
+    """A list that is its own iterator: walking it advances it."""
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self:
+            raise StopIteration
+        return self.pop(0)
+
+
+_HELD_GLOBAL = None
+
+
+def _held_routes():
+    """Each route by which the capture meets an iterator: `(d, tmp_path, files)` -> (the
+    updater, the label and kind the refusal names, its line, the author's next value)."""
+
+    def cell(d, tmp_path, files):
+        gen = _ones()
+
+        def step(m, dt):
+            m.set_x(next(gen))  # <-
+
+        return step, "gen", "a generator", _marked(step), lambda: next(gen)
+
+    def loop(d, tmp_path, files):
+        listed = iter([1.0, 2.0, 3.0])
+
+        def step(m, dt):
+            for v in listed:  # <-
+                m.set_x(v)
+                break
+
+        return step, "listed", "a list_iterator", _marked(step), lambda: next(listed)
+
+    def cycle(d, tmp_path, files):
+        cycled = itertools.cycle([1.0, 2.0])
+
+        def step(m, dt):
+            m.set_x(next(cycled))  # <-
+
+        return step, "cycled", "a cycle", _marked(step), lambda: next(cycled)
+
+    def global_(d, tmp_path, files):
+        global _HELD_GLOBAL
+        _HELD_GLOBAL = itertools.count(1)
+
+        def step(m, dt):
+            m.set_x(float(next(_HELD_GLOBAL)))  # <-
+
+        return step, "_HELD_GLOBAL", "a count", _marked(step), lambda: float(next(_HELD_GLOBAL))
+
+    def default(d, tmp_path, files):
+        gen = _ones()
+
+        def step(m, dt, src=gen):  # <-
+            m.set_x(next(src))
+
+        return step, "src", "a generator", _marked(step), lambda: next(gen)
+
+    def partial(d, tmp_path, files):
+        gen = _ones()
+        take = functools.partial(next, gen)
+
+        def step(m, dt):
+            m.set_x(take())  # <-
+
+        return step, "take", "a generator", _marked(step), lambda: next(gen)
+
+    def author_attribute(d, tmp_path, files):
+        holder = _Holder(_ones())
+
+        def step(m, dt):
+            m.set_x(next(holder.src))  # <-
+
+        return step, "holder.src", "a generator", _marked(step), lambda: next(holder.src)
+
+    def namespace_attribute(d, tmp_path, files):
+        ns = SimpleNamespace(src=_ones())
+
+        def step(m, dt):
+            m.set_x(next(ns.src))  # <-
+
+        return step, "ns.src", "a generator", _marked(step), lambda: next(ns.src)
+
+    def list_item(d, tmp_path, files):
+        items = [_ones()]
+
+        def step(m, dt):
+            m.set_x(next(items[0]))  # <-
+
+        return step, "items[0]", "a generator", _marked(step), lambda: next(items[0])
+
+    def tuple_item(d, tmp_path, files):
+        pair = (0.0, _ones())
+
+        def step(m, dt):
+            m.set_x(next(pair[1]))  # <-
+
+        return step, "pair[1]", "a generator", _marked(step), lambda: next(pair[1])
+
+    def dict_value(d, tmp_path, files):
+        table = {"a": _ones()}
+
+        def step(m, dt):
+            m.set_x(next(table["a"]))  # <-
+
+        return step, "table['a']", "a generator", _marked(step), lambda: next(table["a"])
+
+    def author_iterator(d, tmp_path, files):
+        c = _Counter()
+
+        def step(m, dt):
+            m.set_x(next(c))  # <-
+
+        return step, "c", "a _Counter, whose class defines __next__", _marked(step), lambda: next(c)
+
+    def own_iterator_list(d, tmp_path, files):
+        q = _Queue([1.0, 2.0])
+
+        def step(m, dt):
+            m.set_x(next(q))  # <-
+
+        return step, "q", "a _Queue, whose class defines __next__", _marked(step), lambda: next(q)
+
+    def bound_self(d, tmp_path, files):
+        c = _Counter()
+        return c.step, "self", "a _Counter, whose class defines __next__", _marked(_Counter.step), lambda: next(c)
+
+    def method_wrapper(d, tmp_path, files):
+        it = iter([1.0, 2.0])
+        take = it.__next__
+
+        def step(m, dt):
+            m.set_x(take())  # <-
+
+        return step, "take", "the __next__ method of a list_iterator", _marked(step), lambda: next(it)
+
+    def generator_method(d, tmp_path, files):
+        gen = _ones()
+        send = gen.send
+
+        def step(m, dt):
+            m.set_x(send(None))  # <-
+
+        return step, "send", "the send method of a generator", _marked(step), lambda: next(gen)
+
+    def file(d, tmp_path, files):
+        path = tmp_path / "xs.txt"
+        path.write_text("1\n2\n3\n")
+        f = open(path)  # noqa: SIM115  (closed by the test)
+        files.append(f)
+
+        def step(m, dt):
+            m.set_x(float(f.readline()))  # <-
+
+        return step, "f", "a TextIOWrapper", _marked(step), lambda: float(f.readline())
+
+    def file_method(d, tmp_path, files):
+        path = tmp_path / "xs.txt"
+        path.write_text("1\n2\n3\n")
+        f = open(path)  # noqa: SIM115  (closed by the test)
+        files.append(f)
+        read = f.readline
+
+        def step(m, dt):
+            m.set_x(float(read()))  # <-
+
+        return step, "read", "the readline method of a TextIOWrapper", _marked(step), lambda: float(f.readline())
+
+    def handle_attribute(d, tmp_path, files):
+        d.xs = _ones()
+
+        def step(m, dt):
+            m.set_x(next(m.xs))  # <-
+
+        return step, "xs", "a generator", _marked(step), lambda: next(d.xs)
+
+    def handle_underscore(d, tmp_path, files):
+        d._xs = _ones()
+
+        def step(m, dt):
+            m.set_x(next(m._xs))  # <-
+
+        return step, "_xs", "a generator", _marked(step), lambda: next(d._xs)
+
+    def handle_tuple(d, tmp_path, files):
+        d.xs = (_ones(),)
+
+        def step(m, dt):
+            m.set_x(next(m.xs[0]))  # <-
+
+        return step, "xs[0]", "a generator", _marked(step), lambda: next(d.xs[0])
+
+    def handle_list_with_handle(d, tmp_path, files):
+        d.parts = [dot("o"), _ones()]
+
+        def step(m, dt):
+            m.set_x(next(m.parts[1]))  # <-
+
+        return step, "parts[1]", "a generator", _marked(step), lambda: next(d.parts[1])
+
+    def handle_dict(d, tmp_path, files):
+        d.table = {"a": _ones()}
+
+        def step(m, dt):
+            m.set_x(next(m.table["a"]))  # <-
+
+        return step, "table['a']", "a generator", _marked(step), lambda: next(d.table["a"])
+
+    def handle_own_iterator_list(d, tmp_path, files):
+        """Refused before the handle's view is made, which would iterate it: at the
+        updater's own line."""
+        d.queue = _Queue([1.0, 2.0])
+
+        def step(m, dt):  # <-
+            m.set_x(next(m.queue))
+
+        return step, "queue", "a _Queue, whose class defines __next__", _marked(step), lambda: next(d.queue)
+
+    return {name.rstrip("_"): f for name, f in locals().items()}
+
+
+@pytest.mark.parametrize("route", list(_held_routes()))
+def test_an_iterator_the_updater_holds_is_refused_by_name_at_the_capture_before_it_moves(emitting, route, tmp_path):
+    """The step is traced once, at the compile, so a value taken from an iterator the
+    updater holds would be held for every frame, where Manim's call takes the next one each
+    frame: wherever the capture meets one it is refused by name, before anything copies,
+    walks or probes it, and the author's iterator does not move."""
+    d, files = dot("d"), []
+    try:
+        step, label, what, line, following = _held_routes()[route](d, tmp_path, files)
+        d.add_updater(step)
+        with pytest.raises(UpdaterRefused, match=_held_refusal(step, label, what, line)):
+            scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+        assert following() == 1.0  # the author's iterator did not move: its next value is still the first
+    finally:
+        for f in files:
+            f.close()
+
+
+def test_the_updater_named_is_the_one_holding_the_iterator(emitting):
+    """Two updaters traced as one call: the refusal names the second, which holds the
+    iterator, and words the remedy for its parameters (no dt)."""
+    gen = _ones()
+
+    def take(m):
+        m.set_x(next(gen))  # <-
+
+    d = dot("d")
+    d.add_updater(mover())
+    d.add_updater(take)
+    with pytest.raises(UpdaterRefused, match=_held_refusal(take, "gen", "a generator", _marked(take), dt=False)):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert next(gen) == 1.0
+
+
+def test_the_remedy_for_an_iterator_builds(emitting):
+    """The refusal's remedy, as worded: the values before the timeline in a SampledTable,
+    read at the seconds the updater counts (its values step as `test_the_remedy_for_a_draw_
+    steps_through_the_values_drawn_before` shows)."""
+    _drawn_before(dot("d"), 0.5, [float(v) for v in range(round(0.5 * FPS) + 1)]).to_wire()
+
+
+def test_a_list_iterated_afresh_each_call_and_a_handles_list_read_twice_still_trace(emitting, pld_ir, tmp_path):
+    """No iterator is held: a list iterated afresh at each call is Manim's same values
+    each frame, and a second read of a handle's list attribute is the first's copy."""
+    values = [0.5, 0.25]
+    d = dot("d")
+    d.xs = [0.5]
+
+    def step(m, dt):
+        total = 0.0
+        for v in values:
+            total += v
+        if m.xs is m.xs:
+            m.shift(C.RIGHT * (total + m.xs[0]) * dt)
+
+    d.add_updater(step)
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
+    assert x(ev, "d", FPS) == pytest.approx(1.25, abs=1e-9)
+    assert d.xs == [0.5]
+
+
+def test_a_write_only_file_the_updater_writes_to_still_traces(emitting, tmp_path):
+    """A file open only for writing consumes nothing when written to, through itself or a
+    method bound to it: not refused."""
+    with open(tmp_path / "log.txt", "w") as f:
+        log = f.write
+
+        def step(m, dt):
+            f.write("step\n")
+            log("again\n")
+            m.shift(C.RIGHT * dt)
+
+        d = dot("d")
+        d.add_updater(step)
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_stderr_the_updater_prints_to_still_traces(emitting):
+    """The process's stderr, written to, consumes nothing: not refused. (`sys.__stderr__`:
+    under pytest `sys.stderr` is a capture file opened for reading too.)"""
+    import sys
+
+    err = sys.__stderr__
+
+    def step(m, dt):
+        print("", end="", file=err)
+        m.shift(C.RIGHT * dt)
+
+    d = dot("d")
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_an_arrays_flat_iterator_is_read_as_a_constant(emitting, pld_ir, tmp_path):
+    """numpy's iterators are a library's, not refused: `flat[0]` is a constant read, as
+    before, and the flat iterator does not move."""
+    arr = np.array([[0.75, 2.0]])
+    flat = arr.flat
+
+    def step(m, dt):
+        m.set_x(float(flat[0]))
+
+    d = dot("d")
+    d.add_updater(step)
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
+    assert x(ev, "d", FPS) == pytest.approx(0.75, abs=1e-9)
+    assert next(flat) == 0.75
 
 
 def _quiet_caller():

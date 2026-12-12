@@ -141,6 +141,33 @@ value each frame. Not seen: a draw outside those generators (`os.urandom`, `uuid
 and one made from C or Cython code, which calls no Python method; nor a generator's
 method stored on an object and called later through an attribute by palladion's own code,
 at a site that once called a safe function there.
+An iterator the updater holds is no such read either: a value a step takes from it would
+be taken once, at the compile, and held for every frame, where Manim's call takes the next
+one each frame. So wherever the capture meets one, the updater is refused by name at the
+capture, whether or not a step would advance it (`_unsteppable`: a generator, an iterator of
+`builtins`, `itertools` or `collections`, an io object that can be read (a closed one, or one
+whose `readable()` raises, counts), an object whose author's class defines `__next__`, and a
+builtin method bound to any of these, such as `f.readline` or `it.__next__`; a write-only
+file or `stderr`, written to, consumes nothing and traces). The capture meets what it rebinds: a closure's cells, the globals the code
+names, the defaults, a bound `self`, the attributes of an author's object or a
+`SimpleNamespace`, the attributes of a handle (underscore ones included), and the items of a
+list, a tuple and a dict's values among these. The check comes before anything copies,
+walks or probes the value. The values put before the timeline into a `SampledTable`, read
+at the seconds the updater counts, step as Manim's calls do. Not seen, so that a value
+taken there is held for every frame and the author's iterator moves:
+- an iterator of another library: numpy's (`array.flat`, `np.nditer`) pass through as
+  constants, as before, and so do `csv.reader`'s and `os.scandir`'s;
+- an iterator held as a dict's key or a set's member, or inside a named tuple, a frozenset,
+  an object array, a library's object, or an author's object or a `SimpleNamespace` kept on
+  a handle's attribute, which the capture does not walk;
+- an iterator a property of an author's object advances when read: `_Stand.__getattr__`
+  runs the property on the author's object itself, during the trace, so the property has
+  advanced it before any check runs.
+A container on a handle's attribute that is its own iterator (its class defines `__next__`
+and its `__iter__` returns it) is refused before the handle's view is made, as an iterator
+the capture meets: the view's making iterates the containers on a handle's attributes
+(`.animate`'s `_Views._rebound`), which would advance it. A plain iterator there the view's
+making only meets.
 The refusals of reads of what another node draws (below) are plain, comparing no value,
 until the `Transform` cut makes the pair readable. After a `ReplacementTransform`, a read
 of the target that a refusal's remedy names follows a later move of the target, where
@@ -211,8 +238,10 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dis
 import functools
 import inspect
+import io
 import itertools
 import random
 import sys
@@ -708,13 +737,19 @@ def _logged_class(cls):
     are logged with the line, on the view's family (`_Family.log`)."""
     got = _LOGGED.get(cls)
     if got is None:
+        from palladion.mobject.animate import VIEW_BOOKKEEPING
+
+
         def __getattribute__(self, name):
             val = object.__getattribute__(self, name)
-            if name[:1] != "_":
-                f = sys._getframe(1)
-                if not _internal(f.f_code.co_filename):
-                    d = object.__getattribute__(self, "__dict__")
-                    fam = d.get("_vs")
+            if name[:1] == "_" and (name[:2] == "__" or name in VIEW_BOOKKEEPING):  # the view's own
+                return val
+            f = sys._getframe(1)
+            if not _internal(f.f_code.co_filename):
+                fam = object.__getattribute__(self, "__dict__").get("_vs")
+                if isinstance(fam, _Family) and fam.capture is not None:  # before anything probes it
+                    fam.capture.attribute(self, name, val, (f.f_code.co_filename, f.f_lineno))
+                if name[:1] != "_":
                     if isinstance(fam, _Family) and callable(val):
                         fam.log.append((self, name, (f.f_code.co_filename, f.f_lineno), fam.current))
                     elif isinstance(fam, _Family) and fam.capture is not None and _held(val):
@@ -747,6 +782,8 @@ def _family_views():
             self.forks = False  # a play copies the object: what is kept on these views is the play's clone's
 
         def _make(self, real):
+            if self.capture is not None:  # the view's making iterates the containers on its attributes
+                self.capture.before_view(real)
             v = super()._make(real)
             if self.capture is not None:  # a number kept on the handle, as the trace runs again on its read
                 for place, got in self.capture.inject.items():
@@ -937,6 +974,7 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     capture = _Capture(cap_family, {k: v[0] for k, v in inject.items()})
     arg_family.capture = cap_family.capture = capture
     arg_family.forks = split
+    capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     arg = arg_family.view(handle)
     try:
         for fn in fns:
@@ -1092,6 +1130,7 @@ def _bound(fn, capture, arg_family, split):
     if not isinstance(fn, types.MethodType):
         return capture.value(fn, name)
     own = fn.__self__
+    capture.check(own, "self", _site_of(fn))
     if isinstance(own, Mobject):
         me = arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
@@ -1324,6 +1363,7 @@ class _Capture:
         self.forked: set = set()  # places a play that copies the object clones (`trace`)
         self.owners: dict = {}  # place -> the object it is kept on (messages)
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
+        self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
 
     def _put(self, place, label: str, original, made, now):
@@ -1342,6 +1382,8 @@ class _Capture:
             return val
         self.held.add((id(view), name))
         orig = real.__dict__.get(name, _GONE)
+        if orig is not _GONE:
+            self.check(orig, name)  # before `_held` copies it and `_holds_handle` walks it
         if orig is _GONE or not _held(orig) or _holds_handle(orig):  # set by the trace, or the view's own views
             return val
         n = len(self.places)
@@ -1368,27 +1410,103 @@ class _Capture:
         if fam.forks:
             self.forked.add(place)
 
-    def value(self, v, label: str):
+    # An iterator the capture meets is refused by name, before anything copies, walks or
+    # probes it (the module's Limits): `value` checks first whatever it rebinds (a cell, a
+    # global, a default, a partial's or a bound method's parts, a stand-in's attribute, the
+    # items of a list, a tuple and a dict's values it copies), `_bound` a bound `self`,
+    # `attribute` a handle's attribute the author's code reads and the items value would
+    # walk there, `before_view` the containers on a handle's attributes the view's making
+    # iterates.
+
+    def check(self, v, label: str, site=None) -> None:
+        """Refuses `v` where a step would advance it (`_unsteppable`), named as `label`, held
+        at `site` (`(file, line)`, or a function that finds it; the updater's own line where
+        None)."""
+        what = _unsteppable(v)
+        if what is None:
+            return
+        fn = self.current
+        site = (site() if callable(site) else site) or _site_of(fn)
+        raise UpdaterRefused(
+            f"{_updater_name(fn) if fn is not None else 'An updater'} holds {label}, {what}"
+            f"{f', at {_where(site)}' if site else ''}: a step would advance it, and the step is traced once, at the "
+            "compile, so a value taken from it there would be held for every frame, where Manim's call takes the "
+            "next one each frame. Put the values before the timeline into SampledTable(0, T, values), one for "
+            "each frame of the T seconds the updater runs and one more, and read them in the updater"
+            f"{'' if fn is None or _takes_dt(fn) else ', given a dt parameter,'} with sampled(table, t), t the "
+            "seconds it has counted (t += dt).")
+
+    def attribute(self, view, name: str, val, site) -> None:
+        """An attribute of a handle the author's code reads (underscore ones included), at
+        its first read in the trace: `val` and the items `value` would walk in it."""
+        if (id(view), name) in self.checked:
+            return
+        self.checked.add((id(view), name))
+        self._within(val, name, site, set())
+
+    def _within(self, v, label: str, site, seen: set) -> None:
         from palladion.mobject.handle import Mobject
 
+        self.check(v, label, site)
+        if id(v) in seen or isinstance(v, Mobject):
+            return
+        seen.add(id(v))
+        if type(v) is tuple:
+            items = enumerate(v)
+        elif isinstance(v, (MutableMapping, MutableSequence)) and _copyable(v):
+            items = v.items() if isinstance(v, MutableMapping) else enumerate(v)
+        else:
+            return
+        for k, x in items:
+            self._within(x, f"{label}[{k!r}]", site, seen)
+
+    def before_view(self, real) -> None:
+        """The containers on `real`'s attributes that the view's making iterates
+        (`_Views._rebound`: mappings, sequences and sets, members as they stand), each
+        checked before it is iterated: one that is its own iterator would advance."""
+        from collections.abc import Mapping, Sequence, Set
+
+        from palladion.mobject.animate import VIEW_BOOKKEEPING
+        from palladion.mobject.handle import Mobject
+
+        def walk(v, label, seen):
+            if isinstance(v, (Mobject, str, bytes, bytearray)) or not isinstance(v, (Mapping, Sequence, Set)):
+                return
+            self.check(v, label)
+            if id(v) in seen:
+                return
+            seen.add(id(v))
+            for k, x in (v.items() if isinstance(v, Mapping) else enumerate(v)):
+                walk(x, f"{label}[{k!r}]", seen)
+
+        for name, val in list(real.__dict__.items()):
+            if name not in VIEW_BOOKKEEPING:
+                walk(val, name, set())
+
+    def value(self, v, label: str, site=None):
+        """What the trace reads in place of `v`, held as `label` at `site` (where the
+        author's code names it; the updater's own line where None)."""
+        from palladion.mobject.handle import Mobject
+
+        self.check(v, label, site)
         if isinstance(v, Mobject):
             return self.family.viewed(v)
         got = self.made.get(id(v))
         if got is not None:
             return got[1]
         if isinstance(v, types.MethodType):
-            out = types.MethodType(self.value(v.__func__, label), self.value(v.__self__, label))
+            out = types.MethodType(self.value(v.__func__, label, site), self.value(v.__self__, label, site))
         elif isinstance(v, functools.partial):
-            out = functools.partial(self.value(v.func, label), *[self.value(a, label) for a in v.args],
-                                    **{k: self.value(x, label) for k, x in v.keywords.items()})
+            out = functools.partial(self.value(v.func, label, site), *[self.value(a, label, site) for a in v.args],
+                                    **{k: self.value(x, label, site) for k, x in v.keywords.items()})
         elif isinstance(v, types.FunctionType) and _author(v):
             return self._function(v)
         elif isinstance(v, _MUTABLE) and _copyable(v):
-            return self._container(v, label)
+            return self._container(v, label, site)
         elif type(v) is types.SimpleNamespace:
             out = _Stand(v, self, label)
         elif type(v) is tuple:
-            return tuple(self.value(x, label) for x in v)
+            return tuple(self.value(x, f"{label}[{i}]", site) for i, x in enumerate(v))
         elif isinstance(v, np.ndarray) and v.dtype != object:
             out = v.copy()
             self.places.append((("array", id(v)), label, v, lambda out=out: out, None))
@@ -1399,7 +1517,7 @@ class _Capture:
         self.made[id(v)] = (v, out)  # the original kept alive, so its id is not reused meanwhile
         return out
 
-    def _container(self, v, label: str):
+    def _container(self, v, label: str, site=None):
         """A copy of the author's container, of its own type (a `defaultdict` keeps its
         factory, a `deque` its bound), holding what the trace reads in place of what it
         holds."""
@@ -1408,7 +1526,7 @@ class _Capture:
             out.clear()
             self.made[id(v)] = (v, out)
             for k, x in v.items():
-                out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]"),
+                out[k] = self._put(("item", id(v), k), label, x, self.value(x, f"{label}[{k!r}]", site),
                                    lambda out=out, k=k: out.get(k, _GONE))
             self.places.append((("keys", id(v)), label, tuple(v), lambda out=out: tuple(out), tuple(v)))
             return out
@@ -1421,7 +1539,7 @@ class _Capture:
         out.clear()
         self.made[id(v)] = (v, out)
         for i, x in enumerate(v):
-            out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]"),
+            out.append(self._put(("item", id(v), i), label, x, self.value(x, f"{label}[{i}]", site),
                                  lambda out=out, i=i: out[i] if i < len(out) else _GONE))
         self.places.append((("len", id(v)), label, len(v), lambda out=out: len(out), len(v)))
         return out
@@ -1437,7 +1555,8 @@ class _Capture:
             if name in g and name not in done:
                 done.add(name)
                 orig = fn.__globals__[name]
-                g[name] = self._put(("global", key, name), name, orig, self.value(orig, name),
+                at = functools.partial(_named_at, code, name)  # found only for a refusal
+                g[name] = self._put(("global", key, name), name, orig, self.value(orig, name, at),
                                     lambda g=g, name=name: g.get(name, _GONE))
         cells = None
         if fn.__closure__:
@@ -1449,14 +1568,20 @@ class _Capture:
                     cells.append(c)
                     continue
                 cell = types.CellType()
-                cell.cell_contents = self._put(("cell", id(c)), name, content, self.value(content, name),
+                cell.cell_contents = self._put(("cell", id(c)), name, content,
+                                               self.value(content, name, functools.partial(_named_at, code, name)),
                                                lambda cell=cell: _contents(cell))
                 cells.append(cell)
             cells = tuple(cells)
-        defaults = tuple(self.value(d, "a default") for d in fn.__defaults__) if fn.__defaults__ else None
+        at = (code.co_filename, code.co_firstlineno)
+        defaults = None
+        if fn.__defaults__:
+            first = code.co_argcount - len(fn.__defaults__)
+            defaults = tuple(self.value(d, code.co_varnames[first + i] if first + i >= 0 else "a default", at)
+                             for i, d in enumerate(fn.__defaults__))
         out = types.FunctionType(code, g, fn.__name__, defaults, cells)
         if fn.__kwdefaults__:
-            out.__kwdefaults__ = {k: self.value(d, k) for k, d in fn.__kwdefaults__.items()}
+            out.__kwdefaults__ = {k: self.value(d, k, at) for k, d in fn.__kwdefaults__.items()}
         out.__dict__.update(fn.__dict__)
         self.made[id(fn)] = (fn, out)
         return out
@@ -1533,11 +1658,70 @@ def _author_object(v) -> bool:
     """An instance of a class of the author's (not a handle, a function or a class)."""
     if isinstance(v, (type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType)):
         return False
-    cls = type(v)
+    return hasattr(v, "__dict__") and _author_class(type(v))
+
+
+def _author_class(cls) -> bool:
     module = sys.modules.get(cls.__module__)
     file = getattr(module, "__file__", None) or ""
-    return hasattr(v, "__dict__") and bool(file) and not (_internal(file) or "site-packages" in file
-                                                          or file.startswith(sys.base_prefix))
+    return bool(file) and not (_internal(file) or "site-packages" in file or file.startswith(sys.base_prefix))
+
+
+_ITERATING = frozenset({"builtins", "itertools", "_collections"})  # their types with `__next__` are iterators
+
+
+def _unsteppable(v) -> str | None:
+    """What `v` is, as a refusal names it, where a step would advance it: a generator, an
+    iterator of `builtins`, `itertools` or `collections`, an io object that can be read (a
+    closed one, or one whose `readable()` raises, counted so), an object whose author's class
+    defines `__next__`, or a builtin method bound to one of these (`f.readline`,
+    `it.__next__`); None for anything else (a write-only file, `stderr`, and their methods).
+    Reads the type, a bound method's `__self__` and an io object's `readable()` only:
+    nothing it does moves `v`."""
+    cls = type(v)
+    if cls is types.BuiltinMethodType or cls is types.MethodWrapperType:
+        own = v.__self__
+        what = None if own is None or isinstance(own, (type, types.ModuleType)) else _unsteppable(own)
+        return None if what is None else f"the {v.__name__} method of {what}"
+    if isinstance(v, io.IOBase):  # one written to consumes nothing; one that cannot say counts as read
+        try:
+            read = v.readable()
+        except Exception:  # closed, or its `readable()` fails
+            read = True
+        return f"a {cls.__name__}" if read else None
+    if not hasattr(cls, "__next__"):
+        return None
+    if cls is types.GeneratorType or cls.__module__ in _ITERATING:
+        return f"a {cls.__name__}"
+    if _author_class(cls):
+        return f"a {cls.__name__}, whose class defines __next__"
+    return None
+
+
+_NAMING = frozenset({"LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLOSURE", "LOAD_FROM_DICT_OR_DEREF",
+                     "LOAD_FROM_DICT_OR_GLOBALS", "STORE_GLOBAL", "STORE_DEREF", "DELETE_GLOBAL", "DELETE_DEREF"})
+
+
+def _named_at(code, name: str):
+    """`(file, line)` where `code` (or a function inside it) first names `name` as a global
+    or a closure's cell, else its first line."""
+    stack = [code]
+    while stack:
+        c = stack.pop(0)
+        for ins in dis.get_instructions(c):
+            if ins.opname in _NAMING and ins.argval == name and ins.positions and ins.positions.lineno:
+                return c.co_filename, ins.positions.lineno
+        stack.extend(k for k in c.co_consts if isinstance(k, types.CodeType))
+    return code.co_filename, code.co_firstlineno
+
+
+def _author_site():
+    """`(file, line)` of the author's frame nearest the caller of the function that calls
+    this, or None."""
+    f = sys._getframe(2)
+    while f is not None and not _author_file(f.f_code.co_filename):
+        f = f.f_back
+    return (f.f_code.co_filename, f.f_lineno) if f is not None else None
 
 
 class _Stand:
@@ -1559,13 +1743,13 @@ class _Stand:
             got = getattr(type(obj), name, None)
             if isinstance(got, types.FunctionType):
                 return types.MethodType(cap.value(got, name), self)
-            return cap.value(getattr(obj, name), f"{d['_label']}.{name}")
+            return cap.value(getattr(obj, name), f"{d['_label']}.{name}", _author_site())
         orig = obj.__dict__[name]
         fam = d["_family"]
         from palladion.mobject.handle import Mobject
 
         made = fam.viewed(orig) if fam is not None and isinstance(orig, Mobject) else \
-            cap.value(orig, f"{d['_label']}.{name}")
+            cap.value(orig, f"{d['_label']}.{name}", _author_site())
         place = ("attr", id(obj), name)
         put = cap._put(place, f"{d['_label']}.{name}", orig, made, lambda name=name: d["_set"].get(name, _GONE))
         self._mine(place)
