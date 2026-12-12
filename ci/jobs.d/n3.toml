@@ -4,29 +4,30 @@
 
 [[job]]
 # graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
-# every tuning field's sweep, and the whole job once under the oracle and twice under the poison mode, on every
-# executor of the host, each under its backend's validation and failing on a non-zero backend error count:
-# Metal 4 and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
-# run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/).
-# On linux it runs the CPU driver (lavapipe) alone, and requires the install's cpu-vulkan extra there: the script reads
-# $PALLADION_GATE_HOST, the role the gate runs the job as, and only when it is `linux` does it run
-# `tools/bootstrap --require-extra cpu-vulkan`, which fails naming the extra and the fix on a machine without it. On
-# mac and l4 the extra is never read, so no host that lacks it and was not asked for linux fails for it.
+# every tuning field's sweep, and the whole job once under the oracle and twice under the poison mode; beside them,
+# recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
+# executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
+# and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh in check mode, which runs
+# N2's run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/), clears every inherited validation,
+# executor and selection override, and fails by name when one of the role's executors did not run or ran no test.
+# linux is not a host of this job until the lock defines the cpu-vulkan extra; when it does, the script requires the
+# extra only where $PALLADION_GATE_HOST is linux.
 # Proposed for premerge once M3 has landed, after one untimed run on each host it names.
 name = "graph-check"
-hosts = ["mac", "l4", "linux"]
+hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'cpp/graph/check/run_graph_check.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
 
 [[job]]
 # On demand (no group: `tools/gate run graph-cost --host mac,l4`, each run on the composite writer's word): what the
-# rules this plan questions cost on each GPU (GraphCost.*: the contraction pin, rounding in the kernel, the 80-byte
-# parameter block, a separate package kernel against its specialised form), WITHOUT validation. Indicative and untimed:
-# not under tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device
-# reports.
+# rules this plan questions cost on each GPU (Sizes/GraphCost.*: the contraction pin, rounding in the kernel against
+# the store's conversion and the target's own pack, the 80-byte parameter block, a separate package kernel against its
+# specialised form; GraphCostWarm.*: warming a class's pipelines), WITHOUT validation, through run_graph_check.sh in
+# cost mode (the host's GPU executor alone, behind the battery's pid lock). Indicative, not a timed row: not under
+# tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device reports.
 name = "graph-cost"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'PALLADION_GRAPH_COST=1 cpp/graph/check/run_graph_check.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+run = 'cpp/graph/check/run_graph_check.sh cost build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 20
