@@ -72,7 +72,7 @@ struct Kept {
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   std::vector<char> dirty;          // by draw_slot
-  std::vector<std::uint64_t> local_at;  // by node: the advance in which a property step of it last ran
+  std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::uint64_t advance = 0;            // this scene's advances, counted
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
@@ -101,7 +101,7 @@ class Writer {
   /// `scenes`: the frame's evaluated shutter steps (one when the frame holds), each written
   /// into only by Impl::relative's framed products, never the shared resident scene (D6);
   /// `times`: every shutter step's instant.
-  Writer(const OpenedScene::Impl& o, std::span<EvaluatedScene* const> scenes, std::span<const std::int64_t> times,
+  Writer(const OpenedScene::Impl& o, std::span<const Scene* const> scenes, std::span<const std::int64_t> times,
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
@@ -119,29 +119,32 @@ class Writer {
 
   const eval::NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
   /// Node i of a scene the writer reads: the one accessor of every node it reads (worker.cpp has
-  /// the other), so that a scene holding only the nodes that can vary is a change here alone.
-  static const EvaluatedNode& node(const EvaluatedScene& sc, std::uint32_t i) { return sc.nodes[i]; }
+  /// the other). A worker's scene owns the nodes that can vary and reads the rest from the
+  /// resident scene (D6).
+  static const EvaluatedNode& node(const Scene& sc, std::uint32_t i) { return sc.node(i); }
+  /// Whether `sc` is the shared resident scene (whole), which the writer never writes.
+  bool is_resident(const Scene& sc) const { return &sc.time == &o_.resident.time; }
   eval::Mat4 relative(const eval::Mat4& m) const;
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
-  void paint(const EvaluatedScene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
+  void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
   std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i);
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
   std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
   std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
                                       bool clipped);
-  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, EvaluatedScene* scene, std::size_t k);
+  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
   /// card's content) into `out`.
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
-             std::vector<Draw2>& out, EvaluatedScene* scene, std::size_t k);
+             std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
   /// the writer's one write into a scene. The resident scene is never written: its products were
   /// made at open.
-  eval::Mat4 to_view_group(EvaluatedScene& sc, std::uint32_t i);
+  eval::Mat4 to_view_group(const Scene& sc, std::uint32_t i);
   /// The scene map of node i in scene k's scene: kept (Kept) where it holds, else to_view_group.
-  eval::Mat4 view_map(EvaluatedScene& sc, std::uint32_t i, std::size_t k);
+  eval::Mat4 view_map(const Scene& sc, std::uint32_t i, std::size_t k);
   /// Whether node i is drawn inline at this frame (another shutter step draws its resource cut).
   bool drawn_inline(std::uint32_t i) const;
 
@@ -164,7 +167,7 @@ class Writer {
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;
-  std::span<EvaluatedScene* const> scenes_;
+  std::span<const Scene* const> scenes_;
   std::span<const std::int64_t> times_;
   FrameContext& ctx_;
   std::array<double, 3> origin_{};

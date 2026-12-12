@@ -22,6 +22,10 @@ using EvalImpl = eval::SceneEvaluator::Impl;
 using eval::EvalStep;
 using eval::EvaluatedNode;
 using eval::EvaluatedScene;
+/// The scene the steps and the writer read: a whole EvaluatedScene (the resident one), or a
+/// worker's, which owns only the nodes with a step that can vary over the resident scene's nodes
+/// (D6; entry 15's view, cpp/eval/src/scene_impl.h).
+using Scene = eval::StepScene;
 
 /// A span of Flicks (t0, t1]: a value can differ between instants t0 and t1 only if something
 /// changes inside it; or all time.
@@ -47,8 +51,8 @@ class Varies {
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
-    std::vector<std::uint32_t> properties;  // per node, by PropertyId bit
-    std::vector<char> transform, paint;     // per node
+    std::vector<std::uint32_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
+    std::vector<char> transform, paint;     // per node with a step of ever() (D6: a worker's state follows them)
     std::vector<char> step;                 // per step of ever(), by its position there
     std::vector<signed char> read;          // per read: -1 not yet known, else 0 or 1
     std::vector<std::uint32_t> touched_reads;
@@ -99,6 +103,9 @@ class Varies {
   std::vector<std::uint32_t> ever_;
   std::vector<char> ever_flag_;
   std::vector<char> node_varies_;
+  std::vector<std::int32_t> node_slot_;  // per node: its place among the nodes with a step of ever_, or -1
+  std::uint32_t node_slots_ = 0;
+  void index_nodes();
 };
 
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
@@ -174,6 +181,11 @@ struct Resident {
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
 };
 
+/// D6's shared place index, checked once at open in every build: every entry is -1 or below
+/// `owned`, and no two nodes share a place. A bad entry aborts, naming the node and the numbers
+/// (the subset scene reads place[i] with no check of its own).
+void check_place(std::span<const std::int32_t> place, std::size_t owned);
+
 }  // namespace palladion::scene::detail
 
 namespace palladion::scene {
@@ -229,6 +241,12 @@ struct OpenedScene::Impl {
   /// resident scene's framed products (D6). Index into `scene_maps`, or -1.
   std::vector<std::int32_t> scene_map_at;
   std::vector<eval::Mat4> scene_maps;
+
+  /// D6: per node, its place in a worker scene's own nodes (a node with a step that can vary), or
+  /// -1, read from the resident scene; and the nodes a worker scene owns, in place order. Shared by
+  /// every worker scene of the opened scene.
+  std::vector<std::int32_t> place;
+  std::vector<std::uint32_t> owned;
 
   /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
   /// between frames (D17), or -1.

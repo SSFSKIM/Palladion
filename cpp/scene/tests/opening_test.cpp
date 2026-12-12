@@ -12,6 +12,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/scene_cache.h"
 #include "palladion/scene/testing/key_contract.h"
+#include "program.h"
 #include "view_group_scene.h"
 
 namespace palladion::scene::test {
@@ -218,6 +219,19 @@ TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
   for (const testing::KeyCase& c : testing::package_key_cases()) c.run([](const FrameDescription& d) { return d.digest; });
   testing::set_edit_pair_observer({});
   EXPECT_GT(pairs, 5u);
+}
+
+/// D6's shared place index is checked once at open, in every build: an entry outside the owned
+/// nodes, or two nodes at one place, aborts naming the node and the numbers.
+TEST(SceneOpeningDeathTest, APlaceIndexOutOfRangeOrSharedAborts) {
+  const std::vector<std::int32_t> good = {-1, 0, -1, 1};
+  scene::detail::check_place(good, 2);
+  const std::vector<std::int32_t> outside = {-1, 0, 2, 1};
+  EXPECT_DEATH(scene::detail::check_place(outside, 2), "node 2 has place 2, outside the 2 owned nodes");
+  const std::vector<std::int32_t> negative = {-1, 0, -3, 1};
+  EXPECT_DEATH(scene::detail::check_place(negative, 2), "node 2 has place -3, outside the 2 owned nodes");
+  const std::vector<std::int32_t> shared = {0, 1, 1, -1};
+  EXPECT_DEATH(scene::detail::check_place(shared, 2), "node 2 has place 1, which node 1 has \\(2 owned nodes\\)");
 }
 
 }  // namespace

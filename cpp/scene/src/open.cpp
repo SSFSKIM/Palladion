@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <span>
 
 #include "palladion/ir/container.h"
@@ -57,6 +59,28 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> b
                                                      const OpenOptions& options) {
   return open_bytes(std::move(bytes), false, diagnostics, options);
 }
+
+namespace detail {
+
+void check_place(std::span<const std::int32_t> place, std::size_t owned) {
+  std::vector<std::int64_t> by(owned, -1);  // the node at each place
+  for (std::size_t i = 0; i < place.size(); ++i) {
+    const std::int32_t k = place[i];
+    if (k == -1) continue;
+    if (k < 0 || std::size_t(k) >= owned) {
+      std::fprintf(stderr, "palladion: N1 open: node %zu has place %d, outside the %zu owned nodes\n", i, k, owned);
+      std::abort();
+    }
+    if (by[std::size_t(k)] >= 0) {
+      std::fprintf(stderr, "palladion: N1 open: node %zu has place %d, which node %lld has (%zu owned nodes)\n", i, k,
+                   static_cast<long long>(by[std::size_t(k)]), owned);
+      std::abort();
+    }
+    by[std::size_t(k)] = std::int64_t(i);
+  }
+}
+
+}  // namespace detail
 
 std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint8_t> bytes, bool verified,
                                                            ir::Diagnostics& diagnostics, const OpenOptions& options) {
@@ -219,6 +243,19 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     }
     flush();
   }
+  // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
+  // from the resident scene.
+  o.place.assign(count, -1);
+  for (std::uint32_t s : o.varies->ever()) {
+    const std::uint32_t i = e.order[s].node;
+    if (o.place[i] < 0) o.place[i] = 0;
+  }
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (o.place[i] >= 0) {
+      o.place[i] = std::int32_t(o.owned.size());
+      o.owned.push_back(i);
+    }
+  detail::check_place(o.place, o.owned.size());
   o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
   o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
   o.stages.records_ms = ms_since(t);

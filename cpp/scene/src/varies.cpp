@@ -228,12 +228,14 @@ Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_st
   ever_flag_.assign(e.order.size(), 0);
   node_varies_.assign(count, 0);
   for (std::uint32_t s = 0; s < e.order.size(); ++s) ever_.push_back(s);
+  index_nodes();
   if (!every_step_) {  // one pass over every step, over all time; then only those that varied
     Scratch sc = scratch();
     std::vector<std::uint32_t> out;
     for (std::uint32_t j = 0; j < ever_.size(); ++j)
       if (step_varies(j, Span{}, sc)) out.push_back(ever_[j]);
     ever_ = std::move(out);
+    index_nodes();
   }
   for (std::uint32_t s : ever_) {
     ever_flag_[s] = 1;
@@ -241,12 +243,19 @@ Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_st
   }
 }
 
+void Varies::index_nodes() {
+  node_slot_.assign(e_.nodes.size(), -1);
+  node_slots_ = 0;
+  for (std::uint32_t s : ever_)
+    if (std::int32_t& k = node_slot_[e_.order[s].node]; k < 0) k = std::int32_t(node_slots_++);
+}
+
 Varies::Scratch Varies::scratch() const {
   Scratch s;
   if (ever_.empty()) return s;  // nothing can vary: no query has a step to visit
-  s.properties.assign(e_.nodes.size(), 0);
-  s.transform.assign(e_.nodes.size(), 0);
-  s.paint.assign(e_.nodes.size(), 0);
+  s.properties.assign(node_slots_, 0);
+  s.transform.assign(node_slots_, 0);
+  s.paint.assign(node_slots_, 0);
   s.step.assign(ever_.size(), 0);
   s.read.assign(reads_.size(), -1);
   return s;
@@ -327,7 +336,10 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
   const eval::NodePrep& p = e_.nodes[i];
   bool out = own_varies(step, span);
   for (std::size_t k = 0; !out && k < step.reads.size(); ++k) out = read_varies(step.reads[k], s, span, sc);
-  std::uint32_t& props = sc.properties[i];
+  // A node's flags by its place among the nodes with a step of ever_ (a parent with none holds).
+  const std::size_t at = std::size_t(node_slot_[i]);
+  const std::int32_t up = p.parent >= 0 ? node_slot_[std::size_t(p.parent)] : -1;
+  std::uint32_t& props = sc.properties[at];
   switch (step.kind) {
     case Kind::Property:
       // A morph's style steps also follow its progress (static_path.cpp's header).
@@ -335,15 +347,15 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
       if (out) props |= 1u << std::uint32_t(step.property);
       break;
     case Kind::Transform:
-      out = out || any_of(props, kTransformProps) || (p.parent >= 0 && sc.transform[std::size_t(p.parent)]);
-      sc.transform[i] = out;
+      out = out || any_of(props, kTransformProps) || (up >= 0 && sc.transform[std::size_t(up)]);
+      sc.transform[at] = out;
       break;
     case Kind::Paint:
-      out = out || any_of(props, kPaintProps) || (p.parent >= 0 && sc.paint[std::size_t(p.parent)]);
-      sc.paint[i] = out;
+      out = out || any_of(props, kPaintProps) || (up >= 0 && sc.paint[std::size_t(up)]);
+      sc.paint[at] = out;
       break;
     case Kind::Geometry:
-      out = out || (sc.transform[i] && p.curve) || any_of(props, kGeometryProps);
+      out = out || (sc.transform[at] && p.curve) || any_of(props, kGeometryProps);
       break;
   }
   sc.step[slot] = out;
@@ -352,11 +364,11 @@ bool Varies::step_varies(std::uint32_t slot, Span span, Scratch& sc) const {
 
 void Varies::clear(Scratch& sc) const {
   for (std::uint32_t slot = 0; slot < ever_.size(); ++slot) {
-    const std::uint32_t i = e_.order[ever_[slot]].node;
+    const std::size_t at = std::size_t(node_slot_[e_.order[ever_[slot]].node]);
     sc.step[slot] = 0;
-    sc.properties[i] = 0;
-    sc.transform[i] = 0;
-    sc.paint[i] = 0;
+    sc.properties[at] = 0;
+    sc.transform[at] = 0;
+    sc.paint[at] = 0;
   }
   for (std::uint32_t r : sc.touched_reads) sc.read[r] = -1;
   sc.touched_reads.clear();
