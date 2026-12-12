@@ -2029,33 +2029,35 @@ def _held(n):
     """The hold refusal for the updater move on `e`, listing `n` groups."""
     groups = ", ".join(["AnimationGroup at @"] * (n - 1)) + " and AnimationGroup at @"
     return _site(f"the updater move, attached to <Dot key='e'> at @, is held by {groups}: these hold <Dot key='e'>'s "
-                 "updaters, and this build places no hold over them, so the updater would step through them. Put the "
-                 "animations listed in one Sequential, in the order they should play.")
+                 "updaters, and this build places no hold over them. Put the animations listed in one Sequential, in the "
+                 "order they should play, with no .at or .until on any of them.")
 
 
-@pytest.mark.parametrize("case", ["pair", "three", "pinned"])
-def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds(suspending, case):
+@pytest.mark.parametrize("case", ["pair", "three", "pinned", "pinned-overlap"])
+def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds(suspending, case, pld_ir, tmp_path):
     """Groups that hold `e`'s updaters where the compile places no hold over them (their
     starts not proved equal): an overlapping pair, a cluster of three (two starting
-    together and a later third), and two anchored apart inside a `Parallel`. Each is
-    refused listing the groups, and the groups put in one `Sequential`, in the order they
-    should play, build."""
-    def groups(e):
-        return {"pair": lambda: [_holding(e, 2), _holding(e, 1)],
-                "three": lambda: [_holding(e, 2), _holding(e, 2), _holding(e, 1)],
-                "pinned": lambda: [_holding(e, 1).at(1), _holding(e, 1).at(3)]}[case]()
+    together and a later third), two anchored apart inside a `Parallel`, and two whose
+    anchors overlap. Each is refused listing the groups; the groups put in one `Sequential`,
+    in the order they should play, with no anchor, build and solve (evaluated)."""
+    lengths = {"pair": [2, 1], "three": [2, 2, 1], "pinned": [1, 1], "pinned-overlap": [2, 1]}[case]
+    pins = {"pinned": [1, 3], "pinned-overlap": [1, 2]}.get(case)
+
+    def groups(e, pinned):
+        gs = [_holding(e, n) for n in lengths]
+        return [g.at(t) for g, t in zip(gs, pins)] if pinned and pins else gs
 
     e = dot("e")
     e.add_updater(mover())
-    gs = groups(e)
+    gs = groups(e, True)
     inner = {"pair": lambda: Parallel(gs[0], Sequential(Wait(0.5), gs[1])),
-             "three": lambda: Parallel(gs[0], gs[1], Sequential(Wait(0.5), gs[2])),
-             "pinned": lambda: Parallel(*gs)}[case]()
+             "three": lambda: Parallel(gs[0], gs[1], Sequential(Wait(0.5), gs[2]))}.get(case, lambda: Parallel(*gs))()
     with pytest.raises(UpdaterRefused, match=_held(len(gs))):
         scene(e, timeline=Sequential(inner, Wait(0.5))).to_wire()
     e = dot("e")
     e.add_updater(mover())
-    scene(e, timeline=Sequential(Sequential(*groups(e)), Wait(0.5))).to_wire()
+    ev = golden.Evaluated(pld_ir, scene(e, timeline=Sequential(Sequential(*groups(e, False)), Wait(0.5))), tmp_path)
+    assert len(ev.frames) == FPS * (sum(lengths) + 0.5) + 1
 
 
 def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):

@@ -153,6 +153,10 @@ drawn pair, until the `Transform` cut makes the pair readable.
 A child pinned inside a `Parallel` (`Parallel(AnimationGroup(rt), Wait(1).at(2))`, which
 plays to 3 s) holds the group past what `length` gives it (1 s), and the clock ends the
 group there, so an updater removed right after the group escapes the check after the play.
+The refusal of holds this build places no hold over lists every hold that no returned span
+names, so it also refuses where a live play's drop already covers them (a write through the
+argument to another object, dropped over a longer `Indicate` beside the holds): it refuses in
+the safe direction until the solve route places such holds and lifts the refusal.
 
 **Reads of what another node draws.** An updater's read of a handle is a read of that
 handle's own node, and some animations draw a handle through another node, which the read
@@ -2709,7 +2713,8 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
     """Suspensions the clip should be split around that no span `_gaps` took covers: V3's
     `suspension_spans` gives a cluster of leaves the tree does not order against one
     another no span where their starts are not proved equal, and the write would step
-    through them. Refused where two or more are left, listing each; a hold whose compiled
+    through them (or a live play's drop may cover them: the check knows only that no span
+    names them). Refused where two or more are left, listing each; a hold whose compiled
     interval is of a fixed length that rounds to no frames is no suspension
     (`Compiler.brief`, as `suspension_spans` takes it)."""
     taken = {id(x) for *_, items in gaps for x in items}
@@ -2719,8 +2724,8 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
     raise UpdaterRefused(
         f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, is held by "
         f"{_and([f'{_play(g)} at {_where(g.site)}' for g in left])}: these hold {pw.h!r}'s updaters, and this "
-        "build places no hold over them, so the updater would step through them. Put the animations listed in one "
-        "Sequential, in the order they should play.")
+        "build places no hold over them. Put the animations listed in one Sequential, in the order they should "
+        "play, with no .at or .until on any of them.")
 
 
 def _and(names: list) -> str:
