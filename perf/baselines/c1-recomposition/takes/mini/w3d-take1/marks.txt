@@ -1,0 +1,36 @@
+before --size 1080p --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:39:01Z up 3816695 load 2.56 9.08 9.45 steal - gpu -
+after --size 1080p --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:39:15Z up 3816709 load 2.27 8.70 9.31 steal - gpu -
+before --size 1080p --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:39:15Z up 3816710 load 2.27 8.70 9.31 steal - gpu -
+after --size 1080p --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:39:30Z up 3816724 load 2.32 8.39 9.19 steal - gpu -
+before --size 1080p --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:39:30Z up 3816724 load 2.32 8.39 9.19 steal - gpu -
+after --size 1080p --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:39:45Z up 3816739 load 1.88 7.99 9.03 steal - gpu -
+before --size 4k --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:39:45Z up 3816739 load 1.88 7.99 9.03 steal - gpu -
+after --size 4k --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:40:27Z up 3816781 load 2.71 7.35 8.74 steal - gpu -
+before --size 4k --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:40:27Z up 3816781 load 2.71 7.35 8.74 steal - gpu -
+after --size 4k --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:41:08Z up 3816822 load 2.29 6.69 8.44 steal - gpu -
+before --size 4k --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:41:08Z up 3816822 load 2.29 6.69 8.44 steal - gpu -
+after --size 4k --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:41:48Z up 3816862 load 2.27 6.14 8.15 steal - gpu -
+before --size 1080p --frames 60 --transparency abuf_px_cs --steps 1 --slots 3: mark 2026-12-12T01:41:48Z up 3816862 load 2.27 6.14 8.15 steal - gpu -
+after --size 1080p --frames 60 --transparency abuf_px_cs --steps 1 --slots 3: mark 2026-12-12T01:41:50Z up 3816864 load 2.27 6.14 8.15 steal - gpu -
+before --fixture f12 --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:41:50Z up 3816864 load 2.27 6.14 8.15 steal - gpu -
+after --fixture f12 --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:41:53Z up 3816867 load 2.09 6.04 8.11 steal - gpu -
+before --fixture f12 --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:41:53Z up 3816867 load 2.09 6.04 8.11 steal - gpu -
+after --fixture f12 --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:41:55Z up 3816869 load 2.09 6.04 8.11 steal - gpu -
+before --size 1080p --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:41:55Z up 3816869 load 2.09 6.04 8.11 steal - gpu -
+after --size 1080p --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:42:04Z up 3816878 load 1.92 5.88 8.02 steal - gpu -
+before --size 1080p --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:42:04Z up 3816878 load 1.92 5.88 8.02 steal - gpu -
+after --size 1080p --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:42:13Z up 3816887 load 2.32 5.83 7.98 steal - gpu -
+before --size 1080p --frames 60 --transparency tile --sync oracle --slots 1: mark 2026-12-12T01:42:13Z up 3816887 load 2.32 5.83 7.98 steal - gpu -
+after --size 1080p --frames 60 --transparency tile --sync oracle --slots 1: mark 2026-12-12T01:42:23Z up 3816897 load 2.51 5.75 7.93 steal - gpu -
+before --size 4k --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:42:23Z up 3816897 load 2.51 5.75 7.93 steal - gpu -
+after --size 4k --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:42:47Z up 3816921 load 2.43 5.48 7.77 steal - gpu -
+before --size 4k --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:42:47Z up 3816921 load 2.43 5.48 7.77 steal - gpu -
+after --size 4k --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:43:12Z up 3816946 load 1.94 5.12 7.57 steal - gpu -
+before --size 4k --frames 60 --transparency tile --sync oracle --slots 1: mark 2026-12-12T01:43:12Z up 3816946 load 1.94 5.12 7.57 steal - gpu -
+after --size 4k --frames 60 --transparency tile --sync oracle --slots 1: mark 2026-12-12T01:43:37Z up 3816971 load 1.87 4.84 7.40 steal - gpu -
+before --size 1080p --frames 60 --transparency tile --steps 1 --slots 3: mark 2026-12-12T01:43:37Z up 3816971 load 1.87 4.84 7.40 steal - gpu -
+after --size 1080p --frames 60 --transparency tile --steps 1 --slots 3: mark 2026-12-12T01:43:38Z up 3816972 load 1.87 4.84 7.40 steal - gpu -
+before --fixture f12 --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:43:38Z up 3816972 load 1.87 4.84 7.40 steal - gpu -
+after --fixture f12 --frames 60 --transparency tile --slots 1: mark 2026-12-12T01:43:40Z up 3816974 load 1.87 4.84 7.40 steal - gpu -
+before --fixture f12 --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:43:40Z up 3816974 load 1.87 4.84 7.40 steal - gpu -
+after --fixture f12 --frames 60 --transparency tile --slots 3: mark 2026-12-12T01:43:42Z up 3816976 load 1.88 4.79 7.36 steal - gpu -

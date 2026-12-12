@@ -1,0 +1,7 @@
+{"device": "vulkan NVIDIA L4", "validation": false, "size": [1920, 1080], "preset": "master-1080p", "frames": 240, "level": 3,
+ "ms_per_frame": {"gpu_only": 0.987, "no_cache": 2.250, "cold_writing": 7.788, "warm_hits": 1.365},
+ "cold": {"rendered": 240, "stored": 240}, "warm": {"rendered": 0, "cached": 240},
+ "hit_ms": {"read": 0.093, "decode": 1.058, "hash": 1.280, "deliver_raw_file": 10.752},
+ "entry_encode_ms": 3.677, "entry_encode_split_ms": {"blake3": 1.296, "zstd": 2.358}, "entry_bytes": 29071, "raw_bytes": 8294400,
+ "hardware_threads": 28, "cold_rows": [
+  {"level": 3, "writers": 4, "ms_per_frame": 7.788, "stored": 240, "recording_thread_ms_per_frame": {"push_wait": 0.000, "publish": 0.283, "finish_wait": 0.020}, "writer_ms_per_entry": {"blake3": 1.369, "zstd": 3.215, "file": 0.135}}]}

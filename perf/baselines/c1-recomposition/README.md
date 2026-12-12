@@ -2,8 +2,11 @@
 
 The baseline of the present tree's renderer (`cpp/rhi` and the frame path over it, the oracle from here on) that
 C12's `NA1` and `NA4` are read against: FD16's rows of `docs/doperpowers/plans/2026-12-05-p1-c1-foundation.md`,
-retaken on one commit. Each take's raw output is kept here as the tool wrote it, in a directory per take, with the
-log of the hold that took it; the table in the plan is computed from these files and nothing else.
+retaken on one tree. Each take's raw output is kept under `takes/<host>/<set>-take<n>/` as the tool wrote it, with a
+`SHA256SUMS` whose lines equal the ones the take's hold printed into its log; the table in the plan is computed from
+these files by `tables.py` and from nothing else. The holds' logs are not committed: a `W-3d` row's notes list the
+busiest processes on the machine beside it, which on the mini are other projects', so `ps.txt`, `uptime.txt` and the
+logs that quote them stay with the session, and `marks.txt` carries what the rules below need.
 
 ## What is taken, and how
 
@@ -15,6 +18,8 @@ log of the hold that took it; the table in the plan is computed from these files
 | 4 | The fixture's cost per frame through the daemon's path | mini, palladion-l4 | `fixture` |
 | 4e | The edit loop, with the SDK's bytecode on disk | mini, palladion-l4 | `edit` |
 | 4s | The frame cache's zstd levels by writer counts (the table its defaults were chosen from) | palladion-l4 | `sweep` |
+| 5 | The differential fuzz of derived against oracle synchronisation, 1,000 seeds, untimed | mini, palladion-l4 | the gate's job `rhi-fuzz`, on the tree that holds `K2.i` |
+| 6 | `G7`'s 2D clip rendered again, untimed, against the clip the owner accepted | mini, palladion-l4 | by hand, from a private directory on the host |
 | 7 | `W-math` through production Tier 0 | mini, palladion-l4 | the gate's timed job `tier0-replay` |
 
 A set is one timed hold: `tools/gate hold <mac or l4> --timed -- 'C1R_COMMIT=<sha> perf/baselines/c1-recomposition/take.sh <set>'`
@@ -87,5 +92,69 @@ and `sweep` on palladion-l4 in: it adds no take and voids none, it says what is 
 
 ## Record
 
-(filled as the takes are made: the commit, each take's directory, host, hold id, start and end, and any void take
-with its reason)
+The tree is the twenty-first landing's (`main` at ff05ec4e) with this directory's files and the cost tool's change
+on top: outside `docs/` the measured commits differ from that merge in `perf/baselines/c1-recomposition/`,
+`perf/tools/cache/pld_cache_cost.cpp`, `perf/tools/mark.sh` and `perf/tools/w3d/replay.sh` and nowhere else. The takes
+at 167873d2 ran the same timed commands as those at f646ab1e (the script's review fell between them); the `edit`
+takes at 825adf76 compiled the SDK's bytecode but not the materializer's, those at 286b6130 both. Each host's takes
+are from one boot.
+
+| Host | Set | Take | Commit | Hold | Rows from, to (UTC, 2026-12-12) | Void rows, with the reason |
+|---|---|---|---|---|---|---|
+| palladion-l4 | `edit` | 1 | 825adf76c | `20261212-014147-hold-c1-recomp-99517` | 01:42:09 to 01:42:44 | edit vertex_form-curve (10.0 stolen ticks a second); edit expr_surface-exprir (4.2 stolen ticks a second); edit foundation_seams (3.6 stolen ticks a second); edit vertex_form (4.7 stolen ticks a second) |
+| palladion-l4 | `edit` | 2 | 825adf76c | `20261212-014246-hold-c1-recomp-15453` | 01:43:13 to 01:43:51 | edit foundation_seams-curve (10.0 stolen ticks a second); edit vertex_form-curve (6.4 stolen ticks a second); edit vertex_form (4.8 stolen ticks a second) |
+| palladion-l4 | `edit` | 3 | 825adf76c | `20261212-014405-hold-c1-recomp-36454` | 01:44:26 to 01:45:03 | edit foundation_seams-curve (5.0 stolen ticks a second); edit expr_surface-exprir (1.7 stolen ticks a second); edit expr_surface (1.5 stolen ticks a second) |
+| palladion-l4 | `edit` | 4 | 286b61309 | `20261212-014620-hold-c1-recomp-64963` | 01:46:42 to 01:47:18 | edit foundation_seams-curve (11.3 stolen ticks a second); edit vertex_form-curve (1.7 stolen ticks a second); edit expr_surface-exprir (10.6 stolen ticks a second); edit foundation_seams (1.8 stolen ticks a second); edit vertex_form (7.3 stolen ticks a second) |
+| palladion-l4 | `edit` | 5 | 286b61309 | `20261212-014719-hold-c1-recomp-75389` | 01:47:49 to 01:48:25 | edit foundation_seams-curve (14.5 stolen ticks a second); edit expr_surface-exprir (18.4 stolen ticks a second); edit vertex_form (1.4 stolen ticks a second) |
+| palladion-l4 | `expr` | 1 | 167873d2d | `20261212-011451-hold-c1-recomp-80662` | 01:15:18 to 01:15:25 | none |
+| palladion-l4 | `expr` | 2 | f646ab1e9 | `20261212-012530-hold-c1-recomp-84964` | 01:25:51 to 01:25:58 | none |
+| palladion-l4 | `fixture` | 1 | 167873d2d | `20261212-011526-hold-c1-recomp-86430` | 01:15:48 to 01:17:27 | cost foundation_seams-validation (1.1 stolen ticks a second); edit foundation_seams-curve (1.8 stolen ticks a second); edit foundation_seams (5.0 stolen ticks a second); edit expr_surface (5.4 stolen ticks a second) |
+| palladion-l4 | `fixture` | 2 | f646ab1e9 | `20261212-012559-hold-c1-recomp-89383` | 01:26:22 to 01:28:05 | cost foundation_seams (2.0 stolen ticks a second); cost foundation_seams-validation (1.5 stolen ticks a second); cost vertex_form-validation (1.7 stolen ticks a second); edit foundation_seams-curve (10.2 stolen ticks a second); edit vertex_form-curve (8.4 stolen ticks a second); edit expr_surface-exprir (11.8 stolen ticks a second) |
+| palladion-l4 | `fixture` | 3 | f646ab1e9 | `20261212-013122-hold-c1-recomp-45408` | 01:31:45 to 01:33:31 | edit foundation_seams-curve (3.5 stolen ticks a second); edit vertex_form-curve (4.2 stolen ticks a second); edit expr_surface-exprir (7.2 stolen ticks a second); edit foundation_seams (10.2 stolen ticks a second); edit vertex_form (1.5 stolen ticks a second); edit expr_surface (2.1 stolen ticks a second) |
+| palladion-l4 | `sweep` | 1 | 167873d2d | `20261212-011729-hold-c1-recomp-7639` | 01:17:54 to 01:20:45 | none |
+| palladion-l4 | `sweep` | 2 | f646ab1e9 | `20261212-012806-hold-c1-recomp-10303` | 01:28:31 to 01:31:21 | none |
+| palladion-l4 | `sweep` | 3 | f646ab1e9 | `20261212-013332-hold-c1-recomp-78061` | 01:33:55 to 01:36:44 | none |
+| palladion-l4 | `w3d` | 1 | 167873d2d | `20261212-011331-hold-c1-recomp-66368` | 01:13:52 to 01:14:50 | none |
+| palladion-l4 | `w3d` | 2 | f646ab1e9 | `20261212-012402-hold-c1-recomp-71568` | 01:24:29 to 01:25:29 | none |
+| mini | `edit` | 1 | 286b61309 | `20261212-021058-hold-c1-recomp-mini-23260` | 02:12:35 to 02:12:58 | none |
+| mini | `edit` | 2 | 286b61309 | `20261212-021258-hold-c1-recomp-mini-46884` | 02:14:37 to 02:14:59 | none |
+| mini | `expr` | 1 | f646ab1e9 | `20261212-014655-hold-c1-recomp-mini-71324` | 01:48:31 to 01:49:01 | none |
+| mini | `expr` | 2 | f646ab1e9 | `20261212-020326-hold-c1-recomp-mini-48542` | 02:05:03 to 02:05:33 | none |
+| mini | `fixture` | 1 | f646ab1e9 | `20261212-014901-hold-c1-recomp-mini-92062` | 01:50:39 to 01:51:35 | none |
+| mini | `fixture` | 2 | f646ab1e9 | `20261212-020534-hold-c1-recomp-mini-70425` | 02:07:12 to 02:08:09 | none |
+| mini | `media` | 1 | f646ab1e9 | `20261212-014342-hold-c1-recomp-mini-29969` | 01:45:20 to 01:46:55 | none |
+| mini | `media` | 2 | f646ab1e9 | `20261212-020015-hold-c1-recomp-mini-16501` | 02:01:51 to 02:03:26 | none |
+| mini | `sweep` | 1 | f646ab1e9 | `20261212-015136-hold-c1-recomp-mini-21331` | 01:53:14 to 01:53:57 | none |
+| mini | `sweep` | 2 | f646ab1e9 | `20261212-020809-hold-c1-recomp-mini-95212` | 02:09:46 to 02:10:29 | none |
+| mini | `w3d` | 1 | f646ab1e9 | `20261212-013722-hold-c1-recomp-mini-40250` | 01:39:01 to 01:43:42 | none |
+| mini | `w3d` | 2 | f646ab1e9 | `20261212-015357-hold-c1-recomp-mini-47676` | 01:55:33 to 02:00:14 | none |
+
+What stands, by the rules above:
+
+- **palladion-l4, `w3d` and `expr`:** two takes, every figure within 10% (the largest difference 3.7% and 9.1%, taken
+  against the smaller figure, here and below), no row void. The one wide row of `w3d`'s first take (4K, 3 in flight, 1.376) read 1.103 in the second. The kernel's
+  edit rows are wide inside in both takes with medians within 10%, so the spread is their own (rule 5).
+- **palladion-l4, `fixture` (the cost rows):** three takes; reported as the median of three with its range. The void
+  rows are named in the table; every void figure lies inside the range of the takes that are not, so the stolen-time
+  line, at one tick a second, is finer than these figures register. It is kept as written for this record; a later
+  reading against this baseline should set it where a row's figure first moves.
+- **palladion-l4, `fixture`'s edit rows (takes 1 to 3):** taken with no bytecode on disk, so each run compiled the
+  SDK; kept as what a gate job's Python pays (0.76 to 1.06 s a run), not as the baseline.
+- **palladion-l4, `edit`:** takes 4 and 5 are the baseline (the six rows within 6.1%); most rows are over the
+  stolen-time line in every take (up to 18 ticks a second over a 5-second row), so they are reported under rule 6
+  with the rate beside them. Takes 1 to 3 differ from take 5 by up to 13.6%.
+- **palladion-l4, `sweep`:** three takes, no row void, and no cell reproduces: a cell's cold-write cost moves
+  between about 2.9 and 10.4 ms a frame from take to take, with validation on or off, and the lowest cell is a
+  different one in each of the twelve tables. The L4 does not rank the cache's defaults; the mini does.
+- **mini, every set:** two takes, every figure within 10%: `w3d` within 0.6%, `edit` 1.0%, `expr` 5.3%, the
+  `sweep`'s cells 6.5%, the cost rows 6.9%, `media` 8.0%; the load at every row's start between 2 and 4.4, so none
+  is void. The `fixture` takes there hold edit rows of the no-bytecode kind too (0.53 to 0.70 s a run), kept the
+  same way.
+
+Run 6. On palladion-l4 the clip is byte for byte the one the owner accepted on 2026-12-09 (sha256 51fa21d8…,
+594,370 bytes, 496 frames), though the package hash and the render epoch have moved since. On the mini the bytes
+differ, as the encoder's setting has changed since (`K7.b`), and the decoded frames agree with the accepted clip's
+at a PSNR of 59.9 dB or more in every frame (median 60.4) and an SSIM of 0.99983 or more. The clips and their
+comparison are not committed.
+
+Runs 5 and 7 are taken with the landing that closes `C1` and recorded in the plan.
