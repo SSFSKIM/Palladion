@@ -484,6 +484,30 @@ Animation._original__init__ = Animation.__init__
 _STAND_INS: contextvars.ContextVar = contextvars.ContextVar("stand_ins", default=None)
 
 
+def manim_flags(item) -> tuple[bool, bool]:
+    """Manim's `(is_introducer, is_remover)` for a timeline item: the one answer the
+    scene-list model (`scenelist.animation_of`) and presence read (C3 AD17). A class of
+    Manim's vocabulary (`palladion.animation`, a group of `ManimGroup`) carries Manim's
+    keywords, which decide whatever else it introduces or removes (`FocusOn` introduces its
+    dot and is no introducer, as Manim's). An item of the timeline's own vocabulary has
+    none: it is an introducer where its start brings its own subject on (`introduces()`
+    names `mobject`) and a remover where its end takes it off (`removes()`); a group of it
+    is neither (Manim's `AnimationGroup`'s defaults), its members each classified alone."""
+    from .composition import AnimationGroup
+
+    flags = []
+    for name, own in (("introducer", "introduces"), ("remover", "removes")):
+        flag = getattr(item, name, None)
+        if flag is not None:
+            flags.append(bool(flag))
+        elif isinstance(item, AnimationGroup) or not isinstance(item, Animation):
+            flags.append(False)
+        else:
+            subject = item.mobject
+            flags.append(subject is not None and any(h is subject for h in getattr(item, own)()))
+    return flags[0], flags[1]
+
+
 def played(item):
     """The item the compile plays in `item`'s place (`Item._stands_for`): `item` itself,
     or the stand-in of what it stands for, followed through a stand-in that stands for
@@ -602,4 +626,4 @@ class Parallel(_Group):
     """Starts its items together; it ends with the one of the latest preferred end."""
 
 
-__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel", "played"]
+__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel", "manim_flags", "played"]

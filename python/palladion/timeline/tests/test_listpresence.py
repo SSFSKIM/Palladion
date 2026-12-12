@@ -1,0 +1,420 @@
+"""Presence from the scene-list model (C3 AD17, design M), stage A: the model runs in every
+compile and draws nothing on the default path; on the model's arm (`arms.MODEL`, reachable
+only from tests) it draws every scene it decides, and a scene with a stop is drawn by the
+tree's presence throughout.
+
+Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
+
+- the default wire of every case is byte-equal to its wire with the model never run
+  (`arms.TREE_ONLY`): stage A changes no package;
+- on the model's arm, a case with a stop anywhere is byte-equal to its tree-only wire (the
+  fallback is per scene, the tree's code unchanged);
+- on the model's arm, every case the model decides draws the pinned Manim's record at every
+  play boundary `listdiff` reads (with the engine, every case is built: the ones its
+  provisional order writer cannot build are listed, `PROVISIONAL`).
+
+`provisional_z_rank`'s tests read as provisional: stage B replaces that writer.
+"""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+import palladion as P
+from palladion import timeline as TL
+from palladion.timeline import listpresence as LP
+
+from . import arms as A
+from . import listdiff as LD
+
+# Cases the model decides whose model-arm wire the engine rejects: the provisional order
+# writer's rank steps of one node at two edges that solve to one frame (stage C's writer must
+# not make these), and own0680, which the tree refuses (an Indicate and a FadeTransform move one
+# Dot at once) and the model's arm brings to the engine, which refuses the two clips.
+PROVISIONAL = {"gen0478": "z_index", "own0601": "z_index", "own0643": "z_index", "own0768": "z_index",
+               "own0680": "translation"}
+
+
+def _wire(case, arm):
+    return LD.scene_of(case)._to_wire(arm)  # one line: a wire holds its caller's line in sites
+
+
+def _verdicts(case) -> LP.Verdicts:
+    import palladion.timeline.presence as PR
+
+    got = {}
+    real = PR.PresenceMixin.presence
+
+    def presence(self):
+        real(self)
+        got["v"] = self.model_verdicts
+
+    PR.PresenceMixin.presence = presence
+    try:
+        LD.scene_of(case).to_wire()
+    finally:
+        PR.PresenceMixin.presence = real
+    return got["v"]
+
+
+@pytest.fixture(scope="module")
+def built():
+    """Every case's wire on each arm (None where the SDK refuses it), and the model's verdicts."""
+    out = {}
+    for name, case in LD.cases().items():
+        try:
+            tree = _wire(case, LP.TREE_ONLY)
+        except Exception:  # noqa: BLE001 (refused: on every arm, below)
+            out[name] = None
+            continue
+        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case))
+    return out
+
+
+def test_the_default_wire_is_the_tree_only_wire_in_every_case(built) -> None:
+    wires = [w for w in built.values() if w is not None]
+    assert len(wires) >= 400
+    assert [n for n, w in built.items() if w is not None and w[0] != w[1]] == []
+
+
+def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
+    stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
+    assert len(stopped) >= 20
+    assert [n for n, w in stopped.items() if w[2] != w[0]] == []
+
+
+def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
+    decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
+    assert len(decided) >= 350
+    cases = LD.cases()
+    wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
+    assert wrong == {}
+
+
+def test_every_case_the_model_decides_builds_and_draws_manims_record(built, pld_ir) -> None:
+    tmp = pld_ir.tmp
+
+    def build(wire: bytes) -> bool:
+        (tmp / "case.wire").write_bytes(wire)
+        return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
+                              capture_output=True).returncode == 0
+
+    import json
+
+    cases = LD.cases()
+    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+    decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
+    wrong = {}
+    for n in decided:
+        got = LD.reading(cases[n], build, A.MODEL)
+        if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in tree_rejected):
+            continue  # Manim's record, or a case the engine rejects on the tree's arm too
+        wrong[n] = got
+    assert wrong == {}
+
+
+def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() -> None:
+    """Row 9 (`p` in `g` and `h`, `ReplacementTransform(p, t)`, then `FadeOut(g)`): the tree
+    takes `p` off at the end, Manim's list still draws it through `h`; the two arms' wires
+    differ, so the wrong picture is the tree's."""
+    case = LD.cases()["row9"]
+    assert LD.reading(case) is not None and LD.reading(case, arm=A.MODEL) is None
+    assert _wire(case, None) != _wire(case, A.MODEL)
+
+
+def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:
+    """`Succession(FadeOut(b), ReplacementTransform(a, t))`: Manim draws `a` until the
+    replacement's own set-up, a second in; the model's arm takes `a` off for its morph only
+    from there, not from the Succession's start (the census's "neither": the arm drew `a`
+    nowhere the verdict and the tree both drew it)."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.ReplacementTransform(a, t, run_time=1)))
+    assert _stop_of(s) is None
+    wire = pld_ir.tmp / "m.wire"
+    wire.write_bytes(A.wire(s, A.MODEL))
+    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+
+
+def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> None:
+    """An author's subclass of an SDK class may override what the model reads by name
+    (a replacement's `_replaced`, `_arriving`, `_families`): it is no row of the table."""
+
+    class Swap(P.ReplacementTransform):
+        pass
+
+    s = TL.Scene(fps=30)
+    a, t = P.Square(), P.Triangle()
+    s.add(a)
+    s.timeline = TL.Sequential(Swap(a, t))
+    assert (_stop_of(s) or "").startswith("Swap is not a class the model plays")
+
+
+def test_an_sdk_class_no_recorded_case_plays_is_a_stop() -> None:
+    """`Create` is the SDK's, and no recorded case plays it: a reading of its begin and
+    clean-up is no way onto the table."""
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(P.Create(P.Square()))
+    assert (_stop_of(s) or "").startswith("Create is not a class the model plays")
+
+
+def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
+    """The recorded cases play `Write` reversed only (Manim's `ReversedWrite`); a `Write`
+    the model would play as its base Animation is a play no recorded case covers."""
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(P.Write(P.Square()))
+    assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
+
+
+def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path) -> None:
+    """The table's admission: for each row, a recorded case of the differential against
+    the pinned release (the scene-list, owners, lagged, padding and ported records) whose
+    SDK script plays that exact class, played as the row's model class, and whose
+    compile's model leaves Manim's lists and members after every play
+    (`test_owners._compiled_as_in_manim`)."""
+    from palladion.timeline import scenelist as SL
+    from palladion.timeline.animation import played
+
+    from . import test_owners as TO
+    from .test_scenelist import RECORD
+
+    def items(root) -> list:
+        out, stack = [], [root]
+        while stack:
+            it = played(stack.pop())
+            out.append(it)
+            stack.extend(getattr(it, "items", ()))
+            stack.extend(getattr(it, "animations", ()))
+        return out
+
+    table = LP.table()
+    left = dict(table)
+    records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
+               (TO.PORTED["cases"], 60)]
+    for cases, fps in records:
+        for case in cases:
+            if not left:
+                break
+            if not TO._writable(case):
+                continue
+            path = tmp_path / f"{case['name']}.py"
+            path.write_text(TO.Script(case, fps).source()[0])
+            import runpy
+
+            try:
+                its = items(runpy.run_path(str(path))["s"].timeline)
+            except Exception:  # noqa: BLE001 - a script the SDK does not write is no case
+                continue
+            rows = {cls for cls in left for it in its
+                    if type(it) is cls and type(SL.animation_of(it)) is left[cls]}
+            if not rows:
+                continue
+            try:
+                TO._compiled_as_in_manim(case, tmp_path, fps)
+            except Exception:  # noqa: BLE001 - lists not Manim's, or not one play per Manim play
+                continue
+            for cls in rows:
+                del left[cls]
+    assert left == {}, f"rows no recorded case plays with Manim's lists: {sorted(c.__name__ for c in left)}"
+
+
+def test_a_succession_holding_a_succession_is_a_stop() -> None:
+    """The reader's case: the outer Succession's second member is a Succession whose own
+    later member replaces `a`; Manim draws `a` until that member's set-up at frame 60. The
+    arm's exact port of nested set-ups waits for a recorded case: a stop."""
+    s = TL.Scene(fps=30)
+    a, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
+    s.add(a, b, c)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=1), P.Succession(
+        P.FadeOut(c, run_time=1), P.ReplacementTransform(a, t, run_time=1))))
+    assert (_stop_of(s) or "").startswith("a Succession holds a Succession")
+
+
+def test_a_member_a_succession_sets_up_only_in_its_finish_leaves_its_source_drawn(pld_ir) -> None:
+    """Members of 23 frames and 1 at 30 fps: Manim's clock reaches the last member's start
+    only up to rounding, so its set-up comes in the Succession's finish and Manim draws `a`
+    through the whole play; the arm does not take `a` off from the play's start."""
+    s = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.Succession(P.FadeOut(b, run_time=23 / 30), P.ReplacementTransform(a, t, run_time=1 / 30)))
+    assert _stop_of(s) is None
+    wire = pld_ir.tmp / "m.wire"
+    wire.write_bytes(A.wire(s, A.MODEL))
+    built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pld_ir.tmp / "scene.pldn")],
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr
+    assert len(pld_ir.entities(15)) == 2  # a, and b fading
+
+
+def test_the_owners_table_classifies_introducers_and_removers_as_the_base_did() -> None:
+    """Stage A leaves the default path as the base had it: the owners' table (AD14's
+    replay, on every default compile holding a replacement) reads an item's own
+    `introducer` and `remover`, not the one classification the model's arm reads, so a
+    timeline Animation whose `removes()` names its subject is no remover there. The base
+    built this scene (the reader's case: a replacement into `g` beside a `Hide(g)`)."""
+    from .test_introducers import Hide
+
+    s = TL.Scene(fps=30)
+    p, q, t = P.Square(), P.Circle(), P.Triangle()
+    g = P.VGroup(p, q)
+    s.add(g)
+    s.timeline = TL.Parallel(P.ReplacementTransform(p, t), Hide(g))
+    s.to_wire()
+
+
+def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_source_is_a_stop() -> None:
+    """The SDK's `ClockwiseTransform` is a `ReplacementTransform` along an arc (the target
+    takes the source's place); Manim's is a `Transform`, which keeps the source wearing the
+    target's shape. The model plays Manim's, so it does not reproduce what presence would
+    honour: a stop (the census drew both the source and the target there)."""
+    from palladion.morph.kin import ClockwiseTransform
+
+    s = TL.Scene(fps=30)
+    a, t = P.Square(), P.Triangle()
+    s.add(a)
+    s.timeline = TL.Sequential(ClockwiseTransform(a, t))
+    assert (_stop_of(s) or "").startswith("ClockwiseTransform replaces its source where Manim's keeps it")
+
+
+# -- stops --------------------------------------------------------------------------------
+def _stop_of(scene) -> str | None:
+    import palladion.timeline.presence as PR
+
+    got = {}
+    real = PR.PresenceMixin.presence
+
+    def presence(self):
+        real(self)
+        got["v"] = self.model_verdicts
+
+    PR.PresenceMixin.presence = presence
+    try:
+        scene.to_wire()
+    finally:
+        PR.PresenceMixin.presence = real
+    return got["v"].stop
+
+
+def _own_introduces(self):
+    return self.mobjects
+
+
+def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
+    """A class on the table whose declaration was written outside the SDK."""
+    monkeypatch.setattr(P.FadeIn, "introduces", _own_introduces)
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.timeline = TL.Sequential(P.FadeIn(a, run_time=1))
+    assert _stop_of(s) == "FadeIn declares its own introduces"
+
+
+def test_a_layout_call_is_a_stop() -> None:
+    from palladion.layout import Flex
+
+    a, x = P.Square(key="a"), P.Circle(key="x")
+    anim = Flex(a, key="row").animate.add(x)
+    assert "makes a layout call, which the model does not follow" in (LP._unported(anim) or "")
+
+
+@pytest.mark.parametrize("name, stop", [("own0483", "the model stops: "), ("own0789", "two edits with no proven order")])
+def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop) -> None:
+    v = _verdicts(LD.cases()[name])
+    assert v.stop is not None and v.stop.startswith(stop), v.stop
+
+
+def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach() -> None:
+    """A native shape: a long Wait beside a Sequential of fades and an anchored Indicate of
+    another shape. Nothing proves where the Indicate falls among the fades (an anchor makes
+    the Parallel's times the solve's), and either order gives other lists (the Indicate's
+    entry and the fades' adds take places at the end of the list in that order): a stop,
+    though nothing one edits the other takes off."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.add(c)
+    s.timeline = TL.Parallel(TL.Wait(3), TL.Sequential(P.FadeIn(a), P.FadeOut(b)), P.Indicate(c).at(1.5))
+    s.add(b)
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop() -> None:
+    """`FadeIn(a).at(5)` beside `FadeIn(a).at(1)`: authored order is no stand-in for time."""
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.timeline = TL.Parallel(P.FadeIn(a, run_time=0.5).at(5.0), P.FadeIn(a, run_time=0.5).at(1.0))
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_a_wait_needs_no_order_against_edits() -> None:
+    """A Wait edits no list, so its place among the edits beside it changes nothing."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(b)
+    s.timeline = TL.Parallel(TL.Wait(3).at(0.5), TL.Sequential(P.FadeIn(a), P.FadeOut(b)))
+    assert _stop_of(s) is None
+
+
+def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground() -> None:
+    """Manim's `Scene.add`, which a Wait's play runs on its empty mobject, takes the
+    foreground families out and appends them again, splitting an entry whose family holds
+    a foreground mobject: with `f` foreground and `g = VGroup(p, f)`, the Wait's add then
+    `remove(g)` leaves `p` drawn, the other order does not (pinned Manim: ['p', 'Mobject',
+    'f'] against ['Mobject', 'f']). Unproven against the FadeOut, it is a stop."""
+    s = TL.Scene(fps=30)
+    p, f = P.Square(), P.Circle()
+    s.add_foreground_mobject(f)
+    g = P.VGroup(p, f)
+    s.add(g)
+    s.timeline = TL.Parallel(TL.Wait(3).at(0.5), P.FadeOut(g))
+    assert (_stop_of(s) or "").startswith("two edits with no proven order")
+
+
+def test_on_a_frame_an_outer_parallel_proves_shared_an_end_comes_before_a_begin_or_the_model_stops() -> None:
+    """The one-frame case below with the FadeOut inside a Parallel of its own: the outer
+    Parallel's windows put FadeIn(b)'s begin and FadeOut(b)'s end on one frame, though each
+    sits in a timed Parallel of its own."""
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    s.add(b)
+    s.timeline = TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeIn(b, run_time=1)),
+                             TL.Parallel(P.FadeOut(b, run_time=1), TL.Wait(2)))
+    assert (_stop_of(s) or "").startswith("on one frame the model takes a begin before an end")
+
+
+@pytest.mark.parametrize("fade_out_first", [False, True])
+def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_first) -> None:
+    """`FadeOut(b)` ends on the frame `FadeIn(b)` begins, in two branches of a timed
+    Parallel. Manim's plays give an instant's clean-ups before its set-ups (b taken off,
+    then brought back on); the model's canonical order takes one frame's events in authored
+    order, which puts the begin first where its branch comes first: a stop there, not a
+    verdict with b off."""
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    s.add(b)
+    fade_in = TL.Sequential(TL.Wait(1), P.FadeIn(b, run_time=1))
+    fade_out = P.FadeOut(b, run_time=1)
+    s.timeline = TL.Parallel(*((fade_out, fade_in) if fade_out_first else (fade_in, fade_out)))
+    stop = _stop_of(s)
+    if fade_out_first:
+        assert stop is None
+    else:
+        assert (stop or "").startswith("on one frame the model takes a begin before an end")
+
+
+# -- the provisional order writer (stage A; replaced in stage B) --------------------------------
+def test_provisional_z_rank_refuses_an_expression_z_index() -> None:
+    s = TL.Scene(fps=30)
+    t = P.ValueTracker(0.0)
+    a, b = P.Square(), P.Circle()
+    a.node.z_index = t.value * 0 + 1
+    s.add(t, a)
+    s.timeline = TL.Sequential(P.FadeIn(b))
+    s.to_wire()  # the default arm: one placement each, no rank written
+    with pytest.raises(NotImplementedError, match="provisional writer of the model's paint order"):
+        A.wire(s, A.MODEL)

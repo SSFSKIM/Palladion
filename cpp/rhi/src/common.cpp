@@ -1395,5 +1395,6 @@ void loseCompletionSignal(Device& device, SubmitSerial serial) {
     base(device, "loseCompletionSignal").loseCompletionSignal(serial);
 }
 void dropFeedback(Device& device, SubmitSerial serial) { base(device, "dropFeedback").dropFeedback(serial); }
+void failStagingAllocations(Device& device, uint32_t n) { base(device, "failStagingAllocations").stagingFailures = n; }
 
 }  // namespace palladion::rhi::testing

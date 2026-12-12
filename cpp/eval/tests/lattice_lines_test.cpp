@@ -550,10 +550,15 @@ TEST(LatticeStability, APieceTheCoincidenceTestClosesDrawsAsAnOpenOne) {
   // stroke_draw, word for word:
   // A piece the writer cut can pass the test where Manim's uncut line does not: once a
   // magnification times a coordinate's distance from the scene origin reaches about 1e6 (a plane's
-  // lattice line cut to the view, C3 V7), the piece is stroked closed, and its edges differ from the
-  // open stroke by up to 1.7 codes (measured at 1e6x about (707.1004, -707.1003); C1's named limit,
-  // issue #257).
-  // Bound loosely here (2 codes), so a regression fails and the figure is printed.
+  // lattice line cut to the view, C3 V7), the piece is stroked closed. A piece whose centre line is
+  // one segment, as a lattice line's is, then strokes as the open segment with its ends joined,
+  // which is the open stroke wherever its ends are not, so inside the frame. A cut piece of several
+  // points that passes the test gets a closing chord Manim never draws (about 2e8 out with today's
+  // clip box): C1's named limit, issue #257, whose cure decides closure where the uncut source is
+  // known and carries it with the draw.
+  // History: before C1 K5.f such a piece was stroked as two loops, and its edges differed from the
+  // open stroke by up to 1.7 codes (measured at 1e6x about (707.1004, -707.1003), issue #257).
+  // Now the frame equals the open one's, and the figure is printed.
   for (const double z : {1000.0, 1e6}) {
     const Camera c = panned(kCentres[2], z, 7);
     const auto as_is = plane_a(c), open = without_scene_maps(as_is);
@@ -572,15 +577,15 @@ TEST(LatticeStability, APieceTheCoincidenceTestClosesDrawsAsAnOpenOne) {
     }
     std::printf("LATTICE closed piece  %gx about c1000: %zu pieces closed by the test; against the same draws open: "
                 "%zu px differ, %zu by over half a code, worst %.3g (%.2f codes) at (%zu, %zu): %.4f closed, %.4f open "
-                "(coverage %.0f px)\n", z, closed, differ, over_code, double(worst), double(worst) * 255, at % kW, at / kW, double(a[at]),
+                "(coverage %.0f px; 1.7 codes before issue #257's fix, at 1e6x about (707.1004, -707.1003))\n", z, closed, differ, over_code, double(worst), double(worst) * 255, at % kW, at / kW, double(a[at]),
                 double(b[at]), covered);
     EXPECT_GT(covered, 1000.0);
     if (z == 1000) {
       EXPECT_EQ(closed, 0u);
       EXPECT_EQ(differ, 0u);
-    } else {  // C1's named limit (issue #257): within 2 codes
+    } else {  // the closed pieces draw as the open ones inside the frame (issue #257, C1 K5.f)
       EXPECT_GT(closed, 0u);
-      EXPECT_LE(worst, 2.0f / 255) << worst * 255 << " codes";
+      EXPECT_EQ(differ, 0u) << worst * 255 << " codes";
     }
   }
 }

@@ -116,6 +116,14 @@ What the numbers say, in order of weight:
 - **Identity in the other direction costs little.** The CPU executor equals the model byte for byte on every check.
   The composite is the one step dear on a core and cheap on a GPU (20-50x the coverage on the CPU), so the executors
   join at coverage: the CPU hands the GPU kept per-tile coverage and the GPU only composites.
+- **What exactness and the masks cost (section 22, 2026-12-12, untimed).** Measured under the owner's rule that a
+  constraint capping speed is challenged:
+  - On Metal, float32 coverage would render G2's heavy frames 1.6-2.0x faster than the integer function. An exact
+    division (the same function, bit for bit, without the software 64-bit division) recovers 30-54% of that and joins
+    the executors on both backends. Even float32 leaves G2 alone 2.4-3.6x below the Mac's CPU form and would lift an
+    ideal mixed Mac render only 6-8% beyond the exact division, so nothing goes to the owner.
+  - 64 samples stay: 32 samples buy 3-9% at FD15's coverage cap, 16 fail F-coverage, and no masks, which would buy
+    1.19-1.34x on the Mac's CPU form [timed], bleed at every abutting edge.
 
 **Round one's answer, byte identity kept** (Part I). Strips are byte-identical to production's throughout.
 - **Vulkan: C0+.** Production's strip function, restructured on the CPU, with coverage kept across frames and strips
@@ -1719,3 +1727,171 @@ and `cpux/phases.sh`. Every row carries the foreign-CPU column.
 
 Then `notes/cpux.md`: how it computes the function, the kept form, the floating-point mode, the grid, the mixed row.
 "The freedoms", "The passes" and "The 3D output form" in `g2.md` are background.
+
+## 22. Addendum: what exactness and the 64-sample masks cost [untimed, as marked]
+
+Asked 2026-12-11 under the owner's rule that a constraint capping rendering speed is measured, not assumed. Two
+constraints were measured: the identity of G2's coverage between Metal, Vulkan and the CPU (section 22.1), and the
+64-sample masks of root `I4`'s hybrid (section 22.2). Neither question produced a candidate to put to the owner. The
+one change that comes out of them is a faster executor of the function already ruled: the exact division of section
+22.1, which N5 takes on both backends.
+
+### 22.1 Identity on Metal
+
+**The question.** G2's full frame on the mini costs 58-323 ms (section 15.4), 3.4-6.9x the Mac's form's frame. How
+much of that is arithmetic forced by exactness (64-bit integer side tests, the fixed-point area, correctly rounded
+division and square root, the denormal rules), and how much is work any tile kernel would do? Section 15.4's knob rows
+place the time (the fine pass is about 90% of the frame; its per-segment-row phase A and its per-pixel forms are most
+of that) but cannot separate arithmetic from structure, so three builds of one kernel set were measured side by side.
+
+**The three builds** (branch `spike/tier0-native-g2`) [code]:
+- **Integer G2**, the ruled function, as in sections 13-15.
+- **The exact division** (`G2_FASTDIV`, 4fd5ee025; the same function bit for bit, Metal in safe math). `div_rn`'s
+  mantissa quotient used a 64-bit unsigned division, which an Apple GPU runs in software, once per flattened point in
+  count and in place and twice per segment of every analytic pixel. It becomes a native float estimate corrected by up
+  to 4 integer steps each way; the specials, unpacking and rounding are `div_rn`'s own.
+  - **Its precondition is part of the function's definition for executors:** the corrected quotient step is valid
+    only where both mantissas are in [2^23, 2^24). `div_rn`'s unpacking guarantees that at every call site. The
+    spec's 2.5-ulp float division then puts the estimate within 3 of the quotient, and the 32-bit remainder is exact
+    for any error under 127. A guard in `tier0n-fastdiv-check` refuses any call outside the range, in release builds
+    too, and three directed out-of-range calls show the guard fires (2762b50f2).
+  - Against `div_rn` on the CPU, with the device quotient modelled as every float within 2.5 ulp and as the correctly
+    rounded one moved by up to two floats: 41.3 M cases, 370 M pairs, 0 mismatches, at most 4 steps.
+  - 64-bit divisions in the compiled code: 1 / 1 in Metal's AIR (fine / geometry) and 2 / 6 in SPIR-V before, 0 / 0
+    after. The new division is 66 32-bit and 7 float operations.
+- **Float32** (`G2_FLOAT`, 90fa8e465), the bound on what freeing the arithmetic reaches; bytes differ by design.
+  Coordinates, products, side tests, crossings, samples, count and place in float32; native division and square root;
+  the snap as a native round; Metal fast math; no denormal rules. Two guards keep it a coherent render: binning widens
+  a segment's tile extent by 4 grid units, and the backdrop column is found with the fine pass's own side test (else a
+  vertex on a tile corner shifts a whole tile's winding). Tiles, passes, the opaque cut, the complexity rule and the
+  split composite are unchanged.
+
+**Measured** [untimed; mini, gate hold 00:04:33-00:13:43Z on 2026-12-12, Metal, 2^-10, load 2-9;
+`results/tier0n-g2-q1-mini-g10-0004Z.jsonl`]. Integer G2 and the exact division each pass the quick battery byte for
+byte against the model (fixtures, Z-*, both denormal files, S-60k, W-math every 4th, W-illus-flat every 6th, the
+`-paint` and `-move` files). GPU ms a frame, 1080p / 4K, with the pipelined frames per second of G2 alone:
+
+| workload | integer | exact division | float32 | exact / float | float's gain the division recovers |
+|---|---|---|---|---|---|
+| W-illus-flat | 61.6 / 117.8 (16.2 / 8.5 fps) | 54.6 / 104.1 (18.3 / 9.6) | 38.1 / 75.5 (26.3 / 13.2) | 1.43 / 1.38 | 30% / 32% |
+| S-60k | 165.9 / 323.1 (6.0 / 3.1) | 127.4 / 236.8 (7.8 / 4.2) | 88.6 / 164.4 (11.3 / 6.1) | 1.44 / 1.44 | 50% / 54% |
+| W-math | 1.76 / 3.75 (575 / 269) | 1.50 / 3.27 (673 / 307) | 1.12 / 2.63 (887 / 383) | 1.33 / 1.24 | 41% / 43% |
+
+- The fine pass is 93-98% of every frame. The division takes 6-12 ms off W-illus-flat's and 37-85 ms off S-60k's,
+  most where analytic pixels dominate.
+- What stays between the exact division and float is the 64-bit side tests and crossings: 15 / 26 ms of W-illus-flat's
+  fine pass and 36 / 69 ms of S-60k's. Per call, in compiled IR: `x_in_band` 35 64-bit operations, `first_right` 38,
+  `visit_row` 29, `at_corner` 20, `meets` 19, the area's region tests 55.
+- Count and place are 3-7% of a frame (W-illus-flat 4.27 -> 3.31 -> 1.54 ms at 1080p). Float wins them 2.2x with the
+  snap kept, so the snap itself costs nothing measurable.
+- **Float's pixels against the 2^-10 model** (all frames checked): 0.003-0.37% of pixels differ. The worst code is
+  4-8 at 1080p, but at 4K single pixels reach 51 (W-illus-flat), 159 (S-60k) and 36 (F-abut-white), most likely a
+  winding flip where float misorders a test at a shared vertex (not diagnosed). F-axis and F-coverage stay at 4.
+
+**What it means for the Mac's render** [arithmetic on the rows above and section 18's mini rows]. The Mac's form is the
+CPU executor with G2's split composite: 58-62 / 34-37 fps on W-illus-flat and 33-34 / 21.5-22 on S-60k. G2 alone even
+in float32 renders 26 / 13 and 11 / 6 fps on the same files and sizes, 2.4-3.6x below it, so lifting exactness on Metal
+does not change which form the Mac uses. A mixed render, where the GPU also renders whole frames, is bounded by the
+CPU path's rate plus the GPU's time left after compositing every CPU frame (split composite 3.57 / 7.14 ms on
+W-illus-flat and 6.36 / 9.93 on S-60k, so the GPU is 22-26% busy) divided by G2's frame time:
+
+| workload | CPU path | mixed ceiling, integer | exact division | float32 |
+|---|---|---|---|---|
+| W-illus-flat 1080p / 4K | 62 / 37 | 74.6 / 43.2 | 76.3 / 44.1 | 82.5 / 46.7 |
+| S-60k 1080p / 4K | 34 / 22 | 38.7 / 24.4 | 40.2 / 25.3 | 42.9 / 26.8 |
+
+The exact division lifts the ceiling 2-4% over integer. Any further exact form reaches at most float's speed, which
+lifts it another 6-8%. Neither ceiling exists yet: the measured mixed row is below the CPU path alone (section 18),
+because one in-order queue holds each CPU frame's composite behind G2's frames, and a second queue is unbuilt. The
+estimate also assumes the CPU is free for coverage; a render whose CPU is busy with other stages shifts the balance
+toward GPU coverage, which N5 measures in the whole render. On W-math, G2's frame is cheap in every form (1.1-3.8 ms),
+and the CPU path is cheaper still (about 0.45 / 0.67 ms of executor work at 10 threads in the executor's closing mini rows,
+`results/tier0n-cpux-mini-final-g10.jsonl` on `spike/tier0-native-cpux`, with a 0.24 / 0.85 ms composite), so a mixed render gains nothing there.
+
+**Decided** (the design session, 2026-12-12):
+- The exact division joins the function's executors on both backends, for N5. It is the same function, so nothing
+  goes to the owner.
+- No further exact form is built now; it would buy under the 10% that would justify it. The deferred option, for N5
+  if GPU coverage ever carries the Mac's frames: float-filtered exact predicates. Each side test and crossing is
+  evaluated in float with a static error bound (operands are grid integers under 2^25, so a difference of products is
+  under 2^51, and the threshold is about 2^-22 of the larger product), falling back to today's 64-bit test only within
+  a fraction of a grid unit of an edge. Same bytes; estimated within about 1.1-1.2x of float, the risk being subgroup
+  divergence on the fallback. The CPU executor's int32 lanes (section 16) were the first idea and are not the right
+  form here: they make the per-sample test 32-bit, and section 22.2's probe shows per-sample tests are not where a
+  GPU mask pixel's time goes.
+- Float32 coverage is not proposed: no exact form was needed to stay within 1.3x of it on the frames the Mac renders,
+  and its 4K outliers would need diagnosis first.
+- **Vulkan** [code]: the L4's integer SPIR-V holds the same 64-bit divisions (2 in fine, 6 in geometry). NVIDIA GPUs
+  have no integer divide instruction, so the L4 most likely pays the same per call, on a fine pass of about 3.2 ms
+  (section 15.1). The exact division's SPIR-V builds and validates; one untimed L4 run against integer, when the L4 is
+  free, settles it.
+
+### 22.2 The 64-sample masks
+
+**Why a pixel takes a mask** [code; `cpux.cpp`]: two or more draws' edges meet it (the only case that makes it
+complex and resolves fragments), or one draw's edges exceed 8 or 64, or they fail the chain test (two pieces of one
+outline, a crossing, a tiny loop, a turning curve). Every other pixel takes exact area. Counted by reason (MacBook, 4
+threads, untimed; `results/tier0n-cpux-q2-reasons-g10.jsonl` on `spike/tier0-native-cpux`):
+
+| workload | two draws meet | chain failed | over 8 or 64 edges | complex pixels; draws each |
+|---|---|---|---|---|
+| S-60k 1080p / 4K | 96.7% / 96.9% | 3.3% / 3.1% | 0 | 388k / 652k; 2.7 / 2.3 |
+| W-illus-flat 1080p / 4K | 99.8% / 99.8% | 0.2% / 0.2% | 0 | 145k / 277k; 4.4 / 4.1 |
+
+**Three variants of the CPU executor** (`CPUX_SAMPLES`, 8fb300a26):
+- 32 and 16 samples: new n-rooks, multi-jittered patterns on the 2^-10 grid that keep the four 3D sample positions (no
+  every-2nd or every-4th subset of the 64-sample pattern is stratified in x). Worst single-edge coverage error 0.082
+  and 0.125, against 0.041 for 64. Complexity rule, fragments and int32 lanes unchanged.
+- No masks: every touched pixel takes the clamped winding integral and composites per draw (conflation).
+
+All four builds render identically on x86 and arm64; the 64 build is still G2's function (0 mismatches on 6 files).
+
+**Mask pixels' share of the frame.** Removing masks saves 17-18% of S-60k's frame and 10-11% of W-illus-flat's at one
+thread on x86 [untimed]. The mask kernel alone is 6-10% of the frame on x86 and 13-20% on the mini (section 16's ARM
+rows), about twice.
+
+**Speed and quality** (x86, palladion-cpu under a premerge's load 14-23, untimed, two rounds, arms interleaved frame by
+frame; `results/tier0n-cpux-q2-cpu-g10.jsonl`. FD15 on all four fixtures at 1080p / 4K, worst over frames 0-3;
+`results/tier0n-cpux-q2-fd15-g10.jsonl`):
+
+| variant | 1 thread | 32 threads (noisy) | FD15 | F-abut-white | F-abut-color | F-axis | F-coverage max error (cap 0.12) |
+|---|---|---|---|---|---|---|---|
+| 64 | 1 | 1 | 32/32 | 63.2 / 66.5 dB, bleed 0 | 56.9 / 59.9 dB | 66.8 / 73.0 dB, code 8 | 0.071 |
+| 32 | 1.03-1.06x | 0.97-1.08x | 32/32 | 63.0 / 66.4, bleed 0 | 52.7 / 55.7 | 62.3 / 66.5, code 17 | 0.117 / 0.120 |
+| 16 | 1.06-1.10x | 1.00-1.12x | 24/32 | 62.0 / 66.0, bleed 0 | 48.7 / 51.7 | 53.9 / 60.5, code 31 | 0.189 / 0.196: fails |
+| none | 1.11-1.21x | 1.10-1.31x | 8/32 | 29.4 / 32.4, bleed 92: fails | 33.7 / 36.7: fails | 40.5 / 44.3: fails | 0.063 / 0.058 |
+
+**On ARM** [timed; mini, gate hold 01:14:35-01:21:15Z on 2026-12-12, timing from load 2.98, foreign CPU 0.7-1.3
+cores; `results/tier0n-cpux-q2-mini-timed-g10-0114Z.jsonl` on `spike/tier0-native-cpux`, b29b4bc16]. The executor's
+checks equal the model on the mini (6 files and both kept forms, 0 mismatches). Speed-up over the 64-sample build,
+two rounds, 1 / 10 threads:
+
+| variant | S-60k 1080p | S-60k 4K | W-illus-flat 1080p | W-illus-flat 4K |
+|---|---|---|---|---|
+| 32 samples | 1.06-1.07 / 1.07-1.08x | 1.05-1.07 / 1.06-1.07x | 1.07-1.09 / 1.08x | 1.06-1.09 / 1.07x |
+| 16 samples | 1.10 / 1.10-1.15x | 1.09-1.10 / 1.10-1.11x | 1.11-1.13 / 1.11-1.13x | 1.10-1.12 / 1.10-1.12x |
+| no masks | 1.29-1.32 / 1.30-1.34x | 1.30-1.33 / 1.31-1.33x | 1.19-1.21 / 1.19-1.20x | 1.21-1.22 / 1.19-1.20x |
+
+The mask-pixel branch is 20-24% of S-60k's executor frame on the mini and 29-31% of W-illus-flat's (profiling build,
+1 thread; the mask kernel alone 11-12% and 16-17%). So on the Mac's CPU form, the masks cost about a quarter of
+S-60k's frame and a sixth of W-illus-flat's: what no masks buys, at the price of F-abut-white's 92-code bleed. 32
+samples buys 5-9%, the only variant FD15 allows.
+
+**In G2's fine pass on Metal** [untimed; the section 22.1 hold, two probes, bytes unchecked]. Skipping every sample
+test (all-ones masks) takes 8.0 / 11.5 ms off W-illus-flat's fine pass and 10.4 / 12.3 off S-60k's in integer G2
+(6.3 / 9.1 and 10.7 / 14.2 in float): 4-13% of the integer frame. Testing 16 of the 64 samples saves under 0.8 ms in
+every row. So on a GPU a mask pixel's cost is walking the segments that meet it (fetching them, the corner test, the
+ballots past 8 segments), not the per-sample tests, and fewer samples would buy nothing there.
+
+**The GPU composite's complex-pixel path** [untimed; section 15.4's knob rows]. Compositing complex pixels as simple
+takes the tg composite from 6.58 / 16.55 to 3.86 / 11.37 ms on W-illus-flat and from 10.11 / 21.58 to 5.09 / 12.41
+on S-60k, about 40% of it. The split composite moved most of that structurally (3.57 / 7.14 and 6.36 / 9.93), and in
+the Mac's form the composite is not the bottleneck (the GPU is 22-26% busy, section 22.1).
+
+**Decided** (the design session, 2026-12-12): 64 samples stay. Fewer samples cost coverage accuracy, not bleed:
+abutting draws split every sample exactly at any count. Narrower masks shrink only the per-sample part of a mask
+pixel's work, so even the mini's larger share caps 32 samples near 1.1x and 16 near 1.13-1.18x, and on the GPU they
+buy nothing. Bleed comes only from compositing complex pixels one draw at a time, and the whole no-mask gain sits
+there. No rule between "64 where needed" and "none" keeps zero bleed and pays: the rule already puts masks only where
+two draws' edges meet, apart from 0.2-3.3% of mask records, and giving those exact area keeps zero bleed but buys
+under 1% of the frame.
