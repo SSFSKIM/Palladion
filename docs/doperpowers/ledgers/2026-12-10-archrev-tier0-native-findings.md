@@ -122,8 +122,8 @@ What the numbers say, in order of weight:
     division (the same function, bit for bit, without the software 64-bit division) recovers 30-54% of that and joins
     the executors on both backends. Even float32 leaves G2 alone 2.4-3.6x below the Mac's CPU form and would lift an
     ideal mixed Mac render only 6-8% beyond the exact division, so nothing goes to the owner.
-  - 64 samples stay: 32 samples buy 3-6% at FD15's coverage cap, 16 fail F-coverage, and no masks bleed at every
-    abutting edge.
+  - 64 samples stay: 32 samples buy 3-9% at FD15's coverage cap, 16 fail F-coverage, and no masks, which would buy
+    1.19-1.34x on the Mac's CPU form [timed], bleed at every abutting edge.
 
 **Round one's answer, byte identity kept** (Part I). Strips are byte-identical to production's throughout.
 - **Vulkan: C0+.** Production's strip function, restructured on the CPU, with coverage kept across frames and strips
@@ -1861,7 +1861,21 @@ frame; `results/tier0n-cpux-q2-cpu-g10.jsonl`. FD15 on all four fixtures at 1080
 | 16 | 1.06-1.10x | 1.00-1.12x | 24/32 | 62.0 / 66.0, bleed 0 | 48.7 / 51.7 | 53.9 / 60.5, code 31 | 0.189 / 0.196: fails |
 | none | 1.11-1.21x | 1.10-1.31x | 8/32 | 29.4 / 32.4, bleed 92: fails | 33.7 / 36.7: fails | 40.5 / 44.3: fails | 0.063 / 0.058 |
 
-**On ARM** [timed; mini]: queued behind other sessions' holds; it bounds what the no-mask variant buys on the Mac.
+**On ARM** [timed; mini, gate hold 01:14:35-01:21:15Z on 2026-12-12, timing from load 2.98, foreign CPU 0.7-1.3
+cores; `results/tier0n-cpux-q2-mini-timed-g10-0114Z.jsonl` on `spike/tier0-native-cpux`, b29b4bc16]. The executor's
+checks equal the model on the mini (6 files and both kept forms, 0 mismatches). Speed-up over the 64-sample build,
+two rounds, 1 / 10 threads:
+
+| variant | S-60k 1080p | S-60k 4K | W-illus-flat 1080p | W-illus-flat 4K |
+|---|---|---|---|---|
+| 32 samples | 1.06-1.07 / 1.07-1.08x | 1.05-1.07 / 1.06-1.07x | 1.07-1.09 / 1.08x | 1.06-1.09 / 1.07x |
+| 16 samples | 1.10 / 1.10-1.15x | 1.09-1.10 / 1.10-1.11x | 1.11-1.13 / 1.11-1.13x | 1.10-1.12 / 1.10-1.12x |
+| no masks | 1.29-1.32 / 1.30-1.34x | 1.30-1.33 / 1.31-1.33x | 1.19-1.21 / 1.19-1.20x | 1.21-1.22 / 1.19-1.20x |
+
+The mask-pixel branch is 20-24% of S-60k's executor frame on the mini and 29-31% of W-illus-flat's (profiling build,
+1 thread; the mask kernel alone 11-12% and 16-17%). So on the Mac's CPU form, the masks cost about a quarter of
+S-60k's frame and a sixth of W-illus-flat's: what no masks buys, at the price of F-abut-white's 92-code bleed. 32
+samples buys 5-9%, the only variant FD15 allows.
 
 **In G2's fine pass on Metal** [untimed; the section 22.1 hold, two probes, bytes unchecked]. Skipping every sample
 test (all-ones masks) takes 8.0 / 11.5 ms off W-illus-flat's fine pass and 10.4 / 12.3 off S-60k's in integer G2
